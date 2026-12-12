@@ -246,8 +246,12 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     (!modeTags.length || modeTags.includes(s.mode)) &&
     (!statusTags.length || statusOk(s) || !!workers?.get(s.id)?.some(statusOk));
   projects?.forEach(add);
+  // The rows shown in this view: a linked row goes only while its owner is shown too (the archived view lists archived rows).
+  const shownIds = new Set(items.filter((s) => s.archived === archived).map((s) => s.id));
   for (const s of [...items].sort((a, b) => b.lastActivity - a.lastActivity)) {
     if (s.archived !== archived) continue;
+    // A linked row is the SDK catalogue's copy of a TUI Session's transcript: the TUI row that owns it is the one row.
+    if (s.linkedSessionId && shownIds.has(s.linkedSessionId)) continue;
     const cwd = projectCwd(s.cwd);
     const found = at.get(cwd) ?? (projects ? undefined : add(cwd));
     if (!found) continue;

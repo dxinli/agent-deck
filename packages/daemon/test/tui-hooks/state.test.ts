@@ -15,21 +15,21 @@ const run = (prev: HookLiveState, e: TuiHookEvent) => reduce(prev, e, ctx);
 const start = (extra: Partial<TuiHookEvent> = {}) => run(initialHookState(), ev("SessionStart", { source: "startup", ...extra }));
 
 describe("SessionStart", () => {
-  it("enters running, adopts the hook's session and transcript, and clears a stale card", () => {
+  it("enters idle at the prompt, adopts the hook's session and transcript, and clears a stale card", () => {
     const prev: HookLiveState = { live: "needs_input", card: { cardId: "old", tool: "Bash", summary: "Bash: x" } };
     const { next, effect } = run(prev, ev("SessionStart", { source: "startup", sessionId: "s-new", transcriptPath: "/t.jsonl" }));
-    expect(next.live).toBe("running");
+    expect(next.live).toBe("idle");
     expect(next.activity).toBe("started");
     expect(next.card).toBeUndefined();
     expect(effect.adopt).toEqual({ claudeSessionId: "s-new", transcriptPath: "/t.jsonl" });
     expect(effect.resolveCard).toEqual({ cardId: "old", decision: "timeout" });
-    expect(effect.state).toBe("running");
+    expect(effect.state).toBe("idle");
     expect(effect.exited).toBeUndefined();
   });
 
-  it("a /clear start resets the title and the transcript, and keeps the session running", () => {
+  it("a /clear start resets the title and the transcript, and leaves the session idle at its prompt", () => {
     const { next, effect } = run(initialHookState(), ev("SessionStart", { source: "clear", sessionId: "s2", transcriptPath: "/t2.jsonl", cwd: "/repo/slug" }));
-    expect(next.live).toBe("running");
+    expect(next.live).toBe("idle");
     expect(next.activity).toBe("cleared");
     expect(effect.adopt).toEqual({ claudeSessionId: "s2", transcriptPath: "/t2.jsonl" });
     expect(effect.titleReset).toBe("slug");
@@ -137,7 +137,7 @@ describe("PermissionRequest and the card", () => {
 describe("Notification", () => {
   it("idle_prompt makes a session that never ran a turn idle (the fresh pane at its prompt)", () => {
     const started = run(initialHookState(), ev("SessionStart", { source: "startup" }));
-    expect(started.next.live).toBe("running");
+    expect(started.next.live).toBe("idle");
     const { next, effect } = run(started.next, ev("Notification", { notificationType: "idle_prompt" }));
     expect(next.live).toBe("idle");
     expect(next.activity).toBeUndefined();

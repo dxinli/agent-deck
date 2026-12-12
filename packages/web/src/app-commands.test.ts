@@ -204,6 +204,13 @@ it("sessions newest first: the 5 most recent show at an empty query, the rest on
   expect(rows[0]).toMatchObject({ cwd: "/w/api", description: "api", meta: "1m ago" });
 });
 
+it("one row per conversation: the SDK copy of a TUI Session's transcript is not in the palette", () => {
+  const tui = { id: "t", cwd: "/w/api", title: "TUI", lastActivity: 2, mode: "tui" } as SessionListItem;
+  const linked = { id: "c", cwd: "/w/api", title: "Copy", lastActivity: 3, linkedSessionId: "t" } as SessionListItem;
+  const rows = appCommands(ctx({ sessions: [tui, linked], tabs: ["t"], activeId: "t" })).filter((i) => i.group === "Sessions");
+  expect(rows.map((r) => r.id)).toEqual(["session:t"]);
+});
+
 it.each([
   ["mcp.open", "openMcp", "MCP servers"],
   ["skills.open", "openSkills", "Slash commands"],

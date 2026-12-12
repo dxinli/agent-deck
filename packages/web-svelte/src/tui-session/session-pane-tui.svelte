@@ -8,6 +8,7 @@
   import { inputParts } from "@web/terminal-panel-model.ts";
   import TerminalView, { type TerminalController } from "@/lib/terminal-view.svelte";
   import { phone } from "@/lib/runes/narrow.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
   import PermissionCardView from "./permission-card.svelte";
   import SessionPaneTuiTranscript from "./session-pane-tui-transcript.svelte";
   import SessionPaneTuiHeader from "./session-pane-tui-header.svelte";
@@ -44,8 +45,10 @@
   let { id, s, client, status, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onCloseTab, onCloseSession }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   const isPhone = phone();
+  /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
+  const external = $derived(!!s.externalTui);
   /** A5: an exited session has no runtime; the pane shows the exited header + Restart and never attaches. */
-  const running = $derived(tuiState?.state !== "exited");
+  const running = $derived(!external && tuiState?.state !== "exited");
   const onScreen = $derived(visible ?? active);
   let error = $state<string | undefined>();
   let restarting = $state(false);
@@ -165,10 +168,19 @@
   onCloseSession={onCloseSession}
   onRestart={() => restart(false)}
   onRestartFresh={() => restart(true)}
+  {external}
 />
 
 <PermissionCardView card={card} />
 
+{#if external}
+  <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-external">
+    <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
+    <div class="min-h-0 flex-1">
+      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+    </div>
+  </div>
+{:else}
 <div class="relative flex min-h-0 flex-1">
   <div class="flex min-w-0 flex-1 flex-col" role="presentation" {onpaste} {ondragover} {ondrop}>
     <TerminalView
@@ -207,12 +219,13 @@
     {#if isPhone.current}
       <!-- Phone: the panel overlays the terminal, which keeps its size and input behind it. -->
       <div class="absolute inset-0 z-10 flex bg-background" data-testid="tui-transcript-overlay">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
       </div>
     {:else}
       <div class="w-[420px] shrink-0 xl:w-[520px]">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
       </div>
     {/if}
   {/if}
 </div>
+{/if}

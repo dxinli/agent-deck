@@ -56,12 +56,13 @@ import { listModels, queuedQuery, type QuestionStore, Session, type SessionSetti
 import { createTerminals } from "./terminals.ts";
 import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
+import { linkTuiTranscripts, markExternalTui } from "./tui-session/list-link.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
-import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
+import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, tuiHolders, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
@@ -1813,7 +1814,16 @@ export function createDaemon(opts: {
     for (const s of sessions.values())
       if (!items.has(s.id) && !read().linked.get(s.id)?.ownerId) items.set(s.id, { ...s.info(), title: "New session", lastActivity: s.createdAt, archived: false, transcript: false, ...(!s.live() && { live: false as const }), ...read().links(s.id) });
     // TUI Sessions merge here only (R15): their cwd surfaces in the project list through the listed rows.
-    for (const row of tui.list()) items.set(row.id, row);
+    const tuiRows = tui.list();
+    for (const row of tuiRows) items.set(row.id, row);
+    // A conversation a terminal TUI is running right now is a TUI conversation, not a composer one: list it as a TUI row
+    // (read-only in the web UI: the terminal owns the PTY). When that CLI exits, the row is an SDK row again (and Continue
+    // in TUI can resume it). A claude-ui TUI Session that owns the transcript keeps its own row instead.
+    const ownedByTui = new Set(tuiRows.map((r) => r.claudeSessionId));
+    markExternalTui(items.values(), tuiHolders(claudeDir), ownedByTui);
+    // The SDK catalogue also lists each TUI Session's transcript under its Claude Session ID: link that row to the TUI row
+    // that owns the conversation (a list hides it; an open of its id opens the TUI row).
+    linkTuiTranscripts(items.values(), tuiRows);
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)

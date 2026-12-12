@@ -53,6 +53,52 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
 };
 
 describe("tui.create sequence (DESIGN section 6.1)", () => {
+  it("resumeSessionId resumes that transcript into a new TUI Session id", async () => {
+    const r = recording();
+    const { mgr } = setup({ run: r.run });
+    const resume = "aaaaaaaa-1111-2222-3333-444444444444";
+    const created = await mgr.create({ cwd: REAL, name: "resumed", resumeSessionId: resume });
+    expect(created).toMatchObject({ session: { claudeSessionId: resume, mode: "tui" } });
+    const start = r.calls.find((c) => c.includes("new-session"))!;
+    const script = start[start.length - 1]!;
+    expect(script).toContain("--resume");
+    expect(script).toContain(resume);
+    expect(script).not.toContain("--session-id");
+  });
+
+  it("resumeSessionId refuses a malformed id, an owned conversation and one another CLI holds", async () => {
+    const resume = "bbbbbbbb-1111-2222-3333-444444444444";
+    const plain = setup();
+    expect(await plain.mgr.create({ cwd: REAL, name: "bad", resumeSessionId: "not-a-uuid" })).toMatchObject({ code: "bad_request" });
+    expect(await plain.mgr.create({ cwd: REAL, name: "one", resumeSessionId: resume })).toHaveProperty("session");
+    // The first session owns that conversation now.
+    expect(await plain.mgr.create({ cwd: REAL, name: "two", resumeSessionId: resume })).toMatchObject({ code: "session_owned" });
+
+    const held = setup({
+      transcript: {
+        newestFor: async () => undefined,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => true,
+        heldByAny: async () => true,
+      },
+    });
+    expect(await held.mgr.create({ cwd: REAL, name: "held", resumeSessionId: "cccccccc-1111-2222-3333-444444444444" })).toMatchObject({ code: "session_running" });
+  });
+
+  it("resumeSessionId answers no_transcript when the folder has no such transcript", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-"));
+    const s = setup({
+      projectsDir,
+      transcript: {
+        newestFor: async () => undefined,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => false,
+        heldByAny: async () => false,
+      },
+    });
+    expect(await s.mgr.create({ cwd: REAL, name: "missing", resumeSessionId: "dddddddd-1111-2222-3333-444444444444" })).toMatchObject({ code: "no_transcript" });
+  });
+
   it("runs config, new-session, mkfifo, pipe-pane, session options, capture seed, then the Attach PTY", async () => {
     const r = recording();
     const { mgr } = setup({ run: r.run });
@@ -61,7 +107,7 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
       session: {
         id: expect.any(String),
         cwd: REAL,
-        state: "running",
+        state: "idle",
         model: "default",
         permissionMode: "default",
         effort: "default",
@@ -141,10 +187,10 @@ describe("registry, attach and the tui: terminal routing", () => {
 });
 
 describe("state and teardown", () => {
-  it("broadcasts tui.state running on create and sessions.changed once", async () => {
+  it("broadcasts tui.state idle at the prompt on create and sessions.changed once", async () => {
     const { mgr, broadcasts } = setup();
     await mgr.create({ cwd: REAL, name: "demo" });
-    expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "running")).toBe(true);
+    expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "idle")).toBe(true);
     expect(broadcasts.filter((m) => m.type === "sessions.changed").length).toBe(1);
   });
 
@@ -177,7 +223,7 @@ describe("state and teardown", () => {
     // Closing again answers not_running (the same meaning as tui.restart's not_exited, from the other side).
     expect(await mgr.closeSession(id)).toMatchObject({ code: "not_running" });
     // Restarting is unchanged: only an exited session restarts.
-    expect(await mgr.restart(id)).toMatchObject({ session: { id, state: "running" } });
+    expect(await mgr.restart(id)).toMatchObject({ session: { id, state: "idle" } });
   });
 
   it("A1 closeSession of an unknown session is session_not_found", async () => {
@@ -332,14 +378,14 @@ describe("M1 review regressions", () => {
     const { mgr, dir, broadcasts } = setup({ run });
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     const id = (created as { session: { id: string } }).session.id;
-    await vi.waitFor(() => expect(mgr.list()[0]!.state).toBe("idle"), { timeout: 4_000 });
+    await vi.waitFor(() => expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(true), { timeout: 4_000 });
     const [row] = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
     expect(row).toMatchObject({ sessionId: id, state: "exited" });
     expect(row.exitCode).toBeUndefined();
     expect(broadcasts.filter((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toHaveLength(1);
   });
 
-  it("the list row carries the TUI base state for a page load (running, then exited)", async () => {
+  it("the list row carries the TUI base state for a page load (idle at the prompt, then exited)", async () => {
     const run: TmuxRunner = async (argv) => {
       if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
       if (argv.includes("display-message")) return { status: 0, stdout: "1 0\n", stderr: "" };
@@ -347,7 +393,7 @@ describe("M1 review regressions", () => {
     };
     const { mgr } = setup({ run });
     const created = await mgr.create({ cwd: REAL, name: "demo" });
-    expect((created as { session: { tuiState?: string } }).session).toMatchObject({ tuiState: "running" });
+    expect((created as { session: { tuiState?: string } }).session).toMatchObject({ tuiState: "idle" });
     await vi.waitFor(() => expect(mgr.list()[0]!.tuiState).toBe("exited"), { timeout: 4_000 });
   });
 });

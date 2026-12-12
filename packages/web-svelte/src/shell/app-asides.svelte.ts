@@ -55,8 +55,13 @@ export function createAsides(app: App): AsidesSlice {
     }),
   );
 
-  /** The Focus page also lists the Aside popups (their sessions). */
-  const focusList = $derived(asides.length ? [...app.conn.list, ...asides.flatMap((a) => (app.conn.infos[a.id] ? [asideItem(a, app.conn.infos[a.id]!)] : []))] : app.conn.list);
+  /** The Focus page also lists the Aside popups (their sessions). A linked row (the SDK copy of a TUI Session's transcript)
+   *  is not a second session: the TUI row that owns it is. */
+  const focusList = $derived.by(() => {
+    const ids = new Set(app.conn.list.map((s) => s.id));
+    const rows = app.conn.list.filter((s) => !s.linkedSessionId || !ids.has(s.linkedSessionId));
+    return asides.length ? [...rows, ...asides.flatMap((a) => (app.conn.infos[a.id] ? [asideItem(a, app.conn.infos[a.id]!)] : []))] : rows;
+  });
 
   /** /btw: the daemon forks `ownerId` into an Aside and sends the question there; the popup shows its timeline from that question. */
   async function openAside(ownerId: string, question: string) {

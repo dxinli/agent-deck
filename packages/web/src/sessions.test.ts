@@ -47,6 +47,15 @@ describe("groupByCwd", () => {
     expect(ids(true)).toEqual(["b", "c"]);
   });
 
+  it("shows one row for a conversation: the SDK row of a TUI Session's transcript is hidden while the TUI row owns it", () => {
+    const tui = { ...item("t", "/p/x", 2), mode: "tui" as const };
+    const linked = { ...item("c", "/p/x", 3), linkedSessionId: "t" };
+    const ids = (list: SessionListItem[]) => groupByCwd(list).flatMap((g) => g.sessions.map((s) => s.id));
+    expect(ids([linked, tui])).toEqual(["t"]);
+    // The owner is gone: the row still shows (the conversation is not lost).
+    expect(ids([linked])).toEqual(["c"]);
+  });
+
   it("filters by session title or project name, case-insensitive", () => {
     const list = [item("a", "/p/web", 3, "Fix login"), item("b", "/p/api", 2, "Docs"), item("c", "/p/api", 1, "Add LOGIN test")];
     const ids = (q: string) => groupByCwd(list, q).map((g) => [g.cwd, g.sessions.map((s) => s.id)]);

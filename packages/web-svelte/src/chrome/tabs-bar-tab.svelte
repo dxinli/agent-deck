@@ -8,6 +8,7 @@
   import { externalEntries } from "@web/open-external-menu.ts";
   import { kindLabel } from "@web/pane-ref.ts";
   import type { SessionAction } from "@web/session-action.ts";
+  import { canOpenInTui } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
   import { NEW_TAB } from "@web/tabs.ts";
@@ -245,7 +246,8 @@
           transcript: t.transcript !== false,
           compactGate: t.compactGate,
           // A TUI tab: no SDK items; Restart when exited, Close session while running (A1/R15).
-          tui: t.mode === "tui" ? { exited: t.tuiState === "exited" || t.state === "closed" } : undefined,
+          tui: t.mode === "tui" ? { exited: t.tuiState === "exited" || t.state === "closed", external: t.externalTui } : undefined,
+          resumable: canOpenInTui({ id, mode: t.mode, transcript: t.transcript, engine: t.engine }),
         }}
         onAction={pick}
       />

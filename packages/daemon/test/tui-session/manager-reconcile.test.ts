@@ -115,7 +115,7 @@ describe("start() reconcile", () => {
     expect(t.calls.some((c) => c.some((w) => w.includes("--resume")))).toBe(false);
     expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
     expect(s.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
-    expect(s.manager.list()[0]!.state).toBe("running");
+    expect(s.manager.list()[0]!.state).toBe("idle");
     expect(s.rows()).toEqual([meta()]);
     // addProject: the row's project surfaces in the sidebar.
     expect(s.projects).toEqual([ROOT]);
@@ -230,7 +230,7 @@ describe("start() reconcile", () => {
     release();
     await started;
     expect(s.manager.list().map((r) => r.id)).toEqual([id]);
-    expect(s.manager.list()[0]!.state).toBe("running");
+    expect(s.manager.list()[0]!.state).toBe("idle");
     expect(s.rows()).toEqual([expect.objectContaining({ sessionId: id, state: "running" })]);
     // The create's own runtime is the only one: no second spawn, no second FIFO reader.
     expect(s.spawnPty).toHaveBeenCalledTimes(1);
@@ -271,7 +271,7 @@ describe("start() reconcile", () => {
     const id = (created as { session: { id: string } }).session.id;
     release();
     await started;
-    expect(s.manager.list()).toEqual([expect.objectContaining({ id, state: "running" })]);
+    expect(s.manager.list()).toEqual([expect.objectContaining({ id, state: "idle" })]);
     expect(s.rows()).toEqual([expect.objectContaining({ sessionId: id, state: "running" })]);
     expect(s.spawnPty).toHaveBeenCalledTimes(1);
     expect(s.makeSource).toHaveBeenCalledTimes(1);
@@ -305,7 +305,7 @@ describe("start() reconcile", () => {
     release();
     await started;
     expect(s.manager.list().map((r) => r.id)).toEqual([id]);
-    expect(s.manager.list()[0]!.state).toBe("running");
+    expect(s.manager.list()[0]!.state).toBe("idle");
     expect(s.rows()).toEqual([expect.objectContaining({ sessionId: id, state: "running" })]);
     expect(s.spawnPty).toHaveBeenCalledTimes(1);
     expect(s.makeSource).toHaveBeenCalledTimes(1);

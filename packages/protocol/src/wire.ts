@@ -119,6 +119,9 @@ export type SessionInfo = {
   capabilities?: EngineCapabilities;
   /** The Engine the session runs on; absent (an older daemon) = claude. */
   engine?: Engine;
+  /** A TUI conversation a terminal CLI is running right now (a claude-ui TUI Session does not own it): it is listed as a
+   *  TUI row but cannot be attached here (the terminal owns the PTY); its transcript is readable. */
+  externalTui?: true;
 };
 /**
  * A `session.list` entry: a transcript from `listSessions()` (terminal CLI sessions too) or a session of this daemon run.
@@ -128,8 +131,11 @@ export type SessionInfo = {
  * `live`: false when the session has no CLI process in this daemon (never prompted, `worker_close`, idle close, CLI ended, not loaded); absent while one runs (and from older daemons).
  * `tuiState`: a `mode: "tui"` row's base state (`running`/`needs_input`/`idle`/`exited`); the client seeds its header from it after a page
  * load or a daemon restart, since reconcile sends no per-record `tui.state` frame. Absent on SDK rows and old daemons.
+ * `linkedSessionId`: this is the SDK catalogue's row for a TUI Session's transcript, and `linkedSessionId` is the TUI Session
+ * that owns that conversation. One conversation is one row: the sidebar hides this row and an open of this id opens the owner.
+ * A `mode: "tui"` row instead carries `claudeSessionId`: the transcript it owns (the client resolves that id to this row).
  */
-export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false; tuiState?: "running" | "needs_input" | "idle" | "exited" };
+export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false; tuiState?: "running" | "needs_input" | "idle" | "exited"; linkedSessionId?: string; claudeSessionId?: string };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
 /**
@@ -417,12 +423,16 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "terminal.close"; terminalId: string }
   /** TUI Session mode (docs/terminal-first DESIGN §4): creates a tmux-hosted Claude Code TUI session in `cwd` (an allowlisted
    * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh Claude Session ID) or omitted; "last" is
-   * `bad_request` until a per-project resume choice exists (M3). The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts
-   * `claude` in it, and replies TuiCreateResult (`terminalId` is `tui:<sessionId>`).
+   * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
+   * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
+   * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
+   * The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts `claude` in it, and replies
+   * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
-   * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last"), `tmux_failed`
-   * (any other tmux failure; its message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last" }
+   * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
+   * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
+   * message is the user's). */
+  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener and snapshots the
    * RingBuffer in one synchronous step, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * live `terminal.output` frames (base64) follow on the same socket. Multiple attachments are allowed (R2); attaching again
@@ -458,7 +468,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  id the client holds). `limit` defaults TUI_TRANSCRIPT_PARTS, clamps to 1..TUI_TRANSCRIPT_PARTS_MAX. The reply is
    *  TuiTranscriptResult; the transcript file is only read (C5). Errors: `session_not_found`, `bad_request` (a bad
    *  before/limit). */
-  | { type: "tui.transcript"; sessionId: string; before?: string; limit?: number }
+  /** The read-only transcript of a TUI Session (`sessionId`) or, for an `externalTui` row (no claude-ui record), of the
+   *  transcript at `cwd`'s project folder. */
+  | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
   /**
    * Status bar: branch and diff size of `cwd` (a session's cwd, inside the roots).
    * `exact` (every git.* message below and `fs.media` / `media.read` with `hash`): refused with `not_git` "Not a repository top" unless `cwd` is its repository's top (an uninitialised submodule folder would answer for the superproject).

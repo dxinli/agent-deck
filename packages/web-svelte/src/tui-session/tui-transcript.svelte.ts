@@ -31,6 +31,8 @@ export class TuiTranscript {
   loadingOlder = $state(false);
   /** The session this store currently holds; a tick for another session resets it. */
   sessionId = $state<string>();
+  /** An external TUI row has no daemon record: the request names the row's cwd so the daemon can read the file. */
+  private cwd?: string;
   private seq = 0;
 
   /** A synthetic read-only view for the shared renderers: no daemon subscription, no actions. */
@@ -65,16 +67,17 @@ export class TuiTranscript {
 
   private request(client: Client, before?: string): Promise<TuiTranscriptResult> {
     const sessionId = this.sessionId ?? "";
-    return client.request<TuiTranscriptResult>({ type: "tui.transcript", sessionId, ...(before !== undefined && { before }) } as never);
+    return client.request<TuiTranscriptResult>({ type: "tui.transcript", sessionId, ...(before !== undefined && { before }), ...(this.cwd !== undefined && { cwd: this.cwd }) } as never);
   }
 
   /** The newest page; a transcript.changed refetch merges new ids without losing the pages the user already scrolled.
    *  A changed `transcriptId` (/clear) or a page that no longer touches what the client holds (the transcript grew past
    *  the page limit) resets to the newest page: paging back from there recovers the middle, whereas appending a
    *  non-contiguous page while keeping an old `older` loses it. */
-  async load(client: Client, sessionId: string, o: { merge?: boolean } = {}): Promise<void> {
+  async load(client: Client, sessionId: string, o: { merge?: boolean; cwd?: string } = {}): Promise<void> {
     if (!sessionId) return;
     if (this.sessionId !== sessionId) this.reset(sessionId);
+    if (o.cwd !== undefined) this.cwd = o.cwd;
     const seq = ++this.seq;
     this.loading = true;
     // A refetch supersedes an older-page request in flight; its seq guard drops the response.

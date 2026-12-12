@@ -125,6 +125,8 @@ export function createWs(app: App): WsSlice {
   }
   /** Opens or focuses a tab; `undefined` shows no tab. Only a session tab goes into the URL hash. The layout rules (docks, split, hash, subscribe) are the workspace layout's. */
   function open(id: string | undefined, keepHash = false) {
+    // A TUI Session's transcript (a notification's or a link's id) opens the TUI row that owns the conversation.
+    id = app.conn.resolveId(id);
     openUi(id);
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
@@ -205,7 +207,7 @@ export function createWs(app: App): WsSlice {
   // Browser Back / Forward between session and subagent views.
   $effect(() => {
     const onPop = () => {
-      const tab = hashTab();
+      const tab = app.conn.resolveId(hashTab());
       if (tab) {
         openUi(tab);
         // A link to a session: it opens at the bottom, also when its tab is open and scrolled up (like a notification click).
@@ -216,6 +218,19 @@ export function createWs(app: App): WsSlice {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   });
+  // A hash written before this page's list knew the link (a push click with no tab open names the transcript): replace that
+  // tab with the TUI row that owns the conversation, once the list has the link.
+  watch(
+    () => app.conn.listLoaded,
+    () => {
+      if (!app.conn.listLoaded) return;
+      const id = store.get().active;
+      const owner = id ? app.conn.resolveId(id) : id;
+      if (!id || !owner || owner === id) return;
+      close(id);
+      open(owner);
+    },
+  );
   // A tab that followed a /clear typed in the prompt box: the box gets the focus once the session shows (after its subscribe).
   watch(
     () => shown?.id,
@@ -227,7 +242,8 @@ export function createWs(app: App): WsSlice {
   );
 
   function bumpScroll(id: string) {
-    scrollKeys = { ...scrollKeys, [id]: (scrollKeys[id] ?? 0) + 1 };
+    const target = app.conn.resolveId(id) ?? id;
+    scrollKeys = { ...scrollKeys, [target]: (scrollKeys[target] ?? 0) + 1 };
   }
 
   return {

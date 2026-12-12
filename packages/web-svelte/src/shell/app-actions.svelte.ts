@@ -1,7 +1,7 @@
 // Actions slice: rename, archive, delete, projects (open, create, clone, remove), worktrees, workers, Clean up, labels, project settings, sidebar row state
 // (App.tsx 411-412, 422-423, 525-526, 796-846, 1913-1966 (projects), 1968-1989, 1996-2082, 2102-2109, 2143-2230, 3896-3906).
 import { type ProjectOpenResult, type SessionListItem, type SessionState, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@claude-ui/protocol";
-import type { CloneProgressMessage, Request } from "@web/client.ts";
+import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { BLOCK_TEXT, ignoredText, type CleanupScope } from "@web/cleanup.ts";
 import { titleLoading } from "@web/optimistic.ts";
@@ -169,6 +169,19 @@ export function createActions(app: App): ActionsSlice {
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
+      // Continue in TUI: resume this SDK session's transcript into a new TUI Session (the daemon refuses while another CLI
+      // holds the conversation: the user must exit that terminal first).
+      if (act === "open-tui") {
+        const row = app.conn.list.find((x) => x.id === sessionId);
+        if (!row) return;
+        return void client()
+          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId })
+          .then((r) => app.ws.open(r.session.id))
+          .catch((e: RequestError) => {
+            if (e.message === "disconnected") return;
+            setError(e.code === "session_running" ? t("tui.resumeBusy") : e.code === "no_transcript" ? t("tui.resumeMissing") : e.message);
+          });
+      }
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
       if (act === "close-tab") return void app.ws.close(sessionId);
       if (act === "close-worker") return void runWorkers([sessionId], "close");
@@ -189,7 +202,9 @@ export function createActions(app: App): ActionsSlice {
     // Shown at once; a failed rename restores the list title.
     app.conn.list = patchSession(app.conn.list, sessionId, { title });
     // R15: a TUI Session's title lives in the TUI registry (tui.rename), with a user-title flag so the Transcript never overrides it.
-    const request = app.conn.list.find((s) => s.id === sessionId)?.mode === "tui" ? { type: "tui.rename" as const, sessionId, name: title } : { type: "session.rename" as const, sessionId, title };
+    // An external TUI row (a terminal outside claude-ui) has no registry record: its transcript is renamed with the SDK.
+    const row = app.conn.list.find((s) => s.id === sessionId);
+    const request = row?.mode === "tui" && !row.externalTui ? { type: "tui.rename" as const, sessionId, name: title } : { type: "session.rename" as const, sessionId, title };
     client()
       .request(request)
       .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));

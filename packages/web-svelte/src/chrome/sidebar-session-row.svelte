@@ -10,6 +10,7 @@
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import type { ActionTarget, SessionAction } from "@/components/app/session-actions.svelte";
+  import { canOpenInTui } from "@web/session-action.ts";
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import { SideLabel } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -68,7 +69,8 @@
     copyId: true,
     tab,
     // R15: a TUI row hides the SDK-only menu items and offers Restart once the session exited (the row state maps exited→closed).
-    tui: s.mode === "tui" ? { exited: st === "closed" } : undefined,
+    tui: s.mode === "tui" ? { exited: st === "closed", external: s.externalTui } : undefined,
+    resumable: canOpenInTui(s),
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });

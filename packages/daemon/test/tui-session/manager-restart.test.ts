@@ -115,7 +115,45 @@ describe("restart()", () => {
     expect(await s.manager.restart(ID)).toMatchObject({ code: "cwd_not_allowed" });
   });
 
-  it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts running", async () => {
+  it("a live pane's own CLI holder repairs a record another session's drift pointed at one conversation", async () => {
+    const t = tmux([tmuxNameOf(ID)]);
+    // The live pane's pid is 4242; its holder file names B, but the record was drifted to A.
+    const s = setup({
+      run: async (argv) => {
+        if (argv.includes("display-message") && argv[argv.length - 1] === "#{pane_pid}") return { status: 0, stdout: "4242\n", stderr: "" };
+        if (argv.includes("display-message")) return { status: 0, stdout: `0  ${ROOT} claude\n`, stderr: "" };
+        return t.run(argv);
+      },
+      transcript: {
+        newestFor: async () => undefined,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => true,
+        heldByAny: async () => false,
+        holderOfPid: (pid) => (pid === 4242 ? { claudeSessionId: B, sdk: false } : undefined),
+      },
+    });
+    s.seed([meta({ state: "running", exitedAt: undefined, exitCode: undefined })]);
+    await s.manager.start();
+    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+  });
+
+  it("an exited row whose conversation a live CLI holds releases the claim at startup", async () => {
+    const s = setup({
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => A,
+        heldBy: async () => true,
+        // A terminal `claude -r` (or another daemon's SDK session) holds the conversation.
+        heldByAny: async (_cwd, id) => id === A,
+      },
+    });
+    s.seed([meta()]);
+    await s.manager.start();
+    // The row keeps its history record but no longer claims (and cannot resume) the conversation another live CLI holds.
+    expect(s.rows()[0]!.claudeSessionId).not.toBe(A);
+  });
+
+  it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts idle at the prompt", async () => {
     const t = tmux();
     const s = setup({ run: t.run });
     s.seed([meta()]);
@@ -123,7 +161,7 @@ describe("restart()", () => {
     s.transcript(A, 2_000); // the old conversation
     s.transcript(B); // /clear's new conversation (newest)
     const result = await s.manager.restart(ID);
-    expect(result).toMatchObject({ session: { id: ID, mode: "tui", state: "running", cwd: ROOT } });
+    expect(result).toMatchObject({ session: { id: ID, mode: "tui", state: "idle", cwd: ROOT } });
     const newSession = t.calls.find((c) => c.includes("new-session"))!;
     expect(newSession[newSession.indexOf("-s") + 1]).toBe(tmuxNameOf(ID));
     expect(newSession[newSession.length - 1]).toContain(`--resume`);
@@ -134,7 +172,7 @@ describe("restart()", () => {
     expect(s.rows()[0]!.state).toBe("running");
     expect(s.rows()[0]!.exitCode).toBeUndefined();
     expect(t.calls.some((c) => c.includes("pipe-pane") && c.includes("-o"))).toBe(true);
-    expect(s.broadcasts.filter((m) => m.type === "tui.state" && (m as { state: string }).state === "running")).toHaveLength(1);
+    expect(s.broadcasts.filter((m) => m.type === "tui.state" && (m as { state: string }).state === "idle")).toHaveLength(1);
     // The running frame first (the pane re-attaches on it), then the list refresh.
     const tail = s.broadcasts.slice(-2).map((m) => m.type);
     expect(tail).toEqual(["tui.state", "sessions.changed"]);

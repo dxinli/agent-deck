@@ -207,6 +207,29 @@ export function cliHolders(claudeDir: string, sessionId: string): { pid: number;
   });
 }
 
+/** Every conversation a live terminal TUI (entrypoint not SDK) holds: Claude Session ID -> its holder status. One directory
+ *  read, for session.list (a conversation a terminal is running now is a TUI conversation, whichever row owned it). */
+export function tuiHolders(claudeDir: string): Map<string, string | undefined> {
+  const dir = join(claudeDir, "sessions");
+  const out = new Map<string, string | undefined>();
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n));
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    try {
+      const { pid, sessionId, status, entrypoint } = JSON.parse(readFileSync(join(dir, n), "utf8"));
+      if (typeof sessionId !== "string" || (typeof entrypoint === "string" && entrypoint.startsWith("sdk")) || !alive(pid)) continue;
+      out.set(sessionId, typeof status === "string" ? status : undefined);
+    } catch {
+      // A half-written holder: skip it.
+    }
+  }
+  return out;
+}
+
 function alive(pid: unknown) {
   if (!Number.isInteger(pid)) return false;
   try {

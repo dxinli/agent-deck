@@ -41,6 +41,8 @@ vi.mock("@web/client.ts", async (orig) => ({
       request: async (m: { type: string; sessionId?: string }) => {
         sent.push(m);
         if (m.type === "session.subscribe") return { logEpoch: "e1", seq: subscribeSeq, session: sessions.find((s) => s.id === m.sessionId) };
+        if (m.type === "tui.attach") return { terminalId: `tui:${m.sessionId}`, scrollback: "" };
+        if (m.type === "tui.transcript") return { parts: [] };
         return replies[m.type] ?? {};
       },
       onFsChanged: () => () => {},
@@ -148,6 +150,24 @@ it("Open session opens that session and removes its card", async () => {
   [...cards()[0]!.querySelectorAll("button")].find((b) => b.textContent === "Open session")!.click(); await settleDom();
   expect(location.hash).toBe(`#${B}`);
   expect(cards()).toHaveLength(0);
+});
+
+it("Open session on the SDK row of a TUI Session's transcript opens the TUI row that owns the conversation", async () => {
+  const T = "33333333-4444-5555-6666-777777777777";
+  const linked = { ...mk(B, "Fix login redirect"), linkedSessionId: T };
+  const tui = { ...mk(T, "TUI session"), mode: "tui" as const, terminalId: `tui:${T}` };
+  const before = replies["session.list"];
+  replies["session.list"] = { sessions: [mk(A, "Shown one"), linked, tui], projects: ["/p/demo"] };
+  try {
+    await mount(`#${A}`);
+    await live(B, perm("r1"));
+    await settle();
+    [...cards()[0]!.querySelectorAll("button")].find((b) => b.textContent === "Open session")!.click(); await settleDom();
+    // The notification names the transcript; the TUI row that owns it is what opens (not the composer row).
+    expect(location.hash).toBe(`#${T}`);
+  } finally {
+    replies["session.list"] = before;
+  }
 });
 
 it("a finished turn of another session shows a Finished card after 1.5 s with the last line; running again in between shows nothing", async () => {

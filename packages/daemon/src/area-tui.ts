@@ -24,7 +24,8 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     }
     if (!exists) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
     if (isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
-    const created = await tui.create({ cwd, name: msg.name, resume: msg.resume });
+    if (msg.resumeSessionId !== undefined && typeof msg.resumeSessionId !== "string") return r.fail("bad_request", "resumeSessionId must be a string");
+    const created = await tui.create({ cwd, name: msg.name, resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }) });
     if (created && "code" in created) return r.fail(created.code, created.message);
     // Like session.create: a created session's cwd is a project, so its row shows in session.list (R15).
     addProject(cwd);
@@ -68,7 +69,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       const result = await tui.transcript(msg.sessionId, {
         ...(msg.before !== undefined && { before: msg.before }),
         ...(msg.limit !== undefined && { limit: msg.limit }),
-      });
+      }, msg.cwd);
       if ("code" in result) return r.fail(result.code, result.message);
       return r.reply(result);
     },

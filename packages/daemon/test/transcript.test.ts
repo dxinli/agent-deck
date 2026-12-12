@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
-import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd } from "../src/transcript.ts";
+import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, tuiHolders } from "../src/transcript.ts";
 
 const line = (o: object) => JSON.stringify(o) + "\n";
 
@@ -132,5 +132,24 @@ describe("transcriptEnd (GH-239)", () => {
     writeFileSync(file, rec("assistant") + rec("summary", { pad: "x".repeat(200) }));
     expect((await transcriptEnd(file, 100)).last).toBeUndefined();
     expect((await transcriptEnd(file)).last?.type).toBe("assistant");
+  });
+});
+
+describe("tuiHolders", () => {
+  it("maps conversations a live terminal CLI holds, skipping SDK CLIs and dead pids", () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "claude-"));
+    mkdirSync(join(claudeDir, "sessions"));
+    const write = (pid: number, o: object) => writeFileSync(join(claudeDir, "sessions", `${pid}.json`), JSON.stringify({ pid, ...o }));
+    write(process.pid, { sessionId: "tui-1", entrypoint: "cli", status: "busy" });
+    write(process.ppid, { sessionId: "sdk-1", entrypoint: "sdk-ts", status: "busy" });
+    write(2 ** 22 + 1, { sessionId: "dead-1", entrypoint: "cli", status: "busy" });
+    const held = tuiHolders(claudeDir);
+    expect(held.get("tui-1")).toBe("busy");
+    expect(held.has("dead-1")).toBe(false);
+    expect(held.has("sdk-1")).toBe(false);
+  });
+
+  it("an absent sessions folder is an empty map", () => {
+    expect(tuiHolders(mkdtempSync(join(tmpdir(), "claude-"))).size).toBe(0);
   });
 });

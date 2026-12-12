@@ -21,6 +21,12 @@
 <Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
   {t("sidebar.action.rename")}
 </Item>
+<!-- An SDK row with a Claude transcript can be resumed into a TUI Session (the conversation, not a new one). -->
+{#if target.resumable}
+  <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
+    {t("sidebar.action.openTui")}
+  </Item>
+{/if}
 <!-- R15: Archive and Quick compact are SDK-transcript operations; a TUI row does not offer them. -->
 {#if !target.tui}
   <Item class={ITEM} disabled={!target.transcript} onSelect={() => onAction(target.archived ? "unarchive" : "archive")} data-testid="action-archive">
@@ -52,7 +58,9 @@
     {t("sidebar.action.closeTab")}
   </Item>
 {/if}
-{#if target.tui?.exited}
+{#if target.tui?.external}
+  <!-- A terminal outside claude-ui owns this conversation: read-only here, no Restart/New/Close. -->
+{:else if target.tui?.exited}
   <Item class={ITEM} onSelect={() => onAction("restart")} data-testid="action-restart">
     {t("sidebar.action.restart")}
   </Item>
@@ -76,7 +84,6 @@
     </Item>
   {/if}
 {/if}
-<Separator class="-mx-1 my-1 h-px bg-border" />
 {#if target.worker}
   <Item class={ITEM} disabled={target.worker.closed} onSelect={() => onAction("close-worker")} data-testid="action-close-worker">
     {t(target.worker.closed ? "sidebar.action.closeWorkerClosed" : "sidebar.action.closeWorker")}
@@ -84,7 +91,8 @@
   <Item class={cn(ITEM, "text-destructive")} disabled={target.busy} onSelect={() => onAction("remove-worker")} data-testid="action-remove-worker">
     {t(target.busy ? "sidebar.action.removeWorkerFirst" : "sidebar.action.removeWorker")}
   </Item>
-{:else}
+{:else if !target.tui?.external}
+  <Separator class="-mx-1 my-1 h-px bg-border" />
   <!-- A TUI Session's Delete kills tmux, so it is offered while running too (R15). -->
   <Item class={cn(ITEM, "text-destructive")} disabled={target.busy && !target.tui} onSelect={() => onAction("delete")} data-testid="action-delete">
     {t(target.busy && !target.tui ? "sidebar.action.deleteFirst" : "sidebar.action.delete")}

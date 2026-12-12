@@ -122,6 +122,7 @@ const render = (
   active = true,
   tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } = { state: "running", attached: true },
   extra: {
+    s?: SessionInfo;
     title?: string;
     card?: { cardId: string; tool: string; summary: string };
     transcriptTick?: number;
@@ -533,4 +534,15 @@ describe("A1 Close session in the header", () => {
     await flush();
     expect(el.querySelector('[data-testid="tui-session-close-session"]')).toBeFalsy();
   });
+});
+
+it("an external TUI row shows the read-only transcript and never attaches (the terminal owns the PTY)", async () => {
+  const c = fakeClient({ parts: [] });
+  await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", externalTui: true } });
+  await flush();
+  expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy();
+  const calls = (c.request as unknown as { mock: { calls: [{ type: string; cwd?: string }][] } }).mock.calls.map((x) => x[0]);
+  expect(calls.some((m) => m.type === "tui.attach")).toBe(false);
+  expect(calls.some((m) => m.type === "tui.transcript" && m.cwd === "/repo")).toBe(true);
+  expect(xterm.all.length).toBe(0);
 });

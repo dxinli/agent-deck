@@ -176,6 +176,9 @@ const firstLine = (text: string) => text.trim().split("\n")[0]!.slice(0, 80) || 
 export function appCommands(c: CommandContext): PaletteItem[] {
   const s = c.session;
   const at = c.activeId ? c.tabs.indexOf(c.activeId) : -1;
+  // A linked row is the SDK catalogue's copy of a TUI Session's transcript: the TUI row that owns it is the one row.
+  const listedIds = new Set(c.sessions.map((x) => x.id));
+  const sessions = c.sessions.filter((x) => !x.linkedSessionId || !listedIds.has(x.linkedSessionId));
   const step = (d: number) => c.tabs[(at + d + c.tabs.length) % c.tabs.length]!;
   // The prompt box that had focus is hidden with its tab; focus goes to the shown tab's prompt.
   const go = (id: string) => (c.selectTab(id), c.focusPrompt(id));
@@ -319,7 +322,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.openAddons && { id: "addons.open", ...grp("app.cmd.groupCustomize"), keys: specOf("addons.open"), title: t("app.cmd.addons"), description: t("app.cmd.addonsDesc"), run: c.openAddons },
     c.openPlugins && { id: "plugins.open", ...grp("app.cmd.groupCustomize"), keys: specOf("plugins.open"), title: t("app.cmd.plugins"), description: t("app.cmd.pluginsDesc"), run: c.openPlugins },
     // Newest first; the recent ones also show before anything is typed (OpenCode lists recent items there, not all).
-    ...[...c.sessions]
+    ...[...sessions]
       .sort((a, b) => b.lastActivity - a.lastActivity)
       .map((x, i) => ({
         id: `session:${x.id}`,

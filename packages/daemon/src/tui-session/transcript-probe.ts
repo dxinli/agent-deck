@@ -3,7 +3,7 @@
 // folder; the old file stays. The metadata is reconciled to the newest file (held by a live CLI) and at restart the
 // newest file is resumed — never the stale metadata, never an id without a file (`--resume <unknown>`).
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { projectFolder, transcriptFile, UUID } from "../claude-catalogue.ts";
@@ -109,6 +109,9 @@ export type TranscriptProbe = {
   heldBy(cwd: string, claudeSessionId: string): Promise<boolean>;
   /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
   heldByAny(cwd: string, claudeSessionId: string): Promise<boolean>;
+  /** The conversation the CLI process `pid` holds (`~/.claude/sessions/<pid>.json`): the pane's own conversation, which
+   *  repairs a record another session's drift pointed elsewhere at the next reconcile. Optional (tests, a hookless build). */
+  holderOfPid?(pid: number): { claudeSessionId: string; sdk: boolean } | undefined;
 };
 
 /** The default probe: `~/.claude/projects` for the transcripts, `~/.claude/sessions/<pid>.json` for the live CLI holders. */
@@ -119,5 +122,14 @@ export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir:
     // `cwd` is unused: a holder file names only the Claude Session ID; the folder is the session's own.
     heldBy: async (_cwd, id) => hasTuiHolder(claudeDir, id),
     heldByAny: async (_cwd, id) => hasAnyHolder(claudeDir, id),
+    holderOfPid: (pid) => {
+      try {
+        const h = JSON.parse(readFileSync(join(claudeDir, "sessions", `${pid}.json`), "utf8")) as { sessionId?: unknown; entrypoint?: unknown };
+        if (typeof h.sessionId !== "string" || !UUID.test(h.sessionId)) return undefined;
+        return { claudeSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk") };
+      } catch {
+        return undefined;
+      }
+    },
   };
 }

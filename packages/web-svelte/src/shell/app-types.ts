@@ -104,6 +104,8 @@ export interface ConnSlice { // S1, app-connection.svelte.ts
   forget(sessionId: string, deleted?: boolean): void;
   /** The session's mode from the list row or the created info; one derivation for the connection, workspace and follows. */
   modeOf(id: string | undefined): "sdk" | "tui" | undefined;
+  /** The row an open shows: a TUI Session's transcript id resolves to the TUI row that owns the conversation. */
+  resolveId(id: string | undefined): string | undefined;
   perform(effects: Effect[]): void;            // 2723-2731: clearMoved and refresh here, notify/offerPush/offerContextBreakdown → app.alerts.effect
   checkUpdate(): Promise<UpdateCheckResult>;   // 2092-2101
   visualizeRead(path: string, cwd: string): Promise<string>; fileImage(path: string, cwd: string, sessionId?: string): Promise<string>;

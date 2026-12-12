@@ -19,8 +19,10 @@
     sessionId: string;
     /** `app.conn.transcriptTicks[sessionId]`; 0 before the first change. */
     tick: number;
+    /** An external TUI row: the daemon reads the transcript from this cwd (no record). */
+    cwd?: string;
   }
-  let { client, sessionId, tick }: Props = $props();
+  let { client, sessionId, tick, cwd }: Props = $props();
   const store = new TuiTranscript();
   const view = $derived(store.view);
   // Load on mount and on every transcript.changed; a tick after the first merges (the user may have scrolled up).
@@ -29,7 +31,7 @@
     const key = `${sessionId}:${tick}`;
     if (key === loadedKey) return;
     loadedKey = key;
-    void store.load(client, sessionId, { merge: tick > 0 });
+    void store.load(client, sessionId, { merge: tick > 0, cwd });
   });
 </script>
 

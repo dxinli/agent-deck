@@ -109,7 +109,8 @@ const writeTranscript = (dir: string, id: string, lines: string[]) => {
 const probeOf = (id: () => string, floors: number[] = []): TranscriptProbe => ({
   newestFor: async (_cwd, floor) => (floor !== undefined && floors.push(floor), id()),
   newestHeldFor: async (_cwd, floor) => (floor !== undefined && floors.push(floor), id()),
-  heldBy: async () => true,
+  // The pane's CLI holds the conversation it is really in: after a /clear the stored id is no longer held.
+  heldBy: async (_cwd, held) => held === id(),
   heldByAny: async () => false,
 });
 
@@ -201,7 +202,7 @@ describe("hook-driven state", () => {
     s.broadcasts.length = 0;
     expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }))).toBe("ok");
     expect(s.row()["claudeSessionId"]).toBe(NEW);
-    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "running", activity: "started", hooks: "ok" }));
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "idle", activity: "started", hooks: "ok" }));
   });
 
   it("PermissionRequest opens only a display-only card; PostToolUse resolves it as allow", async () => {
@@ -248,7 +249,7 @@ describe("hook-driven state", () => {
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(false);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "clear" }));
     expect(s.row()["claudeSessionId"]).toBe(NEW);
-    expect(s.mgr.list()[0]!.state).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
   });
@@ -523,7 +524,7 @@ describe("delete", () => {
   it("deletes a running session too (no stop-first rule) and refuses an unknown one", async () => {
     const s = setup();
     const { id } = await created(s);
-    expect(s.mgr.list()[0]!.state).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(await s.mgr.delete(id)).toBeUndefined();
     expect(await s.mgr.delete(id)).toMatchObject({ code: "session_not_found" });
   });
@@ -542,7 +543,7 @@ describe("delete", () => {
     expect(s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
     expect(await s.mgr.delete(id)).toMatchObject({ code: "delete_failed" });
     expect(s.mgr.list()[0]!.id).toBe(id);
-    expect(s.mgr.list()[0]!.state).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(existsSync(s.settingsPath(id))).toBe(true);
     // The runtime was never dropped: the Attach PTY streams and a new tab can still attach (no zombie row).
     s.mgr.onFifoChunk(id, Buffer.from("live\n"));
@@ -599,5 +600,52 @@ describe("delete", () => {
     expect(s.mgr.list()).toEqual([]);
     expect(s.registry()).toEqual([]);
     expect(existsSync(join(s.dir, "tui", `${ID}.fifo`))).toBe(false);
+  });
+});
+
+describe("the prompt state", () => {
+  const stateOf = (m: TuiManager, id: string) => m.list().find((r) => r.id === id)?.state;
+
+  it("a fresh runtime is idle at its prompt (no spinner while a session starts)", async () => {
+    const s = setup({ idleAfterMs: 25 });
+    const { id } = await created(s);
+    expect(stateOf(s.mgr, id)).toBe("idle");
+  });
+
+  it("a late SessionStart leaves the pane idle; it never turns a prompt into running", async () => {
+    const s = setup({ idleAfterMs: 25 });
+    const { id, token } = await created(s);
+    expect(s.mgr.hook(id, token, payload("SessionStart", { source: "startup" }))).toBe("ok");
+    expect(stateOf(s.mgr, id)).toBe("idle");
+  });
+
+  it("a prompt makes the session running and the fallback never cuts a turn short", async () => {
+    const s = setup({ idleAfterMs: 25 });
+    const { id, token } = await created(s);
+    s.mgr.hook(id, token, payload("SessionStart", { source: "startup" }));
+    s.mgr.hook(id, token, payload("UserPromptSubmit"));
+    expect(stateOf(s.mgr, id)).toBe("running");
+    await new Promise((r) => setTimeout(r, 80));
+    expect(stateOf(s.mgr, id)).toBe("running");
+  });
+
+  it("a late SessionStart during a turn does not hide the turn", async () => {
+    const s = setup({ idleAfterMs: 25 });
+    const { id, token } = await created(s);
+    s.mgr.hook(id, token, payload("UserPromptSubmit"));
+    s.mgr.hook(id, token, payload("SessionStart", { source: "startup" }));
+    expect(stateOf(s.mgr, id)).toBe("running");
+  });
+});
+
+describe("an external TUI row's transcript", () => {
+  it("reads the transcript from the row's cwd when no claude-ui record exists", async () => {
+    const s = setup({ mainOf: readJsonl });
+    const ext = "eeeeeeee-1111-2222-3333-444444444444";
+    writeTranscript(s.dir, ext, [userText("u1", "hello from a terminal")]);
+    const page = await s.mgr.transcript(ext, {}, REAL);
+    expect(page).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text" })]) });
+    // Without a cwd there is nothing to find (an unknown TUI session).
+    expect(await s.mgr.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
   });
 });

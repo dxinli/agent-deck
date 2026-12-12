@@ -21,6 +21,8 @@ export type TabInfo = {
   /** A TUI Session's mode badge (R11) and its base state (an exited tab offers Restart; a running one Close session). */
   mode?: "sdk" | "tui";
   tuiState?: "running" | "needs_input" | "idle" | "exited";
+  /** A terminal CLI outside claude-ui runs this TUI conversation: read-only, no lifecycle actions. */
+  externalTui?: true;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
   worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean; archived?: boolean;
   transcript?: boolean;

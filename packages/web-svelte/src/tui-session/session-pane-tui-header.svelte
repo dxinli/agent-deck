@@ -29,8 +29,10 @@
     onRestartFresh?: () => void;
     /** A restart request is in flight: the buttons are disabled. */
     restarting?: boolean;
+    /** A terminal CLI outside claude-ui runs this conversation: read-only here, no lifecycle actions. */
+    external?: boolean;
   }
-  let { session, title, state, attached, activity, hooks, error, transcriptOpen = false, onToggleTranscript, onCloseTab, onCloseSession, onRestart, onRestartFresh, restarting = false }: Props = $props();
+  let { session, title, state, attached, activity, hooks, error, transcriptOpen = false, onToggleTranscript, onCloseTab, onCloseSession, onRestart, onRestartFresh, restarting = false, external = false }: Props = $props();
 </script>
 
 <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4" data-testid="tui-session-header">
@@ -40,7 +42,9 @@
   {#if state}
     <span class="rounded bg-muted px-2 py-0.5 text-xs" data-testid="tui-session-state">{t(`tui.state.${state}`)}</span>
   {/if}
-  {#if attached}
+  {#if external}
+    <span class="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-testid="tui-session-external">{t("tui.external")}</span>
+  {:else if attached}
     <span class="rounded bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-600" data-testid="tui-session-attached">{t("tui.attached")}</span>
   {/if}
   {#if activity}
@@ -60,7 +64,9 @@
       onclick={onToggleTranscript}>{t("tui.transcript")}</button>
   {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1">
-    {#if state === "exited"}
+    {#if external}
+      <!-- The terminal outside claude-ui owns the PTY: no Restart/New/Close here. -->
+    {:else if state === "exited"}
       {#if onRestartFresh}
         <button class="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" data-testid="tui-session-restart-fresh" disabled={restarting} onclick={onRestartFresh}>
           {t("tui.restartFresh")}

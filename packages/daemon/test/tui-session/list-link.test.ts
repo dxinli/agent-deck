@@ -1,0 +1,59 @@
+// @module-tag user-visible
+import { describe, expect, it } from "vitest";
+import type { SessionListItem } from "@claude-ui/protocol";
+import { linkTuiTranscripts, markExternalTui } from "../../src/tui-session/list-link.ts";
+import type { TuiSessionRow } from "../../src/tui-session/manager.ts";
+
+const sdk = (id: string): SessionListItem => ({ id, cwd: "/p", state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: [], title: id, lastActivity: 0, archived: false, transcript: true });
+const tui = (id: string, claudeSessionId: string): TuiSessionRow => ({ ...sdk(id), mode: "tui", terminalId: `tui:${id}`, claudeSessionId, tuiState: "running" });
+
+describe("session.list's TUI merge", () => {
+  it("links the SDK catalogue row of a TUI Session's transcript to the TUI row that owns it", () => {
+    const owner = tui("t", "c");
+    const items = [sdk("c"), sdk("other"), owner];
+    linkTuiTranscripts(items, [owner]);
+    expect(items[0]!.linkedSessionId).toBe("t");
+    expect(items[1]!.linkedSessionId).toBeUndefined();
+    // The owner is never a linked row of itself.
+    expect(items[2]!.linkedSessionId).toBeUndefined();
+  });
+
+  it("an exited TUI row does not hide the transcript's own row (a live terminal CLI may be using it)", () => {
+    const owner = { ...tui("t", "c"), tuiState: "exited" as const };
+    const items = [sdk("c"), owner];
+    linkTuiTranscripts(items, [owner]);
+    expect(items[0]!.linkedSessionId).toBeUndefined();
+  });
+
+  it("leaves the transcript row alone while no TUI row owns it", () => {
+    const items = [sdk("c")];
+    linkTuiTranscripts(items, []);
+    expect(items[0]!.linkedSessionId).toBeUndefined();
+  });
+});
+
+describe("external TUI rows", () => {
+  it("marks a transcript a live terminal TUI holds as an external TUI row", () => {
+    const [row] = [sdk("c")];
+    markExternalTui([row], new Map([["c", "busy"]]), new Set());
+    expect(row).toMatchObject({ mode: "tui", externalTui: true, terminalId: "tui:c", state: "running", tuiState: "running", permissionModes: [] });
+    expect(row!.live).toBeUndefined();
+  });
+
+  it("maps waiting to needs_input and no status to idle", () => {
+    const waiting = sdk("w");
+    const idle = sdk("i");
+    markExternalTui([waiting, idle], new Map([["w", "waiting"], ["i", undefined]]), new Set());
+    expect(waiting).toMatchObject({ tuiState: "needs_input", state: "needs_input" });
+    expect(idle).toMatchObject({ tuiState: "idle", state: "idle" });
+  });
+
+  it("leaves a claude-ui TUI-owned transcript and an existing TUI row alone", () => {
+    const owned = sdk("o");
+    const tuiRow = { ...tui("t", "t"), state: "running" as const };
+    markExternalTui([owned, tuiRow], new Map([["o", "busy"], ["t", "busy"]]), new Set(["o"]));
+    expect(owned.mode).toBe("sdk");
+    expect(owned.externalTui).toBeUndefined();
+    expect(tuiRow.externalTui).toBeUndefined();
+  });
+});

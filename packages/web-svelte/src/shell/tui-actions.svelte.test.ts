@@ -155,6 +155,19 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: expect.stringMatching(/^tui:/), data: "/uploads/u-1/image-1.png " }));
   });
 
+  it("Continue in TUI resumes an SDK session's transcript into a TUI Session and opens it", async () => {
+    const sdkRow = { ...base("33333333-3333-3333-3333-333333333333", "Sdk resume"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;
+    replies["session.list"] = { sessions: [row, sdkRow], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("Sdk resume");
+    document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", resumeSessionId: sdkRow.id }));
+    expect(location.hash).toBe(`#${row.id}`);
+  });
+
   it("Rename sends tui.rename with the title as `name`", async () => {
     page = renderApp();
     await settle();

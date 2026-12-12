@@ -100,18 +100,21 @@ create → running ⇄ needs_input → idle
               └─ claude 退出 → exited → restart/resume → running
 ```
 
-- **状态推导**：基态由 hooks + 进程推导——`SessionStart`/新一轮 → `running`；`PermissionRequest` → `needs_input`；`Stop`/`SubagentStop` → `idle`；进程死 → `exited`。`attached`（订阅者 > 0）只叠加徽标，不改变基态。`exited` 以 `SessionEnd` hook 为主信号（立即置位并记退出码），500ms 轮询为无 hook 数据时的安全网；状态机幂等。
-- **`/clear` 漂移**：TUI 内执行 `/clear` 后 Claude Session ID 变更，metadata 过期。M1 用 30 s 轮询（仅在有 `running` 会话时）以 `claude-catalogue` 实况重对账 metadata：取被存活 CLI 持有的最新 transcript；重启时强制以 transcript 现状为准选 `--resume` 目标。
+- **状态推导**：基态由 hooks + 进程推导——`UserPromptSubmit`/`PreToolUse` → `running`（一个回合在跑）；`SessionStart`（含 `/clear`）→ `idle`（CLI 停在 prompt，不是回合）；`PermissionRequest` → `needs_input`；`Stop`/`Notification idle_prompt` → `idle`；进程死 → `exited`。`SessionStart` 是异步 hook，晚到时不得把正在跑的回合改回 idle（用回合标记区分）。`attached`（订阅者 > 0）只叠加徽标，不改变基态。`exited` 以 `SessionEnd` hook 为主信号（立即置位并记退出码），500ms 轮询为无 hook 数据时的安全网；状态机幂等。
+- **`/clear` 漂移**：TUI 内执行 `/clear` 后 Claude Session ID 变更，metadata 过期。M1 用 30 s 轮询（仅在有 `running` 会话时）：只有当**本会话自己的 Claude Session ID 已不被存活 CLI 持有**（`/clear` 确已发生）才漂移，且不接管其他记录已拥有的对话（否则两行会显示同一份历史）。对账时以 pane 自己的 CLI holder（`~/.claude/sessions/<pane_pid>.json`）为准修正记录；重启时强制以 transcript 现状为准选 `--resume` 目标。
 - **退出**：`pane_dead` → `capture-pane -p -e` 回填 RingBuffer（若缓冲区不足）→ 记录退出码 → 保留元数据。
 - **主动关闭**（`tui.close`，A1）：只对 `running` 生效；杀 tmux、停 runtime，记录/行保留为 `exited`（已知时记退出码），可 Restart，Transcript 不动（C5）。`not_running` 表示已经退出；删除（`tui.delete`）才移除记录。
 - **重启**：仅 `exited` 可重启；默认 `--resume <Claude Session ID>`（以对账后的实况为准，见上条）；“新对话”换新 Claude Session ID；重启前杀掉残留 tmux。服务重启不自动 resume 最后对话：对账完成即列在列表，用户手动 Attach。
 - **对账**（启动时）：
-  - tmux 存活 → 重连 + `capture-pane` 回填（重接一次 pipe-pane，旧 daemon 的 `cat` 先移除）；
+  - tmux 存活 → 以 pane pid 的 CLI holder 修正该记录拥有的 Claude Session ID，再重连 + `capture-pane` 回填（重接一次 pipe-pane，旧 daemon 的 `cat` 先移除）；
   - tmux 已死 → `exited`；死 pane 墓碑 → 记退出码后清理；
   - 无元数据的 `ccui_*` → 收养（读 `pane_current_path`，生成名称；id 取 `ccui_<uuid>` 的 UUID）；
   - 超过 7 天的 `exited` → 清理；
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
 - **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、名称、cwd、创建时间、状态、Claude Session ID，以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。M1 **不含 settings token**（hooks 在 M2），M2 以附加字段加入、版本仍为 1。Transcript 仍是消息的唯一 store。
+- **列表（一段对话一行）**：TUI Session 拥有其 Claude Session ID，而 SDK catalogue 对同一 transcript 也会列出一行（composer）。合并时把该 SDK 行标上 `linkedSessionId`（指向 TUI 行）：客户端列表隐藏它，打开它的 id（通知、链接、旧 hash）时归一化到 TUI 行。已退出的 TUI 行不参与链接（它的 claim 不可信，不能遮住可能被终端 CLI 使用的会话）。
+- **外部 TUI 行**：某个 transcript 正被一个**终端 TUI**（holder `entrypoint` 不是 `sdk-ts`）持有、且没有 claude-ui TUI 记录拥有它时，这一行以 `mode: "tui"` + `externalTui` 出现在列表（状态取 holder 的 `busy`/`waiting`/`idle`）：网页里只读 transcript，不能 attach（PTY 在终端手里），也不提供 Restart/Close/Delete。终端退出后它回到普通 SDK 行，可用 Continue in TUI 恢复成 claude-ui TUI。claude-ui 自己的 TUI Session 行优先于该转换。
+- **Continue in TUI**：SDK/composer 行可在会话菜单里用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`、SDK 会话）持有时拒绝（`session_running`），需先退出它。
 
 ## 6. 数据流
 

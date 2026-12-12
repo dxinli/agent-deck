@@ -69,8 +69,8 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
       managers.push(first);
       await first.start();
       const row = (id: string) => first.list().find((r) => r.id === id);
-      expect(row(sid)?.state).toBe("running");
-      expect(row(stray)?.state).toBe("running"); // adopted
+      expect(row(sid)?.state).toBe("idle");
+      expect(row(stray)?.state).toBe("idle"); // adopted
       // The session was re-piped (unpipe, then one pipe-pane to its own FIFO on this daemon's server): the probe read it back.
       expect(tmuxRun(["display-message", "-t", tmuxNameOf(sid), "-p", "#{pane_dead}"]).stdout.trim()).toBe("0");
       // The registry saved the adopted row and the running one.

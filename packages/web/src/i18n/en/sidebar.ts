@@ -1,6 +1,7 @@
 export default {
   // session-actions.tsx
   "sidebar.action.rename": "Rename",
+  "sidebar.action.openTui": "Continue in TUI",
   "sidebar.action.unarchive": "Unarchive",
   "sidebar.action.archive": "Archive",
   "sidebar.action.copySessionId": "Copy session ID",

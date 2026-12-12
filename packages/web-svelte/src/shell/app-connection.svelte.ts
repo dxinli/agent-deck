@@ -109,6 +109,13 @@ export function createConn(app: App): ConnSlice {
   /** The mode of a known session (the list row, or the created session's info): one derivation shared by the connection,
    *  the workspace and the follows. A TUI Session has no SessionView (C1). */
   const modeOf = (id: string | undefined): "sdk" | "tui" | undefined => (id ? infos[id]?.mode ?? list.find((s) => s.id === id)?.mode : undefined);
+  /** The row an open shows: the SDK catalogue's row of a TUI Session's transcript links to the TUI row that owns the
+   *  conversation, so a notification, a link or an old hash naming the transcript lands on the TUI Session. */
+  const resolveId = (id: string | undefined): string | undefined => {
+    if (!id) return id;
+    const owner = list.find((s) => s.id === id)?.linkedSessionId;
+    return owner && list.some((s) => s.id === owner) ? owner : id;
+  };
 
   // Which sessions this page follows and how (hold, background, resync, paging); `views` mirrors its views. The shell performs the effects of its events.
   const follows = createSessionFollow({
@@ -371,10 +378,10 @@ export function createConn(app: App): ConnSlice {
     // Picks up sessions started in the terminal CLI meanwhile.
     const onFocus = () => void refreshList();
     window.addEventListener("focus", onFocus);
-    // Notification click (sw.js): open the session at the bottom.
+    // Notification click (sw.js): open the session at the bottom. A TUI Session's transcript id opens its TUI row.
     const onWorkerMessage = (e: MessageEvent) => {
       if (e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
-      const id: string = e.data.sessionId;
+      const id = resolveId(e.data.sessionId) ?? e.data.sessionId;
       app.ws.open(id);
       if (typeof e.data.backPart === "string") return void (app.asides.revealBack = { sessionId: id, partId: e.data.backPart });
       app.ws.bumpScroll(id);
@@ -608,6 +615,7 @@ export function createConn(app: App): ConnSlice {
     },
     forget,
     modeOf,
+    resolveId,
     perform,
     globalKey,
     async checkUpdate() {

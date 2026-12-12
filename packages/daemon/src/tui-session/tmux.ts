@@ -208,6 +208,16 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     async capturePane(name: string): Promise<string> {
       return exec(["capture-pane", "-t", name, "-p", "-e"]);
     },
+    /** The pane's process id: its Claude CLI's holder file (`~/.claude/sessions/<pid>.json`) names the conversation it
+     *  is really in. Undefined when the pane is gone or tmux answers no pid. */
+    async panePid(name: string): Promise<number | undefined> {
+      try {
+        const out = (await exec(["display-message", "-t", name, "-p", "#{pane_pid}"])).trim();
+        return /^\d+$/.test(out) ? Number(out) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     async killSession(name: string): Promise<void> {
       await exec(["kill-session", "-t", name]);
     },

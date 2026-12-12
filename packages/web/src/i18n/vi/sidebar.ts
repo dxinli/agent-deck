@@ -3,6 +3,7 @@ import type { Messages } from "../../i18n.ts";
 export default {
   // session-actions.tsx
   "sidebar.action.rename": "Đổi tên",
+  "sidebar.action.openTui": "Tiếp tục trong TUI",
   "sidebar.action.unarchive": "Bỏ lưu trữ",
   "sidebar.action.archive": "Lưu trữ",
   "sidebar.action.copySessionId": "Sao chép ID phiên",

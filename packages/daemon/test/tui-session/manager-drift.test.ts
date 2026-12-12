@@ -72,7 +72,7 @@ describe("the /clear drift watcher", () => {
     const floor = (s.transcript.newestHeldFor as unknown as { mock: { calls: [string, number][] } }).mock.calls[0]![1];
     expect(floor).toBeLessThan(Date.now() - 60_000); // far below now: the session was created at epoch-ish 1000
     // The row keeps running (drift is metadata only; no wire frame is needed).
-    expect(s.manager.list()[0]!.state).toBe("running");
+    expect(s.manager.list()[0]!.state).toBe("idle");
   });
 
   it("a newer transcript no live CLI holds (a sibling conversation) is not picked", async () => {
@@ -82,7 +82,7 @@ describe("the /clear drift watcher", () => {
     s.state.newest = C; // not held
     await new Promise((r) => setTimeout(r, 50)); // several ticks
     expect(s.rows()[0]!.claudeSessionId).toBe(before);
-    expect(s.manager.list()[0]!.state).toBe("running");
+    expect(s.manager.list()[0]!.state).toBe("idle");
   });
 
   it("close() stops the watcher", async () => {
@@ -107,6 +107,32 @@ describe("the /clear drift watcher", () => {
     s.state.held.add(id);
     await new Promise((r) => setTimeout(r, 50));
     expect(s.rows()[0]!.claudeSessionId).toBe(id);
+  });
+
+  it("a sibling TUI Session's newer transcript is never adopted (two rows would show one history)", async () => {
+    const s = setup();
+    await s.manager.create({ cwd: ROOT, name: "one" });
+    await s.manager.create({ cwd: ROOT, name: "two" });
+    const [one, two] = s.rows();
+    s.state.newest = two!.claudeSessionId;
+    s.state.held.add(one!.claudeSessionId);
+    s.state.held.add(two!.claudeSessionId);
+    await new Promise((r) => setTimeout(r, 50));
+    const after = (id: string) => s.rows().find((r) => r.sessionId === id)!.claudeSessionId;
+    expect(after(one!.sessionId)).toBe(one!.claudeSessionId);
+    expect(after(two!.sessionId)).toBe(two!.claudeSessionId);
+  });
+
+  it("a row whose own CLI still holds its conversation does not drift to another held transcript", async () => {
+    const s = setup();
+    await s.manager.create({ cwd: ROOT, name: "demo" });
+    const own = s.rows()[0]!.claudeSessionId;
+    // The CLI holds this pane's conversation (no /clear), and a newer transcript another CLI holds is not ours.
+    s.state.newest = B;
+    s.state.held.add(own);
+    s.state.held.add(B);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.rows()[0]!.claudeSessionId).toBe(own);
   });
 });
 
