@@ -10,7 +10,7 @@ Feature: Create worktree modal
     Then the menu of the scratch project has "create-worktree" and not "new-worktree"
     And I capture "desktop project menu"
     When I press "Escape"
-    And I click the new worktree button of the scratch project
+    And I choose New worktree from the scratch project's menu
     Then the Create worktree modal is open
     When I open the "name" tab of the modal
     And I type the worktree name "feat/x"

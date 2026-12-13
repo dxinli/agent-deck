@@ -45,6 +45,14 @@ const menuOpen = async (title: string) => {
   await settle(0);
   await settle(0);
 };
+/** The project row lists no actions: New session is in its right-click menu. */
+const newSessionIn = async (cwd: string) => {
+  page.el.querySelector<HTMLElement>(`[data-cwd="${cwd}"] h3`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await settle(0);
+  [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-new-session"]')].at(-1)!.click();
+  flushSync();
+  await settle(0);
+};
 
 beforeEach(() => {
   resetFakeDaemon();
@@ -68,10 +76,12 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
     replies["session.list"] = sideList;
     page = renderApp();
     await settle();
-    const button = cwd ? document.querySelector<HTMLElement>(`[data-cwd="${cwd}"] [data-testid="project-new-session"]`) : document.querySelector<HTMLElement>('[data-testid="tab-new"]');
-    button!.click();
-    flushSync();
-    await settle(0);
+    if (cwd) await newSessionIn(cwd);
+    else {
+      document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+      flushSync();
+      await settle(0);
+    }
   };
   const chip = () => document.querySelector<HTMLElement>('[data-testid="project-chip"]')!;
 
@@ -119,9 +129,7 @@ describe("TUI actions in the shell (R15)", () => {
   it("starting a new session creates a TUI session named after its folder", async () => {
     page = renderApp();
     await settle();
-    document.querySelector<HTMLElement>('[data-cwd="/p/demo"] [data-testid="project-new-session"]')!.click();
-    flushSync();
-    await settle(0);
+    await newSessionIn("/p/demo");
     const box = document.querySelector<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
     box.value = "hello";
     box.dispatchEvent(new Event("input", { bubbles: true }));
@@ -135,9 +143,7 @@ describe("TUI actions in the shell (R15)", () => {
     replies["fs.upload"] = { path: "/uploads/u-1/image-1.png" };
     page = renderApp();
     await settle();
-    document.querySelector<HTMLElement>('[data-cwd="/p/demo"] [data-testid="project-new-session"]')!.click();
-    flushSync();
-    await settle(0);
+    await newSessionIn("/p/demo");
     const box = document.querySelector<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
     const file = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
     const paste = new Event("paste", { bubbles: true, cancelable: true });

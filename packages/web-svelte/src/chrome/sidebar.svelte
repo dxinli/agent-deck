@@ -10,7 +10,6 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
-  import GitBranchPlusIcon from "@lucide/svelte/icons/git-branch-plus";
   import HouseIcon from "@lucide/svelte/icons/house";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
@@ -18,7 +17,6 @@
   import SquarePenIcon from "@lucide/svelte/icons/square-pen";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import UsersIcon from "@lucide/svelte/icons/users";
-  import XIcon from "@lucide/svelte/icons/x";
   import { cn } from "@web/lib/utils";
   import type { CleanupScope } from "@web/cleanup.ts";
   import { ringLocate } from "@web/locate.ts";
@@ -656,7 +654,7 @@
         {#snippet groupToggle({ props }: { props: Attrs })}
           <button
             {...props}
-            class="flex h-7 w-full items-center gap-2 rounded-md pr-1.5 pl-1.5 text-left max-md:pr-26 pointer-coarse:pr-38 max-md:pointer-coarse:pr-26 text-muted-foreground text-sm outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none max-md:h-11"
+            class="flex h-7 w-full items-center gap-2 rounded-md pr-1.5 pl-1.5 text-left max-md:pr-14 text-muted-foreground text-sm outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none max-md:h-11"
             aria-expanded={open}
             aria-label={sidesLabel ? t("sidebar.sidesNames", { name: pname(g.cwd), count: g.sides!.length, sides: groupSides.map((x) => x.title).join(", ") }) : sideOf(g.cwd) ? `${pname(g.cwd)} (${sideOf(g.cwd)!.label})` : undefined}
             onclick={() => toggle(groupKey(g))}
@@ -679,26 +677,16 @@
         <section data-testid="session-group" data-cwd={g.cwd}>
           <RowContextMenu testId="group-menu" entries={groupMenu(g, "group-menu-")}>
             {#snippet children({ props })}
-              <h3 {...props} class="group/project relative">
+              <h3 {...props} class="relative">
                 <Tip trigger={groupToggle} tip={groupTip} />
-                <!-- OpenCode project row actions: shown on hover or focus; always on touch screens (no hover there), any width. -->
-                <span class={cn("absolute inset-y-0 right-0.5 flex items-center gap-0.5 opacity-100 transition-opacity group-focus-within/project:opacity-100 group-hover/project:opacity-100 motion-reduce:transition-none md:opacity-0 max-md:gap-2 pointer-coarse:gap-2 pointer-coarse:opacity-100", OVERLAY)}>
-                  {#if onNewWorktree && !isNarrow.current && canWorktree(g.cwd)}
-                    <IconButton label={sidesOf(g).length ? t("sidebar.createWorktreeInSide", { name: pname(g.cwd), side: sideOf(g.cwd)?.label ?? lastSegment(g.cwd) }) : t("sidebar.createWorktreeIn", { name: pname(g.cwd) })} onClick={(e) => onNewWorktree(g.cwd, e.shiftKey)} testId="project-new-worktree" class="size-6">
-                      <GitBranchPlusIcon />
-                    </IconButton>
-                  {/if}
-                  <IconButton label={t("sidebar.newSessionIn", { name: pname(g.cwd) })} onClick={() => onNew(g.cwd)} testId="project-new-session" class="size-6">
-                    <SquarePenIcon />
-                  </IconButton>
-                  {#if isNarrow.current}
+                <!-- Touch has no right-click: the kebab opens the same project menu (New session, Create worktree,
+                     Remove…). On a desktop the row lists no actions: its right-click menu has them, and the right edge
+                     stays the collapse chevron's. -->
+                {#if isNarrow.current}
+                  <span class="absolute inset-y-0 right-0.5 flex items-center gap-2">
                     <RowMenu label={pname(g.cwd)} testId="project-menu" entries={groupMenu(g, "project-menu-")} />
-                  {:else}
-                    <IconButton label={t("sidebar.removeNamedFromList", { name: pname(g.cwd) })} onClick={() => (g.repo ? onRemove(g.cwd, g.members) : onRemove(g.cwd))} testId="project-remove" class="size-6">
-                      <XIcon />
-                    </IconButton>
-                  {/if}
-                </span>
+                  </span>
+                {/if}
               </h3>
             {/snippet}
           </RowContextMenu>
@@ -771,7 +759,7 @@
                           </span>
                         </span>
                       {:else}
-                        <span class={cn("absolute inset-y-0 right-0.5 flex items-center opacity-100 transition-opacity group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 motion-reduce:transition-none md:opacity-0 max-md:gap-2 pointer-coarse:gap-2 pointer-coarse:opacity-100", OVERLAY)}>
+                        <span class={cn("absolute inset-y-0 right-7 flex items-center opacity-100 transition-opacity group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 motion-reduce:transition-none md:opacity-0 md:invisible md:group-hover/worktree:visible md:group-focus-within/worktree:visible max-md:gap-2 pointer-coarse:gap-2 pointer-coarse:opacity-100 pointer-coarse:visible", OVERLAY)}>
                           <IconButton label={t("sidebar.newSessionIn", { name: label })} onClick={() => onNew(r.path)} disabled={busy} testId="worktree-new-session" class="size-6">
                             <SquarePenIcon />
                           </IconButton>

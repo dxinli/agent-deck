@@ -141,13 +141,12 @@ it("groups collapse and the collapsed state survives a reload", async () => {
   expect(r.rows()).toHaveLength(4);
 });
 
-it("project actions and Open project are visible and 44px on touch screens of any width (no hover there)", async () => {
+it("a project row lists no inline actions on a desktop; Open project stays 44px on touch screens", async () => {
   const { el } = await render();
+  const g = el.querySelector<HTMLElement>('[data-cwd="/home/u/web"]')!;
+  for (const id of ["project-new-worktree", "project-new-session", "project-remove", "project-menu"]) expect(g.querySelector(`[data-testid="${id}"]`)).toBeNull();
   // jsdom has no media queries: the classes are the contract (same convention as quick-open, toolbar).
-  const actions = el.querySelector<HTMLElement>('[data-cwd="/home/u/web"] [data-testid="project-new-session"]')!.parentElement!;
-  expect(actions.className).toContain("pointer-coarse:opacity-100");
-  for (const id of ["project-new-session", "project-remove", "open-project"])
-    expect(el.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.className).toContain("pointer-coarse:size-11");
+  expect(el.querySelector<HTMLElement>('[data-testid="open-project"]')!.className).toContain("pointer-coarse:size-11");
 });
 
 it("archived sessions are hidden; the archived filter shows only them under an \"Archived sessions\" caption and offers Unarchive", async () => {
@@ -378,16 +377,20 @@ describe("worktrees", () => {
 
   
 
-  it("a git project has Create worktree: click opens the modal (quick false), Shift+click creates at once (quick true); a non-git project has none", async () => {
+  it("a git project has Create worktree in its group menu (the modal); a non-git project has none", async () => {
     const { el, onNewWorktree } = await render(props);
-    const btn = () => el.querySelector<HTMLElement>('[data-testid="session-group"][data-cwd="/home/u/web"] [data-testid="project-new-worktree"]')!;
-    expect(btn().getAttribute("aria-label")).toBe("Create worktree in web (Shift+click: new worktree with a generated name)");
-    btn().click(); await settle();
+    expect(el.querySelector('[data-testid="project-new-worktree"]')).toBeNull();
+    el.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="group-menu-create-worktree"]')!.click(); await settle();
     expect(onNewWorktree).toHaveBeenLastCalledWith("/home/u/web", false);
-    btn().dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); await settle();
-    expect(onNewWorktree).toHaveBeenLastCalledWith("/home/u/web", true);
+    await closeMenu();
+    root!.unmount(); await settle();
     const plain = await render({ worktrees: {} });
-    expect(plain.el.querySelector('[data-testid="project-new-worktree"]')).toBeNull();
+    plain.el.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[data-testid="group-menu-create-worktree"]')).toBeNull();
+    await closeMenu();
   });
 
   it("a hand-made worktree row has the Trash button and Delete worktree…; the local row, outside-roots and locked ones have neither", async () => {
@@ -628,12 +631,16 @@ describe("one repository on several Sides is one group (GH-591)", () => {
     expect(onNewWorktree).toHaveBeenLastCalledWith(ssh, false);
   });
 
-  it("the header + worktree button keeps the primary Side and names it", async () => {
+  it("the group menu's Create worktree keeps the primary Side and names it", async () => {
     const { el, onNewWorktree } = await render(props);
-    const btn = el.querySelector<HTMLElement>('[data-testid="project-new-worktree"]')!;
-    expect(btn.getAttribute("aria-label")).toBe("Create worktree in app on macOS (Shift+click: new worktree with a generated name)");
-    btn.click(); await settle();
+    el.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="group-menu-create-worktree-0"]')).not.toBeNull());
+    const item = document.querySelector<HTMLElement>('[data-testid="group-menu-create-worktree-0"]')!;
+    expect(squash(item.textContent)).toContain("macOS");
+    item.click(); await settle();
     expect(onNewWorktree).toHaveBeenLastCalledWith(mac, false);
+    await closeMenu();
   });
 
   it("the group's Clean up covers the whole repository; a non-primary main row has its own Clean up for that project", async () => {
@@ -687,11 +694,16 @@ describe("one repository on several Sides is one group (GH-591)", () => {
     expect(el.querySelectorAll('[data-testid="sidebar-side-action"]')).toHaveLength(1);
   });
 
-  it("the header's Remove and Project settings: Remove covers every project, settings is the primary's", async () => {
+  it("the group menu's Remove covers every project; the row lists no inline Remove", async () => {
     const { el, onRemove, onProjectSettings } = await render(props);
-    el.querySelector<HTMLElement>('[data-testid="project-remove"]')!.click(); await settle();
+    expect(el.querySelector('[data-testid="project-remove"]')).toBeNull();
+    el.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="group-menu-remove"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[data-testid="group-menu-remove"]')!.click(); await settle();
     expect(onRemove).toHaveBeenCalledWith(mac, [mac, wsl, ssh]);
     expect(onProjectSettings).not.toHaveBeenCalled();
+    await closeMenu();
   });
 
   it("the options menu offers merging with several Sides, toggles it, keeps the choice, and shows today's groups when off", async () => {
@@ -775,7 +787,7 @@ describe("one repository on several Sides is one group (GH-591)", () => {
   });
 });
 
-describe("project row below md (GH-132): name, chevron and New session inline; the rest in a ... menu", () => {
+describe("project row below md: the kebab lists the project's actions", () => {
   const wts: Worktree[] = [{ path: "/home/u/web", branch: "main", main: true }];
   const mm = window.matchMedia;
   afterEach(() => {
@@ -786,20 +798,20 @@ describe("project row below md (GH-132): name, chevron and New session inline; t
   };
   const group = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-testid="session-group"][data-cwd="/home/u/web"]')!;
 
-  it("narrow: only New session stays inline, New worktree and Remove move into the menu and still work", async () => {
+  it("narrow: the kebab is the only project action; its menu has New session, Create worktree and Remove", async () => {
     narrow(true);
     const { el, onNew, onNewWorktree, onRemove } = await render({ worktrees: { "/home/u/web": wts } });
     const g = group(el);
-    expect(g.querySelector('[data-testid="project-new-session"]')).not.toBeNull();
+    expect(g.querySelector('[data-testid="project-new-session"]')).toBeNull();
     expect(g.querySelector('[data-testid="project-new-worktree"]')).toBeNull();
     expect(g.querySelector('[data-testid="project-remove"]')).toBeNull();
-    g.querySelector<HTMLElement>('[data-testid="project-new-session"]')!.click(); await settle();
-    expect(onNew).toHaveBeenCalledWith("/home/u/web");
     const trigger = g.querySelector<HTMLElement>('[data-testid="project-menu"]')!;
     expect(trigger.getAttribute("aria-label")).toBe("Actions for web");
     expect(trigger.className).toContain("max-md:size-11");
     trigger.click(); await settle();
-    expect(document.querySelector('[data-testid="project-menu-create-worktree"]')).not.toBeNull();
+    document.querySelector<HTMLElement>('[data-testid="project-menu-new-session"]')!.click(); await settle();
+    expect(onNew).toHaveBeenCalledWith("/home/u/web");
+    await pointerOpen(g.querySelector<HTMLElement>('[data-testid="project-menu"]')!);
     document.querySelector<HTMLElement>('[data-testid="project-menu-create-worktree"]')!.click(); await settle();
     expect(onNewWorktree).toHaveBeenLastCalledWith("/home/u/web", false);
     await pointerOpen(g.querySelector<HTMLElement>('[data-testid="project-menu"]')!);
@@ -811,7 +823,8 @@ describe("project row below md (GH-132): name, chevron and New session inline; t
     narrow(true);
     const { el } = await render({ worktrees: {} });
     const g = group(el);
-    expect(g.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.className).toContain("max-md:pr-26");
+    // Room for the one kebab below md (44 px), no more.
+    expect(g.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.className).toContain("max-md:pr-14");
     await pointerOpen(g.querySelector<HTMLElement>('[data-testid="project-menu"]')!);
     expect(document.querySelector('[data-testid="project-menu-create-worktree"]')).toBeNull();
     expect(document.querySelector('[data-testid="project-menu-remove"]')).not.toBeNull();
@@ -884,29 +897,32 @@ describe("project row below md (GH-132): name, chevron and New session inline; t
     expect(text("/home/u/web/.claude/worktrees/b")).toBe("bob/fix");
   });
 
-  it("the row switches layout when the viewport crosses md", async () => {
+  it("the row switches layout when the viewport crosses md: a kebab below md only, no inline actions at either size", async () => {
     let on = true;
     const listeners = new Set<() => void>();
     window.matchMedia = (() => ({ get matches() { return on; }, media: "", addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) })) as never;
     const { el } = await render({ worktrees: { "/home/u/web": wts } });
     const g = group(el);
     expect(g.querySelector('[data-testid="project-menu"]')).not.toBeNull();
-    expect(g.querySelector('[data-testid="project-remove"]')).toBeNull();
+    expect(g.querySelector('[data-testid="project-new-session"]')).toBeNull();
     on = false;
     await listeners.forEach((f) => f()); await settle();
     expect(g.querySelector('[data-testid="project-menu"]')).toBeNull();
-    expect(g.querySelector('[data-testid="project-remove"]')).not.toBeNull();
+    for (const id of ["project-new-worktree", "project-new-session", "project-remove"]) expect(g.querySelector(`[data-testid="${id}"]`)).toBeNull();
     on = true;
     await listeners.forEach((f) => f()); await settle();
     expect(g.querySelector('[data-testid="project-menu"]')).not.toBeNull();
   });
 
-  it("wide: unchanged, three inline buttons and no menu", async () => {
+  it("wide: no inline actions and no kebab; the right-click menu has them", async () => {
     narrow(false);
     const { el } = await render({ worktrees: { "/home/u/web": wts } });
     const g = group(el);
-    for (const id of ["project-new-worktree", "project-new-session", "project-remove"]) expect(g.querySelector(`[data-testid="${id}"]`)).not.toBeNull();
-    expect(g.querySelector('[data-testid="project-menu"]')).toBeNull();
+    for (const id of ["project-new-worktree", "project-new-session", "project-remove", "project-menu"]) expect(g.querySelector(`[data-testid="${id}"]`)).toBeNull();
+    g.querySelector<HTMLElement>('[data-testid="group-toggle"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[data-testid="group-menu-new-session"]')).not.toBeNull();
+    await closeMenu();
   });
 });
 

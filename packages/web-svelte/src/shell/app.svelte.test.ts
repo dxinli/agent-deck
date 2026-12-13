@@ -147,6 +147,15 @@ const toast = () => el.querySelector<HTMLElement>('[data-testid="toast"]');
 const toastEl = () => el.querySelector<HTMLElement>('[data-testid="toast"]');
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 40)));
 const ctx = (target: Element) => act(async () => void target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+/** A project row lists no actions: open its right-click menu and pick one entry (New session, Remove from list…). */
+const projectMenu = async (cwd: string, id: string) => {
+  await ctx(el.querySelector(`[data-cwd="${cwd}"] h3`)!);
+  await settleDom();
+  await act(async () => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!.click());
+  await settleDom();
+};
+const newSessionIn = (cwd: string) => projectMenu(cwd, "group-menu-new-session");
+const removeProject = (cwd: string) => projectMenu(cwd, "group-menu-remove");
 const rerender = async () => {
   root.unmount(); await settleDom();
   root = createRoot(el);
@@ -314,11 +323,9 @@ it("a file found by the palette opens in the files panel", async () => {
 });
 
 it("New session in a project focuses the first prompt, also when the new-session tab is already open", async () => {
-  const pencil = () => el.querySelector<HTMLElement>('[data-testid="project-new-session"]')!;
   const prompt = () => el.querySelector<HTMLElement>('[data-testid="new-session-tab"] textarea');
   for (let i = 0; i < 2; i++) {
-    pencil().focus();
-    pencil().click(); await settleDom();
+    await newSessionIn("/p/demo");
     await (new Promise((r) => setTimeout(r, 50))); await settleDom();
     expect(document.activeElement).toBe(prompt());
   }
@@ -485,7 +492,7 @@ it("an SDK message the adapter does not know shows as a short muted line, not as
 
 it("Remove project asks first; Cancel keeps it, Remove sends project.remove", async () => {
   const removeSent = () => sent.filter((m) => m.type === "project.remove");
-  const remove = () => act(async () => el.querySelector<HTMLElement>('[data-testid="project-remove"]')!.click());
+  const remove = () => removeProject("/p/demo");
   sent.length = 0;
   await remove();
   const dialog = () => document.querySelector('[data-testid="remove-project-dialog"]');
@@ -499,7 +506,7 @@ it("Remove project asks first; Cancel keeps it, Remove sends project.remove", as
 });
 
 const openNewTab = async () => {
-  el.querySelector<HTMLElement>('[data-testid="project-new-session"]')!.click(); await settleDom();
+  await newSessionIn("/p/demo");
   await (new Promise((r) => setTimeout(r, 50))); await settleDom();
 };
 const newPrompt = () => el.querySelector<HTMLElement>('[data-testid="new-session-tab"] textarea');
@@ -543,7 +550,7 @@ it.each([
     const below = order[removeAt + 1]!;
     // The daemon's list after the remove arrives before the dialog's close finishes.
     if (listFirst) replies["session.list"] = { sessions: rows.filter((s) => s.cwd !== removed), projects: order.filter((c) => c !== removed) };
-    el.querySelector<HTMLElement>(`[data-cwd="${removed}"] [data-testid="project-remove"]`)!.click(); await settleDom();
+    await removeProject(removed);
     document.querySelector<HTMLElement>('[data-testid="remove-project-confirm"]')!.click(); await settleDom();
     await (new Promise((r) => setTimeout(r, 50))); await settleDom();
     if (listFirst) expect(el.querySelector(`[data-cwd="${removed}"]`)).toBeNull();
@@ -1626,28 +1633,6 @@ describe("worktrees", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-  it("Shift+click on Create worktree creates at once with a generated name: the new-session tab held, then in the new worktree", async () => {
-    let done!: (r: unknown) => void;
-    const listed = { sessions: [session], projects: ["/p/demo"], worktrees: { "/p/demo": [main] } };
-    const restore = await remount({
-      "session.list": listed,
-      "worktree.create": () => new Promise((r) => (done = r)),
-    });
-    const from = sent.length;
-    try {
-      el.querySelector<HTMLElement>('[data-testid="project-new-worktree"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); await settleDom();
-      expect(sent.slice(from).filter((m) => m.type === "worktree.create")).toEqual([{ type: "worktree.create", cwd: "/p/demo" }]);
-      expect(collapse(el.querySelector('[data-testid="external-turn"]')?.textContent)).toBe("Creating worktree…");
-      replies["session.list"] = { ...listed, worktrees: { "/p/demo": [main, { path: managed, branch: "worktree-x", main: false }] } };
-      await done({ path: managed, branch: "worktree-x" }); await settleDom();
-      await act(async () => {});
-      expect(el.querySelector('[data-testid="worktree-chip"]')?.textContent).toContain("worktree-x");
-      expect(el.querySelector('[data-testid="external-turn"]')).toBeNull();
-    } finally {
-      restore();
-    }
-  });
-
   it("Remove worktree asks with the counts and removes on confirm; Esc returns focus to the button", async () => {
     const listed = { sessions: [session], projects: ["/p/demo"], worktrees: { "/p/demo": [main, { path: managed, branch: "worktree-x", main: false }] } };
     const restore = await remount({ "session.list": listed, "worktree.status": { uncommitted: 2, commits: 1, ahead: 1, safety: "has_work", branch: "worktree-x" }, "worktree.remove": { ignoredDeleted: 3 } });
@@ -1832,7 +1817,7 @@ describe("worktrees", () => {
     });
     const from = sent.length;
     try {
-      el.querySelector<HTMLElement>('[data-testid="project-new-worktree"]')!.click(); await settleDom();
+      await projectMenu("/p/demo", "group-menu-create-worktree");
       // The dialog is a lazy chunk (GH-775): it draws when the chunk has loaded.
       await vi.waitFor(() => expect(document.querySelector('[data-testid="create-worktree"]')).not.toBeNull(), { timeout: 10_000 });
       expect(document.querySelector('[data-testid="create-worktree"]')).not.toBeNull();
@@ -3076,7 +3061,7 @@ describe("GH-356 split view", () => {
     await sessionsChanged({}); await settleDom();
     await splitRight(S3);
     // The last project (no next row) has no tab open: the dialog hands the focus to the prompt box.
-    el.querySelector<HTMLElement>('[data-cwd="/p/other"] [data-testid="project-remove"]')!.click(); await settleDom();
+    await removeProject("/p/other");
     document.querySelector<HTMLElement>('[data-testid="remove-project-confirm"]')!.click(); await settleDom();
     await (new Promise((r) => setTimeout(r, 50))); await settleDom();
     expect(document.activeElement).toBe(activeSplit()!.querySelector('textarea[aria-label="Prompt"]'));
@@ -4084,7 +4069,7 @@ describe("GH-430: panels on the new-session tab", () => {
     const restore = await remount({ "session.list": TWO });
     try {
       const n = sent.length;
-      el.querySelector<HTMLElement>('[data-cwd="/p/other"] [data-testid="project-new-session"]')!.click(); await settleDom();
+      await newSessionIn("/p/other");
       await (new Promise((r) => setTimeout(r, 50))); await settleDom();
       expect(el.querySelector('[data-testid="new-session-tab"] [data-testid="project-chip"]')!.getAttribute("title")).toBe("/p/other");
       expect(callsSince(n, "fs.list")).toContainEqual({ type: "fs.list", path: "/p/other" });
@@ -4313,7 +4298,7 @@ describe("GH-430: panels on the new-session tab", () => {
       await wait(100);
       await clickId("dock-maximize");
       expect(el.querySelector("main")!.className.split(/\s+/)).toContain("hidden");
-      el.querySelector<HTMLElement>('[data-testid="project-new-session"]')!.click(); await settleDom();
+      await newSessionIn(el.querySelector<HTMLElement>('[data-testid="session-group"]')!.dataset.cwd!);
       await wait(100);
       expect(el.querySelector("main")!.className.split(/\s+/)).not.toContain("hidden");
     });

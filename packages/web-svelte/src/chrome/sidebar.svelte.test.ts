@@ -132,17 +132,23 @@ describe("session list", () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it("a known project with no sessions still has a group; its New session and Remove act on that project", () => {
+  it("a known project with no sessions still has a group; its right-click menu's New session and Remove act on that project", () => {
     const { q, groups, click, onNew, onRemove, onOpenProject } = render({ projects: ["/home/u/empty", "/home/u/web", "/home/u/api"] });
     expect(groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/empty", "/home/u/web", "/home/u/api"]);
     expect(groups()[0]!.textContent).toContain("No sessions yet");
-    const action = (cwd: string, id: string) => q(`[data-cwd="${cwd}"] [data-testid="${id}"]`);
-    expect(action("/home/u/empty", "project-new-session").getAttribute("aria-label")).toBe("New session in empty");
-    click(action("/home/u/empty", "project-new-session"));
+    const openMenu = (cwd: string) => {
+      q(`[data-cwd="${cwd}"] h3`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      flushSync();
+    };
+    // The newest popup: an earlier one of this render may still be mounted.
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    openMenu("/home/u/empty");
+    click(menuItem("group-menu-new-session"));
     expect(onNew).toHaveBeenCalledWith("/home/u/empty");
-    click(action("/home/u/api", "project-remove"));
+    openMenu("/home/u/api");
+    click(menuItem("group-menu-remove"));
     expect(onRemove).toHaveBeenCalledWith("/home/u/api");
-    // The action does not toggle the group.
+    // The menu action does not toggle the group.
     expect(q('[data-cwd="/home/u/api"] [data-testid="group-toggle"]').getAttribute("aria-expanded")).toBe("true");
     click(q('[data-testid="open-project"]'));
     expect(onOpenProject).toHaveBeenCalled();
@@ -281,13 +287,12 @@ describe("worktrees", () => {
     expect(document.querySelector('[data-path="/srv/web-far"] [data-testid="worktree-outside"]')).not.toBeNull();
   });
 
-  it("a git project has Create worktree: click opens the modal (quick false), Shift+click creates at once (quick true)", () => {
+  it("a git project has Create worktree in its right-click menu (the modal)", () => {
     const { q, onNewWorktree } = render(props);
-    const btn = q('[data-testid="project-new-worktree"]');
-    btn.click();
+    q('[data-cwd="/home/u/web"] h3').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    q('[data-testid="group-menu-create-worktree"]').click();
     expect(onNewWorktree).toHaveBeenLastCalledWith("/home/u/web", false);
-    btn.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
-    expect(onNewWorktree).toHaveBeenLastCalledWith("/home/u/web", true);
   });
 
   it("a hand-made worktree row has the Trash button; the local row and an outside-roots one have none", () => {

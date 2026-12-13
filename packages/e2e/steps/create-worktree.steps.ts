@@ -15,10 +15,10 @@ Given("the scratch project is a git repository with an origin", async ({ project
   makeRepoWithOrigin(project.path, join(runDir(), "origins", `${project.name}.git`));
 });
 
-When("I click the new worktree button of the scratch project", async ({ page, project }) => {
-  const r = row(page, project.path);
-  await r.hover();
-  await r.getByTestId("project-new-worktree").click({ timeout: 60_000 });
+When("I choose New worktree from the scratch project's menu", async ({ page, project }) => {
+  // The row lists no actions: its right-click menu has Create worktree…
+  await row(page, project.path).click({ button: "right" });
+  await page.getByTestId("group-menu-create-worktree").click({ timeout: 60_000 });
 });
 
 When("I choose {string} in the menu of the scratch project", async ({ page, project }, entry: string) => {

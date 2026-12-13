@@ -35,7 +35,10 @@ describe("Remove project", () => {
   it("asks first; Cancel keeps it, Remove sends project.remove", async () => {
     const removeSent = () => sent.filter((m) => m.type === "project.remove");
     const remove = async () => {
-      page.el.querySelector<HTMLElement>('[data-testid="project-remove"]')!.click();
+      // The project row lists no actions on a desktop: its right-click menu has Remove from list.
+      page.el.querySelector<HTMLElement>('[data-cwd="/p/demo"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await settle();
+      [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-remove"]')].at(-1)!.click();
       await settle();
     };
     const dialog = () => document.querySelector('[data-testid="remove-project-dialog"]');
