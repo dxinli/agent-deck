@@ -21,6 +21,7 @@ export default {
   // GH-17: Continue in SDK (an exited terminal conversation moves to the chat surface)
   "sidebar.action.continueInSdk": "Tiếp tục trong SDK",
   "sidebar.action.continueInSdkRunning": "Hãy đóng phiên trước",
+  "sidebar.action.continueInSdkExternalRunning": "Hãy thoát terminal trước",
   "sidebar.action.handoffBusy": "Một thao tác khác trên phiên này đang chạy; hãy thử lại.",
   "sidebar.action.handoffNotExited": "Hãy đóng phiên trước khi tiếp tục trong SDK.",
   "sidebar.action.handoffTerminalRunning": "Cuộc trò chuyện đang chạy trong terminal hoặc CLI khác; hãy thoát nó trước.",

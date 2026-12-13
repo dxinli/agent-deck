@@ -2,12 +2,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage, SessionListItem } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { transcriptFile } from "../../src/claude-catalogue.ts";
+import { linkTuiTranscripts } from "../../src/tui-session/list-link.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
-import type { TranscriptKind, TranscriptKinds } from "../../src/tui-session/transcript-kind.ts";
+import { createTranscriptKinds, type TranscriptKind, type TranscriptKinds } from "../../src/tui-session/transcript-kind.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { fifoPath } from "../../src/tui-session/fifo.ts";
@@ -68,7 +69,7 @@ const kindStore = (hooks: { onForce?: () => void; onFlush?: () => void } = {}) =
 };
 
 const setup = (o: Partial<TuiManagerOptions> = {}) => {
-  const dir = mkdtempSync(join(tmpdir(), "tui-handoff-"));
+  const dir = o.stateDir ?? mkdtempSync(join(tmpdir(), "tui-handoff-"));
   const broadcasts: ServerMessage[] = [];
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
   const manager = createTuiManager({
@@ -262,5 +263,186 @@ describe("tui.handoff (TUI → SDK)", () => {
     expect(existsSync(s.settingsPath(ID))).toBe(false);
     expect(existsSync(fifoPath(s.dir, ID))).toBe(false);
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
+  });
+});
+
+// GH-20: Continue in TUI. A create that resumes an SDK conversation is the reverse handoff: the same terminal record is
+// made, the persisted kind flips sdk -> tui only after it succeeds, the user title is kept, and one sessions.changed frame
+// names the old Claude Session ID and the new terminal Session ID. An ordinary resume broadcasts no handoff.
+describe("tui.create reverse handoff (SDK → TUI)", () => {
+  const sdkRow = (): SessionListItem => ({ id: CLAUDE, cwd: ROOT, state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: [], title: "My title", lastActivity: 1, archived: false, transcript: true });
+
+  it("flips kind sdk to tui before broadcasting, keeps the user title, and sends one handoff frame", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    K.calls.length = 0; // the seed itself, not this create
+    const s = setup({ kinds: K.store });
+    s.transcript(CLAUDE);
+
+    const result = await s.manager.create({ cwd: ROOT, name: "My title", resumeSessionId: CLAUDE, userTitle: true });
+
+    expect(result && "session" in result).toBe(true);
+    const session = (result as { session: { id: string; claudeSessionId: string } }).session;
+    // The persisted flip is the explicit one (a resume into a terminal is a handoff), not the automatic remember.
+    expect(K.calls).toEqual([`force:${CLAUDE}:tui`, "flush"]);
+    expect(K.map.get(CLAUDE)).toBe("tui");
+    // The new terminal record owns the same conversation and remembers that its title is user-set.
+    expect(session.claudeSessionId).toBe(CLAUDE);
+    expect(s.rows()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ sessionId: session.id, claudeSessionId: CLAUDE, name: "My title", userTitle: true });
+    // One sessions.changed, with the handoff identities; no plain create broadcast.
+    expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toEqual([{ type: "sessions.changed", handoff: { from: CLAUDE, to: session.id } }]);
+
+    // One conversation, one row: the SDK catalogue row links to the terminal row while it runs...
+    const runningRow = sdkRow();
+    linkTuiTranscripts([runningRow], s.manager.list());
+    expect(runningRow.linkedSessionId).toBe(session.id);
+    // ... and after the terminal exits (the row stays, kind tui, still no duplicate SDK row).
+    await s.manager.closeSession(session.id);
+    const exitedRow = sdkRow();
+    linkTuiTranscripts([exitedRow], s.manager.list());
+    expect(exitedRow.linkedSessionId).toBe(session.id);
+  });
+
+  it("an ordinary resume (kind tui, or not classified yet) sends the plain create broadcast", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "tui");
+    const s = setup({ kinds: K.store });
+    s.transcript(CLAUDE);
+    s.transcript(OTHER_CLAUDE);
+
+    const first = await s.manager.create({ cwd: ROOT, name: "Terminal", resumeSessionId: CLAUDE, userTitle: true });
+    const second = await s.manager.create({ cwd: ROOT, name: "Unclassified", resumeSessionId: OTHER_CLAUDE });
+    expect(first && "session" in first).toBe(true);
+    expect(second && "session" in second).toBe(true);
+
+    // Both are terminal conversations, but neither was an SDK one: no identity changed, no handoff frame.
+    expect(K.map.get(CLAUDE)).toBe("tui");
+    expect(K.map.get(OTHER_CLAUDE)).toBe("tui");
+    expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toEqual([{ type: "sessions.changed" }, { type: "sessions.changed" }]);
+  });
+
+  it("refuses while a live CLI holds the conversation (session_running): no kind flip, no record, no broadcast", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    K.calls.length = 0;
+    const s = setup({ kinds: K.store, transcript: probe({ heldByAny: async () => true }) });
+    s.transcript(CLAUDE);
+
+    expect(await s.manager.create({ cwd: ROOT, name: "busy", resumeSessionId: CLAUDE, userTitle: true })).toMatchObject({ code: "session_running" });
+
+    expect(K.map.get(CLAUDE)).toBe("sdk");
+    expect(K.calls).toEqual([]);
+    expect(s.manager.list()).toEqual([]);
+    expect(existsSync(join(s.dir, "tui-sessions.json"))).toBe(false);
+    expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toEqual([]);
+  });
+
+  it("serializes on the source: a second reverse handoff is busy while the first create runs", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const started = new Promise<void>((r) => (entered = r));
+    const run: TmuxRunner = async (argv) => {
+      if (argv.includes("-V")) return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("new-session")) {
+        entered();
+        await gate;
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    const s = setup({ kinds: K.store, run });
+    s.transcript(CLAUDE);
+
+    const first = s.manager.create({ cwd: ROOT, name: "first", resumeSessionId: CLAUDE, userTitle: true });
+    await started; // the first create is inside tmux new-session, its source marker set
+    expect(await s.manager.create({ cwd: ROOT, name: "second", resumeSessionId: CLAUDE })).toMatchObject({ code: "busy" });
+
+    release();
+    expect(await first).toMatchObject({ session: { claudeSessionId: CLAUDE } });
+    expect(s.manager.list()).toHaveLength(1);
+    expect(K.map.get(CLAUDE)).toBe("tui");
+  });
+
+  it("persists kind tui, so the next start keeps the resumed terminal row (the old upgrade gap)", async () => {
+    const kindsFile = join(mkdtempSync(join(tmpdir(), "tui-kinds-")), "transcript-kinds.json");
+    const kinds = createTranscriptKinds(kindsFile);
+    kinds.force(CLAUDE, "sdk");
+    kinds.flush();
+    const s = setup({ kinds });
+    s.transcript(CLAUDE);
+    const created = await s.manager.create({ cwd: ROOT, name: "My title", resumeSessionId: CLAUDE, userTitle: true });
+    const id = (created as { session: { id: string } }).session.id;
+
+    // The flip is persisted before the reply, so the crash repair on the next start never sees this record's kind as sdk.
+    expect(createTranscriptKinds(kindsFile).kind(CLAUDE)).toBe("tui");
+    await s.manager.closeSession(id);
+    s.manager.close();
+
+    const next = setup({ stateDir: s.dir, kinds: createTranscriptKinds(kindsFile), transcript: probe({ newestFor: async () => CLAUDE }) });
+    await next.manager.start();
+    expect(next.manager.list().map((r) => r.claudeSessionId)).toEqual([CLAUDE]);
+    expect(next.manager.list().map((r) => r.id)).toEqual([id]);
+  });
+});
+
+describe("tui.handoff (external terminal conversation → SDK, GH-22)", () => {
+  const located = (id: string, cwd = ROOT, transcript = true) => async (x: string) => (x === id ? { cwd, transcript } : undefined);
+
+  it("adopts an external conversation once no terminal holds it: flips kind sdk and broadcasts", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE) });
+
+    expect(await s.manager.handoff(CLAUDE)).toEqual({ sessionId: CLAUDE });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`, "flush"]);
+    expect(K.map.get(CLAUDE)).toBe("sdk");
+    // There is no TUI record to remove, and nothing to rename: an external conversation had no claude-ui title.
+    expect(s.manager.list()).toEqual([]);
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
+  });
+
+  it("refuses an external conversation a live terminal holds (terminal_running) and changes nothing", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE), transcript: probe({ heldBy: async () => true }) });
+
+    expect(await s.manager.handoff(CLAUDE)).toMatchObject({ code: "terminal_running" });
+    expect(K.calls).toEqual([]);
+    expect(K.map.get(CLAUDE)).toBe("tui");
+    expect(s.broadcasts.some((m) => m.type === "sessions.changed")).toBe(false);
+  });
+
+  it("refuses a conversation with no transcript (no_transcript) and one the catalogue does not know (session_not_found)", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const noFile = setup({ kinds: K.store, locateExternal: located(CLAUDE, ROOT, false) });
+    expect(await noFile.manager.handoff(CLAUDE)).toMatchObject({ code: "no_transcript" });
+    expect(K.calls).toEqual([]);
+
+    const unknown = setup({ kinds: K.store, locateExternal: async () => undefined });
+    expect(await unknown.manager.handoff(OTHER_CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([]);
+  });
+
+  it("adopts only a terminal conversation: an SDK kind, and an unknown kind with no terminal evidence, are session_not_found", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    const sdkKind = setup({ kinds: K.store, locateExternal: located(CLAUDE) });
+    expect(await sdkKind.manager.handoff(CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`]); // only the test's own flip
+
+    const unknown = setup({ kinds: K.store, locateExternal: located(OTHER_CLAUDE) });
+    expect(await unknown.manager.handoff(OTHER_CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`]);
+  });
+
+  it("an unknown kind held by a terminal is that terminal's live conversation (terminal_running)", async () => {
+    const K = kindStore();
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE), transcript: probe({ heldBy: async () => true }) });
+    expect(await s.manager.handoff(CLAUDE)).toMatchObject({ code: "terminal_running" });
+    expect(K.calls).toEqual([]);
   });
 });
