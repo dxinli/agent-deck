@@ -264,3 +264,62 @@ describe("tui.handoff (TUI → SDK)", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
   });
 });
+
+describe("tui.handoff (external terminal conversation → SDK, GH-22)", () => {
+  const located = (id: string, cwd = ROOT, transcript = true) => async (x: string) => (x === id ? { cwd, transcript } : undefined);
+
+  it("adopts an external conversation once no terminal holds it: flips kind sdk and broadcasts", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE) });
+
+    expect(await s.manager.handoff(CLAUDE)).toEqual({ sessionId: CLAUDE });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`, "flush"]);
+    expect(K.map.get(CLAUDE)).toBe("sdk");
+    // There is no TUI record to remove, and nothing to rename: an external conversation had no claude-ui title.
+    expect(s.manager.list()).toEqual([]);
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
+  });
+
+  it("refuses an external conversation a live terminal holds (terminal_running) and changes nothing", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE), transcript: probe({ heldBy: async () => true }) });
+
+    expect(await s.manager.handoff(CLAUDE)).toMatchObject({ code: "terminal_running" });
+    expect(K.calls).toEqual([]);
+    expect(K.map.get(CLAUDE)).toBe("tui");
+    expect(s.broadcasts.some((m) => m.type === "sessions.changed")).toBe(false);
+  });
+
+  it("refuses a conversation with no transcript (no_transcript) and one the catalogue does not know (session_not_found)", async () => {
+    const K = kindStore();
+    K.store.remember(CLAUDE, "tui");
+    const noFile = setup({ kinds: K.store, locateExternal: located(CLAUDE, ROOT, false) });
+    expect(await noFile.manager.handoff(CLAUDE)).toMatchObject({ code: "no_transcript" });
+    expect(K.calls).toEqual([]);
+
+    const unknown = setup({ kinds: K.store, locateExternal: async () => undefined });
+    expect(await unknown.manager.handoff(OTHER_CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([]);
+  });
+
+  it("adopts only a terminal conversation: an SDK kind, and an unknown kind with no terminal evidence, are session_not_found", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    const sdkKind = setup({ kinds: K.store, locateExternal: located(CLAUDE) });
+    expect(await sdkKind.manager.handoff(CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`]); // only the test's own flip
+
+    const unknown = setup({ kinds: K.store, locateExternal: located(OTHER_CLAUDE) });
+    expect(await unknown.manager.handoff(OTHER_CLAUDE)).toMatchObject({ code: "session_not_found" });
+    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`]);
+  });
+
+  it("an unknown kind held by a terminal is that terminal's live conversation (terminal_running)", async () => {
+    const K = kindStore();
+    const s = setup({ kinds: K.store, locateExternal: located(CLAUDE), transcript: probe({ heldBy: async () => true }) });
+    expect(await s.manager.handoff(CLAUDE)).toMatchObject({ code: "terminal_running" });
+    expect(K.calls).toEqual([]);
+  });
+});

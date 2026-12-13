@@ -247,6 +247,16 @@ describe("TUI actions in the shell (R15)", () => {
 
 describe("Continue in SDK (GH-17)", () => {
   const disabled = (n: HTMLElement) => n.hasAttribute("data-disabled") || n.getAttribute("aria-disabled") === "true";
+  const EXTERNAL = "33333333-3333-3333-3333-333333333333";
+  const externalRow = (state: "exited" | "running"): SessionListItem =>
+    ({
+      ...base(EXTERNAL, "External one"),
+      mode: "tui",
+      externalTui: true,
+      tuiState: state,
+      state: state === "exited" ? "idle" : state,
+      transcript: true,
+    }) as SessionListItem;
 
   it("appears for an exited terminal row and sends tui.handoff", async () => {
     replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
@@ -274,6 +284,51 @@ describe("Continue in SDK (GH-17)", () => {
     flushSync();
     await settle(0);
     expect(asks().some((m) => m.type === "tui.handoff")).toBe(false);
+  });
+
+  it("an external row offers Continue in SDK once its terminal exited; the row stays read-only otherwise", async () => {
+    const external = externalRow("exited");
+    replies["session.list"] = { sessions: [external], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("External one");
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item.textContent).toContain("Continue in SDK");
+    expect(disabled(item)).toBe(false);
+    // No Resume / Close session / Delete: the terminal owns the conversation.
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-close-session"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeFalsy();
+    item.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.handoff", sessionId: EXTERNAL }));
+  });
+
+  it("an external row with a live terminal disables Continue in SDK and sends nothing", async () => {
+    replies["session.list"] = { sessions: [externalRow("running")], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("External one");
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(disabled(item)).toBe(true);
+    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Exit the terminal first");
+    item.click();
+    flushSync();
+    await settle(0);
+    expect(asks().some((m) => m.type === "tui.handoff")).toBe(false);
+  });
+
+  it("an external handoff refusal shows readable copy naming the live terminal", async () => {
+    replies["session.list"] = { sessions: [externalRow("exited")], projects: ["/p/demo"] };
+    replies["tui.handoff"] = () => Promise.reject(Object.assign(new Error("running in a terminal"), { code: "terminal_running" }));
+    page = renderApp();
+    await settle();
+    await menuOpen("External one");
+    document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!.click();
+    flushSync();
+    await settle();
+    expect(page.el.textContent).toContain("That conversation is running in a terminal or another CLI; exit it first.");
   });
 
   it("a client that did not ask follows the broadcast: the open tab and the URL hash re-key in place", async () => {

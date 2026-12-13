@@ -20,9 +20,12 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
 
   it("carries tui.handoff and the handoff field on sessions.changed (GH-17)", () => {
     const request: ClientMessage = { reqId: "6", type: "tui.handoff", sessionId: "tui-id" };
+    // GH-22: the same request adopts an external conversation by its Claude Session ID (no TUI record).
+    const external: ClientMessage = { reqId: "7", type: "tui.handoff", sessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" };
     const result: TuiHandoffResult = { sessionId: "claude-id" };
     const changed: ServerMessage = { type: "sessions.changed", handoff: { from: "tui-id", to: "claude-id" } };
     expect(request.type).toBe("tui.handoff");
+    expect(external.sessionId).toBe("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     expect(result.sessionId).toBe("claude-id");
     expect(changed).toEqual({ type: "sessions.changed", handoff: { from: "tui-id", to: "claude-id" } });
   });

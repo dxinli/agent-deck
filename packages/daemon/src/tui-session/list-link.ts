@@ -36,7 +36,8 @@ export type LiveHolder = { sdk: boolean; status?: string };
  *  `knownTui` is the remembered set of transcripts that were terminal conversations (transcript-kind.ts). A terminal
  *  CLI deletes its holder when it exits, so without the set the row would fall back to the SDK catalogue's composer row.
  *  It stays a TUI row, `exited` (read-only; Continue in TUI can resume it). An SDK CLI holding the conversation right
- *  now keeps its composer row: it is live there, not in a terminal. */
+ *  now keeps its composer row: it is live there, not in a terminal. A handoff flips the remembered kind to `sdk`, which
+ *  removes it from `knownTui`: the next list is the SDK row, no longer marked external (GH-22). */
 export function markExternalTui(items: Iterable<SessionListItem>, holders: ReadonlyMap<string, LiveHolder>, ownedByTui: ReadonlySet<string>, knownTui: ReadonlySet<string> = new Set()): void {
   for (const s of items) {
     if (s.mode === "tui" || ownedByTui.has(s.id)) continue;

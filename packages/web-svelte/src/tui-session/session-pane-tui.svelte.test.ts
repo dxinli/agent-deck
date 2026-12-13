@@ -351,6 +351,8 @@ describe("the header's session menu (lifecycle only)", () => {
     await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, externalTui: true } });
     await flush();
     expect(el.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
+    // GH-22: no lifecycle menu at all, so no Continue in SDK here either.
+    expect(el.querySelector('[data-testid="action-handoff-sdk"]')).toBeFalsy();
   });
 });
 
