@@ -313,6 +313,31 @@ export function nestWorkers(items: SessionListItem[], archived: boolean) {
   return { top, workers };
 }
 
+/** The two sidebar lists (SESSION-KINDS §8): a terminal-owned Session or an SDK one. */
+export type SidebarKind = "tui" | "sdk";
+export const SIDEBAR_KINDS = ["tui", "sdk"] as const;
+
+/**
+ * The members of one sidebar list over the same `session.list`: every TUI row (an external terminal included), or every
+ * other row except the SDK catalogue copy of a TUI row that is listed too. One Session appears in one list only.
+ */
+export function sessionsOfKind(items: SessionListItem[], kind: SidebarKind): SessionListItem[] {
+  const tuiIds = new Set(items.filter((s) => s.mode === "tui").map((s) => s.id));
+  return items.filter((s) => (kind === "tui" ? s.mode === "tui" : s.mode !== "tui" && !(s.linkedSessionId && tuiIds.has(s.linkedSessionId))));
+}
+
+/** Every session a group lists (its own and its worktree rows'). */
+export const groupSessionCount = (g: SessionGroup) => g.sessions.length + g.worktrees.reduce((n, r) => n + r.sessions.length, 0);
+
+/**
+ * The groups a kind-filtered list shows: a group the split leaves with no rows goes. A group with no sessions in the full
+ * list stays (an added project shows "No sessions yet", as before).
+ */
+export function kindGroups(groups: SessionGroup[], all: SessionGroup[]): SessionGroup[] {
+  const count = (g: SessionGroup | undefined) => (g ? groupSessionCount(g) : 0);
+  return groups.filter((g) => count(g) || !count(all.find((x) => groupKey(x) === groupKey(g))));
+}
+
 /** Main checkout first, then by branch (directory when detached without one). */
 export const byRow = (a: Worktree, b: Worktree) => Number(b.main) - Number(a.main) || (a.branch ?? a.path).localeCompare(b.branch ?? b.path);
 
@@ -484,11 +509,12 @@ export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Ma
 /** Sidebar view settings, per browser (docs/spec.md "Layout"). */
 export type SidebarLayout = "default" | "classic";
 /** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories). */
-export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };
+export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; kind: SidebarKind; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };
 const VIEW_KEY = "claude-ui.sidebarView";
 /** Fired on `window` by saveSidebarView. */
 export const VIEW_EVENT = "claude-ui:sidebar-view";
-const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
+/** `kind`: the TUI | SDK switch; SDK is the first-open default (SESSION-KINDS §8). */
+const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, kind: "sdk", layout: "default", merge: true, needsAttention: false, sort: "recent" };
 
 export function loadSidebarView(): SidebarView {
   try {
@@ -496,7 +522,7 @@ export function loadSidebarView(): SidebarView {
     const bool = (k: "alwaysSelect" | "dayHeaders" | "merge" | "needsAttention") => (typeof v[k] === "boolean" ? (v[k] as boolean) : VIEW_DEFAULT[k]);
     // `onlyActive` is the former name of needsAttention: a stored one still counts.
     const needsAttention = typeof v.needsAttention === "boolean" ? v.needsAttention : typeof v.onlyActive === "boolean" ? v.onlyActive : false;
-    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, sort: v.sort === "name" ? "name" : "recent" };
+    return { alwaysSelect: bool("alwaysSelect"), dayHeaders: bool("dayHeaders"), kind: v.kind === "tui" ? "tui" : "sdk", layout: v.layout === "classic" ? "classic" : "default", merge: bool("merge"), needsAttention, sort: v.sort === "name" ? "name" : "recent" };
   } catch {
     return VIEW_DEFAULT;
   }

@@ -28,6 +28,7 @@ const base = (id: string, title: string, extra: Partial<SessionListItem> = {}): 
   archived: false,
   transcript: false,
   terminalId: `tui:${id}`,
+  ...extra,
 }) as SessionListItem
 
 const row = base("11111111-1111-1111-1111-111111111111", "Demo tui");
@@ -41,6 +42,8 @@ let page: ReturnType<typeof renderApp>;
 type Req = { type: string; [k: string]: unknown };
 const asks = () => (sent as (Req | undefined)[]).filter((m): m is Req => !!m);
 const rowEl = (id: string) => document.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${id}"]`);
+/** Which sidebar list the next render opens on (SESSION-KINDS §8): SDK by default, TUI for the terminal-row actions. */
+const showList = (kind: "tui" | "sdk") => localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind }));
 const menuOpen = async (title: string) => {
   const trigger = document.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!;
   trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
@@ -113,7 +116,34 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
     expect(side.dataset.disabled).toBeUndefined();
   });
 
+  it("the new-session panel defaults to the active list's kind; switching the list does not rewrite an open panel's choice", async () => {
+    const openNewPanel = async (kind: "tui" | "sdk") => {
+      page?.unmount();
+      localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind }));
+      page = renderApp();
+      await settle();
+      document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+      flushSync();
+      await settle(0);
+    };
+    const mode = (which: "tui" | "sdk") => document.querySelector<HTMLElement>(`[data-testid="session-mode-${which}"]`)!;
+    await openNewPanel("sdk");
+    expect(mode("sdk").getAttribute("aria-pressed")).toBe("true");
+    await openNewPanel("tui");
+    expect(mode("tui").getAttribute("aria-pressed")).toBe("true");
+    // The panel is open with its TUI pick: switching the sidebar list leaves that pick alone.
+    mode("tui").click();
+    flushSync();
+    await settle(0);
+    document.querySelector<HTMLElement>('[data-testid="sidebar-kind-sdk"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(mode("tui").getAttribute("aria-pressed")).toBe("true");
+    expect(mode("sdk").getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("the default TUI mode moves a Side draft to the Hub project when the tab opens (before Enter can send it)", async () => {
+    showList("tui");
     await openNew("/p/side");
     expect(chip().textContent).toContain("local");
     expect(document.querySelector('[data-testid="project-not-allowed"]')).toBeNull();
@@ -128,6 +158,8 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
 });
 
 describe("TUI actions in the shell (R15)", () => {
+  beforeEach(() => showList("tui"));
+
   it("starting a new session creates a TUI session named after its folder", async () => {
     page = renderApp();
     await settle();
@@ -163,7 +195,8 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: expect.stringMatching(/^tui:/), data: "/uploads/u-1/image-1.png " }));
   });
 
-  it("Continue in TUI re-keys the SDK session's open tab in place and opens the terminal (the client that asked)", async () => {
+it("Continue in TUI re-keys the SDK session's open tab in place and opens the terminal (the client that asked)", async () => {
+    showList("sdk");
     const sdkRow = { ...base("33333333-3333-3333-3333-333333333333", "Sdk resume"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;
     replies["session.list"] = { sessions: [row, sdkRow], projects: ["/p/demo"] };
     // The real daemon broadcasts the reverse handoff before it replies; the requesting client runs the same move.
@@ -250,12 +283,29 @@ describe("TUI actions in the shell (R15)", () => {
     document.querySelector<HTMLElement>('[data-testid="action-delete"]')!.click();
     flushSync();
     await settle(0);
+    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("Remove terminal session?");
     expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("Its Claude Code transcript is kept.");
     document.querySelector<HTMLElement>('[data-testid="delete-confirm"]')!.click();
     flushSync();
     await settle(0);
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.delete", sessionId: row.id }));
     expect(asks().some((m) => m.type === "session.delete")).toBe(false);
+  });
+
+  it("an SDK row's Delete keeps the SDK wording", async () => {
+    showList("sdk");
+    const only = sdkRow("44444444-4444-4444-4444-444444444444", "Sdk delete");
+    replies["session.list"] = { sessions: [only], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("Sdk delete");
+    document.querySelector<HTMLElement>('[data-testid="action-delete"]')!.click();
+    flushSync();
+    await settle(0);
+    const dialog = document.querySelector('[data-testid="delete-dialog"]')?.textContent ?? "";
+    expect(dialog).toContain("Delete session?");
+    expect(dialog).not.toContain("Remove terminal session?");
+    expect(dialog).toContain("transcript are removed");
   });
 });
 
@@ -273,6 +323,7 @@ describe("Continue in SDK (GH-17)", () => {
     }) as SessionListItem;
 
   it("appears for an exited terminal row and sends tui.handoff", async () => {
+    showList("tui");
     replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
     page = renderApp();
     await settle();
@@ -287,6 +338,7 @@ describe("Continue in SDK (GH-17)", () => {
   });
 
   it("is disabled with a reason while the terminal runs; a click sends nothing", async () => {
+    showList("tui");
     replies["session.list"] = { sessions: [{ ...row, state: "running", tuiState: "running" }], projects: ["/p/demo"] };
     page = renderApp();
     await settle();
@@ -301,6 +353,7 @@ describe("Continue in SDK (GH-17)", () => {
   });
 
   it("an external row offers Continue in SDK once its terminal exited; the row stays read-only otherwise", async () => {
+    showList("tui");
     const external = externalRow("exited");
     replies["session.list"] = { sessions: [external], projects: ["/p/demo"] };
     page = renderApp();
@@ -320,6 +373,7 @@ describe("Continue in SDK (GH-17)", () => {
   });
 
   it("an external row with a live terminal disables Continue in SDK and sends nothing", async () => {
+    showList("tui");
     replies["session.list"] = { sessions: [externalRow("running")], projects: ["/p/demo"] };
     page = renderApp();
     await settle();
@@ -334,6 +388,7 @@ describe("Continue in SDK (GH-17)", () => {
   });
 
   it("an external handoff refusal shows readable copy naming the live terminal", async () => {
+    showList("tui");
     replies["session.list"] = { sessions: [externalRow("exited")], projects: ["/p/demo"] };
     replies["tui.handoff"] = () => Promise.reject(Object.assign(new Error("running in a terminal"), { code: "terminal_running" }));
     page = renderApp();

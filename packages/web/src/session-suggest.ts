@@ -35,8 +35,10 @@ function narrow<T>(items: readonly T[], query: string, text: (x: T) => string[])
   return [...items.filter((x) => at(x) === 0), ...items.filter((x) => at(x) > 0 && at(x) !== Infinity)];
 }
 
+/** The filter names the `@` list offers. `mode` is not among them: the TUI | SDK switch replaces it (SESSION-KINDS §8), and a typed `@mode` still parses. */
+const SUGGEST_KEYS = FILTER_KEYS.filter((k) => k !== "mode");
 /** The filter names matching the typed `@query`: prefix first, then substring. */
-export const filterNames = (query: string): FilterKey[] => narrow(FILTER_KEYS, query, (k) => [k]);
+export const filterNames = (query: string): FilterKey[] => narrow(SUGGEST_KEYS, query, (k) => [k]);
 
 /** What the suggestion lists draw values from: project names, branches and Side names, in display order. */
 export type ValueContext = { projects: string[]; branches: string[]; sides: string[] };

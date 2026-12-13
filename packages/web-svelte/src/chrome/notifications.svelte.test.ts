@@ -67,7 +67,20 @@ describe("NotificationStack", () => {
     expect(document.getElementById(card.getAttribute("aria-labelledby")!)?.textContent).toBe("Session b");
   });
 
-  it("Allow once and Deny answer through onRespond with the card; there is no Allow always", async () => {
+  it("labels the sidebar list a session belongs to; cards stay global over both kinds", () => {
+    const terminal = { ...item("t"), kind: "tui" as const };
+    const sdk = { ...item("s"), kind: "sdk" as const };
+    show([terminal, sdk]);
+    const tags = qa('[data-testid="notification-kind"]').map((n) => n.textContent);
+    expect(tags).toEqual(["TUI", "SDK"]);
+    // A card without a listed session (no kind) simply shows none.
+    unmount(app!);
+    document.body.innerHTML = "";
+    show([item("x")]);
+    expect(q('[data-testid="notification-kind"]')).toBeNull();
+  });
+
+it("Allow once and Deny answer through onRespond with the card; there is no Allow always", async () => {
     const h = show([item("b")]);
     button("Allow once").click();
     expect(h.onRespond).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "b" }), "allow");

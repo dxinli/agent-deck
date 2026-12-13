@@ -103,6 +103,8 @@ beforeEach(() => {
   resetFakeDaemon();
   xterm.all = [];
   localStorage.clear();
+  // The sidebar lists TUI rows in its own list (SESSION-KINDS §8); these tests open them.
+  localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
   Object.assign(replies, {
     "session.list": { sessions: [row(A, "/p/a", "A"), row(B, "/p/b", "B")], projects: ["/p/a", "/p/b"] },
     "models.list": { models: [] },

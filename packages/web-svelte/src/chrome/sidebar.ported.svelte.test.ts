@@ -978,7 +978,8 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
   it("@ lists the filter names; Enter picks one and lists its values; typing narrows; Enter makes a chip that filters the list", async () => {
     const { groups } = await render();
     await type("@");
-    expect(options().map((o) => ["@project", "@side", "@branch", "@engine", "@status", "@mode"].find((k) => o!.startsWith(k)))).toEqual(["@project", "@side", "@branch", "@engine", "@status", "@mode"]);
+    // `@mode` is not suggested: the TUI | SDK list switch replaces it; it still parses (SESSION-KINDS §8).
+    expect(options().map((o) => ["@project", "@side", "@branch", "@engine", "@status", "@mode"].find((k) => o!.startsWith(k)))).toEqual(["@project", "@side", "@branch", "@engine", "@status"]);
     expect(input().getAttribute("aria-expanded")).toBe("true");
     await key("Enter");
     expect(input().value).toBe("@project=");
@@ -996,7 +997,7 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     await render();
     await type("@");
     await key("ArrowUp");
-    expect(document.querySelector('[data-testid="search-suggestion"][aria-selected="true"]')!.textContent).toContain("@mode");
+    expect(document.querySelector('[data-testid="search-suggestion"][aria-selected="true"]')!.textContent).toContain("@status");
     await key("Escape");
     expect(options()).toEqual([]);
     expect(input().value).toBe("@");
@@ -1027,7 +1028,7 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     expect(options()).toEqual([]);
     await type("");
     await type("@");
-    expect(options()).toHaveLength(6);
+    expect(options()).toHaveLength(5);
   });
 
   it("an @ inside a word opens no list", async () => {

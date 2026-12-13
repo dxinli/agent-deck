@@ -19,8 +19,10 @@
     onCollapse: () => void;
     treeHint: string;
     narrow: boolean;
+    /** The TUI list has no archived view: its menu item is hidden there (SESSION-KINDS §8). */
+    allowArchive?: boolean;
   }
-  let { view, onView, canMerge, archived, onArchived, onExpand, onCollapse, treeHint, narrow }: Props = $props();
+  let { view, onView, canMerge, archived, onArchived, onExpand, onCollapse, treeHint, narrow, allowArchive = true }: Props = $props();
 </script>
 
 {#snippet check(label: string, on: boolean, set: (on: boolean) => void, testId: string)}
@@ -47,7 +49,7 @@
     <MenuSeparator class="my-1 h-px bg-border" />
     <MenuGroup>
       <MenuGroupLabel class="px-2 py-1 text-muted-foreground text-xs">{t("sidebar.show")}</MenuGroupLabel>
-      {@render check(t("sidebar.archivedSessions"), archived, onArchived, "sidebar-opt-archived")}
+      {#if allowArchive}{@render check(t("sidebar.archivedSessions"), archived, onArchived, "sidebar-opt-archived")}{/if}
       {@render check(t("sidebar.dayHeaders"), view.dayHeaders, (dayHeaders) => onView({ dayHeaders }), "sidebar-opt-day-headers")}
       {@render check(t("sidebar.needsAttention"), view.needsAttention, (on) => onView({ needsAttention: on }), "sidebar-opt-needs-attention")}
     </MenuGroup>

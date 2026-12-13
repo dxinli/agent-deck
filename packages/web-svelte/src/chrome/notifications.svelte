@@ -206,7 +206,7 @@
       if (!e.currentTarget.contains(e.relatedTarget as Node | null) && (e.target as Element).isConnected) focusedSession = undefined;
     }}
   >
-    {#each visible as { card, d, title, place, cwd } (card.sessionId)}
+    {#each visible as { card, d, title, place, cwd, kind: sessionKind } (card.sessionId)}
       {@const id = `n-${card.sessionId}`}
       {@const kind = KIND[d.kind]}
       {@const answer = inlineActions(d) === "answer"}
@@ -226,7 +226,10 @@
           {#if cwd}<TabsBarProjectAvatar {cwd} />{/if}
           <div class="min-w-0 flex-1">
             <p id="{id}-t" class="truncate font-[530] text-[13px] leading-4">{title}</p>
-            <p class="truncate text-[11px] text-muted-foreground leading-4">{place}</p>
+            <p class="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground leading-4">
+              <span class="truncate">{place}</span>
+              {#if sessionKind}<span class="shrink-0 rounded-xs bg-muted px-1 text-[10px] uppercase leading-none" data-testid="notification-kind">{tr(sessionKind === "tui" ? "sidebar.filter.mode.tui" : "sidebar.filter.mode.sdk")}</span>{/if}
+            </p>
           </div>
           <time class="shrink-0 text-[11px] text-muted-foreground leading-4 tabular-nums">{ageLabel(now - card.since)}</time>
           <button

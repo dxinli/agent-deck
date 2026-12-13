@@ -93,6 +93,8 @@ beforeEach(() => {
   resetFakeDaemon();
   subscribeCalls.length = 0;
   localStorage.clear();
+  // The sidebar lists TUI rows in its own list (SESSION-KINDS §8); these tests act on one.
+  localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
   Object.assign(replies, {
     "session.defaultMode": { mode: "default" },
     "models.list": { models: [] },

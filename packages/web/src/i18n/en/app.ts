@@ -230,6 +230,8 @@ export default {
   "app.cmd.guideStart": "Show guide",
   "app.cmd.tipsReset": "Reset shortcut tips",
   "app.cmd.sidebarToggle": "Toggle sidebar",
+  "app.cmd.sidebarKindTui": "Show TUI sessions",
+  "app.cmd.sidebarKindSdk": "Show SDK sessions",
   "app.cmd.panelToggle": "Toggle side panel",
   "app.cmd.filetreeToggle": "Toggle file tree",
   "app.cmd.paneFiles": "Show files",
