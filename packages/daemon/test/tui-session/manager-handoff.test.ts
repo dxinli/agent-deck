@@ -127,6 +127,8 @@ describe("tui.handoff (TUI → SDK)", () => {
     s.transcript(CLAUDE);
     s.seed([meta({ userTitle: true, name: "My title" })]);
     await manager.start();
+    K.calls.length = 0; // the startup kind persistence, not this handoff
+    seen.length = 0;
     mkdirSync(dirname(s.settingsPath(ID)), { recursive: true });
     writeFileSync(s.settingsPath(ID), "{}");
     mkdirSync(dirname(fifoPath(s.dir, ID)), { recursive: true });
@@ -134,20 +136,20 @@ describe("tui.handoff (TUI → SDK)", () => {
 
     const result = await manager.handoff(ID);
 
-    expect(result).toEqual({ sessionId: CLAUDE });
+    expect.soft(result, "result").toEqual({ sessionId: CLAUDE });
     // The order: force, flush, and the terminal row was still listed at both (the record goes after the persisted flip).
-    expect(K.calls).toEqual([`force:${CLAUDE}:sdk`, "flush"]);
-    expect(seen).toEqual(["force:1", "flush:1"]);
-    expect(K.map.get(CLAUDE)).toBe("sdk");
+    expect.soft(K.calls, "kind flip order").toEqual([`force:${CLAUDE}:sdk`, "flush"]);
+    expect.soft(seen, "row still listed at flip").toEqual(["force:1", "flush:1"]);
+    expect.soft(K.map.get(CLAUDE), "kind persisted").toBe("sdk");
     // One row left: the terminal record, its hook settings and its FIFO are gone; the transcript stays.
-    expect(manager.list()).toEqual([]);
-    expect(s.rows()).toEqual([]);
-    expect(existsSync(s.settingsPath(ID))).toBe(false);
-    expect(existsSync(fifoPath(s.dir, ID))).toBe(false);
-    expect(existsSync(transcriptFile(join(s.dir, "projects"), ROOT, CLAUDE))).toBe(true);
+    expect.soft(manager.list(), "terminal row removed").toEqual([]);
+    expect.soft(s.rows(), "registry row removed").toEqual([]);
+    expect.soft(existsSync(s.settingsPath(ID)), "settings removed").toBe(false);
+    expect.soft(existsSync(fifoPath(s.dir, ID)), "fifo removed").toBe(false);
+    expect.soft(existsSync(transcriptFile(join(s.dir, "projects"), ROOT, CLAUDE)), "transcript kept").toBe(true);
     // The user title crosses through the SDK rename; nothing else does.
-    expect(renames).toEqual([[CLAUDE, ROOT, "My title"]]);
-    expect(s.broadcasts).toContainEqual({ type: "sessions.changed", handoff: { from: ID, to: CLAUDE } });
+    expect.soft(renames, "title carried").toEqual([[CLAUDE, ROOT, "My title"]]);
+    expect.soft(s.broadcasts, "handoff broadcast").toContainEqual({ type: "sessions.changed", handoff: { from: ID, to: CLAUDE } });
   });
 
   it("does not rename the SDK session when the title was not user-set", async () => {
@@ -203,6 +205,34 @@ describe("tui.handoff (TUI → SDK)", () => {
     expect(await s.manager.delete(ID)).toMatchObject({ code: "session_not_found" });
   });
 
+  it("serializes on the conversation: a reverse handoff is busy while a forward handoff is in flight", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const started = new Promise<void>((r) => (entered = r));
+    const K = kindStore();
+    const s = setup({
+      kinds: K.store,
+      renameSdk: async () => {
+        entered();
+        await gate;
+      },
+    });
+    s.transcript(CLAUDE);
+    s.seed([meta({ userTitle: true, name: "My title" })]);
+    await s.manager.start();
+    const handoff = s.manager.handoff(ID);
+    await started; // the kind flipped and the terminal record is gone; the title write still in flight
+
+    // The conversation is already claimed by the forward handoff: a concurrent Continue in TUI (keyed by the Claude
+    // Session ID) must not start a second driver for it.
+    expect(await s.manager.create({ cwd: ROOT, name: "back", resumeSessionId: CLAUDE, userTitle: true })).toMatchObject({ code: "busy" });
+
+    release();
+    expect(await handoff).toEqual({ sessionId: CLAUDE });
+    expect(s.manager.list()).toEqual([]);
+  });
+
   it("refuses a running terminal (not_exited) and leaves it listed", async () => {
     const s = setup();
     const created = await s.manager.create({ cwd: ROOT, name: "live" });
@@ -219,6 +249,7 @@ describe("tui.handoff (TUI → SDK)", () => {
     s.transcript(CLAUDE);
     s.seed([meta()]);
     await s.manager.start(); // the startup release sees no holder
+    K.calls.length = 0; // the startup kind persistence, not this handoff
     held = true;
     const before = JSON.stringify(s.rows());
     expect(await s.manager.handoff(ID)).toMatchObject({ code: "terminal_running" });
@@ -235,6 +266,7 @@ describe("tui.handoff (TUI → SDK)", () => {
     const s = setup({ kinds: K.store, transcript: probe({ newestFor: async () => SOME_TRANSCRIPT }) });
     s.seed([meta()]);
     await s.manager.start();
+    K.calls.length = 0; // the startup kind persistence, not this handoff
     const before = JSON.stringify(s.rows());
     expect(await s.manager.handoff(ID)).toMatchObject({ code: "no_transcript" });
     expect(JSON.stringify(s.rows())).toBe(before);
@@ -302,6 +334,24 @@ describe("tui.create reverse handoff (SDK → TUI)", () => {
     const exitedRow = sdkRow();
     linkTuiTranscripts([exitedRow], s.manager.list());
     expect(exitedRow.linkedSessionId).toBe(session.id);
+  });
+
+  it("marks the title user-set only when the SDK source's title was user-set (not a transcript summary)", async () => {
+    const K = kindStore();
+    K.store.force(CLAUDE, "sdk");
+    const s = setup({ kinds: K.store, isUserTitle: async () => false });
+    s.transcript(CLAUDE);
+    const auto = await s.manager.create({ cwd: ROOT, name: "Transcript summary", resumeSessionId: CLAUDE, userTitle: true });
+    expect(auto && "session" in auto).toBe(true);
+    expect(s.rows()[0]).not.toHaveProperty("userTitle");
+
+    const K2 = kindStore();
+    K2.store.force(CLAUDE, "sdk");
+    const s2 = setup({ kinds: K2.store, isUserTitle: async () => true });
+    s2.transcript(CLAUDE);
+    const named = await s2.manager.create({ cwd: ROOT, name: "My title", resumeSessionId: CLAUDE, userTitle: true });
+    expect(named && "session" in named).toBe(true);
+    expect(s2.rows()[0]).toMatchObject({ userTitle: true });
   });
 
   it("an ordinary resume (kind tui, or not classified yet) sends the plain create broadcast", async () => {

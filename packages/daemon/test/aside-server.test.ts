@@ -17,6 +17,7 @@ import { vi } from "vitest";
 import { createKeepAwake } from "../src/keep-awake.ts";
 import { createSettings } from "../src/settings.ts";
 import { createSessionSettings } from "../src/session-settings.ts";
+import { createTranscriptKinds } from "../src/tui-session/transcript-kind.ts";
 
 const webRoot = realpathSync(mkdtempSync(join(tmpdir(), "as-web-")));
 writeFileSync(join(webRoot, "index.html"), "<h1>app</h1>");
@@ -661,5 +662,35 @@ describe("discussion points (docs/spec.md Discussion mode)", () => {
     const t = await start({ extra: { appSettings }, seed: { [kept]: { ownerId: OWNER, readOnly: true, pointOf: "p1" }, [orphan]: { ownerId: OWNER, readOnly: true, pointOf: "p2" } } });
     await until(() => t.deleted.includes(orphan));
     expect(t.deleted).not.toContain(kept);
+  });
+});
+
+// Invariant I2 (docs/terminal-first/SESSION-KINDS.md §6): the SDK access rule is checked at the access boundary, also
+// for an already-loaded Session — a reverse handoff leaves the SDK Session object in the map, and it must not subscribe.
+describe("SDK access guard on a loaded session", () => {
+  it("refuses subscribe and prompt once a terminal owns the history; an SDK-owned session still works", async () => {
+    const kinds = createTranscriptKinds();
+    const t = await start({ extra: { transcriptKinds: kinds } });
+    const made = await t.request({ type: "session.create", cwd: webRoot });
+    const id = (made.result as { session: { id: string } }).session.id;
+    // A first subscribe loads the SDK Session (findSession returns it from here on, before the guard's restore check).
+    expect(await t.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ type: "reply" });
+
+    // Continue in TUI flipped the conversation to the terminal: the loaded Session is still in the map.
+    kinds.force(id, "tui");
+    expect(await t.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })).toMatchObject({ type: "error", code: "terminal_owned" });
+    expect(await t.request({ type: "session.prompt", sessionId: id, text: "still there?" })).toMatchObject({ type: "error", code: "terminal_owned" });
+
+    // An ordinary SDK-owned conversation is unaffected (both paths keep their reply).
+    const other = (await t.request({ type: "session.create", cwd: webRoot })).result.session.id as string;
+    kinds.force(other, "sdk");
+    expect(await t.request({ type: "session.subscribe", sessionId: other, sinceSeq: 0 })).toMatchObject({ type: "reply" });
+    expect(await t.request({ type: "session.prompt", sessionId: other, text: "hello" })).toMatchObject({ type: "reply" });
+
+    // The restore path (no loaded Session): the refusal comes before the catalogue would rebuild one. This is the
+    // upgrade gap: a terminal record's conversation must never become an SDK Session just because its kind was unset.
+    const notLoaded = randomUUID();
+    kinds.force(notLoaded, "tui");
+    expect(await t.request({ type: "session.subscribe", sessionId: notLoaded, sinceSeq: 0 })).toMatchObject({ type: "error", code: "terminal_owned" });
   });
 });

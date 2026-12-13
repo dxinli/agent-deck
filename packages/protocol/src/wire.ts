@@ -792,7 +792,7 @@ export type UpdateRestartResult = { waitingFor: number };
 
 /** `messageId`: a prompt's transcript uuid, an answer's API message id. `snippet`: at most ~120 chars around the first match, redacted. */
 export type SearchHit = { messageId: string; role: "user" | "assistant"; snippet: string };
-export type SessionSearchHits = { sessionId: string; cwd: string; title: string; hits: SearchHit[] };
+export type SessionSearchHits = { sessionId: string; cwd: string; title: string; /** The sidebar list the conversation belongs to (I6): search stays global and labels it. */ kind?: "tui" | "sdk"; hits: SearchHit[] };
 /** `stopped`: why the scan ended before the last transcript: cap of sessions, time or byte budget, or a newer search. */
 export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number; ms: number; firstMs?: number; stopped?: "sessions" | "time" | "bytes" | "canceled" };
 export const MIN_SEARCH_CHARS = 2;

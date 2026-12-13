@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { transcriptFile } from "../../src/claude-catalogue.ts";
+import { sdkAccessRefusal } from "../../src/tui-session/access-guard.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
+import { createTranscriptKinds } from "../../src/tui-session/transcript-kind.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 
@@ -365,6 +367,35 @@ describe("start() reconcile", () => {
     s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
     await s.manager.start();
     expect(s.manager.list().map((r) => r.id)).toEqual([ID]);
+  });
+
+  it("tmux missing: the startup empty sweep removes an exited record left with no transcript", { tags: ["regression"] }, async () => {
+    const t = tmux();
+    const s = setup({ run: async (argv) => (argv[1] === "-V" ? { status: 127, stdout: "", stderr: "not found" } : t.run(argv)) });
+    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+    await s.manager.start();
+    // Without tmux the row cannot restart anyway, and its conversation never existed: it is not a Session.
+    expect(s.manager.list()).toEqual([]);
+    expect(s.rows()).toEqual([]);
+    expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
+  });
+
+  it("an old exited record of unknown kind is remembered as a terminal conversation at start", { tags: ["regression"] }, async () => {
+    const kindsFile = join(mkdtempSync(join(tmpdir(), "tui-kinds-")), "transcript-kinds.json");
+    const kinds = createTranscriptKinds(kindsFile);
+    const s = setup({ run: tmux({ sessions: [] }).run, kinds });
+    s.transcript(ROOT, CLAUDE);
+    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+
+    await s.manager.start();
+
+    // The kind is persisted before a client can ask: an upgrade row keeps its terminal ownership.
+    expect(kinds.kind(CLAUDE)).toBe("tui");
+    expect(createTranscriptKinds(kindsFile).kind(CLAUDE)).toBe("tui");
+    // Restore, subscribe and prompt all go through this one predicate (server.ts's sdkRefusal).
+    expect(sdkAccessRefusal(CLAUDE, { kind: kinds.kind, holder: () => undefined })).toMatchObject({ code: "terminal_owned" });
+    // Remembering the kind does not make the terminal record unusable: Resume still starts it.
+    expect(await s.manager.restart(ID)).toMatchObject({ resumed: true, session: { id: ID, claudeSessionId: CLAUDE } });
   });
 
   it("nothing to reconcile: no registry save and no sessions.changed", async () => {

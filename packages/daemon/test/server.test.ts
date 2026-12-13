@@ -25,6 +25,7 @@ import { createSettings } from "../src/settings.ts";
 import { ConfigError } from "../src/config.ts";
 import { TEST_ARGS } from "../src/claude-test.ts";
 import { createDaemon, MAX_FRAME_BYTES } from "../src/server.ts";
+import { createTranscriptKinds } from "../src/tui-session/transcript-kind.ts";
 import { scanThreadConfig } from "../src/session-scan.ts";
 import { SideSocket } from "../src/sides.ts";
 import { MAX_TERMINALS, MAX_TERMINALS_PER_CLIENT } from "../src/terminals.ts";
@@ -5196,7 +5197,7 @@ describe("updates", () => {
 
 describe("sessions.search", () => {
   const line = (o: object) => JSON.stringify(o) + "\n";
-  const setup = (bigMB = 0, settingsFile?: string) => {
+  const setup = (bigMB = 0, settingsFile?: string, transcriptKinds = createTranscriptKinds()) => {
     const inside = join(webRoot, "search proj");
     const other = join(webRoot, "other proj");
     mkdirSync(inside, { recursive: true });
@@ -5217,7 +5218,7 @@ describe("sessions.search", () => {
       writeFileSync(join(projectsDir, inside.replace(/[^a-zA-Z0-9]/g, "-"), "big.jsonl"), row.repeat(Math.ceil((bigMB << 20) / row.length)));
       transcripts.push(big);
     }
-    const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, projectsDir, settingsFile, history: { listSessions: (async () => transcripts) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never } });
+    const d = createDaemon({ webRoot, token, roots: [webRoot], query: fakeQuery as never, projectsDir, settingsFile, transcriptKinds, history: { listSessions: (async () => transcripts) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never } });
     return { d, inside, outside };
   };
   const results = (c: Awaited<ReturnType<typeof client>>) => c.inbox.filter((m): m is Extract<ServerMessage, { type: "sessions.search.result" }> => m.type === "sessions.search.result");
@@ -5230,6 +5231,24 @@ describe("sessions.search", () => {
       const reply = (await c.request({ type: "sessions.search", query: "ZEBRA" })) as { reqId: string; result: { scannedFiles: number } };
       expect(results(c).map((r) => [r.sessionId, r.reqId, r.hits[0]!.messageId])).toEqual([["a1", reply.reqId, "u-a1"], ["a2", reply.reqId, "u-a2"]]);
       expect(reply.result.scannedFiles).toBe(2);
+    } finally {
+      d.close();
+    }
+  });
+
+  it("sessions.search labels each conversation with its sidebar kind (invariant I6)", async () => {
+    const kinds = createTranscriptKinds();
+    kinds.force("a1", "tui");
+    const { d } = setup(0, undefined, kinds);
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "sessions.search", query: "ZEBRA" });
+      // The remembered kind wins; an unclassified conversation is the SDK's (the default list).
+      expect(results(c).map((r) => [r.sessionId, r.kind])).toEqual([
+        ["a1", "tui"],
+        ["a2", "sdk"],
+      ]);
     } finally {
       d.close();
     }

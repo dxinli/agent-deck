@@ -2581,6 +2581,9 @@ export function createDaemon(opts: {
       kinds: transcriptKinds,
       // GH-17: a handoff carries the user-set title to the SDK session through its catalogue rename.
       renameSdk: (claudeSessionId, cwd, title) => catalogues.ownerOf(claudeSessionId)?.rename(claudeSessionId, cwd, title),
+      // GH-20: Continue in TUI marks the terminal title user-set only when the SDK title is one (`customTitle`); a
+      // transcript-derived summary must not become a user title that survives /clear.
+      isUserTitle: async (claudeSessionId) => !!(await history.getSessionInfo(claudeSessionId).catch(() => undefined))?.customTitle,
       // GH-22: an external terminal conversation (no TUI record) is resolved through the same catalogue locate path the
       // list and Restore use, so the handoff knows its cwd and transcript without a registry row.
       locateExternal: (claudeSessionId) => locate(claudeSessionId),
@@ -2615,10 +2618,17 @@ export function createDaemon(opts: {
   // A gracefully closed daemon leaves the set (a manager already saved and killed its PTYs in close()).
   http.once("close", () => tuiManagersAtExit.delete(tui));
 
+  /** The sidebar kind of a conversation for search hits (I6): the remembered kind, else a live/exited TUI record's
+   *  conversation, else the SDK list (the default). */
+  const sessionKind = (id: string): "tui" | "sdk" =>
+    transcriptKinds.kind(id) ?? (tui.list().some((r) => r.claudeSessionId === id) ? "tui" : "sdk");
+
   /** What the areas (area-*.ts) reach of this daemon. Built once, after every closure it names exists. */
   const ctx: DaemonContext = {
     findSession,
     restoreRefusal: (id: string) => refusals.get(id),
+    sdkRefusal,
+    sessionKind,
     locate,
     titleOf,
     list,

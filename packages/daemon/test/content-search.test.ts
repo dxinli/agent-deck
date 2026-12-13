@@ -17,16 +17,19 @@ const file = (lines: unknown[], raw?: string): SearchFile => {
   return { sessionId: `s${n}`, cwd: "/p", title: `t${n}`, file: f };
 };
 const run = (files: SearchFile[], q: string, limits = {}, ac = new AbortController(), onResult?: () => void) => {
-  const results: { sessionId: string; hits: { messageId: string; role: string; snippet: string }[] }[] = [];
+  const results: { sessionId: string; kind?: "tui" | "sdk"; hits: { messageId: string; role: string; snippet: string }[] }[] = [];
   return searchTranscripts(files, q, (r) => (results.push(r), onResult?.()), { signal: ac.signal, limits }).then((done) => ({ results, done }));
 };
 
 describe("searchTranscripts", () => {
-  it("matches prompts and answers case-insensitively, newest file first", async () => {
-    const a = file([user("hello foobar", "U1"), answer("a FOOBAR here", "M1")]);
-    const b = file([user("my Foobar")]);
+  it("matches prompts and answers case-insensitively, newest file first, and carries each session's sidebar kind", async () => {
+    const a = { ...file([user("hello foobar", "U1"), answer("a FOOBAR here", "M1")]), kind: "tui" as const };
+    const b = { ...file([user("my Foobar")]), kind: "sdk" as const };
     const { results } = await run([b, a], "FooBar");
-    expect(results.map((r) => r.sessionId)).toEqual([b.sessionId, a.sessionId]);
+    expect(results.map((r) => [r.sessionId, r.kind])).toEqual([
+      [b.sessionId, "sdk"],
+      [a.sessionId, "tui"],
+    ]);
     expect(results[1]!.hits).toMatchObject([{ messageId: "U1", role: "user" }, { messageId: "M1", role: "assistant" }]);
   });
 

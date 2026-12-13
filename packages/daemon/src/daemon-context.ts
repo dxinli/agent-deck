@@ -128,6 +128,8 @@ export type DaemonContext = {
   findSession(id: string, background?: boolean): Promise<Session | undefined>;
   /** After `findSession` answered undefined: the refusal that explains it (the session needs an OpenCode binary of the other version), else undefined (no such session). */
   restoreRefusal(id: string): { code: string; message: string } | undefined;
+  /** Invariant I2 (docs/terminal-first/SESSION-KINDS.md §6): why the SDK may not drive this history (a terminal owns it), or undefined when it may. `findSession` checks it before restoring; a loaded Session is checked again at subscribe and prompt. */
+  sdkRefusal(id: string): { code: string; message: string } | undefined;
   /** Where a session is: its folder and whether it is live (undefined: no such session). */
   locate(id: string): Promise<{ cwd: string; live: Session | undefined } | undefined>;
   titleOf(s: Session): Promise<string>;
@@ -183,6 +185,8 @@ export type DaemonContext = {
   sessionMediaFile(path: unknown, sessionId: unknown): { path: string; root: string } | undefined;
   within(path: string, dir: string): boolean;
   transcripts(): ReturnType<typeof listSessions>;
+  /** The sidebar list a conversation belongs to (I6), for search hits: the remembered kind, a TUI record's conversation, else `sdk`. */
+  sessionKind(id: string): "tui" | "sdk";
   transcriptCwd(id: string, cwd: string): string;
   sessionCwd(cwd: string): string;
   projectsDir: string;
