@@ -10,7 +10,7 @@ it("GH-359 session tab sections: move, close block, pin, copy and reveal in orde
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
     ["Pin tab"],
-    ["Copy session ID", "Copy cwd path", "Reveal in sidebar"],
+    ["Copy cwd path", "Reveal in sidebar"],
   ]);
   expect(tabMenuSections({ ...all, pinned: true })[2]!.map((x) => x.label)).toEqual(["Unpin tab"]);
   expect(tabMenuSections(all)[1]![1]!.testId).toBe("tab-menu-closeOthers");
@@ -23,7 +23,7 @@ it("GH-401 a session tab with dock offers Move to side / bottom panel after the 
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
     ["Pin tab"],
     ["Move to side panel", "Move to bottom panel"],
-    ["Copy session ID", "Copy cwd path", "Reveal in sidebar"],
+    ["Copy cwd path", "Reveal in sidebar"],
   ]);
   expect(docked[3]!.map((x) => x.id)).toEqual(["moveSide", "moveBottom"]);
   expect(tabMenuSections(all).flat().map((x) => x.id)).not.toContain("moveSide");
@@ -67,7 +67,7 @@ it("GH-356 the split section is last, disabled without a second session, and abs
     ["Split down", "tab-menu-splitDown", false],
   ]);
   expect(last({ ...all, split: { can: false } }).map((x) => x.disabled)).toEqual([true, true]);
-  expect(last(all).map((x) => x.id)).toEqual(["copyId", "copyCwd", "reveal"]);
+  expect(last(all).map((x) => x.id)).toEqual(["copyCwd", "reveal"]);
   expect(tabMenuSections({ ...all, session: false, split: { can: true } })).toHaveLength(2);
 });
 

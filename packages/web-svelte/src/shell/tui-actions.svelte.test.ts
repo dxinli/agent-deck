@@ -61,7 +61,7 @@ beforeEach(() => {
     "session.list": { sessions: [row, sdk], projects: ["/p/demo"] },
     "models.list": { models: [] },
     "session.defaultMode": { mode: "default" },
-    "tui.restart": { session: { ...row, state: "running" } },
+    "tui.restart": { session: { ...row, state: "running" }, resumed: true },
     "tui.create": { session: row },
   });
 });
@@ -191,7 +191,7 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks().some((m) => m.type === "session.rename")).toBe(false);
   });
 
-  it("Restart (an exited row) sends tui.restart, never an SDK request", async () => {
+  it("Resume (an exited row) sends tui.restart, never an SDK request", async () => {
     replies["session.list"] = { sessions: [{ ...row, state: "closed", tuiState: "exited" }], projects: ["/p/demo"] };
     page = renderApp();
     await settle();
@@ -200,6 +200,19 @@ describe("TUI actions in the shell (R15)", () => {
     flushSync();
     await settle(0);
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+  });
+
+  it("Resume with no transcript shows the resume error; it never starts a new conversation", async () => {
+    replies["session.list"] = { sessions: [{ ...row, state: "closed", tuiState: "exited" }], projects: ["/p/demo"] };
+    replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("no transcript of this session's conversation in /p/demo"), { code: "no_transcript" }));
+    page = renderApp();
+    await settle();
+    await menuOpen("Demo tui");
+    document.querySelector<HTMLElement>('[data-testid="action-restart"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    expect(page.el.textContent).toContain("No transcript of that conversation in this folder.");
   });
 
   it("A1 Close session (a running row) sends tui.close, distinct from Delete", async () => {

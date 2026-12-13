@@ -2,6 +2,7 @@
   import type { PermissionCard, SessionInfo, TuiAttachResult } from "@claude-ui/protocol";
   import { tuiTerminalId } from "@claude-ui/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
+  import type { ActionTarget, SessionAction } from "@web/session-action.ts";
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { createResizeThrottle, validSize } from "@web/resize-throttle.ts";
   import { decodeTuiOutput } from "@web/tui-output.ts";
@@ -38,29 +39,37 @@
     visible?: boolean;
     /** Uploads a pasted/dropped file and answers its local path (the pane sends the path into the terminal). */
     onUpload?: (file: File) => Promise<string>;
-    onCloseTab: () => void;
-    /** A1: closes the running session (kept as an exited, restartable record), distinct from Delete. */
-    onCloseSession?: () => void;
+    /** The header's session menu action (lifecycle only; absent on an external row). */
+    onHeaderAction?: (a: SessionAction) => void;
   }
-  let { id, s, client, status, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onCloseTab, onCloseSession }: Props = $props();
+  let { id, s, client, status, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   const isPhone = phone();
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.externalTui);
-  /** A5: an exited session has no runtime; the pane shows the exited header + Restart and never attaches. */
+  /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). */
+  const headerTarget = $derived<ActionTarget>({
+    title: title ?? s.cwd.split("/").pop() ?? s.id,
+    archived: false,
+    busy: tuiState?.state === "running" || tuiState?.state === "needs_input",
+    transcript: true,
+    tui: { exited: tuiState?.state === "exited" || s.state === "closed", external },
+  });
+  /** A5: an exited session has no runtime; the pane shows the exited header + Resume menu and never attaches. */
   const running = $derived(!external && tuiState?.state !== "exited");
   const onScreen = $derived(visible ?? active);
   let error = $state<string | undefined>();
-  let restarting = $state(false);
   /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
   let transcriptOpen = $state(false);
-  /** The attach sequence the view runs: bumped on the running frame so the same xterm resets and replays the restarted session. */
+  /** The attach sequence the view runs: bumped when an exited session comes back so the same xterm resets and replays it. */
   let reattachTick = $state(0);
   let wasExited = $state(false);
-  // Another tab (or this one) restarted the session: exited → running means a new runtime, so the view attaches again.
+  // Another tab (or this one) restarted the session: any live state after exited means a new runtime, so attach again.
+  // The daemon's restart frame is `idle` (a fresh runtime sits at the CLI's prompt), never `running`: waiting for a
+  // running turn left the restarted pane blank until the first prompt.
   $effect(() => {
     if (tuiState?.state === "exited") wasExited = true;
-    else if (tuiState?.state === "running" && wasExited) {
+    else if (wasExited && tuiState !== undefined) {
       wasExited = false;
       reattachTick++;
     }
@@ -71,20 +80,6 @@
       if (e.message !== "disconnected") error = e.message;
       throw e; // the view keeps its (empty) screen; a reconnect attaches again
     });
-  /** Restarts an exited session (tui.restart); the running frame (or this session's own state change) re-attaches the
-   *  view through `reattachTick`, one attach path only. */
-  const restart = (fresh: boolean) => {
-    if (restarting) return;
-    restarting = true;
-    error = undefined;
-    client
-      .request({ type: "tui.restart", sessionId: s.id, ...(fresh && { fresh: true }) })
-      .then(
-        () => {}, // the tui.state running frame drives the re-attach
-        (e: Error) => e.message !== "disconnected" && (error = e.message),
-      )
-      .finally(() => (restarting = false));
-  };
   // base64 on the wire (raw pane bytes are not UTF-8): the bytes go to xterm.write as they are. A string would be
   // read as UTF-16 code points, turning CJK/emoji into Latin-1 garbage (C8).
   const replay = (scrollback: string) => decodeTuiOutput(scrollback);
@@ -157,17 +152,12 @@
   session={s}
   {title}
   state={tuiState?.state}
-  attached={tuiState?.attached}
-  activity={tuiState?.activity}
   hooks={tuiState?.hooks}
   {error}
   transcriptOpen={transcriptOpen}
   onToggleTranscript={() => (transcriptOpen = !transcriptOpen)}
-  {restarting}
-  onCloseTab={onCloseTab}
-  onCloseSession={onCloseSession}
-  onRestart={() => restart(false)}
-  onRestartFresh={() => restart(true)}
+  target={headerTarget}
+  onAction={onHeaderAction}
   {external}
 />
 

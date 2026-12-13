@@ -7,7 +7,6 @@ export default {
   "sidebar.action.unarchive": "Bỏ lưu trữ",
   "sidebar.action.archive": "Lưu trữ",
   "sidebar.action.copySessionId": "Sao chép ID phiên",
-  "sidebar.action.closeTab": "Đóng tab",
   "sidebar.action.closeFinished": "Đóng worker đã xong ({count})",
   "sidebar.action.removeClosed": "Gỡ worker đã đóng… ({count})",
   "sidebar.action.cleanUpWorkers": "Dọn dẹp worker…",
@@ -17,7 +16,7 @@ export default {
   "sidebar.action.removeWorker": "Gỡ worker…",
   "sidebar.action.deleteFirst": "Xóa… (dừng trước)",
   "sidebar.action.delete": "Xóa…",
-  "sidebar.action.restart": "Khởi động lại",
+  "sidebar.action.restart": "Chạy tiếp",
   "sidebar.action.closeSession": "Đóng phiên",
   // sidebar.tsx and shared
   "sidebar.actionsFor": "Thao tác cho {name}",

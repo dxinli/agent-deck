@@ -39,8 +39,6 @@
     /** A worker under its coordinator: the row shows its name, place and state as text. */
     workerName?: string;
     place?: string;
-    /** The session has an open tab. */
-    tab: boolean;
     /** A coordinator with listed workers: how many Close finished / Remove closed would act on. */
     coordinator: boolean;
     finished: number;
@@ -54,7 +52,7 @@
     onRenamed: (id: string, title: string | undefined) => void;
   }
 
-  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, tab, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
+  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
   const sideBadge = SideLabel.get();
   const sideName = $derived(sideCwd ? sideBadge(sideCwd)?.label : undefined);
   const label = $derived.by(() => (void lang, stateLabel(st)));
@@ -67,8 +65,7 @@
     transcript: s.transcript,
     compactGate,
     copyId: true,
-    tab,
-    // R15: a TUI row hides the SDK-only menu items and offers Restart once the session exited (the row state maps exited→closed).
+    // R15: a TUI row hides the SDK-only menu items and offers Resume once the session exited (the row state maps exited→closed).
     tui: s.mode === "tui" ? { exited: st === "closed", external: s.externalTui } : undefined,
     resumable: canOpenInTui(s),
     worker: workerName ? { closed: st === "closed" } : undefined,

@@ -587,6 +587,7 @@ describe("delete", () => {
     };
     const s = setup({ run });
     s.seed([{ sessionId: ID, claudeSessionId: NEW, name: "demo", cwd: REAL, createdAt: 1_000, state: "exited", exitedAt: 2_000 }]);
+    writeTranscript(s.dir, NEW, [userText("u1", "RESUME ME")]); // a resumable conversation: the race below is new-session's
     await s.mgr.start();
     restarting = true;
     const restart = s.mgr.restart(ID);

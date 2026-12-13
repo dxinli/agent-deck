@@ -5,7 +5,6 @@ export default {
   "sidebar.action.unarchive": "Unarchive",
   "sidebar.action.archive": "Archive",
   "sidebar.action.copySessionId": "Copy session ID",
-  "sidebar.action.closeTab": "Close tab",
   "sidebar.action.closeFinished": "Close finished workers ({count})",
   "sidebar.action.removeClosed": "Remove closed workers… ({count})",
   "sidebar.action.cleanUpWorkers": "Clean up workers…",
@@ -15,7 +14,7 @@ export default {
   "sidebar.action.removeWorker": "Remove worker…",
   "sidebar.action.deleteFirst": "Delete… (stop it first)",
   "sidebar.action.delete": "Delete…",
-  "sidebar.action.restart": "Restart",
+  "sidebar.action.restart": "Resume",
   "sidebar.action.closeSession": "Close session",
   // sidebar.tsx and shared
   "sidebar.actionsFor": "Actions for {name}",

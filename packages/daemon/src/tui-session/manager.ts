@@ -152,8 +152,9 @@ export type TuiManager = {
   start(): Promise<void>;
   /** Resolves when the reconcile has applied and broadcast (test seam). */
   readonly ready: Promise<void>;
-  /** Starts an exited session again in a new tmux session (same Session ID); resume from transcript reality, or `fresh`. */
-  restart(sessionId: string, o?: { fresh?: boolean }): Promise<{ session: SessionListItem } | TuiManagerFailure>;
+  /** Starts an exited session again in a new tmux session (same Session ID); resume from transcript reality, or `fresh`.
+   *  Without `fresh`, no transcript is `no_transcript` (the row stays exited): Resume never starts a new conversation. */
+  restart(sessionId: string, o?: { fresh?: boolean }): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure>;
   /** Closes a running session (R1/R15): kills tmux, stops the runtime, keeps the row/record as exited (restartable, C5).
    *  `not_running` for an already exited session; the record stays when the tmux kill fails. */
   closeSession(sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure>;
@@ -1217,7 +1218,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** True once the session was deleted (its tombstone or its record removal): a restart still awaiting must not revive it. */
   const goneNow = (sessionId: string) => deleting.has(sessionId) || !records.has(sessionId);
 
-  const restart = async (sessionId: string, { fresh = false } = {}): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
+  const restart = async (sessionId: string, { fresh = false } = {}): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure> => {
     if (closed) return { code: "tmux_failed", message: "the daemon is shutting down" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -1228,7 +1229,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (await adapter.missing()) return goneNow(sessionId) ? deletedUnder() : { code: "tmux_missing", message: tmuxMissingMessage() };
     if (goneNow(sessionId)) return deletedUnder();
     // The resume target is transcript reality (Q5): the newest transcript within the floor wins (a `/clear` typed just
-    // before the exit), else the stored id only when its file exists, else a fresh conversation.
+    // before the exit), else the stored id only when its file exists. A missing transcript never starts a new
+    // conversation on its own: only an explicit `fresh` request (API-only) does.
     // At restart no CLI is alive for this pane, but an SDK sibling in the same folder may hold the newest transcript:
     // such a conversation is never the resumed target (M1 review #3).
     const target = transcript && o.projectsDir
@@ -1245,7 +1247,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         ? { claudeSessionId: randomUUID(), resumed: false as const, reason: "fresh" as const }
         : { claudeSessionId: rec.claudeSessionId, resumed: true as const, reason: "stored" as const };
     if (goneNow(sessionId)) return deletedUnder();
-    if (target.reason === "no-file") console.warn(`tui ${sessionId}: no transcript for the stored Claude Session ID; starting a new conversation`);
+    // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
+    // conversation was the removed New conversation action, not a Resume.
+    if (!fresh && !target.resumed) return { code: "no_transcript", message: `no transcript of this session's conversation in ${rec.cwd}` };
     const tmuxName = tmuxNameOf(sessionId);
     // Before anything touches the same-named tmux session: the old runtime (FIFO reader, Attach PTY, poll) is gone, so a
     // second reader/PTY can never overlap the new session (M1 review #6). Normally the exit path already dropped it.
@@ -1315,7 +1319,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     broadcastState(rec);
     broadcast({ type: "sessions.changed" });
     startTranscriptPoll();
-    return { session: row(rec) };
+    return { session: row(rec), resumed: target.resumed };
   };
 
   // ---- M2: transcript request and hook-settings handoff ---------------------------------------------------------------

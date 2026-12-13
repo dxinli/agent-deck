@@ -74,7 +74,7 @@ const fake = () => {
     restart: async (sessionId, o) => {
       calls.push(`restart:${sessionId}:${o?.fresh ? "fresh" : "resume"}`);
       if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      return { session: { ...row, state: "running" } as unknown as SessionListItem };
+      return { session: { ...row, state: "running" } as unknown as SessionListItem, resumed: !o?.fresh };
     },
     rename: (sessionId, name) => {
       calls.push(`rename:${sessionId}:${name}`);

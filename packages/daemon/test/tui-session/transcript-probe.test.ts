@@ -90,7 +90,7 @@ describe("resumeTarget (the restart's Claude Session ID)", () => {
     expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ claudeSessionId: A, resumed: true, reason: "stored" });
   });
 
-  it("a stored id with no transcript is not resumed: a fresh id instead (never --resume <unknown>)", async () => {
+  it("a stored id with no transcript reports no-file: a fresh id, never --resume <unknown>", async () => {
     const dir = projects([[B, 500_000]]);
     const r = await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false });
     expect(r).toMatchObject({ resumed: false, reason: "no-file" });

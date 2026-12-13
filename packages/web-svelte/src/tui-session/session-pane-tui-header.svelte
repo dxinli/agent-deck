@@ -1,89 +1,75 @@
 <script lang="ts">
   import type { SessionInfo } from "@claude-ui/protocol";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import type { ActionTarget, SessionAction } from "@web/session-action.ts";
+  import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  /** The TUI Session's header (DESIGN section 11): the row title, the cwd, the TUI mode label, the connection/state, the
-   *  live activity and hook health (M2), the Transcript toggle, the Restart / New conversation actions of an exited
-   *  session (DESIGN section 5) and the close-tab action. The composer/timeline/permission shelf stay hidden for this
-   *  mode (C1/C13): the transcript panel is read-only and the permission card is display-only. */
+  /** The TUI Session's header (DESIGN section 11): the row title, the cwd, the base state only when it needs attention
+   *  (Running / Needs input / Closed; idle is the CLI at its prompt, and the terminal itself shows it), a stale-status
+   *  warning when the hook channel is degraded, the Transcript toggle, and the session menu (`...`: Resume / Close
+   *  session and Delete; lifecycle only). The composer/timeline/permission shelf stay hidden for this mode (C1/C13): the
+   *  transcript panel is read-only and the permission card is display-only. */
   interface Props {
     session: SessionInfo;
     /** The row title (list `title`): the first human prompt once the transcript names it, else the folder name. */
     title?: string;
     state?: "running" | "needs_input" | "idle" | "exited";
-    attached?: boolean;
-    /** The latest hook activity line. */
-    activity?: string;
     /** The hook channel's health: "unknown" before the first event, "degraded" when no hook arrives. */
     hooks?: "ok" | "degraded" | "unknown";
     error: string | undefined;
     /** The read-only transcript panel is open. */
     transcriptOpen?: boolean;
     onToggleTranscript?: () => void;
-    onCloseTab: () => void;
-    /** A1: closes the running session (its record stays as exited and restartable), distinct from Delete. */
-    onCloseSession?: () => void;
-    /** Restarts the exited session, resuming its reconciled Claude Session ID. */
-    onRestart?: () => void;
-    /** Starts a new conversation (a new Claude Session ID). */
-    onRestartFresh?: () => void;
-    /** A restart request is in flight: the buttons are disabled. */
-    restarting?: boolean;
+    /** The session menu's target; absent on an external row (no lifecycle actions here). */
+    target?: ActionTarget;
+    /** The session menu's action (Resume / Close session / Delete). */
+    onAction?: (a: SessionAction) => void;
     /** A terminal CLI outside claude-ui runs this conversation: read-only here, no lifecycle actions. */
     external?: boolean;
   }
-  let { session, title, state, attached, activity, hooks, error, transcriptOpen = false, onToggleTranscript, onCloseTab, onCloseSession, onRestart, onRestartFresh, restarting = false, external = false }: Props = $props();
+  let { session, title, state, hooks, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false }: Props = $props();
 </script>
 
 <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4" data-testid="tui-session-header">
   <span class="min-w-0 truncate font-medium" title={session.cwd} data-testid="tui-session-name">{title || session.cwd.split("/").pop()}</span>
-  <span class="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-testid="tui-session-mode">{t("tui.mode")}</span>
   <span class="hidden min-w-0 truncate text-muted-foreground sm:inline" title={session.cwd}>{session.cwd}</span>
-  {#if state}
-    <span class="rounded bg-muted px-2 py-0.5 text-xs" data-testid="tui-session-state">{t(`tui.state.${state}`)}</span>
+  {#if state && state !== "idle"}
+    <span class="flex shrink-0 items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs" data-testid="tui-session-state">
+      {#if state === "running"}<LoaderCircleIcon class="size-3 animate-spin text-faint motion-reduce:animate-none" aria-hidden="true" />{/if}
+      {t(`tui.state.${state}`)}
+    </span>
   {/if}
   {#if external}
-    <span class="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-testid="tui-session-external">{t("tui.external")}</span>
-  {:else if attached}
-    <span class="rounded bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-600" data-testid="tui-session-attached">{t("tui.attached")}</span>
-  {/if}
-  {#if activity}
-    <span class="min-w-0 truncate text-xs text-muted-foreground" title={activity} data-testid="tui-session-activity">{activity}</span>
+    <span class="shrink-0 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-testid="tui-session-external">{t("tui.external")}</span>
   {/if}
   {#if hooks === "degraded"}
-    <span class="shrink-0 rounded bg-amber-500/15 px-2 py-0.5 text-xs text-amber-600" data-testid="tui-hooks-degraded">{t("tui.activityUnavailable")}</span>
+    <span class="shrink-0 text-amber-600" title={t("tui.statusStaleHint")} role="img" aria-label={t("tui.statusStale")} data-testid="tui-hooks-degraded">
+      <TriangleAlertIcon class="size-4" aria-hidden="true" />
+    </span>
   {/if}
   {#if error}
     <span class="min-w-0 truncate text-xs text-destructive" title={error} data-testid="tui-session-error">{error}</span>
   {/if}
-  {#if onToggleTranscript}
-    <button
-      class="shrink-0 rounded px-2 py-1 text-xs {transcriptOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted'}"
-      data-testid="tui-transcript-toggle"
-      aria-pressed={transcriptOpen}
-      onclick={onToggleTranscript}>{t("tui.transcript")}</button>
-  {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1">
-    {#if external}
-      <!-- The terminal outside claude-ui owns the PTY: no Restart/New/Close here. -->
-    {:else if state === "exited"}
-      {#if onRestartFresh}
-        <button class="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50" data-testid="tui-session-restart-fresh" disabled={restarting} onclick={onRestartFresh}>
-          {t("tui.restartFresh")}
-        </button>
-      {/if}
-      {#if onRestart}
-        <button class="shrink-0 rounded bg-primary px-2 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-50" data-testid="tui-session-restart" disabled={restarting} onclick={onRestart}>
-          {restarting ? t("tui.restarting") : t("tui.restart")}
-        </button>
-      {/if}
-    {:else if onCloseSession}
-      <button class="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted" data-testid="tui-session-close-session" onclick={onCloseSession}>
-        {t("tui.closeSession")}
+    {#if onToggleTranscript && !external}
+      <!-- A control, not a status pill: the border and the icon keep it apart from the state. -->
+      <button
+        class="flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs transition-colors {transcriptOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted'}"
+        data-testid="tui-transcript-toggle"
+        aria-pressed={transcriptOpen}
+        aria-label={t("tui.transcript")}
+        title={t("tui.transcript")}
+        onclick={onToggleTranscript}>
+        <ScrollTextIcon class="size-3.5" aria-hidden="true" />
+        <span class="hidden sm:inline">{t("tui.transcript")}</span>
       </button>
     {/if}
-    <button class="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted" data-testid="tui-session-close" onclick={onCloseTab}>
-      {t("tui.closeTab")}
-    </button>
+    {#if !external && target && onAction}
+      <!-- Lifecycle only (Resume / Close session, Delete): Rename and Copy session ID stay in the sidebar row menu. -->
+      <SessionMenu {target} {onAction} surface="header" testId="tui-header-menu" class="text-muted-foreground" />
+    {/if}
   </div>
 </header>

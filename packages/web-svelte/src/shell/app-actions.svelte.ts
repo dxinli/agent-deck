@@ -152,13 +152,14 @@ export function createActions(app: App): ActionsSlice {
       setError(undefined);
       if (act === "rename" || act === "rename-inline") return void (renaming = { id: sessionId, in: where, menu: act === "rename" });
       if (act === "delete") return void (deleting = sessionId);
-      // A TUI Session's Restart is tui.restart (the pane's own Restart is the same message); the running frame re-attaches.
+      // A TUI Session's Resume is tui.restart; the first live frame (idle at the CLI prompt) re-attaches. A missing
+      // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
       if (act === "restart")
         return void client()
           .request({ type: "tui.restart", sessionId })
           .then(
             () => {},
-            (e: Error) => e.message !== "disconnected" && setError(e.message),
+            (e: RequestError) => e.message !== "disconnected" && setError(e.code === "no_transcript" ? t("tui.resumeMissing") : e.message),
           );
       // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
       if (act === "close")
@@ -183,7 +184,6 @@ export function createActions(app: App): ActionsSlice {
           });
       }
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
-      if (act === "close-tab") return void app.ws.close(sessionId);
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
       // The sidebar resolves the bulk actions to worker ids (onWorkers).

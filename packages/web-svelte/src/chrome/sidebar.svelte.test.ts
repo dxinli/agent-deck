@@ -222,14 +222,16 @@ describe("menus", () => {
     expect(rows().find((r) => r.dataset.sessionId === "b")!.querySelector('[data-testid="engine-tag"]')).toBeTruthy();
   });
 
-  it("a TUI Session's menu hides Archive and Quick compact, offers Rename/Close tab/Delete while running, and Restart once exited (R15)", async () => {
+  it("a TUI Session's menu hides Archive and Quick compact, offers Rename/Delete and Close session while running, and Resume once exited (R15)", async () => {
     const running: SessionListItem = { ...item("t", "/home/u/web", "Running tui", 1, "running"), mode: "tui" };
     const exited: SessionListItem = { ...item("x", "/home/u/api", "Exited tui", 2, "closed"), mode: "tui", tuiState: "exited" };
-    const { q, onAction } = render({ list: [running, exited, LIST[1]!], openTabs: new Set(["t"]) });
+    const { q, onAction } = render({ list: [running, exited, LIST[1]!] });
     open(q('[aria-label="Actions for Running tui"]'));
     await wait();
     expect(document.querySelector('[data-testid="action-rename"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="action-close-tab"]')).not.toBeNull();
+    // Close tab belongs to the tab menu / the tab's ×, not the session menu.
+    expect(document.querySelector('[data-testid="action-close-tab"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-close-session"]')).not.toBeNull();
     // SDK-transcript operations are hidden on a TUI row.
     expect(document.querySelector('[data-testid="action-archive"]')).toBeNull();
     expect(document.querySelector('[data-testid="action-quick-compact"]')).toBeNull();
@@ -240,7 +242,7 @@ describe("menus", () => {
     flushSync();
     expect(onAction).toHaveBeenLastCalledWith("t", "delete");
     await wait();
-    // An exited TUI row offers Restart.
+    // An exited TUI row offers Resume.
     open(q('[aria-label="Actions for Exited tui"]'));
     await wait();
     expect(document.querySelector('[data-testid="action-restart"]')).not.toBeNull();

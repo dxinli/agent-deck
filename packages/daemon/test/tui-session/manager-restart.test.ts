@@ -161,7 +161,7 @@ describe("restart()", () => {
     s.transcript(A, 2_000); // the old conversation
     s.transcript(B); // /clear's new conversation (newest)
     const result = await s.manager.restart(ID);
-    expect(result).toMatchObject({ session: { id: ID, mode: "tui", state: "idle", cwd: ROOT } });
+    expect(result).toMatchObject({ session: { id: ID, mode: "tui", state: "idle", cwd: ROOT }, resumed: true });
     const newSession = t.calls.find((c) => c.includes("new-session"))!;
     expect(newSession[newSession.indexOf("-s") + 1]).toBe(tmuxNameOf(ID));
     expect(newSession[newSession.length - 1]).toContain(`--resume`);
@@ -187,6 +187,7 @@ describe("restart()", () => {
     await s.manager.start();
     s.transcript(B);
     const result = await s.manager.restart(ID, { fresh: true });
+    expect(result).toMatchObject({ resumed: false });
     const claudeId = (result as { session: { claudeSessionId?: string } }).session;
     const newSession = t.calls.find((c) => c.includes("new-session"))!;
     expect(newSession[newSession.length - 1]).toContain("--session-id");
@@ -208,19 +209,16 @@ describe("restart()", () => {
     expect(kill).toBeLessThan(start);
   });
 
-  it("a stored id with no transcript is not resumed: a fresh Claude Session ID, with a logged reason", async () => {
+  it("a stored id with no transcript refuses the Resume and leaves the row exited", async () => {
     const t = tmux();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const s = setup({ run: t.run });
     s.seed([meta()]);
     await s.manager.start();
-    // No transcripts at all.
-    await s.manager.restart(ID);
-    const newSession = t.calls.find((c) => c.includes("new-session"))!;
-    expect(newSession[newSession.length - 1]).toContain("--session-id");
-    expect(s.rows()[0]!.claudeSessionId).not.toBe(A);
-    expect(warn.mock.calls.some((c) => String(c[0]).includes("no transcript"))).toBe(true);
-    warn.mockRestore();
+    // No transcripts at all: Resume never starts a new conversation on its own.
+    expect(await s.manager.restart(ID)).toMatchObject({ code: "no_transcript" });
+    expect(t.calls.some((c) => c.includes("new-session"))).toBe(false);
+    expect(s.rows()[0]!.state).toBe("exited");
+    expect(s.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
   });
 
   it("a failed restart leaves the row exited and kills its half-built tmux session", async () => {
@@ -230,6 +228,7 @@ describe("restart()", () => {
     });
     s.seed([meta()]);
     await s.manager.start();
+    s.transcript(A); // a resumable conversation: the failure below is tmux's, not a missing transcript
     expect(await s.manager.restart(ID)).toMatchObject({ code: "tmux_failed" });
     expect(s.manager.list()[0]!.state).toBe("idle");
     expect(s.rows()[0]!.state).toBe("exited");

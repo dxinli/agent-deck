@@ -173,13 +173,11 @@ describe("tab context menu", () => {
     expect(onClose).toHaveBeenCalledWith("c");
   });
 
-  it("a session tab's menu has the session actions; the new-session tab has the tab items only", async () => {
+  it("a session tab's menu has no session actions (they belong to the session menu)", async () => {
     const { tab, onAction } = render();
     await contextMenu(tab("a"));
-    expect(menuItems().some((i) => i.dataset.testid === "action-rename")).toBe(true);
-    menuItems().find((i) => i.dataset.testid === "action-rename")!.click();
-    await wait();
-    expect(onAction).toHaveBeenCalledWith("a", "rename");
+    expect(menuItems().some((i) => i.dataset.testid?.startsWith("action-"))).toBe(false);
+    expect(onAction).not.toHaveBeenCalled();
   });
 
   it("with onCleanup the menu has a Clean up tabs submenu item; without it none", async () => {

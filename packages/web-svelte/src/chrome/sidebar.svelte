@@ -97,8 +97,6 @@
     search?: { text: string; seq: number };
     /** Reveal in sidebar (tab menu, GH-359): each new value runs Select active session with focus. */
     reveal?: number;
-    /** Sessions with an open tab (Close tab in the row menu). */
-    openTabs?: ReadonlySet<string>;
     /** Close finished / Remove closed workers of a coordinator: the worker ids (the app confirms removals). */
     onWorkers?: (ids: string[], action: "close" | "remove", coordinator: { id: string; title: string }) => void;
     /** Copy path of a project or worktree row; the app copies and toasts. */
@@ -108,7 +106,7 @@
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, openTabs, onWorkers, onCopy, onArchiveIdle }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onWorkers, onCopy, onArchiveIdle }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -494,7 +492,6 @@
     {classic}
     branch={arranged.branches.get(x.id)}
     sideCwd={arranged.rowSides.get(x.id)}
-    tab={!!openTabs?.has(x.id)}
     coordinator={!worker && !!counts}
     finished={!worker && counts ? counts.finished.length : 0}
     closedN={!worker && counts ? counts.closed.length : 0}

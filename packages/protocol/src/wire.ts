@@ -444,10 +444,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * (idempotent: no `session_not_found` for a session this connection was not attached to). */
   | { type: "tui.detach"; sessionId: string }
   /** Restarts an exited TUI Session in a new tmux session under the same Session ID (DESIGN §5): its reconciled Claude
-   * Session ID is resumed (transcript reality, not the stale metadata), or `fresh: true` starts a new conversation.
-   * `sessionId` is the Session ID (same record, same row, same terminalId). Only an exited session restarts. The web
-   * re-attaches on the `tui.state` running frame. Errors: `session_not_found`, `not_exited` (it is running),
-   * `tmux_missing`, `claude_missing`, `cwd_not_allowed` (the cwd is gone), `tmux_failed`. Reply TuiRestartResult. */
+   * Session ID is resumed (transcript reality, not the stale metadata), or `fresh: true` starts a new conversation
+   * (`fresh` is an API capability only; the web UI has no action for it). `sessionId` is the Session ID (same record,
+   * same row, same terminalId). Only an exited session restarts. The web re-attaches on the `tui.state` running frame.
+   * Errors: `session_not_found`, `not_exited` (it is running), `tmux_missing`, `claude_missing`, `cwd_not_allowed`
+   * (the cwd is gone), `tmux_failed`. Reply TuiRestartResult. */
   | { type: "tui.restart"; sessionId: string; fresh?: boolean }
   /** Closes a running TUI Session (R1/R15): kills its tmux session, stops its runtime and keeps the record/row as `exited`
    * (the exit code when known). The Claude Code Transcript is untouched (C5), and an exited session stays restartable
@@ -1055,10 +1056,12 @@ export type TerminalAttachResult = { buffer: string };
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the
  * tui.create comment). */
 export type TuiCreateResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
-/** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running). Errors:
- * `session_not_found`, `not_exited`, `tmux_missing`, `claude_missing`, `cwd_not_allowed`, `tmux_failed` (see the
- * tui.restart comment). */
-export type TuiRestartResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
+/** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running).
+ * `resumed: false` only when the request passed `fresh`, which starts a new conversation on purpose (API-only; no web UI
+ * action sends it). A Resume that finds no transcript is refused with `no_transcript` and the row stays exited.
+ * Errors: `session_not_found`, `not_exited`, `no_transcript`, `tmux_missing`, `claude_missing`, `cwd_not_allowed`,
+ * `tmux_failed` (see the tui.restart comment). */
+export type TuiRestartResult = { session: SessionInfo & { mode: "tui"; terminalId?: string }; resumed: boolean };
 /** tui.close: the closed session (the same shape as TuiCreateResult; the same Session ID; the wire row is the exited one:
  * `state` idle, `tuiState` "exited"). Errors: `session_not_found`, `not_running`, `tmux_failed` (see the tui.close comment). */
 export type TuiCloseResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };

@@ -370,7 +370,6 @@ export function createTabs(app: App): TabsSlice {
       if (kind === "others" && activeGone) app.ws.open(id);
     } else if (c === "pin" || c === "unpin") togglePin(id);
     else if (c === "reopen") reopenClosed();
-    else if (c === "copyId") app.ui.copyText(id, "session ID");
     else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(id)?.cwd, "cwd path");
     else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");

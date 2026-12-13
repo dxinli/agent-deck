@@ -106,7 +106,6 @@
       onArchiveIdle={(ids, where, days) => void (ids.length && (app.actions.archiving = { ids, where, days }))}
       search={app.cmds.resumeSearch}
       reveal={app.tabs.revealSeq}
-      openTabs={app.ws.openTabIds}
     />
     {/if}
   {/key}

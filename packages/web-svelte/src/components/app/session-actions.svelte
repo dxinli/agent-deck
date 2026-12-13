@@ -11,16 +11,18 @@
   import { MenuItem, MenuSeparator } from "@/components/ui/menu";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  let { kind, target, onAction }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void } = $props();
+  let { kind, target, onAction, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; /** The trigger's surface: the header menu is lifecycle only (no Rename, no Copy session ID). */ surface?: "sidebar" | "header" } = $props();
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const reasonId = $props.id();
   const compactOff = $derived(target.compactGate === "turn" || target.compactGate === "task");
 </script>
 
-<Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
-  {t("sidebar.action.rename")}
-</Item>
+{#if surface !== "header"}
+  <Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
+    {t("sidebar.action.rename")}
+  </Item>
+{/if}
 <!-- An SDK row with a Claude transcript can be resumed into a TUI Session (the conversation, not a new one). -->
 {#if target.resumable}
   <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
@@ -47,19 +49,14 @@
     {/if}
   </Item>
 {/if}
-{#if target.copyId || target.tab}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
-{#if target.copyId}
+{#if surface !== "header" && target.copyId}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
+{#if surface !== "header" && target.copyId}
   <Item class={ITEM} onSelect={() => onAction("copy-id")} data-testid="action-copy-id">
     {t("sidebar.action.copySessionId")}
   </Item>
 {/if}
-{#if target.tab}
-  <Item class={ITEM} onSelect={() => onAction("close-tab")} data-testid="action-close-tab">
-    {t("sidebar.action.closeTab")}
-  </Item>
-{/if}
 {#if target.tui?.external}
-  <!-- A terminal outside claude-ui owns this conversation: read-only here, no Restart/New/Close. -->
+  <!-- A terminal outside claude-ui owns this conversation: read-only here, no Resume/Close. -->
 {:else if target.tui?.exited}
   <Item class={ITEM} onSelect={() => onAction("restart")} data-testid="action-restart">
     {t("sidebar.action.restart")}
