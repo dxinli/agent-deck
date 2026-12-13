@@ -537,7 +537,7 @@ describe("A1 Close session in the header", () => {
 });
 
 it("an external TUI row shows the read-only transcript and never attaches (the terminal owns the PTY)", async () => {
-  const c = fakeClient({ parts: [] });
+  const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] });
   await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", externalTui: true } });
   await flush();
   expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy();
@@ -545,4 +545,8 @@ it("an external TUI row shows the read-only transcript and never attaches (the t
   expect(calls.some((m) => m.type === "tui.attach")).toBe(false);
   expect(calls.some((m) => m.type === "tui.transcript" && m.cwd === "/repo")).toBe(true);
   expect(xterm.all.length).toBe(0);
+  // The timeline sits in a flex column that gives it the panel's height: a plain block let it grow to the whole
+  // transcript, so the panel did not scroll and the newest messages were out of reach.
+  const log = document.querySelector('[data-testid="tui-transcript-panel"] [role="log"]');
+  expect(log?.parentElement?.parentElement?.className).toContain("flex");
 });

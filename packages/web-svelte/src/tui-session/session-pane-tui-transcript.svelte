@@ -33,6 +33,17 @@
     loadedKey = key;
     void store.load(client, sessionId, { merge: tick > 0, cwd });
   });
+  /** An external row has no claude-ui record, so the daemon polls no transcript for it: refresh the newest page while
+   *  the terminal keeps writing (the panel follows the bottom; a reader scrolled up stays where they are). */
+  const EXTERNAL_POLL_MS = 3000;
+  $effect(() => {
+    if (cwd === undefined) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "visible" || store.loading || store.loadingOlder) return;
+      void store.load(client, sessionId, { merge: true, cwd });
+    }, EXTERNAL_POLL_MS);
+    return () => clearInterval(timer);
+  });
 </script>
 
 {#snippet renderRow(item: TimelineItem)}
@@ -65,7 +76,9 @@
       {#if store.error}
         <p class="px-3 py-1 text-xs text-destructive" data-testid="tui-transcript-error">{t("tui.transcript.unavailable")}</p>
       {/if}
-      <div class="min-h-0 flex-1">
+      <!-- A flex column: VirtualTimeline fills this box and scrolls inside it. As a plain block it grew to the
+           transcript's full height (14k px), so nothing scrolled and the newest messages were unreachable. -->
+      <div class="flex min-h-0 flex-1 flex-col">
         <VirtualTimeline
           items={timeline(view)}
           itemKey={timelineKey}
