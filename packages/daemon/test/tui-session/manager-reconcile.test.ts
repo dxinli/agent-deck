@@ -1,9 +1,10 @@
 // @module-tag user-visible
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { transcriptFile } from "../../src/claude-catalogue.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
@@ -81,7 +82,13 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     });
   /** Seeds the registry as a previous daemon run left it. */
   const seed = (sessions: TuiMeta[]) => writeFileSync(registry, JSON.stringify({ version: 1, sessions }), { mode: 0o600 });
-  return { manager, dir, broadcasts, pty, projects, registry, rows, seed, spawnPty, makeSource };
+  /** Writes a transcript of `id` in `cwd`: the resume probe's evidence that the row is a Session. */
+  const transcript = (cwd: string, id: string) => {
+    const file = transcriptFile(join(dir, "projects"), cwd, id);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "{}\n");
+  };
+  return { manager, dir, broadcasts, pty, projects, registry, rows, seed, transcript, spawnPty, makeSource };
 };
 
 const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
@@ -130,6 +137,7 @@ describe("start() reconcile", () => {
     // The previous run's FIFO: nothing may keep writing to it after the tombstone is cleaned.
     mkdirSync(join(s.dir, "tui"), { recursive: true });
     writeFileSync(join(s.dir, "tui", `${ID}.fifo`), "stale");
+    s.transcript(ROOT, CLAUDE);
     s.seed([meta()]);
     await s.manager.start();
     expect(t.calls.some((c) => c.includes("kill-session") && c.includes(tmuxNameOf(ID)))).toBe(true);
@@ -141,6 +149,7 @@ describe("start() reconcile", () => {
 
   it("a gone tmux name is exited (no exitCode known); no tmux server at all is the same for every row", async () => {
     const s = setup({ run: tmux({ sessions: [] }).run });
+    s.transcript(ROOT, CLAUDE);
     s.seed([meta(), meta({ sessionId: OTHER })]);
     await s.manager.start();
     expect(s.rows()).toEqual([
@@ -148,6 +157,7 @@ describe("start() reconcile", () => {
       meta({ sessionId: OTHER, state: "exited", exitedAt: 100 * SEVEN_DAYS }),
     ]);
     const none = setup({ run: tmux({ sessions: [], listFails: "no server running on /x\n" }).run });
+    none.transcript(ROOT, CLAUDE);
     none.seed([meta()]);
     await none.manager.start();
     expect(none.rows()).toEqual([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS })]);
@@ -156,6 +166,7 @@ describe("start() reconcile", () => {
   it("an entry whose cwd is gone is exited, never adopted back", async () => {
     const t = tmux({ sessions: [tmuxNameOf(ID)] });
     const s = setup({ run: t.run });
+    s.transcript(GONE_CWD, CLAUDE);
     s.seed([meta({ cwd: GONE_CWD })]);
     await s.manager.start();
     expect(s.rows()).toEqual([meta({ cwd: GONE_CWD, state: "exited", exitedAt: 100 * SEVEN_DAYS })]);
@@ -190,6 +201,7 @@ describe("start() reconcile", () => {
   it("an exited row older than 7 days is pruned (its tombstone killed); a running row never is", async () => {
     const t = tmux({ sessions: [tmuxNameOf(OTHER)] });
     const s = setup({ run: t.run });
+    s.transcript(ROOT, CLAUDE);
     s.seed([
       meta({ createdAt: 1, state: "exited", exitCode: 1, exitedAt: 1 }),
       meta({ sessionId: OTHER, createdAt: 1, state: "running" }),
@@ -315,6 +327,7 @@ describe("start() reconcile", () => {
     const oldExit = 100 * SEVEN_DAYS - 6 * 24 * 60 * 60 * 1000;
     const t = tmux({ sessions: [], listFails: "no server running on /x\n" });
     const s = setup({ run: t.run });
+    s.transcript(ROOT, CLAUDE);
     s.seed([meta({ createdAt: oldExit - 1_000, state: "exited", exitedAt: oldExit, exitCode: 1 })]);
     await s.manager.start();
     expect(s.rows()[0]).toMatchObject({ state: "exited", exitedAt: oldExit, exitCode: 1 });
@@ -325,6 +338,33 @@ describe("start() reconcile", () => {
     const later = setup({ stateDir: s.dir, run: tmux({ sessions: [] }).run, now: () => clock.at });
     await later.manager.start();
     expect(later.rows()).toEqual([]);
+  });
+
+  it("an exited record with no transcript is removed at startup", { tags: ["regression"] }, async () => {
+    const s = setup({ run: tmux({ sessions: [] }).run });
+    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+    await s.manager.start();
+    expect(s.manager.list()).toEqual([]);
+    expect(s.rows()).toEqual([]);
+    expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
+  });
+
+  it("an exited record with a transcript keeps its row at startup", { tags: ["regression"] }, async () => {
+    const s = setup({ run: tmux({ sessions: [] }).run });
+    s.transcript(ROOT, CLAUDE);
+    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+    await s.manager.start();
+    expect(s.rows()).toEqual([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+    expect(s.manager.list().map((r) => r.id)).toEqual([ID]);
+  });
+
+  it("a /clear conversation at startup is not mistaken for empty (a newer file in the cwd counts)", { tags: ["regression"] }, async () => {
+    const s = setup({ run: tmux({ sessions: [] }).run });
+    // The stored id's file is gone; /clear left a newer conversation in the same folder.
+    s.transcript(ROOT, OTHER);
+    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
+    await s.manager.start();
+    expect(s.manager.list().map((r) => r.id)).toEqual([ID]);
   });
 
   it("nothing to reconcile: no registry save and no sessions.changed", async () => {

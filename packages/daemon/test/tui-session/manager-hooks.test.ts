@@ -223,6 +223,8 @@ describe("hook-driven state", () => {
   it("a real SessionEnd exits and closes an open card; Stop is idle and a late PreToolUse is ignored", async () => {
     const s = setup();
     const { id, token } = await created(s);
+    // A real conversation: the exited row is kept (an empty one would be dropped).
+    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }));
     const card = (s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } }).card;
@@ -539,6 +541,8 @@ describe("delete", () => {
     };
     const s = setup({ run });
     const { id } = await created(s);
+    // A real conversation: the poll's later exit keeps the row (an empty one would be dropped).
+    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     let frames = 0;
     expect(s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
     expect(await s.mgr.delete(id)).toMatchObject({ code: "delete_failed" });

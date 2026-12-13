@@ -1,11 +1,21 @@
 // @module-tag user-visible
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { transcriptFile } from "../../src/claude-catalogue.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
+import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+
+/** A transcript file of `id` in `cwd`: what the resume probe looks for. */
+const writeTranscript = (projectsDir: string, cwd: string, id: string) => {
+  const file = transcriptFile(projectsDir, cwd, id);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "{}\n");
+  return file;
+};
 
 /** The fake runner: records argv, answers tmux probes and canned pane text. */
 const recording = (stdout = "") => {
@@ -395,5 +405,80 @@ describe("M1 review regressions", () => {
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     expect((created as { session: { tuiState?: string } }).session).toMatchObject({ tuiState: "idle" });
     await vi.waitFor(() => expect(mgr.list()[0]!.tuiState).toBe("exited"), { timeout: 4_000 });
+  });
+});
+
+// The ticket's regression: an exited TUI record with no transcript is not a Session. The probe is the Resume probe
+// (cwd newest at the creation floor, or the stored id's file), so a `/clear` conversation still counts as present.
+describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
+  it("a session closed without a prompt is removed with its settings and FIFO, and a deleted broadcast hides the row", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-empty-projects-"));
+    const { mgr, dir, broadcasts } = setup({ projectsDir, hookBase: () => "http://127.0.0.1:4401" });
+    const created = await mgr.create({ cwd: REAL, name: "empty" });
+    const id = (created as { session: { id: string } }).session.id;
+    expect(existsSync(join(dir, "settings", `${id}.json`))).toBe(true);
+    expect(existsSync(join(dir, "tui", `${id}.fifo`))).toBe(true);
+    broadcasts.length = 0;
+    await mgr.closeSession(id);
+    await vi.waitFor(() => expect(mgr.list()).toEqual([]));
+    expect(broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
+    expect(existsSync(join(dir, "settings", `${id}.json`))).toBe(false);
+    expect(existsSync(join(dir, "tui", `${id}.fifo`))).toBe(false);
+    expect(JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions).toEqual([]);
+  });
+
+  it("a session with a transcript keeps its row after exit", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-kept-projects-"));
+    const { mgr, broadcasts } = setup({ projectsDir });
+    const created = await mgr.create({ cwd: REAL, name: "kept" });
+    const session = (created as { session: { id: string; claudeSessionId: string } }).session;
+    writeTranscript(projectsDir, REAL, session.claudeSessionId);
+    broadcasts.length = 0;
+    await mgr.closeSession(session.id);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mgr.list().map((r) => r.id)).toEqual([session.id]);
+    expect(mgr.list()[0]!.tuiState).toBe("exited");
+    expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
+  });
+
+  it("a /clear conversation counts as present (a newer transcript in the cwd keeps the row)", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-clear-projects-"));
+    const { mgr } = setup({ projectsDir });
+    const created = await mgr.create({ cwd: REAL, name: "cleared" });
+    const id = (created as { session: { id: string } }).session.id;
+    // The stored id's own file never existed; /clear left a newer conversation in the same folder.
+    writeTranscript(projectsDir, REAL, "bbbbbbbb-1111-2222-3333-444444444444");
+    await mgr.closeSession(id);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mgr.list().map((r) => r.id)).toEqual([id]);
+  });
+
+  it("never removes a record that is running again while the probe is still out", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-race-projects-"));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let entered: () => void = () => {};
+    const probeInFlight = new Promise<void>((r) => (entered = r));
+    const transcript: TranscriptProbe = {
+      newestFor: async () => {
+        entered();
+        await gate;
+        return undefined;
+      },
+      newestHeldFor: async () => undefined,
+      heldBy: async () => false,
+      heldByAny: async () => false,
+    };
+    const { mgr, broadcasts } = setup({ projectsDir, transcript });
+    const created = await mgr.create({ cwd: REAL, name: "again" });
+    const id = (created as { session: { id: string } }).session.id;
+    await mgr.closeSession(id);
+    await probeInFlight; // the exit cleanup is waiting on the (empty) transcript probe
+    expect(await mgr.restart(id, { fresh: true })).toHaveProperty("session");
+    broadcasts.length = 0;
+    release();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mgr.list().map((r) => r.id)).toEqual([id]);
+    expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
   });
 });
