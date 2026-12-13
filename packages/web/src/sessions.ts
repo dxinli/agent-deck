@@ -317,6 +317,10 @@ export function nestWorkers(items: SessionListItem[], archived: boolean) {
 export type SidebarKind = "tui" | "sdk";
 export const SIDEBAR_KINDS = ["tui", "sdk"] as const;
 
+/** The sidebar list a listed session belongs to; undefined when the session is not in the list (a notification that
+ *  outlived its row must not claim a kind it no longer knows). */
+export const sidebarKindOf = (s: Pick<SessionListItem, "mode"> | undefined): SidebarKind | undefined => (s ? (s.mode === "tui" ? "tui" : "sdk") : undefined);
+
 /**
  * The members of one sidebar list over the same `session.list`: every TUI row (an external terminal included), or every
  * other row except the SDK catalogue copy of a TUI row that is listed too. One Session appears in one list only.

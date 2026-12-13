@@ -195,7 +195,7 @@ describe("CommandPalette", () => {
   });
 });
 
-const HIT = { sessionId: "sx", cwd: "/proj", title: "Old chat", hits: [{ messageId: "m1", role: "assistant" as const, snippet: "…the Zebra crossing…" }] };
+const HIT = { sessionId: "sx", cwd: "/proj", title: "Old chat", kind: "tui" as const, hits: [{ messageId: "m1", role: "assistant" as const, snippet: "…the Zebra crossing…" }] };
 const DONE = { scannedFiles: 1, scannedBytes: 10, ms: 5 };
 const msgSearch = () => {
   const calls: { q: string; cwd?: string; onResult: (r: typeof HIT) => void; done: (r: typeof DONE) => void }[] = [];
@@ -219,6 +219,8 @@ describe("CommandPalette message search", () => {
     const row = rows().find((r) => r.dataset.id === "msg:sx:m1")!;
     expect(row.querySelector('[data-testid="palette-title"]')!.textContent).toBe("Old chat");
     expect(row.querySelector("mark")!.textContent).toBe("Zebra");
+    // Search stays global and labels the kind, like a session row (invariant I6).
+    expect(row.querySelector('[data-testid="palette-kind"]')!.textContent).toBe("TUI");
     expect(el.querySelector('[role="group"][aria-label="Messages"]')).not.toBeNull();
   });
 

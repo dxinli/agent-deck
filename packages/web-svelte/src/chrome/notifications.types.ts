@@ -1,8 +1,9 @@
 // Copied from the React source (the types live in a .tsx; never import a .tsx). Owner may extend, never remove.
 import type { Card, Described } from "@web/notify.ts";
+import type { SidebarKind } from "@web/sessions.ts";
 
 /** `kind`: the sidebar list the session belongs to; the card labels it (the cards stay global over both kinds). */
-export type CardItem = { card: Card; d: Described; title: string; place: string; cwd?: string; kind?: "tui" | "sdk" };
+export type CardItem = { card: Card; d: Described; title: string; place: string; cwd?: string; kind?: SidebarKind };
 import type { SessionListItem } from "@claude-ui/protocol";
 import type { SessionView } from "@web/store.ts";
 

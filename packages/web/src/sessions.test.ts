@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocalePref } from "./i18n.ts";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, kindGroups, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sessionsOfKind, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
+import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, kindGroups, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sessionsOfKind, sidebarKindOf, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
 import { setLabels } from "./labels.ts";
 
 const item = (id: string, cwd: string, lastActivity: number, title = id, archived = false): SessionListItem => ({
@@ -66,6 +66,13 @@ describe("groupByCwd", () => {
     // The SDK copy belongs to the TUI row: one Session, one row. Without its owner it is the only row left.
     expect(ids("sdk")).toEqual(["s"]);
     expect(sessionsOfKind([linked, sdk], "sdk").map((s) => s.id)).toEqual(["c", "s"]);
+  });
+
+  it("a card names the list of a session still in the list, and leaves a session that is gone unlabelled", () => {
+    // A notification can outlive its row (the session was removed): it must not claim a kind it no longer knows.
+    expect(sidebarKindOf(item("s", "/p/x", 1))).toBe("sdk");
+    expect(sidebarKindOf({ ...item("t", "/p/x", 1), mode: "tui" as const })).toBe("tui");
+    expect(sidebarKindOf(undefined)).toBeUndefined();
   });
 
   it("a group the other kind emptied does not show, while an added project with no sessions stays as today", () => {
