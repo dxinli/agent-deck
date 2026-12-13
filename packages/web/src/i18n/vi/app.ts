@@ -232,6 +232,8 @@ export default {
   "app.cmd.guideStart": "Xem hướng dẫn",
   "app.cmd.tipsReset": "Đặt lại gợi ý phím tắt",
   "app.cmd.sidebarToggle": "Bật/tắt thanh bên",
+  "app.cmd.sidebarKindTui": "Hiện phiên TUI",
+  "app.cmd.sidebarKindSdk": "Hiện phiên SDK",
   "app.cmd.panelToggle": "Bật/tắt bảng bên",
   "app.cmd.filetreeToggle": "Bật/tắt cây tệp",
   "app.cmd.paneFiles": "Hiện tệp",

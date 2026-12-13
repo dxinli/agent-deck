@@ -8,7 +8,7 @@
 
 <ConfirmDialog
   open={title !== undefined}
-  title={t("sidebar.deleteSession.title")}
+  title={t(tui ? "sidebar.deleteSession.tuiTitle" : "sidebar.deleteSession.title")}
   description={t(tui ? "sidebar.deleteSession.tuiBody" : "sidebar.deleteSession.body", { title: title ?? "" })}
   confirm={t("sidebar.delete")}
   destructive

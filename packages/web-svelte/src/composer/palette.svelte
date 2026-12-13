@@ -227,6 +227,9 @@
                     <!-- A long title truncates before the description gives up all its room. -->
                     <span class={item.snippet ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-baseline gap-2"}>
                       <span class="min-w-0 truncate font-medium" data-testid="palette-title">{item.title}</span>
+                      {#if item.kind}
+                        <span class="shrink-0 rounded-xs bg-muted px-1 text-[10px] text-muted-foreground uppercase leading-none" data-testid="palette-kind">{t(item.kind === "tui" ? "sidebar.filter.mode.tui" : "sidebar.filter.mode.sdk")}</span>
+                      {/if}
                       <!-- Message hits: the snippet on its own line, so the match stays in view at 390px. -->
                       {#if item.snippet}
                         <span class="min-w-0 truncate text-muted-foreground" data-testid="palette-snippet">{@render highlight(item.snippet.text, item.snippet.query)}</span>

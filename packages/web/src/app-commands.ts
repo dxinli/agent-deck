@@ -5,7 +5,7 @@ import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
-import { displayTitle, timeAgo } from "./sessions.ts";
+import { displayTitle, SIDEBAR_KINDS, timeAgo, type SidebarKind } from "./sessions.ts";
 import { t } from "./i18n.ts";
 import { projectName } from "./tabs.ts";
 import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
@@ -16,6 +16,9 @@ export type CommandContext = {
   openIds: string[];
   activeId?: string;
   sessions: SessionListItem[];
+  /** The sidebar list the switch shows, and its switch: the palette offers "Show TUI sessions" / "Show SDK sessions" (SESSION-KINDS §8). */
+  sidebarKind?: SidebarKind;
+  setSidebarKind?: (kind: SidebarKind) => void;
   /** The shown session's settings; undefined on the new-session tab or with no tab. */
   session?: {
     model: string;
@@ -231,6 +234,15 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     cmd("guide.start", t("app.cmd.guideStart"), c.startGuide),
     cmd("tips.reset", t("app.cmd.tipsReset"), c.resetKeyTips),
     cmd("sidebar.toggle", t("app.cmd.sidebarToggle"), c.toggleSidebar),
+    ...(c.setSidebarKind
+      ? SIDEBAR_KINDS.map((k) => ({
+          id: `sidebar.kind.${k}`,
+          ...grp("app.palette.groupCommands"),
+          title: t(k === "tui" ? "app.cmd.sidebarKindTui" : "app.cmd.sidebarKindSdk"),
+          checked: c.sidebarKind === k,
+          run: () => c.setSidebarKind!(k),
+        }))
+      : []),
     c.panels && cmd("panel.toggle", t("app.cmd.panelToggle"), c.toggleSidePanel),
     c.panels && cmd("filetree.toggle", t("app.cmd.filetreeToggle"), c.toggleFileTree),
     c.panels && cmd("pane.files", t("app.cmd.paneFiles"), () => c.showPane("files")),
@@ -331,6 +343,8 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         description: projectName(x.cwd),
         cwd: x.cwd,
         open: c.openIds.includes(x.id),
+        // The palette is global: a row says which sidebar list it belongs to.
+        kind: x.mode === "tui" ? ("tui" as const) : ("sdk" as const),
         // OpenCode's palette: "Just now", "2m ago".
         meta: ((ago) => (ago === t("common.time.now") ? t("app.cmd.justNow") : t("app.cmd.ago", { time: ago })))(timeAgo(x.lastActivity)),
         searchOnly: i >= RECENT_SESSIONS,

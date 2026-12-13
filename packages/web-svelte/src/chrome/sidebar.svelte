@@ -23,7 +23,7 @@
   import { count, offer, scrolledFar } from "@web/recommendations.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
-  import { attentionOnly, attentionWorkers, byDay, classicGroup, collapseKeys, displayTitle, groupByCwd, groupKey, isWorkerKey, limitSessions, loadCollapsed, loadExpandedWorkers, loadSidebarView, MORE, needsAttention, nestWorkers, removableWorktree, revealKeys, rowKey, saveCollapsed, saveExpandedWorkers, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
+  import { attentionOnly, attentionWorkers, byDay, classicGroup, collapseKeys, displayTitle, groupByCwd, groupKey, isWorkerKey, kindGroups, limitSessions, loadCollapsed, loadExpandedWorkers, loadSidebarView, MORE, needsAttention, nestWorkers, removableWorktree, revealKeys, rowKey, saveCollapsed, saveExpandedWorkers, saveSidebarView, sessionsOfKind, SHOWN, sortGroups, timeAgo, VIEW_EVENT, workerKey, worktreeName, type FilterContext, type MergeContext, type SessionGroup, type SidebarKind, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
   import { groupEntries, groupSessions, idleTargets, workerCounts, workerEntries } from "@web/sidebar-menus.ts";
   import type { QuickCompactGate } from "@web/store.ts";
   import { projectName } from "@web/tabs.ts";
@@ -66,8 +66,8 @@
     unread: Set<string>;
     activeId?: string;
     onOpen: (id: string) => void;
-    /** New session in this project or worktree, without a directory picker. */
-    onNew: (cwd: string) => void;
+    /** New session in this project or worktree, without a directory picker; none: the first known project. */
+    onNew: (cwd?: string) => void;
     /** Removes the project from the list; files stay. `all`: every project of a merged group (the group header's Remove). */
     onRemove: (cwd: string, all?: string[]) => void;
     /** New worktree in the project's repository: the Create worktree modal; `quick`: Shift+click or menu "New worktree", at once with a generated name. */
@@ -161,21 +161,36 @@
   let archivedToggle = $state(false);
   // `@status=archived` shows the archived view like the toggle does.
   const archivedTag = $derived(tags.some((x) => x.key === "status" && x.value === "archived"));
-  const archived = $derived(archivedToggle || archivedTag);
+  let view = $state.raw<SidebarView>(loadSidebarView());
+  // The TUI list has no archived view (SESSION-KINDS §8): its control is hidden, and a stored archived state never applies.
+  const archived = $derived(view.kind !== "tui" && (archivedToggle || archivedTag));
   const toggleArchived = (on: boolean) => {
     // Off removes the archived tag; on removes the running and needs-attention tags (they exclude the archived view).
     tags = tags.filter((x) => !(x.key === "status" && (on ? x.value !== "archived" : x.value === "archived")));
     archivedToggle = on;
   };
-  let view = $state.raw<SidebarView>(loadSidebarView());
   const setView = (patch: Partial<SidebarView>) => {
     const next = { ...loadSidebarView(), ...view, ...patch };
     view = next;
     saveSidebarView(next);
   };
+  const kind = $derived(view.kind);
+  /** The TUI list has no archived view: leave it, whether the switch was clicked here or in the command palette. */
+  const clearTuiArchive = () => {
+    if (archivedToggle) archivedToggle = false;
+    if (tags.some((x) => x.key === "status" && x.value === "archived")) tags = tags.filter((x) => !(x.key === "status" && x.value === "archived"));
+  };
+  const setKind = (next: SidebarKind) => {
+    if (next === "tui") clearTuiArchive();
+    setView({ kind: next });
+  };
   // Settings > Layout > Sidebar changes the same setting.
   $effect(() => {
-    const sync = () => (view = loadSidebarView());
+    const sync = () => {
+      const next = loadSidebarView();
+      if (next.kind === "tui") clearTuiArchive();
+      view = next;
+    };
     window.addEventListener(VIEW_EVENT, sync);
     return () => window.removeEventListener(VIEW_EVENT, sync);
   });
@@ -204,7 +219,9 @@
     if (focusId) listEl?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focusId)}"]`)?.focus();
     focusId = undefined;
   });
-  const nested = $derived(nestWorkers(list, archived));
+  // The same session.list, filtered on the client: this list's kind only (one Session, one row).
+  const kindList = $derived(sessionsOfKind(list, kind));
+  const nested = $derived(nestWorkers(kindList, archived));
   const workersAction = (id: string, a: SessionAction) => {
     if (a === "cleanup-workers") return onCleanUp?.({ kind: "coordinator", id, title: list.find((x) => x.id === id)?.title ?? "" });
     if (a !== "close-finished" && a !== "remove-closed") return onAction(id, a);
@@ -219,10 +236,16 @@
   const sideName = (cwd: string) => sideOf(cwd)?.label ?? sideInfo(cwd)?.label ?? t("sidebar.filter.thisMachine");
   const filters: FilterContext = { sideName, stateOf: (s) => stateOf(s), attention: (s) => keepAttention(s) };
   const values = () => ({ projects, worktrees: worktrees ?? {}, sideName, sideId: (cwd: string) => sideInfo(cwd)?.id ?? LOCAL_SIDE, sideOrder: sideOrder ?? [] });
+  // The same grouping and order as today; a group this kind leaves with no rows goes (SESSION-KINDS §8). The full list
+  // (both kinds, same archived view) tells a split-emptied group from an added project that was empty already.
+  const allNested = $derived(nestWorkers(list, archived));
+  const allGroups = $derived(groupByCwd(allNested.top, "", projects, archived, worktrees, allNested.workers, merge));
   const shown = $derived.by(() => {
     void loc.locale;
     void lbl.current;
-    return sortGroups(groupByCwd(nested.top, query, projects, archived, worktrees, nested.workers, merge, filters), view.sort);
+    const grouped = groupByCwd(nested.top, query, projects, archived, worktrees, nested.workers, merge, filters);
+    // Search and tags already decide which empty groups can match (a worktree branch, a project name): leave those alone.
+    return sortGroups(searching ? grouped : kindGroups(grouped, allGroups), view.sort);
   });
   // Needs attention: a coordinator lists just its workers that qualify too.
   const searching = $derived(!!query.text || query.tags.length > 0);
@@ -231,6 +254,8 @@
   const workers = $derived(filtering ? attentionWorkers(nested.workers, keepAttention) : nested.workers);
   const filtered = $derived(filtering ? attentionOnly(shown, nested.workers, keepAttention) : undefined);
   const kept = $derived(filtered ? filtered.groups : shown);
+  // An empty list says so and offers its matching New action (SESSION-KINDS §8).
+  const kindEmpty = $derived(!searching && !archived && !filtering && !kindList.length);
   // Classic: the worktrees' sessions merge into the project's list (no worktree rows); `branches` labels those of a linked worktree.
   const classic = $derived(view.layout === "classic");
   const arranged = $derived.by(() => {
@@ -360,7 +385,7 @@
   const activeKeys = $derived.by(() => {
     if (!activeSession) return undefined;
     const a = activeSession.archived;
-    const nv = nestWorkers(list, a);
+    const nv = nestWorkers(kindList, a);
     return revealKeys(activeSession.id, groupByCwd(nv.top, "", projects, a, worktrees, nv.workers, merge), nv.workers, a);
   });
   const revealActive = (focus: boolean, ring = false) => {
@@ -451,8 +476,22 @@
 </script>
 
 {#snippet header()}
-  <div class="flex h-7 items-center pl-1.5 max-md:h-11">
+  <div class="flex h-7 items-center gap-1 pl-1.5 max-md:h-11">
     <h2 class="min-w-0 flex-1 truncate font-medium text-muted-foreground text-sm">{t("sidebar.projects")}</h2>
+    <!-- TUI | SDK: the active list; SDK on first open, remembered per browser (SESSION-KINDS §8). Each button is a 44px target below md. -->
+    <div class="flex shrink-0 rounded-md bg-secondary/60 p-0.5" role="group" aria-label={t("sidebar.listKind")} data-testid="sidebar-kind">
+      {#each (["tui", "sdk"] as const) as v (v)}
+        <button
+          type="button"
+          class="rounded-sm px-1.5 py-0.5 font-medium text-xs outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none max-md:flex max-md:h-11 max-md:min-w-11 max-md:items-center max-md:justify-center max-md:px-2 max-md:text-sm pointer-coarse:h-11 pointer-coarse:min-w-11 {kind === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground"}"
+          aria-pressed={kind === v}
+          data-testid={`sidebar-kind-${v}`}
+          onclick={() => setKind(v)}
+        >
+          {t(v === "tui" ? "sidebar.filter.mode.tui" : "sidebar.filter.mode.sdk")}
+        </button>
+      {/each}
+    </div>
     <div class="flex shrink-0 items-center gap-0.5">
       <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
         <FolderPlusIcon />
@@ -471,7 +510,7 @@
             <ChevronsDownUpIcon />
           </IconButton>
         {/if}
-        <SidebarOptions {view} onView={setView} {canMerge} {archived} onArchived={toggleArchived} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} />
+        <SidebarOptions {view} onView={setView} {canMerge} {archived} onArchived={toggleArchived} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} allowArchive={kind !== "tui"} />
       {/if}
     </div>
   </div>
@@ -608,9 +647,11 @@
           text = to;
         }}
       />
-      <IconButton label={t(archived ? "sidebar.showSessions" : "sidebar.showArchived")} pressed={archived} onClick={() => toggleArchived(!archived)} testId="archived-filter">
-        <ArchiveIcon />
-      </IconButton>
+      {#if kind !== "tui"}
+        <IconButton label={t(archived ? "sidebar.showSessions" : "sidebar.showArchived")} pressed={archived} onClick={() => toggleArchived(!archived)} testId="archived-filter">
+          <ArchiveIcon />
+        </IconButton>
+      {/if}
     </div>
     {#if filtering}
       <p class="flex items-center gap-2 px-1.5 text-muted-foreground text-xs max-md:min-h-11" data-testid="needs-attention-chip">
@@ -622,6 +663,14 @@
     {/if}
     <nav class="-mx-1 flex min-h-0 flex-col gap-2 overflow-y-auto px-1" aria-label={t("sidebar.sessions")} data-testid="session-list" bind:this={listEl} onscroll={onListScroll}>
       <span id={emptyId} hidden>{t("sidebar.emptyRow")}</span>
+      {#if kindEmpty}
+        <div class="flex flex-col items-start gap-2 px-1.5 py-1" data-testid="empty-kind">
+          <p class="text-muted-foreground text-sm">{t(kind === "tui" ? "sidebar.noTuiSessions" : "sidebar.noSdkSessions")}</p>
+          <Button variant="secondary" size="sm" class="max-md:h-11" onclick={() => onNew(projects[0])} data-testid="empty-new-kind">
+            {t(kind === "tui" ? "sidebar.newTerminal" : "sidebar.menu.newSession")}
+          </Button>
+        </div>
+      {:else}
       {#if archived && groups.length}
         <p class="px-1.5 text-muted-foreground text-xs" data-testid="archived-caption">{t("sidebar.archivedSessions")}</p>
       {/if}
@@ -780,6 +829,7 @@
           {/if}
         </section>
       {/each}
+      {/if}
     </nav>
   </div>
 {/if}

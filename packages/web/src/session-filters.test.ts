@@ -25,12 +25,19 @@ describe("activeFilterToken", () => {
 });
 
 describe("filterNames", () => {
-  it("lists every filter for a bare @, prefix matches before substring matches", () => {
-    expect(filterNames("")).toEqual(["project", "side", "branch", "engine", "status", "mode"]);
+  it("lists the filter names for a bare @, without the mode the list switch replaces; prefix matches before substring matches", () => {
+    expect(filterNames("")).toEqual(["project", "side", "branch", "engine", "status"]);
     expect(filterNames("s")).toEqual(["side", "status"]);
     expect(filterNames("ch")).toEqual(["branch"]);
     expect(filterNames("n")).toEqual(["branch", "engine"]);
     expect(filterNames("zz")).toEqual([]);
+  });
+  it("@mode is still parsed for compatibility, but it is not suggested", () => {
+    expect(parseSessionQuery("@mode=tui").tags).toEqual([{ key: "mode", value: "tui" }]);
+    expect(filterValues("mode", "", valueContext({ projects: [], worktrees: {}, sideName: () => "", sideId: () => "", sideOrder: [] }), [])).toEqual([
+      { value: "tui", label: "TUI" },
+      { value: "sdk", label: "SDK" },
+    ]);
   });
 });
 

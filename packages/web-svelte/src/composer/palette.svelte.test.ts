@@ -34,7 +34,7 @@ const ITEMS: PaletteItem[] = [
       ],
     },
   },
-  { id: "s1", groupId: "app.palette.groupSessions", group: "Sessions", title: "Fix login", description: "api", run: openTab },
+  { id: "s1", groupId: "app.palette.groupSessions", group: "Sessions", title: "Fix login", description: "api", kind: "tui", run: openTab },
 ];
 
 const settle = async (ms = 0) => {
@@ -76,6 +76,8 @@ describe("CommandPalette", () => {
     expect(groups(el)).toEqual(["Commands", "Sessions"]);
     expect(rows().map((r) => r.dataset.id)).toEqual(["new", "model", "s1"]);
     expect([...rows()[0]!.querySelectorAll('[data-testid="keybind"] span')].map((s) => s.textContent)).toEqual(["Ctrl", "Shift", "S"]);
+    // A Session row says which list it belongs to (both kinds are global in the palette).
+    expect(rows()[2]!.querySelector('[data-testid="palette-kind"]')?.textContent).toBe("TUI");
   });
 
   it("typing filters by title or description; Enter runs the active item and closes", async () => {

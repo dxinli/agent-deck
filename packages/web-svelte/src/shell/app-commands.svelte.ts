@@ -20,7 +20,7 @@ import { GLOBAL_ROW } from "@web/plan-meter-logic.ts";
 import { accountScopeOf, overridesOf, overridesRequest } from "@web/project-settings.ts";
 import { offer } from "@web/recommendations.ts";
 import { foregroundShells } from "@web/status-totals.ts";
-import { resumeSearchText, projectOf } from "@web/sessions.ts";
+import { loadSidebarView, resumeSearchText, projectOf, saveSidebarView } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
 import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
@@ -285,6 +285,9 @@ export function createCmds(app: App): CmdsSlice {
       splitPrompt: splitShown && isPaneRef(activeId) && sp!.ids.some(isSession),
       joinSplits: sp ? () => split.joinSplits() : undefined,
       sessions: conn.list,
+      // The palette switches the same TUI | SDK list the sidebar shows (SESSION-KINDS §8); it never filters the sessions it lists.
+      sidebarKind: loadSidebarView().kind,
+      setSidebarKind: (kind) => saveSidebarView({ ...loadSidebarView(), kind }),
       session: draftShown
         ? { model: send.draft.model, effort: send.draft.effort, mode: send.draft.mode, modes: send.draftModes, capabilities: send.engineEntry?.capabilities, running: false, prompts: [], draft: true }
         : shown && ownerOnScreen
