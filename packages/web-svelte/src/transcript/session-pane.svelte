@@ -29,6 +29,7 @@
   import { discussions } from "@/lib/runes/discussions.svelte";
   import { hideOnScroll } from "@/lib/runes/hide-on-scroll.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { requestErrorMessage } from "@/lib/request-error";
   import { phone } from "@/lib/runes/narrow.svelte";
   import { sendMode } from "@/lib/runes/send-mode.svelte";
   import AddonBands from "@/markdown/addon-bands.svelte";
@@ -348,7 +349,7 @@
       // Delete and Send now of an item that is gone: nothing to report, nothing to change in the box.
       const gone = (e as RequestError).code === "unknown_item";
       if (gone && how !== "edit") return;
-      takeBack = { key: pendingKey(), text: "", images: [], error: gone ? t("app.prompt.alreadySent") : (e as RequestError).code === "terminal_owned" ? t("app.main.terminalOwned") : t(how === "send" ? "app.prompt.sendNowFailed" : how === "edit" ? "app.prompt.editFailed" : "app.prompt.deleteFailed", { message: e.message }) };
+      takeBack = { key: pendingKey(), text: "", images: [], error: gone ? t("app.prompt.alreadySent") : requestErrorMessage(e, (message) => t(how === "send" ? "app.prompt.sendNowFailed" : how === "edit" ? "app.prompt.editFailed" : "app.prompt.deleteFailed", { message })) };
     };
     if (how === "send") return void onSendQueued?.(id).catch(fail);
     void onDequeue?.(id).then((r) => how === "edit" && (takeBack = { key: pendingKey(), text: r.text, images: r.images, bash: r.bash }), fail);

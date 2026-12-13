@@ -23,6 +23,7 @@ import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
+import { terminalOwnedMessage } from "@/lib/request-error";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
@@ -266,7 +267,7 @@ export function createConn(app: App): ConnSlice {
         const owner = resolveId(id);
         if (owner && owner !== id) return app.ws.follow(id, owner);
         if (modeOf(id) === "tui") return;
-        error = t("app.main.terminalOwned");
+        error = terminalOwnedMessage();
       });
   }
   /** The session has no view any more. */

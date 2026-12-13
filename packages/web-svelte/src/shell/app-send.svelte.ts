@@ -22,6 +22,7 @@ import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { signalOnly as signalOnlyRune } from "@/lib/runes/signal.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
+import { requestErrorMessage } from "@/lib/request-error";
 import { startSession, type FirstSendState } from "@web/start-session.ts";
 import type { App, ConfigureMsg, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
@@ -164,7 +165,7 @@ export function createSend(app: App): SendSlice {
     delete clearQueue[from];
     for (const q of queued) {
       optimistic = dropPending(optimistic, from, q.key);
-      sendPrompt(to, q.text, q.images).catch((e: Error) => setError((e as { code?: string }).code === "terminal_owned" ? t("app.main.terminalOwned") : t("app.main.promptNotSent", { message: e.message })));
+      sendPrompt(to, q.text, q.images).catch((e: Error) => setError(requestErrorMessage(e, (message) => t("app.main.promptNotSent", { message }))));
     }
   }
 
@@ -405,12 +406,7 @@ export function createSend(app: App): SendSlice {
 
   /** The new-session tab, starting in `cwd`: by default the active session's project, else the newest project. */
   function newSession(cwd?: string) {
-    // A panel that is opening starts in the kind of the sidebar list the user is looking at; one already open keeps
-    // its pick, so switching the list never rewrites it (SESSION-KINDS §8).
-    if (!app.ws.tabs.includes(NEW_TAB)) {
-      const kind = loadSidebarView().kind;
-      pick = { ...pick, sessionMode: kind };
-    }
+    // The tab-opening watch above sets `sessionMode` from the sidebar list; a panel already open keeps its pick.
     const id = app.ws.activeId;
     draftCwd = cwd ?? (id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined) ?? draftCwd;
     // A maximized bottom panel would hide the draft.
