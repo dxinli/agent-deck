@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { linkTuiTranscripts, markExternalTui } from "../../src/tui-session/list-link.ts";
+import { createTranscriptKinds } from "../../src/tui-session/transcript-kind.ts";
 import type { TuiSessionRow } from "../../src/tui-session/manager.ts";
 
 const sdk = (id: string): SessionListItem => ({ id, cwd: "/p", state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: [], title: id, lastActivity: 0, archived: false, transcript: true });
@@ -90,5 +91,21 @@ describe("external TUI rows", () => {
     expect(owned.mode).toBe("sdk");
     expect(owned.externalTui).toBeUndefined();
     expect(tuiRow.externalTui).toBeUndefined();
+  });
+
+  it("an adopted external conversation lists as an SDK row, not a read-only TUI one (GH-22)", { tags: ["regression"] }, () => {
+    const kinds = createTranscriptKinds();
+    kinds.remember("c", "tui");
+    // While it is a terminal conversation (and its terminal exited) the row is read-only TUI.
+    const before = sdk("c");
+    markExternalTui([before], new Map(), new Set(), kinds.tuiIds());
+    expect(before).toMatchObject({ mode: "tui", externalTui: true, tuiState: "exited" });
+    // The handoff flips the persisted kind; the same conversation now belongs to the SDK list.
+    kinds.force("c", "sdk");
+    const after = sdk("c");
+    markExternalTui([after], new Map(), new Set(), kinds.tuiIds());
+    expect(after.mode).toBe("sdk");
+    expect(after.externalTui).toBeUndefined();
+    expect(after.terminalId).toBeUndefined();
   });
 });

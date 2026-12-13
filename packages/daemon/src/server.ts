@@ -2581,6 +2581,9 @@ export function createDaemon(opts: {
       kinds: transcriptKinds,
       // GH-17: a handoff carries the user-set title to the SDK session through its catalogue rename.
       renameSdk: (claudeSessionId, cwd, title) => catalogues.ownerOf(claudeSessionId)?.rename(claudeSessionId, cwd, title),
+      // GH-22: an external terminal conversation (no TUI record) is resolved through the same catalogue locate path the
+      // list and Restore use, so the handoff knows its cwd and transcript without a registry row.
+      locateExternal: (claudeSessionId) => locate(claudeSessionId),
       allowed,
       // `CLAUDE_UI_CLAUDE_BIN` is the operator's override (config.ts uses it for the SDK path): a TUI pane runs the same binary.
       claudeBin: () => opts.claudeBin ?? process.env.CLAUDE_UI_CLAUDE_BIN ?? claudeBin(),
