@@ -48,12 +48,15 @@
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.externalTui);
   /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). */
+  const exited = $derived(tuiState?.state === "exited" || s.state === "closed");
   const headerTarget = $derived<ActionTarget>({
     title: title ?? s.cwd.split("/").pop() ?? s.id,
     archived: false,
     busy: tuiState?.state === "running" || tuiState?.state === "needs_input",
     transcript: true,
-    tui: { exited: tuiState?.state === "exited" || s.state === "closed", external },
+    tui: { exited, external },
+    // GH-17: Continue in SDK for this owned terminal conversation; disabled until the CLI exits. External rows keep no menu.
+    handoffSdk: external ? undefined : { disabled: !exited, ...(!exited && { reason: t("sidebar.action.continueInSdkRunning") }) },
   });
   /** A5: an exited session has no runtime; the pane shows the exited header + Resume menu and never attaches. */
   const running = $derived(!external && tuiState?.state !== "exited");

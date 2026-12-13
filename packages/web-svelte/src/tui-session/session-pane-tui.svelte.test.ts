@@ -310,6 +310,32 @@ describe("the header's session menu (lifecycle only)", () => {
     expect(c.sent().some((m) => m.type === "tui.restart")).toBe(false);
   });
 
+  it("a running session's Continue in SDK is disabled with the reason (GH-17)", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "running" }, { onHeaderAction: onAction });
+    await flush();
+    await headerMenu();
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item).toBeTruthy();
+    expect(item.hasAttribute("data-disabled") || item.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Close the session first");
+    item.click();
+    await settle();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("an exited session's Continue in SDK is the shell's handoff action (GH-17)", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "exited" }, { onHeaderAction: onAction });
+    await flush();
+    await headerMenu();
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item).toBeTruthy();
+    item.click();
+    await settle();
+    expect(onAction).toHaveBeenCalledWith("handoff-sdk");
+  });
+
   it("another tab's restart re-attaches this pane (exited → idle), with no request of its own", async () => {
     const c = fakeClient();
     await render(c, "connected", true, { state: "exited" });

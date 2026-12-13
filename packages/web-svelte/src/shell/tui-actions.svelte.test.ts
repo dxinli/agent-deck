@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { replies, renderApp, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
+import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle } from "./app-test-utils.svelte.ts";
 
 // R15 in the whole shell: a TUI Session row's Rename, Restart and Delete reach the TUI registry operations (tui.rename /
 // tui.restart / tui.delete), never the SDK transcript ones (session.rename / session.delete), and the Delete dialog says
@@ -31,6 +31,8 @@ const base = (id: string, title: string, extra: Partial<SessionListItem> = {}): 
 }) as SessionListItem
 
 const row = base("11111111-1111-1111-1111-111111111111", "Demo tui");
+/** An SDK row (an open tab's id can be one without mounting the TUI pane). */
+const sdkRow = (id: string, title: string): SessionListItem => ({ ...base(id, title), mode: "sdk", terminalId: undefined, transcript: true });
 /** A hub with one Side project: the picker for a TUI Session must refuse it, the SDK mode keep it. */
 const sdk = { ...base("22222222-2222-2222-2222-222222222222", "Sdk one", { mode: "sdk", transcript: true }) };
 const sideList = { sessions: [row, sdk], projects: ["/p/side", "/p/local"], sides: [{ id: "ssh:dev", label: "SSH dev", state: "ready" }], cwdSides: { "/p/side": "ssh:dev" } };
@@ -240,5 +242,56 @@ describe("TUI actions in the shell (R15)", () => {
     await settle(0);
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.delete", sessionId: row.id }));
     expect(asks().some((m) => m.type === "session.delete")).toBe(false);
+  });
+});
+
+describe("Continue in SDK (GH-17)", () => {
+  const disabled = (n: HTMLElement) => n.hasAttribute("data-disabled") || n.getAttribute("aria-disabled") === "true";
+
+  it("appears for an exited terminal row and sends tui.handoff", async () => {
+    replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("Demo tui");
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item.textContent).toContain("Continue in SDK");
+    expect(disabled(item)).toBe(false);
+    item.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.handoff", sessionId: row.id }));
+  });
+
+  it("is disabled with a reason while the terminal runs; a click sends nothing", async () => {
+    replies["session.list"] = { sessions: [{ ...row, state: "running", tuiState: "running" }], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("Demo tui");
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(disabled(item)).toBe(true);
+    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Close the session first");
+    item.click();
+    flushSync();
+    await settle(0);
+    expect(asks().some((m) => m.type === "tui.handoff")).toBe(false);
+  });
+
+  it("a client that did not ask follows the broadcast: the open tab and the URL hash re-key in place", async () => {
+    const from = sdkRow("55555555-5555-5555-5555-555555555555", "Before");
+    const to = sdkRow("66666666-6666-6666-6666-666666666666", "After");
+    replies["session.list"] = { sessions: [from], projects: ["/p/demo"] };
+    location.hash = `#${from.id}`;
+    page = renderApp();
+    await settle();
+    expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeTruthy();
+    // The daemon removed the old row and lists the new one; the handoff frame names both ids.
+    replies["session.list"] = { sessions: [to], projects: ["/p/demo"] };
+    sessionsChanged({ type: "sessions.changed", handoff: { from: from.id, to: to.id } });
+    await settle();
+    await settle();
+    expect(location.hash).toBe(`#${to.id}`);
+    expect(document.querySelector(`[data-tab-id="${to.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeFalsy();
+    expect(document.querySelector(`[data-testid="session-item"][data-session-id="${to.id}"]`)).toBeTruthy();
   });
 });

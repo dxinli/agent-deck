@@ -1,4 +1,4 @@
-// @module-tag regression
+// @module-tag contract
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,7 +17,7 @@ const writeTranscript = (projectsDir: string, cwd: string, id: string, entrypoin
   return file;
 };
 
-describe("entrypointOf", () => {
+describe("entrypointOf", { tags: ["regression"] }, () => {
   it("reads the CLI or SDK entrypoint from the transcript head; missing file and no marker are undefined", async () => {
     const projects = mkdtempSync(join(tmpdir(), "projects-"));
     expect(await entrypointOf(writeTranscript(projects, "/p", ID, "cli"))).toBe("cli");
@@ -27,7 +27,7 @@ describe("entrypointOf", () => {
   });
 });
 
-describe("createTranscriptKinds", () => {
+describe("createTranscriptKinds", { tags: ["regression"] }, () => {
   it("persists, reloads, and never demotes a terminal conversation to sdk", () => {
     const file = join(mkdtempSync(join(tmpdir(), "kinds-")), "transcript-kinds.json");
     const kinds = createTranscriptKinds(file);
@@ -49,7 +49,27 @@ describe("createTranscriptKinds", () => {
   });
 });
 
-describe("rememberKinds", () => {
+describe("force (the explicit handoff flip)", { tags: ["contract"] }, () => {
+  it("writes sdk over a remembered tui kind and persists it; remember alone never does", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "kinds-")), "transcript-kinds.json");
+    const kinds = createTranscriptKinds(file);
+    kinds.remember(ID, "tui");
+    // Automatic classification never demotes a terminal conversation...
+    kinds.remember(ID, "sdk");
+    kinds.flush();
+    expect(createTranscriptKinds(file).kind(ID)).toBe("tui");
+    // ...only the handoff flip does.
+    kinds.force(ID, "sdk");
+    expect(kinds.kind(ID)).toBe("sdk");
+    expect([...kinds.tuiIds()]).toEqual([]);
+    // The flip is not persisted until flush (the handoff flushes before it removes the terminal record).
+    expect(createTranscriptKinds(file).kind(ID)).toBe("tui");
+    kinds.flush();
+    expect(createTranscriptKinds(file).kind(ID)).toBe("sdk");
+  });
+});
+
+describe("rememberKinds", { tags: ["regression"] }, () => {
   it("takes a live holder's kind and classifies an unknown transcript by its first entrypoint", async () => {
     const projects = mkdtempSync(join(tmpdir(), "projects-"));
     writeTranscript(projects, "/p", ID, "cli");

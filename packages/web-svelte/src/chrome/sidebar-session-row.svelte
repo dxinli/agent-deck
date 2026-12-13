@@ -68,6 +68,8 @@
     // R15: a TUI row hides the SDK-only menu items and offers Resume once the session exited (the row state maps exited→closed).
     tui: s.mode === "tui" ? { exited: st === "closed", external: s.externalTui } : undefined,
     resumable: canOpenInTui(s),
+    // GH-17: an owned terminal conversation continues in the SDK after its CLI exits. External rows are ticket 22.
+    handoffSdk: s.mode === "tui" && !s.externalTui ? { disabled: st !== "closed", ...(st !== "closed" && { reason: t("sidebar.action.continueInSdkRunning") }) } : undefined,
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });

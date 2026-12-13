@@ -13,8 +13,9 @@ import type { IPty } from "node-pty";
 import { createTmuxAdapter, startCommand, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
 import { ensureFifo, fifoPath, makeFifo, type FifoSource } from "./fifo.ts";
 import { TUI_RING_BUFFER_BYTES, TuiRingBuffer } from "./ring-buffer.ts";
-import { createRegistry, metaOf } from "./registry.ts";
+import { createRegistry, metaOf, type TuiMeta } from "./registry.ts";
 import { decide, tmuxNameOf, type PaneInfo } from "./reconcile.ts";
+import { createTranscriptKinds, type TranscriptKinds } from "./transcript-kind.ts";
 import { createTranscriptProbe, resumeTarget, type TranscriptProbe } from "./transcript-probe.ts";
 import { projectFolder, transcriptFile, UUID } from "../claude-catalogue.ts";
 import { parseHook } from "../tui-hooks/events.ts";
@@ -47,6 +48,12 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   ringBytes?: number;
   /** The transcript seam (tests); default: readdir/stat the projects folder and the CLI holder files. */
   transcript?: TranscriptProbe;
+  /** GH-17: the persisted Session kind store. A handoff flips the conversation to `sdk` here before it removes the
+   *  terminal record; startup reconcile drops records whose kind is now `sdk`. Default: in memory (tests). */
+  kinds?: TranscriptKinds;
+  /** GH-17: carries a user-set title to the SDK session (the catalogue's rename). A failure is logged and never undoes
+   *  the handoff. */
+  renameSdk?: (claudeSessionId: string, cwd: string, title: string) => Promise<void> | void;
   /** How long a freshly started pane may report `running` with no prompt of its own before it counts as waiting (default
    *  10 s; tests shorten it). Only the fallback for a CLI without the Notification hook. */
   idleAfterMs?: number;
@@ -162,6 +169,11 @@ export type TuiManager = {
   rename(sessionId: string, name: string): TuiManagerFailure | undefined;
   /** M3: kills tmux even while running, then removes the record, settings and FIFO; the Transcript stays (C5). */
   delete(sessionId: string): Promise<TuiManagerFailure | undefined>;
+  /** GH-17 "Continue in SDK": an exited record whose transcript no live CLI holds flips to kind `sdk`, loses its record,
+   *  settings and FIFO, carries its user title to the SDK rename and answers the Claude Session ID. The kind flip is
+   *  persisted before the record goes. Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`,
+   *  `busy`. A failure before the flip changes no state. */
+  handoff(sessionId: string): Promise<{ sessionId: string } | TuiManagerFailure>;
   /** Test seam: one FIFO chunk of a live session (the poller's path in production). */
   onFifoChunk(sessionId: string, chunk: Buffer): void;
   /** Never kills tmux (C3): stops the pollers, the FIFO readers and the Attach PTYs, saves the registry. */
@@ -247,6 +259,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const deleting = new Set<string>();
   /** The restart's answer after the session was deleted while it waited (nothing of it may survive). */
   const deletedUnder = (): TuiManagerFailure => ({ code: "session_not_found", message: "the TUI session was deleted" });
+  /** GH-17: one lifecycle action (handoff, restart, close, delete) at a time per record. Checked before the record lookup,
+   *  so an action arriving while a handoff finishes (the record is gone, the marker still set) is `busy`, not not_found. */
+  const inFlight = new Set<string>();
+  const busyFailure = (sessionId: string): TuiManagerFailure => ({ code: "busy", message: `another action on TUI session ${sessionId} is in progress` });
+  const kinds = o.kinds ?? createTranscriptKinds();
+  /** A record this daemon owns is a terminal conversation: its persisted kind is `tui` until an explicit handoff forces
+   *  `sdk`. Keeping it true from the record's creation is what makes the startup repair (kind `sdk` = a crashed handoff)
+   *  safe for every record the daemon creates, resumes or adopts. */
+  const ownKind = (claudeSessionId: string) => {
+    kinds.remember(claudeSessionId, "tui");
+    kinds.flush();
+  };
   const sweepSettings = () => {
     if (!reconciled) return;
     try {
@@ -450,6 +474,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           broadcast({ type: "sessions.changed" });
         }
         commit();
+        ownKind(id);
       }
     }
     if (ev.transcriptPath && ev.sessionId && o.projectsDir) {
@@ -702,6 +727,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       creating.delete(sessionId);
       commit(); // the row survives a daemon restart from here on
       await startRuntime(rec);
+      ownKind(claudeSessionId);
       broadcast(stateFrame(rec));
       broadcast({ type: "sessions.changed" });
       startDrift();
@@ -898,6 +924,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         };
         rec.setExited = () => markExited(rec);
         records.set(p.sessionId, rec);
+        ownKind(claudeSessionId);
         tuiLog("session.adopted", { session: p.sessionId, state: "running" });
         try {
           await rebuildLive(rec);
@@ -940,6 +967,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.titleAdopted = false;
     if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
     commit();
+    ownKind(rec.claudeSessionId);
     broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
     if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
     tuiLog("reconcile.conversation", { session: rec.sessionId, from: old, to: holder.claudeSessionId });
@@ -999,11 +1027,31 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const start = (): Promise<void> => {
     if (started) return started;
     started = (async () => {
+      if (closed) return;
+      const persisted = registry.get().sessions;
+      // GH-17: a handoff persists kind `sdk` BEFORE it removes the terminal record. A crash in between leaves both rows;
+      // the next start drops the terminal one here, so the conversation is never unreachable. A kind that is only
+      // unknown (an old row, or a list that has not classified it yet) keeps its row: only an explicit `sdk` flips it.
+      const handedOff = o.kinds ? persisted.filter((m) => o.kinds!.kind(m.claudeSessionId) === "sdk") : [];
+      const entries = handedOff.length ? persisted.filter((m) => !handedOff.includes(m)) : persisted;
+      const dropHandedOff = async (kill: boolean) => {
+        for (const m of handedOff) {
+          if (kill)
+            try {
+              await adapter.killSessionQuiet(tmuxNameOf(m.sessionId));
+            } catch {}
+          try {
+            removeSettings(settingsFileOf(m.sessionId));
+          } catch {}
+          sweepFifo(m.sessionId);
+          tuiLog("handoff.reconciled", { session: m.sessionId });
+        }
+      };
       if (await adapter.missing()) {
         if (closed) return;
         console.warn("tui: tmux missing; TUI sessions are not reconciled");
         // The persisted rows stay listed as exited: without tmux nothing is known to run (the registry is untouched).
-        for (const m of registry.get().sessions) {
+        for (const m of entries) {
           if (records.get(m.sessionId)?.runtime) continue; // a create before start owns its row
           const rec = restoreRecord(m);
           if (rec.state === "running") {
@@ -1012,13 +1060,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           }
           records.set(m.sessionId, rec);
         }
+        await dropHandedOff(false);
+        if (closed) return;
+        if (handedOff.length) {
+          commit();
+          broadcast({ type: "sessions.changed" });
+        }
         // Without tmux nothing runs, and the registry stays as the previous daemon left it (M1): tokens are filled on
         // the next reconcile that has tmux (hooks cannot run without a pane anyway).
         reconciled = true;
         return;
       }
       if (closed) return;
-      const entries = registry.get().sessions;
       // The rows exist before any browser connects (a page connecting mid-reconcile sees them). A record create()
       // already put in `records` is never replaced: the restored object has no runtime and would double every reader
       // and Attach PTY (M1 review #1). Metadata is merged only into a record without a runtime.
@@ -1034,6 +1087,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         if (m.exitCode !== undefined) cur.exitCode = m.exitCode;
         if (m.exitedAt !== undefined) cur.exitedAt = m.exitedAt;
       }
+      // Its terminal record is not restored: kill the dead tombstone and clean its files (the conversation is SDK-owned
+      // now; the SDK row comes from the catalogue).
+      await dropHandedOff(true);
+      if (closed) return;
       let live = new Map<string, PaneInfo>();
       try {
         const probe = await adapter.reconcileProbe();
@@ -1047,6 +1104,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // Nothing to reconcile (no rows, no ccui_* tmux session): no save, no list refresh (a browser's first
       // session.list already answers the empty list; a stray broadcast would make unrelated clients refresh).
       let changed = entries.length || plans.length ? await applyPlan(plans) : false;
+      // The handoff's stale terminal rows go even when nothing else changed (the registry save below drops them).
+      if (handedOff.length) changed = true;
       if (await releaseClaimsHeldElsewhere()) changed = true;
       if (closed) return;
       reconciled = true;
@@ -1131,6 +1190,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       rec.titleAdopted = false;
       if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
       commit();
+      ownKind(id);
       broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
       if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
       tuiLog("drift.reconciled", { session: rec.sessionId, from: old, to: id });
@@ -1161,56 +1221,70 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  Transcript is never touched (C5). A failed kill keeps the whole live session (runtime, poll, listeners) so the
    *  operator can try again: nothing is dropped before tmux is gone. */
   const remove = async (sessionId: string): Promise<TuiManagerFailure | undefined> => {
+    // Before the lookup: during a handoff's title write the record is already gone but its marker still serializes us.
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    // A restart in flight is cancelled from here on: it re-checks the tombstone after each await (see `restart`).
+    inFlight.add(sessionId);
+    // A restart in flight is cancelled from here on (defensive; the marker already refuses a concurrent one):
+    // it re-checks the tombstone after each await (see `restart`).
     deleting.add(sessionId);
     try {
-      await adapter.killSessionQuiet(tmuxNameOf(sessionId));
-    } catch (e) {
-      deleting.delete(sessionId);
-      return { code: "delete_failed", message: String((e as { message?: string }).message ?? e) };
-    }
-    try {
-      // tmux is gone: no more frames can arrive for this session, and the record leaves the map before any cleanup.
-      dropRuntime(rec);
-      records.delete(sessionId);
-      commit();
+      try {
+        await adapter.killSessionQuiet(tmuxNameOf(sessionId));
+      } catch (e) {
+        return { code: "delete_failed", message: String((e as { message?: string }).message ?? e) };
+      }
+      try {
+        // tmux is gone: no more frames can arrive for this session, and the record leaves the map before any cleanup.
+        dropRuntime(rec);
+        records.delete(sessionId);
+        commit();
+      } finally {
+        deleting.delete(sessionId);
+      }
+      // Best-effort cleanup of the files: a failure here (a locked FIFO) never fails or half-applies the delete.
+      try {
+        rmSync(fifoPath(o.stateDir, sessionId), { force: true });
+      } catch {
+        // A locked FIFO (or a folder left there) never fails the delete: the record is already gone (best-effort cleanup).
+      }
+      try {
+        removeSettings(settingsFileOf(sessionId));
+      } catch {
+        // Same for the settings file (best-effort cleanup; the operator can remove a leftover by hand).
+      }
+      broadcast({ type: "sessions.changed", deleted: sessionId });
     } finally {
       deleting.delete(sessionId);
+      inFlight.delete(sessionId);
     }
-    // Best-effort cleanup of the files: a failure here (a locked FIFO) never fails or half-applies the delete.
-    try {
-      rmSync(fifoPath(o.stateDir, sessionId), { force: true });
-    } catch {
-      // A locked FIFO (or a folder left there) never fails the delete: the record is already gone (best-effort cleanup).
-    }
-    try {
-      removeSettings(settingsFileOf(sessionId));
-    } catch {
-      // Same for the settings file (best-effort cleanup; the operator can remove a leftover by hand).
-    }
-    broadcast({ type: "sessions.changed", deleted: sessionId });
   };
 
   /** A1: closes a running session on purpose. The tmux session is killed and the runtime stopped, but the record and row
    *  stay as `exited` (the one exit path broadcasts `tui.state` and commits); the session is restartable and its Claude Code
    *  Transcript is untouched (C5). Distinct from delete, which removes the record. */
   const closeSession = async (sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     if (rec.state !== "running") return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    inFlight.add(sessionId);
     try {
-      await adapter.killSessionQuiet(tmuxNameOf(sessionId));
-    } catch (e) {
-      // tmux may still hold the session: keep it running (the runtime, poll and listeners are untouched) so the operator
-      // can try again rather than seeing an exited row over a live pane.
-      return { code: "tmux_failed", message: String((e as { message?: string }).message ?? e) };
+      try {
+        await adapter.killSessionQuiet(tmuxNameOf(sessionId));
+      } catch (e) {
+        // tmux may still hold the session: keep it running (the runtime, poll and listeners are untouched) so the operator
+        // can try again rather than seeing an exited row over a live pane.
+        return { code: "tmux_failed", message: String((e as { message?: string }).message ?? e) };
+      }
+      // The poll may have won the race while the kill awaited: markExited is idempotent and keeps its exit code.
+      markExited(rec);
+      broadcast({ type: "sessions.changed" });
+      return { session: row(rec) };
+    } finally {
+      inFlight.delete(sessionId);
     }
-    // The poll may have won the race while the kill awaited: markExited is idempotent and keeps its exit code.
-    markExited(rec);
-    broadcast({ type: "sessions.changed" });
-    return { session: row(rec) };
   };
 
   // ---- Restart (plan Q4) --------------------------------------------------------------------------------------------------
@@ -1220,106 +1294,185 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   const restart = async (sessionId: string, { fresh = false } = {}): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure> => {
     if (closed) return { code: "tmux_failed", message: "the daemon is shutting down" };
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     if (rec.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
     if (!cwdOk(rec.cwd)) return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${rec.cwd}` };
     const bin = o.claudeBin?.();
     if (!bin || !existsSync(bin)) return { code: "claude_missing", message: `the Claude CLI at ${bin ?? "(unset)"} is missing` };
-    if (await adapter.missing()) return goneNow(sessionId) ? deletedUnder() : { code: "tmux_missing", message: tmuxMissingMessage() };
-    if (goneNow(sessionId)) return deletedUnder();
-    // The resume target is transcript reality (Q5): the newest transcript within the floor wins (a `/clear` typed just
-    // before the exit), else the stored id only when its file exists. A missing transcript never starts a new
-    // conversation on its own: only an explicit `fresh` request (API-only) does.
-    // At restart no CLI is alive for this pane, but an SDK sibling in the same folder may hold the newest transcript:
-    // such a conversation is never the resumed target (M1 review #3).
+    inFlight.add(sessionId);
+    try {
+      if (await adapter.missing()) return goneNow(sessionId) ? deletedUnder() : { code: "tmux_missing", message: tmuxMissingMessage() };
+      if (goneNow(sessionId)) return deletedUnder();
+      // The resume target is transcript reality (Q5): the newest transcript within the floor wins (a `/clear` typed just
+      // before the exit), else the stored id only when its file exists. A missing transcript never starts a new
+      // conversation on its own: only an explicit `fresh` request (API-only) does.
+      // At restart no CLI is alive for this pane, but an SDK sibling in the same folder may hold the newest transcript:
+      // such a conversation is never the resumed target (M1 review #3).
+      const target = transcript && o.projectsDir
+        ? await resumeTarget({
+            projectsDir: o.projectsDir,
+            cwd: rec.cwd,
+            stored: rec.claudeSessionId,
+            fresh,
+            createdAt: rec.createdAt,
+            held: (id) => transcript.heldByAny(rec.cwd, id),
+            claimed: (id) => !!otherOwner(id, rec),
+          })
+        : fresh
+          ? { claudeSessionId: randomUUID(), resumed: false as const, reason: "fresh" as const }
+          : { claudeSessionId: rec.claudeSessionId, resumed: true as const, reason: "stored" as const };
+      if (goneNow(sessionId)) return deletedUnder();
+      // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
+      // conversation was the removed New conversation action, not a Resume.
+      if (!fresh && !target.resumed) return { code: "no_transcript", message: `no transcript of this session's conversation in ${rec.cwd}` };
+      const tmuxName = tmuxNameOf(sessionId);
+      // Before anything touches the same-named tmux session: the old runtime (FIFO reader, Attach PTY, poll) is gone, so a
+      // second reader/PTY can never overlap the new session (M1 review #6). Normally the exit path already dropped it.
+      dropRuntime(rec);
+      // M2: reuse the persisted token (a browser tab and the running CLI stay in sync), re-inject before the CLI starts.
+      ensureToken(rec);
+      const injected = injectSettings(rec);
+      try {
+        await adapter.ensureConfig();
+        // A leftover tombstone (exited before a reconcile, or a failed kill) holds the name: cleaned first.
+        await adapter.killSessionQuiet(tmuxName);
+        await adapter.newSession(
+          tmuxName,
+          rec.cwd,
+          120,
+          36,
+          startCommand({ cwd: rec.cwd, claudeBin: bin, sessionId: target.claudeSessionId, resume: target.resumed ? target.claudeSessionId : undefined, ...(injected && { settingsFile: settingsFileOf(sessionId) }) }),
+        );
+        // A delete ran while the tmux session was being started: kill it, leave no record, runtime, FIFO or settings behind.
+        if (goneNow(sessionId)) {
+          await adapter.killSessionQuiet(tmuxName).catch(() => {});
+          return deletedUnder();
+        }
+      } catch (err) {
+        return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
+      }
+      try {
+        await ensureFifo(fifoPath(o.stateDir, sessionId));
+        await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
+        await adapter.setSessionOptions(tmuxName);
+        rec.claudeSessionId = target.claudeSessionId;
+        rec.state = "running";
+        rec.exited = false;
+        rec.exitCode = undefined;
+        rec.exitedAt = undefined;
+        // M2: a new runtime starts with a clean reducer and hook health. A fresh conversation also resets the title and
+        // drops any adopted /clear path; a resume keeps them.
+        clearTimeout(rec.cardTimer);
+        clearTimeout(rec.hookExitTimer);
+        clearTimeout(rec.hookHealthTimer);
+        rec.cardTimer = rec.hookExitTimer = rec.hookHealthTimer = undefined;
+        rec.live = initialHookState();
+        rec.hookExited = false;
+        rec.hooks = injected ? "unknown" : "degraded";
+        if (goneNow(sessionId)) {
+          dropRuntime(rec);
+          await adapter.killSessionQuiet(tmuxName).catch(() => {});
+          return deletedUnder();
+        }
+        if (fresh && !rec.userTitle) {
+          rec.name = defaultName(rec.cwd);
+          rec.titleAdopted = false;
+          rec.transcriptPath = undefined;
+        }
+        commit();
+        await startRuntime(rec);
+        ownKind(target.claudeSessionId);
+      } catch (err) {
+        try {
+          await adapter.killSession(tmuxName);
+        } catch {}
+        // Still the pre-restart exited row: its exitedAt/exitCode are the real ones (a failed restart does not age it).
+        rec.state = "exited";
+        rec.exited = true;
+        commit();
+        return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
+      }
+      broadcastState(rec);
+      broadcast({ type: "sessions.changed" });
+      startTranscriptPoll();
+      return { session: row(rec), resumed: target.resumed };
+    } finally {
+      inFlight.delete(sessionId);
+    }
+  };
+
+  // ---- GH-17: TUI to SDK handoff -----------------------------------------------------------------------------------------
+
+  /** Continues an exited terminal conversation in the SDK (SESSION-KINDS §5.1): resolve the resumable transcript under the
+   *  Resume rules, then persist kind `sdk` BEFORE the terminal row goes, so a crash leaves both rows for the startup
+   *  reconcile instead of neither. The user title crosses through the SDK rename; every failure before the flip leaves
+   *  the record, the kind store and the list untouched. */
+  const handoff = async (sessionId: string): Promise<{ sessionId: string } | TuiManagerFailure> => {
+    // Before the lookup: a second handoff (or any lifecycle action) during this one is busy, also once the row is gone.
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
+    const rec = record(sessionId);
+    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    if (rec.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it before continuing in SDK` };
+    // No live CLI may hold the stored conversation: two writers over one history corrupt it.
+    let held = false;
+    try {
+      held = !!transcript && (await transcript.heldByAny(rec.cwd, rec.claudeSessionId));
+    } catch {}
+    if (held) return { code: "terminal_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
+    // The Resume probe rules: the newest transcript at/after createdAt − 60 s, else the stored id when its file exists.
     const target = transcript && o.projectsDir
       ? await resumeTarget({
           projectsDir: o.projectsDir,
           cwd: rec.cwd,
           stored: rec.claudeSessionId,
-          fresh,
+          fresh: false,
           createdAt: rec.createdAt,
           held: (id) => transcript.heldByAny(rec.cwd, id),
           claimed: (id) => !!otherOwner(id, rec),
         })
-      : fresh
-        ? { claudeSessionId: randomUUID(), resumed: false as const, reason: "fresh" as const }
-        : { claudeSessionId: rec.claudeSessionId, resumed: true as const, reason: "stored" as const };
-    if (goneNow(sessionId)) return deletedUnder();
-    // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
-    // conversation was the removed New conversation action, not a Resume.
-    if (!fresh && !target.resumed) return { code: "no_transcript", message: `no transcript of this session's conversation in ${rec.cwd}` };
-    const tmuxName = tmuxNameOf(sessionId);
-    // Before anything touches the same-named tmux session: the old runtime (FIFO reader, Attach PTY, poll) is gone, so a
-    // second reader/PTY can never overlap the new session (M1 review #6). Normally the exit path already dropped it.
-    dropRuntime(rec);
-    // M2: reuse the persisted token (a browser tab and the running CLI stay in sync), re-inject before the CLI starts.
-    ensureToken(rec);
-    const injected = injectSettings(rec);
+      : { claudeSessionId: rec.claudeSessionId, resumed: true as const, reason: "stored" as const };
+    if (!target.resumed) return { code: "no_transcript", message: `no transcript of this session's conversation in ${rec.cwd}` };
+    const claudeSessionId = target.claudeSessionId;
+    // A CLI may have started while the probe read the folder: re-check the resolved target before it becomes the owner.
+    let taken = false;
     try {
-      await adapter.ensureConfig();
-      // A leftover tombstone (exited before a reconcile, or a failed kill) holds the name: cleaned first.
-      await adapter.killSessionQuiet(tmuxName);
-      await adapter.newSession(
-        tmuxName,
-        rec.cwd,
-        120,
-        36,
-        startCommand({ cwd: rec.cwd, claudeBin: bin, sessionId: target.claudeSessionId, resume: target.resumed ? target.claudeSessionId : undefined, ...(injected && { settingsFile: settingsFileOf(sessionId) }) }),
-      );
-      // A delete ran while the tmux session was being started: kill it, leave no record, runtime, FIFO or settings behind.
-      if (goneNow(sessionId)) {
-        await adapter.killSessionQuiet(tmuxName).catch(() => {});
-        return deletedUnder();
-      }
-    } catch (err) {
-      return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
-    }
+      taken = !!transcript && (await transcript.heldByAny(rec.cwd, claudeSessionId));
+    } catch {}
+    if (taken) return { code: "terminal_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
+    // Re-check after the awaits: a restart/handoff may have won the record meanwhile; the marker makes the claim atomic.
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
+    const current = record(sessionId);
+    if (!current) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    if (current.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it before continuing in SDK` };
+    inFlight.add(sessionId);
     try {
-      await ensureFifo(fifoPath(o.stateDir, sessionId));
-      await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
-      await adapter.setSessionOptions(tmuxName);
-      rec.claudeSessionId = target.claudeSessionId;
-      rec.state = "running";
-      rec.exited = false;
-      rec.exitCode = undefined;
-      rec.exitedAt = undefined;
-      // M2: a new runtime starts with a clean reducer and hook health. A fresh conversation also resets the title and
-      // drops any adopted /clear path; a resume keeps them.
-      clearTimeout(rec.cardTimer);
-      clearTimeout(rec.hookExitTimer);
-      clearTimeout(rec.hookHealthTimer);
-      rec.cardTimer = rec.hookExitTimer = rec.hookHealthTimer = undefined;
-      rec.live = initialHookState();
-      rec.hookExited = false;
-      rec.hooks = injected ? "unknown" : "degraded";
-      if (goneNow(sessionId)) {
-        dropRuntime(rec);
-        await adapter.killSessionQuiet(tmuxName).catch(() => {});
-        return deletedUnder();
-      }
-      if (fresh && !rec.userTitle) {
-        rec.name = defaultName(rec.cwd);
-        rec.titleAdopted = false;
-        rec.transcriptPath = undefined;
-      }
+      // The persisted flip comes FIRST: a crash after it leaves both rows visible, and the startup reconcile removes the
+      // terminal one; a crash before it leaves the terminal row intact. Never neither row.
+      kinds.force(claudeSessionId, "sdk");
+      kinds.flush();
+      dropRuntime(rec);
+      records.delete(sessionId);
       commit();
-      await startRuntime(rec);
-    } catch (err) {
       try {
-        await adapter.killSession(tmuxName);
+        removeSettings(settingsFileOf(sessionId));
       } catch {}
-      // Still the pre-restart exited row: its exitedAt/exitCode are the real ones (a failed restart does not age it).
-      rec.state = "exited";
-      rec.exited = true;
-      commit();
-      return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
+      sweepFifo(sessionId);
+      if (rec.userTitle) {
+        try {
+          await o.renameSdk?.(claudeSessionId, rec.cwd, rec.name);
+        } catch (e) {
+          // The title is a nicety; the handoff already succeeded and must not be undone by a rename failure.
+          console.warn(`tui handoff: the SDK title was not written: ${(e as Error).message}`);
+        }
+      }
+      broadcast({ type: "sessions.changed", handoff: { from: sessionId, to: claudeSessionId } });
+      tuiLog("session.handoff", { session: sessionId, to: claudeSessionId });
+      return { sessionId: claudeSessionId };
+    } finally {
+      inFlight.delete(sessionId);
     }
-    broadcastState(rec);
-    broadcast({ type: "sessions.changed" });
-    startTranscriptPoll();
-    return { session: row(rec), resumed: target.resumed };
   };
 
   // ---- M2: transcript request and hook-settings handoff ---------------------------------------------------------------
@@ -1430,6 +1583,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     closeSession,
     rename,
     delete: remove,
+    handoff,
     onFifoChunk: (sessionId, chunk) => record(sessionId)?.runtime?.onFifoChunk(chunk),
     close,
     closeProcess,

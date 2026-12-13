@@ -126,7 +126,7 @@ export interface WsSlice { // S1, app-workspace.svelte.ts
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
-  close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
+  close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void; handoff(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string; isCoordinator(id: string): boolean;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
@@ -170,6 +170,8 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
   dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
   tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule, scope?: string[]): void; cleanupInfo(scope?: string[]): ReturnType<typeof cleanupMenu>;
   tabCommand(id: string, c: TabCommand): void; togglePin(id: string): void; revealTab(id: string): void;
+  /** GH-17: drop the unread and shown-activity records of a handed-off conversation's old and new ids. */
+  resetMarks(ids: string[]): void;
   reopenClosed(): void; readonly reopen: ReturnType<typeof import("@web/workspace-layout.ts").reopenable>;
 }
 

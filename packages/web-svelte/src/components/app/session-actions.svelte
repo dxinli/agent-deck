@@ -15,6 +15,7 @@
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const reasonId = $props.id();
+  const handoffReasonId = `${reasonId}-handoff`;
   const compactOff = $derived(target.compactGate === "turn" || target.compactGate === "task");
 </script>
 
@@ -27,6 +28,23 @@
 {#if target.resumable}
   <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
     {t("sidebar.action.openTui")}
+  </Item>
+{/if}
+<!-- GH-17: an owned terminal conversation continues in the SDK once its CLI exited; while it runs the reason is shown. -->
+{#if target.handoffSdk}
+  <Item
+    class={cn(ITEM, target.handoffSdk.disabled && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+    disabled={target.handoffSdk.disabled}
+    onSelect={() => onAction("handoff-sdk")}
+    aria-describedby={target.handoffSdk.disabled ? handoffReasonId : undefined}
+    data-testid="action-handoff-sdk"
+  >
+    {t("sidebar.action.continueInSdk")}
+    {#if target.handoffSdk.disabled}
+      <span id={handoffReasonId} class="text-muted-foreground text-xs" data-testid="handoff-sdk-reason">
+        {target.handoffSdk.reason ?? t("sidebar.action.continueInSdkRunning")}
+      </span>
+    {/if}
   </Item>
 {/if}
 <!-- R15: Archive and Quick compact are SDK-transcript operations; a TUI row does not offer them. -->

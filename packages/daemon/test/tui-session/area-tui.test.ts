@@ -41,7 +41,7 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
   const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: () => "" };
   const projects: string[] = [];
   const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd) }, conn);
-  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
+  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.rename" | "tui.delete" | "tui.handoff", msg: Record<string, unknown>) => {
     sent.length = 0;
     const r: Respond = {
       reply: (result) => (sent.push({ type: "reply", reqId: "1", result })),
@@ -120,6 +120,18 @@ describe("tui.attach through the area", () => {
     // An unknown one is session_not_found; nothing opens as a project.
     expect(await call("tui.restart", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
     expect(projects).toEqual([]); // a refused restart opens no project
+  });
+
+  it("GH-17 tui.handoff replies the Claude Session ID and removes the terminal row", async () => {
+    const { tui, call } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
+    const claudeSessionId = session.claudeSessionId!;
+    await tui.closeSession(session.id);
+    expect(await call("tui.handoff", { sessionId: session.id })).toMatchObject([{ type: "reply", result: { sessionId: claudeSessionId } }]);
+    expect(tui.list()).toEqual([]);
+    // An unknown id is the manager's session_not_found, surfaced as the wire error.
+    expect(await call("tui.handoff", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
   });
 
   it("close detaches every session of the connection", async () => {

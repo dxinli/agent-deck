@@ -465,6 +465,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
+  /** Continues a terminal conversation in the SDK (GH-17): `sessionId` is the TUI Session ID. The terminal must have
+   *  exited (`not_exited` while running) and no live CLI may hold the transcript (`terminal_running`); the resumable
+   *  target follows the Resume probe rules, else `no_transcript`. The daemon persists the Session kind `sdk` BEFORE it
+   *  removes the terminal record, carries a user title through the SDK rename, and broadcasts `sessions.changed` with
+   *  `handoff: { from, to }` so every client re-keys its tabs. A concurrent lifecycle action is `busy`. Replies
+   *  TuiHandoffResult. Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
+  | { type: "tui.handoff"; sessionId: string }
   /** The read-only Transcript of a TUI Session (DESIGN §9): the newest page, or the page before `before` (the oldest part
    *  id the client holds). `limit` defaults TUI_TRANSCRIPT_PARTS, clamps to 1..TUI_TRANSCRIPT_PARTS_MAX. The reply is
    *  TuiTranscriptResult; the transcript file is only read (C5). Errors: `session_not_found`, `bad_request` (a bad
@@ -715,8 +722,10 @@ export type ServerMessage =
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. */
-  | { type: "sessions.changed"; deleted?: string }
+  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. `handoff`: the conversation moved to another
+   *  owning driver (GH-17); `from` is the old Session ID and `to` the new one, so a client re-keys an open tab and the
+   *  URL hash in place instead of closing it. Both rows are listed until this frame arrives. */
+  | { type: "sessions.changed"; deleted?: string; handoff?: { from: string; to: string } }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
@@ -1068,6 +1077,10 @@ export type TuiCloseResult = { session: SessionInfo & { mode: "tui"; terminalId?
 /** tui.attach: `sessionId` as sent, `terminalId` for input/resize, `scrollback`: base64 RingBuffer snapshot (see the
  * tui.attach.result comment). Errors: `session_not_found`. */
 export type TuiAttachResult = { sessionId: string; terminalId: string; scrollback: string };
+/** tui.handoff: the Claude Session ID the conversation continues in (the SDK row's id). The terminal record is gone and
+ *  the persisted Session kind is `sdk` when this replies. Errors: `session_not_found`, `not_exited`, `terminal_running`,
+ *  `no_transcript`, `busy` (see the tui.handoff comment). */
+export type TuiHandoffResult = { sessionId: string };
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of

@@ -303,6 +303,8 @@ export function createConn(app: App): ConnSlice {
       onSessionsChanged: (m) => {
         reposSeq += 1;
         if (m.deleted) forget(m.deleted, true);
+        // GH-17: a handoff re-keys open tabs and the hash before the list refreshes; every client runs the same move.
+        if (m.handoff) app.ws.handoff(m.handoff.from, m.handoff.to);
         void refreshList();
       },
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),

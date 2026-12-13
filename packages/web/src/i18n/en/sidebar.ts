@@ -16,6 +16,13 @@ export default {
   "sidebar.action.delete": "Delete…",
   "sidebar.action.restart": "Resume",
   "sidebar.action.closeSession": "Close session",
+  // GH-17: Continue in SDK (an exited terminal conversation moves to the chat surface)
+  "sidebar.action.continueInSdk": "Continue in SDK",
+  "sidebar.action.continueInSdkRunning": "Close the session first",
+  "sidebar.action.handoffBusy": "Another action on this session is in progress; try again.",
+  "sidebar.action.handoffNotExited": "Close the session before continuing in SDK.",
+  "sidebar.action.handoffTerminalRunning": "That conversation is running in a terminal or another CLI; exit it first.",
+  "sidebar.action.handoffNoTranscript": "No transcript of that conversation in this folder.",
   // sidebar.tsx and shared
   "sidebar.actionsFor": "Actions for {name}",
   "sidebar.actions": "Actions",

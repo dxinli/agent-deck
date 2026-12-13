@@ -90,6 +90,11 @@ const fake = () => {
       if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       return { session: { ...row, state: "idle", tuiState: "exited" } as unknown as SessionListItem };
     },
+    handoff: async (sessionId) => {
+      calls.push(`handoff:${sessionId}`);
+      if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      return { sessionId: "claude-session-1" };
+    },
     close: () => calls.push("close"),
     closeProcess: () => calls.push("closeProcess"),
     onFifoChunk: () => {},
