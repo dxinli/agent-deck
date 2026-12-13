@@ -11,7 +11,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
+The tracker is `dxinli/claude-code-ui` (the `origin` remote). `upstream` is the parent fork and is read-only: never create or edit issues there. Pass `--repo dxinli/claude-code-ui` when in doubt; `gh repo set-default dxinli/claude-code-ui` pins it for this clone.
 
 ## Pull requests as a triage surface
 
