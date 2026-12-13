@@ -1,9 +1,10 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { projectFolder } from "../../src/claude-catalogue.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
@@ -65,9 +66,9 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     });
   const seed = (sessions: TuiMeta[]) => writeFileSync(registry, JSON.stringify({ version: 1, sessions }), { mode: 0o600 });
   const projectsDir = join(dir, "projects");
-  /** A transcript of `id` in ROOT, mtime now (the newest) unless `ageMs`. */
-  const transcript = (id: string, ageMs = 0) => {
-    const folder = join(projectsDir, ROOT.replace(/[^a-zA-Z0-9]/g, "-"));
+  /** A transcript of `id` in `cwd` (ROOT by default), mtime now (the newest) unless `ageMs`. */
+  const transcript = (id: string, ageMs = 0, cwd = ROOT) => {
+    const folder = join(projectsDir, projectFolder(cwd));
     mkdirSync(folder, { recursive: true });
     const file = join(folder, `${id}.jsonl`);
     writeFileSync(file, "{}");
@@ -75,6 +76,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
       const t = (Date.now() - ageMs) / 1000;
       utimesSync(file, t, t);
     }
+    return file;
   };
   return { manager, dir, broadcasts, pty, registry, rows, seed, projectsDir, transcript };
 };
@@ -95,10 +97,10 @@ describe("restart()", () => {
     const s = setup({ run: t.run });
     const OTHER = "22222222-3333-4444-5555-666666666666";
     // Two rows: this one owns A, the sibling owns B and is the newer transcript.
-    s.seed([meta(), meta({ sessionId: OTHER, claudeSessionId: B, name: "sibling", createdAt: RECENT - 1_000 })]);
-    await s.manager.start();
     s.transcript(A, 5_000);
     s.transcript(B); // newest, but the sibling session's own conversation
+    s.seed([meta(), meta({ sessionId: OTHER, claudeSessionId: B, name: "sibling", createdAt: RECENT - 1_000 })]);
+    await s.manager.start();
     await s.manager.restart(ID);
     const start = t.calls.find((c) => c.includes("new-session"))!;
     const script = start[start.length - 1]!;
@@ -110,6 +112,7 @@ describe("restart()", () => {
 
   it("refuses a cwd that is gone or outside the roots", async () => {
     const s = setup();
+    s.transcript(A, 0, join(ROOT, "removed"));
     s.seed([meta({ cwd: join(ROOT, "removed") })]);
     await s.manager.start();
     expect(await s.manager.restart(ID)).toMatchObject({ code: "cwd_not_allowed" });
@@ -156,6 +159,7 @@ describe("restart()", () => {
   it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts idle at the prompt", async () => {
     const t = tmux();
     const s = setup({ run: t.run });
+    s.transcript(A); // the stored conversation: the row survives the startup sweep
     s.seed([meta()]);
     await s.manager.start(); // reconciles the exited row (tmux absent)
     s.transcript(A, 2_000); // the old conversation
@@ -183,6 +187,7 @@ describe("restart()", () => {
   it("fresh starts a new Claude conversation (--session-id), not a resume", async () => {
     const t = tmux();
     const s = setup({ run: t.run });
+    s.transcript(A); // the row survives the startup sweep; `fresh` ignores it
     s.seed([meta()]);
     await s.manager.start();
     s.transcript(B);
@@ -199,6 +204,7 @@ describe("restart()", () => {
   it("a stale tombstone is killed before the new session starts", async () => {
     const t = tmux([tmuxNameOf(ID)]);
     const s = setup({ run: t.run });
+    s.transcript(A); // the stored conversation: the row survives the startup sweep
     s.seed([meta()]);
     await s.manager.start(); // the dead-pane cleanup kills it; restart kills again defensively
     s.transcript(B);
@@ -212,9 +218,11 @@ describe("restart()", () => {
   it("a stored id with no transcript refuses the Resume and leaves the row exited", async () => {
     const t = tmux();
     const s = setup({ run: t.run });
+    const file = s.transcript(A); // a real conversation at exit: the row survives the startup sweep
     s.seed([meta()]);
     await s.manager.start();
-    // No transcripts at all: Resume never starts a new conversation on its own.
+    rmSync(file); // the transcript disappears after the exit (e.g. an external cleanup)
+    // Resume never starts a new conversation on its own.
     expect(await s.manager.restart(ID)).toMatchObject({ code: "no_transcript" });
     expect(t.calls.some((c) => c.includes("new-session"))).toBe(false);
     expect(s.rows()[0]!.state).toBe("exited");
@@ -226,9 +234,9 @@ describe("restart()", () => {
     const s = setup({
       run: async (argv) => (argv.includes("new-session") ? { status: 1, stdout: "", stderr: "boom" } : t.run(argv)),
     });
+    s.transcript(A); // a resumable conversation: the failure below is tmux's, not a missing transcript
     s.seed([meta()]);
     await s.manager.start();
-    s.transcript(A); // a resumable conversation: the failure below is tmux's, not a missing transcript
     expect(await s.manager.restart(ID)).toMatchObject({ code: "tmux_failed" });
     expect(s.manager.list()[0]!.state).toBe("idle");
     expect(s.rows()[0]!.state).toBe("exited");

@@ -1,11 +1,12 @@
 // @module-tag user-visible
 // @module-tag slow
 import { spawnSync } from "node:child_process";
-import { closeSync, constants as fsConstants, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { transcriptFile } from "../../src/claude-catalogue.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 
@@ -49,6 +50,17 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
     const conf = join(dir, "tmux.conf");
     const sid = randomUUID();
     const stray = randomUUID();
+    // Both conversations have transcripts, so the rows survive when the server goes away (an empty exited row is dropped).
+    const keptConv = randomUUID();
+    const adoptedConv = randomUUID();
+    const keptFile = transcriptFile(join(dir, "projects"), dir, keptConv);
+    const adoptedFile = transcriptFile(join(dir, "projects"), dir, adoptedConv);
+    mkdirSync(dirname(keptFile), { recursive: true });
+    writeFileSync(keptFile, "{}\n");
+    writeFileSync(adoptedFile, "{}\n");
+    // The adopted pane picks the folder's newest file: make that the second conversation, not the restored row's.
+    const older = (Date.now() - 60_000) / 1000;
+    utimesSync(keptFile, older, older);
     const sock = ["-S", join(dir, "tmux.sock")];
     const managers: TuiManager[] = [];
     try {
@@ -61,7 +73,7 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
         join(dir, "tui-sessions.json"),
         JSON.stringify({
           version: 1,
-          sessions: [{ sessionId: sid, claudeSessionId: randomUUID(), name: "kept", cwd: dir, createdAt: 1, state: "running" }],
+          sessions: [{ sessionId: sid, claudeSessionId: keptConv, name: "kept", cwd: dir, createdAt: 1, state: "running" }],
         }),
         { mode: 0o600 },
       );
