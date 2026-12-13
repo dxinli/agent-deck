@@ -5,8 +5,9 @@
 
 | 术语 | 定义 | 关联 |
 |---|---|---|
-| **TUI Session** | 由 tmux + PTY 承载、在会话区渲染真实 Claude Code TUI 的 Session。拥有 Session ID、Claude Session ID、Working Directory、Attach PTY、Live Output、Replay。 | C1、R1 |
-| **SDK Session** | 上游 `claude-code-ui` 原有的、由 Claude Agent SDK 驱动的 Session；时间线由 Part/Event 渲染。本 fork 保留它作为兼容模式。 | C13、R11 |
+| **TUI Session** | `kind=tui` 的 Session：由 tmux + PTY 承载、在会话区渲染真实 Claude Code TUI。拥有 Session ID、Claude Session ID、Working Directory、Attach PTY、Live Output、Replay。 | C1、R1 |
+| **SDK Session** | `kind=sdk` 的 Session：由 Claude Agent SDK 驱动，时间线由 Part/Event 渲染。本 fork 保留它作为兼容模式。 | C13、R11 |
+| **Handoff** | 在 TUI 与 SDK 之间转移 Session 所有权的唯一动作；先翻转 kind，再移动或删除行。定义见 `CONTEXT.md`；决策见 `docs/adr/0018-one-owning-driver.md`。 | I1–I3 |
 | **TUI Mode** | 会话的 `mode: "tui"` 分支：会话区是终端；composer/timeline/permission shelf 隐藏；语义走旁路。 | R5、R8 |
 | **Attach PTY** | 每个 TUI Session 唯一的外层 PTY，用于把键盘输入送给 tmux，并让窗口尺寸跟随浏览器。 | C3、C4 |
 | **Live Output** | 从 `pipe-pane` FIFO 读到的 pane 原始字节流；追加到 RingBuffer 并广播给订阅者。 | C7、R2 |

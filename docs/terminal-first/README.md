@@ -21,10 +21,11 @@
 | 1 | [CONSTRAINTS.md](CONSTRAINTS.md) | 什么必须始终成立 |
 | 2 | [REQUIREMENTS.md](REQUIREMENTS.md) | 要什么、怎么验收 |
 | 3 | [DESIGN.md](DESIGN.md) | 如何实现 |
-| 4 | [ACCEPTANCE.md](ACCEPTANCE.md) | 手工/自动验收 |
-| 5 | [GLOSSARY.md](GLOSSARY.md) | 术语 |
-| 6 | [OPS.md](OPS.md) | 部署、systemd、升级、日志、故障排查 |
-| 7 | [adr/](adr/) | 关键取舍 |
+| 4 | [SESSION-KINDS.md](SESSION-KINDS.md) | TUI/SDK 列表、kind 与交接的实现计划 |
+| 5 | [ACCEPTANCE.md](ACCEPTANCE.md) | 手工/自动验收 |
+| 6 | [GLOSSARY.md](GLOSSARY.md) | 术语 |
+| 7 | [OPS.md](OPS.md) | 部署、systemd、升级、日志、故障排查 |
+| 8 | [adr/](adr/) | 关键取舍 |
 
 ## 文档规则
 
