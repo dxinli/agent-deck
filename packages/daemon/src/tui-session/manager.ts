@@ -750,6 +750,47 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
   };
 
+  /** Whether a record's conversation has no transcript at all, using the Resume probe's own rule: the newest file of
+   *  the cwd at/after the creation floor (a `/clear` leaves one there) or the stored id's own file. `undefined`: no probe,
+   *  no projects folder or a failed read — an unknown conversation is never treated as empty. */
+  const conversationEmpty = async (rec: TuiRecord): Promise<boolean | undefined> => {
+    if (!transcript) return undefined;
+    try {
+      if (await transcript.newestFor(rec.cwd, rec.createdAt - 60_000)) return false;
+    } catch {
+      return undefined;
+    }
+    if (!o.projectsDir) return undefined;
+    return !existsSync(transcriptFile(o.projectsDir, rec.cwd, rec.claudeSessionId));
+  };
+
+  /** An exited record with no conversation is not a Session: it leaves the registry with its settings and FIFO (best
+   *  effort); the transcript is never touched. False when the record is still live, was restarted/deleted while the
+   *  probe ran, or its conversation is present/unknown. The caller owns the save and broadcast. */
+  const dropEmpty = async (rec: TuiRecord): Promise<boolean> => {
+    if (closed || rec.state !== "exited" || rec.runtime) return false;
+    if ((await conversationEmpty(rec)) !== true) return false;
+    // Re-check after the await: only the same record, still exited and not restarted, may go.
+    if (closed || records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) return false;
+    records.delete(rec.sessionId);
+    try {
+      removeSettings(settingsFileOf(rec.sessionId));
+    } catch {
+      // Best effort: a leftover settings file never keeps an empty row.
+    }
+    sweepFifo(rec.sessionId);
+    tuiLog("session.empty", { session: rec.sessionId });
+    return true;
+  };
+
+  /** The exit path's cleanup: drop the empty record, save, and hide its row everywhere. */
+  const removeIfEmpty = async (rec: TuiRecord): Promise<boolean> => {
+    if (!(await dropEmpty(rec))) return false;
+    commit();
+    broadcast({ type: "sessions.changed", deleted: rec.sessionId });
+    return true;
+  };
+
   /** The one exit path (pane_dead poll, a gone tmux server, a second Attach PTY death, a hook's real SessionEnd): idempotent. */
   const markExited = (rec: TuiRecord, exitCode?: number) => {
     if (rec.exited) return;
@@ -768,6 +809,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     commit();
     // A SessionEnd already announced the exit; only the poll/hookless path broadcasts it.
     if (!rec.hookExited) broadcast(stateFrame(rec));
+    // Never blocks the exit path: a session that produced nothing is not a Session and its row goes once the probe answers.
+    void removeIfEmpty(rec);
   };
 
   const pollExit = async (rec: TuiRecord) => {
@@ -1106,6 +1149,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       let changed = entries.length || plans.length ? await applyPlan(plans) : false;
       // The handoff's stale terminal rows go even when nothing else changed (the registry save below drops them).
       if (handedOff.length) changed = true;
+      // The same empty-row rule at startup: an exited record left by an older daemon whose conversation never existed
+      // is not a Session either (the exit path could not have cleaned a row persisted before this rule).
+      for (const rec of [...records.values()]) {
+        if (closed) return;
+        if (await dropEmpty(rec)) changed = true;
+      }
       if (await releaseClaimsHeldElsewhere()) changed = true;
       if (closed) return;
       reconciled = true;
