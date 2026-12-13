@@ -1841,8 +1841,9 @@ export function createDaemon(opts: {
     await rememberKinds({ items: items.values(), holders, ownedByTui, kinds: transcriptKinds, projectsDir });
     markExternalTui(items.values(), holders, ownedByTui, transcriptKinds.tuiIds());
     // The SDK catalogue also lists each TUI Session's transcript under its Claude Session ID: link that row to the TUI row
-    // that owns the conversation (a list hides it; an open of its id opens the TUI row).
-    linkTuiTranscripts(items.values(), tuiRows);
+    // that owns the conversation (a list hides it; an open of its id opens the TUI row). Exited terminal conversations
+    // link too; the holder map keeps a row safe when another live CLI took the transcript over since.
+    linkTuiTranscripts(items.values(), tuiRows, holders);
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)
@@ -2576,6 +2577,10 @@ export function createDaemon(opts: {
       stateDir: privateDir ?? configDir(),
       projectsDir,
       claudeDir,
+      // GH-17: the persisted Session kind store is the daemon's own; a handoff flips it before removing the terminal row.
+      kinds: transcriptKinds,
+      // GH-17: a handoff carries the user-set title to the SDK session through its catalogue rename.
+      renameSdk: (claudeSessionId, cwd, title) => catalogues.ownerOf(claudeSessionId)?.rename(claudeSessionId, cwd, title),
       allowed,
       // `CLAUDE_UI_CLAUDE_BIN` is the operator's override (config.ts uses it for the SDK path): a TUI pane runs the same binary.
       claudeBin: () => opts.claudeBin ?? process.env.CLAUDE_UI_CLAUDE_BIN ?? claudeBin(),

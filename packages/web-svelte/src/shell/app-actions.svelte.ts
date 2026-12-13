@@ -169,6 +169,28 @@ export function createActions(app: App): ActionsSlice {
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
+      // GH-17: Continue in SDK. The daemon flips the kind, removes the terminal row and broadcasts the new identity; the
+      // client's tab/hash move comes from that broadcast, so nothing is opened or switched here.
+      if (act === "handoff-sdk")
+        return void client()
+          .request({ type: "tui.handoff", sessionId })
+          .then(
+            () => setError(undefined),
+            (e: RequestError) => {
+              if (e.message === "disconnected") return;
+              const key =
+                e.code === "busy"
+                  ? ("sidebar.action.handoffBusy" as const)
+                  : e.code === "not_exited"
+                    ? ("sidebar.action.handoffNotExited" as const)
+                    : e.code === "terminal_running"
+                      ? ("sidebar.action.handoffTerminalRunning" as const)
+                      : e.code === "no_transcript"
+                        ? ("sidebar.action.handoffNoTranscript" as const)
+                        : undefined;
+              setError(key ? t(key) : e.message);
+            },
+          );
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
       // Continue in TUI: resume this SDK session's transcript into a new TUI Session (the daemon refuses while another CLI
       // holds the conversation: the user must exit that terminal first).

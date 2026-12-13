@@ -17,6 +17,9 @@ export type TranscriptKinds = {
   kind(id: string): TranscriptKind | undefined;
   /** Remembers `kind`: `tui` always wins (a conversation used in a terminal stays a TUI one), `sdk` only fills a gap. */
   remember(id: string, kind: TranscriptKind): void;
+  /** The explicit handoff flip (GH-17): writes `kind` even over `tui`. Only a handoff calls it: automatic classification
+   *  never demotes a terminal conversation. Marks the store dirty; `flush` persists it. */
+  force(id: string, kind: TranscriptKind): void;
   /** The transcripts known to be terminal conversations. */
   tuiIds(): ReadonlySet<string>;
   /** Writes the file when something changed; a no-op otherwise. */
@@ -67,6 +70,11 @@ export function createTranscriptKinds(file?: string): TranscriptKinds {
     kind: (id) => map.get(id),
     remember: (id, kind) => {
       if (kind === "sdk" && map.has(id)) return; // never demote a terminal conversation
+      if (map.get(id) === kind) return;
+      map.set(id, kind);
+      dirty = true;
+    },
+    force: (id, kind) => {
       if (map.get(id) === kind) return;
       map.set(id, kind);
       dirty = true;

@@ -18,11 +18,29 @@ describe("session.list's TUI merge", () => {
     expect(items[2]!.linkedSessionId).toBeUndefined();
   });
 
-  it("an exited TUI row does not hide the transcript's own row (a live terminal CLI may be using it)", () => {
+  it("an exited TUI row hides its transcript's SDK row: one conversation, one row", { tags: ["regression"] }, () => {
     const owner = { ...tui("t", "c"), tuiState: "exited" as const };
     const items = [sdk("c"), owner];
     linkTuiTranscripts(items, [owner]);
+    expect(items[0]!.linkedSessionId).toBe("t");
+  });
+
+it("an exited TUI row does not hide a row a live CLI now holds (that CLI's row is the truth)", { tags: ["regression"] }, () => {
+    const owner = { ...tui("t", "c"), tuiState: "exited" as const };
+    const items = [sdk("c")];
+    linkTuiTranscripts(items, [owner], new Map([["c", { sdk: false }]]));
     expect(items[0]!.linkedSessionId).toBeUndefined();
+    // An SDK CLI holding it keeps its composer row too.
+    const sdkHeld = [sdk("c")];
+    linkTuiTranscripts(sdkHeld, [owner], new Map([["c", { sdk: true }]]));
+    expect(sdkHeld[0]!.linkedSessionId).toBeUndefined();
+  });
+
+it("a running TUI row still links although its own pane is the live holder", () => {
+    const owner = tui("t", "c");
+    const items = [sdk("c")];
+    linkTuiTranscripts(items, [owner], new Map([["c", { sdk: false }]]));
+    expect(items[0]!.linkedSessionId).toBe("t");
   });
 
   it("leaves the transcript row alone while no TUI row owns it", () => {

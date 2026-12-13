@@ -13,7 +13,7 @@ import { showsSkeleton } from "@web/session-loading.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
-import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
@@ -148,6 +148,31 @@ export function createWs(app: App): WsSlice {
     // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
+  }
+
+  /** GH-17: the conversation changed its owning driver (a handoff). Every client re-keys an open tab in place: the same
+   *  layout path as a /clear heir (pin, place, split, dock kept), the hash when it named `from`, and no stale unread or
+   *  follow state on either identity. The new SDK owner follows normally through the layout's show effect. */
+  function handoff(from: string, to: string) {
+    app.conn.follows.drop(from);
+    app.tabs.resetMarks([from, to]);
+    // The tab shows at once in the old row's place; the subscribe reply fills the real info and title.
+    if (!app.conn.infos[to]) {
+      const old = app.conn.infos[from] ?? app.conn.list.find((x) => x.id === from);
+      if (old)
+        app.conn.infos = {
+          ...app.conn.infos,
+          [to]: { id: to, cwd: old.cwd, state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: old.permissionModes ?? [] },
+        };
+      const title = app.conn.list.find((x) => x.id === from)?.title;
+      if (title && !app.conn.titles[to]) app.conn.titles = { ...app.conn.titles, [to]: title };
+    }
+    const isShown = hashId() === from;
+    if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
+    if (isShown) openUi(to);
+    store.dispatch({ type: "heir", from, to });
+    // The hash named a session whose tab was not open (a page load in flight): heir emits no URL effect then.
+    if (hashId() === from) history.replaceState(null, "", tabHash(to));
   }
 
   /** Opens the subagent view of `id` in the active session tab, or its session view; a history entry each, so browser Back returns. */
@@ -348,6 +373,7 @@ export function createWs(app: App): WsSlice {
     close,
     closeTabs,
     follow,
+    handoff,
     openRun,
     sessionOf,
     cwdOfOwner,

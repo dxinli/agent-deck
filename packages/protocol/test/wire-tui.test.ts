@@ -1,6 +1,6 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
-import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ServerMessage } from "../src/wire.ts";
+import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ServerMessage, type TuiHandoffResult } from "../src/wire.ts";
 
 // The TUI wire surface (ticket #4, DESIGN section 4.2): the numbers below are the protocol constants the daemon and the web
 // must agree on; the message shapes themselves are pinned by the daemon typecheck (areas.ts satisfies Handlers<DispatchedType>).
@@ -16,6 +16,15 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     const remove: ClientMessage = { reqId: "5", type: "tui.delete", sessionId: "s" };
     expect([rename.type, remove.type]).toEqual(["tui.rename", "tui.delete"]);
     expect(rename.name).toBe("Notes");
+  });
+
+  it("carries tui.handoff and the handoff field on sessions.changed (GH-17)", () => {
+    const request: ClientMessage = { reqId: "6", type: "tui.handoff", sessionId: "tui-id" };
+    const result: TuiHandoffResult = { sessionId: "claude-id" };
+    const changed: ServerMessage = { type: "sessions.changed", handoff: { from: "tui-id", to: "claude-id" } };
+    expect(request.type).toBe("tui.handoff");
+    expect(result.sessionId).toBe("claude-id");
+    expect(changed).toEqual({ type: "sessions.changed", handoff: { from: "tui-id", to: "claude-id" } });
   });
 
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {

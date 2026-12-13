@@ -88,6 +88,12 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       const failed = await tui.delete(msg.sessionId);
       return failed ? r.fail(failed.code, failed.message) : r.reply({});
     },
+    /** GH-17: Continue in SDK. The daemon flips the persisted kind before removing the terminal row and broadcasts the
+     *  identity change; the caller only needs the new (Claude Session) id. */
+    "tui.handoff": async (msg, r) => {
+      const handed = await tui.handoff(msg.sessionId);
+      return "code" in handed ? r.fail(handed.code, handed.message) : r.reply(handed);
+    },
   };
   return {
     handlers,

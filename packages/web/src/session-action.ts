@@ -1,7 +1,7 @@
 // Pure session action types and menu classes (no React); session-actions.tsx re-exports them.
 import type { QuickCompactGate } from "./store.ts";
 
-export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "archive" | "unarchive" | "restart" | "close" | "delete" | "copy-id" | "open-tui" | "close-worker" | "remove-worker" | "close-finished" | "remove-closed" | "cleanup-workers";
+export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "archive" | "unarchive" | "restart" | "close" | "handoff-sdk" | "delete" | "copy-id" | "open-tui" | "close-worker" | "remove-worker" | "close-finished" | "remove-closed" | "cleanup-workers";
 
 const CLAUDE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,7 +17,7 @@ export const canOpenInTui = (s: { id: string; mode?: string; transcript?: boolea
  * (they are SDK operations); Resume when `exited`; Close session while running (A1: the record stays as exited and restartable);
  * Delete kills tmux even while running and removes the record, so it is never disabled by `busy`.
  */
-export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; compactGate?: QuickCompactGate; copyId?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean }; tui?: { exited: boolean; external?: boolean }; /** A Claude transcript that can be resumed as a TUI Session (Continue in TUI). */ resumable?: boolean };
+export type ActionTarget = { title: string; archived: boolean; busy: boolean; transcript: boolean; compactGate?: QuickCompactGate; copyId?: boolean; worker?: { closed: boolean }; coordinator?: { finished: number; closed: number; cleanUp?: boolean }; tui?: { exited: boolean; external?: boolean }; /** A Claude transcript that can be resumed as a TUI Session (Continue in TUI). */ resumable?: boolean; /** GH-17: an owned TUI conversation can continue in the SDK once its terminal exited (`disabled` with a reason while running). External terminal rows are ticket 22. */ handoffSdk?: { disabled: boolean; reason?: string } };
 
 export const POPUP =
   "z-50 min-w-40 max-h-(--available-height) overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 text-popover-foreground text-sm shadow-floating outline-none origin-(--transform-origin) transition-[scale,opacity] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";
