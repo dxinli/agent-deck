@@ -195,7 +195,7 @@
 {#if preview && connection !== "unauthorized"}
   {@render preview()}
 {:else}
-  <div class="flex h-dvh flex-col bg-background text-foreground">
+  <div class="app-shell flex flex-col bg-background text-foreground">
     {@render backdrop?.()}
     <header class="flex h-9 shrink-0 items-center gap-1.5 px-2 max-md:h-11 max-md:gap-2 md:pr-3 md:pl-4" data-testid="titlebar" data-part="titlebar">
       <IconButton class="md:hidden" label={t("app.main.sessions")} onClick={() => onDrawer(true)} testId="open-drawer">

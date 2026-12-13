@@ -9,3 +9,16 @@
 @source "./**/*.svelte";
 @source "../../web/src/**/*.ts";
 @source "./**/*.ts";
+
+/* The app shell fills the viewport. `dvh` follows a phone browser's collapsing toolbar, but older WebViews (Tencent X5
+   and other OEM browsers) do not know the unit and drop the declaration; without a fallback the flex chain loses its
+   height and a terminal pane collapses to 0 px (blank screen, key bar right under the header). Keep `100vh` first. */
+.app-shell {
+  height: 100vh;
+}
+/* A browser that knows the unit takes it over; the minifier never sees a duplicate declaration to drop. */
+@supports (height: 100dvh) {
+  .app-shell {
+    height: 100dvh;
+  }
+}
