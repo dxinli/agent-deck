@@ -27,7 +27,7 @@ import { tuiLog, tuiWarn } from "../tui-log.ts";
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
 export type TuiManagerFailure = { code: string; message: string };
 
-export type CreateTuiSession = { cwd: string; name: string; resume?: "new" | "last"; /** Resume this Claude Session ID's transcript into the new TUI Session. */ resumeSessionId?: string };
+export type CreateTuiSession = { cwd: string; name: string; resume?: "new" | "last"; /** Resume this Claude Session ID's transcript into the new TUI Session. */ resumeSessionId?: string; /** GH-20: the client's title is user-set (Continue in TUI), so transcript-derived titles never replace it. */ userTitle?: true };
 
 /** One subscriber of a session's Live Output (its connection is the drop/replay unit). */
 export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; detach?: () => void };
@@ -674,7 +674,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.runtime = undefined;
   };
 
-  const create = async ({ cwd, name, resume, resumeSessionId }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
+  const create = async ({ cwd, name, resume, resumeSessionId, userTitle }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
     if (o.allowed && !o.allowed(cwd)) return { code: "cwd_not_allowed", message: `not inside the allowlisted roots: ${cwd}` };
     const bin = o.claudeBin?.();
     if (!bin || !existsSync(bin)) return { code: "claude_missing", message: `the Claude CLI at ${bin ?? "(unset)"} is missing` };
@@ -696,7 +696,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
       if (held) return { code: "session_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
       if (o.projectsDir && !existsSync(transcriptFile(o.projectsDir, cwd, resumeSessionId))) return { code: "no_transcript", message: "no transcript of that conversation in this folder" };
+      // GH-20: the same per-record serialization as the forward handoff, keyed by the source conversation. A second
+      // Continue in TUI on the same SDK conversation (or any overlapping lifecycle action keyed by it) is `busy`.
+      if (inFlight.has(resumeSessionId)) return busyFailure(resumeSessionId);
+      inFlight.add(resumeSessionId);
     }
+    // GH-20: before this create, the source was owned by the SDK: resuming it is a handoff, not a plain resume. Kind
+    // `tui`/unknown is an ordinary resume (`ownKind` below already records tui).
+    const reverseHandoff = resumeSessionId !== undefined && kinds.kind(resumeSessionId) === "sdk";
     const sessionId = randomUUID();
     const claudeSessionId = resumeSessionId ?? randomUUID();
     let created = false; // new-session ran: a later failure kills it, never leaving an unmanaged tombstone
@@ -715,6 +722,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       hookToken: hookToken(),
       live: initialHookState(),
       hooks: "unknown",
+      // GH-20: the row's title came from the user (Continue in TUI carries the SDK row's title).
+      ...(resumeSessionId !== undefined && userTitle === true && { userTitle: true }),
     };
     rec.setExited = () => markExited(rec);
     // A reconcile sweep may run while this create awaits tmux: its settings file exists before its record does.
@@ -733,9 +742,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       creating.delete(sessionId);
       commit(); // the row survives a daemon restart from here on
       await startRuntime(rec);
-      ownKind(claudeSessionId);
+      // GH-20: the create succeeded, so the source may change owner now. The reverse flip is explicit (`force` over the
+      // remembered `sdk`) and persisted before the broadcast; a failed create above leaves the SDK kind untouched.
+      if (reverseHandoff) {
+        kinds.force(claudeSessionId, "tui");
+        kinds.flush();
+      } else ownKind(claudeSessionId);
       broadcast(stateFrame(rec));
-      broadcast({ type: "sessions.changed" });
+      // A reverse handoff moves the same conversation to a new identity: one sessions.changed carrying both ids, exactly
+      // like the forward handoff (clients re-key tabs/hash from it); an ordinary resume keeps the plain create frame.
+      broadcast(reverseHandoff ? { type: "sessions.changed", handoff: { from: claudeSessionId, to: sessionId } } : { type: "sessions.changed" });
       startDrift();
       startTranscriptPoll();
       tuiLog("session.created", { session: sessionId, state: "running" });
@@ -753,6 +769,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       removeSettings(settingsFileOf(sessionId));
       commit();
       return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
+    } finally {
+      // A failed create changes nothing (the kind is still sdk); only the source's busy marker goes.
+      if (resumeSessionId !== undefined) inFlight.delete(resumeSessionId);
     }
   };
 

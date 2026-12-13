@@ -163,17 +163,31 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: expect.stringMatching(/^tui:/), data: "/uploads/u-1/image-1.png " }));
   });
 
-  it("Continue in TUI resumes an SDK session's transcript into a TUI Session and opens it", async () => {
+  it("Continue in TUI re-keys the SDK session's open tab in place and opens the terminal (the client that asked)", async () => {
     const sdkRow = { ...base("33333333-3333-3333-3333-333333333333", "Sdk resume"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;
     replies["session.list"] = { sessions: [row, sdkRow], projects: ["/p/demo"] };
+    // The real daemon broadcasts the reverse handoff before it replies; the requesting client runs the same move.
+    replies["tui.create"] = () => {
+      replies["session.list"] = { sessions: [row], projects: ["/p/demo"] };
+      sessionsChanged({ type: "sessions.changed", handoff: { from: sdkRow.id, to: row.id } });
+      return { session: row };
+    };
+    location.hash = `#${sdkRow.id}`;
     page = renderApp();
     await settle();
+    expect(document.querySelector(`[data-tab-id="${sdkRow.id}"]`)).toBeTruthy();
     await menuOpen("Sdk resume");
     document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!.click();
     flushSync();
     await settle(0);
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", resumeSessionId: sdkRow.id }));
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", resumeSessionId: sdkRow.id, userTitle: true }));
+    // The open tab moved in place (one tab, the terminal id) and the hash followed it; the old id is gone.
     expect(location.hash).toBe(`#${row.id}`);
+    expect(document.querySelectorAll(`[data-tab-id="${row.id}"]`)).toHaveLength(1);
+    expect(document.querySelector(`[data-tab-id="${sdkRow.id}"]`)).toBeFalsy();
+    // The terminal owner is not subscribed as an SDK session.
+    expect(asks().some((m) => m.type === "session.subscribe" && m.sessionId === row.id)).toBe(false);
   });
 
   it("Rename sends tui.rename with the title as `name`", async () => {
@@ -348,5 +362,27 @@ describe("Continue in SDK (GH-17)", () => {
     expect(document.querySelector(`[data-tab-id="${to.id}"]`)).toBeTruthy();
     expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeFalsy();
     expect(document.querySelector(`[data-testid="session-item"][data-session-id="${to.id}"]`)).toBeTruthy();
+  });
+});
+
+describe("Continue in TUI follows the reverse handoff broadcast (GH-20)", () => {
+  it("moves an open SDK tab and the hash to the new terminal Session ID; it never subscribes it as SDK", async () => {
+    const from = sdkRow("55555555-5555-5555-5555-555555555555", "Sdk before");
+    const to = base("66666666-6666-6666-6666-666666666666", "Terminal after", { tuiState: "running" });
+    replies["session.list"] = { sessions: [from], projects: ["/p/demo"] };
+    location.hash = `#${from.id}`;
+    page = renderApp();
+    await settle();
+    expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeTruthy();
+    // The daemon flipped the conversation to a terminal: its catalogue row is gone and the TUI row is listed.
+    replies["session.list"] = { sessions: [to], projects: ["/p/demo"] };
+    sessionsChanged({ type: "sessions.changed", handoff: { from: from.id, to: to.id } });
+    await settle();
+    await settle();
+    expect(location.hash).toBe(`#${to.id}`);
+    expect(document.querySelector(`[data-tab-id="${to.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeFalsy();
+    // The reverse direction must not fall back to the SDK path (that would restore a terminal-owned history).
+    expect(asks().some((m) => m.type === "session.subscribe" && m.sessionId === to.id)).toBe(false);
   });
 });

@@ -198,11 +198,22 @@ export function createActions(app: App): ActionsSlice {
         const row = app.conn.list.find((x) => x.id === sessionId);
         if (!row) return;
         return void client()
-          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId })
+          // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
+          // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
+          // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
+          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true })
           .then((r) => app.ws.open(r.session.id))
           .catch((e: RequestError) => {
             if (e.message === "disconnected") return;
-            setError(e.code === "session_running" ? t("tui.resumeBusy") : e.code === "no_transcript" ? t("tui.resumeMissing") : e.message);
+            setError(
+              e.code === "session_running"
+                ? t("tui.resumeBusy")
+                : e.code === "no_transcript"
+                  ? t("tui.resumeMissing")
+                  : e.code === "busy"
+                    ? t("sidebar.action.handoffBusy")
+                    : e.message,
+            );
           });
       }
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");

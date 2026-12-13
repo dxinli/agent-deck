@@ -426,13 +426,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
    * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
    * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
+   * `userTitle: true` marks the title as user-set (Continue in TUI carries the SDK row's title); transcript-derived titles
+   * never replace it. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the
+   * kind flips to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
+   * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
+   * lifecycle action on the same source is `busy`.
    * The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts `claude` in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string }
+  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener and snapshots the
    * RingBuffer in one synchronous step, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * live `terminal.output` frames (base64) follow on the same socket. Multiple attachments are allowed (R2); attaching again

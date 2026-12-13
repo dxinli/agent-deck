@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -64,6 +64,14 @@ describe("tui.create through the area", () => {
     expect(result.session.terminalId).toMatch(/^tui:/);
     // R15: the cwd joins the project list, so the TUI row is listed like an SDK session's.
     expect(projects).toEqual([REAL]);
+  });
+
+  it("forwards userTitle so a resumed conversation keeps the user's title (GH-20)", async () => {
+    const { call, dir } = setup(recording().run);
+    const claude = "55555555-5555-5555-5555-555555555555";
+    expect(await call("tui.create", { name: "Resumed", cwd: REAL, resumeSessionId: claude, userTitle: true })).toMatchObject([{ type: "reply" }]);
+    const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
+    expect(rows).toMatchObject([{ claudeSessionId: claude, name: "Resumed", userTitle: true }]);
   });
 
   it("refuses a cwd outside the roots and one being removed", async () => {

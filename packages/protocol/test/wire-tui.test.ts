@@ -33,6 +33,9 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {
     const client: ClientMessage = { reqId: "1", type: "tui.create", name: "n", cwd: "/p", resume: "new" };
     expect(client.type).toBe("tui.create");
+    // GH-20: Continue in TUI marks the resumed title as user-set on the new terminal record.
+    const reverse: ClientMessage = { reqId: "7", type: "tui.create", name: "n", cwd: "/p", resumeSessionId: "claude-id", userTitle: true };
+    expect(reverse).toMatchObject({ type: "tui.create", resumeSessionId: "claude-id", userTitle: true });
     const attach: ClientMessage = { reqId: "2", type: "tui.attach", sessionId: "s" };
     const detach: ClientMessage = { reqId: "3", type: "tui.detach", sessionId: "s" };
     expect([attach.type, detach.type]).toEqual(["tui.attach", "tui.detach"]);
