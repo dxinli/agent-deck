@@ -22,6 +22,7 @@ import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsVi
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
+import { t } from "@/lib/runes/i18n.svelte";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
@@ -146,6 +147,7 @@ export function createConn(app: App): ConnSlice {
       });
     },
     failed: (ids, message) => followFailed(ids, message),
+    terminalOwned: (id) => followTerminalOwned(id),
     error: (message) => (error = message),
   });
   const offFollows = follows.onChange(() => {
@@ -254,6 +256,18 @@ export function createConn(app: App): ConnSlice {
   function followFailed(ids: string[], message: string) {
     error = message;
     if (!ids.every((x) => failedTabs.has(x))) failedTabs = new Set([...failedTabs, ...ids]);
+  }
+  /** The SDK refused a history a terminal owns: follow the terminal row the fresh list links to it, so the tab shows a
+   *  surface the user can use; a row that is the terminal's own already renders read-only. With neither, say why. */
+  function followTerminalOwned(id: string) {
+    void refreshList()
+      .catch(() => {})
+      .then(() => {
+        const owner = resolveId(id);
+        if (owner && owner !== id) return app.ws.follow(id, owner);
+        if (modeOf(id) === "tui") return;
+        error = t("app.main.terminalOwned");
+      });
   }
   /** The session has no view any more. */
   function followDropped(id: string) {

@@ -615,6 +615,7 @@ export default {
   "app.main.promptNotSent": "Chưa gửi prompt: {message}",
   "app.firstSend.noAnswer": "Daemon không trả lời. Kiểm tra kết nối rồi gửi lại.",
   "app.main.sessionGone": "Phiên này không còn trong daemon.",
+  "app.main.terminalOwned": "Cuộc hội thoại này do một terminal sở hữu. Hãy tiếp tục trong terminal, hoặc chuyển cuộc hội thoại sang SDK trước.",
   "app.main.closed": "Đã đóng {title}",
   "app.main.undo": "Hoàn tác",
   "app.main.discardOne": "Bỏ các thay đổi chưa lưu của {name}?",

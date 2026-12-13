@@ -160,7 +160,7 @@ export function createSend(app: App): SendSlice {
     delete clearQueue[from];
     for (const q of queued) {
       optimistic = dropPending(optimistic, from, q.key);
-      sendPrompt(to, q.text, q.images).catch((e: Error) => setError(t("app.main.promptNotSent", { message: e.message })));
+      sendPrompt(to, q.text, q.images).catch((e: Error) => setError((e as { code?: string }).code === "terminal_owned" ? t("app.main.terminalOwned") : t("app.main.promptNotSent", { message: e.message })));
     }
   }
 

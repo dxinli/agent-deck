@@ -58,6 +58,7 @@ import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { linkTuiTranscripts, markExternalTui } from "./tui-session/list-link.ts";
 import { createTranscriptKinds, rememberKinds, type TranscriptKinds } from "./tui-session/transcript-kind.ts";
+import { sdkAccessRefusal } from "./tui-session/access-guard.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
@@ -1521,8 +1522,19 @@ export function createDaemon(opts: {
     return s;
   }
 
+  /** The SDK-access rule (invariant I2, docs/terminal-first/SESSION-KINDS.md §6): why the SDK may not drive this history,
+   *  or undefined when it may. One predicate for restore, subscribe and prompt. */
+  function sdkRefusal(id: string) {
+    const holders = liveHolders(claudeDir);
+    return sdkAccessRefusal(id, { kind: (x) => transcriptKinds.kind(x), holder: (x) => holders.get(x) });
+  }
+
   /** session.prompt's checks and send; the reason when the prompt is not taken. `images`: checked with imageBlock(). */
   async function sendPrompt(s: Session, text: string, images: string[] = [], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined> {
+    // Execution time, not only access: an API call that already holds the session cannot prompt onto a history a terminal
+    // took over since (a queued prompt goes through here too).
+    const owned = sdkRefusal(s.id);
+    if (owned) return owned;
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
     // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
@@ -1919,6 +1931,12 @@ export function createDaemon(opts: {
     if (deleting.has(id)) return Promise.resolve(undefined);
     const live = sessions.get(id);
     if (live) return Promise.resolve(live);
+    // A terminal-owned history is not restored into an SDK session (invariant I2): tell the caller why, not "no session".
+    const owned = sdkRefusal(id);
+    if (owned) {
+      refusals.set(id, owned);
+      return Promise.resolve(undefined);
+    }
     // The ID becomes a transcript file name or a request path; only the shape of an Engine's own IDs may reach it.
     const owner = catalogues.ownerOf(id);
     if (!owner) return Promise.resolve(undefined);

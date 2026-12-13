@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { flushSync } from "svelte";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tuiState } from "./app-test-utils.svelte.ts";
+import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 // A TUI Session in the whole shell: the list row opens its tab, the TUI pane renders (no SDK view, no skeleton, no empty
 // card), it attaches and replays then streams, and it is never subscribed as an SDK session — also after a refresh,
@@ -236,6 +236,43 @@ describe("a TUI Session that exited", () => {
     await openHeaderMenu();
     expect(visible('[data-testid="action-restart"]')).toHaveLength(0);
     expect(visible('[data-testid="action-close-session"]')[0]).toBeTruthy();
+  });
+});
+
+describe("an SDK tab pointing at a terminal-owned history", () => {
+  const S = "bbbbbbbb-1111-2222-3333-444444444444";
+  const sdkRow = { ...row, id: S, mode: "sdk", terminalId: undefined, title: "chat", transcript: true, live: false } as unknown as SessionListItem;
+  const owned = (message: string) => Object.assign(new Error(message), { code: "terminal_owned" });
+
+  it("redirects to the TUI row that owns it instead of showing a composer that cannot prompt", async () => {
+    // The first list does not link them yet; the daemon's refusal makes the page look again and the fresh list names the owner.
+    let lists = 0;
+    replies["session.list"] = () => (++lists === 1 ? { sessions: [sdkRow, row], projects: ["/p/demo"] } : { sessions: [{ ...sdkRow, linkedSessionId: TUI }, row], projects: ["/p/demo"] });
+    replies["session.subscribe"] = (m: { sessionId: string }) => {
+      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
+      return {};
+    };
+    location.hash = `#${S}`;
+    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
+    page = renderApp();
+    await frames();
+    expect(location.hash).toBe(`#${TUI}`);
+    expect(tabIds(page.el)).toContain(TUI);
+    expect(tabIds(page.el)).not.toContain(S);
+    expect(page.el.textContent).not.toContain("hand the conversation to the SDK");
+  });
+
+  it("shows the readable error naming both exits when no terminal row owns it", async () => {
+    replies["session.list"] = { sessions: [sdkRow], projects: ["/p/demo"] };
+    replies["session.subscribe"] = (m: { sessionId: string }) => {
+      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
+      return {};
+    };
+    location.hash = `#${S}`;
+    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
+    page = renderApp();
+    await frames();
+    expect(page.el.textContent).toContain("Continue it in the terminal, or hand the conversation to the SDK first.");
   });
 });
 

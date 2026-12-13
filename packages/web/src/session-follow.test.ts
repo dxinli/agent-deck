@@ -48,6 +48,7 @@ function setup(over: Partial<FollowHost> = {}, auto?: (msg: Msg) => unknown) {
     replied: vi.fn(),
     dropped: vi.fn(),
     gone: vi.fn(),
+    terminalOwned: vi.fn(),
     failed: vi.fn(),
     error: vi.fn(),
     now: () => clock,
@@ -427,5 +428,21 @@ describe("catch-up after a reconnect (GH-1192)", () => {
     const { t, v } = await reconnected(caught(5));
     expect(v().state).toBe("running");
     expect(t.follow.syncing("a")).toBe(false);
+  });
+});
+
+describe("a terminal-owned history", () => {
+  it("sends a subscribe refused terminal_owned to the redirect, not to the error burst", async () => {
+    const t = setup({}, (msg) => {
+      if (msg.type === "session.subscribe") throw error("terminal_owned");
+      return reply(msg.sessionId);
+    });
+    t.shown.set("a", "tab");
+    t.follow.seed("a", view());
+    void t.follow.resync();
+    await flush();
+    expect(t.host.terminalOwned).toHaveBeenCalledWith("a");
+    expect(t.host.failed).not.toHaveBeenCalled();
+    expect(t.host.error).not.toHaveBeenCalled();
   });
 });
