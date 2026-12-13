@@ -613,6 +613,7 @@ export default {
   "app.main.promptNotSent": "Prompt not sent: {message}",
   "app.firstSend.noAnswer": "The daemon did not answer. Check the connection and send again.",
   "app.main.sessionGone": "That session no longer exists in the daemon.",
+  "app.main.terminalOwned": "This conversation is owned by a terminal. Continue it in the terminal, or hand the conversation to the SDK first.",
   "app.main.closed": "Closed {title}",
   "app.main.undo": "Undo",
   "app.main.discardOne": "Discard unsaved changes to {name}?",

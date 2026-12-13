@@ -38,6 +38,8 @@ export type FollowHost = {
   dropped(id: string): void;
   /** unknown_session: App's `forget`. */
   gone(id: string): void;
+  /** terminal_owned: the history belongs to a terminal; App redirects to the terminal row or shows the readable error. */
+  terminalOwned(id: string): void;
   /** One call per burst of failed subscribes. */
   failed(ids: string[], message: string): void;
   error(message: string): void;
@@ -217,6 +219,8 @@ export function createSessionFollow(host: FollowHost) {
       if (intentToken.get(id) === token) before ? intent.set(id, before) : intent.delete(id);
       // Gone from the daemon, e.g. never prompted before a daemon restart (no transcript): drop it from this tab.
       if ((e as RequestError).code === "unknown_session") return host.gone(id);
+      // The history belongs to a terminal: redirect to its row rather than show a composer that cannot prompt.
+      if ((e as RequestError).code === "terminal_owned") return host.terminalOwned(id);
       if ((e as Error).message !== "disconnected") {
         // One toast and one state update for a burst of failures (a stopped side fails every one of its Sessions at once).
         failedBatch.push(id);

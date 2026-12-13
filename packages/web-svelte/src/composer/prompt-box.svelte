@@ -381,7 +381,7 @@
       onQueue(body, sent).catch((e: Error) => {
         restore(body);
         images = [...sent, ...images];
-        sendError = tr("app.prompt.notQueued", { message: e.message });
+        sendError = (e as { code?: string }).code === "terminal_owned" ? tr("app.main.terminalOwned") : tr("app.prompt.notQueued", { message: e.message });
       });
       dropDraft();
       edit("");
@@ -411,7 +411,7 @@
       // Back into the prompt box, before anything typed since.
       restore(body);
       images = [...sent, ...images];
-      if (!(e as ShownError).shown) sendError = tr("app.main.promptNotSent", { message: e.message });
+      if (!(e as ShownError).shown) sendError = (e as { code?: string }).code === "terminal_owned" ? tr("app.main.terminalOwned") : tr("app.main.promptNotSent", { message: e.message });
     });
     dropDraft();
     edit("");

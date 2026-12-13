@@ -245,14 +245,16 @@ describe("session.prompt cold cache (docs/spec.md \"Quick compact\" › \"Cold c
     await until(() => sent("no usage yet"));
   });
 
-  it("a refused compact still sends the prompt and says why", async () => {
+  it("a terminal CLI taking the session over refuses the prompt before the compact and says why", async () => {
     const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
     mkdirSync(join(claudeDir, "sessions"));
     const { t } = await coldSession({ claudeDir });
     writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
+    // SDK access is refused at execution time: the prompt does not reach the CLI, and no compact runs for it.
     const r = await t.request({ type: "session.prompt", sessionId: OWNER, text: "still goes", cold: "compact" });
-    expect(r).toMatchObject({ type: "reply", result: { compacted: { skipped: "Open in a terminal CLI" } } });
-    await until(() => sent("still goes"));
+    expect(r).toMatchObject({ type: "error", code: "terminal_owned" });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sent("still goes")).toBe(false);
   });
 });
 
@@ -340,10 +342,11 @@ describe("session.quickCompact", () => {
     const file = ownerTranscript(projectsDir);
     const claudeDir = mkdtempSync(join(tmpdir(), "qc-claude-"));
     mkdirSync(join(claudeDir, "sessions"));
-    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
     const uploadDir = mkdtempSync(join(tmpdir(), "qc-up-"));
     const t = await start({ projectsDir, extra: { claudeDir, uploadDir } });
+    // The terminal takes the history over after the SDK session restored: a quick compact refuses rather than race it.
     await t.request({ type: "session.subscribe", sessionId: OWNER, sinceSeq: 0 });
+    writeFileSync(join(claudeDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OWNER, status: "idle", entrypoint: "cli" }));
     const size = statSync(file).size;
     // The transcript read of the digest never ends: only a refusal before it answers.
     t.gate.p = new Promise<void>(() => {});
