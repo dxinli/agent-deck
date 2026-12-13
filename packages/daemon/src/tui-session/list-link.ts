@@ -21,18 +21,29 @@ export function linkTuiTranscripts(items: Iterable<SessionListItem>, tuiRows: re
   }
 }
 
-/** A conversation a live terminal TUI holds is a TUI conversation, not a composer one: list it as an external TUI row
+export type LiveHolder = { sdk: boolean; status?: string };
+
+/** A conversation a terminal TUI holds is a TUI conversation, not a composer one: list it as an external TUI row
  *  (`mode: "tui"`, `externalTui`). The web UI shows its transcript read-only and never attaches (the terminal owns the
- *  PTY). A claude-ui TUI Session that owns the transcript keeps its own row. */
-export function markExternalTui(items: Iterable<SessionListItem>, held: ReadonlyMap<string, string | undefined>, ownedByTui: ReadonlySet<string>): void {
+ *  PTY). A claude-ui TUI Session that owns the transcript keeps its own row.
+ *
+ *  `knownTui` is the remembered set of transcripts that were terminal conversations (transcript-kind.ts). A terminal
+ *  CLI deletes its holder when it exits, so without the set the row would fall back to the SDK catalogue's composer row.
+ *  It stays a TUI row, `exited` (read-only; Continue in TUI can resume it). An SDK CLI holding the conversation right
+ *  now keeps its composer row: it is live there, not in a terminal. */
+export function markExternalTui(items: Iterable<SessionListItem>, holders: ReadonlyMap<string, LiveHolder>, ownedByTui: ReadonlySet<string>, knownTui: ReadonlySet<string> = new Set()): void {
   for (const s of items) {
-    if (s.mode === "tui" || ownedByTui.has(s.id) || !held.has(s.id)) continue;
-    const status = held.get(s.id);
+    if (s.mode === "tui" || ownedByTui.has(s.id)) continue;
+    const holder = holders.get(s.id);
+    if (holder?.sdk) continue;
+    // A remembered conversation needs its transcript to show read-only; a live holder always has one.
+    if (!holder && (s.transcript !== true || !knownTui.has(s.id))) continue;
     s.mode = "tui";
     s.externalTui = true;
     s.terminalId = tuiTerminalId(s.id);
-    s.tuiState = status === "busy" ? "running" : status === "waiting" ? "needs_input" : "idle";
-    s.state = s.tuiState;
+    s.tuiState = !holder ? "exited" : holder.status === "busy" ? "running" : holder.status === "waiting" ? "needs_input" : "idle";
+    // The row state has no `exited`; the TUI channel carries it (an exited row maps to idle, as the manager's rows do).
+    s.state = s.tuiState === "exited" ? "idle" : s.tuiState;
     s.permissionModes = [];
     s.live = undefined;
   }

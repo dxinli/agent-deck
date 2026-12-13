@@ -5,9 +5,10 @@ export type SessionAction = "rename" | "rename-inline" | "quick-compact" | "arch
 
 const CLAUDE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Whether a session row can be resumed into a TUI Session (Continue in TUI): a Claude SDK row with a transcript, not a TUI row. */
-export const canOpenInTui = (s: { id: string; mode?: string; transcript?: boolean; engine?: string }) =>
-  s.mode !== "tui" && s.transcript === true && (s.engine ?? "claude") === "claude" && CLAUDE_ID.test(s.id);
+/** Whether a session row can be resumed into a TUI Session (Continue in TUI): a Claude SDK row with a transcript, and an
+ *  external TUI row whose terminal has exited (the conversation is free; a live terminal owns it and the daemon refuses). */
+export const canOpenInTui = (s: { id: string; mode?: string; transcript?: boolean; engine?: string; externalTui?: boolean; tuiState?: string }) =>
+  (s.mode !== "tui" || (s.externalTui === true && s.tuiState === "exited")) && s.transcript === true && (s.engine ?? "claude") === "claude" && CLAUDE_ID.test(s.id);
 
 /**
  * `busy`: running or needs input; it must be stopped before it can be deleted. `transcript`: false before the first prompt, nothing to rename or archive.

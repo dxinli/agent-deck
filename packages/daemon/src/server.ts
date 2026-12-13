@@ -57,12 +57,13 @@ import { createTerminals } from "./terminals.ts";
 import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { linkTuiTranscripts, markExternalTui } from "./tui-session/list-link.ts";
+import { createTranscriptKinds, rememberKinds, type TranscriptKinds } from "./tui-session/transcript-kind.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
-import { cliHolders, cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, tuiHolders, withoutForkPrefix } from "./transcript.ts";
+import { cliHolders, cliTurnRunning, JsonlTail, liveHolders, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
@@ -281,6 +282,8 @@ export function createDaemon(opts: {
   opencodeAdaptersFile?: string;
   /** The Claude user config folder (`settings.json` holds `permissions.defaultMode`); default: `$CLAUDE_CONFIG_DIR` or `~/.claude`. */
   claudeDir?: string;
+  /** Which transcripts were terminal conversations (main.ts passes `<configDir>/transcript-kinds.json`); in memory when omitted (tests). */
+  transcriptKinds?: TranscriptKinds;
   projects?: Projects;
   /** App-wide settings (settings.json); in memory when omitted. Readers call `get()` each time. */
   appSettings?: AppSettings;
@@ -478,6 +481,7 @@ export function createDaemon(opts: {
   const history = { listSessions: listSessionsOffThread, getSessionInfo, getSessionMessages, listSubagents, getSubagentMessages, renameSession, tagSession, deleteSession, forkSession, ...opts.history };
   const claudeDir = opts.claudeDir ?? (process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
+  const transcriptKinds = opts.transcriptKinds ?? createTranscriptKinds();
   const projects = opts.projects ?? createProjects();
   const appSettings = opts.appSettings ?? createSettings();
   /** GH-668: the ready process of Generate (the global Claude model, GH-984); used only while `git.commitMessageWarm` is on and the global engine is Claude. */
@@ -1816,11 +1820,14 @@ export function createDaemon(opts: {
     // TUI Sessions merge here only (R15): their cwd surfaces in the project list through the listed rows.
     const tuiRows = tui.list();
     for (const row of tuiRows) items.set(row.id, row);
-    // A conversation a terminal TUI is running right now is a TUI conversation, not a composer one: list it as a TUI row
-    // (read-only in the web UI: the terminal owns the PTY). When that CLI exits, the row is an SDK row again (and Continue
-    // in TUI can resume it). A claude-ui TUI Session that owns the transcript keeps its own row instead.
+    // A conversation a terminal TUI holds is a TUI conversation, not a composer one: list it as a TUI row (read-only in
+    // the web UI: the terminal owns the PTY). The transcript remembers that it was a terminal conversation, so after the
+    // CLI exits it stays a TUI row (`exited`; Continue in TUI can resume it) instead of becoming a composer row. A
+    // claude-ui TUI Session that owns the transcript keeps its own row instead.
     const ownedByTui = new Set(tuiRows.map((r) => r.claudeSessionId));
-    markExternalTui(items.values(), tuiHolders(claudeDir), ownedByTui);
+    const holders = liveHolders(claudeDir);
+    await rememberKinds({ items: items.values(), holders, ownedByTui, kinds: transcriptKinds, projectsDir });
+    markExternalTui(items.values(), holders, ownedByTui, transcriptKinds.tuiIds());
     // The SDK catalogue also lists each TUI Session's transcript under its Claude Session ID: link that row to the TUI row
     // that owns the conversation (a list hides it; an open of its id opens the TUI row).
     linkTuiTranscripts(items.values(), tuiRows);

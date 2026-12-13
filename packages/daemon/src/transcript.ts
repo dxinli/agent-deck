@@ -207,11 +207,11 @@ export function cliHolders(claudeDir: string, sessionId: string): { pid: number;
   });
 }
 
-/** Every conversation a live terminal TUI (entrypoint not SDK) holds: Claude Session ID -> its holder status. One directory
- *  read, for session.list (a conversation a terminal is running now is a TUI conversation, whichever row owned it). */
-export function tuiHolders(claudeDir: string): Map<string, string | undefined> {
+/** Every conversation a live Claude Code process holds (SDK or terminal), with its `sdk` flag and holder status. One
+ *  directory read. A terminal holder wins over an SDK one for the same conversation: that is the one that owns a PTY. */
+export function liveHolders(claudeDir: string): Map<string, { sdk: boolean; status?: string }> {
   const dir = join(claudeDir, "sessions");
-  const out = new Map<string, string | undefined>();
+  const out = new Map<string, { sdk: boolean; status?: string }>();
   let names: string[];
   try {
     names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n));
@@ -221,12 +221,23 @@ export function tuiHolders(claudeDir: string): Map<string, string | undefined> {
   for (const n of names) {
     try {
       const { pid, sessionId, status, entrypoint } = JSON.parse(readFileSync(join(dir, n), "utf8"));
-      if (typeof sessionId !== "string" || (typeof entrypoint === "string" && entrypoint.startsWith("sdk")) || !alive(pid)) continue;
-      out.set(sessionId, typeof status === "string" ? status : undefined);
+      if (typeof sessionId !== "string" || !alive(pid)) continue;
+      const sdk = typeof entrypoint === "string" && entrypoint.startsWith("sdk");
+      const prev = out.get(sessionId);
+      if (prev && (!prev.sdk || sdk)) continue;
+      out.set(sessionId, { sdk, ...(typeof status === "string" && { status }) });
     } catch {
       // A half-written holder: skip it.
     }
   }
+  return out;
+}
+
+/** Every conversation a live terminal TUI (entrypoint not SDK) holds: Claude Session ID -> its holder status. One directory
+ *  read, for session.list (a conversation a terminal is running now is a TUI conversation, whichever row owned it). */
+export function tuiHolders(claudeDir: string): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  for (const [id, h] of liveHolders(claudeDir)) if (!h.sdk) out.set(id, h.status);
   return out;
 }
 

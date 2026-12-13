@@ -113,8 +113,8 @@ create → running ⇄ needs_input → idle
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
 - **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、名称、cwd、创建时间、状态、Claude Session ID，以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。M1 **不含 settings token**（hooks 在 M2），M2 以附加字段加入、版本仍为 1。Transcript 仍是消息的唯一 store。
 - **列表（一段对话一行）**：TUI Session 拥有其 Claude Session ID，而 SDK catalogue 对同一 transcript 也会列出一行（composer）。合并时把该 SDK 行标上 `linkedSessionId`（指向 TUI 行）：客户端列表隐藏它，打开它的 id（通知、链接、旧 hash）时归一化到 TUI 行。已退出的 TUI 行不参与链接（它的 claim 不可信，不能遮住可能被终端 CLI 使用的会话）。
-- **外部 TUI 行**：某个 transcript 正被一个**终端 TUI**（holder `entrypoint` 不是 `sdk-ts`）持有、且没有 claude-ui TUI 记录拥有它时，这一行以 `mode: "tui"` + `externalTui` 出现在列表（状态取 holder 的 `busy`/`waiting`/`idle`）：网页里只读 transcript，不能 attach（PTY 在终端手里），也不提供 Restart/Close/Delete。终端退出后它回到普通 SDK 行，可用 Continue in TUI 恢复成 claude-ui TUI。claude-ui 自己的 TUI Session 行优先于该转换。
-- **Continue in TUI**：SDK/composer 行可在会话菜单里用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`、SDK 会话）持有时拒绝（`session_running`），需先退出它。
+- **外部 TUI 行**：某个 transcript 正被一个**终端 TUI**（holder `entrypoint` 不是 `sdk-ts`）持有、且没有 claude-ui TUI 记录拥有它时，这一行以 `mode: "tui"` + `externalTui` 出现在列表（状态取 holder 的 `busy`/`waiting`/`idle`）：网页里只读 transcript，不能 attach（PTY 在终端手里），也不提供 Restart/Close/Delete。终端退出后它**仍是 TUI 行**（`tuiState: "exited"`，只读，进不去），而不是变回 composer 行：终端会话的身份从 transcript 第一条 human 记录的 `entrypoint` 学来（`transcript-kinds.json` 持久化；活 holder 每次列表都会再确认）。只有此刻正被 SDK CLI 持有的对话才保留 composer 行。exited 的外部行可用 Continue in TUI 恢复成 claude-ui TUI。claude-ui 自己的 TUI Session 行优先于该转换。
+- **Continue in TUI**：SDK/composer 行和已退出的外部 TUI 行可在会话菜单里用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`、SDK 会话）持有时拒绝（`session_running`），需先退出它。
 
 ## 6. 数据流
 

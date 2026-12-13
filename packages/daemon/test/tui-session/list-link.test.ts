@@ -32,26 +32,43 @@ describe("session.list's TUI merge", () => {
   });
 });
 
+const terminal = (status?: string) => ({ sdk: false, ...(status !== undefined && { status }) });
+const sdkHolder = { sdk: true };
+
 describe("external TUI rows", () => {
   it("marks a transcript a live terminal TUI holds as an external TUI row", () => {
-    const [row] = [sdk("c")];
-    markExternalTui([row], new Map([["c", "busy"]]), new Set());
+    const row = sdk("c");
+    markExternalTui([row], new Map([["c", terminal("busy")]]), new Set());
     expect(row).toMatchObject({ mode: "tui", externalTui: true, terminalId: "tui:c", state: "running", tuiState: "running", permissionModes: [] });
-    expect(row!.live).toBeUndefined();
+    expect(row.live).toBeUndefined();
   });
 
   it("maps waiting to needs_input and no status to idle", () => {
     const waiting = sdk("w");
     const idle = sdk("i");
-    markExternalTui([waiting, idle], new Map([["w", "waiting"], ["i", undefined]]), new Set());
+    markExternalTui([waiting, idle], new Map([["w", terminal("waiting")], ["i", terminal()]]), new Set());
     expect(waiting).toMatchObject({ tuiState: "needs_input", state: "needs_input" });
     expect(idle).toMatchObject({ tuiState: "idle", state: "idle" });
+  });
+
+  it("keeps a known terminal conversation as an exited TUI row after its CLI exits", () => {
+    const row = sdk("c");
+    markExternalTui([row], new Map(), new Set(), new Set(["c"]));
+    expect(row).toMatchObject({ mode: "tui", externalTui: true, terminalId: "tui:c", state: "idle", tuiState: "exited", permissionModes: [] });
+    expect(row.live).toBeUndefined();
+  });
+
+  it("does not turn a known terminal transcript into a TUI row while an SDK CLI is live in it", () => {
+    const row = sdk("c");
+    markExternalTui([row], new Map([["c", sdkHolder]]), new Set(), new Set(["c"]));
+    expect(row.mode).toBe("sdk");
+    expect(row.externalTui).toBeUndefined();
   });
 
   it("leaves a claude-ui TUI-owned transcript and an existing TUI row alone", () => {
     const owned = sdk("o");
     const tuiRow = { ...tui("t", "t"), state: "running" as const };
-    markExternalTui([owned, tuiRow], new Map([["o", "busy"], ["t", "busy"]]), new Set(["o"]));
+    markExternalTui([owned, tuiRow], new Map([["o", terminal("busy")], ["t", terminal("busy")]]), new Set(["o"]), new Set(["o", "t"]));
     expect(owned.mode).toBe("sdk");
     expect(owned.externalTui).toBeUndefined();
     expect(tuiRow.externalTui).toBeUndefined();
