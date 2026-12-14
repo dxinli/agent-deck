@@ -80,7 +80,6 @@ export default {
   "sidebar.noSdkSessions": "No SDK sessions yet.",
   "sidebar.newTerminal": "New terminal",
   "sidebar.listKind": "Session lists",
-  "sidebar.projects": "Projects",
   "sidebar.openProject": "Open project",
   "sidebar.selectActive": "Select active session",
   "sidebar.selectActiveNone": "Select active session (no active session in the list)",

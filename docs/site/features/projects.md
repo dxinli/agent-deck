@@ -6,7 +6,7 @@ A **project** is a folder you work in. New sessions start in a project.
 
 ## How to open a project
 
-1. Click **Open project** (the folder icon next to **Projects** in the sidebar).
+1. Click **Open project** (the folder icon at the start of the sidebar header).
 2. Pick a recent project, browse to a folder, or type a path.
 3. The project shows in the sidebar. Start a session in it.
 
@@ -79,13 +79,13 @@ To remove many at once, see [Clean up](clean-up). To remove one, click its trash
 
 The menu of a project row and of a worktree row has **Copy path**.
 
-## Projects header buttons
+## Sidebar header buttons
 
 | Button | Does |
 | --- | --- |
-| Open project | Adds a project. |
+| Open project (folder icon) | Adds a project; it heads the sidebar header in place of a title. |
 | Select active session | Scrolls the sidebar to the session you are looking at. |
-| Expand all / Collapse all | Opens or closes every project (desktop). |
+| Expand / Collapse all | One toggle (desktop): opens every project when any is closed, closes them all when every one is open. |
 | Sidebar options (`⋯`) | Layout, show only sessions that need attention, and more. |
 
 ## Last choice of a project {#last-choice-of-a-project}

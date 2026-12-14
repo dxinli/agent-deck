@@ -449,12 +449,12 @@ describe("session search filters", () => {
 });
 
 describe("header actions", () => {
-  it("Collapse all collapses every project and stores the keys; Expand all opens them and clears the storage", () => {
+  it("the tree toggle collapses every project and stores the keys, then opens them and clears the storage", () => {
     const { q, click, rows } = render();
-    click(q('[data-testid="sidebar-collapse-all"]'));
+    click(q('[data-testid="sidebar-toggle-all"]'));
     expect(rows()).toHaveLength(0);
     expect(localStorage.getItem("claude-ui.collapsed")).toContain("/home/u/web");
-    click(q('[data-testid="sidebar-expand-all"]'));
+    click(q('[data-testid="sidebar-toggle-all"]'));
     expect(rows()).toHaveLength(4);
   });
 
@@ -472,11 +472,10 @@ describe("header actions", () => {
     expect(q('[data-testid="sidebar-select-active"]').getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("Expand all and Collapse all are disabled while the search has text", () => {
+  it("the tree toggle is disabled while the search has text", () => {
     const { q, search } = render();
     search("fix");
-    expect(q('[data-testid="sidebar-expand-all"]').getAttribute("aria-disabled")).toBe("true");
-    expect(q('[data-testid="sidebar-collapse-all"]').getAttribute("aria-disabled")).toBe("true");
+    expect(q('[data-testid="sidebar-toggle-all"]').getAttribute("aria-disabled")).toBe("true");
   });
 
   it("a new reveal value expands the active session's group and focuses its row", () => {

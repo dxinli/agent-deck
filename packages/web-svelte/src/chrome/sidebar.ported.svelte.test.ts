@@ -1094,13 +1094,13 @@ describe("sidebar header actions (GH-152)", () => {
   });
   Element.prototype.scrollIntoView = scroll;
 
-  it("Collapse all collapses every project, worktree row and worker group and stores the keys; Expand all opens them and clears the storage", async () => {
+  it("the tree toggle collapses every project, worktree row and worker group and stores the keys, then opens them and clears the storage", async () => {
     await render(base);
-    q("sidebar-collapse-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     expect(expanded('[data-testid="group-toggle"]')).toEqual(["false", "false"]);
     expect(JSON.parse(localStorage.getItem("claude-ui.collapsed")!)).toEqual(["/home/u/web", "worktree:/home/u/web", `worktree:${WT}`, "/home/u/api"]);
     expect(JSON.parse(localStorage.getItem(EXPANDED)!)).toEqual([]);
-    q("sidebar-expand-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     expect(expanded('[data-testid="group-toggle"]')).toEqual(["true", "true"]);
     expect(expanded('[data-testid="worktree-toggle"]')).toEqual(["true", "true"]);
     expect(expanded('[data-testid="worker-group-toggle"]')).toEqual(["true"]);
@@ -1112,7 +1112,7 @@ describe("sidebar header actions (GH-152)", () => {
 
   it("Select active session opens the collapsed project and worktree row, scrolls to the row and focuses it", async () => {
     const { toggle } = await render({ ...base, activeId: "w" });
-    q("sidebar-collapse-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     expect(document.querySelector('[data-session-id="w"]')).toBeNull();
     q("sidebar-select-active").click(); await settle();
     const row = document.querySelector<HTMLElement>('[data-session-id="w"]')!;
@@ -1124,7 +1124,7 @@ describe("sidebar header actions (GH-152)", () => {
 
   it("Select active session opens a worker's group too", async () => {
     await render({ ...base, activeId: "wk" });
-    q("sidebar-collapse-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     q("sidebar-select-active").click(); await settle();
     expect(document.activeElement).toBe(document.querySelector('[data-session-id="wk"]'));
   });
@@ -1200,11 +1200,10 @@ describe("sidebar header actions (GH-152)", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it("below md only Open project, Select active and Options are inline; Expand all and Collapse all are menu items", async () => {
+  it("below md only Open project, Select active and Options are inline; the tree toggle is a menu item", async () => {
     window.matchMedia = ((qs: string) => ({ matches: qs.includes("48rem"), media: qs, addEventListener() {}, removeEventListener() {} })) as never;
     await render(base);
-    expect(q("sidebar-expand-all")).toBeNull();
-    expect(q("sidebar-collapse-all")).toBeNull();
+    expect(q("sidebar-toggle-all")).toBeNull();
     expect(q("sidebar-select-active")).not.toBeNull();
     const m = await open();
     m("sidebar-menu-collapse-all").click(); await settle();
@@ -1278,11 +1277,11 @@ describe("sidebar header actions (GH-152)", () => {
     expect(JSON.parse(localStorage.getItem("claude-ui.sidebarView")!).needsAttention).toBe(false);
   });
 
-  it("Expand all keeps the other view's expanded worker group keys", async () => {
+  it("the tree toggle keeps the other view's expanded worker group keys", async () => {
     localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/home/u/web"]));
     openWorkers("archived:coordinator:zz");
     await render(base);
-    q("sidebar-expand-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     expect(JSON.parse(localStorage.getItem("claude-ui.collapsed")!)).toEqual([]);
     expect(JSON.parse(localStorage.getItem(EXPANDED)!)).toEqual(["archived:coordinator:zz", "coordinator:co"]);
   });
@@ -1295,7 +1294,7 @@ describe("sidebar header actions (GH-152)", () => {
     expect(squash(m("sidebar-menu-expand-all").textContent)).toBe(squash("Expand all (clear the search first)"));
   });
 
-  it("Collapse all under Needs attention also collapses a coordinator whose workers are all idle", async () => {
+  it("the tree toggle under Needs attention also collapses a coordinator whose workers are all idle", async () => {
     const l = [
       item("co", "/home/u/api", "Coord", 3, "running"),
       { ...item("w2", "/home/u/api", "W2", 5), coordinatorId: "co", workerName: "idle" },
@@ -1304,7 +1303,7 @@ describe("sidebar header actions (GH-152)", () => {
     await render({ ...base, list: l, activeId: "none" });
     const m = await open();
     m("sidebar-opt-needs-attention").click(); await settle();
-    q("sidebar-collapse-all").click(); await settle();
+    q("sidebar-toggle-all").click(); await settle();
     expect(JSON.parse(localStorage.getItem(EXPANDED)!)).toEqual([]);
   });
 
@@ -1602,7 +1601,6 @@ describe("Vietnamese", () => {
     setLocalePref("vi");
     await render();
     expect(document.querySelector<HTMLInputElement>('[data-testid="session-search"]')?.placeholder).toBe("Tìm phiên");
-    expect(document.body.textContent).toContain("Dự án");
     expect(document.querySelector('[data-testid="open-project"]')?.getAttribute("aria-label")).toBe("Mở dự án");
     await act(async () => setLocalePref("system"));
     expect(document.querySelector<HTMLInputElement>('[data-testid="session-search"]')?.placeholder).toBe("Search sessions");

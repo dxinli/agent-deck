@@ -82,7 +82,6 @@ export default {
   "sidebar.noSdkSessions": "Chưa có phiên SDK.",
   "sidebar.newTerminal": "Terminal mới",
   "sidebar.listKind": "Danh sách phiên",
-  "sidebar.projects": "Dự án",
   "sidebar.openProject": "Mở dự án",
   "sidebar.selectActive": "Chọn phiên đang dùng",
   "sidebar.selectActiveNone": "Chọn phiên đang dùng (không có trong danh sách)",

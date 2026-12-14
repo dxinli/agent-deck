@@ -468,6 +468,10 @@
     setCollapsedKeys((c) => [...c, ...allKeys.filter((k) => !isWorkerKey(k))]);
     setWorkers((c) => [...c].filter(otherView));
   };
+  /** Every project (and worktree) group of this view is open: one icon toggles the tree, as the Files tree's does. Worker
+   *  groups do not decide it — they start closed and expand with Expand all, without flipping the project tree's icon. */
+  const allExpanded = $derived(!allKeys.some((k) => !isWorkerKey(k) && collapsed.has(k)));
+  const toggleAll = () => (allExpanded ? collapseAll() : expandAll());
   // While searching every match shows, also in collapsed groups and rows.
   const isOpen = (key: string) => searching || (isWorkerKey(key) ? expandedW.has(key) : !collapsed.has(key));
   const emptyText = $derived(t(filtering ? "sidebar.noAttentionSessions" : "sidebar.noSessionsYet"));
@@ -477,7 +481,11 @@
 
 {#snippet header()}
   <div class="flex h-7 items-center gap-1 pl-1.5 max-md:h-11">
-    <h2 class="min-w-0 flex-1 truncate font-medium text-muted-foreground text-sm">{t("sidebar.projects")}</h2>
+    <!-- The folder icon is the header's title action, in place of the "Projects" label; the list controls stay right. -->
+    <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
+      <FolderPlusIcon />
+    </IconButton>
+    <div class="min-w-0 flex-1"></div>
     <!-- TUI | SDK: the active list; SDK on first open, remembered per browser (SESSION-KINDS §8). Each button is a 44px target below md. -->
     <div class="flex shrink-0 rounded-md bg-secondary/60 p-0.5" role="group" aria-label={t("sidebar.listKind")} data-testid="sidebar-kind">
       {#each (["tui", "sdk"] as const) as v (v)}
@@ -493,9 +501,6 @@
       {/each}
     </div>
     <div class="flex shrink-0 items-center gap-0.5">
-      <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
-        <FolderPlusIcon />
-      </IconButton>
       {#if projects.length}
         {#if !view.alwaysSelect}
           <IconButton label={t(known ? "sidebar.selectActive" : "sidebar.selectActiveNone")} disabled={!known} onClick={() => revealActive(true)} testId="sidebar-select-active">
@@ -503,11 +508,8 @@
           </IconButton>
         {/if}
         {#if !isNarrow.current}
-          <IconButton label={`${t("sidebar.expandAll")}${treeHint}`} disabled={searching} onClick={expandAll} testId="sidebar-expand-all">
-            <ChevronsUpDownIcon />
-          </IconButton>
-          <IconButton label={`${t("sidebar.collapseAll")}${treeHint}`} disabled={searching} onClick={collapseAll} testId="sidebar-collapse-all">
-            <ChevronsDownUpIcon />
+          <IconButton label={`${t(allExpanded ? "sidebar.collapseAll" : "sidebar.expandAll")}${treeHint}`} disabled={searching} onClick={toggleAll} testId="sidebar-toggle-all">
+            {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if}
           </IconButton>
         {/if}
         <SidebarOptions {view} onView={setView} {canMerge} {archived} onArchived={toggleArchived} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} allowArchive={kind !== "tui"} />
