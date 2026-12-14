@@ -35,7 +35,7 @@ export function createProjectArea(ctx: ProjectAreaContext, conn: Connection, run
     } catch (err) {
       return r.fail("fs_error", String(err));
     }
-    broadcast({ type: "sessions.changed" });
+    broadcast({ type: "sessions.changed" }, { reposChanged: true });
     return r.reply({ cwd } satisfies ProjectOpenResult);
   };
 

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -299,5 +299,39 @@ describe("list refresh coalescing", () => {
     reconnect();
     await settle();
     expect(listReqs()).toBe(1);
+  });
+});
+
+describe("repository list refresh", () => {
+  const reposReqs = () => sent.filter((m) => m.type === "git.repos").length;
+  const main = { path: "/p/demo", branch: "main", main: true };
+
+  it("git.repos is asked again only when the Projects, Worktrees or repositories change, or the settings change; a bare sessions.changed asks nothing", async () => {
+    replies["session.list"] = { sessions: [session], projects: ["/p/demo"], worktrees: { "/p/demo": [main] } };
+    await mountPage();
+    const base = reposReqs();
+    expect.soft(base, "asked on open").toBeGreaterThan(0);
+    // A live state change, then a list reply with a new session row only.
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect.soft(reposReqs(), "a bare sessions.changed asks nothing").toBe(base);
+    replies["session.list"] = { sessions: [session, second], projects: ["/p/demo"], worktrees: { "/p/demo": [main] } };
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect.soft(reposReqs(), "a new session row asks nothing").toBe(base);
+    // A worktree appears in the list reply.
+    replies["session.list"] = { sessions: [session, second], projects: ["/p/demo"], worktrees: { "/p/demo": [main, { path: "/p/demo-wt", branch: "f", main: false }] } };
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect.soft(reposReqs(), "a new Worktree asks once").toBe(base + 1);
+    // A project appears in the list reply.
+    replies["session.list"] = { sessions: [session, second], projects: ["/p/demo", "/p/other"], worktrees: { "/p/demo": [main, { path: "/p/demo-wt", branch: "f", main: false }] } };
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect.soft(reposReqs(), "a new Project asks once").toBe(base + 2);
+    // A settings save can carry git settings.
+    settingsChanged({ settings: { orchestration: {} } });
+    await settle();
+    expect.soft(reposReqs(), "a settings change asks once").toBe(base + 3);
   });
 });

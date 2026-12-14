@@ -42,7 +42,7 @@ const git = async (dir: string, args: string[]) => {
 };
 
 const listings = new Map<string, { at: number; files: Promise<string[]> }>();
-/** Drops every cached repository listing (the daemon wrote a file, or sessions/settings changed). */
+/** Drops every cached repository listing (the daemon wrote a file, or a Project or Worktree changed). */
 export const clearSearchCache = () => listings.clear();
 
 /** Cached listing per repository: `ttl` ms, the in-flight load is shared, a failed load is not kept, at most `cached` repositories. */

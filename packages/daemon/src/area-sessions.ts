@@ -584,13 +584,14 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
   const projectOpen = async (msg: Msg<"project.open">, r: Respond) => {
     const cwd = allowed(msg.cwd);
     if (!cwd || !statSync(cwd).isDirectory()) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
+    const known = projects.has(cwd);
     try {
       projects.open(cwd);
     } catch (err) {
       return r.fail("fs_error", String(err));
     }
-    // Other connected clients refresh their project list.
-    broadcast({ type: "sessions.changed" });
+    // Other connected clients refresh their project list; only a Project that was not listed changes the repositories.
+    broadcast({ type: "sessions.changed" }, { reposChanged: !known });
     return r.reply({ cwd });
   };
   const projectRemove = async (msg: Msg<"project.remove">, r: Respond) => {
@@ -600,7 +601,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     } catch (err) {
       return r.fail("fs_error", String(err));
     }
-    broadcast({ type: "sessions.changed" });
+    broadcast({ type: "sessions.changed" }, { reposChanged: true });
     return r.reply({});
   };
   const back = async (msg: Msg<"back.set" | "back.done" | "back.brief">, res: Respond) => {
