@@ -48,7 +48,7 @@ export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claud
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
-export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
+export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; /** Idle release grace after an idle close (docs/spec.md "Release"); 0: off. */ idleReleaseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
 
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "workers" | "addon";
 const CLIENT_CMDS: Record<string, ClientCmd> = { status: "status", open: "open", sessions: "sessions", ls: "sessions", projects: "projects", workers: "workers", addon: "addon" };
@@ -137,6 +137,8 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   const tailscale = explicitTailscale ?? (!hostname && saved?.tailscale === true);
   const rawIdle = env.CLAUDE_UI_IDLE_CLOSE_MINUTES ?? "10";
   if (!/^\d+$/.test(rawIdle)) return { kind: "error", message: `invalid CLAUDE_UI_IDLE_CLOSE_MINUTES: ${rawIdle}` };
+  const rawRelease = env.CLAUDE_UI_IDLE_RELEASE_MINUTES ?? "10";
+  if (!/^\d+$/.test(rawRelease)) return { kind: "error", message: `invalid CLAUDE_UI_IDLE_RELEASE_MINUTES: ${rawRelease}` };
   return {
     kind: "run",
     port,
@@ -146,6 +148,7 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
     allowBypass: values["allow-bypass"] ?? (env.CLAUDE_UI_ALLOW_BYPASS !== undefined ? env.CLAUDE_UI_ALLOW_BYPASS === "1" : saved?.allowBypass ?? false),
     ...(tailscale && { tailscale: true as const }),
     idleCloseMinutes: Number(rawIdle),
+    idleReleaseMinutes: Number(rawRelease),
     ...(off(values["no-update-check"], env.CLAUDE_UI_UPDATE_CHECK, saved?.updateCheck) && { updateCheck: false as const }),
     ...(off(values["no-os-notify"], env.CLAUDE_UI_OS_NOTIFY, saved?.osNotify) && { osNotify: false as const }),
     ...(off(values["no-open"], env.CLAUDE_UI_OPEN, saved?.open) && { open: false as const }),

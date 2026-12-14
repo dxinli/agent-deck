@@ -102,6 +102,12 @@ export interface EngineSession {
   /** A quick compact in place runs: prompts wait in the queue. */
   quickCompacting(): boolean;
   /**
+   * Why this Session's in-memory history may not be released now (docs/spec.md "Release"), or undefined when
+   * it may. The Engine's own work in flight that keeps no turn open: a rewind, a transcript sync, another process with
+   * the session open. A new in-memory state of the engine adds its guard here.
+   */
+  releaseBlocker(): string | undefined;
+  /**
    * Quick compact in place: locks the queue (a `quick_compact` part tells every tab), runs `prepare` (the digest), stops the runtime where it must (Claude), calls the plan's
    * `append` (the catalogue writes the digest into the session's store; it throws to abort), emits the `compaction` part and opens the queue; false when `prepare` returns nothing.
    * Throws `quick_compact_busy` (code) with the reason when `compactBlock()` says so. An Engine whose flag is a gap throws its reason.

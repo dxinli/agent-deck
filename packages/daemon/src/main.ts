@@ -107,7 +107,7 @@ if (cli.kind === "update") {
   console.log(`claude-ui ${latest} installed; it runs from the next start of claude-ui.`);
   process.exit(0);
 }
-const { port, roots, lan, allowBypass, idleCloseMinutes, updateCheck, osNotify, tailscale, open } = cli;
+const { port, roots, lan, allowBypass, idleCloseMinutes, idleReleaseMinutes, updateCheck, osNotify, tailscale, open } = cli;
 let hostname = cli.hostname;
 // ponytail: LAN addresses are read once at start; an address the network assigns later is refused until a restart.
 const lanIps = lan ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254.")).map((a) => a!.address) : [];
@@ -246,7 +246,7 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, transcriptKinds: createTranscriptKinds(join(configDir(), "transcript-kinds.json")), ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, allowBypass, idleCloseMs: idleCloseMinutes * 60_000, releaseGraceMs: idleReleaseMinutes * 60_000, transcriptKinds: createTranscriptKinds(join(configDir(), "transcript-kinds.json")), ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());

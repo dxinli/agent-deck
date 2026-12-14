@@ -1982,6 +1982,8 @@ class OpenCode2Session implements EngineSession {
   /** A background subagent still runs: the session shows as working while it is idle. */
   working = () => this.mapper.backgroundRunning() || this.bgInline.size > 0;
   takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0;
+  /** Release of an idle Session's in-memory history (docs/spec.md "Release"): a sync or a command in flight. */
+  releaseBlocker = () => (this.resyncing ? "a transcript sync runs" : this.shellRun ? "a shell command runs" : undefined);
   compactBlock = () => gapReason(OPENCODE2_SUPPORT.quickCompactInPlace);
   quickCompacting = () => false;
   compactInPlace = async () => gap(OPENCODE2_SUPPORT, "quickCompactInPlace");

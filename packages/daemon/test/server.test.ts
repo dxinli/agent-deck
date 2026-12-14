@@ -5941,6 +5941,112 @@ describe("idle close", () => {
   });
 });
 
+describe("release of an idle session's history", () => {
+  const IDLE = 120;
+  const GRACE = 120;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  type Msg = { type: string; uuid: string; parent_tool_use_id: null; message: object };
+  const daemons: ReturnType<typeof createDaemon>[] = [];
+  afterEach(() => void daemons.splice(0).forEach((d) => d.close()));
+  /**
+   * A daemon whose transcripts are `files` (getSessionMessages) and whose list shows the sessions in it: a released
+   * Session has a Transcript to restore from and keeps its row.
+   */
+  const open = async (o: { query?: unknown; idleCloseMs?: number; releaseGraceMs?: number } = {}) => {
+    const files: Record<string, Msg[]> = {};
+    const d = createDaemon({
+      webRoot,
+      roots: [webRoot],
+      token,
+      query: (o.query ?? fakeQuery) as never,
+      idleCloseMs: o.idleCloseMs ?? IDLE,
+      releaseGraceMs: o.releaseGraceMs ?? GRACE,
+      history: {
+        listSessions: (async () => Object.keys(files).map((sessionId) => ({ sessionId, cwd: webRoot, summary: "Work", lastModified: Date.now() }))) as never,
+        getSessionInfo: (async (sid: string) => (files[sid] ? { sessionId: sid, cwd: webRoot, summary: "Work", lastModified: Date.now() } : undefined)) as never,
+        getSessionMessages: (async (sid: string) => files[sid] ?? []) as never,
+      } as never,
+    });
+    daemons.push(d);
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    const c = await client((d.address() as AddressInfo).port);
+    const id = ((await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } }).result.session.id;
+    return { c, id, d, files };
+  };
+  /** Prompts once and writes the transcript the CLI would have written for that turn. */
+  const promptOnce = async (c: Awaited<ReturnType<typeof client>>, id: string, files: Record<string, Msg[]>, text = "hi") => {
+    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    await c.request({ type: "session.prompt", sessionId: id, text });
+    await c.waitFor((m) => m.type === "event" && m.sessionId === id && m.part.type === "turn_result");
+    const user = c.inbox.find((m) => m.type === "event" && m.sessionId === id && m.part.type === "user_text" && m.part.text === text) as Extract<ServerMessage, { type: "event" }>;
+    const fixture = history as unknown as { uuid?: string }[];
+    const end = fixture.findIndex((m) => m.uuid === "u2");
+    files[id] = [{ type: "user", uuid: user.part.id, parent_tool_use_id: null, message: { role: "user", content: text } }, ...(fixture.slice(1, end) as unknown as Msg[])];
+  };
+  const row = async (c: Awaited<ReturnType<typeof client>>, id: string) =>
+    ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string; state?: string; live?: false }[] } }).result.sessions.find((s) => s.id === id);
+  /** The conversation itself: a restored Transcript has no live-only turn marker. */
+  const timeline = (parts: { id: string; type: string }[]) =>
+    parts.filter((p) => ["user_text", "assistant_text", "thinking", "tool_call", "tool_result"].includes(p.type)).map((p) => ({ id: p.id, type: p.type }));
+
+  it("releases the history after the grace; the row stays; a subscribe restores the same timeline and a prompt resumes it", async () => {
+    const { c, id, d, files } = await open();
+    await promptOnce(c, id, files);
+    const before = ((await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, paged: true })) as { result: { snapshot: Snapshot } }).result.snapshot;
+    expect(d.loadedSessions()).toContain(id);
+    await c.request({ type: "session.unsubscribe", sessionId: id });
+    // The precondition of every step below.
+    await vi.waitFor(() => expect(d.loadedSessions()).not.toContain(id), { timeout: 5000 });
+    expect.soft(await row(c, id), "row stays idle and not live").toMatchObject({ id, state: "idle", live: false });
+    const changed = c.inbox.filter((m) => m.type === "sessions.changed").length;
+    await sleep(IDLE);
+    expect.soft(c.inbox.filter((m) => m.type === "sessions.changed"), "release broadcasts nothing").toHaveLength(changed);
+    // The next subscribe restores the same timeline from the Transcript.
+    const again = ((await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, paged: true })) as { result: { snapshot: Snapshot } }).result.snapshot;
+    expect.soft(timeline(again.page.parts), "restored timeline").toEqual(timeline(before.page.parts));
+    expect.soft(d.loadedSessions(), "restored into memory").toContain(id);
+    // The next prompt resumes the same conversation.
+    const seen = calls.length;
+    await c.request({ type: "session.prompt", sessionId: id, text: "again" });
+    await vi.waitFor(() => expect.soft(calls.slice(seen).some((o) => o.resume === id), "prompt resumes the conversation").toBe(true));
+  });
+
+  it("a tab that holds the session keeps its history loaded", async () => {
+    const { c, id, d, files } = await open();
+    await promptOnce(c, id, files);
+    await sleep(IDLE * 4);
+    expect(d.loadedSessions()).toContain(id);
+  });
+
+  it("a background shell keeps the history loaded past the release time", async () => {
+    const { c, id, d } = await open({ query: backgroundShellQuery });
+    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
+    await c.waitFor((m) => m.type === "event" && m.sessionId === id && m.part.type === "turn_result");
+    await c.request({ type: "session.unsubscribe", sessionId: id });
+    await sleep(IDLE * 6);
+    expect(d.loadedSessions()).toContain(id);
+  });
+
+  it("a Session without a Transcript is kept: it could not be restored", async () => {
+    const { c, id, d } = await open();
+    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+    await c.request({ type: "session.prompt", sessionId: id, text: "hi" });
+    await c.waitFor((m) => m.type === "event" && m.sessionId === id && m.part.type === "turn_result");
+    await c.request({ type: "session.unsubscribe", sessionId: id });
+    await sleep(IDLE * 6);
+    expect(d.loadedSessions()).toContain(id);
+  });
+
+  it("idleCloseMs 0 turns release off too", async () => {
+    const { c, id, d, files } = await open({ idleCloseMs: 0 });
+    await promptOnce(c, id, files);
+    await c.request({ type: "session.unsubscribe", sessionId: id });
+    await sleep(IDLE * 4);
+    expect(d.loadedSessions()).toContain(id);
+  });
+});
+
 describe("keep-alive ping on a side's virtual connection (GH-263)", { tags: ["regression"] }, () => {
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const pingDaemon = () => createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, pingMs: 30, history: { ...history, getSessionInfo: async () => undefined } as never });

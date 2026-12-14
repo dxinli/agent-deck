@@ -117,6 +117,8 @@ const MAX_RESTORES = 2;
 
 /** Idle close of unheld sessions (docs/spec.md "Idle close"): the one place of the timeout and the scan interval. */
 export const IDLE_CLOSE_MS = 10 * 60_000;
+/** Release of an idle-closed Session's in-memory history (docs/spec.md "Release"): the grace after its CLI closed. */
+export const RELEASE_GRACE_MS = 10 * 60_000;
 /** Orphaned upload folders are looked for this often (uploads.ts sweep). */
 const UPLOAD_SWEEP_MS = 6 * 3600_000;
 const IDLE_CHECK_MS = 60_000;
@@ -324,6 +326,8 @@ export function createDaemon(opts: {
   orchestrationLimits?: OrchestrationDeps["limits"];
   /** Idle close of unheld sessions (docs/spec.md "Idle close"); 0: off. Default IDLE_CLOSE_MS. */
   idleCloseMs?: number;
+  /** Release of an idle-closed Session's in-memory history (docs/spec.md "Release"), after this grace; 0: off (also off while idle close is off). Default RELEASE_GRACE_MS. */
+  releaseGraceMs?: number;
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   /** WSL distros and Docker containers this daemon routes to (sides.ts). */
@@ -1114,11 +1118,18 @@ export function createDaemon(opts: {
   const holds = new Map<string, number>();
   /** Last event or last hold release per session: the idle close counts from it. */
   const touched = new Map<string, number>();
+  /** When the CLI of an idle-closed session closed: the release grace counts from it. */
+  const closedAt = new Map<string, number>();
+  /** Releases in flight by session id: `findSession` waits for one, then restores the fresh Session. */
+  const releasing = new Map<string, Promise<void>>();
+  /** Sessions whose in-memory history was released in this run: their list row stays the idle row it was. */
+  const releasedHistories = new Set<string>();
+  const touch = (id: string) => touched.set(id, Date.now());
   const unhold = (id: string) => {
     const n = (holds.get(id) ?? 1) - 1;
     if (n > 0) holds.set(id, n);
     else holds.delete(id);
-    touched.set(id, Date.now());
+    touch(id);
   };
 
   const queue = createPromptQueue({
@@ -1517,6 +1528,9 @@ export function createDaemon(opts: {
     // A Session the daemon made or restored may bring a transcript the last walk did not have: the next list walks again.
     transcriptStamps?.invalidate();
     sessions.set(s.id, s);
+    // Back in memory: its release grace starts over after the next idle close (docs/spec.md "Release").
+    closedAt.delete(s.id);
+    releasedHistories.delete(s.id);
     s.subscribe(Infinity, (e) => {
       const t = e.part.type;
       if (t === "session_cleared") queue.move(s.id, (e.part as { sessionId: string }).sessionId);
@@ -1901,6 +1915,10 @@ export function createDaemon(opts: {
         for (const i of l.items) byId.set(i.id, i);
       }
     const all2 = [...byId.values()];
+    // A released Session's history is gone from memory, but its row stays the idle, not-live row it was (docs/spec.md "Release").
+    for (const i of all2) if (releasedHistories.has(i.id) && !sessions.has(i.id)) Object.assign(i, { state: "idle" as const, live: false as const });
+    // A released Session whose transcript is gone (deleted outside the daemon) needs no idle-row marker any more.
+    for (const id of releasedHistories) if (!lists.some((l) => l.keep(id))) releasedHistories.delete(id);
     // Entries of sessions deleted outside this daemon (CLI, file removed): no stored data and not live (session-settings.ts prune).
     // Each Engine keeps the entries of what it listed, or of what it did not ask about.
     saveSettings(() => settings.prune((id) => sessions.has(id) || lists.some((l) => l.keep(id))));
@@ -1948,6 +1966,9 @@ export function createDaemon(opts: {
     refusals.delete(id);
     // Its transcript still exists until the delete ends; a restore now would bring the session back.
     if (deleting.has(id)) return Promise.resolve(undefined);
+    // A release in flight drops the Session when it ends: look it up after, so the caller restores the fresh one.
+    const release = releasing.get(id);
+    if (release) return release.then(() => findSession(id, background));
     const live = sessions.get(id);
     if (live) return Promise.resolve(live);
     // A terminal-owned history is not restored into an SDK session (invariant I2): tell the caller why, not "no session".
@@ -2005,6 +2026,8 @@ export function createDaemon(opts: {
     syncRunning();
     orchestration.forget(id);
     touched.delete(id);
+    closedAt.delete(id);
+    releasedHistories.delete(id);
     try {
       await at.live?.close();
       await catalogues.ownerOf(id, at.live)?.delete(id, at);
@@ -2044,6 +2067,19 @@ export function createDaemon(opts: {
     return undefined;
   }
 
+  /** Forgets the daemon's per-session in-memory state once the Session left `sessions` (an idle release, a transcript deleted outside). */
+  function forgetSessionMemory(id: string) {
+    touched.delete(id);
+    closedAt.delete(id);
+    autoContinue.cancel(id);
+    queue.drop(id);
+    orchestration.forget(id);
+    caches.delete(id);
+    stamps.delete(id);
+    transcriptCwds.delete(id);
+    syncRunning();
+  }
+
   /**
    * Unloads a session whose transcript was deleted outside the daemon. Memory only: never `deleteSessionById` (its transcript lookup
    * could delete a file that reappeared). Uploads, back marks, briefs and the sessions.json entry stay, as for any session deleted
@@ -2053,18 +2089,69 @@ export function createDaemon(opts: {
     const s = sessions.get(id);
     if (!s || s.live() || deleting.has(id) || settings.get(id)?.ownerId) return false;
     sessions.delete(id);
-    syncRunning();
-    autoContinue.cancel(id);
-    queue.drop(id);
-    orchestration.forget(id);
-    touched.delete(id);
-    caches.delete(id);
-    stamps.delete(id);
-    transcriptCwds.delete(id);
+    releasedHistories.delete(id);
+    forgetSessionMemory(id);
     catalogues.ownerOf(id, s)?.forget?.(id);
     await s.close().catch((e) => console.error(`session ${id}: closing after its transcript was deleted failed:`, e));
     broadcast({ type: "sessions.changed", deleted: id });
     return true;
+  }
+
+  /**
+   * Why an idle-closed Session must stay loaded in memory (docs/spec.md "Release"), or undefined when its
+   * history may be dropped. One predicate: a new in-memory Session feature adds its guard here, so it opts in to release.
+   * The Transcript check is the caller's async step (`locate`); everything else is synchronous.
+   */
+  function releaseBlocker(s: Session): string | undefined {
+    const id = s.id;
+    if (deleting.has(id)) return "being deleted";
+    if (s.live()) return "its CLI runs";
+    if (s.info().state !== "idle") return `state ${s.info().state}`;
+    if (holds.get(id)) return "a tab shows it";
+    if (mirrors.has(id)) return "a page follows it";
+    if (s.openRequests()) return "waiting for the user";
+    if (queue.items(id).length) return "a queued prompt";
+    if (queue.sending(id)) return "a prompt is being sent";
+    if (autoContinue.isScheduled(id)) return "a continue after the usage limit is scheduled";
+    if (settings.get(id)?.archiveWhenIdle) return "archive when idle";
+    if (s.working()) return "background work runs";
+    if (s.bashRunning()) return "a shell command runs";
+    if (s.externalTurnRunning()) return "a terminal turn runs";
+    const engineBlock = s.releaseBlocker();
+    if (engineBlock) return engineBlock;
+    if (sdkRefusal(id)) return "a terminal owns it";
+    if (restoring.has(id)) return "restoring";
+    return orchestration.releaseBlocker(id);
+  }
+
+  /**
+   * Release of an idle Session's in-memory history (docs/spec.md "Release"): the Session object, its event log, its
+   * part index and its maps leave memory. The list row, its settings, Project membership and links stay; the next
+   * subscribe or prompt restores it from its Transcript (ADR 0001), exactly as after a daemon restart. No `close()`
+   * and no catalogue `forget`: its CLI is gone and no work runs (the guards), and its stored Transcript must stay.
+   */
+  function releaseIdleSession(s: Session): void {
+    const id = s.id;
+    if (releasing.has(id)) return;
+    const closed = closedAt.get(id);
+    if (closed === undefined) return;
+    const touchedThen = touched.get(id);
+    if (releaseBlocker(s)) return;
+    const task = (async () => {
+      // A Session without a Transcript cannot be restored: it stays (it is small, and may be prompted at any moment).
+      const at = await locate(id);
+      if (!at?.transcript) return;
+      // Read again after the await: a subscribe, a turn or another release may have started meanwhile.
+      if (sessions.get(id) !== s || closedAt.get(id) !== closed || touched.get(id) !== touchedThen) return;
+      if (releaseBlocker(s)) return;
+      sessions.delete(id);
+      // The row patch (listNow) reads this after the maps are cleared.
+      releasedHistories.add(id);
+      forgetSessionMemory(id);
+      console.log(`session ${id}: idle ${Math.round(Math.max(0, Date.now() - closed) / 60_000)} min after its CLI closed, in-memory history released`);
+    })().catch((e) => console.error(`session ${id}: releasing its history failed:`, e));
+    releasing.set(id, task);
+    void task.finally(() => releasing.delete(id));
   }
 
   /** An Aside's owner (link not dropped by Keep as session). */
@@ -2662,6 +2749,7 @@ export function createDaemon(opts: {
     mirror,
     holds,
     unhold,
+    touch,
     queue,
     sendPrompt,
     runBash,
@@ -2887,12 +2975,20 @@ export function createDaemon(opts: {
   const accept = (ws: Conn) => (virtual.add(ws), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
   // A blocked worker_wait ends with a tool error instead of hanging until the CLI is gone.
   const idleCloseMs = opts.idleCloseMs ?? IDLE_CLOSE_MS;
+  // Release keeps its meaning under Idle close: with Idle close off a CLI is never idle-closed, so nothing is released.
+  const releaseGraceMs = idleCloseMs > 0 ? (opts.releaseGraceMs ?? RELEASE_GRACE_MS) : 0;
   // ponytail: one scan per minute over all sessions; fine for tens of sessions.
   const reaper =
     idleCloseMs > 0
       ? setInterval(() => {
           const now = Date.now();
           for (const s of sessions.values()) {
+            // Release of an idle-closed Session's history, once the release grace passed without activity (docs/spec.md "Release").
+            if (s.live()) closedAt.delete(s.id);
+            else if (releaseGraceMs > 0) {
+              const closed = closedAt.get(s.id);
+              if (closed !== undefined && now - closed >= releaseGraceMs && now - (touched.get(s.id) ?? 0) >= releaseGraceMs) releaseIdleSession(s);
+            }
             // An Aside whose popup is gone (browser closed, reload): thrown away, not only its CLI closed.
             if (asideOf(s.id) && !pointRecord(s.id) && !holds.get(s.id) && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !["running", "needs_input"].includes(s.info().state)) {
               console.log(`session ${s.id}: aside without a popup for ${Math.round(idleCloseMs / 60_000)} min, deleted`);
@@ -2904,10 +3000,11 @@ export function createDaemon(opts: {
             }
             if (!holds.get(s.id) && s.live() && now - (touched.get(s.id) ?? 0) >= idleCloseMs && !orchestration.waitingOnWorkers(s.id) && s.releaseQuery()) {
               console.log(`session ${s.id}: idle ${Math.round(idleCloseMs / 60_000)} min without a tab, CLI closed`);
+              closedAt.set(s.id, Date.now());
               orchestration.released(s.id);
             }
           }
-        }, Math.min(IDLE_CHECK_MS, idleCloseMs)).unref()
+        }, Math.min(IDLE_CHECK_MS, idleCloseMs, releaseGraceMs > 0 ? releaseGraceMs : Infinity)).unref()
       : undefined;
   // Links of daemons that stopped: every minute, whether idle close is on or not.
   const asideSweeper = setInterval(() => void cleanupAsides({ foreignOnly: true }), opts.asideSweepMs ?? IDLE_CHECK_MS).unref();
@@ -2920,10 +3017,12 @@ export function createDaemon(opts: {
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
   http.on("close", () => (clearInterval(sleepTimer), addons?.close(), backReminders?.stop(), opts.keepAwake?.close(), orchestration.shutdown(), [...mcpRoutes.keys()].forEach(dropMcp), void Promise.all(catalogues.all.map((c) => c.close())), clearInterval(reaper), clearInterval(asideSweeper), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), warmCommit.stop(), tui.close()));
-  // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). orchestration: its tools (tests).
+  // transcriptCaches: sessions whose parsed transcript the daemon holds (tests). loadedSessions: the Sessions in memory (tests).
+  // orchestration: its tools (tests).
   return Object.assign(http, {
     accept,
     transcriptCaches: () => [...caches.keys()],
+    loadedSessions: () => [...sessions.keys()],
     orchestration,
     /** Attach server (ADR 0009): a turn runs. A turn that waits on a permission prompt or a question is idle (`needs_input`). */
     busy: () => [...sessions.values()].some((s) => s.info().state === "running"),

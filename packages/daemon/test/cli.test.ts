@@ -13,15 +13,15 @@ describe("parseCli", () => {
   });
   it("defaults: port 4280, home root, no hostname, bypass off", () => {
     const r = parseCli([], {}, "/home/u");
-    expect(r).toEqual({ kind: "run", port: 4280, roots: ["/home/u"], hostname: undefined, lan: false, allowBypass: false, idleCloseMinutes: 10 });
+    expect(r).toEqual({ kind: "run", port: 4280, roots: ["/home/u"], hostname: undefined, lan: false, allowBypass: false, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
   });
   it("env vars keep working", () => {
     const env = { PORT: "5000", CLAUDE_UI_ROOTS: ["/a", "/b"].join(delimiter), CLAUDE_UI_HOSTNAME: "m.ts.net", CLAUDE_UI_ALLOW_BYPASS: "1" };
-    expect(parseCli([], env, "/h")).toEqual({ kind: "run", port: 5000, roots: ["/a", "/b"], hostname: "m.ts.net", lan: false, allowBypass: true, idleCloseMinutes: 10 });
+    expect(parseCli([], env, "/h")).toEqual({ kind: "run", port: 5000, roots: ["/a", "/b"], hostname: "m.ts.net", lan: false, allowBypass: true, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
   });
   it("flags override env", () => {
     const r = parseCli(["--port", "6000", "--roots", "/x", "--hostname", "h", "--lan", "--allow-bypass"], { PORT: "5000", CLAUDE_UI_ROOTS: "/a" }, "/h");
-    expect(r).toEqual({ kind: "run", port: 6000, roots: ["/x"], hostname: "h", lan: true, allowBypass: true, idleCloseMinutes: 10 });
+    expect(r).toEqual({ kind: "run", port: 6000, roots: ["/x"], hostname: "h", lan: true, allowBypass: true, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
     expect(parseCli([], { CLAUDE_UI_LAN: "1" }, "/h")).toMatchObject({ lan: true });
   });
   it("--tailscale and its env var; conflict with a hostname", () => {
@@ -93,6 +93,14 @@ describe("parseCli", () => {
     expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid CLAUDE_UI_IDLE_CLOSE_MINUTES: -1" });
     expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
   });
+
+  it("CLAUDE_UI_IDLE_RELEASE_MINUTES sets the release grace; default 10; invalid is an error", () => {
+    expect(parseCli([], {}, "/h")).toMatchObject({ idleReleaseMinutes: 10 });
+    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "0" }, "/h")).toMatchObject({ idleReleaseMinutes: 0 });
+    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "4" }, "/h")).toMatchObject({ idleReleaseMinutes: 4 });
+    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid CLAUDE_UI_IDLE_RELEASE_MINUTES: -1" });
+    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
+  });
   describe("client commands (GH-147)", () => {
     it("parses each command with its flags", () => {
       expect(parseCli(["status"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: false });
@@ -134,7 +142,7 @@ describe("saved launcher options (Settings › Launcher)", () => {
   const saved = { port: 4999, roots: ["/a", "/b"], tailscale: true, lan: true, allowBypass: true, updateCheck: false, osNotify: false, open: false };
   it("saved launcher options apply with no flag or env; empty saved roots mean the home directory; client commands ignore saved options", () => {
     {
-      expect(parseCli([], {}, "/h", saved)).toEqual({ kind: "run", port: 4999, roots: ["/a", "/b"], hostname: undefined, lan: true, allowBypass: true, tailscale: true, idleCloseMinutes: 10, updateCheck: false, osNotify: false, open: false });
+      expect(parseCli([], {}, "/h", saved)).toEqual({ kind: "run", port: 4999, roots: ["/a", "/b"], hostname: undefined, lan: true, allowBypass: true, tailscale: true, idleCloseMinutes: 10, idleReleaseMinutes: 10, updateCheck: false, osNotify: false, open: false });
     }
     {
       expect(parseCli([], {}, "/h", { ...saved, roots: [] })).toMatchObject({ roots: ["/h"] });

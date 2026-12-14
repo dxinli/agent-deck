@@ -475,6 +475,10 @@ export class Session {
   quickCompacting() {
     return this.run.quickCompacting();
   }
+  /** Why the Engine's own work in flight keeps this Session's history loaded (docs/spec.md "Release"): a rewind, a sync, another process. */
+  releaseBlocker() {
+    return this.run.releaseBlocker();
+  }
   compactInPlace(prepare: Parameters<EngineSession["compactInPlace"]>[0]) {
     return this.run.compactInPlace(prepare);
   }
@@ -533,6 +537,11 @@ export class Session {
 
   pendingCount() {
     return this.pending.size;
+  }
+
+  /** Permission requests and questions still waiting for the user, detached coordinator questions and answers in delivery: the Session must stay loaded to stay answerable (docs/spec.md "Release"). */
+  openRequests() {
+    return this.pending.size + this.detached.size + this.delivering.size;
   }
 
   /** The plan of an ExitPlanMode call, folded from the plan files of this session's folders. */

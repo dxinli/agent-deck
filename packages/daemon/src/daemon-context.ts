@@ -151,6 +151,8 @@ export type DaemonContext = {
   /** Subscribers per session that keep its CLI from idle close. */
   holds: Map<string, number>;
   unhold(id: string): void;
+  /** Marks activity that must postpone a release of the session's in-memory history (a subscribe). */
+  touch(id: string): void;
   queue: ReturnType<typeof createPromptQueue>;
   sendPrompt(s: Session, text: string, images?: string[], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined>;
   runBash(s: Session, command: string): Promise<{ code: string; message: string } | undefined>;
