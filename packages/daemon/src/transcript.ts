@@ -140,14 +140,14 @@ export class JsonlTail {
     this.maxEntries = o.maxEntries;
   }
 
-  /** A window is active: entries past its budget are dropped after each sync. */
-  get windowed() {
-    return this.maxEntries !== undefined;
-  }
-
   /** The file offset the retained window begins at (0: from the start of the file). */
   get windowStart() {
     return this.starts[0] ?? this.offset;
+  }
+
+  /** The retained window: its start offset, entry count and the file bytes it covers. */
+  window() {
+    return { start: this.windowStart, entries: this.entries.length, bytes: this.retainedBytes() };
   }
 
   /** File bytes the retained window covers. */

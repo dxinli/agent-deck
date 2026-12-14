@@ -538,7 +538,7 @@ describe("daemon", () => {
       d.close();
     });
 
-    it("the same fallback survives a tiny mirror window: restore is a one-shot read and takes the newest prompt and reply", { tags: ["regression"] }, async () => {
+    it("the same fallback survives a tiny mirror window: restore is a one-shot read and takes the newest prompt and reply", async () => {
       const id = uuid(8);
       const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
       const dir = join(projectsDir, webRoot.replace(/[^a-zA-Z0-9]/g, "-"));
@@ -5013,6 +5013,7 @@ describe("transcript sync (terminal CLI turns)", () => {
         return m;
       };
       const turn = (n: number, userText: string, reply: string) => (add("user", `turn-${n}`, userText), add("assistant", `reply-${n}`, reply));
+      let summary = "window";
       const d = createDaemon({
         webRoot,
         token,
@@ -5021,7 +5022,7 @@ describe("transcript sync (terminal CLI turns)", () => {
         projectsDir,
         transcriptWindowEntries: window,
         history: {
-          listSessions: (async () => [{ sessionId: id, cwd: webRoot, summary: "window", lastModified: Date.now() }]) as never,
+          listSessions: (async () => [{ sessionId: id, cwd: webRoot, summary, lastModified: Date.now() }]) as never,
           getSessionInfo: (async (sid: string) => (sid === id ? { sessionId: id, cwd: webRoot } : undefined)) as never,
           // No store: a one-shot read of the same file, so the SDK never reaches the user's own ~/.claude/projects.
           getSessionMessages: (async (sid: string, o: { dir?: string; sessionStore?: unknown } = {}) =>
@@ -5033,10 +5034,10 @@ describe("transcript sync (terminal CLI turns)", () => {
       await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
       const c = await client((d.address() as AddressInfo).port);
       const subscribe = async (firstPrompt: string) => {
-        await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+        await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0, addProject: true });
         await c.waitFor(isPart("user_text", firstPrompt));
       };
-      return { d, c, id, file, add, turn, subscribe };
+      return { d, c, id, file, add, turn, subscribe, setSummary: (s: string) => (summary = s) };
     }
 
     it("an external append after the window trimmed still appears, once and in order", { timeout: 20_000 }, async () => {
@@ -5057,10 +5058,10 @@ describe("transcript sync (terminal CLI turns)", () => {
         add("assistant", "reply-5", "terminal reply five");
         const five = (await c.waitFor(isPart("user_text", "turn-5"))) as Event;
         await quiet();
-        expect(five.part).toMatchObject({ text: "from the terminal five" });
-        expect(events(c).filter((e) => e.part.id === "turn-4")).toHaveLength(1);
-        expect(events(c).filter((e) => e.part.id === "turn-5")).toHaveLength(1);
-        expect(events(c).filter((e) => e.part.id === "turn-1")).toHaveLength(1);
+        expect.soft(five.part, "the append after the trim shows its text").toMatchObject({ text: "from the terminal five" });
+        expect.soft(events(c).filter((e) => e.part.id === "turn-4"), "the first terminal turn appears once").toHaveLength(1);
+        expect.soft(events(c).filter((e) => e.part.id === "turn-5"), "the later terminal turn appears once").toHaveLength(1);
+        expect.soft(events(c).filter((e) => e.part.id === "turn-1"), "the restored turn is not logged twice").toHaveLength(1);
       } finally {
         d.close();
       }
@@ -5083,10 +5084,11 @@ describe("transcript sync (terminal CLI turns)", () => {
         add("assistant", "rewound-reply", "rewound reply");
         const user = (await c.waitFor(isPart("user_text", "rewound"))) as Event;
         const rewind = events(c).find((e) => e.part.type === "rewind") as Event | undefined;
-        expect(rewind?.part).toMatchObject({ userMessageId: "turn-2" });
-        expect(rewind!.seq).toBeLessThan(user.seq);
+        expect.soft(rewind, "a rewind event").toBeDefined();
+        expect.soft(rewind?.part, "the rewind names the prompt to cut to").toMatchObject({ userMessageId: "turn-2" });
+        expect.soft(rewind?.seq ?? Number.MAX_SAFE_INTEGER, "the rewind comes before the new branch").toBeLessThan(user.seq);
         await quiet();
-        expect(events(c).filter((e) => e.part.id === "rewound")).toHaveLength(1);
+        expect.soft(events(c).filter((e) => e.part.id === "rewound"), "the new branch appears once").toHaveLength(1);
       } finally {
         d.close();
       }
@@ -5109,9 +5111,29 @@ describe("transcript sync (terminal CLI turns)", () => {
         add("user", "cmd", "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>");
         add("user", "out", "<local-command-stdout>Compacted</local-command-stdout>");
         const divider = (await c.waitFor(isPart("compaction", "sum"))) as Event;
-        expect(divider.part).toMatchObject({ summary: "This session is being continued from a previous conversation." });
+        expect.soft(divider.part, "the divider carries the summary").toMatchObject({ summary: "This session is being continued from a previous conversation." });
         await quiet();
-        expect(events(c).filter((e) => e.part.id === "sum")).toHaveLength(1);
+        expect.soft(events(c).filter((e) => e.part.id === "sum"), "the divider appears once").toHaveLength(1);
+      } finally {
+        d.close();
+      }
+    });
+
+    it("a one-shot read (a cleared session's title) sees the whole transcript, not the mirror's window", { timeout: 20_000 }, async () => {
+      const { d, c, id, add, turn, subscribe, setSummary } = await windowDaemon(3);
+      try {
+        turn(1, "the original title", "reply one");
+        turn(2, "second prompt", "reply two");
+        turn(3, "third prompt", "reply three");
+        await subscribe("turn-1");
+        add("user", "turn-4", "from the terminal four");
+        add("assistant", "reply-4", "terminal reply four");
+        await c.waitFor(isPart("user_text", "turn-4"));
+        await quiet();
+        // A cleared session's title is the transcript's first prompt, read one-shot while the mirror keeps only the newest 3 entries.
+        setSummary("/clear");
+        const list = (await c.request({ type: "session.list" })) as { result: { sessions: { id: string; title: string }[] } };
+        expect.soft(list.result.sessions.find((s) => s.id === id)?.title, "the title is the first prompt, outside the mirror's window").toBe("the original title");
       } finally {
         d.close();
       }

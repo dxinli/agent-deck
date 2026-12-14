@@ -52,7 +52,7 @@ import { announceText, changedSinceSent, includable, outcomePrompt, updateText }
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
-import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript, type TranscriptWindow } from "./session.ts";
+import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript, type TranscriptReadOptions, type TranscriptWindow } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
 import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
@@ -1005,6 +1005,12 @@ export function createDaemon(opts: {
     runs: Map<string, { tail: JsonlTail; stamp: string; messages: SessionMessage[] }>;
   };
   const caches = new Map<string, Cache>();
+  /** Newest transcript entries a cache keeps; the cached chain is bounded to it too. */
+  const windowEntries = opts.transcriptWindowEntries ?? TRANSCRIPT_WINDOW_ENTRIES;
+  /** A tail with the mirror's retention budget; a one-shot read uses a bare tail instead. */
+  const newWindowedTail = () => new JsonlTail({ maxEntries: windowEntries });
+  /** Parsed entries retained right now (main windows and each subagent run's), for the perf gauge. */
+  const retainedBytesNow = () => [...caches.values()].reduce((n, c) => n + c.tail.retainedBytes() + [...c.runs.values()].reduce((m, r) => m + r.tail.retainedBytes(), 0), 0);
   const fileStamp = async (file: string | undefined) => (file ? stat(file).then(stampOf, () => undefined) : undefined);
   /**
    * Main chain and subagent runs of a session's transcript. An unreadable run transcript leaves that run out, not the session.
@@ -1013,13 +1019,16 @@ export function createDaemon(opts: {
    * `full` forgets the retained entries and reads the file from its start (the sync's fallback); `anchor` is the last message
    * the session knows, whose offset tells whether the window begins after it.
    */
-  async function readTranscript(id: string, listedCwd: string, o: { keep?: boolean; full?: boolean; anchor?: string } = {}): Promise<Transcript> {
+  async function readTranscript(id: string, listedCwd: string, o: TranscriptReadOptions = {}): Promise<Transcript> {
     const cwd = transcriptCwd(id, listedCwd);
-    const persistent = mirrors.has(id) || !!o.keep;
-    // A one-shot read gets its own tail (no window), dropped when the call returns: it never reuses a mirror's window.
-    const cache: Cache = persistent ? (caches.get(id) ?? { tail: new JsonlTail({ maxEntries: opts.transcriptWindowEntries ?? TRANSCRIPT_WINDOW_ENTRIES }), runs: new Map() }) : { tail: new JsonlTail(), runs: new Map() };
-    // `keep` (the TUI transcript panel) reuses the incremental JsonlTail across reads: a growing transcript parses only
-    // its appended lines, not the whole file on every panel refetch.
+    const shared = caches.get(id);
+    // The TUI panel pages the whole history; a shared cache whose window was trimmed cannot serve it, so that read takes a
+    // throwaway tail over the whole file and leaves the mirror's tail as it is.
+    const wholeRead = !!o.keep && shared !== undefined && shared.tail.windowStart > 0;
+    // Only a watched session (the live mirror) and the TUI panel (`keep`) keep a cache; every other read, one-shot or a
+    // sync of a session no subscriber follows, gets a bare tail it drops.
+    const persistent = ((!!o.sync && mirrors.has(id)) || !!o.keep) && !wholeRead;
+    const cache: Cache = persistent ? (shared ?? { tail: newWindowedTail(), runs: new Map() }) : { tail: new JsonlTail(), runs: new Map() };
     if (persistent) caches.set(id, cache);
     if (o.keep && caches.size > 32) {
       for (const key of caches.keys()) {
@@ -1030,8 +1039,7 @@ export function createDaemon(opts: {
       }
     }
     const file = transcriptFile(projectsDir, cwd, id);
-    // The TUI panel pages the whole transcript, so it needs the full chain, never a window: a trimmed tail is re-read whole.
-    const full = !!o.full || (!!o.keep && cache.tail.windowStart > 0);
+    const full = !!o.full;
     // Taken before the read: a write during it changes the stamp, so the next read takes it.
     const stamp = await fileStamp(file);
     let main: SessionMessage[];
@@ -1039,23 +1047,19 @@ export function createDaemon(opts: {
     if (stamp === undefined) main = await history.getSessionMessages(id, { dir: cwd });
     else if (!full && stamp === cache.stamp && cache.main) {
       main = cache.main;
-      const start = cache.tail.windowStart;
-      window = persistent ? { start, trimmed: cache.tail.windowed && start > 0, entries: cache.tail.entries.length, bytes: cache.tail.retainedBytes(), ...(cache.anchor !== undefined && cache.anchor.uuid === o.anchor && { anchorOffset: cache.anchor.offset }) } : undefined;
+      window = persistent ? { ...cache.tail.window(), ...(cache.anchor !== undefined && cache.anchor.uuid === o.anchor && { anchorOffset: cache.anchor.offset }) } : undefined;
     } else {
       if (full) await cache.tail.reset();
       await cache.tail.read(file);
-      // After the read: a shorter or replaced file reset the window to its start.
-      const start = full ? 0 : cache.tail.windowStart;
+      // The chain is built from the window as read; a shorter or replaced file reset it to the start.
       main = await history.getSessionMessages(id, { dir: cwd, sessionStore: cache.tail.store() });
-      const entries = cache.tail.entries.length;
-      const bytes = cache.tail.retainedBytes();
       // Where the last message the session knows sits, when it is still retained (else where it was read last time).
       const anchorOffset = o.anchor === undefined ? undefined : (cache.tail.offsetOf(o.anchor) ?? (cache.anchor?.uuid === o.anchor ? cache.anchor.offset : undefined));
       if (o.anchor !== undefined && anchorOffset !== undefined) cache.anchor = { uuid: o.anchor, offset: anchorOffset };
-      window = persistent ? { start, trimmed: !full && cache.tail.windowed && start > 0, entries, bytes, ...(anchorOffset !== undefined && { anchorOffset }) } : undefined;
-      Object.assign(cache, { stamp, main });
-      cache.tail.trim();
-      if (persistent) perfMon.retained([...caches.values()].reduce((n, c) => n + c.tail.retainedBytes(), 0));
+      window = persistent ? { ...cache.tail.window(), ...(anchorOffset !== undefined && { anchorOffset }) } : undefined;
+      // Kept until the sync consumes the chain; a sync that finds the session busy then re-reads them instead of losing them.
+      cache.stamp = stamp;
+      cache.main = main;
     }
     const agents = await history.listSubagents(id, { dir: cwd }).catch((err) => (console.error(`listing subagent runs of ${id} failed:`, err), []));
     const dir = transcriptFile(projectsDir, cwd, id).replace(/\.jsonl$/, "/subagents");
@@ -1069,38 +1073,53 @@ export function createDaemon(opts: {
       const f = files.find((f) => basename(f) === `agent-${a}.jsonl`);
       return f && join(dir, f);
     };
-    const runs = await Promise.all(
+    const results = await Promise.all(
       agents.map(async (a) => {
         const f = runFile(a);
         const runStamp = await fileStamp(f);
         const cached = cache.runs.get(a);
-        if (runStamp !== undefined && cached?.stamp === runStamp) return cached.messages;
+        if (!full && runStamp !== undefined && cached?.stamp === runStamp) return { messages: cached.messages, start: cached.tail.windowStart };
         // A live run file gets the same window as the main transcript (a run is append-only, so the newest entries are enough).
         if (persistent && f && runStamp !== undefined) {
-          const tail = cached?.tail ?? new JsonlTail({ maxEntries: opts.transcriptWindowEntries ?? TRANSCRIPT_WINDOW_ENTRIES });
+          const tail = cached?.tail ?? newWindowedTail();
           try {
+            if (full) await tail.reset();
             await tail.read(f);
+            const start = tail.windowStart;
             const messages = await history
               .getSubagentMessages(id, a, { dir: cwd, sessionStore: tail.store() })
               .then((m) => withParallelCalls(f, m))
               .then(withoutForkPrefix);
-            tail.trim();
             cache.runs.set(a, { tail, stamp: runStamp, messages });
-            return messages;
+            return { messages, start };
           } catch (err) {
             console.error(`reading subagent run ${a} of ${id} failed:`, err);
-            return [];
+            return { messages: [], start: 0 };
           }
         }
         return history
           .getSubagentMessages(id, a, { dir: cwd })
           .then((m) => withParallelCalls(f, m))
           .then(withoutForkPrefix)
-          .then((messages) => (runStamp !== undefined && cache.runs.set(a, { tail: new JsonlTail(), stamp: runStamp, messages }), messages))
-          .catch((err) => (console.error(`reading subagent run ${a} of ${id} failed:`, err), []));
+          .then((messages) => {
+            if (runStamp !== undefined) cache.runs.set(a, { tail: new JsonlTail(), stamp: runStamp, messages });
+            return { messages, start: 0 };
+          })
+          .catch((err) => (console.error(`reading subagent run ${a} of ${id} failed:`, err), { messages: [], start: 0 }));
       }),
     );
-    return { main, runs, entries: stamp === undefined ? undefined : cache.tail.entries, window };
+    // After the engine consumed the chain: drop the oldest entries and bound the cached chain, so an idle watched session
+    // holds a window, not its whole history. The TUI panel consumes its whole chain at once and trims here.
+    const trim = persistent
+      ? () => {
+          cache.tail.trim();
+          for (const r of cache.runs.values()) r.tail.trim();
+          if (cache.main !== undefined && cache.main.length > windowEntries) cache.main = cache.main.slice(-windowEntries);
+          perfMon.retained(retainedBytesNow());
+        }
+      : undefined;
+    if (trim && o.keep) trim();
+    return { main, runs: results.map((r) => r.messages), ...(persistent && { runWindows: results.map((r) => r.start) }), entries: stamp === undefined ? undefined : cache.tail.entries, window, ...(trim && o.sync && { trim }) };
   }
 
   /**
@@ -1143,6 +1162,7 @@ export function createDaemon(opts: {
       unwatchFile(watch.file, watch.listener);
       mirrors.delete(s.id);
       caches.delete(s.id);
+      perfMon.retained(retainedBytesNow());
     };
   }
 

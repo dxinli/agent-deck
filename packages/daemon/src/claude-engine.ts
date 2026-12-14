@@ -82,20 +82,25 @@ export type Transcript = {
   entries?: readonly unknown[];
   /** The live mirror's retained window; absent on a read that keeps every entry (or a one-shot read). */
   window?: TranscriptWindow;
+  /** The file offset each run's retained window begins at (parallel to `runs`); only a persistent read. */
+  runWindows?: readonly number[];
+  /** Drops the entries the sync consumed (a persistent mirror read); the reader keeps them while the sync waits. */
+  trim?: () => void;
 };
 
 /** The bounded entries a live mirror keeps between syncs (transcript.ts JsonlTail). */
 export type TranscriptWindow = {
-  /** File offset where the retained entries begin. */
+  /** File offset where the retained entries begin; 0: the whole file. */
   start: number;
-  /** Entries before the window were dropped, so the chain may begin mid-transcript. */
-  trimmed: boolean;
   /** Where the last message the session knew was read; absent when the reader never found it. */
   anchorOffset?: number;
   /** Retained entries and the file bytes they cover (the sync's fallback log counts). */
   entries: number;
   bytes: number;
 };
+
+/** What a caller asks of `readTranscript`: the live-mirror cache, a TUI panel's cache, a full read, and the last message the session knows. */
+export type TranscriptReadOptions = { sync?: boolean; keep?: boolean; full?: boolean; anchor?: string };
 
 // ExitPlanMode comes without suggestions; Claude Code's "Yes, and auto-accept edits" (verified: the CLI then runs in acceptEdits).
 const ACCEPT_EDITS: PermissionUpdate = { type: "setMode", mode: "acceptEdits", destination: "session" };
@@ -1362,26 +1367,33 @@ export class ClaudeSession implements EngineSession {
   private async syncOnce() {
     if (!this.started || !this.opts.readTranscript || !this.session.isLive()) return;
     if (this.busy()) return void (this.syncDeferred = true);
-    /** Chain, fork state and the index of the last message the session knows (see the sync comment below). */
+    /** Chain, fork state and the index of the last message the session knows. */
     const locate = (t: Transcript) => {
       const chain = t.main.filter((m) => !m.parent_tool_use_id);
       const tail = this.timeline.at(-1);
       // A daemon-run message not in the transcript (yet): the timeline forked from the transcript at the last message both have.
       const forked = tail !== undefined && !chain.some((m) => m.uuid === tail);
       const timeline = new Set(this.timeline);
-      const from = forked ? lastIndex(chain, (m) => timeline.has(m.uuid)) : lastIndex(chain, (m) => this.known.has(m.uuid));
-      return { chain, forked, from };
+      const lastKnownIndex = forked ? lastIndex(chain, (m) => timeline.has(m.uuid)) : lastIndex(chain, (m) => this.known.has(m.uuid));
+      return { chain, forked, lastKnownIndex };
+    };
+    /** The session ended, or a turn started, during a read: this sync waits for the next one. */
+    const blocked = () => {
+      if (!this.session.isLive()) return true;
+      if (!this.busy()) return false;
+      this.syncDeferred = true;
+      return true;
     };
     let t: Transcript;
     let chain: SessionMessage[] = [];
     let forked = false;
-    let from = -1;
+    let lastKnownIndex = -1;
+    let mainFellBack = false;
     let fellBack = false;
     const sp = perf.span("transcript.sync");
     try {
-      t = await this.opts.readTranscript(this.id, this.cwd, { anchor: this.transcriptAnchor });
-      if (!this.session.isLive()) return;
-      if (this.busy()) return void (this.syncDeferred = true);
+      t = await this.opts.readTranscript(this.id, this.cwd, { sync: true, anchor: this.transcriptAnchor });
+      if (blocked()) return;
       chain = locate(t).chain;
       // The own CLI's notice of its own background call that it only logs (queueTranscriptOnly, e.g. a run that handed its
       // report back in a message): no stream message, no turn. Own: no external turn, the live query stays.
@@ -1394,45 +1406,53 @@ export class ClaudeSession implements EngineSession {
       const notices = chain.filter((m) => !this.known.has(m.uuid) && (ownNotice(m) || /<task-type>artifact-auto-react<\/task-type>/.test(noticeText(m))));
       for (const m of notices) this.own.add(m.uuid);
       this.logTranscript(notices, this.adapter);
-      ({ chain, forked, from } = locate(t));
+      ({ chain, forked, lastKnownIndex } = locate(t));
       // The retained window holds no message the session knows: a terminal CLI rewind or compaction may have written the
       // branch outside it. When the timeline forked (its tip is gone from the chain) the common message can only be outside
       // the window, so read the whole file; else only when the window does not provably begin after the anchor.
-      if (from < 0 && this.transcriptAnchor !== undefined && t.window?.trimmed) {
+      if (lastKnownIndex < 0 && this.transcriptAnchor !== undefined && t.window !== undefined && t.window.start > 0) {
         const provablyAfter = t.window.anchorOffset !== undefined && t.window.start > t.window.anchorOffset;
         if (forked || !provablyAfter) {
-          fellBack = true;
+          mainFellBack = fellBack = true;
           console.log(
             `session ${this.id}: transcript sync re-read the whole file (${forked ? "the timeline forked outside the retained window" : "the last known message is outside the retained window"}): ${t.window.entries} entries (${t.window.bytes} bytes) in the window`,
           );
-          t = await this.opts.readTranscript(this.id, this.cwd, { full: true });
-          if (!this.session.isLive()) return;
-          if (this.busy()) return void (this.syncDeferred = true);
-          ({ chain, forked, from } = locate(t));
+          t = await this.opts.readTranscript(this.id, this.cwd, { sync: true, full: true });
+          if (blocked()) return;
+          ({ chain, forked, lastKnownIndex } = locate(t));
         }
       }
+      // A subagent run whose window dropped the steps the session knew (or its first steps) reads the whole file once too.
+      const staleRuns = fellBack ? [] : (t.runWindows ?? []).flatMap((start, i) => (start > 0 && lastIndex(t.runs[i]!, (m) => this.known.has(m.uuid)) < 0 ? [i] : []));
+      if (staleRuns.length) {
+        fellBack = true;
+        console.log(`session ${this.id}: transcript sync re-read the whole file (a subagent run's window dropped the steps the session knew): ${staleRuns.length} run(s)`);
+        t = await this.opts.readTranscript(this.id, this.cwd, { sync: true, full: true });
+        if (blocked()) return;
+        ({ chain, forked, lastKnownIndex } = locate(t));
+      }
       // The anchor of the next sync is the last message both the transcript and the session know.
-      this.transcriptAnchor = from >= 0 ? chain[from]!.uuid : fellBack ? undefined : this.transcriptAnchor;
+      this.transcriptAnchor = lastKnownIndex >= 0 ? chain[lastKnownIndex]!.uuid : mainFellBack ? undefined : this.transcriptAnchor;
     } catch (err) {
       return void console.error(`session ${this.id}: reading the transcript failed:`, err);
     } finally {
       sp.end();
     }
-    const fresh = chain.slice(from + 1).filter((m) => !this.known.has(m.uuid));
+    const fresh = chain.slice(lastKnownIndex + 1).filter((m) => !this.known.has(m.uuid));
     // A run of an external Agent call; the own query's runs stream to the session (their first prompt does not).
     const runs = t.runs
       .map((run) => (run.some((m) => m.parent_tool_use_id && this.ownCalls.has(m.parent_tool_use_id)) ? [] : run.slice(lastIndex(run, (m) => this.known.has(m.uuid)) + 1).filter((m) => !this.known.has(m.uuid))))
       .filter((run) => run.length);
     // A compaction (terminal CLI /compact or auto-compact) puts its summary before the preserved messages the session knows.
-    const summaries = chain.slice(0, from + 1).filter((m) => (m as { isCompactSummary?: boolean }).isCompactSummary && !this.known.has(m.uuid));
+    const summaries = chain.slice(0, lastKnownIndex + 1).filter((m) => (m as { isCompactSummary?: boolean }).isCompactSummary && !this.known.has(m.uuid));
     // External messages that open or continue a turn: a CLI turn runs. A read without new ones (a prompt's sync) only ends it.
     const last = chain.at(-1);
     const open = !!last && !this.own.has(last.uuid) && turnOpen(last);
     if (!open || fresh.length || runs.length) this.setExternalTurn(open);
-    // Nothing new: e.g. the transcript lags behind the own query's last messages.
-    if (!fresh.length && !runs.length && !summaries.length) return;
-    if (forked && from >= 0) {
-      const common = this.timeline.lastIndexOf(chain[from]!.uuid);
+    // Nothing new: e.g. the transcript lags behind the own query's last messages. The chain is consumed; bound the window.
+    if (!fresh.length && !runs.length && !summaries.length) return void t.trim?.();
+    if (forked && lastKnownIndex >= 0) {
+      const common = this.timeline.lastIndexOf(chain[lastKnownIndex]!.uuid);
       const prompt = this.timeline.slice(common + 1).find((u) => this.checkpoints.has(u));
       if (prompt) this.cut(prompt);
       this.timeline.length = common + 1;
@@ -1440,9 +1460,10 @@ export class ClaudeSession implements EngineSession {
     if (this.query) console.log(`session ${this.id}: transcript has messages the CLI did not send (external turn), CLI closed`);
     this.dropQuery();
     this.resumeAt = undefined;
-    this.lastAssistant = chain[lastIndex(chain.slice(0, from + 1), (m) => m.type === "assistant")]?.uuid;
+    this.lastAssistant = chain[lastIndex(chain.slice(0, lastKnownIndex + 1), (m) => m.type === "assistant")]?.uuid;
     // Chain order, as a restore shows it: the divider before the messages after it.
     this.logTranscript([...summaries, ...interleaveRuns(fresh, runs)]);
+    t.trim?.();
     void this.refreshUsage();
   }
 

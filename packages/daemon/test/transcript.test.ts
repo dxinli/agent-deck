@@ -77,7 +77,7 @@ describe("JsonlTail", () => {
     expect(tail.entries).toEqual([{ uuid: "z" }]);
   });
 
-  it("keeps the newest entries, and a later append parses after a trim", { tags: ["regression"] }, async () => {
+  it("keeps the newest entries, and a later append parses after a trim", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
     writeFileSync(file, ["e1", "e2", "e3", "e4", "e5"].map((uuid) => line({ uuid })).join(""));
     const tail = new JsonlTail({ maxEntries: 2 });
@@ -91,7 +91,7 @@ describe("JsonlTail", () => {
     expect(tail.entries.map((e) => e.uuid)).toEqual(["e5", "e6"]);
   });
 
-  it("survives repeated trim and append cycles", { tags: ["regression"] }, async () => {
+  it("survives repeated trim and append cycles", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
     writeFileSync(file, line({ uuid: "e0" }));
     const tail = new JsonlTail({ maxEntries: 2 });
@@ -120,7 +120,7 @@ describe("JsonlTail", () => {
     expect(windowed.entries).toEqual(untrimmed.entries);
   });
 
-  it("knows where a retained entry starts and forgets a trimmed one", { tags: ["regression"] }, async () => {
+  it("knows where a retained entry starts and forgets a trimmed one", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
     const text = line({ uuid: "a" }) + line({ uuid: "b" }) + line({ uuid: "c" });
     writeFileSync(file, text);
