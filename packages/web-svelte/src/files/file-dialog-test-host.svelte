@@ -1,5 +1,6 @@
 <script lang="ts">
   // Test-only: the Files tab and the file dialog on one editor store, as App wires them.
+  import { untrack } from "svelte";
   import type { connect } from "@web/client.ts";
   import type { createEditorStore } from "@web/editor-store.ts";
   import FileDialog from "./file-dialog.svelte";
@@ -20,7 +21,7 @@
     onOpenTab?: (path: string) => void;
     startOpen?: boolean;
   } = $props();
-  let open = $state(!!startOpen);
+  let open = $state(untrack(() => !!startOpen));
   let opener = $state<HTMLElement | null>(null);
 </script>
 

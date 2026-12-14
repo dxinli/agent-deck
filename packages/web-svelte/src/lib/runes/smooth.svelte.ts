@@ -5,7 +5,8 @@ import { nextRevealLength } from "@web/smooth.ts";
 /** The prefix of `text` to show now. Text that was never streamed is shown at once. */
 export function smoothText(text: () => string, streaming: () => boolean): { readonly current: string } {
   let shown = $state(streaming() ? 0 : text().length);
-  let shownNow = shown;
+  // The animation's own cursor: seeded once from `shown`, advanced by the effect (it is not a view of `shown`).
+  let shownNow = untrack(() => shown);
   let animate = streaming();
   $effect.pre(() => {
     if (streaming()) animate = true;

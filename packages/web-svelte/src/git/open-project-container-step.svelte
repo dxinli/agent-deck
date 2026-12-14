@@ -82,6 +82,8 @@
     {#each rows as c, i (c.id)}
       {@const icon = names[c.id]?.icon}
       {@const word = stateWord(c)}
+      <!-- The input is the combobox: aria-activedescendant plus its arrows and Enter reach this row; it is never focused. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
       <li
         id="container-{i}"
         role="option"

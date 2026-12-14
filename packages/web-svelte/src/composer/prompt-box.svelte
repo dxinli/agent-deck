@@ -638,6 +638,8 @@
   {#if pickerOpen && !matches?.length}
     <ul id="command-picker" role="listbox" aria-label={tr(agentRows.length ? "app.prompt.agentsAndFiles" : "app.palette.groupFiles")} data-testid="mention-picker" class="absolute inset-x-0 bottom-full max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 font-mono text-sm shadow-md">
       {#each agentRows as a, i (`agent:${a.name}`)}
+        <!-- The textarea is the combobox: aria-activedescendant plus its arrows and Enter reach this row; it is never focused. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="command-{i}"
           role="option"
@@ -657,6 +659,7 @@
       {/each}
       {#each paths as p, k (p)}
         {@const i = agentRows.length + k}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="command-{i}"
           role="option"
@@ -675,6 +678,7 @@
   {#if matches?.length}
     <ul id="command-picker" role="listbox" aria-label={tr("app.prompt.commandsAndSkills")} class="absolute inset-x-0 bottom-full max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-sm shadow-md">
       {#each matches as c, i (c.name)}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="command-{i}"
           role="option"

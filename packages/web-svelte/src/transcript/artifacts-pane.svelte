@@ -65,7 +65,7 @@
 {/snippet}
 
 {#snippet list()}
-  <div role="listbox" aria-label={label} data-testid="artifacts-list" onkeydown={key} class={cn("flex min-h-0 flex-col overflow-auto", wide ? "w-48 shrink-0 border-r" : "flex-1")}>
+  <div role="listbox" tabindex="-1" aria-label={label} data-testid="artifacts-list" onkeydown={key} class={cn("flex min-h-0 flex-col overflow-auto", wide ? "w-48 shrink-0 border-r" : "flex-1")}>
     {#each rows as r (r.partId)}
       <button type="button" role="option" aria-selected={r.partId === sel?.partId} tabindex={r.partId === sel?.partId ? 0 : -1} data-testid="artifact-row" onclick={() => choose(r)} class={cn("flex min-h-11 flex-col gap-0.5 border-b px-3 py-2 text-left text-sm md:min-h-0", r.partId === sel?.partId && wide ? "bg-muted" : "hover:bg-muted/50")}>
         <span class="flex items-baseline gap-2">

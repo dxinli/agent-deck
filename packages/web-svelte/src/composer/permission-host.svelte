@@ -1,5 +1,6 @@
 <script lang="ts">
   // Test host: provides the contexts the permission panel reads.
+  import { untrack } from "svelte";
   import type { Engine } from "@claude-ui/protocol";
   import type { PermissionRequest } from "@web/store.ts";
   import type { OpenViewer } from "@web/viewer.ts";
@@ -8,9 +9,12 @@
   import type { PermissionAnswer } from "./permission.types.ts";
 
   let { part, onRespond = () => {}, viewer, planTab, engine, tier }: { part: PermissionRequest; onRespond?: (a: PermissionAnswer) => void; viewer?: OpenViewer; planTab?: () => void; engine?: Engine; tier?: "low" | "high" } = $props();
-  if (viewer) ViewerContext.set(viewer);
-  if (planTab) PlanTabContext.set(planTab);
-  if (engine) SessionEngineContext.set(constant(engine));
+  // The host sets each context once; a later prop change is not meant to re-set it (the panel is mounted per request).
+  untrack(() => {
+    if (viewer) ViewerContext.set(viewer);
+    if (planTab) PlanTabContext.set(planTab);
+    if (engine) SessionEngineContext.set(constant(engine));
+  });
 </script>
 
 <Permission {part} {onRespond} {tier} />

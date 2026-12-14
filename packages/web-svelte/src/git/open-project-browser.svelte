@@ -168,6 +168,8 @@
         <li role="presentation" id="folder-list-label" class="mt-1.5 mb-1.5 px-3 text-muted-foreground text-sm">{dir ? t("sidebar.op.foldersIn", { name: baseName(dir) }) : t("sidebar.op.allowedRoots")}</li>
       {/if}
       {#if row.recent}
+        <!-- The input is the combobox: aria-activedescendant plus its arrows and Enter reach this row; it is never focused. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="folder-{i}"
           role="option"
@@ -189,6 +191,8 @@
           </span>
         </li>
       {:else}
+        <!-- The input is the combobox: aria-activedescendant plus its arrows and Enter reach this row; it is never focused. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
           id="folder-{i}"
           role="option"

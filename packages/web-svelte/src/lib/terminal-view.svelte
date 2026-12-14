@@ -269,7 +269,7 @@
 </script>
 
 {#snippet addIcon()}
-  <span data-testid="terminal-view-addon" />
+  <span data-testid="terminal-view-addon"></span>
 {/snippet}
 
 <ContextMenu
