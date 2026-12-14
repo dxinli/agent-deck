@@ -24,14 +24,14 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
-const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false) => {
+const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
   const tui: TuiManager = createTuiManager({
     socket: join(dir, "tmux.sock"),
     configFile: join(dir, "tmux.conf"),
     stateDir: dir,
     allowed: (p) => (p === REAL ? REAL : undefined),
-    claudeBin: () => process.execPath,
+    claudeBin,
     run,
     spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
     writeMaster: () => 0,
@@ -101,6 +101,12 @@ describe("tui.attach through the area", () => {
     const sessionId = (created as { session: { id: string } }).session.id;
     expect(await call("tui.detach", { sessionId })).toMatchObject([{ type: "reply" }]);
     expect(await call("tui.detach", { sessionId: "nope" })).toMatchObject([{ type: "reply" }]);
+  });
+
+  it("a missing Claude CLI is refused before tmux starts, and opens no project", async () => {
+    const { call, projects } = setup(recording().run, () => false, () => "/nowhere/claude");
+    expect(await call("tui.create", { name: "n", cwd: REAL })).toMatchObject([{ type: "error", code: "claude_missing" }]);
+    expect(projects).toEqual([]);
   });
 
   it("a failed create opens no project (only a created session's cwd is)", async () => {

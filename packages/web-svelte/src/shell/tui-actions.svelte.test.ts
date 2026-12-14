@@ -90,11 +90,9 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
   };
   const chip = () => document.querySelector<HTMLElement>('[data-testid="project-chip"]')!;
 
-  it("an explicit SDK pick survives an engine switch, and a Side project stays allowed", async () => {
+  it("the SDK form (the list's default kind) keeps a Side project allowed, also after an engine switch", async () => {
     await openNew("/p/local");
-    document.querySelector<HTMLElement>('[data-testid="session-mode-sdk"]')!.click();
-    flushSync();
-    await settle(0);
+    expect(document.querySelector('[data-testid="prompt-box"]')).not.toBeNull();
     const engine = document.querySelector<HTMLElement>('[data-testid="engine-chip"]')!;
     engine.focus();
     engine.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -106,9 +104,7 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
     flushSync();
     await settle(0);
     expect(engine.getAttribute("aria-label")).toBe("Engine: OpenCode");
-    // The SDK pick survived the engine branch (it used to be dropped with the rest of the pick).
-    expect(document.querySelector<HTMLElement>('[data-testid="session-mode-sdk"]')!.getAttribute("aria-pressed")).toBe("true");
-    // ... so the Side project is not disabled by a TUI gate that should not apply.
+    // The engine branch did not turn the card into a TUI one, so the Side project is not disabled by a TUI gate.
     chip().click();
     flushSync();
     await settle(0);
@@ -116,7 +112,7 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
     expect(side.dataset.disabled).toBeUndefined();
   });
 
-  it("the new-session panel defaults to the active list's kind; switching the list does not rewrite an open panel's choice", async () => {
+  it("the sidebar list is the one TUI | SDK switch and decides the new-session form (SESSION-KINDS §8)", async () => {
     const openNewPanel = async (kind: "tui" | "sdk") => {
       page?.unmount();
       localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind }));
@@ -126,20 +122,21 @@ describe("session mode and the Hub-local gate (R15, review MUST-FIX 2 / SHOULD-F
       flushSync();
       await settle(0);
     };
-    const mode = (which: "tui" | "sdk") => document.querySelector<HTMLElement>(`[data-testid="session-mode-${which}"]`)!;
+    const form = () => ({
+      composer: !!document.querySelector('[data-testid="prompt-box"]'),
+      launcher: !!document.querySelector('[data-testid="tui-launcher"]'),
+    });
     await openNewPanel("sdk");
-    expect(mode("sdk").getAttribute("aria-pressed")).toBe("true");
+    expect(form()).toEqual({ composer: true, launcher: false });
     await openNewPanel("tui");
-    expect(mode("tui").getAttribute("aria-pressed")).toBe("true");
-    // The panel is open with its TUI pick: switching the sidebar list leaves that pick alone.
-    mode("tui").click();
-    flushSync();
-    await settle(0);
+    expect(form()).toEqual({ composer: false, launcher: true });
+    // The card carries no switch of its own: the control is above the session list.
+    expect(document.querySelector('[data-testid="session-mode"]')).toBeNull();
+    // Switching the list rewrites the open panel.
     document.querySelector<HTMLElement>('[data-testid="sidebar-kind-sdk"]')!.click();
     flushSync();
     await settle(0);
-    expect(mode("tui").getAttribute("aria-pressed")).toBe("true");
-    expect(mode("sdk").getAttribute("aria-pressed")).toBe("false");
+    expect(form()).toEqual({ composer: true, launcher: false });
   });
 
   it("the default TUI mode moves a Side draft to the Hub project when the tab opens (before Enter can send it)", async () => {
@@ -164,35 +161,12 @@ describe("TUI actions in the shell (R15)", () => {
     page = renderApp();
     await settle();
     await newSessionIn("/p/demo");
-    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
-    box.value = "hello";
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    // The TUI form is a launch block, not the composer: the start is one click and sends no first message.
+    expect(document.querySelector('[data-testid="new-session-tab"] textarea')).toBeNull();
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
     flushSync();
     await settle(0);
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo" }));
-  });
-
-  it("A3 a new-session draft image is uploaded and its path typed into the TUI (never silently dropped)", async () => {
-    replies["fs.upload"] = { path: "/uploads/u-1/image-1.png" };
-    page = renderApp();
-    await settle();
-    await newSessionIn("/p/demo");
-    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="new-session-tab"] textarea')!;
-    const file = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
-    const paste = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(paste, "clipboardData", { value: { files: [file] } });
-    box.dispatchEvent(paste);
-    await new Promise((r) => setTimeout(r, 20));
-    await settle();
-    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    flushSync();
-    await new Promise((r) => setTimeout(r, 20));
-    await settle();
-    // The image goes to the TUI session's uploads folder (a TUI session has no SDK prompt to carry it)...
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "fs.upload", name: "image-1.png", sessionId: row.id }));
-    // ... and its local path is typed into the TUI terminal input.
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: expect.stringMatching(/^tui:/), data: "/uploads/u-1/image-1.png " }));
   });
 
 it("Continue in TUI re-keys the SDK session's open tab in place and opens the terminal (the client that asked)", async () => {

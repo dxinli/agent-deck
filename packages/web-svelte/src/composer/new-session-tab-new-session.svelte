@@ -1,5 +1,6 @@
 <script lang="ts">
-  // New-session tab (OpenCode empty state): prompt box, model, and the project chip; the first prompt creates the session.
+  // New-session tab: by the sidebar list's kind, the SDK composer (the first prompt creates the session) or the TUI launch
+  // block (one click starts the CLI in tmux); the project and worktree pickers are shared.
   import { untrack } from "svelte";
   import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
   import { ENGINES } from "@claude-ui/protocol";
@@ -21,6 +22,7 @@
   import GitBranchPlusIcon from "@lucide/svelte/icons/git-branch-plus";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import ProjectPicker from "./project-picker.svelte";
   import PromptBox from "./prompt-box.svelte";
   import EngineIcon from "./new-session-tab-engine-icon.svelte";
@@ -59,8 +61,8 @@
     onAgents?: (cwd: string, engine: Engine) => Promise<AgentsResult>;
     /** Changes on any config.changed (a user-wide change shows in every project): the commands are asked again. */
     commandsRev?: number;
-    /** Rejects when the session was not created; the prompt box keeps the draft. */
-    onStart: (cwd: string, opts: StartOptions, first: FirstMessage) => Promise<void>;
+    /** Rejects when the session was not created; the prompt box keeps the draft. A TUI start sends no first message. */
+    onStart: (cwd: string, opts: StartOptions, first?: FirstMessage) => Promise<void>;
     /** `/mcp`, `/skills`, `/plugins` typed alone, `/resume` with or without text: opens that dialog of `cwd` instead of creating a session. */
     onDialog?: (dialog: DialogName, arg?: string) => void;
     inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
@@ -76,13 +78,12 @@
 
   type ShownError = Error & { shown?: boolean };
   const engine = $derived(draftEngine(draft));
-  // M0 (R16): a new session starts in the TUI mode by default (the pick in the tab writes "tui");
-  // without a pick the draft has no sessionMode: the SDK mode (the upstream default journey).
+  // The kind is the sidebar list's (SESSION-KINDS §8): the SDK surfaces the composer, the TUI a launch block.
   const tui = $derived(draft.sessionMode === "tui");
   // A failed start of the OpenCode engine shows under the chips with the way to fix it.
   // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
   let engineError = $state<{ message: string; engine: Engine }>();
-  const start = (c: string, first: FirstMessage) => {
+  const start = (c: string, first?: FirstMessage) => {
     engineError = undefined;
     const { model, mode, effort } = draft;
     const failedEngine = engine;
@@ -100,6 +101,30 @@
   const here = $derived(runIn.find((w) => w.path === cwd));
   const NEW_WT = "\0worktree";
   const creating = $derived(worktreeJob && !worktreeJob.error);
+  // The TUI start: the daemon starts the CLI in tmux and the terminal takes it from there. Its failures (a missing claude
+  // or tmux, a refused cwd) stay under the launch block with the daemon's message, which carries the install hint.
+  let tuiError = $state<string>();
+  let tuiStarting = $state(false);
+  let startButton = $state<HTMLButtonElement | null>(null);
+  const canStartTui = $derived(!!cwd && connected && !creating && !tuiStarting && (!projectAllow || !cwd || projectAllow(cwd).ok));
+  async function startTui() {
+    if (!canStartTui || !cwd) return;
+    tuiError = undefined;
+    tuiStarting = true;
+    try {
+      await start(cwd);
+    } catch (e) {
+      tuiError = (e as Error).message;
+    } finally {
+      tuiStarting = false;
+    }
+  }
+  // A message from another project or mode does not stay under the launch block.
+  $effect(() => {
+    void cwd;
+    void tui;
+    tuiError = undefined;
+  });
   // The agents of the folder (OpenCode), asked when the tab shows an Engine with agents; the draft starts as build (else the first).
   let agentList = $state<AgentInfo[]>([]);
   let subagentList = $state<AgentInfo[]>([]);
@@ -143,68 +168,82 @@
 
 <div class="flex w-full max-w-[720px] flex-col items-center gap-4">
   <div class="w-full">
-    <PromptBox
-      draftKey={NEW_TAB_DRAFT}
-      {cwd}
-      {commands}
-      onDialog={cwd ? onDialog : undefined}
-      {models}
-      {modelFooter}
-      model={draft.model}
-      onModel={(m) => onDraft({ ...draft, model: m })}
-      effort={draft.effort}
-      onEffort={(e) => onDraft({ ...draft, effort: e })}
-      {caps}
-      mode={draft.mode}
-      {modes}
-      onMode={(m) => onDraft({ ...draft, mode: m })}
-      {agent}
-      {agentList}
-      subagents={subagentList}
-      onAgent={(a) => onDraft({ ...draft, agent: a })}
-      {agentsFailed}
-      onRetryAgents={() => agentsTry++}
-      {onUpload}
-      onSearch={cwd ? onSearch(cwd) : async () => []}
-      onPrompt={(text, images) => (cwd ? start(cwd, { text, images }) : Promise.reject(new Error("no project")))}
-      onBash={cwd && caps?.shell !== false ? (command) => start(cwd, { command }) : undefined}
-      state={connected ? "idle" : "disconnected"}
-      blocked={creating ? t("app.main.creatingWorktree") : undefined}
-      blockedIcon={creating ? spinner : undefined}
-      label={t("app.main.firstPrompt")}
-      placeholder={
-        !cwd
-          ? t("app.main.openProjectToStart")
-          : tui
-            ? t("tui.startPlaceholder", { place: worktreeName(cwd, worktrees) ?? projectName(cwd) })
-            : t("app.main.askClaudeIn", { engine: ENGINE_NAME[engine], place: worktreeName(cwd, worktrees) ?? projectName(cwd) })
-      }
-      launcher={tui}
-      autoFocus
-      disabled={!cwd}
-      bind:inputRef
-      {insert}
-      {onInserted}
-    />
+    {#if tui}
+      <!-- TUI: a launch block, not a composer. The composer is the SDK Session's surface (CONTEXT.md); a TUI Session is
+           typed into in its terminal. Everything after the start is the daemon's: tmux, the Claude CLI, its own settings. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="flex w-full flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs"
+        data-testid="tui-launcher"
+        role="group"
+        aria-label={t("tui.launchTitle")}
+        onclick={(e) => {
+          // The card's plain text does not swallow a click: a click anywhere in the block lands on Start, so Enter starts.
+          if (!(e.target as HTMLElement).closest("button, a, input, select, textarea")) startButton?.focus();
+        }}
+      >
+        <div class="flex items-center gap-2">
+          <TerminalIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
+          <h2 class="select-none font-medium text-sm">{t("tui.launchTitle")}</h2>
+        </div>
+        <p class="select-none text-muted-foreground text-sm" data-testid="tui-launch-hint">
+          {cwd ? t("tui.launchHint", { place: worktreeName(cwd, worktrees) ?? projectName(cwd) }) : t("app.main.openProjectToStart")}
+        </p>
+        {#if tuiError}
+          <p role="alert" class="text-destructive text-sm" data-testid="tui-launch-error">{tuiError}</p>
+        {/if}
+        <div class="flex justify-end">
+          <Button bind:ref={startButton} size="sm" class="max-md:h-11" data-testid="tui-launch-start" disabled={!canStartTui} aria-busy={tuiStarting} onclick={startTui}>
+            {#if tuiStarting}
+              <LoaderCircleIcon aria-hidden="true" class="animate-spin motion-reduce:animate-none" />
+            {/if}
+            {t("tui.startSession")}
+          </Button>
+        </div>
+      </div>
+    {:else}
+      <PromptBox
+        draftKey={NEW_TAB_DRAFT}
+        {cwd}
+        {commands}
+        onDialog={cwd ? onDialog : undefined}
+        {models}
+        {modelFooter}
+        model={draft.model}
+        onModel={(m) => onDraft({ ...draft, model: m })}
+        effort={draft.effort}
+        onEffort={(e) => onDraft({ ...draft, effort: e })}
+        {caps}
+        mode={draft.mode}
+        {modes}
+        onMode={(m) => onDraft({ ...draft, mode: m })}
+        {agent}
+        {agentList}
+        subagents={subagentList}
+        onAgent={(a) => onDraft({ ...draft, agent: a })}
+        {agentsFailed}
+        onRetryAgents={() => agentsTry++}
+        {onUpload}
+        onSearch={cwd ? onSearch(cwd) : async () => []}
+        onPrompt={(text, images) => (cwd ? start(cwd, { text, images }) : Promise.reject(new Error("no project")))}
+        onBash={cwd && caps?.shell !== false ? (command) => start(cwd, { command }) : undefined}
+        state={connected ? "idle" : "disconnected"}
+        blocked={creating ? t("app.main.creatingWorktree") : undefined}
+        blockedIcon={creating ? spinner : undefined}
+        label={t("app.main.firstPrompt")}
+        placeholder={!cwd ? t("app.main.openProjectToStart") : t("app.main.askClaudeIn", { engine: ENGINE_NAME[engine], place: worktreeName(cwd, worktrees) ?? projectName(cwd) })}
+        autoFocus
+        disabled={!cwd}
+        bind:inputRef
+        {insert}
+        {onInserted}
+      />
+    {/if}
   </div>
   {#if cwd}
     <!-- Project chip: searchable Combobox (ProjectPicker); "Open project…" is pinned below the list. -->
     <div class="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
-      <!-- Session mode (R16): the TUI is the default; the SDK session is an explicit pick (two plain buttons,
-           so the chooser is driven by a click like every other control). -->
-      <div class="flex max-md:h-11 max-md:items-center" data-testid="session-mode" role="group" aria-label={t("tui.sessionMode")}>
-        {#each [{ v: "tui" as const, label: t("tui.newSessionDefault") }, { v: "sdk" as const, label: `${t("app.main.engine")} SDK` }] as opt (opt.v)}
-          <button
-            type="button"
-            data-testid={`session-mode-${opt.v}`}
-            aria-pressed={draft.sessionMode === opt.v}
-            class="rounded px-2 py-1 text-xs font-medium max-md:h-9 {draft.sessionMode === opt.v ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary"}"
-            onclick={() => onDraft({ ...draft, sessionMode: opt.v })}
-          >
-            {opt.label}
-          </button>
-        {/each}
-      </div>
+      <!-- The kind is chosen above the session list (the sidebar's TUI | SDK switch); the card has no switch of its own. -->
       {#if !tui}
       <Select value={engine} onValueChange={(v) => v && onDraft({ ...draft, engine: v as Engine })}>
         <SelectTrigger aria-label={t("app.main.engineNamed", { name: ENGINE_NAME[engine] })} data-testid="engine-chip" class="{GHOST} max-md:h-11! text-foreground hover:bg-secondary">

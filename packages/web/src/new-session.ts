@@ -4,15 +4,16 @@ import type { SignalItem } from "./signal.ts";
 import { t as tt } from "./i18n.ts";
 
 /** `draft`: the new-session tab's upload token (upload-owner.ts), claimed by session.create. */
-export type StartOptions = { model: string; mode: PermissionMode; effort: Effort; draft?: string; engine?: Engine; /** OpenCode: the agent the session starts as. */ agent?: string; /** M0: "tui" = the tmux-hosted TUI Session (default), "sdk" = the upstream SDK session. */ sessionMode?: "sdk" | "tui" };
+export type StartOptions = { model: string; mode: PermissionMode; effort: Effort; draft?: string; engine?: Engine; /** OpenCode: the agent the session starts as. */ agent?: string; /** The sidebar list's kind: "tui" = a tmux-hosted TUI Session, "sdk" = the upstream SDK session (SESSION-KINDS §8). */ sessionMode?: "sdk" | "tui" };
 /** What starts a session: a first prompt, or a bash mode command (`!` in the first prompt box). */
 export type FirstMessage = { text: string; images: string[] } | { command: string };
 /** The mode a new-session draft starts in: config when the Engine offers it (OpenCode, GH-705), else the settings default when offered, else Ask. */
 export const draftStartMode = (modes: PermissionMode[], defaultMode: PermissionMode): PermissionMode => (modes.includes("config") ? "config" : modes.includes(defaultMode) ? defaultMode : modes.includes("default") ? "default" : modes[0]!);
 export const NEW_SESSION_MODES = PERMISSION_MODES.filter((m) => m !== "bypassPermissions");
 /** `model` and `effort` absent: not picked in the tab, the Project's settings or Default apply (draftStart). */
-export type DraftPick = Omit<StartOptions, "mode" | "model" | "effort"> & { mode?: PermissionMode; model?: string; effort?: Effort; sessionMode?: "sdk" | "tui" };
-export const NEW_DRAFT: DraftPick = { sessionMode: "tui" };
+/** The draft's own picks. The kind is not one: it is the sidebar list's (SESSION-KINDS §8). */
+export type DraftPick = Omit<StartOptions, "mode" | "model" | "effort" | "sessionMode"> & { mode?: PermissionMode; model?: string; effort?: Effort };
+export const NEW_DRAFT: DraftPick = {};
 export const projectEngines = (list: { engine: Engine }[]): Engine[] => (list.length ? list.map((e) => e.engine) : [DEFAULT_ENGINE]);
 export const autoUnavailable = (models: ModelInfo[], model: string) => tt("app.main.autoUnavailable", { model: models.find((m) => m.value === model)?.displayName ?? model });
 

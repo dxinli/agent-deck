@@ -1,7 +1,6 @@
 // Send slice: prompts, optimistic bubbles, /clear queue, configure, respond, first send, the new-session draft (App.tsx 398-408, 448, 461-463, 522-524, 688-691, 762-765, 857-858, 1079-1117, 1119-1143, 1879-1967, 2111-2142, 2387-2392, 2436-2450, 2492-2496, 2987-2999, 3407-3424, 3438-3474, 3895).
 import { untrack } from "svelte";
-import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, tuiTerminalId, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult, type SessionListItem } from "@claude-ui/protocol";
-import { draftImageFiles } from "@web/tui-images.ts";
+import { ALL_CAPABILITIES, SESSION_MODES, capabilitiesOf, engineCapabilities, engineOf, permissionModesFor, type CreateResult, type DefaultModeResult, type Engine, type FsSearchResult, type PermissionMode, type PromptResult, type RespondResult, type SearchHit, type SessionInfo, type SetModelResult, type UploadResult, type SessionListItem } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { clearing } from "@web/clear.ts";
 import { NEW_TAB_DRAFT, saveDraft } from "@web/drafts.ts";
@@ -15,7 +14,7 @@ import type { PermissionAnswer } from "@web/permission-logic.ts";
 import { draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
-import { loadSidebarView } from "@web/sessions.ts";
+import { loadSidebarView, VIEW_EVENT, type SidebarKind } from "@web/sessions.ts";
 import { shownState, type SessionView } from "@web/store.ts";
 import { MODE_KEYS } from "@web/toolbar-options.ts";
 import { NEW_TAB } from "@web/tabs.ts";
@@ -30,7 +29,9 @@ import { raf, watch } from "./runes.svelte.ts";
 export function createSend(app: App): SendSlice {
   let optimistic = $state.raw<Record<string, Pending[]>>({});
   let draftCwd = $state.raw<string>();
-  // A new session starts in the TUI mode (R16, the draft default); the SDK mode is an explicit pick in the tab.
+  // The new-session card's form and the sidebar list are one kind state (SESSION-KINDS §8): the card renders by it and its
+  // switch writes it, so a draft carries no kind of its own.
+  let sidebarKind = $state.raw<SidebarKind>(loadSidebarView().kind);
   let pick = $state.raw<DraftPick>(NEW_DRAFT);
   let defaultMode = $state.raw<PermissionMode>("default");
   let insert = $state.raw<string>();
@@ -52,6 +53,13 @@ export function createSend(app: App): SendSlice {
   const status = () => app.conn.status;
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
+
+  // The sidebar list is the one TUI | SDK switch: the card's form follows it (SESSION-KINDS §8).
+  $effect(() => {
+    const sync = () => (sidebarKind = loadSidebarView().kind);
+    window.addEventListener(VIEW_EVENT, sync);
+    return () => window.removeEventListener(VIEW_EVENT, sync);
+  });
 
   const prompted = $derived(promptedIds(optimistic, app.conn.views));
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));
@@ -78,7 +86,7 @@ export function createSend(app: App): SendSlice {
   const shownCaps = $derived((draftShown ? engineEntry?.capabilities : app.ws.shown ? capabilitiesOf(app.ws.shown) : undefined) ?? ALL_CAPABILITIES);
   const shownCwd = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   // The settings default applies only where the draft's model offers it (auto needs support); else Ask.
-  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: pick.mode ?? draftStartMode(draftModes, defaultMode) });
+  const draft = $derived<StartOptions>({ ...pick, engine: draftEngine, model: start.model, effort: start.effort, mode: pick.mode ?? draftStartMode(draftModes, defaultMode), sessionMode: sidebarKind });
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
   const projectSession = $derived(draftShown ? undefined : app.ws.shown?.id);
   const shownList = $derived(shownEngine ? app.conn.modelsOf(shownEngine, shownCwd) : undefined);
@@ -99,14 +107,12 @@ export function createSend(app: App): SendSlice {
       }
     },
   );
-  // A closed or replaced new-session tab starts with the defaults next time. One that opens (a click, a deep link,
-  // a restored tab) starts in the kind of the sidebar list the user is on; switching the list later does not touch it
-  // (the dependency is whether the tab is open, not the list) (SESSION-KINDS §8).
+  // A closed or replaced new-session tab starts with the defaults next time. The kind is not a draft pick: it is the
+  // sidebar list's, so a tab that opens and a list that switches both show the same form (SESSION-KINDS §8).
   watch(
     () => app.ws.tabs.includes(NEW_TAB),
     () => {
       if (!app.ws.tabs.includes(NEW_TAB)) pick = NEW_DRAFT;
-      else pick = { ...pick, sessionMode: loadSidebarView().kind };
     },
   );
   // A /clear that ended without moving the tab (it failed, or was a no-op): the queued prompts go to the session they were typed in.
@@ -290,70 +296,21 @@ export function createSend(app: App): SendSlice {
    * Creates the session in a known project with the chosen start options and sends its first prompt or runs its first bash
    * mode command. Rejects when the session was not created.
    */
-  /** Types the draft's text into a just-started TUI session and stops there: the user presses Enter in the terminal, so
-   *  nothing is sent on their behalf (R16/C1). The write waits for the pane's first frame (the CLI is drawing its prompt by
-   *  then), and a 1.5 s fallback keeps the text from being lost when no frame arrives. */
-  async function prefillTerminal(sessionId: string, text: string) {
-    const terminalId = tuiTerminalId(sessionId);
-    const send = () => void client().request({ type: "terminal.input", terminalId, data: text }).catch(() => {});
-    await new Promise<void>((resolve) => {
-      let done = false;
-      let stop = () => {};
-      const finish = () => {
-        if (done) return;
-        done = true;
-        stop();
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(finish, 1500);
-      stop = client().onTerminal((m) => {
-        if (m.type === "terminal.output" && m.terminalId === terminalId) finish();
-      });
-    });
-    send();
-  }
-
-  /**
-   * A3/R14: the new-session draft's images for a TUI Session. There is no `session.prompt` here: each data URL is stored
-   * through the existing draft-upload channel, and the returned LOCAL PATH is typed into the terminal input (Claude Code
-   * reads the file there). The terminal screen is never parsed (C2). A failure drops the images with an explicit toast.
-   */
-  async function deliverDraftImages(sessionId: string, images: string[]) {
-    const files = draftImageFiles(images);
-    if (!files.length) return;
-    try {
-      for (const file of files) {
-        const { path } = await client().request<UploadResult>({ type: "fs.upload", name: file.name, data: file.data, sessionId });
-        await client().request({ type: "terminal.input", terminalId: tuiTerminalId(sessionId), data: `${path} ` });
-      }
-    } catch {
-      app.ui.setToast(t("tui.imagesDropped"));
-    }
-  }
-
-  /** M0: a TUI Session starts in tmux (the real Claude Code TUI in the browser). The composer is its launcher: an empty
-   *  submit is a valid start, and typed text is prefilled into the terminal without a newline (the user sends it there).
-   *  Its attached images are delivered as paths (A3/R14). */
-  async function createTuiSession(cwd: string, first: FirstMessage) {
+  /** M0: a TUI Session starts in tmux (the real Claude Code TUI in the browser). The card's launch block only starts it:
+   *  nothing is sent on the user's behalf, and the terminal takes the first prompt (R16/C1). */
+  async function createTuiSession(cwd: string) {
     const session = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: baseName(cwd), cwd });
     app.conn.infos = { ...app.conn.infos, [session.session.id]: session.session };
     void app.conn.refreshList();
     app.ws.openUi(session.session.id);
     app.ws.store.dispatch({ type: "created", id: session.session.id });
-    const text = "text" in first ? first.text : first.command;
-    if (text) {
-      app.ui.setToast(t("tui.createHint"));
-      void prefillTerminal(session.session.id, text);
-    }
-    if ("images" in first && first.images.length) void deliverDraftImages(session.session.id, first.images);
-    requestAnimationFrame(() => newPrompt?.focus());
   }
 
-  async function createSession(cwd: string, opts: StartOptions, first: FirstMessage) {
+  async function createSession(cwd: string, opts: StartOptions, first?: FirstMessage) {
     setError(undefined);
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
-    if (opts.sessionMode === "tui") return createTuiSession(cwd, first);
+    if (opts.sessionMode === "tui") return createTuiSession(cwd);
+    if (!first) throw new Error("a first message is required");
     const key = pendingKey();
     const perfMarks = firstSendMarks();
     // A retry is a new send: only its own failure may say the daemon took the message (the auto-open below waits for that).
@@ -406,7 +363,6 @@ export function createSend(app: App): SendSlice {
 
   /** The new-session tab, starting in `cwd`: by default the active session's project, else the newest project. */
   function newSession(cwd?: string) {
-    // The tab-opening watch above sets `sessionMode` from the sidebar list; a panel already open keeps its pick.
     const id = app.ws.activeId;
     draftCwd = cwd ?? (id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined) ?? draftCwd;
     // A maximized bottom panel would hide the draft.
@@ -417,13 +373,13 @@ export function createSend(app: App): SendSlice {
   }
 
   // A model without auto support takes the draft out of auto mode, like the daemon does for a session.
-  function changeDraft(d: StartOptions) {
+  function changeDraft(next: StartOptions) {
+    // The kind belongs to the sidebar list, not to the draft pick: only its switch writes it (SESSION-KINDS §8).
+    const { sessionMode: _kind, ...d } = next;
     if (d.engine !== draft.engine) {
-      // Another Engine has its own models, modes and effort levels. The session mode (TUI / SDK) is not an Engine
-      // choice: an explicit SDK pick survives the switch (M3 review).
+      // Another Engine has its own models, modes and effort levels.
       const offered = modesFor(d.engine!, "default");
-      const sessionMode = d.sessionMode ?? pick.sessionMode;
-      pick = { engine: d.engine, mode: pick.mode && offered.includes(pick.mode) ? pick.mode : undefined, ...(sessionMode && { sessionMode }) };
+      pick = { engine: d.engine, mode: pick.mode && offered.includes(pick.mode) ? pick.mode : undefined };
       return;
     }
     const list = app.conn.modelsOf(draftEngine, draftProject);

@@ -141,7 +141,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
   flushClearQueue(from: string, to: string): void;
   configure(msg: ConfigureMsg): Promise<void>; respond(requestId: string, answer: PermissionAnswer): Promise<void>;
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;
-  createSession(cwd: string, opts: StartOptions, first: FirstMessage): Promise<void>; newSession(cwd?: string): void;
+  createSession(cwd: string, opts: StartOptions, first?: FirstMessage): Promise<void>; newSession(cwd?: string): void;
   newPrompt: HTMLTextAreaElement | null;
   draftCwd: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;

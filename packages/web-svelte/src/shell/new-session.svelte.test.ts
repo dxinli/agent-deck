@@ -2,7 +2,7 @@
 // Ported from packages/web/src/new-session.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, collapse, createRoot, h, settle, squash } from "@/lib/test-root.svelte.ts";
 import { type ComponentProps } from "svelte";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelInfo } from "@claude-ui/protocol";
 import { FIRST_SEND_TIMEOUT_MS } from "@web/first-send.ts";
 import { SideLabel } from "@/lib/context.ts";
@@ -18,11 +18,11 @@ import type { EngineCapabilities } from "@claude-ui/protocol";
 const models: ModelInfo[] = [{ value: "default", displayName: "Default (recommended)", description: "", supportsEffort: true, supportedEffortLevels: ["low", "high"] }];
 let unmount = () => {};
 // App owns the draft's model, mode and effort; the harness holds them like App does.
-type Props = Omit<ComponentProps<typeof NewSessionTab>, "active" | "draft" | "onDraft" | "modes"> & { engine?: StartOptions["engine"]; sideLabel?: (cwd: string) => { label: string; short: string } | undefined };
+type Props = Omit<ComponentProps<typeof NewSessionTab>, "active" | "draft" | "onDraft" | "modes"> & { engine?: StartOptions["engine"]; sessionMode?: "sdk" | "tui"; sideLabel?: (cwd: string) => { label: string; short: string } | undefined };
 // Like App: another engine's draft starts clean and takes that engine's flags.
 const OPENCODE_CAPS = { permissionModes: ["default", "plan"], effort: false, rewind: false, fork: false, steering: false, slashCommands: false, planMeter: false, account: false, contextUsage: false, shell: false, agents: true } as EngineCapabilities;
-function Draft({ engine, sideLabel = () => undefined, ...p }: Props) {
-  let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default", engine }); const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
+function Draft({ engine, sessionMode, sideLabel = () => undefined, ...p }: Props) {
+  let draft = $state<StartOptions>({ model: "default", mode: "default", effort: "default", engine, sessionMode }); const setDraft = (next: StartOptions | ((prev: StartOptions) => StartOptions)) => (draft = typeof next === "function" ? (next as (prev: StartOptions) => StartOptions)(draft) : next);
   return (
     h(WithContext, { setup: () => SideLabel.set(sideLabel), child: h(NewSessionTab, { ...p, active: true, get draft() { return draft; }, get onDraft() { return (d: StartOptions) => setDraft(d.engine !== draft.engine ? { ...d, model: "default", effort: "default" } : d); }, modes: ["default", "acceptEdits", "plan"], get caps() { return draft.engine === "opencode" ? OPENCODE_CAPS : undefined; } }) })
   );
@@ -66,8 +66,6 @@ const pick = async (item: HTMLElement) => {
   if (item.isConnected) item.click();
   await settle();
 };
-/** The new-session tab defaults to the TUI mode (R16): pick SDK for these SDK-journey tests. */
-const pickSdk = () => act(async () => document.querySelector('[data-testid="session-mode-sdk"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 const key = (box: HTMLElement, init: KeyboardEventInit) => act(async () => void box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
 
 it("the new-session tab has the session prompt toolbar; the first prompt starts the session with the chosen mode", async () => {
@@ -78,7 +76,6 @@ it("the new-session tab has the session prompt toolbar; the first prompt starts 
   expect(el.querySelector('[data-testid="mode-select"]')?.textContent).toContain("Edit automatically");
   await type(box, "hello");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a", { model: "default", mode: "acceptEdits", effort: "default" }, { text: "hello", images: [] });
 });
 
@@ -86,7 +83,6 @@ it("a failed start keeps the draft; the error goes away when the project changes
   const { el, box, rerender } = await render({ onStart: () => Promise.reject(new Error("outside the allowlisted roots")) });
   await type(box, "hello");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(box.value).toBe("hello");
   expect(el.querySelector('[data-testid="prompt-error"]')?.textContent).toContain("outside the allowlisted roots");
   await rerender({ cwd: "/p/b" });
@@ -182,7 +178,6 @@ it('"!" in the first prompt box is bash mode: Enter starts the session with the 
   expect(el.querySelector('[data-testid="bash-mode"]')).not.toBeNull();
   await type(box, "  ls -la ");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a", { model: "default", mode: "acceptEdits", effort: "default" }, { command: "ls -la" });
   expect(el.querySelector('[data-testid="bash-mode"]')).toBeNull();
   await rerender({ cwd: undefined });
@@ -195,7 +190,6 @@ it("a failed first command keeps it in bash mode with the error", async () => {
   await key(box, { key: "!" });
   await type(box, "ls");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(box.value).toBe("ls");
   expect(el.querySelector('[data-testid="bash-mode"]')).not.toBeNull();
   expect(el.querySelector('[data-testid="prompt-error"]')?.textContent).toContain("Command not run: outside the allowlisted roots");
@@ -266,13 +260,11 @@ it("/mcp alone opens the MCP servers dialog instead of starting a session; the p
   await type(box, "/mc");
   expect(el.textContent).toContain("Configure Model Context Protocol servers");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onDialog).toHaveBeenCalledWith("mcp");
   expect(onStart).not.toHaveBeenCalled();
   expect(box.value).toBe("");
   await type(box, "/mcp please");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledTimes(1);
 });
 
@@ -283,11 +275,9 @@ it("/skills and /help alone open the Slash commands dialog instead of starting a
   await type(box, "/ski");
   expect(el.textContent).toContain("List available skills");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onDialog).toHaveBeenLastCalledWith("skills");
   await type(box, "/help");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onDialog).toHaveBeenLastCalledWith("skills");
   expect(onStart).not.toHaveBeenCalled();
   expect(box.value).toBe("");
@@ -431,7 +421,6 @@ it("GH-684: an OpenCode draft fetches the agents of its folder, shows build, and
   expect(el.querySelector('[data-testid="mode-select"]')?.textContent).toContain("Ask");
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a", expect.objectContaining({ engine: "opencode", agent: "plan", mode: "default" }), { text: "hi", images: [] });
   // The same list feeds the `@` picker: the subagent is a row, picking it inserts `@explore `.
   await type(box, "@ex");
@@ -524,7 +513,6 @@ it("Run session in lists the chosen project's worktrees inside the roots; a pick
   expect(texts).not.toContain("a-wt");
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a-wt", { model: "default", mode: "default", effort: "default" }, { text: "hi", images: [] });
 });
 
@@ -558,13 +546,11 @@ it("while the worktree is being created the first prompt is held: 'Creating work
   expect(collapse(el.querySelector('[data-testid="external-turn"]')?.textContent)).toBe("Creating worktree…");
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).not.toHaveBeenCalled();
   expect(box.value).toBe("hi");
   await rerender({ worktreeJob: undefined, cwd: "/p/a-wt" });
   expect(el.querySelector('[data-testid="external-turn"]')).toBeNull();
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a-wt", { model: "default", mode: "default", effort: "default" }, { text: "hi", images: [] });
 });
 
@@ -575,7 +561,6 @@ it("a failed creation shows the git error and keeps the draft on the project", a
   expect(el.querySelector('[data-testid="external-turn"]')).toBeNull();
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a", expect.anything(), { text: "hi", images: [] });
 });
 
@@ -586,12 +571,10 @@ it("/resume alone or with text opens the session search instead of starting a se
   await type(box, "/res");
   expect(el.textContent).toContain("Resume a previous session");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onDialog).toHaveBeenLastCalledWith("resume");
   expect(box.value).toBe("");
   await type(box, "/resume login bug");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onDialog).toHaveBeenLastCalledWith("resume", "login bug");
   expect(onStart).not.toHaveBeenCalled();
 });
@@ -633,7 +616,6 @@ it("keyboard opens the engine chip and picks OpenCode; effort picker hides, sess
   expect(el.querySelector('[data-testid="effort-select"]')).toBeNull();
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   expect(onStart).toHaveBeenCalledWith("/p/a", expect.objectContaining({ engine: "opencode", model: "default" }), { text: "hi", images: [] });
 });
 
@@ -650,7 +632,6 @@ it("an opencode_missing create error shows inline under the chips with a button 
   expect(el.querySelector('[data-testid="engine-error"]')).toBeNull();
   await type(box, "hi");
   await key(box, { key: "Enter" });
-  await pickSdk();
   const alert = el.querySelector<HTMLElement>('[data-testid="engine-error"]')!;
   expect(alert.getAttribute("role")).toBe("alert");
   expect(alert.textContent).toContain("OpenCode not found");
@@ -674,4 +655,43 @@ it("draftStartMode: config when offered, else the default setting when offered, 
   expect(draftStartMode(["config", "default", "acceptEdits"], "acceptEdits")).toBe("config");
   expect(draftStartMode(["default", "acceptEdits", "plan"], "acceptEdits")).toBe("acceptEdits");
   expect(draftStartMode(["default", "acceptEdits"], "auto")).toBe("default");
+});
+
+describe("the TUI mode (SESSION-KINDS §8)", () => {
+  it("shows a launch block, not the composer", async () => {
+    const { el } = await render({ sessionMode: "tui" });
+    expect(el.querySelector("textarea")).toBeNull();
+    expect(el.querySelector('[data-testid="prompt-box"]')).toBeNull();
+    expect(el.querySelector('[data-testid="tui-launch-hint"]')!.textContent).toContain("Runs on this machine only");
+    expect(el.querySelector('[data-testid="tui-launch-start"]')!.textContent).toContain("Start TUI session");
+  });
+
+  it("the launch button starts the session with no first message", async () => {
+    const onStart = vi.fn(async () => {});
+    const { el } = await render({ sessionMode: "tui", onStart });
+    el.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    await settle();
+    expect(onStart).toHaveBeenCalledWith("/p/a", expect.objectContaining({ sessionMode: "tui" }), undefined);
+  });
+
+  it("a failed start shows the daemon's message under the block", async () => {
+    const onStart = vi.fn(() => Promise.reject(new Error("the Claude CLI at /nowhere/claude is missing")));
+    const { el } = await render({ sessionMode: "tui", onStart });
+    el.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    await settle();
+    expect(el.querySelector('[data-testid="tui-launch-error"]')!.textContent).toContain("the Claude CLI at /nowhere/claude is missing");
+  });
+
+  it("with no project the button is disabled and the hint points to Open project", async () => {
+    const { el } = await render({ sessionMode: "tui", cwd: undefined });
+    expect((el.querySelector('[data-testid="tui-launch-start"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(el.querySelector('[data-testid="tui-launch-hint"]')!.textContent).toContain("Open a project to start");
+  });
+
+  it("a click on the block's text focuses Start, so Enter starts", async () => {
+    const { el } = await render({ sessionMode: "tui" });
+    el.querySelector<HTMLElement>('[data-testid="tui-launch-hint"]')!.click();
+    await settle();
+    expect(document.activeElement).toBe(el.querySelector('[data-testid="tui-launch-start"]'));
+  });
 });
