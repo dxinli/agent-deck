@@ -1490,7 +1490,7 @@ export type SettingsResult = { settings: Settings; daemon?: { host: string; vers
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */
 export const PERF_CLIENT_MARKS = ["firstSend.sent", "firstSend.info", "firstSend.taken", "firstSend.tab"] as const;
 export type PerfClientMark = (typeof PERF_CLIENT_MARKS)[number];
-export type PerfSpanName = "session.open" | "session.start" | "session.start.timeout" | "side.start" | "side.install" | "side.spawn" | "side.firstFrame" | "worktree.list" | "session.scan" | "session.scanAll";
+export type PerfSpanName = "session.open" | "session.start" | "session.start.timeout" | "side.start" | "side.install" | "side.spawn" | "side.firstFrame" | "worktree.list" | "session.scan" | "session.scanAll" | "transcript.sync";
 /** An event-loop block of at least 50 ms while spans were open; `spans` = the ones open then. */
 export type PerfStall = { kind: "stall"; at: number; ms: number; spans: { name: PerfSpanName; id: number }[] };
 /** A child process: `cmd` and `sub` come from closed lists; `request` = the request type it served ("background" = none in flight). */
@@ -1520,6 +1520,8 @@ export type PerfDaemon = {
   queue?: Record<string, HistSummary>;
   /** First-send marks reported by browsers (`perf.client`); absent from an older daemon. */
   client?: Partial<Record<PerfClientMark, HistSummary>>;
+  /** Bytes of parsed transcript entries the daemon retains for live mirrors at the last sync (the bounded window); absent from an older daemon. */
+  retainedBytes?: number;
   /** The monitor's own JS time since `since` (ms) and the time it was on. */
   cost: { ownMs: number; wallMs: number };
 };

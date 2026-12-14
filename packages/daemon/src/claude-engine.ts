@@ -80,6 +80,21 @@ export type Transcript = {
   runs: SessionMessage[][];
   /** Raw main-transcript lines, when read through JsonlTail (restore: mode and effort fallback). */
   entries?: readonly unknown[];
+  /** The live mirror's retained window; absent on a read that keeps every entry (or a one-shot read). */
+  window?: TranscriptWindow;
+};
+
+/** The bounded entries a live mirror keeps between syncs (transcript.ts JsonlTail). */
+export type TranscriptWindow = {
+  /** File offset where the retained entries begin. */
+  start: number;
+  /** Entries before the window were dropped, so the chain may begin mid-transcript. */
+  trimmed: boolean;
+  /** Where the last message the session knew was read; absent when the reader never found it. */
+  anchorOffset?: number;
+  /** Retained entries and the file bytes they cover (the sync's fallback log counts). */
+  entries: number;
+  bytes: number;
 };
 
 // ExitPlanMode comes without suggestions; Claude Code's "Yes, and auto-accept edits" (verified: the CLI then runs in acceptEdits).
@@ -322,6 +337,8 @@ export class ClaudeSession implements EngineSession {
   private readonly known = new Set<string>();
   /** Main-chain message UUIDs the timeline shows, in log order; a rewind cuts it. */
   private readonly timeline: string[] = [];
+  /** The last transcript message the session knew: where the next sync's retained window should reach back to. */
+  private transcriptAnchor?: string;
   /** tool_use IDs of the session's own query: their subagent runs are not external. */
   private readonly ownCalls = new Set<string>();
   /** Call IDs of the own query's Monitor calls: their expiry notice is `stopped` but the CLI runs a turn on it (probe GH-852). */
@@ -1345,31 +1362,62 @@ export class ClaudeSession implements EngineSession {
   private async syncOnce() {
     if (!this.started || !this.opts.readTranscript || !this.session.isLive()) return;
     if (this.busy()) return void (this.syncDeferred = true);
+    /** Chain, fork state and the index of the last message the session knows (see the sync comment below). */
+    const locate = (t: Transcript) => {
+      const chain = t.main.filter((m) => !m.parent_tool_use_id);
+      const tail = this.timeline.at(-1);
+      // A daemon-run message not in the transcript (yet): the timeline forked from the transcript at the last message both have.
+      const forked = tail !== undefined && !chain.some((m) => m.uuid === tail);
+      const timeline = new Set(this.timeline);
+      const from = forked ? lastIndex(chain, (m) => timeline.has(m.uuid)) : lastIndex(chain, (m) => this.known.has(m.uuid));
+      return { chain, forked, from };
+    };
     let t: Transcript;
+    let chain: SessionMessage[] = [];
+    let forked = false;
+    let from = -1;
+    let fellBack = false;
+    const sp = perf.span("transcript.sync");
     try {
-      t = await this.opts.readTranscript(this.id, this.cwd);
+      t = await this.opts.readTranscript(this.id, this.cwd, { anchor: this.transcriptAnchor });
+      if (!this.session.isLive()) return;
+      if (this.busy()) return void (this.syncDeferred = true);
+      chain = locate(t).chain;
+      // The own CLI's notice of its own background call that it only logs (queueTranscriptOnly, e.g. a run that handed its
+      // report back in a message): no stream message, no turn. Own: no external turn, the live query stays.
+      // Also the own CLI's artifact-auto-react notice after an interrupt (GH-513): it names no call. A terminal CLI's call-less notices (Monitor, orphan shells) stay external.
+      // A hand-back notice (SendMessage) has no <tool-use-id>: its <task-id> maps to the launching call.
+      const ownNotice = (m: SessionMessage) => {
+        const task = noticeTask(m);
+        return this.ownCalls.has(noticeCall(m) ?? (task ? this.adapter.taskCall(task) : undefined) ?? "");
+      };
+      const notices = chain.filter((m) => !this.known.has(m.uuid) && (ownNotice(m) || /<task-type>artifact-auto-react<\/task-type>/.test(noticeText(m))));
+      for (const m of notices) this.own.add(m.uuid);
+      this.logTranscript(notices, this.adapter);
+      ({ chain, forked, from } = locate(t));
+      // The retained window holds no message the session knows: a terminal CLI rewind or compaction may have written the
+      // branch outside it. When the timeline forked (its tip is gone from the chain) the common message can only be outside
+      // the window, so read the whole file; else only when the window does not provably begin after the anchor.
+      if (from < 0 && this.transcriptAnchor !== undefined && t.window?.trimmed) {
+        const provablyAfter = t.window.anchorOffset !== undefined && t.window.start > t.window.anchorOffset;
+        if (forked || !provablyAfter) {
+          fellBack = true;
+          console.log(
+            `session ${this.id}: transcript sync re-read the whole file (${forked ? "the timeline forked outside the retained window" : "the last known message is outside the retained window"}): ${t.window.entries} entries (${t.window.bytes} bytes) in the window`,
+          );
+          t = await this.opts.readTranscript(this.id, this.cwd, { full: true });
+          if (!this.session.isLive()) return;
+          if (this.busy()) return void (this.syncDeferred = true);
+          ({ chain, forked, from } = locate(t));
+        }
+      }
+      // The anchor of the next sync is the last message both the transcript and the session know.
+      this.transcriptAnchor = from >= 0 ? chain[from]!.uuid : fellBack ? undefined : this.transcriptAnchor;
     } catch (err) {
       return void console.error(`session ${this.id}: reading the transcript failed:`, err);
+    } finally {
+      sp.end();
     }
-    if (!this.session.isLive()) return;
-    if (this.busy()) return void (this.syncDeferred = true);
-    const chain = t.main.filter((m) => !m.parent_tool_use_id);
-    // The own CLI's notice of its own background call that it only logs (queueTranscriptOnly, e.g. a run that handed its
-    // report back in a message): no stream message, no turn. Own: no external turn, the live query stays.
-    // Also the own CLI's artifact-auto-react notice after an interrupt (GH-513): it names no call. A terminal CLI's call-less notices (Monitor, orphan shells) stay external.
-    // A hand-back notice (SendMessage) has no <tool-use-id>: its <task-id> maps to the launching call.
-    const ownNotice = (m: SessionMessage) => {
-      const task = noticeTask(m);
-      return this.ownCalls.has(noticeCall(m) ?? (task ? this.adapter.taskCall(task) : undefined) ?? "");
-    };
-    const notices = chain.filter((m) => !this.known.has(m.uuid) && (ownNotice(m) || /<task-type>artifact-auto-react<\/task-type>/.test(noticeText(m))));
-    for (const m of notices) this.own.add(m.uuid);
-    this.logTranscript(notices, this.adapter);
-    const tail = this.timeline.at(-1);
-    // A daemon-run message not in the transcript (yet): the timeline forked from the transcript at the last message both have.
-    const forked = tail !== undefined && !chain.some((m) => m.uuid === tail);
-    const timeline = new Set(this.timeline);
-    const from = forked ? lastIndex(chain, (m) => timeline.has(m.uuid)) : lastIndex(chain, (m) => this.known.has(m.uuid));
     const fresh = chain.slice(from + 1).filter((m) => !this.known.has(m.uuid));
     // A run of an external Agent call; the own query's runs stream to the session (their first prompt does not).
     const runs = t.runs

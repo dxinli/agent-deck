@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import { getSessionMessages as sdkGetSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import type { PageResult, PushPayload, ServerMessage, Snapshot } from "@claude-ui/protocol";
 import { ALL_CAPABILITIES, MAX_TERMINAL_INPUT_BYTES, MAX_UPLOAD_BYTES, PAGE_TURNS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_HEADERS } from "../src/artifact-preview.ts";
@@ -25,6 +26,7 @@ import { createSettings } from "../src/settings.ts";
 import { ConfigError } from "../src/config.ts";
 import { TEST_ARGS } from "../src/claude-test.ts";
 import { createDaemon, MAX_FRAME_BYTES } from "../src/server.ts";
+import { transcriptFile } from "../src/claude-catalogue.ts";
 import { createTranscriptKinds } from "../src/tui-session/transcript-kind.ts";
 import { scanThreadConfig } from "../src/session-scan.ts";
 import { SideSocket } from "../src/sides.ts";
@@ -429,7 +431,7 @@ describe("daemon", () => {
 
   describe("sessions.json", () => {
     const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    const daemon = async (settingsFile: string, transcripts: { sessionId: string; cwd: string }[] = [], projectsDir?: string) => {
+    const daemon = async (settingsFile: string, transcripts: { sessionId: string; cwd: string }[] = [], projectsDir?: string, window?: number) => {
       const d = createDaemon({
         webRoot,
         token,
@@ -437,6 +439,7 @@ describe("daemon", () => {
         query: fakeQuery as never,
         settingsFile,
         projectsDir,
+        ...(window !== undefined && { transcriptWindowEntries: window }),
         history: {
           listSessions: (async () => transcripts.map((t) => ({ ...t, summary: "t", lastModified: 1 }))) as never,
           getSessionInfo: (async (sid: string) => ({ sessionId: sid, cwd: webRoot })) as never,
@@ -530,6 +533,21 @@ describe("daemon", () => {
           line({ type: "assistant", effort: "high" }) + line({ type: "assistant", isSidechain: true, effort: "max" }),
       );
       const { d, c } = await daemon(file(), [], projectsDir);
+      const sub = (await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })) as { result: { session: object } };
+      expect(sub.result.session).toMatchObject({ permissionMode: "acceptEdits", effort: "high" });
+      d.close();
+    });
+
+    it("the same fallback survives a tiny mirror window: restore is a one-shot read and takes the newest prompt and reply", { tags: ["regression"] }, async () => {
+      const id = uuid(8);
+      const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+      const dir = join(projectsDir, webRoot.replace(/[^a-zA-Z0-9]/g, "-"));
+      mkdirSync(dir);
+      const line = (o: object) => JSON.stringify(o) + "\n";
+      // Many old rows, then the newest prompt and reply: a 2-entry mirror window would drop the old ones only.
+      const old = Array.from({ length: 20 }, (_, i) => line(i % 2 ? { type: "assistant", effort: "low" } : { type: "user", permissionMode: "plan" })).join("");
+      writeFileSync(join(dir, `${id}.jsonl`), old + line({ type: "user", permissionMode: "acceptEdits" }) + line({ type: "assistant", effort: "high" }));
+      const { d, c } = await daemon(file(), [], projectsDir, 2);
       const sub = (await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 })) as { result: { session: object } };
       expect(sub.result.session).toMatchObject({ permissionMode: "acceptEdits", effort: "high" });
       d.close();
@@ -4960,6 +4978,144 @@ describe("transcript sync (terminal CLI turns)", () => {
     } finally {
       d.close();
     }
+  });
+
+  // GH-28: the mirror keeps a bounded window of parsed entries; the user-visible timeline must not change.
+  describe("bounded transcript window on a real JSONL file", () => {
+    type Raw = { type: "user" | "assistant"; uuid: string; parentUuid: string | null; message: object } & Record<string, unknown>;
+    /** A restored session whose real JSONL transcript the SDK reads, keeping `window` entries between syncs. */
+    async function windowDaemon(window: number) {
+      const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+      const id = randomUUID();
+      const file = transcriptFile(projectsDir, webRoot, id);
+      mkdirSync(dirname(file), { recursive: true });
+      /** The transcript's lines so far (file order); `parent` is the next line's parent. */
+      const lines: Raw[] = [];
+      let parent: string | null = null;
+      let at = Date.parse("2026-10-04T10:00:00.000Z");
+      /** Writes one raw record the way the terminal CLI does; `parent` overrides the chain (a rewind). */
+      const add = (type: Raw["type"], uuid: string, content: string, o: { parent?: string | null; extra?: Record<string, unknown> } = {}) => {
+        if (o.parent !== undefined) parent = o.parent;
+        const m: Raw = {
+          type,
+          uuid,
+          parentUuid: parent,
+          sessionId: id,
+          cwd: webRoot,
+          isSidechain: false,
+          timestamp: new Date((at += 1000)).toISOString(),
+          message: type === "user" ? { role: "user", content } : { id: `msg_${uuid}`, role: "assistant", content: [{ type: "text", text: content }], stop_reason: "end_turn" },
+          ...o.extra,
+        };
+        parent = uuid;
+        lines.push(m);
+        appendFileSync(file, JSON.stringify(m) + "\n");
+        return m;
+      };
+      const turn = (n: number, userText: string, reply: string) => (add("user", `turn-${n}`, userText), add("assistant", `reply-${n}`, reply));
+      const d = createDaemon({
+        webRoot,
+        token,
+        roots: [webRoot],
+        query: fakeQuery as never,
+        projectsDir,
+        transcriptWindowEntries: window,
+        history: {
+          listSessions: (async () => [{ sessionId: id, cwd: webRoot, summary: "window", lastModified: Date.now() }]) as never,
+          getSessionInfo: (async (sid: string) => (sid === id ? { sessionId: id, cwd: webRoot } : undefined)) as never,
+          // No store: a one-shot read of the same file, so the SDK never reaches the user's own ~/.claude/projects.
+          getSessionMessages: (async (sid: string, o: { dir?: string; sessionStore?: unknown } = {}) =>
+            sdkGetSessionMessages(sid, (o.sessionStore ? o : { ...o, sessionStore: { load: async () => lines, append: async () => {} } }) as never)) as never,
+          listSubagents: (async () => []) as never,
+          getSubagentMessages: (async () => []) as never,
+        },
+      });
+      await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+      const c = await client((d.address() as AddressInfo).port);
+      const subscribe = async (firstPrompt: string) => {
+        await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+        await c.waitFor(isPart("user_text", firstPrompt));
+      };
+      return { d, c, id, file, add, turn, subscribe };
+    }
+
+    it("an external append after the window trimmed still appears, once and in order", { timeout: 20_000 }, async () => {
+      const { d, c, add, turn, subscribe } = await windowDaemon(3);
+      try {
+        turn(1, "initial one", "reply one");
+        turn(2, "initial two", "reply two");
+        turn(3, "initial three", "reply three");
+        await subscribe("turn-1");
+        await c.waitFor(isPart("user_text", "turn-3"));
+        // The first terminal CLI turn builds the window (a cold tail reads the whole file) and trims it to 3.
+        add("user", "turn-4", "from the terminal four");
+        add("assistant", "reply-4", "terminal reply four");
+        await c.waitFor(isPart("user_text", "turn-4"));
+        await quiet();
+        // A later append parses from the trimmed window's offset.
+        add("user", "turn-5", "from the terminal five");
+        add("assistant", "reply-5", "terminal reply five");
+        const five = (await c.waitFor(isPart("user_text", "turn-5"))) as Event;
+        await quiet();
+        expect(five.part).toMatchObject({ text: "from the terminal five" });
+        expect(events(c).filter((e) => e.part.id === "turn-4")).toHaveLength(1);
+        expect(events(c).filter((e) => e.part.id === "turn-5")).toHaveLength(1);
+        expect(events(c).filter((e) => e.part.id === "turn-1")).toHaveLength(1);
+      } finally {
+        d.close();
+      }
+    });
+
+    it("a rewind to a message older than the window still cuts the timeline at the common message", { timeout: 20_000 }, async () => {
+      const { d, c, add, turn, subscribe } = await windowDaemon(3);
+      try {
+        turn(1, "initial one", "reply one");
+        turn(2, "initial two", "reply two");
+        turn(3, "initial three", "reply three");
+        await subscribe("turn-1");
+        await c.waitFor(isPart("user_text", "turn-3"));
+        add("user", "turn-4", "from the terminal four");
+        add("assistant", "reply-4", "terminal reply four");
+        await c.waitFor(isPart("user_text", "turn-4"));
+        await quiet();
+        // The terminal CLI rewinds to the first prompt and appends its new branch; the common message lies outside the window.
+        add("user", "rewound", "after the rewind", { parent: "turn-1" });
+        add("assistant", "rewound-reply", "rewound reply");
+        const user = (await c.waitFor(isPart("user_text", "rewound"))) as Event;
+        const rewind = events(c).find((e) => e.part.type === "rewind") as Event | undefined;
+        expect(rewind?.part).toMatchObject({ userMessageId: "turn-2" });
+        expect(rewind!.seq).toBeLessThan(user.seq);
+        await quiet();
+        expect(events(c).filter((e) => e.part.id === "rewound")).toHaveLength(1);
+      } finally {
+        d.close();
+      }
+    });
+
+    it("a compaction summary after the window trimmed still shows as a divider, once", { timeout: 20_000 }, async () => {
+      const { d, c, add, turn, subscribe } = await windowDaemon(3);
+      try {
+        turn(1, "initial one", "reply one");
+        turn(2, "initial two", "reply two");
+        turn(3, "initial three", "reply three");
+        await subscribe("turn-1");
+        await c.waitFor(isPart("user_text", "turn-3"));
+        add("user", "turn-4", "from the terminal four");
+        add("assistant", "reply-4", "terminal reply four");
+        await c.waitFor(isPart("user_text", "turn-4"));
+        await quiet();
+        // What `claude -p "/compact" --resume <id>` appends.
+        add("user", "sum", "This session is being continued from a previous conversation.", { extra: { isCompactSummary: true } });
+        add("user", "cmd", "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>");
+        add("user", "out", "<local-command-stdout>Compacted</local-command-stdout>");
+        const divider = (await c.waitFor(isPart("compaction", "sum"))) as Event;
+        expect(divider.part).toMatchObject({ summary: "This session is being continued from a previous conversation." });
+        await quiet();
+        expect(events(c).filter((e) => e.part.id === "sum")).toHaveLength(1);
+      } finally {
+        d.close();
+      }
+    });
   });
 });
 

@@ -37,7 +37,7 @@ import { DeniedRetryError } from "./denied-retry.ts";
 import { answerPrompt, DETACHED_RESULT } from "./coordinator-question.ts";
 
 // The SDK-facing code lives in claude-engine.ts; these names stay importable from here.
-export { withQuery, openQuery, queuedQuery, listModels, transcriptModel, THROWAWAY_TIMEOUT_MS, CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, STALE_TURN_MS, INTERRUPT_GRACE_MS, BASH_BACKGROUND_WAIT_MS, type Transcript } from "./claude-engine.ts";
+export { withQuery, openQuery, queuedQuery, listModels, transcriptModel, THROWAWAY_TIMEOUT_MS, CLI_TURN_WAIT_MS, EXTERNAL_TURN_QUIET_MS, STALE_TURN_MS, INTERRUPT_GRACE_MS, BASH_BACKGROUND_WAIT_MS, type Transcript, type TranscriptWindow } from "./claude-engine.ts";
 
 type Listener = (e: Event) => void;
 type PermissionCard = { input: Record<string, unknown>; title?: string; onAllow?: () => void };
@@ -108,8 +108,8 @@ export type SessionOpts = Partial<Omit<SessionSettings, "agent">> & {
    * Read together with `claudeEnv` at every CLI start, so a CLI reports into the account it bills.
    */
   plan?: (cwd: string) => Pick<PlanTracker, "refresh" | "rateLimit" | "current">;
-  /** Reads the session's SDK transcript: its main chain and each subagent run's messages (sync()). */
-  readTranscript?: (id: string, cwd: string) => Promise<Transcript>;
+  /** Reads the session's SDK transcript: its main chain and each subagent run's messages (sync()). `anchor`: the last message the engine knows; `full`: forget the retained window and read the whole file. */
+  readTranscript?: (id: string, cwd: string, o?: { anchor?: string; full?: boolean }) => Promise<Transcript>;
   /** Whether a terminal CLI process still runs a turn of this session (its own report): the quiet time then ends no external turn. */
   cliTurnRunning?: (id: string) => boolean;
   /** The live Claude Code processes with the session open, idle too (transcript.ts cliHolders): `sdk` = an SDK started it (ours or another daemon's), else a terminal CLI. A quick compact in place refuses while another holds it. */

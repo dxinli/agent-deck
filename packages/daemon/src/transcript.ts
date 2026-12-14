@@ -77,19 +77,31 @@ function editsOf(run: SessionMessage[]): SessionMessage[] {
 /** Time slice of a JSONL parse before it yields to the event loop (GH-274: a 5 MB transcript parsed in one go blocked 30-120 ms). */
 export const PARSE_SLICE_MS = 8;
 
+/** Newest parsed entries a live mirror keeps (about four long turns plus a margin): one constant, tuned with the retained-bytes sample. */
+export const TRANSCRIPT_WINDOW_ENTRIES = 2000;
+
 /** Parsed lines of `buf` up to `end` (exclusive), unparsable and blank lines skipped; yields (setImmediate) after each `sliceMs` of work. */
 export async function parseJsonl(buf: Buffer, end = buf.length, sliceMs = PARSE_SLICE_MS): Promise<unknown[]> {
-  const out: unknown[] = [];
+  return (await parseJsonlAt(buf, end, sliceMs)).map((e) => e.entry);
+}
+
+/** One parsed line and the offset of its first byte in the file. */
+export type ParsedLine = { entry: unknown; start: number };
+
+/** `parseJsonl` with each line's start offset, added to `base` (the file offset `buf` was read from). */
+async function parseJsonlAt(buf: Buffer, end: number, sliceMs: number, base = 0): Promise<ParsedLine[]> {
+  const out: ParsedLine[] = [];
   let start = 0;
   let t = performance.now();
   while (start < end) {
     let nl = buf.indexOf(10, start);
     if (nl < 0 || nl > end) nl = end;
     const text = buf.toString("utf8", start, nl);
+    const at = start;
     start = nl + 1;
     if (text.trim()) {
       try {
-        out.push(JSON.parse(text));
+        out.push({ entry: JSON.parse(text), start: base + at });
       } catch {
         // Not JSON, or a line cut by a concurrent write.
       }
@@ -106,18 +118,79 @@ export async function parseJsonl(buf: Buffer, end = buf.length, sliceMs = PARSE_
  * Parsed lines of one JSONL file, read on from the last read's offset. A cut last line (a write in progress) waits for the
  * next read; a shorter or replaced file is read again from the start. Unparsable lines are skipped, as the SDK does.
  * Parsed in time slices (parseJsonl); overlapping reads run one after another.
- * ponytail: holds every entry in memory while the session is mirrored (a 43 MB transcript: ~100 MB heap).
+ * `maxEntries` (a live mirror) keeps only the newest parsed entries after `trim()`: watching a long session then costs a
+ * bounded window, not its whole history (a 43 MB transcript was ~100 MB of heap). The window remembers the file offset it
+ * starts at, so a sync can tell whether its chain begins after the last message the session knows.
  */
+export type JsonlTailOptions = {
+  /** Retained parsed entries (default: every entry, for a one-shot read the caller drops). */
+  maxEntries?: number;
+};
+
 export class JsonlTail {
   entries: SessionStoreEntry[] = [];
+  /** The file offset each entry of `entries` starts at, parallel to it. */
+  private starts: number[] = [];
   private offset = 0;
   private ino?: number;
   private chain: Promise<void> = Promise.resolve();
+  private readonly maxEntries?: number;
+
+  constructor(o: JsonlTailOptions = {}) {
+    this.maxEntries = o.maxEntries;
+  }
+
+  /** A window is active: entries past its budget are dropped after each sync. */
+  get windowed() {
+    return this.maxEntries !== undefined;
+  }
+
+  /** The file offset the retained window begins at (0: from the start of the file). */
+  get windowStart() {
+    return this.starts[0] ?? this.offset;
+  }
+
+  /** File bytes the retained window covers. */
+  retainedBytes() {
+    return this.entries.length ? this.offset - this.windowStart : 0;
+  }
+
+  /** Start offset of a retained entry, by its `uuid`; undefined when it was never read or has been trimmed. */
+  offsetOf(uuid: string) {
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const e = this.entries[i] as { uuid?: unknown } | null;
+      if (e && typeof e === "object" && e.uuid === uuid) return this.starts[i];
+    }
+    return undefined;
+  }
 
   read(file: string): Promise<void> {
     const run = this.chain.then(() => this.readNow(file));
     this.chain = run.catch(() => {});
     return run;
+  }
+
+  /** Forgets the retained entries and reads the file from its start again on the next `read()` (a fallback full read). */
+  reset(): Promise<void> {
+    const run = this.chain.then(() => this.clear());
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  private clear() {
+    this.entries.length = 0;
+    this.starts.length = 0;
+    this.offset = 0;
+  }
+
+  /** Drops the entries beyond the budget, oldest first: the window is the newest ones. */
+  trim() {
+    if (this.maxEntries === undefined) return;
+    const drop = this.entries.length - this.maxEntries;
+    if (drop > 0) {
+      this.entries.splice(0, drop);
+      this.starts.splice(0, drop);
+    }
   }
 
   private async readNow(file: string) {
@@ -126,7 +199,10 @@ export class JsonlTail {
     let end: number;
     try {
       const { size, ino } = await fh.stat();
-      if (size < this.offset || ino !== this.ino) Object.assign(this, { entries: [], offset: 0, ino });
+      if (size < this.offset || ino !== this.ino) {
+        Object.assign(this, { ino });
+        this.clear();
+      }
       if (size === this.offset) return;
       buf = Buffer.alloc(size - this.offset);
       const { bytesRead } = await fh.read(buf, 0, buf.length, this.offset);
@@ -135,8 +211,11 @@ export class JsonlTail {
     } finally {
       await fh.close();
     }
-    const parsed = await parseJsonl(buf, end + 1);
-    for (const e of parsed) this.entries.push(e as SessionStoreEntry);
+    const parsed = await parseJsonlAt(buf, end + 1, PARSE_SLICE_MS, this.offset);
+    for (const e of parsed) {
+      this.entries.push(e.entry as SessionStoreEntry);
+      this.starts.push(e.start);
+    }
     this.offset += end + 1;
   }
 

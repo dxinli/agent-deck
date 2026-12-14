@@ -126,7 +126,7 @@ export type ClaudeDeps = {
   projectsDir: string;
   /** The cached transcript scan. */
   transcripts(): Promise<Scanned>;
-  readTranscript(id: string, listedCwd: string): Promise<Transcript>;
+  readTranscript(id: string, listedCwd: string, o?: { keep?: boolean; full?: boolean; anchor?: string }): Promise<Transcript>;
   /** Transcript folders by session id, and the transcript stamps of the live mirror (set when a restore starts). */
   transcriptCwds: Map<string, string>;
   stamps: Map<string, string>;

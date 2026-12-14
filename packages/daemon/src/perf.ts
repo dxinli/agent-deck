@@ -40,6 +40,8 @@ export type PerfMonitor = {
   /** First-send marks of a browser (ms): known names and finite values 0..600000 only; off records nothing. */
   client(marks: Record<string, unknown>): void;
   span(name: PerfSpanName, parent?: PerfSpanHandle): PerfSpanHandle;
+  /** Bytes of parsed transcript entries retained for live mirrors (a gauge, not a histogram). */
+  retained(bytes: number): void;
   /** A child process of a seam that the diagnostics channel cannot see (worker thread). Returns the exit function. */
   child(o: { cmd: string; args?: readonly string[]; cwd?: string; thread: "main" | "worker" }): (exit: number | "error" | "signal") => void;
   /** A synchronous child process: its whole time blocks the event loop. */
@@ -134,6 +136,7 @@ export function createPerf(o: PerfOptions = {}): PerfMonitor {
     excessMax: number | undefined;
     memory: { at: number; rss: number; heapUsed: number; cpu?: number }[];
     worst: PerfWorst[];
+    retainedBytes?: number;
   };
   const fresh = (): Store => ({ handlers: new Map(), queue: new Map(), client: new Map(), spans: new Map(), children: new Map(), excess: newHistogram(), excessMax: undefined, memory: [], worst: [] });
   let st = fresh();
@@ -359,6 +362,9 @@ export function createPerf(o: PerfOptions = {}): PerfMonitor {
           }),
       };
     },
+    retained(bytes) {
+      if (on) st.retainedBytes = bytes;
+    },
     child(c) {
       if (!on) return NOOP_END;
       const t0 = now();
@@ -401,6 +407,7 @@ export function createPerf(o: PerfOptions = {}): PerfMonitor {
         children: sum(st.children),
         memory: st.memory.slice(),
         worst: st.worst.slice(),
+        ...(st.retainedBytes !== undefined && { retainedBytes: st.retainedBytes }),
         cost: { ownMs, wallMs: wallAcc + (on ? now() - enabledAt : 0) },
       };
     },

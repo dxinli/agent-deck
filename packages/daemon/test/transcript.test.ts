@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, writeSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionMessages, getSubagentMessages } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, tuiHolders } from "../src/transcript.ts";
 
@@ -77,6 +77,63 @@ describe("JsonlTail", () => {
     expect(tail.entries).toEqual([{ uuid: "z" }]);
   });
 
+  it("keeps the newest entries, and a later append parses after a trim", { tags: ["regression"] }, async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
+    writeFileSync(file, ["e1", "e2", "e3", "e4", "e5"].map((uuid) => line({ uuid })).join(""));
+    const tail = new JsonlTail({ maxEntries: 2 });
+    await tail.read(file);
+    tail.trim();
+    expect(tail.entries.map((e) => e.uuid)).toEqual(["e4", "e5"]);
+    // The offset bookkeeping survived the trim: the next read still starts after the last line read.
+    appendFileSync(file, line({ uuid: "e6" }));
+    await tail.read(file);
+    tail.trim();
+    expect(tail.entries.map((e) => e.uuid)).toEqual(["e5", "e6"]);
+  });
+
+  it("survives repeated trim and append cycles", { tags: ["regression"] }, async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
+    writeFileSync(file, line({ uuid: "e0" }));
+    const tail = new JsonlTail({ maxEntries: 2 });
+    await tail.read(file);
+    tail.trim();
+    for (let n = 1; n <= 6; n++) {
+      appendFileSync(file, line({ uuid: `e${n}` }));
+      await tail.read(file);
+      tail.trim();
+      expect(tail.entries.map((e) => e.uuid)).toEqual(n > 1 ? [`e${n - 1}`, `e${n}`] : ["e0", "e1"]);
+    }
+  });
+
+  it("a reset re-read returns every entry, as an untrimmed tail does", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
+    writeFileSync(file, ["a", "b", "c"].map((uuid) => line({ uuid })).join(""));
+    const untrimmed = new JsonlTail();
+    await untrimmed.read(file);
+    const windowed = new JsonlTail({ maxEntries: 1 });
+    await windowed.read(file);
+    windowed.trim();
+    expect(windowed.entries.map((e) => e.uuid)).toEqual(["c"]);
+    // The sync's fallback: forget the window and read the file from its start.
+    windowed.reset();
+    await windowed.read(file);
+    expect(windowed.entries).toEqual(untrimmed.entries);
+  });
+
+  it("knows where a retained entry starts and forgets a trimmed one", { tags: ["regression"] }, async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tail-")), "t.jsonl");
+    const text = line({ uuid: "a" }) + line({ uuid: "b" }) + line({ uuid: "c" });
+    writeFileSync(file, text);
+    const tail = new JsonlTail({ maxEntries: 2 });
+    await tail.read(file);
+    expect(tail.offsetOf("a")).toBe(0);
+    expect(tail.offsetOf("c")).toBe(Buffer.byteLength(line({ uuid: "a" }) + line({ uuid: "b" })));
+    tail.trim();
+    expect(tail.offsetOf("a")).toBeUndefined();
+    expect(tail.windowStart).toBe(Buffer.byteLength(line({ uuid: "a" })));
+    expect(tail.retainedBytes()).toBe(Buffer.byteLength(text) - tail.windowStart);
+  });
+
   it("as an SDK session store, gives getSessionMessages() the main chain the CLI's file holds", async () => {
     const id = "6f1d2c3b-4a5e-4f60-8a7b-9c8d7e6f5a4b";
     const at = "2026-10-04T10:00:00.000Z";
@@ -91,6 +148,24 @@ describe("JsonlTail", () => {
     await tail.read(file);
     const chain = await getSessionMessages(id, { dir: "/p", sessionStore: tail.store() });
     expect(chain.map((m) => m.uuid)).toEqual(["u1", "a1"]);
+  });
+
+  it("as a subagent run store, gives getSubagentMessages() the run's chain from the retained window", { tags: ["contract"] }, async () => {
+    const id = "6f1d2c3b-4a5e-4f60-8a7b-9c8d7e6f5a4b";
+    const base = { sessionId: id, isSidechain: true, timestamp: "2026-10-04T10:00:00.000Z", cwd: "/p" };
+    const file = join(mkdtempSync(join(tmpdir(), "tail-")), "agent-ab12.jsonl");
+    writeFileSync(
+      file,
+      line({ ...base, type: "user", uuid: "su1", parentUuid: null, message: { role: "user", content: "do it" } }) +
+        line({ ...base, type: "assistant", uuid: "sa1", parentUuid: "su1", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "done" }], stop_reason: "end_turn" } }) +
+        line({ type: "agent_metadata", uuid: "meta", sessionId: id, toolUseId: "toolu_x", parentAgentId: null }),
+    );
+    const tail = new JsonlTail({ maxEntries: 2 });
+    await tail.read(file);
+    tail.trim();
+    // The window keeps the newest two lines (the reply and the metadata): the chain it yields starts there.
+    const chain = await getSubagentMessages(id, "ab12", { sessionStore: tail.store() });
+    expect(chain.map((m) => m.uuid)).toEqual(["sa1"]);
   });
 });
 
