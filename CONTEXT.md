@@ -88,7 +88,7 @@ A subscribe of a Session that a tab, the URL hash or an Aside shows. The Daemon 
 _Avoid_: lock, pin (pin = a pinned tab)
 
 **Background follow**:
-A subscribe without Hold (`background`): the page keeps the view and the unread marker of a Session no tab shows, and the Session may be idle-closed. Closing a tab of a live Session leaves a Background follow.
+A subscribe without Hold (`background`): the page keeps the view and the unread marker of a Session no tab shows, and the Session may be idle-closed. Closing a tab of a live Session leaves a Background follow. Once the list says the Session is idle and not live, the view is unread-free and no tab, Aside or hash shows it, the next applied list releases it (view and feed); a Session that becomes live again is followed again.
 _Avoid_: passive subscribe
 
 **Project**:
@@ -132,7 +132,13 @@ One user prompt and everything it causes, ending with a turn result or an interr
 _Avoid_: exchange, round
 
 **Page**:
-Whole turns of a session's timeline, newest first. A session opens with its latest page; the client loads older ones on scroll up.
+Whole turns of a session's timeline, newest first. A session opens with its latest page; the client loads older ones on scroll up. A background view keeps only its newest page; a shown view keeps a few pages around it and fetches a dropped one again when the user scrolls back.
+
+**Page segment**:
+One loaded page in a view's history, from its first part to the next segment's first part. The view keeps a stack of segment boundaries; a shown view keeps four segments (the newest plus three older), a background view one.
+
+**Boundary cursor**:
+The cursor at the bottom of a loaded page segment. It is kept when the page budget drops the segment, so a later scroll-up fetches the same page again.
 
 **Cursor**:
 Where a page ends: the id of the oldest loaded turn start and its first seq. The next older page is requested with it.
