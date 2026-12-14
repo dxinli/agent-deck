@@ -2177,6 +2177,30 @@ describe("idle close: holds and background follows", () => {
     expect(sent.some((m) => m.type === "session.unsubscribe")).toBe(false);
   });
 
+  it("a list reply releases an idle background Session's view and unsubscribes it; opening it again subscribes", async () => {
+    const saved = replies["session.list"];
+    try {
+      await closeActive();
+      expect(subscribes()).toContainEqual(expect.objectContaining({ sessionId: ID, background: true }));
+      sent.length = 0;
+      const idle = { ...session, state: "idle" as const, live: false as const };
+      replies["session.list"] = { sessions: [idle], projects: ["/p/demo"] };
+      await sessionsChanged({ type: "sessions.changed" }); await settleDom();
+      await act(async () => {});
+      expect(sent).toContainEqual({ type: "session.unsubscribe", sessionId: ID });
+      expect(subscribes().filter((m) => m.sessionId === ID)).toEqual([]);
+      // Showing it again follows it with a hold.
+      sent.length = 0;
+      el.querySelector<HTMLElement>(`[data-testid="sidebar"] [data-session-id="${ID}"]`)!.click(); await settleDom();
+      await act(async () => {});
+      const again = subscribes().filter((m) => m.sessionId === ID);
+      expect(again).toHaveLength(1);
+      expect(again[0]!.background).toBeUndefined();
+    } finally {
+      replies["session.list"] = saved;
+    }
+  });
+
   it("closing the tab of a closed session unsubscribes it and drops its view", async () => {
     const restore = await remount({ "session.list": { sessions: [{ ...session, state: "closed" }], projects: ["/p/demo"] } });
     try {
