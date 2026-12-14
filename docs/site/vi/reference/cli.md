@@ -58,6 +58,7 @@ Chỉ có dưới dạng biến môi trường:
 | Biến | Mặc định | Chức năng |
 | --- | --- | --- |
 | `CLAUDE_UI_IDLE_CLOSE_MINUTES` | `10` | Đóng tiến trình Claude của phiên rảnh mà không tab nào hiển thị sau số phút này. `0` = không bao giờ. Prompt tiếp theo sẽ tiếp tục phiên. |
+| `CLAUDE_UI_IDLE_RELEASE_MINUTES` | `10` | Sau khi tiến trình Claude của phiên rảnh đã đóng, giải phóng lịch sử trong bộ nhớ sau thêm số phút này. Dòng vẫn còn; lần đăng ký xem hoặc prompt tiếp theo khôi phục nó từ transcript. `0` = không bao giờ (kể cả khi đóng khi rảnh là `0`). |
 | `CLAUDE_UI_UPDATE_REGISTRY` | npm | Bản sao registry npm dùng cho cập nhật. Phải là `https://` (`http://` thuần chỉ trên localhost). |
 | `CLAUDE_UI_CLAUDE_BIN` | bản đi kèm | Đường dẫn tới một binary Claude Code khác. |
 

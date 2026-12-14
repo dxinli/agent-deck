@@ -1029,6 +1029,18 @@ export function createOrchestration(deps: OrchestrationDeps) {
     waitingOnWorkers,
     holdIn,
     treeBusy,
+    /**
+     * Why session `id` must stay loaded in memory (docs/spec.md "Release"): a worker below is starting or
+     * working, a worker_start of it is in flight, its unread worker events wait for a `worker_wait`, or a keep-warm turn
+     * runs. Undefined: release may drop its in-memory history; the links stay.
+     */
+    releaseBlocker(id: string) {
+      if (waitingOnWorkers(id)) return "a worker is starting, running or waiting for input";
+      if (starting.has(id)) return "worker_start in flight";
+      if ((queues.get(id) ?? []).length) return "unread worker events";
+      if (warming.has(id)) return "keep-warm turn running";
+      return undefined;
+    },
     /** The idle close dropped the CLI of session `id`: see wake. */
     released: wake,
     /** `live` of session `id` changed (GH-852): a CLI that closed while its worker waited is reported. */

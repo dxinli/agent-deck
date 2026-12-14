@@ -1403,6 +1403,14 @@ export class ClaudeSession implements EngineSession {
     return this.session.isLive() && this.session.currentState() === "idle" && !this.session.pendingCount() && !this.rewinding && !this.bashRun && !this.externalTurn && !this.cliTurn && !this.compactingInPlace;
   }
 
+  /** Release of an idle Session's in-memory history (docs/spec.md "Release"): Engine work that keeps no turn open. */
+  releaseBlocker() {
+    if (this.rewinding) return "a rewind runs";
+    if (this.syncing) return "a transcript sync runs";
+    if (this.compactingInPlace) return "a quick compact runs";
+    return this.heldBy(true);
+  }
+
   /** A quick compact in place runs (`compactInPlace`): prompts wait in the queue. */
   private compactingInPlace = false;
 

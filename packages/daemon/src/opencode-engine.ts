@@ -1712,6 +1712,8 @@ class OpenCodeSession implements EngineSession {
   /** A background subagent (task with `background`) still runs: the session shows as working while it is idle. */
   working = () => this.mapper.backgroundRunning() || this.bgInline.size > 0;
   takesQueued = () => this.session.currentState() === "idle" && this.session.pendingCount() === 0 && !this.compactingInPlace;
+  /** Release of an idle Session's in-memory history (docs/spec.md "Release"): a sync or a command in flight. */
+  releaseBlocker = () => (this.resyncing ? "a transcript sync runs" : this.shellRun ? "a shell command runs" : this.compactingInPlace ? "a quick compact runs" : undefined);
 
   /** A quick compact in place runs (`compactInPlace`): prompts wait in the queue. */
   private compactingInPlace = false;

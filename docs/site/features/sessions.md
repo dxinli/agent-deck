@@ -76,5 +76,6 @@ On a phone, tap the tab switcher to see all tabs. Swipe a row left to close it. 
 - A session whose transcript file was deleted outside claude-ui leaves the list and its tab closes, as after **Delete…**.
 - `/clear` (or `/reset`, `/new`) starts a fresh session in the same tab and keeps what you typed.
 - **Idle close:** a session that no tab shows closes its Claude process after 10 minutes idle. It stays in the list. The next prompt resumes it. Change the time with [`CLAUDE_UI_IDLE_CLOSE_MINUTES`](../reference/cli#environment-variables).
+- **Idle release:** ten minutes after an idle session's Claude process closes, claude-ui drops the session's in-memory history to give memory back, while its row stays. Opening the session or sending a prompt restores it from the transcript. Change the time with [`CLAUDE_UI_IDLE_RELEASE_MINUTES`](../reference/cli#environment-variables); `0` = never.
 - Change how tabs group (by project, by worktree, or none) and turn on **Compact tabs** in [Settings › Layout › Tabs](../reference/settings#tabs).
 - Sidebar grouping **Worktree** and **Project** (also in the sidebar options menu), and "Show only sessions that need attention", are in [Settings › Layout › Sidebar](../reference/settings#sidebar).

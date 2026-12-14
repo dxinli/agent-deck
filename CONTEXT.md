@@ -97,7 +97,10 @@ The tabs of this browser window with their order, pins, split, Docked sessions, 
 _Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
 
 **Idle close**:
-The daemon ends the CLI process of an idle session no tab holds after a set time; the Session and its history stay and the next prompt resumes it.
+The daemon ends the CLI process of an idle session no tab holds after a set time; the Transcript and the list row stay, and the next prompt resumes it. See Release.
+
+**Release**:
+After an Idle close and a further grace, the daemon drops an idle Session's in-memory history (the Session object, its event log and part index). The list row, its settings and its links stay. The next subscribe or prompt restores the Session from its Transcript, as after a daemon restart, and the next prompt resumes the same conversation. A Session that any in-memory feature still needs, or one without a Transcript, is not released.
 
 **Hold**:
 A subscribe of a Session that a tab, the URL hash or an Aside shows. The Daemon keeps the CLI of a held Session (see Idle close). The page records a Hold when it gives the command, not when the reply arrives.

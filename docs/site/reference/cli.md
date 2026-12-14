@@ -58,6 +58,7 @@ Only as environment variables:
 | Variable | Default | Does |
 | --- | --- | --- |
 | `CLAUDE_UI_IDLE_CLOSE_MINUTES` | `10` | Close the Claude process of an idle session that no tab shows after this many minutes. `0` = never. The next prompt resumes it. |
+| `CLAUDE_UI_IDLE_RELEASE_MINUTES` | `10` | After an idle session's Claude process closed, drop its in-memory history after this many minutes more. The row stays; the next subscribe or prompt restores it from the transcript. `0` = never (also while idle close is `0`). |
 | `CLAUDE_UI_UPDATE_REGISTRY` | npm | An npm registry mirror for updates. Must be `https://` (plain `http://` only on localhost). |
 | `CLAUDE_UI_CLAUDE_BIN` | the bundled one | Path to a different Claude Code binary. |
 
