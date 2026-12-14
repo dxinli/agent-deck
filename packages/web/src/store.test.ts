@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { partHash, type Event, type Part } from "@claude-ui/protocol";
-import { applyEvent, emptySession, hitKey, quickCompactGate, partOf, shownState, tabState, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, withHeads, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, foldEvents, hitKey, quickCompactGate, partOf, SHOWN_SEGMENTS, shownState, tabState, trimPages, wholeParts, withoutResultText, lastTextOf, stepCountOf, withArtifacts, withEdits, withPage, withSubscribe, withHeads, knownOf, MISSING_REFS, type SessionView } from "./store.ts";
 import type { SessionInfo, Snapshot } from "@claude-ui/protocol";
 
 const ev = (seq: number, part: Part): Event => ({ type: "event", sessionId: "s", seq, part });
@@ -582,5 +582,137 @@ describe("withHeads (GH-1192)", () => {
     expect(s.todos).toHaveLength(1);
     expect(s.lastSeq).toBe(7);
     expect(s.order).toEqual(["a"]);
+  });
+});
+
+describe("foldEvents", () => {
+  const unfold = (base: SessionView, events: Event[]) => events.reduce((v, e) => applyEvent(v, e), base);
+  const user = (id: string): Part => ({ type: "user_text", id, text: id, images: [] });
+  const base = (over: Partial<SessionView> = {}): SessionView => ({
+    ...emptySession(),
+    order: ["u1", "a1"],
+    parts: new Map<string, Part>([
+      ["u1", user("u1")],
+      ["a1", text("a1", "one")],
+    ]),
+    lastSeq: 2,
+    ...over,
+  });
+
+  it("folds streamed text updates and new parts exactly like one event after the other", () => {
+    const start = base();
+    const events = [ev(3, text("a1", "one two")), ev(4, text("a2", "next")), ev(5, text("a1", "one two three")), ev(6, user("u2"))];
+    const folded = foldEvents(start, events);
+    expect(folded).toEqual(unfold(start, events));
+    expect(folded.order).toEqual(["u1", "a1", "a2", "u2"]);
+    expect(folded.parts.get("a1")).toMatchObject({ text: "one two three" });
+    // The base view is untouched (the batch is not applied in place).
+    expect(start.parts.get("a1")).toMatchObject({ text: "one" });
+  });
+
+  it("folds a retract and a rewind in the middle of the batch like one by one", () => {
+    const start = base({ order: ["u1", "a1", "u2", "a2"], parts: new Map([["u1", user("u1")], ["a1", text("a1", "one")], ["u2", user("u2")], ["a2", text("a2", "two")]]) });
+    const retract = [ev(3, text("a2", "two more")), ev(4, { type: "retract", id: "r", partIds: ["a1"] }), ev(5, text("a3", "three"))];
+    expect(foldEvents(start, retract)).toEqual(unfold(start, retract));
+    const rewind = [ev(3, text("a2", "two more")), ev(4, { type: "rewind", id: "r", userMessageId: "u2" }), ev(5, text("a3", "three"))];
+    expect(foldEvents(start, rewind)).toEqual(unfold(start, rewind));
+    expect(foldEvents(start, rewind).order).toEqual(["u1", "a1", "a3"]);
+  });
+
+  it("folds an aux update, head events and events at or below the view's seq like one by one", () => {
+    const run: Part = { type: "subagent", id: "r1", toolUseId: "r1", description: "d", status: "running", startedAt: 1 };
+    const start = base({ older: { before: "u1", pos: 5 }, aux: [{ part: run, pos: 1 }] });
+    const events: Event[] = [
+      ev(1, text("old", "ignored")),
+      { ...ev(2, text("a1", "ignored too")), pos: 0 },
+      ev(3, text("a1", "live")),
+      { ...ev(4, { ...run, status: "done" } as Part), pos: 1 },
+      ev(5, { type: "session_state", id: "st", state: "running" }),
+      ev(6, text("a2", "stream")),
+      ev(7, text("a2", "stream more")),
+    ];
+    const folded = foldEvents(start, events);
+    expect(folded).toEqual(unfold(start, events));
+    expect(folded.state).toBe("running");
+    expect(folded.aux[0]!.part).toMatchObject({ status: "done" });
+    expect(folded.order).toEqual(["u1", "a1", "a2"]);
+  });
+});
+
+describe("trimPages", () => {
+  const user = (id: string): Part => ({ type: "user_text", id, text: id, images: [] });
+  const ids = ["u1", "u2", "u3", "u4", "u5"];
+  const fiveSegments = (): SessionView => ({
+    ...emptySession(),
+    logEpoch: "e1",
+    lastSeq: 50,
+    order: ids,
+    parts: new Map(ids.map((id) => [id, user(id)])),
+    // Newest first: the bottom of the newest segment is u5, then u4, ...; u1 is the oldest segment's bottom.
+    boundaries: [
+      { before: "u5", pos: 50 },
+      { before: "u4", pos: 40 },
+      { before: "u3", pos: 30 },
+      { before: "u2", pos: 20 },
+    ],
+    older: { before: "u1", pos: 10 },
+  });
+
+  it("a shown view keeps the newest segment and three older ones, and the dropped boundary restores the same parts", () => {
+    const v = fiveSegments();
+    const t = trimPages(v, SHOWN_SEGMENTS);
+    expect(t.order).toEqual(["u2", "u3", "u4", "u5"]);
+    expect([...t.parts.keys()]).toEqual(["u2", "u3", "u4", "u5"]);
+    expect(t.older).toEqual({ before: "u2", pos: 20 });
+    expect(t.boundaries).toEqual([
+      { before: "u5", pos: 50 },
+      { before: "u4", pos: 40 },
+      { before: "u3", pos: 30 },
+    ]);
+    // A scroll-up with the preserved cursor brings the dropped page back, as the first load did.
+    const back = withPage(t, "u2", { parts: [user("u1")], older: { before: "u1", pos: 10 } });
+    expect(back.order).toEqual(v.order);
+    expect(back.older).toEqual(v.older);
+    expect(back.boundaries).toEqual(v.boundaries);
+  });
+
+  it("a background view keeps only the newest segment", () => {
+    const t = trimPages(fiveSegments(), 1);
+    expect(t.order).toEqual(["u5"]);
+    expect(t.older).toEqual({ before: "u5", pos: 50 });
+    expect(t.boundaries).toEqual([]);
+    const back = withPage(t, "u5", { parts: [user("u4")], older: { before: "u4", pos: 40 } });
+    expect(back.order).toEqual(["u4", "u5"]);
+    expect(back.older).toEqual({ before: "u4", pos: 40 });
+  });
+
+  it("a dropped segment's subagent runs, background shells and plan move to aux", () => {
+    const run: Part = { type: "subagent", id: "u2", toolUseId: "u2", description: "d", status: "done", startedAt: 1 };
+    const plan: Part = { type: "tool_call", id: "u3", toolUseId: "u3", tool: "ExitPlanMode", input: {}, status: "done" };
+    const shell: Part = { type: "tool_call", id: "u1", toolUseId: "u1", tool: "Bash", input: { run_in_background: true }, status: "running", shell: "background" };
+    const v = fiveSegments();
+    v.parts = new Map([...v.parts, ["u1", shell], ["u2", run], ["u3", plan]]);
+    const t = trimPages(v, 1);
+    expect(wholeParts(t).map((p) => p.id)).toEqual(["u1", "u2", "u3", "u5"]);
+    // Scrolling up one page at a time: the newest dropped page loads first; the still-unloaded run, shell and plan stay in the aggregates.
+    const partial = withPage(t, "u5", { parts: [user("u4")], older: { before: "u4", pos: 40 } });
+    expect(wholeParts(partial).map((p) => p.id)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
+    // Fetching the rest loads those parts again; the aux copies go, with no duplicate in the aggregates.
+    const back = withPage(partial, "u4", { parts: [shell, run, plan], older: { before: "u1", pos: 10 } });
+    expect(wholeParts(back).map((p) => p.id)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
+  });
+
+  it("a view within the budget keeps its pages and cursor", () => {
+    const v = fiveSegments();
+    const t = trimPages(v, 5);
+    expect(t.order).toEqual(v.order);
+    expect(t.older).toEqual(v.older);
+    expect(trimPages({ ...v, boundaries: undefined }, 1).order).toEqual(v.order);
+  });
+
+  it("a rewind or retract clears the boundary stack", () => {
+    const v = fiveSegments();
+    expect(applyEvent(v, ev(51, { type: "rewind", id: "r", userMessageId: "u1" })).boundaries).toEqual([]);
+    expect(applyEvent(v, ev(51, { type: "retract", id: "r", partIds: ["u5"] })).boundaries).toEqual([]);
   });
 });
