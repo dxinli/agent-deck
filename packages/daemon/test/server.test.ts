@@ -2782,6 +2782,8 @@ describe("daemon", () => {
       query: fakeQuery as never,
       projectsDir,
       listCache: true,
+      // A walk per list: this test is about patchScan, not the stamp's reuse window.
+      listStamp: { ttlMs: 0 },
       modelListWaitMs: 0,
       history: {
         listSessions: (async () => (scans++, [entry(A)])) as never,
@@ -2818,6 +2820,113 @@ describe("daemon", () => {
       writeFileSync(join(projectsDir, "-q", `${A}.jsonl`), "{}\n");
       await ids();
       expect(scans).toBe(2);
+    } finally {
+      d.close();
+    }
+  });
+
+  // The real TUI manager reads the user's registry and broadcasts sessions.changed on its own schedule: quiet for the list-cache tests.
+  const quietTui = {
+    create: async () => undefined,
+    attach: () => ({ scrollback: "" }),
+    detach() {},
+    detachAll() {},
+    terminal: () => undefined,
+    list: () => [],
+    hook: () => "ok" as const,
+    transcript: async () => ({ parts: [] }),
+    hooksReady() {},
+    sessionCwd: () => undefined,
+    start: async () => {},
+    ready: Promise.resolve(),
+    restart: async () => ({ session: {} }),
+    rename: () => undefined,
+    delete: async () => undefined,
+    onFifoChunk() {},
+    close() {},
+    closeProcess() {},
+    adapter: {},
+  };
+
+  it("reuses the transcript change stamp for one window: a transcript written by a terminal CLI shows on the first list after it", { tags: ["regression"] }, async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+    const dir = join(projectsDir, "-p");
+    mkdirSync(dir);
+    const A = "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    const B = "5b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    writeFileSync(join(dir, `${A}.jsonl`), "{}\n");
+    const entry = (sid: string) => ({ sessionId: sid, summary: `title ${sid.slice(0, 1)}`, lastModified: 1, cwd: webRoot });
+    let clock = 0;
+    const d = createDaemon({
+      webRoot,
+      token,
+      roots: [webRoot],
+      query: fakeQuery as never,
+      projectsDir,
+      listCache: true,
+      listStamp: { ttlMs: 1000, now: () => clock },
+      modelListWaitMs: 0,
+      tui: quietTui as never,
+      history: {
+        listSessions: (async () => [entry(A)]) as never,
+        getSessionInfo: (async (sid: string) => entry(sid)) as never,
+        getSessionMessages: (async () => []) as never,
+      },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "project.open", cwd: webRoot });
+      const ids = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string }[] } }).result.sessions.map((s) => s.id);
+      expect(await ids()).toEqual([A]);
+      writeFileSync(join(dir, `${B}.jsonl`), "{}\n");
+      expect(await ids()).toEqual([A]);
+      clock += 1000;
+      expect((await ids()).sort()).toEqual([A, B].sort());
+    } finally {
+      d.close();
+    }
+  });
+
+  it("a Session the daemon creates shows at once, and one it deletes leaves the list at once, inside the stamp window", { tags: ["regression"] }, async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "projects-"));
+    const dir = join(projectsDir, "-p");
+    mkdirSync(dir);
+    const A = "4b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b";
+    writeFileSync(join(dir, `${A}.jsonl`), "{}\n");
+    const info = { sessionId: A, summary: "title", lastModified: 1, cwd: webRoot };
+    let listed = true;
+    const d = createDaemon({
+      webRoot,
+      token,
+      roots: [webRoot],
+      query: fakeQuery as never,
+      projectsDir,
+      listCache: true,
+      listStamp: { ttlMs: 60_000, now: () => 0 },
+      modelListWaitMs: 0,
+      tui: quietTui as never,
+      history: {
+        listSessions: (async () => (listed ? [info] : [])) as never,
+        getSessionInfo: (async (sid: string) => (sid === A && listed ? info : undefined)) as never,
+        getSessionMessages: (async () => []) as never,
+        deleteSession: (async (sid: string) => {
+          listed = false;
+          rmSync(join(dir, `${sid}.jsonl`));
+        }) as never,
+      },
+    });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      await c.request({ type: "project.open", cwd: webRoot });
+      const ids = async () => ((await c.request({ type: "session.list" })) as { result: { sessions: { id: string }[] } }).result.sessions.map((s) => s.id);
+      expect(await ids()).toEqual([A]);
+      const made = (await c.request({ type: "session.create", cwd: webRoot })) as { result: { session: { id: string } } };
+      expect(await ids()).toContain(made.result.session.id);
+      expect(await c.request({ type: "session.delete", sessionId: A })).toMatchObject({ type: "reply" });
+      const left = await ids();
+      expect(left).toEqual([made.result.session.id]);
     } finally {
       d.close();
     }

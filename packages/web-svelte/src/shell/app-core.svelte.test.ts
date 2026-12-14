@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -272,5 +272,32 @@ describe("session list versions (GH-767)", () => {
     await settle();
     expect(listReqs().length - n).toBe(2);
     expect(most).toBe(1);
+  });
+});
+
+describe("list refresh coalescing", () => {
+  const listReqs = () => sent.filter((m) => m.type === "session.list").length;
+  const live = (seq: number, state: string) => emit({ type: "event", sessionId: ID, seq, part: { type: "session_state", id: `s${seq}`, state } });
+
+  it("a burst of live state changes asks once after the window; a sessions.changed asks at once", async () => {
+    await mountPage();
+    sent.length = 0;
+    live(1, "running");
+    live(2, "idle");
+    await settle();
+    expect(listReqs()).toBe(0);
+    await settle(350);
+    expect(listReqs()).toBe(1);
+    sessionsChanged({ type: "sessions.changed" });
+    await settle();
+    expect(listReqs()).toBe(2);
+  });
+
+  it("a reconnect resync does not wait for the window", async () => {
+    await mountPage();
+    sent.length = 0;
+    reconnect();
+    await settle();
+    expect(listReqs()).toBe(1);
   });
 });

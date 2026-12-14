@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionInfo, listSessions } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it } from "vitest";
-import { FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
+import { createTranscriptStampCache, FIRST_TAIL_BYTES, lastEntryTime, listSessionsOffThread, patchScan, scanThreadConfig, transcriptStamp } from "../src/session-scan.ts";
 
 const N_HEAVY = 400;
 const HEAP_CAP_MB = 48;
@@ -191,6 +191,62 @@ describe("session-scan", () => {
     writeFileSync(join(dir, "-tmp-p", "5b2c3d4e-5f60-4718-8a9b-000000000000.jsonl"), "{}\n");
     expect(await stamp(dir)).not.toBe(c);
     expect(await transcriptStamp(join(root, "none"))).toBeUndefined();
+  });
+
+  describe("createTranscriptStampCache", () => {
+    const stampOf = (n: number) => new Map([["-p/a.jsonl", `${n}:${n}`]]);
+
+    it("reuses a walk inside the window, walks again after it, and drops the reuse on invalidate", async () => {
+      let clock = 0;
+      let walks = 0;
+      const cache = createTranscriptStampCache({ ttlMs: 1000, now: () => clock, walk: async () => (walks++, stampOf(walks)) });
+      expect(await cache.stamp("/projects")).toEqual(stampOf(1));
+      clock = 999;
+      expect(await cache.stamp("/projects")).toEqual(stampOf(1));
+      expect(walks).toBe(1);
+      clock = 1000;
+      expect(await cache.stamp("/projects")).toEqual(stampOf(2));
+      expect(walks).toBe(2);
+      cache.invalidate();
+      expect(await cache.stamp("/projects")).toEqual(stampOf(3));
+      expect(walks).toBe(3);
+    });
+
+    it("shares one walk between concurrent lists", async () => {
+      let walks = 0;
+      let release: (() => void) | undefined;
+      const cache = createTranscriptStampCache({ walk: () => (walks++, new Promise((r) => (release = () => r(stampOf(walks))))) });
+      const [a, b] = [cache.stamp("/projects"), cache.stamp("/projects")];
+      expect(walks).toBe(1);
+      release!();
+      expect(await a).toEqual(stampOf(1));
+      expect(await b).toEqual(stampOf(1));
+      expect(walks).toBe(1);
+    });
+
+    it("does not keep a walk that was in flight when it was invalidated", async () => {
+      let walks = 0;
+      const gates: (() => void)[] = [];
+      const cache = createTranscriptStampCache({
+        walk: () =>
+          new Promise((r) => {
+            const n = ++walks;
+            gates.push(() => r(stampOf(n)));
+          }),
+      });
+      const stale = cache.stamp("/projects");
+      cache.invalidate();
+      gates[0]!();
+      await stale;
+      const fresh = cache.stamp("/projects");
+      expect(walks).toBe(2);
+      gates[1]!();
+      expect(await fresh).toEqual(stampOf(2));
+    });
+
+    it("returns undefined for a missing transcript folder", async () => {
+      expect(await createTranscriptStampCache().stamp(join(tmpdir(), "no-such-projects"))).toBeUndefined();
+    });
   });
 
   it("lastEntryTime finds the last user or assistant entry in the last 32 KB", { tags: ["regression"] }, async () => {

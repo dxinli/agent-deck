@@ -132,8 +132,10 @@ export const listSessionsOffThread: typeof listSessions = (options) => {
   });
 };
 
+export type TranscriptStamp = Map<string, string> | undefined;
+
 /** `size:mtime` of every transcript under `projectsDir` by `<project dir>/<file>`, read without blocking the event loop; undefined when unreadable. */
-export async function transcriptStamp(projectsDir: string): Promise<Map<string, string> | undefined> {
+export async function transcriptStamp(projectsDir: string): Promise<TranscriptStamp> {
   try {
     const parts = new Map<string, string>();
     for (const dir of (await readdir(projectsDir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -147,6 +149,49 @@ export async function transcriptStamp(projectsDir: string): Promise<Map<string, 
   } catch {
     return undefined;
   }
+}
+
+/** How long a change stamp may be reused (ms). Short: the stamp decides whether the whole session list scan is fresh. */
+export const TRANSCRIPT_STAMP_TTL_MS = 1_000;
+
+/**
+ * The change stamp of a transcript folder, reused within `ttlMs` and shared by concurrent calls. `session.list` runs on every
+ * live state change and each stamp walk stats every transcript (about 14 ms for 137 transcripts, linear in the folder's size),
+ * so a walk per list pays that cost several times per turn. `invalidate()` drops the reuse: the daemon calls it for every change
+ * it makes itself (a Session loaded or deleted, a project or worktree added or removed), so those show at once; a change made
+ * elsewhere (a terminal CLI writing a transcript) shows on the first list after the window. `now` and `walk` are test seams.
+ */
+export function createTranscriptStampCache(opts: { ttlMs?: number; now?: () => number; walk?: (projectsDir: string) => Promise<TranscriptStamp> } = {}) {
+  const ttlMs = opts.ttlMs ?? TRANSCRIPT_STAMP_TTL_MS;
+  const now = opts.now ?? Date.now;
+  const walk = opts.walk ?? transcriptStamp;
+  let cached: { dir: string; at: number; stamp: TranscriptStamp } | undefined;
+  /** The walk running now: concurrent calls within one window share it, and `gen` drops it when invalidate() ran meanwhile. */
+  let flight: { dir: string; gen: number; stamp: Promise<TranscriptStamp> } | undefined;
+  let gen = 0;
+  return {
+    stamp(dir: string): Promise<TranscriptStamp> {
+      if (cached?.dir === dir && now() - cached.at < ttlMs) return Promise.resolve(cached.stamp);
+      if (flight?.dir === dir && flight.gen === gen) return flight.stamp;
+      const started = gen;
+      const stamp = walk(dir).then((value) => {
+        // A walk invalidated meanwhile is not kept: it started before the change and may name a transcript that is gone now.
+        if (started === gen) cached = { dir, at: now(), stamp: value };
+        return value;
+      });
+      const done = () => {
+        if (flight?.stamp === stamp) flight = undefined;
+      };
+      stamp.then(done, done);
+      flight = { dir, gen: started, stamp };
+      return stamp;
+    },
+    invalidate() {
+      gen++;
+      cached = undefined;
+      flight = undefined;
+    },
+  };
 }
 
 /** Bytes read first from a transcript's end; most last messages are in it. */

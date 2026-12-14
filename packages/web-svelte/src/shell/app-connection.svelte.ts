@@ -32,6 +32,9 @@ import type { ModelInfo } from "@claude-ui/protocol";
 import type { ModelFooterProps } from "@/composer/toolbar.types.ts";
 import type { SessionView } from "@web/store.ts";
 
+/** Live state changes ask for the session list through this trailing window: a burst in a turn makes one request and one render. */
+export const LIST_REFRESH_COALESCE_MS = 300;
+
 export function createConn(app: App): ConnSlice {
   let client = $state.raw<Client>();
   let status = $state.raw<ConnectionStatus>("reconnecting");
@@ -86,6 +89,8 @@ export function createConn(app: App): ConnSlice {
   /** One list request in flight, at most one more queued behind it: concurrent triggers share it, so replies cannot arrive out of order. */
   let listFlight: Promise<void> | undefined;
   let listQueued: Promise<void> | undefined;
+  /** Pending incidental refresh (a live state change or a title refresh), trailing `LIST_REFRESH_COALESCE_MS`. */
+  let refreshSoon: ReturnType<typeof setTimeout> | undefined;
   const linksCache = new Map<string, AgentLinks>();
 
   const lbl = labels();
@@ -174,8 +179,19 @@ export function createConn(app: App): ConnSlice {
   );
 
   function refreshList(): Promise<void> {
+    // An immediate request (sessions.changed, a settings change, a resync, focus) subsumes a pending incidental one.
+    if (refreshSoon !== undefined) (clearTimeout(refreshSoon), (refreshSoon = undefined));
     if (!listFlight) return (listFlight = loadList().finally(() => (listFlight = undefined)));
     return (listQueued ??= listFlight.then(() => ((listQueued = undefined), refreshList())));
+  }
+
+  /** A live state change's list is incidental: one trailing request per window, so a burst of state events lists once. */
+  function refreshListSoon() {
+    if (refreshSoon !== undefined) return;
+    refreshSoon = setTimeout(() => {
+      refreshSoon = undefined;
+      void refreshList();
+    }, LIST_REFRESH_COALESCE_MS);
   }
 
   /** Sets everything a list reply (or the cached list, `gen` undefined) shows. A real reply (`gen`) also closes the tabs of a removed project and decides the guide. */
@@ -304,7 +320,7 @@ export function createConn(app: App): ConnSlice {
     for (const f of effects) {
       if (f.type === "clearMoved") app.ws.follow(f.from, f.to);
       else if (f.type === "notify" || f.type === "offerPush" || f.type === "offerContextBreakdown") app.alerts.effect(f);
-      else void refreshList();
+      else if (f.type === "refreshList") refreshListSoon();
     }
   }
 
@@ -407,6 +423,7 @@ export function createConn(app: App): ConnSlice {
     return () => {
       window.removeEventListener("focus", onFocus);
       navigator.serviceWorker?.removeEventListener("message", onWorkerMessage);
+      if (refreshSoon !== undefined) (clearTimeout(refreshSoon), (refreshSoon = undefined));
       c.close();
     };
   }
