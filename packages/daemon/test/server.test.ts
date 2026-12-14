@@ -1221,6 +1221,63 @@ describe("daemon", () => {
     expect(await c.request({ type: "fs.search", cwd: ws, query: "fresh" })).toMatchObject({ result: { paths: ["fresh.txt"] } });
   });
 
+  it("a Session change does not rebuild the search listing; an agent file replacement does", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "gh25-search-")));
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    writeFileSync(join(repo, "edited.txt"), "old text");
+    // Turn one only ends; turn two reports the replacement of `edited.txt` (an Edit result the CLI writes), after the agent made a new file.
+    const call = { type: "assistant", uuid: randomUUID(), session_id: "x", parent_tool_use_id: null, message: { id: randomUUID(), role: "assistant", model: "m", content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: join(repo, "edited.txt") } }], usage: { input_tokens: 0, output_tokens: 0 } } };
+    const replaced = { type: "user", uuid: randomUUID(), session_id: "x", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }] }, tool_use_result: { originalFile: "old text" } };
+    const done = { type: "result", subtype: "success", uuid: randomUUID(), session_id: "x", is_error: false, duration_ms: 1, duration_api_ms: 0, num_turns: 1, total_cost_usd: 0, result: "", usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] };
+    const editQuery = ({ prompt }: { prompt: AsyncIterable<{ message: { content: unknown } }> }) => {
+      const q = (async function* () {
+        for await (const m of prompt) {
+          if (m.message.content !== "two") {
+            yield done as never;
+            continue;
+          }
+          yield call as never;
+          yield replaced as never;
+          yield done as never;
+        }
+      })();
+      return Object.assign(q, {
+        supportedCommands: async () => [],
+        getContextUsage: async () => ({ totalTokens: 0, maxTokens: 1, rawMaxTokens: 1, percentage: 0, model: "m", categories: [] }),
+        close: () => void q.return(undefined),
+      });
+    };
+    const d = createDaemon({ webRoot, token, roots: [root], query: editQuery as never, history: { listSessions: async () => [] } as never, modelListWaitMs: 0 });
+    await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
+    try {
+      const c = await client((d.address() as AddressInfo).port);
+      // Open first: creating its Session must not re-add the project (that alone drops the listing).
+      await c.request({ type: "project.open", cwd: repo });
+      const search = async (query: string) => ((await c.request({ type: "fs.search", cwd: repo, query })) as { result: { paths: string[] } }).result.paths;
+      expect.soft(await search("agentnew"), "first search").toEqual([]);
+      // The agent's new file lands before the turn: only a rebuilt listing would find it.
+      writeFileSync(join(repo, "agent-new.txt"), "");
+      const created = (await c.request({ type: "session.create", cwd: repo })) as { result: { session: { id: string } } };
+      const id = created.result.session.id;
+      await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
+      const turnEnded = (seen: number) => vi.waitFor(() => expect(c.inbox.slice(seen).some((m) => m.type === "event" && (m as { part: { type: string; state?: string } }).part.type === "session_state" && (m as { part: { state?: string } }).part.state === "idle")).toBe(true), { timeout: 5000 });
+      let seen = c.inbox.length;
+      await c.request({ type: "session.prompt", sessionId: id, text: "one" });
+      await turnEnded(seen);
+      // The session started its CLI (a sessions.changed): the listing stayed.
+      expect.soft(await search("agentnew"), "Session change keeps the listing").toEqual([]);
+      seen = c.inbox.length;
+      await c.request({ type: "session.prompt", sessionId: id, text: "two" });
+      await turnEnded(seen);
+      // The agent replaced a file: the listing is dropped and finds the file the agent made.
+      expect.soft(await search("agentnew"), "agent replacement drops the listing").toEqual(["agent-new.txt"]);
+    } finally {
+      d.close();
+    }
+  });
+
   describe("git requests check the cwd against the roots and their arguments", () => {
     const hash = "a".repeat(40);
     const ref = "refs/heads/main";
@@ -1616,21 +1673,33 @@ describe("daemon", () => {
         expect(await c.request({ type: "git.repos", cwd: ws, openFiles: [join(ws, "x"), "relative", "\\\\host\\share\\f"] })).toMatchObject({ result: { repos: [] } });
       }));
 
-    it("git.repos is cached; fresh, settings.set and sessions.changed drop the cache", () =>
+    it("git.repos is cached; fresh and a Project or settings change drop it, a Session change does not", () =>
       own(async (c, ws) => {
         const repos = async (fresh?: true) => ((await c.request({ type: "git.repos", cwd: ws, ...(fresh && { fresh }) })) as { result: { repos: { rel: string }[] } }).result.repos.map((r) => r.rel);
-        expect(await repos()).toEqual([]);
-        mk(join(ws, "new"));
-        expect(await repos()).toEqual([]);
-        expect(await repos(true)).toEqual(["new"]);
-        rmSync(join(ws, "new"), { recursive: true });
-        expect(await repos()).toEqual(["new"]);
-        await c.request({ type: "settings.set", patch: { git: { detectSubmodules: false } } });
-        expect(await repos()).toEqual([]);
-        mk(join(ws, "again"));
-        expect(await repos()).toEqual([]);
+        // The project is open before the first request: creating its Session must not re-add it (that would drop the cache by itself).
         await c.request({ type: "project.open", cwd: ws });
-        expect(await repos()).toEqual(["again"]);
+        expect.soft(await repos(), "first scan").toEqual([]);
+        mk(join(ws, "new"));
+        expect.soft(await repos(), "cached through a new repository").toEqual([]);
+        expect.soft(await repos(true), "fresh sees it").toEqual(["new"]);
+        rmSync(join(ws, "new"), { recursive: true });
+        expect.soft(await repos(), "cached through a removal").toEqual(["new"]);
+        // The git settings are part of the cache key: a settings change misses it without an explicit clear.
+        await c.request({ type: "settings.set", patch: { git: { detectSubmodules: false } } });
+        expect.soft(await repos(), "new key after the settings change").toEqual([]);
+        mk(join(ws, "again"));
+        // A Session starts its CLI in the project: a live state change, not a repository change.
+        const created = (await c.request({ type: "session.create", cwd: ws })) as { result: { session: { id: string } } };
+        const seen = c.inbox.length;
+        await c.request({ type: "session.prompt", sessionId: created.result.session.id, text: "hi" });
+        await vi.waitFor(() => expect(c.inbox.slice(seen).some((m) => m.type === "sessions.changed")).toBe(true));
+        expect.soft(await repos(), "cached through a Session change").toEqual([]);
+        expect.soft(await repos(true), "fresh sees it after a Session change").toEqual(["again"]);
+        // A Project removed: the list is dropped (the folder stays, with another repository in it).
+        mk(join(ws, "later"));
+        expect.soft(await repos(), "cached until a Project change").toEqual(["again"]);
+        await c.request({ type: "project.remove", cwd: ws });
+        expect.soft(await repos(), "project.remove drops it").toEqual(["again", "later"]);
       }));
 
     it("git.repos applies the git settings: autoRepositoryDetection false lists nothing for a workspace folder", () =>

@@ -436,7 +436,7 @@ export function createDaemon(opts: {
     },
     onTurnEnded: (id: string) => autoContinue.turnEnded(id),
     allowBypass: opts.allowBypass,
-    onFileEdit: (path: string, original: string) => localHistory.before(path, "agent", original),
+    onFileEdit: (path: string, original: string) => (clearSearchCache(), localHistory.before(path, "agent", original)),
     // `live` of the session list changed (CLI started or dropped).
     detachQuestion: (id: string) => orchestration.detachesQuestion(id),
     questionAnswered: (s: Session, text: string) => orchestration.questionAnswered(s.id, text),
@@ -667,19 +667,26 @@ export function createDaemon(opts: {
   // transcript written elsewhere (a terminal CLI) shows on the first list after the window.
   const listCache = opts.listCache ?? !opts.history?.listSessions;
   const transcriptStamps = listCache ? createTranscriptStampCache(opts.listStamp) : undefined;
-  /** `git.repos` replies: dropped whenever the session list or the settings change (docs/spec.md "git.repos"). */
+  /** `git.repos` replies, cached 10 s per cwd, git settings and open files (docs/spec.md "git.repos"). */
   const reposCache = createReposCache();
-  /** git.repos of `cwd`, cached 10 s; fs.search uses it too (an error there: no nested repositories). */
   /** Open files of each cwd's last git.repos: fs.search reuses them so both share one cache key (one scan per 10 s). */
   const lastOpen = new Map<string, string[]>();
+  /**
+   * Drops both repository-list caches. Only what can change them: a Project or Worktree added or removed, a git write the daemon
+   * performs, a file written through its own write seams, and `fresh` (a panel's Refresh). A Session change drops neither (GH-25).
+   */
+  const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());
   const reposOf = (cwd: string, open: string[], fresh = false) => {
     const settings = appSettings.get().git;
     const key = [cwd, JSON.stringify(settings), [...open].sort().join("\0")].join("\0");
     return reposCache.get(key, () => listRepos(cwd, { settings, openFiles: open, refused, allowed: inside }), fresh);
   };
-  const broadcast = (m: ServerMessage) => {
-    if (m.type === "sessions.changed") (transcriptStamps?.invalidate(), reposCache.clear(), clearSearchCache());
-    else if (m.type === "settings_changed") (reposCache.clear(), clearSearchCache());
+  /** `o.reposChanged`: the Projects, Worktrees or their file lists changed (a Project or Worktree added or removed). */
+  const broadcast = (m: ServerMessage, o: { reposChanged?: boolean } = {}) => {
+    if (m.type === "sessions.changed") {
+      transcriptStamps?.invalidate();
+      if (o.reposChanged) dropRepoCaches();
+    }
     connections.forEach((ws) => send(ws, m));
   };
   // ponytail: side sessions are not counted; a restart ends their running turns too.
@@ -821,7 +828,7 @@ export function createDaemon(opts: {
     if (projects.has(cwd) || worktreePaths.has(cwd) || ofAddedRepository(cwd)) return;
     try {
       projects.open(cwd);
-      broadcast({ type: "sessions.changed" });
+      broadcast({ type: "sessions.changed" }, { reposChanged: true });
     } catch (err) {
       console.error("saving projects failed:", err);
     }
@@ -882,7 +889,7 @@ export function createDaemon(opts: {
     // The new path is no project: a session created in it (worker_start) must not add it.
     const r = await createWorktree(cwd, { ...o, allowed: inside, claudeDir, onCreated: (r) => { worktreePaths.add(r.path); return o.onCreated?.(r); } });
     markRepoStale(cwd);
-    broadcast({ type: "sessions.changed" });
+    broadcast({ type: "sessions.changed" }, { reposChanged: true });
     return r;
   };
   /** Network git calls (fetch) of Clean up: at most 2 at a time, apart from the local git slot (a fetch may run for minutes). */
@@ -939,8 +946,8 @@ export function createDaemon(opts: {
     } finally {
       markRepoStale(cwd);
       for (const m of marked) removing.delete(m);
-      // Success and failure alike: every client drops the Removing… flag.
-      broadcast({ type: "sessions.changed" });
+      // Success and failure alike: every client drops the Removing… flag; the Worktree is gone either way.
+      broadcast({ type: "sessions.changed" }, { reposChanged: true });
     }
   };
 
@@ -2694,7 +2701,7 @@ export function createDaemon(opts: {
     missingInRoots,
     outsideGrants,
     claudeDir,
-    git: { allowed, inside, topOf: gitTopOf, markStale: markRepoStale },
+    git: { allowed, inside, topOf: gitTopOf, markStale: (cwd) => (markRepoStale(cwd), dropRepoCaches()) },
     statusOf,
     reposOf,
     lastOpen,

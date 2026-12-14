@@ -35,6 +35,11 @@ import type { SessionView } from "@web/store.ts";
 /** Live state changes ask for the session list through this trailing window: a burst in a turn makes one request and one render. */
 export const LIST_REFRESH_COALESCE_MS = 300;
 
+/** The record by sorted key: the daemon fills these records in Promise.all order, so the same set can serialize differently. */
+const byKey = <T,>(r: Record<string, T>) => Object.keys(r).sort().map((k) => [k, r[k]!]);
+/** What can change the repositories a panel asks for (`git.repos`): the Projects, their Worktrees, and their origins (the Repository each Project belongs to). */
+const reposKey = (projects: string[], worktrees: Record<string, Worktree[]>, origins: Record<string, string>) => JSON.stringify([projects, byKey(worktrees), byKey(origins)]);
+
 export function createConn(app: App): ConnSlice {
   let client = $state.raw<Client>();
   let status = $state.raw<ConnectionStatus>("reconnecting");
@@ -197,6 +202,8 @@ export function createConn(app: App): ConnSlice {
   /** Sets everything a list reply (or the cached list, `gen` undefined) shows. A real reply (`gen`) also closes the tabs of a removed project and decides the guide. */
   function applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number) {
     const { projects: listedProjects, recentProjects: listedRecent = [], permissionModes, engines: listedEngines, sideEngines: listedSideEngines, sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
+    // Before the assignments below: a real reply whose Projects, Worktrees or origins differ asks git.repos again.
+    const reposBefore = listShown ? reposKey(projects, worktrees, origins) : undefined;
     if (gen !== undefined) {
       app.cache.newer();
       // A project removed here or by another client: its session tabs close (they would show a session no longer listed).
@@ -222,8 +229,11 @@ export function createConn(app: App): ConnSlice {
     cwdSides = listedCwdSides;
     origins = listedOrigins;
     worktrees = listedWorktrees;
-    if (gen !== undefined) listLoaded = true;
-    else listCached = true;
+    if (gen !== undefined) {
+      // The repository choice follows the Projects, their Worktrees and their repositories (GH-25); a bare sessions.changed asks nothing.
+      if (reposBefore !== undefined && reposBefore !== reposKey(listedProjects, listedWorktrees, listedOrigins)) reposSeq += 1;
+      listLoaded = true;
+    } else listCached = true;
     if (permissionModes) newModes = permissionModes;
     if (listedEngines) engines = listedEngines;
     sideEngines = listedSideEngines ?? {};
@@ -332,7 +342,7 @@ export function createConn(app: App): ConnSlice {
       // One task applies every event received since the last one: one render for the batch, the side rules per event in arrival order.
       onEvents: (es) => perform(follows.apply(es)),
       onSessionsChanged: (m) => {
-        reposSeq += 1;
+        // The repository list is asked for by the reply that changes a Project or Worktree (applyList), not here (GH-25).
         if (m.deleted) forget(m.deleted, true);
         // GH-17: a handoff re-keys open tabs and the hash before the list refreshes; every client runs the same move.
         if (m.handoff) app.ws.handoff(m.handoff.from, m.handoff.to);

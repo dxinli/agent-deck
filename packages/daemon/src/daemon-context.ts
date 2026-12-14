@@ -174,7 +174,8 @@ export type DaemonContext = {
   saveSettings(change: () => void): void;
   orchestration: ReturnType<typeof createOrchestration>;
   deleteSessionById(id: string, force?: boolean): Promise<{ code: string; message: string } | undefined>;
-  broadcast(m: ServerMessage): void;
+  /** `o.reposChanged`: the Projects, Worktrees or their file lists changed: the daemon drops both repository-list caches (docs/spec.md "git.repos"). */
+  broadcast(m: ServerMessage, o?: { reposChanged?: boolean }): void;
   clock: () => number;
   logEpoch: string;
   checkArtifact(named: string, kind?: "page" | "asset", confine?: string[]): { path: string; size: number; mtime: number } | { code: string; message: string };
