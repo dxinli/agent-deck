@@ -84,7 +84,7 @@ import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
 import { markdownStylePluginDir } from "./markdown-style.ts";
 import { VISUALIZE_HEADERS, VISUALIZE_SHELL, visualizePluginDir } from "./visualize.ts";
-import { listSessionsOffThread, patchScan, type Scanned, transcriptStamp } from "./session-scan.ts";
+import { createTranscriptStampCache, listSessionsOffThread, patchScan, type Scanned } from "./session-scan.ts";
 
 export { MAX_SETTINGS } from "./session-settings.ts";
 
@@ -236,7 +236,8 @@ async function withParallelCalls(file: string | undefined, messages: SessionMess
  * (the SDK transcript has mode and effort only per prompt); none = not kept.
  * `projects`: known projects store; in memory when omitted.
  * `listCache`: reuse the last transcript scan while no transcript file under `projectsDir` changed (default: on with the
- * SDK's own listSessions()).
+ * SDK's own listSessions()); its change stamp is reused for `listStamp.ttlMs` (default 1 s) and dropped on the daemon's own
+ * changes to the transcript set (a Session loaded or deleted, a project or worktree added or removed).
  * `hostnames`: hostnames besides loopback that browsers may reach the daemon by, e.g. a `tailscale serve` name (ADR 0003).
  * `cli`: runs the Claude Code CLI for config writes (default: the SDK-bundled binary). `configHoldMs`: config query hold.
  * `configPollMs`: pause between the reads that confirm a skill state change.
@@ -301,6 +302,8 @@ export function createDaemon(opts: {
   /** Test seam (GH-164): delays of auto-continue.ts. */
   autoContinue?: { graceMs?: number; gapMs?: number; retryMs?: number };
   listCache?: boolean;
+  /** Test seam: the transcript change stamp's reuse window (default TRANSCRIPT_STAMP_TTL_MS, 0 walks on every list) and its clock. */
+  listStamp?: { ttlMs?: number; now?: () => number };
   /** Interval of the WebSocket ping that drops a half-open socket (default 15 s; tests use a few hundred ms). */
   pingMs?: number;
   /** The Claude login is CLAUDE_CODE_OAUTH_TOKEN (plan-usage.ts fallback); default: whether the env var is set. Never its value. */
@@ -659,6 +662,11 @@ export function createDaemon(opts: {
   });
   const connections = new Set<Conn>();
   const terminals = createTerminals();
+  // A list runs on every live state change, and its change stamp walks every transcript: reuse the walk for a short window
+  // (docs/spec.md "Sessions"). The daemon drops it for every change it makes itself, so its own changes show at once; a
+  // transcript written elsewhere (a terminal CLI) shows on the first list after the window.
+  const listCache = opts.listCache ?? !opts.history?.listSessions;
+  const transcriptStamps = listCache ? createTranscriptStampCache(opts.listStamp) : undefined;
   /** `git.repos` replies: dropped whenever the session list or the settings change (docs/spec.md "git.repos"). */
   const reposCache = createReposCache();
   /** git.repos of `cwd`, cached 10 s; fs.search uses it too (an error there: no nested repositories). */
@@ -670,7 +678,8 @@ export function createDaemon(opts: {
     return reposCache.get(key, () => listRepos(cwd, { settings, openFiles: open, refused, allowed: inside }), fresh);
   };
   const broadcast = (m: ServerMessage) => {
-    if (m.type === "sessions.changed" || m.type === "settings_changed") (reposCache.clear(), clearSearchCache());
+    if (m.type === "sessions.changed") (transcriptStamps?.invalidate(), reposCache.clear(), clearSearchCache());
+    else if (m.type === "settings_changed") (reposCache.clear(), clearSearchCache());
     connections.forEach((ws) => send(ws, m));
   };
   // ponytail: side sessions are not counted; a restart ends their running turns too.
@@ -1498,6 +1507,8 @@ export function createDaemon(opts: {
   const backReminders = opts.attached ? undefined : createBackReminders({ marks: () => appSettings.get().back.marks, fire: fireBack, now: clock, everyMs: opts.backReminders?.everyMs });
 
   function track(s: Session) {
+    // A Session the daemon made or restored may bring a transcript the last walk did not have: the next list walks again.
+    transcriptStamps?.invalidate();
     sessions.set(s.id, s);
     s.subscribe(Infinity, (e) => {
       const t = e.part.type;
@@ -1683,18 +1694,18 @@ export function createDaemon(opts: {
   // Requests during a scan share one queued scan, so a reply is never older than its request.
   // Each listSessions() call also grows the daemon RSS by ~4 MB that it never returns (SDK 0.3.285, heap flat; probe in
   // development-docs/FIX-C/ls-probe.log): while no transcript changed (names, sizes, mtimes), the last result is reused.
+  // The change stamp itself is reused for a short window (`transcriptStamps`): a terminal CLI's transcript shows within it.
   // A running session writes its transcript every turn: a transcript added, changed or removed is read alone or dropped
   // (patchScan in session-scan.ts); only a case the SDK's list rules need all files for (same session in two folders,
   // continued-in, read error, many files) scans all again.
   let scan: ReturnType<typeof listSessions> | undefined;
   let nextScan: ReturnType<typeof listSessions> | undefined;
   let lastScan: { stamp: Map<string, string>; result: Scanned } | undefined;
-  const listCache = opts.listCache ?? !opts.history?.listSessions;
   function transcripts(): ReturnType<typeof listSessions> {
     if (!scan) {
       // Taken before the scan: a file written during it changes the next stamp.
       return (scan = (async () => {
-        const stamp = listCache ? await transcriptStamp(projectsDir) : undefined;
+        const stamp = transcriptStamps ? await transcriptStamps.stamp(projectsDir) : undefined;
         const last = lastScan;
         if (stamp && last) {
           const sp = perfMon.span("session.scan");

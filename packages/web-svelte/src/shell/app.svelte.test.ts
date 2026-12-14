@@ -1851,13 +1851,15 @@ it("a session without transcript gets its title during the first turn: its event
     const before = lists();
     await event(1);
     await event(2);
+    // A live title refresh trails the coalescing window: one list per burst (GH-24).
+    await act(async () => new Promise((r) => setTimeout(r, 350)));
     expect(lists()).toBe(before + 1);
     // Its transcript exists now: the title is the SDK's, and further events do not refresh the list.
     replies["session.list"] = { sessions: [{ ...fresh, title: "hi", transcript: true }], projects: ["/p/demo"] };
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5_000 });
     await event(3);
     vi.useRealTimers();
-    await act(async () => {});
+    await act(async () => new Promise((r) => setTimeout(r, 350)));
     expect(el.textContent).toContain("hi");
     const after = lists();
     await event(4);
