@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { projectFolder } from "../../src/claude-catalogue.ts";
@@ -171,8 +171,9 @@ describe("restart()", () => {
     expect(newSession[newSession.length - 1]).toContain(`--resume`);
     expect(newSession[newSession.length - 1]).toContain(B);
     expect(newSession[newSession.length - 1]).not.toContain("--session-id");
-    // The record: same Session ID, the reconciled Claude Session ID, running, no tombstone fields.
-    expect(s.rows()).toEqual([{ sessionId: ID, claudeSessionId: B, name: "demo", cwd: ROOT, createdAt: RECENT, state: "running" }]);
+    // The record: same Session ID, the reconciled Claude Session ID, running, no tombstone fields. The old title goes
+    // back to the folder name: it named the conversation the row just left, not the one it now resumes.
+    expect(s.rows()).toEqual([{ sessionId: ID, claudeSessionId: B, name: basename(ROOT), cwd: ROOT, createdAt: RECENT, state: "running" }]);
     expect(s.rows()[0]!.state).toBe("running");
     expect(s.rows()[0]!.exitCode).toBeUndefined();
     expect(t.calls.some((c) => c.includes("pipe-pane") && c.includes("-o"))).toBe(true);
@@ -182,6 +183,41 @@ describe("restart()", () => {
     expect(tail).toEqual(["tui.state", "sessions.changed"]);
     // The xterm pane can attach to the restarted runtime.
     expect(s.manager.attach(ID, {}, { onOutput: () => {} })).toHaveProperty("scrollback");
+  });
+
+  it("a Resume that follows the newest transcript to another conversation does not keep its title", async () => {
+    const t = tmux();
+    const s = setup({ run: t.run });
+    s.transcript(A); // the row's own conversation: the row survives the startup sweep
+    s.seed([meta({ name: "Old title" })]);
+    await s.manager.start();
+    s.transcript(A, 2_000); // the conversation the row leaves
+    s.transcript(B); // another terminal conversation touched after this row was created
+    await s.manager.restart(ID);
+    // The title named the conversation the row left; the new one has not named the row yet.
+    expect(s.rows()[0]).toMatchObject({ claudeSessionId: B, name: basename(ROOT) });
+  });
+
+  it("a user-set title survives a Resume onto another conversation", async () => {
+    const t = tmux();
+    const s = setup({ run: t.run });
+    s.transcript(A);
+    s.seed([meta({ name: "My session", userTitle: true })]);
+    await s.manager.start();
+    s.transcript(A, 2_000);
+    s.transcript(B);
+    await s.manager.restart(ID);
+    expect(s.rows()[0]).toMatchObject({ claudeSessionId: B, name: "My session", userTitle: true });
+  });
+
+  it("a Resume of the same conversation keeps its title", async () => {
+    const t = tmux();
+    const s = setup({ run: t.run });
+    s.transcript(A);
+    s.seed([meta({ name: "demo" })]);
+    await s.manager.start();
+    expect(await s.manager.restart(ID)).toMatchObject({ resumed: true });
+    expect(s.rows()[0]).toMatchObject({ claudeSessionId: A, name: "demo" });
   });
 
   it("fresh starts a new Claude conversation (--session-id), not a resume", async () => {

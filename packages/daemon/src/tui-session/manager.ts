@@ -1426,6 +1426,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // conversation on its own: only an explicit `fresh` request (API-only) does.
       // At restart no CLI is alive for this pane, but an SDK sibling in the same folder may hold the newest transcript:
       // such a conversation is never the resumed target (M1 review #3).
+      const stored = rec.claudeSessionId;
       const target = await resumeTargetOf(rec, fresh);
       if (goneNow(sessionId)) return deletedUnder();
       // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
@@ -1466,8 +1467,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         rec.exited = false;
         rec.exitCode = undefined;
         rec.exitedAt = undefined;
-        // M2: a new runtime starts with a clean reducer and hook health. A fresh conversation also resets the title and
-        // drops any adopted /clear path; a resume keeps them.
+        // M2: a new runtime starts with a clean reducer and hook health. A resume keeps the adopted /clear path and title,
+        // but only while it resumes the same conversation: the newest transcript within the floor can be another one (a
+        // sibling terminal conversation, not a `/clear`), and the row must not keep that conversation's title. A user
+        // title survives either way, as it survives a /clear.
+        const switched = target.claudeSessionId !== stored;
         clearTimeout(rec.cardTimer);
         clearTimeout(rec.hookExitTimer);
         clearTimeout(rec.hookHealthTimer);
@@ -1480,10 +1484,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           await adapter.killSessionQuiet(tmuxName).catch(() => {});
           return deletedUnder();
         }
-        if (fresh && !rec.userTitle) {
-          rec.name = defaultName(rec.cwd);
+        const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
+        if (switched) {
           rec.titleAdopted = false;
           rec.transcriptPath = undefined;
+          rec.transcriptStamp = undefined;
+          if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
         }
         commit();
         await startRuntime(rec);

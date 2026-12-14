@@ -90,6 +90,14 @@ describe("resumeTarget (the restart's Claude Session ID)", () => {
     expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ claudeSessionId: A, resumed: true, reason: "stored" });
   });
 
+  it("never resumes another conversation created before the session, however recently it was written", async () => {
+    // B's file was created before the record existed (its mtime is now, so the floor alone would pick it): a sibling
+    // terminal conversation in the same folder, not this Session's `/clear` (which writes a new file after it exists).
+    const dir = projects([[A, 0], [B, 0]]);
+    const r = await resumeTarget({ cwd: CWD, createdAt: Date.now() + 10_000, projectsDir: dir, stored: A, fresh: false, held: async () => false });
+    expect(r).toEqual({ claudeSessionId: A, resumed: true, reason: "stored" });
+  });
+
   it("a stored id with no transcript reports no-file: a fresh id, never --resume <unknown>", async () => {
     const dir = projects([[B, 500_000]]);
     const r = await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false });

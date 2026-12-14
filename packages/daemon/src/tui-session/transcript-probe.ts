@@ -62,8 +62,9 @@ export const hasTuiHolder = (claudeDir: string, id: string): boolean => cliHolde
 /** Whether any live CLI (TUI or SDK) holds `id`; at restart a held transcript belongs to another process, not this pane. */
 export const hasAnyHolder = (claudeDir: string, id: string): boolean => cliHolders(claudeDir, id).length > 0;
 
-/** A restart's resume target: the newest transcript within the floor, else the stored id only if its file exists, else a
- *  fresh id. No holders: a restart follows `/exit`, so no CLI holds anything (plan Q4: a cliHolders-free selection). */
+/** A restart's resume target: the newest transcript the Session itself created within the floor (a `/clear`), else the
+ *  stored id only if its file exists, else a fresh id. No holders: a restart follows `/exit`, so no CLI holds anything
+ *  (plan Q4: a cliHolders-free selection). */
 export type ResumeTarget = { claudeSessionId: string; resumed: boolean; reason: "fresh" | "newest" | "stored" | "no-file" };
 
 export async function resumeTarget(o: {
@@ -82,18 +83,19 @@ export async function resumeTarget(o: {
 }): Promise<ResumeTarget> {
   const newId = o.newId ?? randomUUID;
   if (o.fresh) return { claudeSessionId: newId(), resumed: false, reason: "fresh" };
-  const candidates = await candidatesFor(o.projectsDir, o.cwd, o.createdAt - 60_000);
-  let newest: string | undefined = candidates[0]?.id;
-  if (o.held || o.claimed) {
+  // A transcript CREATED before this Session cannot be its `/clear` (that always writes a new file after the record
+  // exists): another terminal conversation in the same folder, written later, is not ours and never wins the newest rule
+  // (the row would silently resume someone else's history, and keep its title). A filesystem without a birth time
+  // (`0`) cannot tell, so it keeps the old rule.
+  const candidates = (await candidatesFor(o.projectsDir, o.cwd, o.createdAt - 60_000)).filter((c) => c.bornMs === 0 || c.bornMs >= o.createdAt);
+  let newest: string | undefined;
+  for (const c of candidates) {
     // A transcript another live CLI holds (e.g. an SDK session that just wrote in this folder) is not ours: skip it. So is
     // one a sibling TUI Session already runs.
-    newest = undefined;
-    for (const c of candidates) {
-      if (o.claimed?.(c.id)) continue;
-      if (o.held && (await o.held(c.id))) continue;
-      newest = c.id;
-      break;
-    }
+    if (o.claimed?.(c.id)) continue;
+    if (o.held && (await o.held(c.id))) continue;
+    newest = c.id;
+    break;
   }
   if (newest) return { claudeSessionId: newest, resumed: true, reason: "newest" };
   if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { claudeSessionId: o.stored, resumed: true, reason: "stored" };
