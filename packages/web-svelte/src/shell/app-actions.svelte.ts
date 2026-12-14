@@ -154,11 +154,13 @@ export function createActions(app: App): ActionsSlice {
       if (act === "delete") return void (deleting = sessionId);
       // A TUI Session's Resume is tui.restart; the first live frame (idle at the CLI prompt) re-attaches. A missing
       // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
+      // The resumed Session opens in a tab like Continue in TUI's: a lifecycle action shows what it acted on, so the user
+      // does not close the menu and hunt for the row again.
       if (act === "restart")
         return void client()
           .request({ type: "tui.restart", sessionId })
           .then(
-            () => {},
+            () => app.ws.open(sessionId),
             (e: RequestError) => e.message !== "disconnected" && setError(e.code === "no_transcript" ? t("tui.resumeMissing") : e.message),
           );
       // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
@@ -170,12 +172,17 @@ export function createActions(app: App): ActionsSlice {
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
       // GH-17: Continue in SDK. The daemon flips the kind, removes the terminal row and broadcasts the new identity; the
-      // client's tab/hash move comes from that broadcast, so nothing is opened or switched here.
+      // broadcast re-keys an open source tab in place. The session it handed off to also opens here, like Continue in
+      // TUI's: a client that had no tab on the source would otherwise see nothing happen. `openExact`, because the list
+      // still links that transcript to the TUI row the handoff removed until the refresh lands.
       if (act === "handoff-sdk")
         return void client()
-          .request({ type: "tui.handoff", sessionId })
+          .request<{ sessionId: string }>({ type: "tui.handoff", sessionId })
           .then(
-            () => setError(undefined),
+            (r) => {
+              setError(undefined);
+              if (r.sessionId) app.ws.openExact(r.sessionId);
+            },
             (e: RequestError) => {
               if (e.message === "disconnected") return;
               const key =
@@ -197,12 +204,18 @@ export function createActions(app: App): ActionsSlice {
       if (act === "open-tui") {
         const row = app.conn.list.find((x) => x.id === sessionId);
         if (!row) return;
+        // An external terminal row has no record: adopting its conversation replaces that row with the new TUI Session, so
+        // its read-only tab is closed once the new one is open. An SDK source keeps its tab: the reverse handoff re-keys it.
+        const adopted = row.mode === "tui" && row.externalTui === true;
         return void client()
           // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
           // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
           // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
           .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true })
-          .then((r) => app.ws.open(r.session.id))
+          .then((r) => {
+            app.ws.open(r.session.id);
+            if (adopted) app.ws.close(sessionId);
+          })
           .catch((e: RequestError) => {
             if (e.message === "disconnected") return;
             setError(

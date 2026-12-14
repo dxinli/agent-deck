@@ -993,6 +993,7 @@ export default {
   "tui.resumeMissing": "Không có transcript của cuộc trò chuyện đó trong thư mục này.",
   "tui.external": "Terminal",
   "tui.externalNotice": "Cuộc trò chuyện này đang chạy trong terminal ngoài claude-ui. Ở đây chỉ xem được; hãy thoát nó trước để tiếp tục trong phiên TUI.",
+  "tui.externalExited": "Cuộc trò chuyện trong terminal này đã thoát. Tiếp tục trong TUI sẽ chạy tiếp nó tại đây.",
   "tui.createHint": "Phiên TUI đang khởi động — nội dung bạn gõ đã ở trong terminal, chưa được gửi; nhấn Enter ở đó để gửi (ảnh đính kèm được gửi dưới dạng đường dẫn tệp).",
   "tui.startSession": "Bắt đầu phiên",
   "tui.startPlaceholder": "Nhấn Enter để bắt đầu phiên TUI trong {place}",

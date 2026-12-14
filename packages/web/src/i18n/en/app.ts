@@ -993,6 +993,7 @@ export default {
   "tui.resumeMissing": "No transcript of that conversation in this folder.",
   "tui.external": "Terminal",
   "tui.externalNotice": "This conversation is running in a terminal outside claude-ui. It is shown read-only here; exit it first to continue in a TUI session.",
+  "tui.externalExited": "This terminal conversation has exited. Continue in TUI resumes it here.",
   "tui.createHint": "The TUI session is starting — your text is in the terminal, not sent; press Enter there to send it (attached images are delivered as file paths).",
   "tui.startSession": "Start session",
   "tui.startPlaceholder": "Press Enter to start a TUI session in {place}",

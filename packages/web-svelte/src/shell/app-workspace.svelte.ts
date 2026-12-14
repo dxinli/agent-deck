@@ -131,6 +131,14 @@ export function createWs(app: App): WsSlice {
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
 
+  /** Opens or focuses the tab of exactly `id`, with no link resolution: a handoff's target is already the owner the daemon
+   *  assigned. The list can still link its transcript back to the row the handoff just removed (the refresh is in flight),
+   *  and resolving would open that dead tab instead of the new SDK session. */
+  function openExact(id: string, keepHash = false) {
+    openUi(id);
+    store.dispatch({ type: "open", id, fromUrl: keepHash });
+  }
+
   /** The tab of session `from` shows session `to` instead, in its place; the active one opens it, its prompt box keeps the focus. */
   function follow(from: string, to: string) {
     if (store.get().tabs.includes(from)) {
@@ -385,6 +393,7 @@ export function createWs(app: App): WsSlice {
       refocus = v;
     },
     open,
+    openExact,
     openUi,
     afterOpen,
     close,

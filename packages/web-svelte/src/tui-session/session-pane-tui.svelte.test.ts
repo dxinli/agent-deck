@@ -512,6 +512,48 @@ describe("A5 exited sessions never attach", () => {
     expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
     expect(xterm.all).toHaveLength(1);
   });
+
+  it("an exited session's body shows a Resume button: the same shell action as the header menu", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "exited" }, { onHeaderAction: onAction });
+    await flush();
+    const bar = el.querySelector<HTMLElement>('[data-testid="tui-closed-bar"]')!;
+    expect(bar).toBeTruthy();
+    expect(bar.textContent).toContain("Session closed");
+    const button = bar.querySelector<HTMLButtonElement>('[data-testid="tui-resume"]')!;
+    expect(button.textContent).toContain("Resume");
+    button.click();
+    await settle();
+    // The pane sends no request of its own: the shell's tui.restart handler owns the lifecycle (and opens the tab).
+    expect(onAction).toHaveBeenCalledWith("restart");
+  });
+
+  it("no Resume bar while running; an external row gets Continue in TUI instead", async () => {
+    await render(fakeClient(), "connected", true, { state: "running" });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-closed-bar"]')).toBeFalsy();
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, externalTui: true } });
+    await flush();
+    // An external row has no record to restart: its exited state offers the adoption action, not Resume.
+    expect(el.querySelector('[data-testid="tui-closed-bar"]')).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeTruthy();
+  });
+
+  it("an external conversation whose terminal exited offers Continue in TUI instead of the running notice", async () => {
+    const onAction = vi.fn();
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "exited" }, { s: { ...session, externalTui: true }, onHeaderAction: onAction });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-external-notice"]')).toBeFalsy();
+    const bar = el.querySelector<HTMLElement>('[data-testid="tui-external-exited"]')!;
+    expect(bar.textContent).toContain("has exited");
+    const button = bar.querySelector<HTMLButtonElement>('[data-testid="tui-continue"]')!;
+    expect(button.textContent).toContain("Continue in TUI");
+    button.click();
+    await settle();
+    expect(onAction).toHaveBeenCalledWith("open-tui");
+    expect(c.sent().some((m) => m.type === "tui.create")).toBe(false);
+  });
 });
 
 describe("A3 pasted/dropped files become terminal input paths", () => {

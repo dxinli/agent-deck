@@ -47,8 +47,9 @@
   const isPhone = phone();
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.externalTui);
-  /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). */
-  const exited = $derived(tuiState?.state === "exited" || s.state === "closed");
+  /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). A live `tui.state` wins over
+   *  the row's list state: a restart's idle frame arrives before the list refresh, so Closed clears at once. */
+  const exited = $derived(tuiState ? tuiState.state === "exited" : s.state === "closed");
   const headerTarget = $derived<ActionTarget>({
     title: title ?? s.cwd.split("/").pop() ?? s.id,
     archived: false,
@@ -58,8 +59,8 @@
     // GH-17: Continue in SDK for this owned terminal conversation; disabled until the CLI exits. External rows keep no menu.
     handoffSdk: external ? undefined : { disabled: !exited, ...(!exited && { reason: t("sidebar.action.continueInSdkRunning") }) },
   });
-  /** A5: an exited session has no runtime; the pane shows the exited header + Resume menu and never attaches. */
-  const running = $derived(!external && tuiState?.state !== "exited");
+  /** A5: an exited session has no runtime; the pane shows the exited header + Resume bar and never attaches. */
+  const running = $derived(!external && !exited);
   const onScreen = $derived(visible ?? active);
   let error = $state<string | undefined>();
   /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
@@ -151,6 +152,14 @@
   };
 </script>
 
+{#snippet actionButton(label: string, action: SessionAction, testId: string)}
+  <button
+    type="button"
+    class="shrink-0 rounded-md border bg-background px-3 py-1 text-sm font-medium transition-colors hover:bg-muted"
+    data-testid={testId}
+    onclick={() => onHeaderAction?.(action)}>{label}</button>
+{/snippet}
+
 <SessionPaneTuiHeader
   session={s}
   {title}
@@ -166,9 +175,27 @@
 
 <PermissionCardView card={card} />
 
+{#if !external && exited}
+  <!-- A closed session is a state of the tab, not a dead tab: the last screen stays readable and Resume is one explicit
+       click away (the same lifecycle action as the header's `...` menu, ADR 0017). -->
+  <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-closed-bar">
+    <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-closed-notice">{t("tui.closed")}</p>
+    {@render actionButton(t("sidebar.action.restart"), "restart", "tui-resume")}
+  </div>
+{/if}
+
 {#if external}
   <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-external">
-    <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
+    {#if exited}
+      <!-- The outside terminal has exited: the conversation is free, so Continue in TUI adopts it into a claude-ui TUI
+           Session (an external row has no record to restart; this is the same action as the sidebar menu's). -->
+      <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-external-exited">
+        <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-external-exited-notice">{t("tui.externalExited")}</p>
+        {@render actionButton(t("sidebar.action.openTui"), "open-tui", "tui-continue")}
+      </div>
+    {:else}
+      <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
+    {/if}
     <div class="min-h-0 flex-1">
       <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
     </div>

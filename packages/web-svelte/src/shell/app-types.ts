@@ -125,7 +125,7 @@ export interface WsSlice { // S1, app-workspace.svelte.ts
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean; readonly heirViews: Record<string, SessionView | undefined>;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
   refocus: string | undefined;
-  open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
+  open(id: string | undefined, keepHash?: boolean): void; openExact(id: string, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void; handoff(from: string, to: string): void; openRun(sessionId: string, id?: string): Promise<void>;
   sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string; isCoordinator(id: string): boolean;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
