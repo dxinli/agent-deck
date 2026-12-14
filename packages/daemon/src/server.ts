@@ -1022,9 +1022,9 @@ export function createDaemon(opts: {
   async function readTranscript(id: string, listedCwd: string, o: TranscriptReadOptions = {}): Promise<Transcript> {
     const cwd = transcriptCwd(id, listedCwd);
     const shared = caches.get(id);
-    // The TUI panel pages the whole history; a shared cache whose window was trimmed cannot serve it, so that read takes a
-    // throwaway tail over the whole file and leaves the mirror's tail as it is.
-    const wholeRead = !!o.keep && shared !== undefined && shared.tail.windowStart > 0;
+    // The TUI panel pages the whole history; it never shares a cache a live mirror owns (the sync may still hold entries
+    // it has not logged), and a shared cache whose window was trimmed cannot serve it. Both take a throwaway tail.
+    const wholeRead = !!o.keep && shared !== undefined && (mirrors.has(id) || shared.tail.windowStart > 0);
     // Only a watched session (the live mirror) and the TUI panel (`keep`) keep a cache; every other read, one-shot or a
     // sync of a session no subscriber follows, gets a bare tail it drops.
     const persistent = ((!!o.sync && mirrors.has(id)) || !!o.keep) && !wholeRead;
@@ -1034,6 +1034,7 @@ export function createDaemon(opts: {
       for (const key of caches.keys()) {
         if (key !== id && !mirrors.has(key)) {
           caches.delete(key);
+          perfMon.retained(retainedBytesNow());
           break;
         }
       }
@@ -2107,6 +2108,7 @@ export function createDaemon(opts: {
       catalogues.ownerOf(id, at.live)?.settled?.();
     }
     caches.delete(id);
+    perfMon.retained(retainedBytesNow());
     // The folder of a session whose CLI a /clear heir still uses stays with the heir.
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
@@ -2143,6 +2145,7 @@ export function createDaemon(opts: {
     queue.drop(id);
     orchestration.forget(id);
     caches.delete(id);
+    perfMon.retained(retainedBytesNow());
     stamps.delete(id);
     transcriptCwds.delete(id);
     syncRunning();
