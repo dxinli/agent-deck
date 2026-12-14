@@ -39,6 +39,8 @@ it("paints a Point's excerpt with the open highlight, and the panel says when an
   const el = render({ discussions: [d], panel: true });
   expect(highlights.get("cu-point")!).toHaveLength(1);
   expect((highlights.get("cu-point")![0] as Range).toString()).toBe("option A");
+  // The paint rules arrive at runtime (the CSS optimizer does not parse the ::highlight() pseudo-element).
+  expect(document.querySelector('style[data-point-highlights]')?.textContent).toContain("::highlight(cu-point)");
   const rows = el.querySelectorAll("li");
   expect(rows[0]!.textContent).not.toContain("Excerpt not found in this reply");
   expect(rows[1]!.textContent).toContain("Excerpt not found in this reply");

@@ -11,8 +11,36 @@ const NAMES = [...new Set(Object.values(HIGHLIGHT_NAME))];
 export type Painted = { pointId: string; status: DiscussionPoint["status"]; range: Range };
 const registry = new Map<Element, Painted[]>();
 
+/** The states' paint: one rule per highlight name. Injected at runtime, because the CSS optimizer does not parse the
+ *  Custom Highlight API's `::highlight()` pseudo-element (it would warn on the build). Theme variables only, and the
+ *  underline carries the state too (not colour only). */
+const PAINT = `
+::highlight(cu-point) {
+  background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+  text-decoration: underline 2px color-mix(in oklab, var(--primary) 70%, transparent);
+}
+::highlight(cu-point-busy) {
+  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+  text-decoration: underline 2px color-mix(in oklab, var(--primary) 70%, transparent);
+}
+::highlight(cu-point-done) {
+  background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+  text-decoration: underline 2px var(--success);
+}
+::highlight(cu-point-skipped) {
+  text-decoration: underline dotted 2px var(--muted-foreground);
+}`;
+function ensurePaint() {
+  if (typeof document === "undefined" || document.querySelector("style[data-point-highlights]")) return;
+  const style = document.createElement("style");
+  style.dataset.pointHighlights = "";
+  style.textContent = PAINT;
+  document.head.append(style);
+}
+
 function rebuild() {
   if (!highlightsSupported()) return;
+  ensurePaint();
   for (const name of NAMES) {
     const ranges = [...registry.values()].flat().filter((p) => HIGHLIGHT_NAME[p.status] === name).map((p) => p.range);
     if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges));
