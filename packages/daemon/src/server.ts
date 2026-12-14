@@ -58,6 +58,7 @@ import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { linkTuiTranscripts, markExternalTui } from "./tui-session/list-link.ts";
 import { createTranscriptKinds, rememberKinds, type TranscriptKinds } from "./tui-session/transcript-kind.ts";
+import { sdkAccessRefusal } from "./tui-session/access-guard.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./config.ts";
 import { createPlugins } from "./plugins.ts";
@@ -1521,8 +1522,19 @@ export function createDaemon(opts: {
     return s;
   }
 
+  /** The SDK-access rule (invariant I2, docs/terminal-first/SESSION-KINDS.md §6): why the SDK may not drive this history,
+   *  or undefined when it may. One predicate for restore, subscribe and prompt. */
+  function sdkRefusal(id: string) {
+    const holders = liveHolders(claudeDir);
+    return sdkAccessRefusal(id, { kind: (x) => transcriptKinds.kind(x), holder: (x) => holders.get(x) });
+  }
+
   /** session.prompt's checks and send; the reason when the prompt is not taken. `images`: checked with imageBlock(). */
   async function sendPrompt(s: Session, text: string, images: string[] = [], stillWanted?: () => boolean, out?: PromptResult): Promise<{ code: string; message: string } | undefined> {
+    // Execution time, not only access: an API call that already holds the session cannot prompt onto a history a terminal
+    // took over since (a queued prompt goes through here too).
+    const owned = sdkRefusal(s.id);
+    if (owned) return owned;
     const notLive = () => ({ code: "session_not_live", message: `session ${s.id} is ${s.info().state}` });
     if (!s.isLive()) return notLive();
     // A quick compact in place stops the CLI and rewrites the transcript: a prompt now would run on the old chain.
@@ -1829,8 +1841,9 @@ export function createDaemon(opts: {
     await rememberKinds({ items: items.values(), holders, ownedByTui, kinds: transcriptKinds, projectsDir });
     markExternalTui(items.values(), holders, ownedByTui, transcriptKinds.tuiIds());
     // The SDK catalogue also lists each TUI Session's transcript under its Claude Session ID: link that row to the TUI row
-    // that owns the conversation (a list hides it; an open of its id opens the TUI row).
-    linkTuiTranscripts(items.values(), tuiRows);
+    // that owns the conversation (a list hides it; an open of its id opens the TUI row). Exited terminal conversations
+    // link too; the holder map keeps a row safe when another live CLI took the transcript over since.
+    linkTuiTranscripts(items.values(), tuiRows, holders);
     const listed = [...items.values()];
     // Upgrade from "every transcript cwd is a project": the projects with saved claude-ui state stay, once.
     if (!projects.seeded)
@@ -1919,6 +1932,12 @@ export function createDaemon(opts: {
     if (deleting.has(id)) return Promise.resolve(undefined);
     const live = sessions.get(id);
     if (live) return Promise.resolve(live);
+    // A terminal-owned history is not restored into an SDK session (invariant I2): tell the caller why, not "no session".
+    const owned = sdkRefusal(id);
+    if (owned) {
+      refusals.set(id, owned);
+      return Promise.resolve(undefined);
+    }
     // The ID becomes a transcript file name or a request path; only the shape of an Engine's own IDs may reach it.
     const owner = catalogues.ownerOf(id);
     if (!owner) return Promise.resolve(undefined);
@@ -2558,6 +2577,16 @@ export function createDaemon(opts: {
       stateDir: privateDir ?? configDir(),
       projectsDir,
       claudeDir,
+      // GH-17: the persisted Session kind store is the daemon's own; a handoff flips it before removing the terminal row.
+      kinds: transcriptKinds,
+      // GH-17: a handoff carries the user-set title to the SDK session through its catalogue rename.
+      renameSdk: (claudeSessionId, cwd, title) => catalogues.ownerOf(claudeSessionId)?.rename(claudeSessionId, cwd, title),
+      // GH-20: Continue in TUI marks the terminal title user-set only when the SDK title is one (`customTitle`); a
+      // transcript-derived summary must not become a user title that survives /clear.
+      isUserTitle: async (claudeSessionId) => !!(await history.getSessionInfo(claudeSessionId).catch(() => undefined))?.customTitle,
+      // GH-22: an external terminal conversation (no TUI record) is resolved through the same catalogue locate path the
+      // list and Restore use, so the handoff knows its cwd and transcript without a registry row.
+      locateExternal: (claudeSessionId) => locate(claudeSessionId),
       allowed,
       // `CLAUDE_UI_CLAUDE_BIN` is the operator's override (config.ts uses it for the SDK path): a TUI pane runs the same binary.
       claudeBin: () => opts.claudeBin ?? process.env.CLAUDE_UI_CLAUDE_BIN ?? claudeBin(),
@@ -2589,10 +2618,17 @@ export function createDaemon(opts: {
   // A gracefully closed daemon leaves the set (a manager already saved and killed its PTYs in close()).
   http.once("close", () => tuiManagersAtExit.delete(tui));
 
+  /** The sidebar kind of a conversation for search hits (I6): the remembered kind, else a live/exited TUI record's
+   *  conversation, else the SDK list (the default). */
+  const sessionKind = (id: string): "tui" | "sdk" =>
+    transcriptKinds.kind(id) ?? (tui.list().some((r) => r.claudeSessionId === id) ? "tui" : "sdk");
+
   /** What the areas (area-*.ts) reach of this daemon. Built once, after every closure it names exists. */
   const ctx: DaemonContext = {
     findSession,
     restoreRefusal: (id: string) => refusals.get(id),
+    sdkRefusal,
+    sessionKind,
     locate,
     titleOf,
     list,

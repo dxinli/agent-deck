@@ -34,7 +34,7 @@ const ITEMS: PaletteItem[] = [
       ],
     },
   },
-  { id: "s1", groupId: "app.palette.groupSessions", group: "Sessions", title: "Fix login", description: "api", run: openTab },
+  { id: "s1", groupId: "app.palette.groupSessions", group: "Sessions", title: "Fix login", description: "api", kind: "tui", run: openTab },
 ];
 
 const settle = async (ms = 0) => {
@@ -76,6 +76,8 @@ describe("CommandPalette", () => {
     expect(groups(el)).toEqual(["Commands", "Sessions"]);
     expect(rows().map((r) => r.dataset.id)).toEqual(["new", "model", "s1"]);
     expect([...rows()[0]!.querySelectorAll('[data-testid="keybind"] span')].map((s) => s.textContent)).toEqual(["Ctrl", "Shift", "S"]);
+    // A Session row says which list it belongs to (both kinds are global in the palette).
+    expect(rows()[2]!.querySelector('[data-testid="palette-kind"]')?.textContent).toBe("TUI");
   });
 
   it("typing filters by title or description; Enter runs the active item and closes", async () => {
@@ -193,7 +195,7 @@ describe("CommandPalette", () => {
   });
 });
 
-const HIT = { sessionId: "sx", cwd: "/proj", title: "Old chat", hits: [{ messageId: "m1", role: "assistant" as const, snippet: "…the Zebra crossing…" }] };
+const HIT = { sessionId: "sx", cwd: "/proj", title: "Old chat", kind: "tui" as const, hits: [{ messageId: "m1", role: "assistant" as const, snippet: "…the Zebra crossing…" }] };
 const DONE = { scannedFiles: 1, scannedBytes: 10, ms: 5 };
 const msgSearch = () => {
   const calls: { q: string; cwd?: string; onResult: (r: typeof HIT) => void; done: (r: typeof DONE) => void }[] = [];
@@ -217,6 +219,8 @@ describe("CommandPalette message search", () => {
     const row = rows().find((r) => r.dataset.id === "msg:sx:m1")!;
     expect(row.querySelector('[data-testid="palette-title"]')!.textContent).toBe("Old chat");
     expect(row.querySelector("mark")!.textContent).toBe("Zebra");
+    // Search stays global and labels the kind, like a session row (invariant I6).
+    expect(row.querySelector('[data-testid="palette-kind"]')!.textContent).toBe("TUI");
     expect(el.querySelector('[role="group"][aria-label="Messages"]')).not.toBeNull();
   });
 

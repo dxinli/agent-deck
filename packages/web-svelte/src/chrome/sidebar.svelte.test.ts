@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
 
@@ -75,8 +76,13 @@ function render(over: Over = {}) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     flushSync();
   };
-  return { p, q, groups, rows, toggle, click, search, ...fn };
+  const rerender = (next: Partial<ComponentProps<typeof SessionList>>) => (Object.assign(p, next), flushSync());
+  return { p, q, groups, rows, toggle, click, search, rerender, ...fn };
 }
+type Render = ReturnType<typeof render>;
+const tui = (id: string, cwd: string, title: string, minutesAgo: number, extra: Partial<SessionListItem> = {}): SessionListItem => ({ ...item(id, cwd, title, minutesAgo), mode: "tui", ...extra });
+const kind = (r: Render, which: "tui" | "sdk") => r.q(`[data-testid="sidebar-kind-${which}"]`);
+const switchTo = (r: Render, which: "tui" | "sdk") => r.click(kind(r, which));
 // Svelte keeps one space between sibling elements where React has none: compare normalised text.
 const txt = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 const names = (rows: HTMLElement[]) => rows.map((r) => txt(r).replace(/^Claude /, "").slice(0, 8));
@@ -209,27 +215,29 @@ describe("menus", () => {
     expect(onAction).toHaveBeenLastCalledWith("c", "delete");
   });
 
-  it("a TUI Session row shows the mode badge instead of the engine tag (R15)", () => {
-    const tui: SessionListItem = { ...item("t", "/home/u/web", "Terminal one", 1, "idle"), mode: "tui", engine: "claude" };
-    const { rows } = render({ list: [tui, LIST[1]!] });
-    const t = rows().find((r) => r.dataset.sessionId === "t")!;
-    const badge = t.querySelector<HTMLElement>('[data-testid="mode-badge"]')!;
-    expect(badge.dataset.mode).toBe("tui");
-    expect(badge.getAttribute("title")).toBe("TUI");
-    expect(badge.querySelector(".sr-only")?.textContent).toBe("TUI");
+  it("a TUI Session row drops the redundant mode badge and the engine tag; an SDK row keeps the engine tag", () => {
+    const terminal = tui("t", "/home/u/web", "Terminal one", 1, { engine: "claude" });
+    const r = render({ list: [terminal, { ...LIST[1]!, engine: "opencode" }] });
+    // SDK list first: the terminal row is not there, the SDK row keeps its engine tag.
+    expect(r.rows().find((x) => x.dataset.sessionId === "t")).toBeUndefined();
+    expect(r.rows().find((x) => x.dataset.sessionId === "b")!.querySelector('[data-testid="engine-tag"]')).toBeTruthy();
+    switchTo(r, "tui");
+    const t = r.rows().find((row) => row.dataset.sessionId === "t")!;
+    expect(t.querySelector('[data-testid="mode-badge"]')).toBeNull();
     expect(t.querySelector('[data-testid="engine-tag"]')).toBeNull();
-    // An SDK row keeps its engine tag.
-    expect(rows().find((r) => r.dataset.sessionId === "b")!.querySelector('[data-testid="engine-tag"]')).toBeTruthy();
   });
 
-  it("a TUI Session's menu hides Archive and Quick compact, offers Rename/Close tab/Delete while running, and Restart once exited (R15)", async () => {
-    const running: SessionListItem = { ...item("t", "/home/u/web", "Running tui", 1, "running"), mode: "tui" };
-    const exited: SessionListItem = { ...item("x", "/home/u/api", "Exited tui", 2, "closed"), mode: "tui", tuiState: "exited" };
-    const { q, onAction } = render({ list: [running, exited, LIST[1]!], openTabs: new Set(["t"]) });
+  it("a TUI Session's menu hides Archive and Quick compact, offers Rename/Delete and Close session while running, and Resume once exited (R15)", async () => {
+    const running = tui("t", "/home/u/web", "Running tui", 1, { state: "running" });
+    const exited = tui("x", "/home/u/api", "Exited tui", 2, { state: "closed", tuiState: "exited" });
+    saveSidebarView({ ...loadSidebarView(), kind: "tui" });
+    const { q, onAction } = render({ list: [running, exited, LIST[1]!] });
     open(q('[aria-label="Actions for Running tui"]'));
     await wait();
     expect(document.querySelector('[data-testid="action-rename"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="action-close-tab"]')).not.toBeNull();
+    // Close tab belongs to the tab menu / the tab's ×, not the session menu.
+    expect(document.querySelector('[data-testid="action-close-tab"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-close-session"]')).not.toBeNull();
     // SDK-transcript operations are hidden on a TUI row.
     expect(document.querySelector('[data-testid="action-archive"]')).toBeNull();
     expect(document.querySelector('[data-testid="action-quick-compact"]')).toBeNull();
@@ -240,7 +248,7 @@ describe("menus", () => {
     flushSync();
     expect(onAction).toHaveBeenLastCalledWith("t", "delete");
     await wait();
-    // An exited TUI row offers Restart.
+    // An exited TUI row offers Resume.
     open(q('[aria-label="Actions for Exited tui"]'));
     await wait();
     expect(document.querySelector('[data-testid="action-restart"]')).not.toBeNull();
@@ -402,6 +410,8 @@ describe("session search filters", () => {
   };
   const key = (input: HTMLElement, k: string) => (input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), flushSync());
   const wait = async () => {
+    // The suggestion logic is a lazy chunk, fetched on the first `@`.
+    await vi.dynamicImportSettled();
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
     flushSync();
   };
@@ -488,6 +498,98 @@ describe("header actions", () => {
     expect(input.value).toBe("old ");
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(4);
+  });
+});
+
+describe("TUI | SDK list switch (SESSION-KINDS §8)", () => {
+  it("the tool row has a labelled two-state control, SDK by default with a 44px touch target; the choice persists per browser", () => {
+    let r = render();
+    expect(r.q('[data-testid="sidebar-kind"]').getAttribute("aria-label")).toBe("Session lists");
+    expect(kind(r, "sdk").getAttribute("aria-pressed")).toBe("true");
+    expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("false");
+    expect(kind(r, "tui").className).toContain("max-md:h-11");
+    expect(kind(r, "sdk").className).toContain("max-md:h-11");
+    switchTo(r, "tui");
+    expect(loadSidebarView().kind).toBe("tui");
+    expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("true");
+    unmount(app!);
+    app = undefined;
+    r = render();
+    expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("each list holds only its kind: terminal rows (external included) in TUI, SDK rows in SDK, never the linked copy twice", () => {
+    const terminal = tui("t", "/home/u/web", "Terminal one", 1);
+    const external = tui("e", "/home/u/api", "External one", 2, { externalTui: true, transcript: false });
+    const copy = { ...item("c", "/home/u/web", "Catalogue copy", 3), linkedSessionId: "t" };
+    const sdkRow = item("s", "/home/u/api", "Sdk one", 4);
+    const r = render({ list: [terminal, external, copy, sdkRow] });
+    expect(r.rows().map((row) => row.dataset.sessionId).sort()).toEqual(["s"]);
+    switchTo(r, "tui");
+    expect(r.rows().map((row) => row.dataset.sessionId).sort()).toEqual(["e", "t"]);
+  });
+
+  it("an empty list offers its matching New action; an added project with no sessions is not turned into one", () => {
+    const terminal = tui("t", "/home/u/web", "Terminal one", 1);
+    let r = render({ list: [terminal], projects: ["/home/u/web"] });
+    expect(document.body.textContent).toContain("No SDK sessions yet.");
+    expect(r.groups()).toHaveLength(0);
+    r.click(r.q('[data-testid="empty-new-kind"]'));
+    expect(r.onNew).toHaveBeenCalledWith("/home/u/web");
+    unmount(app!);
+    app = undefined;
+    const sdkRow = item("s", "/home/u/web", "Sdk one", 1);
+    r = render({ list: [sdkRow], projects: ["/home/u/web"] });
+    switchTo(r, "tui");
+    expect(document.body.textContent).toContain("No terminal sessions yet.");
+    r.click(r.q('[data-testid="empty-new-kind"]'));
+    expect(r.onNew).toHaveBeenCalledWith("/home/u/web");
+  });
+
+  it("the TUI list hides the archive view and its control; the SDK list keeps both", () => {
+    const terminal = tui("t", "/home/u/web", "Terminal one", 1);
+    const archived = { ...item("z", "/home/u/web", "Shelved", 2), archived: true };
+    const r = render({ list: [terminal, ...LIST, archived] });
+    r.click(r.q('[data-testid="archived-filter"]'));
+    expect(r.q('[data-testid="archived-filter"]').getAttribute("aria-pressed")).toBe("true");
+    switchTo(r, "tui");
+    expect([...document.querySelectorAll('[data-testid="archived-filter"]')]).toHaveLength(0);
+    // The switch leaves the archived view: the TUI list shows its live rows, not the archived SDK one.
+    expect(r.rows().map((row) => row.dataset.sessionId)).toEqual(["t"]);
+  });
+
+  it("a project the split emptied is hidden; Needs attention still filters inside the TUI list", () => {
+    const running = tui("t", "/home/u/web", "Running tui", 1, { state: "running" });
+    const settled = tui("x", "/home/u/api", "Settled tui", 2);
+    const sdkRow = item("s", "/home/u/web", "Sdk one", 3);
+    saveSidebarView({ ...loadSidebarView(), needsAttention: true });
+    const r = render({ list: [running, settled, sdkRow] });
+    // SDK list: only the web project has an SDK row; /home/u/api has a TUI row only.
+    expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/web"]);
+    switchTo(r, "tui");
+    // Needs attention keeps each project listed (as today) but filters its rows inside this list.
+    expect(r.rows().map((row) => row.dataset.sessionId)).toEqual(["t"]);
+  });
+
+  it("an added project with no sessions of either kind stays listed in either list, as today", () => {
+    const terminal = tui("t", "/home/u/web", "Terminal one", 1);
+    const r = render({ list: [terminal, item("s", "/home/u/web", "Sdk one", 2)], projects: ["/home/u/web", "/home/u/new"] });
+    expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/web", "/home/u/new"]);
+    switchTo(r, "tui");
+    expect(r.groups().map((g) => g.dataset.cwd)).toEqual(["/home/u/web", "/home/u/new"]);
+  });
+
+it("a handoff (the TUI row becomes an SDK row) leaves the sidebar on the TUI list the user was viewing", () => {
+    const first = tui("t1", "/home/u/web", "Terminal one", 1);
+    const second = tui("t2", "/home/u/api", "Terminal two", 2);
+    saveSidebarView({ ...loadSidebarView(), kind: "tui" });
+    const r = render({ list: [first, second] });
+    expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("true");
+    // The handoff broadcast refreshes the list: the terminal row is gone, its SDK row appears.
+    r.rerender({ list: [second, item("s1", "/home/u/web", "Terminal one", 1)] });
+    expect(loadSidebarView().kind).toBe("tui");
+    expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("true");
+    expect(r.rows().map((row) => row.dataset.sessionId)).toEqual(["t2"]);
   });
 });
 

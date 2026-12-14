@@ -11,20 +11,40 @@
   import { MenuItem, MenuSeparator } from "@/components/ui/menu";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  let { kind, target, onAction }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void } = $props();
+  let { kind, target, onAction, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; /** The trigger's surface: the header menu is lifecycle only (no Rename, no Copy session ID). */ surface?: "sidebar" | "header" } = $props();
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const reasonId = $props.id();
+  const handoffReasonId = `${reasonId}-handoff`;
   const compactOff = $derived(target.compactGate === "turn" || target.compactGate === "task");
 </script>
 
-<Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
-  {t("sidebar.action.rename")}
-</Item>
+{#if surface !== "header"}
+  <Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
+    {t("sidebar.action.rename")}
+  </Item>
+{/if}
 <!-- An SDK row with a Claude transcript can be resumed into a TUI Session (the conversation, not a new one). -->
 {#if target.resumable}
   <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
     {t("sidebar.action.openTui")}
+  </Item>
+{/if}
+<!-- GH-17: an owned terminal conversation continues in the SDK once its CLI exited; while it runs the reason is shown. -->
+{#if target.handoffSdk}
+  <Item
+    class={cn(ITEM, target.handoffSdk.disabled && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+    disabled={target.handoffSdk.disabled}
+    onSelect={() => onAction("handoff-sdk")}
+    aria-describedby={target.handoffSdk.disabled ? handoffReasonId : undefined}
+    data-testid="action-handoff-sdk"
+  >
+    {t("sidebar.action.continueInSdk")}
+    {#if target.handoffSdk.disabled}
+      <span id={handoffReasonId} class="text-muted-foreground text-xs" data-testid="handoff-sdk-reason">
+        {target.handoffSdk.reason ?? t("sidebar.action.continueInSdkRunning")}
+      </span>
+    {/if}
   </Item>
 {/if}
 <!-- R15: Archive and Quick compact are SDK-transcript operations; a TUI row does not offer them. -->
@@ -47,19 +67,14 @@
     {/if}
   </Item>
 {/if}
-{#if target.copyId || target.tab}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
-{#if target.copyId}
+{#if surface !== "header" && target.copyId}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
+{#if surface !== "header" && target.copyId}
   <Item class={ITEM} onSelect={() => onAction("copy-id")} data-testid="action-copy-id">
     {t("sidebar.action.copySessionId")}
   </Item>
 {/if}
-{#if target.tab}
-  <Item class={ITEM} onSelect={() => onAction("close-tab")} data-testid="action-close-tab">
-    {t("sidebar.action.closeTab")}
-  </Item>
-{/if}
 {#if target.tui?.external}
-  <!-- A terminal outside claude-ui owns this conversation: read-only here, no Restart/New/Close. -->
+  <!-- A terminal outside claude-ui owns this conversation: read-only here, no Resume/Close. -->
 {:else if target.tui?.exited}
   <Item class={ITEM} onSelect={() => onAction("restart")} data-testid="action-restart">
     {t("sidebar.action.restart")}

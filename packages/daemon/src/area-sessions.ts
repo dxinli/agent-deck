@@ -49,10 +49,10 @@ function parseKnown(v: unknown): Map<string, string> | undefined | null {
   return out;
 }
 
-export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port" | "tui"> & { opts: Pick<DaemonContext["opts"], "attached"> };
+export type SessionsAreaContext = Pick<DaemonContext, "sessions" | "findSession" | "restoreRefusal" | "sdkRefusal" | "locate" | "titleOf" | "list" | "listVersions" | "sessionIds" | "catalogues" | "rememberEngine" | "rememberLastUsed" | "addProject" | "projects" | "allowed" | "inside" | "refused" | "isRemoving" | "deleting" | "uploads" | "firstSend" | "localFiles" | "localFilesCache" | "mirror" | "holds" | "unhold" | "queue" | "sendPrompt" | "runBash" | "autoContinue" | "compactArchive" | "briefDropped" | "briefFailed" | "updateDiscussion" | "endDiscussion" | "cancelDiscussionSend" | "discussionSendTaken" | "dropDiscussionItem" | "outcomeDropped" | "startOutcome" | "startBrief" | "dropQueuedBrief" | "asideOf" | "settings" | "saveSettings" | "orchestration" | "deleteSessionById" | "appSettings" | "broadcast" | "broadcastSettings" | "clock" | "perfMon" | "logEpoch" | "media" | "checkArtifact" | "readArtifactPiece" | "scratchpadRoot" | "within" | "transcripts" | "sessionKind" | "transcriptCwd" | "sessionCwd" | "projectsDir" | "port" | "tui"> & { opts: Pick<DaemonContext["opts"], "attached"> };
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { sessions, findSession, restoreRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, transcriptCwd, sessionCwd, projectsDir, port, tui, opts } = ctx;
+  const { sessions, findSession, restoreRefusal, sdkRefusal, locate, titleOf, list, listVersions, sessionIds, catalogues, rememberEngine, rememberLastUsed, addProject, projects, allowed, inside, refused, isRemoving, deleting, uploads, firstSend, localFiles, localFilesCache, mirror, holds, unhold, queue, sendPrompt, runBash, autoContinue, compactArchive, briefDropped, briefFailed, updateDiscussion, endDiscussion, cancelDiscussionSend, discussionSendTaken, dropDiscussionItem, outcomeDropped, startOutcome, startBrief, dropQueuedBrief, asideOf, settings, saveSettings, orchestration, deleteSessionById, appSettings, broadcast, broadcastSettings, clock, perfMon, logEpoch, media, checkArtifact, readArtifactPiece, scratchpadRoot, within, transcripts, sessionKind, transcriptCwd, sessionCwd, projectsDir, port, tui, opts } = ctx;
   const unsubscribes = new Map<string, () => void>();
   /** This connection's session feeds: events go to the socket while its buffer allows, else from the log later (feed.ts). */
   const feeds = createFeeds(conn.ws, (e) => conn.send(e));
@@ -145,8 +145,13 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const span = perfMon.span("session.open");
     try {
       const s = await find(r, msg.sessionId, msg.background === true);
-      const title = s && (await titleOf(s));
-      if (!s || conn.ws.readyState !== conn.ws.OPEN) return;
+      if (!s) return;
+      // findSession guards a restore; an already-loaded Session can have been taken over since (a reverse handoff
+      // leaves it in `sessions`), so the access boundary checks again, exactly like the prompt path.
+      const owned = sdkRefusal(s.id);
+      if (owned) return r.fail(owned.code, owned.message);
+      const title = await titleOf(s);
+      if (conn.ws.readyState !== conn.ws.OPEN) return;
       // The snapshot below is synchronous and reads the plan folders: warm the local settings files first.
       if (!localFilesCache.has(s.cwd)) await localFiles(s.cwd);
       if (conn.ws.readyState !== conn.ws.OPEN) return;
@@ -912,7 +917,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const files = (await transcripts())
       .filter((t) => t.cwd && inside(t.cwd) && !deleting.has(t.sessionId) && !linked.get(t.sessionId)?.ownerId && (!cwd || trim(inside(t.cwd)!) === trim(cwd)))
       .sort((a, b) => b.lastModified - a.lastModified)
-      .map((t) => ({ sessionId: t.sessionId, cwd: sessionCwd(t.cwd!), title: redact(t.summary), file: transcriptFile(projectsDir, transcriptCwd(t.sessionId, t.cwd!), t.sessionId) }));
+      .map((t) => ({ sessionId: t.sessionId, cwd: sessionCwd(t.cwd!), title: redact(t.summary), kind: sessionKind(t.sessionId), file: transcriptFile(projectsDir, transcriptCwd(t.sessionId, t.cwd!), t.sessionId) }));
     const done = await searchTranscripts(files, query, (r) => conn.send({ type: "sessions.search.result", reqId: msg.reqId, ...r }), { signal: ctl.signal });
     if (searching === ctl) searching = undefined;
     // No query text in the log (it may hold a secret).

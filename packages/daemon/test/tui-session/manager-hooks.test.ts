@@ -223,6 +223,8 @@ describe("hook-driven state", () => {
   it("a real SessionEnd exits and closes an open card; Stop is idle and a late PreToolUse is ignored", async () => {
     const s = setup();
     const { id, token } = await created(s);
+    // A real conversation: the exited row is kept (an empty one would be dropped).
+    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }));
     const card = (s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } }).card;
@@ -539,6 +541,8 @@ describe("delete", () => {
     };
     const s = setup({ run });
     const { id } = await created(s);
+    // A real conversation: the poll's later exit keeps the row (an empty one would be dropped).
+    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     let frames = 0;
     expect(s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
     expect(await s.mgr.delete(id)).toMatchObject({ code: "delete_failed" });
@@ -574,29 +578,35 @@ describe("delete", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
   });
 
-  it("a delete during an in-flight restart is not resurrected by the restart (review SHOULD-FIX 5)", async () => {
+  it("a lifecycle action during an in-flight restart is busy; the restart finishes, then delete removes it (GH-17)", async () => {
     const ID = "11111111-2222-3333-4444-555555555555";
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let restarting = false;
     const run: TmuxRunner = async (argv) => {
       if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
-      // new-session of the restart stalls until the delete ran.
+      // new-session of the restart stalls until the delete is asked.
       if (argv.includes("new-session") && restarting) await gate;
       return { status: 0, stdout: "", stderr: "" };
     };
     const s = setup({ run });
     s.seed([{ sessionId: ID, claudeSessionId: NEW, name: "demo", cwd: REAL, createdAt: 1_000, state: "exited", exitedAt: 2_000 }]);
+    writeTranscript(s.dir, NEW, [userText("u1", "RESUME ME")]); // a resumable conversation
     await s.mgr.start();
     restarting = true;
     const restart = s.mgr.restart(ID);
     await vi.waitFor(() => expect(restarting).toBe(true));
     // Give the restart time to reach its await on new-session.
     await new Promise((r) => setTimeout(r, 20));
-    expect(await s.mgr.delete(ID)).toBeUndefined();
+    // The one in-flight marker serializes every lifecycle action on the record.
+    expect(await s.mgr.delete(ID)).toMatchObject({ code: "busy" });
+    expect(await s.mgr.handoff(ID)).toMatchObject({ code: "busy" });
     release();
     const outcome = await restart;
-    expect(outcome).toMatchObject({ code: "session_not_found" });
+    expect(outcome).toMatchObject({ session: { id: ID, state: "idle" } });
+    expect(s.mgr.list().map((r) => r.id)).toEqual([ID]);
+    // Once the marker clears the delete goes through: no restart path can resurrect the record.
+    expect(await s.mgr.delete(ID)).toBeUndefined();
     expect(s.mgr.list()).toEqual([]);
     expect(s.registry()).toEqual([]);
     expect(existsSync(join(s.dir, "tui", `${ID}.fifo`))).toBe(false);

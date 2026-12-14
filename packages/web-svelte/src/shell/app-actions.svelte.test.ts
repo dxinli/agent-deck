@@ -59,6 +59,7 @@ describe("a TUI row's state comes from its hook channel", () => {
     page.unmount();
     resetFakeDaemon();
     const tui = { ...item(ID, "Demo"), mode: "tui", live: true, terminalId: `tui:${ID}`, state: "idle", tuiState: "needs_input" } as unknown as SessionListItem;
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
     Object.assign(replies, { "session.list": { sessions: [tui], projects: ["/p/demo"] } });
     page = renderApp();
     await settle();
@@ -69,6 +70,7 @@ describe("a TUI row's state comes from its hook channel", () => {
     page.unmount();
     resetFakeDaemon();
     const tui = { ...item(ID, "Demo"), mode: "tui", live: true, terminalId: `tui:${ID}`, tuiState: "running" } as unknown as SessionListItem;
+    localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
     Object.assign(replies, { "session.list": { sessions: [tui], projects: ["/p/demo"] } });
     page = renderApp();
     await settle();

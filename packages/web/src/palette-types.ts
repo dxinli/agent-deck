@@ -1,4 +1,5 @@
 import { t, type Key } from "./i18n.ts";
+import type { SidebarKind } from "./sessions.ts";
 
 /** The `groupId` and translated `group` of a catalog-named group. */
 export const grp = (key: Key) => ({ groupId: key, group: t(key) });
@@ -15,9 +16,10 @@ export type PaletteItem = {
   checked?: boolean;
   /** Listed only for a typed query, e.g. sessions older than the recent ones. */
   searchOnly?: boolean;
-  /** Session rows, like OpenCode's: project avatar, open-tab marker, relative time. */
+  /** Session rows, like OpenCode's: project avatar, open-tab marker, relative time. `kind` is the sidebar list it belongs to (one Session, one kind). */
   cwd?: string;
   open?: boolean;
+  kind?: SidebarKind;
   meta?: string;
   /** File rows: the path, shown as dir + name. */
   path?: string;

@@ -426,13 +426,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
    * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
    * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
+   * `userTitle: true` marks the title as user-set (Continue in TUI carries the SDK row's title); transcript-derived titles
+   * never replace it. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the
+   * kind flips to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
+   * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
+   * lifecycle action on the same source is `busy`.
    * The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts `claude` in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string }
+  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener and snapshots the
    * RingBuffer in one synchronous step, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * live `terminal.output` frames (base64) follow on the same socket. Multiple attachments are allowed (R2); attaching again
@@ -444,10 +449,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * (idempotent: no `session_not_found` for a session this connection was not attached to). */
   | { type: "tui.detach"; sessionId: string }
   /** Restarts an exited TUI Session in a new tmux session under the same Session ID (DESIGN §5): its reconciled Claude
-   * Session ID is resumed (transcript reality, not the stale metadata), or `fresh: true` starts a new conversation.
-   * `sessionId` is the Session ID (same record, same row, same terminalId). Only an exited session restarts. The web
-   * re-attaches on the `tui.state` running frame. Errors: `session_not_found`, `not_exited` (it is running),
-   * `tmux_missing`, `claude_missing`, `cwd_not_allowed` (the cwd is gone), `tmux_failed`. Reply TuiRestartResult. */
+   * Session ID is resumed (transcript reality, not the stale metadata), or `fresh: true` starts a new conversation
+   * (`fresh` is an API capability only; the web UI has no action for it). `sessionId` is the Session ID (same record,
+   * same row, same terminalId). Only an exited session restarts. The web re-attaches on the `tui.state` running frame.
+   * Errors: `session_not_found`, `not_exited` (it is running), `tmux_missing`, `claude_missing`, `cwd_not_allowed`
+   * (the cwd is gone), `tmux_failed`. Reply TuiRestartResult. */
   | { type: "tui.restart"; sessionId: string; fresh?: boolean }
   /** Closes a running TUI Session (R1/R15): kills its tmux session, stops its runtime and keeps the record/row as `exited`
    * (the exit code when known). The Claude Code Transcript is untouched (C5), and an exited session stays restartable
@@ -464,6 +470,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
+  /** Continues a terminal conversation in the SDK (GH-17/GH-22): `sessionId` is a claude-ui TUI Session ID or an external
+   *  terminal conversation's Claude Session ID. The terminal must have exited (`not_exited` while a claude-ui session
+   *  runs) and no live terminal CLI may hold the transcript (`terminal_running`); the resumable target follows the Resume
+   *  probe rules, else `no_transcript`. The daemon persists the Session kind `sdk` BEFORE it removes a terminal record,
+   *  carries a user title through the SDK rename, and broadcasts `sessions.changed` (with `handoff: { from, to }` for a
+   *  claude-ui record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
+   *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
+  | { type: "tui.handoff"; sessionId: string }
   /** The read-only Transcript of a TUI Session (DESIGN §9): the newest page, or the page before `before` (the oldest part
    *  id the client holds). `limit` defaults TUI_TRANSCRIPT_PARTS, clamps to 1..TUI_TRANSCRIPT_PARTS_MAX. The reply is
    *  TuiTranscriptResult; the transcript file is only read (C5). Errors: `session_not_found`, `bad_request` (a bad
@@ -714,8 +728,10 @@ export type ServerMessage =
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. */
-  | { type: "sessions.changed"; deleted?: string }
+  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. `handoff`: the conversation moved to another
+   *  owning driver (GH-17); `from` is the old Session ID and `to` the new one, so a client re-keys an open tab and the
+   *  URL hash in place instead of closing it. Both rows are listed until this frame arrives. */
+  | { type: "sessions.changed"; deleted?: string; handoff?: { from: string; to: string } }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
@@ -776,7 +792,7 @@ export type UpdateRestartResult = { waitingFor: number };
 
 /** `messageId`: a prompt's transcript uuid, an answer's API message id. `snippet`: at most ~120 chars around the first match, redacted. */
 export type SearchHit = { messageId: string; role: "user" | "assistant"; snippet: string };
-export type SessionSearchHits = { sessionId: string; cwd: string; title: string; hits: SearchHit[] };
+export type SessionSearchHits = { sessionId: string; cwd: string; title: string; /** The sidebar list the conversation belongs to (I6): search stays global and labels it. */ kind?: "tui" | "sdk"; hits: SearchHit[] };
 /** `stopped`: why the scan ended before the last transcript: cap of sessions, time or byte budget, or a newer search. */
 export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number; ms: number; firstMs?: number; stopped?: "sessions" | "time" | "bytes" | "canceled" };
 export const MIN_SEARCH_CHARS = 2;
@@ -1055,16 +1071,23 @@ export type TerminalAttachResult = { buffer: string };
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the
  * tui.create comment). */
 export type TuiCreateResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
-/** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running). Errors:
- * `session_not_found`, `not_exited`, `tmux_missing`, `claude_missing`, `cwd_not_allowed`, `tmux_failed` (see the
- * tui.restart comment). */
-export type TuiRestartResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
+/** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running).
+ * `resumed: false` only when the request passed `fresh`, which starts a new conversation on purpose (API-only; no web UI
+ * action sends it). A Resume that finds no transcript is refused with `no_transcript` and the row stays exited.
+ * Errors: `session_not_found`, `not_exited`, `no_transcript`, `tmux_missing`, `claude_missing`, `cwd_not_allowed`,
+ * `tmux_failed` (see the tui.restart comment). */
+export type TuiRestartResult = { session: SessionInfo & { mode: "tui"; terminalId?: string }; resumed: boolean };
 /** tui.close: the closed session (the same shape as TuiCreateResult; the same Session ID; the wire row is the exited one:
  * `state` idle, `tuiState` "exited"). Errors: `session_not_found`, `not_running`, `tmux_failed` (see the tui.close comment). */
 export type TuiCloseResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
 /** tui.attach: `sessionId` as sent, `terminalId` for input/resize, `scrollback`: base64 RingBuffer snapshot (see the
  * tui.attach.result comment). Errors: `session_not_found`. */
 export type TuiAttachResult = { sessionId: string; terminalId: string; scrollback: string };
+/** tui.handoff: the Claude Session ID the conversation continues in (the SDK row's id). A terminal record is gone and
+ *  the persisted Session kind is `sdk` when this replies; for an external conversation the id is the request's own
+ *  Claude Session ID. Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy` (see the
+ *  tui.handoff comment). */
+export type TuiHandoffResult = { sessionId: string };
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of

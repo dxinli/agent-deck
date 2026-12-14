@@ -8,7 +8,7 @@
   import Items from "./session-actions.svelte";
 
   /** `...` button that opens the session menu. Revealed on row hover or focus; always shown on touch screens. */
-  let { target, onAction, class: className }: { target: ActionTarget; onAction: (a: SessionAction) => void; class?: string } = $props();
+  let { target, onAction, class: className, surface = "sidebar", testId = "session-menu" }: { target: ActionTarget; onAction: (a: SessionAction) => void; class?: string; /** Passed to the items: the header menu is lifecycle only. */ surface?: "sidebar" | "header"; testId?: string } = $props();
   // The picker keeps its state for the component's life; `onAction` is read on each pick.
   const { pick, finalFocus } = picked((a) => onAction(a));
 </script>
@@ -21,11 +21,11 @@
       "grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm text-faint outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:size-11 [&_svg]:size-4",
       className,
     )}
-    data-testid="session-menu"
+    data-testid={testId}
   >
     <EllipsisIcon aria-hidden="true" />
   </MenuTrigger>
   <MenuContent align="end" sideOffset={4} positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} {finalFocus}>
-    <Items kind="menu" {target} onAction={pick} />
+    <Items kind="menu" {target} onAction={pick} {surface} />
   </MenuContent>
 </Menu>

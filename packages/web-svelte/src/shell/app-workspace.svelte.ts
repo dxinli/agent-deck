@@ -1,7 +1,7 @@
 // Workspace slice: tabs, the active tab and its derivations, open and close (App.tsx 464-493, 523, 574, 688-691, 750, 1074-1098, 1299-1330, 1357-1392, 1990-1995, 2240-2342, 2387-2392, 3576-3587).
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
-import type { SessionInfo } from "@claude-ui/protocol";
+import { tuiTerminalId, type SessionInfo } from "@claude-ui/protocol";
 import { EMPTY_VIEW, hashId, hashTab } from "@web/app-shell.ts";
 import { clearing, heirView } from "@web/clear.ts";
 import { cancelFlight } from "@web/flight.ts";
@@ -13,7 +13,7 @@ import { showsSkeleton } from "@web/session-loading.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { partOf } from "@web/store.ts";
-import { FOCUS_TAB, NEW_TAB, runFromHash } from "@web/tabs.ts";
+import { FOCUS_TAB, NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
@@ -148,6 +148,48 @@ export function createWs(app: App): WsSlice {
     // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
+  }
+
+  /** GH-17/GH-20: the conversation changed its owning driver (a handoff, either direction). Every client re-keys an
+   *  open tab in place: the same layout path as a /clear heir (pin, place, split, dock kept), the hash when it named
+   *  `from`, and no stale unread or follow state on either identity. The new owner follows through the layout's show
+   *  effect (an SDK session subscribes; a TUI session attaches). */
+  function handoff(from: string, to: string) {
+    app.conn.follows.drop(from);
+    app.tabs.resetMarks([from, to]);
+    // The tab shows at once in the old row's place. The new mode is the driver the conversation moved to: the opposite
+    // of the row it left (`from` is a TUI row in Continue in SDK, an SDK row in Continue in TUI). This matters for the
+    // reverse direction: a hardcoded `sdk` would make the workspace subscribe the new terminal id as a composer, but a
+    // TUI Session has no SDK view (C1/C13).
+    const fromMode = app.conn.infos[from]?.mode ?? app.conn.list.find((x) => x.id === from)?.mode;
+    const toMode = fromMode === "tui" ? "sdk" : "tui";
+    if (!app.conn.infos[to]) {
+      const old = app.conn.infos[from] ?? app.conn.list.find((x) => x.id === from);
+      if (old)
+        app.conn.infos = {
+          ...app.conn.infos,
+          [to]: {
+            id: to,
+            cwd: old.cwd,
+            state: "idle",
+            model: "default",
+            permissionMode: "default",
+            effort: "default",
+            mode: toMode,
+            permissionModes: old.permissionModes ?? [],
+            // A terminal owner attaches by `tui:<Session ID>`; the list row carries it later, this covers the first render.
+            ...(toMode === "tui" && { terminalId: tuiTerminalId(to) }),
+          },
+        };
+      const title = app.conn.list.find((x) => x.id === from)?.title;
+      if (title && !app.conn.titles[to]) app.conn.titles = { ...app.conn.titles, [to]: title };
+    }
+    const isShown = hashId() === from;
+    if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
+    if (isShown) openUi(to);
+    store.dispatch({ type: "heir", from, to });
+    // The hash named a session whose tab was not open (a page load in flight): heir emits no URL effect then.
+    if (hashId() === from) history.replaceState(null, "", tabHash(to));
   }
 
   /** Opens the subagent view of `id` in the active session tab, or its session view; a history entry each, so browser Back returns. */
@@ -348,6 +390,7 @@ export function createWs(app: App): WsSlice {
     close,
     closeTabs,
     follow,
+    handoff,
     openRun,
     sessionOf,
     cwdOfOwner,

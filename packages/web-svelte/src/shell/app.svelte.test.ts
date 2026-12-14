@@ -2461,17 +2461,11 @@ describe("GH-359 tab menu commands", () => {
     expect(JSON.parse(localStorage.getItem("claude-ui.pinned-tabs")!)).toEqual([]);
   });
 
-  it("Copy session ID writes the id to the clipboard and toasts; without a clipboard the toast says why", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  it("Copy session ID is not in the tab menu (it belongs to the session menu)", async () => {
     const click = await menu(ID);
-    await click("Copy session ID");
-    expect(writeText).toHaveBeenCalledWith(ID);
-    expect(collapse(toast()?.textContent)).toBe("Copied session ID");
-    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
-    const again = await menu(ID);
-    await again("Copy session ID");
-    expect(toast()?.textContent).toContain("Copy failed");
+    expect(document.querySelector('[data-testid="tab-menu-copyId"]')).toBeNull();
+    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].some((i) => i.textContent?.includes("Copy session ID"))).toBe(false);
+    void click;
   });
 });
 
@@ -2504,20 +2498,22 @@ describe("GH-358 sidebar menus", () => {
   };
   const bodies = (type: string, from: number) => sent.slice(from).filter((m) => m.type === type);
 
-  it("Copy session ID from the sidebar writes the clipboard and toasts; Close tab from the sidebar menu closes the tab and the session stays listed", async () => {
+  it("Copy session ID from the sidebar writes the clipboard and toasts; the session menu has no Close tab", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await ctx(rowOf(ID));
     await click("action-copy-id");
     expect(writeText).toHaveBeenCalledWith(ID);
     expect(collapse(toast()?.textContent)).toBe("Copied session ID");
+    // The tab is open, yet Close tab stays out of the session menu: the tab menu / tab × own it.
+    expect(el.querySelector(`[data-tab-id="${ID}"]`)).not.toBeNull();
     await ctx(rowOf(ID));
-    expect(tid("action-close-tab")).not.toBeNull();
-    await click("action-close-tab");
-    expect(el.querySelector(`[data-tab-id="${ID}"]`)).toBeNull();
-    expect(rowOf(ID)).not.toBeNull();
-    await ctx(rowOf(ID));
+    expect(tid("action-copy-id")).not.toBeNull();
     expect(document.querySelector('[data-testid="action-close-tab"]')).toBeNull();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    await ctx(rowOf(ID));
+    await click("action-copy-id");
+    expect(toast()?.textContent).toContain("Copy failed");
   });
 
   it("Close finished workers sends one worker.close per idle worker, no dialog, then toasts", async () => {

@@ -259,31 +259,18 @@ it("the sidebar toggle left of the tabs shows a sidebar icon (not OpenCode's Hom
   expect(onHome).toHaveBeenCalled();
 });
 
-it("right click on a session tab opens the session menu; Delete is disabled while it runs; the new-session tab has only the tab items", async () => {
+it("right click on a session tab opens the view-only tab menu (no session actions); the new-session tab has the same first items", async () => {
   const { tab, onAction } = await render();
   const menu = async (id: string) => {
     await clearMenus(); tab(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); await settle();
     return document.querySelector<HTMLElement>('[role="menu"]');
   };
-  expect(squash((await menu("c"))!.textContent)).toBe(squash("Move leftMove rightClose tabRenameArchiveQuick compactDelete…"));
-  document.querySelector<HTMLElement>('[data-testid="action-archive"]')!.click(); await settle();
-  expect(onAction).toHaveBeenLastCalledWith("c", "archive");
-  expect((await menu("a"))!.querySelector('[data-testid="action-delete"]')!.getAttribute("aria-disabled")).toBe("true");
+  const sessionMenu = (await menu("c"))!;
+  expect(sessionMenu.querySelector('[data-testid^="action-"]')).toBeNull();
+  expect(squash(sessionMenu.textContent)).not.toContain("Rename");
+  expect(onAction).not.toHaveBeenCalled();
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
   expect(squash((await menu(NEW_TAB))!.textContent)).toBe(squash("Move leftMove rightClose tab"));
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
-  // GH-1071: Quick compact leaves the focus in the shown prompt box, where the next prompt is typed (not on the tab).
-  const prompt = document.body.appendChild(document.createElement("textarea"));
-  prompt.dataset.prompt = "";
-  Object.defineProperty(prompt, "offsetParent", { get: () => document.body });
-  try {
-    await menu("c");
-    document.querySelector<HTMLElement>('[data-testid="action-quick-compact"]')!.click(); await settle();
-    expect(onAction).toHaveBeenLastCalledWith("c", "quick-compact");
-    await vi.waitFor(() => expect(document.activeElement).toBe(prompt));
-  } finally {
-    prompt.remove();
-  }
 });
 
 it("double click on a tab title asks to rename; the renaming tab edits its title in place", async () => {
@@ -837,18 +824,21 @@ const ctxMenu = async (el: ParentNode, id: string) => {
 const itemOf = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => collapse(i.textContent) === label)!;
 const closeMenu = () => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
-it("GH-359 the tab menu lists the close block, reopen, pin, copy and reveal, in sections", async () => {
+it("GH-359 the tab menu lists the close block, reopen, pin, copy cwd and reveal, in sections; no session actions", async () => {
   const { el } = await render({ onTabCommand: vi.fn(), canReopen: true });
   const m = await ctxMenu(el, "c");
-  expect([...m.querySelectorAll('[role="menuitem"]')].map((i) => collapse(i.textContent))).toEqual(["Move left", "Move right", "Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab", "Pin tab", "Copy session ID", "Copy cwd path", "Reveal in sidebar", "Rename", "Archive", "Quick compact", "Delete…"]);
-  expect(m.querySelectorAll('[role="separator"]')).toHaveLength(5);
+  expect([...m.querySelectorAll('[role="menuitem"]')].map((i) => collapse(i.textContent))).toEqual(["Move left", "Move right", "Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab", "Pin tab", "Copy cwd path", "Reveal in sidebar"]);
+  // The session actions belong to the session menu (sidebar row / TUI header), never the tab menu.
+  expect(m.querySelectorAll('[data-testid^="action-"]')).toHaveLength(0);
+  expect(m.querySelector('[data-testid="tab-menu-copyId"]')).toBeNull();
+  expect(m.querySelectorAll('[role="separator"]')).toHaveLength(3);
   await closeMenu();
 });
 
 it("GH-359 each new item calls onTabCommand with the tab id and command", async () => {
   const onTabCommand = vi.fn();
   const { el } = await render({ onTabCommand, canReopen: true });
-  for (const [label, cmd] of [["Close others", "closeOthers"], ["Close to the right", "closeRight"], ["Close all", "closeAll"], ["Reopen closed tab", "reopen"], ["Copy session ID", "copyId"], ["Copy cwd path", "copyCwd"], ["Reveal in sidebar", "reveal"]] as const) {
+  for (const [label, cmd] of [["Close others", "closeOthers"], ["Close to the right", "closeRight"], ["Close all", "closeAll"], ["Reopen closed tab", "reopen"], ["Copy cwd path", "copyCwd"], ["Reveal in sidebar", "reveal"]] as const) {
     await ctxMenu(el, "b");
     itemOf(label).click(); await settle();
     expect(onTabCommand).toHaveBeenLastCalledWith("b", cmd);

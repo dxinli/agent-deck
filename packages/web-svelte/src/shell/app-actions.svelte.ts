@@ -152,13 +152,14 @@ export function createActions(app: App): ActionsSlice {
       setError(undefined);
       if (act === "rename" || act === "rename-inline") return void (renaming = { id: sessionId, in: where, menu: act === "rename" });
       if (act === "delete") return void (deleting = sessionId);
-      // A TUI Session's Restart is tui.restart (the pane's own Restart is the same message); the running frame re-attaches.
+      // A TUI Session's Resume is tui.restart; the first live frame (idle at the CLI prompt) re-attaches. A missing
+      // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
       if (act === "restart")
         return void client()
           .request({ type: "tui.restart", sessionId })
           .then(
             () => {},
-            (e: Error) => e.message !== "disconnected" && setError(e.message),
+            (e: RequestError) => e.message !== "disconnected" && setError(e.code === "no_transcript" ? t("tui.resumeMissing") : e.message),
           );
       // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
       if (act === "close")
@@ -168,6 +169,28 @@ export function createActions(app: App): ActionsSlice {
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
+      // GH-17: Continue in SDK. The daemon flips the kind, removes the terminal row and broadcasts the new identity; the
+      // client's tab/hash move comes from that broadcast, so nothing is opened or switched here.
+      if (act === "handoff-sdk")
+        return void client()
+          .request({ type: "tui.handoff", sessionId })
+          .then(
+            () => setError(undefined),
+            (e: RequestError) => {
+              if (e.message === "disconnected") return;
+              const key =
+                e.code === "busy"
+                  ? ("sidebar.action.handoffBusy" as const)
+                  : e.code === "not_exited"
+                    ? ("sidebar.action.handoffNotExited" as const)
+                    : e.code === "terminal_running"
+                      ? ("sidebar.action.handoffTerminalRunning" as const)
+                      : e.code === "no_transcript"
+                        ? ("sidebar.action.handoffNoTranscript" as const)
+                        : undefined;
+              setError(key ? t(key) : e.message);
+            },
+          );
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
       // Continue in TUI: resume this SDK session's transcript into a new TUI Session (the daemon refuses while another CLI
       // holds the conversation: the user must exit that terminal first).
@@ -175,15 +198,25 @@ export function createActions(app: App): ActionsSlice {
         const row = app.conn.list.find((x) => x.id === sessionId);
         if (!row) return;
         return void client()
-          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId })
+          // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
+          // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
+          // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
+          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true })
           .then((r) => app.ws.open(r.session.id))
           .catch((e: RequestError) => {
             if (e.message === "disconnected") return;
-            setError(e.code === "session_running" ? t("tui.resumeBusy") : e.code === "no_transcript" ? t("tui.resumeMissing") : e.message);
+            setError(
+              e.code === "session_running"
+                ? t("tui.resumeBusy")
+                : e.code === "no_transcript"
+                  ? t("tui.resumeMissing")
+                  : e.code === "busy"
+                    ? t("sidebar.action.handoffBusy")
+                    : e.message,
+            );
           });
       }
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
-      if (act === "close-tab") return void app.ws.close(sessionId);
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
       // The sidebar resolves the bulk actions to worker ids (onWorkers).

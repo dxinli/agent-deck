@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A strip tab: status icon + title + close button, its context menu (move, close, bulk closes, pin, split, clean up, session actions).
+  // A strip tab: status icon + title + close button, its context menu (move, close, bulk closes, pin, split, clean up).
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import Columns2Icon from "@lucide/svelte/icons/columns-2";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
@@ -8,13 +8,10 @@
   import { externalEntries } from "@web/open-external-menu.ts";
   import { kindLabel } from "@web/pane-ref.ts";
   import type { SessionAction } from "@web/session-action.ts";
-  import { canOpenInTui } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
   import { NEW_TAB } from "@web/tabs.ts";
   import ModeBadge from "@/components/app/mode-badge.svelte";
-  import { picked } from "@/components/app/session-actions-picked";
-  import Items from "@/components/app/session-actions.svelte";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
@@ -86,16 +83,12 @@
   });
   let button = $state<HTMLButtonElement | null>(null);
   let popup = $state<HTMLElement | null>(null);
-  // Dismissed (Escape, outside click): back to this tab; the trigger div is not focusable. Move and Close tab already focused a tab (refocus),
-  // Rename and Delete… focused the title editor or the dialog: leave those. A closed tab has no button: nothing to do.
-  // Quick compact: the shown prompt box.
-  const { pick, finalFocus } = picked(
-    (a) => onAction(a),
-    () => {
-      const a = document.activeElement;
-      return (!a || a === document.body || !!popup?.contains(a)) && (button ?? false);
-    },
-  );
+  // Dismissed (Escape, outside click): back to this tab; the trigger div is not focusable. Move and Close tab already focused a tab (refocus).
+  // A closed tab has no button: nothing to do.
+  const finalFocus = () => {
+    const a = document.activeElement;
+    return (!a || a === document.body || !!popup?.contains(a)) && (button ?? false);
+  };
   const sections = $derived(
     tabMenuSections({
       session: id !== NEW_TAB,
@@ -235,22 +228,5 @@
         </ContextMenuSub>
       {/if}
     {/each}
-    {#if session}
-      <ContextMenuSeparator class="-mx-1 my-1 h-px bg-border" />
-      <Items
-        kind="context"
-        target={{
-          title: t.title,
-          archived: !!t.archived,
-          busy: t.state === "running" || t.state === "needs_input",
-          transcript: t.transcript !== false,
-          compactGate: t.compactGate,
-          // A TUI tab: no SDK items; Restart when exited, Close session while running (A1/R15).
-          tui: t.mode === "tui" ? { exited: t.tuiState === "exited" || t.state === "closed", external: t.externalTui } : undefined,
-          resumable: canOpenInTui({ id, mode: t.mode, transcript: t.transcript, engine: t.engine }),
-        }}
-        onAction={pick}
-      />
-    {/if}
   </ContextMenuContent>
 </ContextMenu>

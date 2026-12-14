@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import type { ServerMessage, SessionInfo } from "@claude-ui/protocol";
+import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
 // The TUI pane's wire path (the shared xterm view with the TUI callbacks): attach on mount and every reconnect,
@@ -128,7 +129,7 @@ const render = (
     transcriptTick?: number;
     visible?: boolean;
     onUpload?: (file: File) => Promise<string>;
-    onCloseSession?: () => void;
+    onHeaderAction?: (a: SessionAction) => void;
   } = {},
 ) =>
   act(async () =>
@@ -139,7 +140,7 @@ const render = (
       status,
       tuiState,
       active,
-      onCloseTab: () => {},
+      onHeaderAction: extra.onHeaderAction ?? (() => {}),
       ...extra,
     }),
   );
@@ -266,77 +267,112 @@ it("re-attaches on reconnect (replay semantics: clear then replay)", async () =>
 const attaches = (c: ReturnType<typeof fakeClient>) =>
   (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === "tui.attach").length;
 
-describe("restart of an exited TUI Session (DESIGN section 5)", () => {
-  it("offers Restart only for an exited session; the click sends tui.restart and re-attaches on running", async () => {
-    const c = fakeClient();
-    await render(c, "connected", true, { state: "exited" });
+/** Opens the header's `...` session menu (the same menu as the sidebar row's). */
+const headerMenu = async () => {
+  el.querySelector<HTMLElement>('[data-testid="tui-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+  await settle();
+  await settle();
+};
+
+describe("the header's session menu (lifecycle only)", () => {
+  it("a running session offers Close session and Delete, not Resume / Rename / Copy session ID", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "running" }, { onHeaderAction: onAction });
     await flush();
-    const before = attaches(c);
-    expect(c.sent().some((m) => m.type === "tui.restart")).toBe(false);
-    const button = el.querySelector<HTMLElement>('[data-testid="tui-session-restart"]')!;
-    expect(button).toBeTruthy();
-    button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    // No direct action buttons in the header: lifecycle actions live in the menu.
+    expect(el.querySelector('[data-testid="tui-session-close-session"]')).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-session-close"]')).toBeFalsy();
+    await headerMenu();
+    expect(document.querySelector('[data-testid="action-close-session"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-rename"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-copy-id"]')).toBeFalsy();
+    document.querySelector<HTMLElement>('[data-testid="action-close-session"]')!.click();
     await settle();
-    expect(c.sent()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: "tui-s1" }));
-    // One attach path only: the running frame (not the reply) re-attaches the same xterm.
-    expect(attaches(c)).toBe(before);
-    await render(c, "connected", true, { state: "running" });
-    await flush();
-    expect(attaches(c)).toBeGreaterThan(before); // the running frame re-attaches (the reply alone did not)
-    // The same xterm keeps the pane: it attaches again and replays (the fake answers an empty snapshot, so no reset).
-    expect(xterm.all).toHaveLength(1);
+    expect(onAction).toHaveBeenCalledWith("close");
   });
 
-  it("a no-restart running session has no Restart button; a state broadcast exited → running re-attaches", async () => {
+  it("an exited session offers Resume and Delete; the click is the shell's action, not a pane request", async () => {
+    const onAction = vi.fn();
     const c = fakeClient();
-    await render(c, "connected", true, { state: "running" });
+    await render(c, "connected", true, { state: "exited" }, { onHeaderAction: onAction });
     await flush();
-    expect(el.querySelector('[data-testid="tui-session-restart"]')).toBeFalsy();
-    // Another tab restarted it: the exited → running broadcast lands as a tuiState change, and this pane attaches
-    // to the new runtime without sending a restart of its own.
+    await headerMenu();
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-close-session"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-rename"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="action-copy-id"]')).toBeFalsy();
+    document.querySelector<HTMLElement>('[data-testid="action-restart"]')!.click();
+    await settle();
+    expect(onAction).toHaveBeenCalledWith("restart");
+    expect(c.sent().some((m) => m.type === "tui.restart")).toBe(false);
+  });
+
+  it("a running session's Continue in SDK is disabled with the reason (GH-17)", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "running" }, { onHeaderAction: onAction });
+    await flush();
+    await headerMenu();
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item).toBeTruthy();
+    expect(item.hasAttribute("data-disabled") || item.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Close the session first");
+    item.click();
+    await settle();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("an exited session's Continue in SDK is the shell's handoff action (GH-17)", async () => {
+    const onAction = vi.fn();
+    await render(fakeClient(), "connected", true, { state: "exited" }, { onHeaderAction: onAction });
+    await flush();
+    await headerMenu();
+    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
+    expect(item).toBeTruthy();
+    item.click();
+    await settle();
+    expect(onAction).toHaveBeenCalledWith("handoff-sdk");
+  });
+
+  it("another tab's restart re-attaches this pane (exited → idle), with no request of its own", async () => {
+    const c = fakeClient();
     await render(c, "connected", true, { state: "exited" });
     await flush();
     const before = attaches(c);
-    await render(c, "connected", true, { state: "running" });
+    await render(c, "connected", true, { state: "idle" });
     await flush();
     expect(attaches(c)).toBeGreaterThan(before);
     expect(c.sent().some((m) => m.type === "tui.restart")).toBe(false);
   });
 
-  it("New conversation sends fresh: true", async () => {
-    const c = fakeClient();
-    await render(c, "connected", true, { state: "exited" });
+  it("an external TUI has no session menu (the terminal owns the conversation)", async () => {
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, externalTui: true } });
     await flush();
-    const fresh = el.querySelector<HTMLElement>('[data-testid="tui-session-restart-fresh"]')!;
-    fresh.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await settle();
-    expect(c.sent()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: "tui-s1", fresh: true }));
-  });
-
-  it("a refused restart surfaces its error in the header and does not re-attach", async () => {
-    const c = fakeClient();
-    c.request = vi.fn(async (m: { type: string; sessionId?: string }) => {
-      if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: "" };
-      throw Object.assign(new Error("the cwd is gone"), { code: "cwd_not_allowed" });
-    }) as never;
-    await render(c, "connected", true, { state: "exited" });
-    await flush();
-    const before = attaches(c);
-    el.querySelector<HTMLElement>('[data-testid="tui-session-restart"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await settle();
-    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("the cwd is gone");
-    expect(attaches(c)).toBe(before);
+    expect(el.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
+    // GH-22: no lifecycle menu at all, so no Continue in SDK here either.
+    expect(el.querySelector('[data-testid="action-handoff-sdk"]')).toBeFalsy();
   });
 });
 
 describe("M2 semantic side channel in the pane", () => {
-  it("shows the row title, the live activity and a degraded hook badge", async () => {
-    await render(fakeClient(), "connected", true, { state: "needs_input", attached: true, activity: "Bash: echo hi", hooks: "degraded" }, { title: "Fix the sidebar" });
+  it("shows the row title, the attention state and an icon-only stale-status warning", async () => {
+    await render(fakeClient(), "connected", true, { state: "needs_input", hooks: "degraded" }, { title: "Fix the sidebar" });
     await flush();
     expect(el.querySelector("[data-testid=tui-session-name]")?.textContent).toBe("Fix the sidebar");
-    expect(el.querySelector("[data-testid=tui-session-activity]")?.textContent).toBe("Bash: echo hi");
-    expect(el.querySelector("[data-testid=tui-hooks-degraded]")?.textContent).toBeTruthy();
-    expect(el.querySelector("[data-testid=tui-session-state]")?.textContent).toBe("Needs input");
+    expect(el.querySelector("[data-testid=tui-session-state]")?.textContent?.trim()).toBe("Needs input");
+    expect(el.querySelector("[data-testid=tui-hooks-degraded]")?.getAttribute("aria-label")).toBe("Live status may be stale");
+    // The header carries no mode badge, attached badge or raw hook activity line: only the state, the warning and controls.
+    expect(el.querySelector("[data-testid=tui-session-mode]")).toBeFalsy();
+    expect(el.querySelector("[data-testid=tui-session-attached]")).toBeFalsy();
+    expect(el.querySelector("[data-testid=tui-session-activity]")).toBeFalsy();
+  });
+
+  it("an idle TUI shows no state pill: the terminal at its prompt is the status", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle", hooks: "ok" });
+    await flush();
+    expect(el.querySelector("[data-testid=tui-session-state]")).toBeFalsy();
   });
 
   it("shows the display-only permission card with no answer buttons, and clears it when the card goes", async () => {
@@ -450,7 +486,7 @@ describe("M3 phone key bar in the pane", () => {
     expect(c.sent()).toContainEqual(expect.objectContaining({ type: "terminal.input", data: "b" }));
   });
 
-  it("an exited session has no key bar (Restart replaces it)", async () => {
+  it("an exited session has no key bar (Resume replaces it)", async () => {
     await render(fakeClient(), "connected", true, { state: "exited" });
     await flush();
     expect(el.querySelector('[data-testid="tui-mobile-keys"]')).toBeFalsy();
@@ -458,17 +494,20 @@ describe("M3 phone key bar in the pane", () => {
 });
 
 describe("A5 exited sessions never attach", () => {
-  it("an exited session on mount shows the header + Restart and sends no tui.attach (no session_not_found)", async () => {
+  it("an exited session on mount shows the header + Resume menu and sends no tui.attach (no session_not_found)", async () => {
     const c = fakeClient();
     await render(c, "connected", true, { state: "exited" });
     await flush();
     expect(attaches(c)).toBe(0);
-    expect(el.querySelector('[data-testid="tui-session-restart"]')).toBeTruthy();
-    expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
-    // A running frame attaches once (the restart path), the same xterm keeping the pane.
-    await render(c, "connected", true, { state: "running" });
+    expect(el.querySelector('[data-testid="tui-header-menu"]')).toBeTruthy();
+    await headerMenu();
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeTruthy();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flush();
-    // The exited → running frame re-attaches (reattachTick); the same xterm keeps the pane.
+    // The daemon's restart frame is the fresh runtime's live state: idle at the CLI prompt, not running.
+    await render(c, "connected", true, { state: "idle" });
+    await flush();
+    // The exited → idle frame re-attaches (reattachTick); the same xterm keeps the pane.
     expect(attaches(c)).toBeGreaterThanOrEqual(1);
     expect(c.sent().some((m) => m.type === "tui.detach")).toBe(false);
     expect(xterm.all).toHaveLength(1);
@@ -516,23 +555,6 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
     await act(async () => pane().dispatchEvent(event("paste", file())));
     await flush();
     expect(onUpload).not.toHaveBeenCalled();
-  });
-});
-
-describe("A1 Close session in the header", () => {
-  it("a running session offers Close session (distinct from Close tab); an exited one does not", async () => {
-    const close = vi.fn();
-    await render(fakeClient(), "connected", true, { state: "running" }, { onCloseSession: close });
-    await flush();
-    const button = el.querySelector<HTMLElement>('[data-testid="tui-session-close-session"]')!;
-    expect(button.textContent).toContain("Close session");
-    button.click();
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(el.querySelector('[data-testid="tui-session-close"]')).toBeTruthy();
-
-    await render(fakeClient(), "connected", true, { state: "exited" }, { onCloseSession: close });
-    await flush();
-    expect(el.querySelector('[data-testid="tui-session-close-session"]')).toBeFalsy();
   });
 });
 

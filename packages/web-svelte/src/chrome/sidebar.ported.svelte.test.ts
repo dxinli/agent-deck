@@ -68,7 +68,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function render(props: { unread?: string[]; copy?: boolean; sideState?: ContextValue<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; openTabs?: Set<string>; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
+async function render(props: { unread?: string[]; copy?: boolean; sideState?: ContextValue<typeof SideState>; reveal?: number; activeId?: string | null; list?: SessionListItem[]; renaming?: string; projects?: string[]; worktrees?: Record<string, Worktree[]>; side?: (cwd: string) => { label: string; short: string } | undefined; origins?: Record<string, string>; sideOrder?: string[]; settings?: boolean; state?: (s: SessionListItem) => SessionState; compactGate?: (s: SessionListItem) => "turn" | "task" | "background" | undefined; cleanUp?: boolean; removing?: (path: string) => boolean } = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
@@ -87,7 +87,7 @@ async function render(props: { unread?: string[]; copy?: boolean; sideState?: Co
   const onCopy = vi.fn();
   const onProjectSettings = vi.fn();
   const ui = (reveal = props.reveal) => (
-      hx(WithContext, { setup: () => SideLabel.set(props.side ?? (() => undefined)), child: hx(WithContext, { setup: () => SideState.set(props.sideState ?? { of: () => undefined, act: () => {} }), child: hx(SessionList, { list: props.list ?? LIST, projects: props.projects ?? ["/home/u/web", "/home/u/api"], worktrees: props.worktrees, origins: props.origins, sideOrder: props.sideOrder, onProjectSettings: props.settings ? onProjectSettings : undefined, state: props.state ?? ((s: SessionListItem) => s.state), compactGate: props.compactGate, openTabs: props.openTabs, onWorkers: onWorkers, onArchiveIdle: onArchiveIdle, unread: new Set(props.unread ?? ["c"]), activeId: props.activeId === null ? undefined : (props.activeId ?? "a"), onOpen: onOpen, onNew: onNew, onRemove: onRemove, onNewWorktree: onNewWorktree, onRemoveWorktree: onRemoveWorktree, onWarmWorktree: onWarmWorktree, removing: props.removing, onCleanUp: props.cleanUp ? onCleanUp : undefined, onOpenProject: onOpenProject, renaming: props.renaming, onAction: onAction, onRenamed: onRenamed, onCopy: props.copy ? onCopy : undefined, reveal: reveal }) }) })
+      hx(WithContext, { setup: () => SideLabel.set(props.side ?? (() => undefined)), child: hx(WithContext, { setup: () => SideState.set(props.sideState ?? { of: () => undefined, act: () => {} }), child: hx(SessionList, { list: props.list ?? LIST, projects: props.projects ?? ["/home/u/web", "/home/u/api"], worktrees: props.worktrees, origins: props.origins, sideOrder: props.sideOrder, onProjectSettings: props.settings ? onProjectSettings : undefined, state: props.state ?? ((s: SessionListItem) => s.state), compactGate: props.compactGate, onWorkers: onWorkers, onArchiveIdle: onArchiveIdle, unread: new Set(props.unread ?? ["c"]), activeId: props.activeId === null ? undefined : (props.activeId ?? "a"), onOpen: onOpen, onNew: onNew, onRemove: onRemove, onNewWorktree: onNewWorktree, onRemoveWorktree: onRemoveWorktree, onWarmWorktree: onWarmWorktree, removing: props.removing, onCleanUp: props.cleanUp ? onCleanUp : undefined, onOpenProject: onOpenProject, renaming: props.renaming, onAction: onAction, onRenamed: onRenamed, onCopy: props.copy ? onCopy : undefined, reveal: reveal }) }) })
   );
   root!.render(ui()); await settle();
   const rerender = (reveal: number) => act(async () => root!.render(ui(reveal)));
@@ -978,7 +978,8 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
   it("@ lists the filter names; Enter picks one and lists its values; typing narrows; Enter makes a chip that filters the list", async () => {
     const { groups } = await render();
     await type("@");
-    expect(options().map((o) => ["@project", "@side", "@branch", "@engine", "@status", "@mode"].find((k) => o!.startsWith(k)))).toEqual(["@project", "@side", "@branch", "@engine", "@status", "@mode"]);
+    // `@mode` is not suggested: the TUI | SDK list switch replaces it; it still parses (SESSION-KINDS §8).
+    expect(options().map((o) => ["@project", "@side", "@branch", "@engine", "@status", "@mode"].find((k) => o!.startsWith(k)))).toEqual(["@project", "@side", "@branch", "@engine", "@status"]);
     expect(input().getAttribute("aria-expanded")).toBe("true");
     await key("Enter");
     expect(input().value).toBe("@project=");
@@ -996,7 +997,7 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     await render();
     await type("@");
     await key("ArrowUp");
-    expect(document.querySelector('[data-testid="search-suggestion"][aria-selected="true"]')!.textContent).toContain("@mode");
+    expect(document.querySelector('[data-testid="search-suggestion"][aria-selected="true"]')!.textContent).toContain("@status");
     await key("Escape");
     expect(options()).toEqual([]);
     expect(input().value).toBe("@");
@@ -1027,7 +1028,7 @@ describe("session search filters: @ suggestions and tags (GH-1134)", () => {
     expect(options()).toEqual([]);
     await type("");
     await type("@");
-    expect(options()).toHaveLength(6);
+    expect(options()).toHaveLength(5);
   });
 
   it("an @ inside a word opens no list", async () => {
@@ -1344,16 +1345,13 @@ const DAY = 86_400_000;
 const MAIN: Worktree[] = [{ path: "/home/u/web", branch: "main", main: true }];
 const old = (id: string, cwd: string, title: string, days: number, o: Partial<SessionListItem> = {}): SessionListItem => ({ ...item(id, cwd, title, 0, "idle"), lastActivity: now - days * DAY, ...o });
 
-it("GH-358 a session row's menu has Copy session ID, and Close tab only while a tab is open; each calls onAction", async () => {
-  const { el, onAction } = await render({ openTabs: new Set(["c"]) });
+it("GH-358 a session row's menu has Copy session ID and never Close tab (that belongs to the tab menu); each calls onAction", async () => {
+  const { el, onAction } = await render();
   await ctx(row(el, "d"));
   expect(texts()).toEqual(["Rename", "Archive", "Quick compact", "Copy session ID", "Delete…"]);
+  expect(document.querySelector('[data-testid="action-close-tab"]')).toBeNull();
   tid("action-copy-id").click(); await settle();
   expect(onAction).toHaveBeenLastCalledWith("d", "copy-id");
-  await ctx(row(el, "c"));
-  expect(texts()).toEqual(["Rename", "Archive", "Quick compact", "Copy session ID", "Close tab", "Delete…"]);
-  tid("action-close-tab").click(); await settle();
-  expect(onAction).toHaveBeenLastCalledWith("c", "close-tab");
 });
 
 const WORKERS: SessionListItem[] = [

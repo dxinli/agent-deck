@@ -25,6 +25,7 @@
   import { sendMode as sendModeRune } from "@/lib/runes/send-mode.svelte";
   import { phone as phoneRune } from "@/lib/runes/narrow.svelte";
   import { t as tr } from "@/lib/runes/i18n.svelte";
+  import { requestErrorMessage } from "@/lib/request-error";
   import BrainIcon from "@lucide/svelte/icons/brain";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import ImageStrip from "../transcript/images.svelte";
@@ -381,7 +382,7 @@
       onQueue(body, sent).catch((e: Error) => {
         restore(body);
         images = [...sent, ...images];
-        sendError = tr("app.prompt.notQueued", { message: e.message });
+        sendError = requestErrorMessage(e, (message) => tr("app.prompt.notQueued", { message }));
       });
       dropDraft();
       edit("");
@@ -411,7 +412,7 @@
       // Back into the prompt box, before anything typed since.
       restore(body);
       images = [...sent, ...images];
-      if (!(e as ShownError).shown) sendError = tr("app.main.promptNotSent", { message: e.message });
+      if (!(e as ShownError).shown) sendError = requestErrorMessage(e, (message) => tr("app.main.promptNotSent", { message }));
     });
     dropDraft();
     edit("");

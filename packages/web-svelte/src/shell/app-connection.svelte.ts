@@ -22,6 +22,8 @@ import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsVi
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
+import { t } from "@/lib/runes/i18n.svelte";
+import { terminalOwnedMessage } from "@/lib/request-error";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
@@ -146,6 +148,7 @@ export function createConn(app: App): ConnSlice {
       });
     },
     failed: (ids, message) => followFailed(ids, message),
+    terminalOwned: (id) => followTerminalOwned(id),
     error: (message) => (error = message),
   });
   const offFollows = follows.onChange(() => {
@@ -255,6 +258,18 @@ export function createConn(app: App): ConnSlice {
     error = message;
     if (!ids.every((x) => failedTabs.has(x))) failedTabs = new Set([...failedTabs, ...ids]);
   }
+  /** The SDK refused a history a terminal owns: follow the terminal row the fresh list links to it, so the tab shows a
+   *  surface the user can use; a row that is the terminal's own already renders read-only. With neither, say why. */
+  function followTerminalOwned(id: string) {
+    void refreshList()
+      .catch(() => {})
+      .then(() => {
+        const owner = resolveId(id);
+        if (owner && owner !== id) return app.ws.follow(id, owner);
+        if (modeOf(id) === "tui") return;
+        error = terminalOwnedMessage();
+      });
+  }
   /** The session has no view any more. */
   function followDropped(id: string) {
     infos = without(infos, id);
@@ -303,6 +318,8 @@ export function createConn(app: App): ConnSlice {
       onSessionsChanged: (m) => {
         reposSeq += 1;
         if (m.deleted) forget(m.deleted, true);
+        // GH-17: a handoff re-keys open tabs and the hash before the list refreshes; every client runs the same move.
+        if (m.handoff) app.ws.handoff(m.handoff.from, m.handoff.to);
         void refreshList();
       },
       onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),

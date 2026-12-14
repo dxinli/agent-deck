@@ -204,6 +204,24 @@ it("sessions newest first: the 5 most recent show at an empty query, the rest on
   expect(rows[0]).toMatchObject({ cwd: "/w/api", description: "api", meta: "1m ago" });
 });
 
+it("lists both kinds globally with a label, and offers the sidebar switch when the app provides it", () => {
+  const tui = { id: "t", cwd: "/w/api", title: "Terminal", lastActivity: 2, mode: "tui" } as SessionListItem;
+  const sdk = { id: "s", cwd: "/w/api", title: "Sdk", lastActivity: 1, mode: "sdk" } as SessionListItem;
+  const setSidebarKind = vi.fn();
+  const items = appCommands(ctx({ sessions: [tui, sdk], sidebarKind: "tui", setSidebarKind }));
+  const rows = items.filter((i) => i.groupId === "app.palette.groupSessions");
+  expect(rows.map((r) => [r.id, r.kind])).toEqual([
+    ["session:t", "tui"],
+    ["session:s", "sdk"],
+  ]);
+  const tuiRow = items.find((i) => i.id === "sidebar.kind.tui")!;
+  const sdkRow = items.find((i) => i.id === "sidebar.kind.sdk")!;
+  expect(tuiRow.checked).toBe(true);
+  expect(sdkRow.checked).toBe(false);
+  "run" in sdkRow && sdkRow.run();
+  expect(setSidebarKind).toHaveBeenCalledWith("sdk");
+});
+
 it("one row per conversation: the SDK copy of a TUI Session's transcript is not in the palette", () => {
   const tui = { id: "t", cwd: "/w/api", title: "TUI", lastActivity: 2, mode: "tui" } as SessionListItem;
   const linked = { id: "c", cwd: "/w/api", title: "Copy", lastActivity: 3, linkedSessionId: "t" } as SessionListItem;

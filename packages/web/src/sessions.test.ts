@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocalePref } from "./i18n.ts";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
+import { attentionOnly, needsAttention, classicGroup, groupKey, isWorkerKey, kindGroups, loadExpandedWorkers, saveExpandedWorkers, collapseKeys, loadSidebarView, revealKeys, saveSidebarView, sessionsOfKind, sidebarKindOf, sortGroups, byDay, groupByCwd, inProject, nestWorkers, parseSessionQuery, patchSession, resumeSearchText, projectOf, removableWorktree, externalWorktree, keepsBranch, removeWorktreeText, repoOf, timeAgo, worktreeName, displayTitle, projectIs, type MergeContext } from "./sessions.ts";
 import { setLabels } from "./labels.ts";
 
 const item = (id: string, cwd: string, lastActivity: number, title = id, archived = false): SessionListItem => ({
@@ -54,6 +54,35 @@ describe("groupByCwd", () => {
     expect(ids([linked, tui])).toEqual(["t"]);
     // The owner is gone: the row still shows (the conversation is not lost).
     expect(ids([linked])).toEqual(["c"]);
+  });
+
+  it("each sidebar list has only its kind: a TUI row (external included) or an SDK row, never both copies of one transcript", () => {
+    const tui = { ...item("t", "/p/x", 4), mode: "tui" as const };
+    const external = { ...item("e", "/p/x", 3), mode: "tui" as const, externalTui: true as const, transcript: false };
+    const sdk = item("s", "/p/x", 2);
+    const linked = { ...item("c", "/p/x", 1), linkedSessionId: "t" };
+    const ids = (kind: "tui" | "sdk") => sessionsOfKind([tui, external, sdk, linked], kind).map((s) => s.id);
+    expect(ids("tui")).toEqual(["t", "e"]);
+    // The SDK copy belongs to the TUI row: one Session, one row. Without its owner it is the only row left.
+    expect(ids("sdk")).toEqual(["s"]);
+    expect(sessionsOfKind([linked, sdk], "sdk").map((s) => s.id)).toEqual(["c", "s"]);
+  });
+
+  it("a card names the list of a session still in the list, and leaves a session that is gone unlabelled", () => {
+    // A notification can outlive its row (the session was removed): it must not claim a kind it no longer knows.
+    expect(sidebarKindOf(item("s", "/p/x", 1))).toBe("sdk");
+    expect(sidebarKindOf({ ...item("t", "/p/x", 1), mode: "tui" as const })).toBe("tui");
+    expect(sidebarKindOf(undefined)).toBeUndefined();
+  });
+
+  it("a group the other kind emptied does not show, while an added project with no sessions stays as today", () => {
+    const tui = { ...item("t", "/p/tui", 4), mode: "tui" as const };
+    const sdk = item("s", "/p/sdk", 3);
+    const all = groupByCwd([tui, sdk], "", ["/p/tui", "/p/sdk", "/p/new"]);
+    const tuiList = groupByCwd(sessionsOfKind([tui, sdk], "tui"), "", ["/p/tui", "/p/sdk", "/p/new"]);
+    const sdkList = groupByCwd(sessionsOfKind([tui, sdk], "sdk"), "", ["/p/tui", "/p/sdk", "/p/new"]);
+    expect(kindGroups(tuiList, all).map((g) => g.cwd)).toEqual(["/p/tui", "/p/new"]);
+    expect(kindGroups(sdkList, all).map((g) => g.cwd)).toEqual(["/p/sdk", "/p/new"]);
   });
 
   it("filters by session title or project name, case-insensitive", () => {
@@ -443,7 +472,7 @@ describe("sidebar actions (GH-152)", () => {
 
   describe("sidebar view settings", () => {
     afterEach(() => localStorage.clear());
-    const def = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
+    const def = { alwaysSelect: false, dayHeaders: true, kind: "sdk", layout: "default", merge: true, needsAttention: false, sort: "recent" };
     it("defaults when missing, corrupt or of the wrong type", () => {
       expect(loadSidebarView()).toEqual(def);
       localStorage.setItem("claude-ui.sidebarView", "{nope");
@@ -466,7 +495,7 @@ describe("sidebar actions (GH-152)", () => {
       expect(loadSidebarView().needsAttention).toBe(false);
     });
     it("round-trips", () => {
-      const v = { alwaysSelect: true, dayHeaders: false, layout: "classic" as const, merge: false, needsAttention: true, sort: "name" as const };
+      const v = { alwaysSelect: true, dayHeaders: false, kind: "tui" as const, layout: "classic" as const, merge: false, needsAttention: true, sort: "name" as const };
       saveSidebarView(v);
       expect(loadSidebarView()).toEqual(v);
     });

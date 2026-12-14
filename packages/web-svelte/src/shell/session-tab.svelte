@@ -56,8 +56,7 @@
       active={id === app.ws.activeId}
       visible={visible ?? id === app.ws.activeId}
       onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
-      onCloseTab={() => app.ws.close(s.id)}
-      onCloseSession={() => void app.conn.client?.request({ type: "tui.close", sessionId: s.id }).catch((e: Error) => (app.conn.error = e.message))}
+      onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
     />
   {/if}
 {:else}

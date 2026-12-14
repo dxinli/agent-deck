@@ -52,6 +52,22 @@ _Avoid_: CLI session, remote control
 One Engine session in one working directory, identified by its session ID. The Engine's own store is its durable history. It may be driven by several runs over time (e.g. resumed after a daemon restart).
 _Avoid_: chat, conversation, thread
 
+**Driver**:
+The process that runs a Session at a given moment: a terminal CLI inside tmux, or the Agent SDK run the daemon starts. A Session has at most one live driver; a Session driven in a terminal stays terminal-owned after its CLI stops.
+_Avoid_: mode, renderer, view
+
+**Session kind**:
+Which driver owns a Session: `tui` (a terminal CLI) or `sdk` (the daemon's Agent SDK run, shown as the chat surface). Persisted and independent of whether a process runs now; a Session is listed under exactly one kind. Only a handoff changes it.
+_Avoid_: session type, mode, TUI session, composer session (as kinds of Session)
+
+**Handoff**:
+Moving a Session's ownership to the other driver over the same Engine history. The only way a Session changes kind: it needs no live driver, changes the kind before moving or removing any row, and carries the user-set title; settings that belong to a driver (model, permission mode, effort) do not cross.
+_Avoid_: view switch, mode toggle, convert, transfer
+
+**Composer**:
+The chat surface of an SDK-owned Session: message input over the timeline, with permission cards and engine controls. A surface, not a Session and not a driver.
+_Avoid_: chat session, composer session (as a kind of Session)
+
 **Engine**:
 The agent runtime that runs a Session: Claude (Claude Agent SDK) or OpenCode. Chosen per Session when it is created, fixed afterwards, and shown as a tag on the Session in the sidebar. The UI is the same for every Engine; a control the Engine cannot support is hidden or disabled for its Sessions. Coordinators and Workers each pick their own Engine.
 _Avoid_: provider (OpenCode's word for a model vendor), backend, agent

@@ -6,7 +6,7 @@ import { redact } from "./plugins.ts";
 
 export const SEARCH_LIMITS = { sessions: 50, hitsPerSession: 3, ms: 15_000, bytes: 2 ** 31, lineBytes: 8 << 20, chunkBytes: 256 << 10, before: 30, snippetChars: 120, window: 480 };
 export type SearchLimits = typeof SEARCH_LIMITS;
-export type SearchFile = { sessionId: string; cwd: string; title: string; file: string };
+export type SearchFile = { sessionId: string; cwd: string; title: string; /** The sidebar list the conversation belongs to; carried into each hit so search can label it. */ kind?: "tui" | "sdk"; file: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const textOf = (content: unknown) =>
@@ -139,7 +139,7 @@ export async function searchTranscripts(
     if (hits.length) {
       found++;
       out.firstMs ??= Math.round(performance.now() - t0);
-      onResult({ sessionId: f.sessionId, cwd: f.cwd, title: f.title, hits });
+      onResult({ sessionId: f.sessionId, cwd: f.cwd, title: f.title, ...(f.kind && { kind: f.kind }), hits });
     }
   }
   out.ms = Math.round(performance.now() - t0);

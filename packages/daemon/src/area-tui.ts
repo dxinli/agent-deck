@@ -25,7 +25,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     if (!exists) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
     if (isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
     if (msg.resumeSessionId !== undefined && typeof msg.resumeSessionId !== "string") return r.fail("bad_request", "resumeSessionId must be a string");
-    const created = await tui.create({ cwd, name: msg.name, resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }) });
+    const created = await tui.create({ cwd, name: msg.name, resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }), ...(msg.userTitle === true && { userTitle: true }) });
     if (created && "code" in created) return r.fail(created.code, created.message);
     // Like session.create: a created session's cwd is a project, so its row shows in session.list (R15).
     addProject(cwd);
@@ -87,6 +87,12 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     "tui.delete": async (msg, r) => {
       const failed = await tui.delete(msg.sessionId);
       return failed ? r.fail(failed.code, failed.message) : r.reply({});
+    },
+    /** GH-17: Continue in SDK. The daemon flips the persisted kind before removing the terminal row and broadcasts the
+     *  identity change; the caller only needs the new (Claude Session) id. */
+    "tui.handoff": async (msg, r) => {
+      const handed = await tui.handoff(msg.sessionId);
+      return "code" in handed ? r.fail(handed.code, handed.message) : r.reply(handed);
     },
   };
   return {

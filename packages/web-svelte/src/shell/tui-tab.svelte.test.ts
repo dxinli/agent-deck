@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { flushSync } from "svelte";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tuiState } from "./app-test-utils.svelte.ts";
+import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 // A TUI Session in the whole shell: the list row opens its tab, the TUI pane renders (no SDK view, no skeleton, no empty
 // card), it attaches and replays then streams, and it is never subscribed as an SDK session — also after a refresh,
@@ -93,6 +93,8 @@ beforeEach(() => {
   resetFakeDaemon();
   subscribeCalls.length = 0;
   localStorage.clear();
+  // The sidebar lists TUI rows in its own list (SESSION-KINDS §8); these tests act on one.
+  localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
   Object.assign(replies, {
     "session.defaultMode": { mode: "default" },
     "models.list": { models: [] },
@@ -103,18 +105,18 @@ beforeEach(() => {
   });
 });
 describe("TUI state follows the row", () => {
-  it("a deleted session's tui.state is forgotten: reopening it shows no stale attached badge", async () => {
+  it("a deleted session's tui.state is forgotten: reopening it shows no stale state", async () => {
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
-    tuiState({ type: "tui.state", sessionId: TUI, state: "running", attached: true });
+    tuiState({ type: "tui.state", sessionId: TUI, state: "needs_input" });
     await settle(0);
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-attached"]')).toBeTruthy(), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-state"]')?.textContent?.trim()).toBe("Needs input"), { timeout: 3000 });
     // The row disappears (deleted by another client): the tab and its state go.
     replies["session.list"] = { sessions: [], projects: [] };
     sessionsChanged({ type: "sessions.changed", deleted: TUI });
     await frames();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-attached"]')).toBeFalsy(), { timeout: 3000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-header"]')).toBeFalsy(), { timeout: 3000 });
     // The session is listed again and reopened: no stale tui.state entry survives.
     replies["session.list"] = { sessions: [row], projects: ["/p/demo"] };
     sessionsChanged({ type: "sessions.changed" });
@@ -122,7 +124,7 @@ describe("TUI state follows the row", () => {
     location.hash = `#${TUI}`;
     await frames();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-header"]')).toBeTruthy(), { timeout: 3000 });
-    expect(document.querySelector('[data-testid="tui-session-attached"]')).toBeFalsy();
+    expect(document.querySelector('[data-testid="tui-session-state"]')).toBeFalsy();
   });
 });
 
@@ -200,53 +202,101 @@ describe("a TUI Session in the shell", () => {
 
 describe("a TUI Session that exited", () => {
   const exited = () => ({ ...row, state: "idle", terminalId: `tui:${TUI}` });
-  it("shows Restart, sends tui.restart on the click, and re-attaches on the running broadcast", async () => {
+  const openHeaderMenu = async () => {
+    visible('[data-testid="tui-header-menu"]')[0]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle(0);
+    await settle(0);
+  };
+  it("offers Resume in the header menu, sends tui.restart on the click, and re-attaches on the idle broadcast", async () => {
     replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
-    replies["tui.restart"] = { session: { ...row, state: "running" } };
+    replies["tui.restart"] = { session: { ...row, state: "running" }, resumed: true };
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
     // The pane follows the broadcast: exited, then the restart's running frame.
     tuiState({ type: "tui.state", sessionId: TUI, state: "exited" });
     await settle();
-    const restart = visible('[data-testid="tui-session-restart"]')[0];
+    await openHeaderMenu();
+    const restart = visible('[data-testid="action-restart"]')[0];
     expect(restart).toBeTruthy();
     const attachesBefore = asks().filter((m) => m.type === "tui.attach").length;
     restart!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await frames();
     expect(asks().some((m) => m.type === "tui.restart" && m.sessionId === TUI)).toBe(true);
-    tuiState({ type: "tui.state", sessionId: TUI, state: "running" });
+    // The restart frame is idle: the fresh runtime sits at the CLI's prompt, and the pane must attach on it.
+    tuiState({ type: "tui.state", sessionId: TUI, state: "idle" });
     await frames();
     expect(asks().filter((m) => m.type === "tui.attach").length).toBeGreaterThan(attachesBefore);
-    expect(visible('[data-testid="tui-session-restart"]')).toHaveLength(0);
   });
 
-  it("a running TUI Session offers no Restart", async () => {
+  it("a running TUI Session's header menu offers Close session, not Resume", async () => {
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
     tuiState({ type: "tui.state", sessionId: TUI, state: "running" });
     await settle();
-    expect(document.querySelector('[data-testid="tui-session-restart"]')).toBeFalsy();
+    await openHeaderMenu();
+    expect(visible('[data-testid="action-restart"]')).toHaveLength(0);
+    expect(visible('[data-testid="action-close-session"]')[0]).toBeTruthy();
+  });
+});
+
+describe("an SDK tab pointing at a terminal-owned history", () => {
+  const S = "bbbbbbbb-1111-2222-3333-444444444444";
+  const sdkRow = { ...row, id: S, mode: "sdk", terminalId: undefined, title: "chat", transcript: true, live: false } as unknown as SessionListItem;
+  const owned = (message: string) => Object.assign(new Error(message), { code: "terminal_owned" });
+
+  it("redirects to the TUI row that owns it instead of showing a composer that cannot prompt", async () => {
+    // The first list does not link them yet; the daemon's refusal makes the page look again and the fresh list names the owner.
+    let lists = 0;
+    replies["session.list"] = () => (++lists === 1 ? { sessions: [sdkRow, row], projects: ["/p/demo"] } : { sessions: [{ ...sdkRow, linkedSessionId: TUI }, row], projects: ["/p/demo"] });
+    replies["session.subscribe"] = (m: { sessionId: string }) => {
+      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
+      return {};
+    };
+    location.hash = `#${S}`;
+    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
+    page = renderApp();
+    await frames();
+    expect(location.hash).toBe(`#${TUI}`);
+    expect(tabIds(page.el)).toContain(TUI);
+    expect(tabIds(page.el)).not.toContain(S);
+    expect(page.el.textContent).not.toContain("hand the conversation to the SDK");
+  });
+
+  it("shows the readable error naming both exits when no terminal row owns it", async () => {
+    replies["session.list"] = { sessions: [sdkRow], projects: ["/p/demo"] };
+    replies["session.subscribe"] = (m: { sessionId: string }) => {
+      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
+      return {};
+    };
+    location.hash = `#${S}`;
+    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
+    page = renderApp();
+    await frames();
+    expect(page.el.textContent).toContain("Continue it in the terminal, or hand the conversation to the SDK first.");
   });
 });
 
 describe("an exited TUI Session after a page load (M1 review #2)", () => {
-  it("takes the base state from the list row and shows Restart without a tui.state frame", async () => {
+  it("takes the base state from the list row and offers Resume without a tui.state frame", async () => {
     // The daemon restart case: reconcile sends no per-record tui.state, and the list maps exited→idle. The row's own
-    // tuiState is what seeds the header; without it the Restart button was unreachable after a page load.
+    // tuiState is what seeds the header; without it the Resume item was unreachable after a page load.
     replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
-    replies["tui.restart"] = { session: { ...row, state: "running" } };
+    replies["tui.restart"] = { session: { ...row, state: "running" }, resumed: true };
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
-    const restart = visible('[data-testid="tui-session-restart"]')[0];
+    document.querySelector<HTMLElement>('[data-testid="tui-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle(0);
+    await settle(0);
+    const restart = visible('[data-testid="action-restart"]')[0];
     expect(restart).toBeTruthy();
     const before = asks().filter((m) => m.type === "tui.attach").length;
     restart!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await frames();
     expect(asks().some((m) => m.type === "tui.restart" && m.sessionId === TUI)).toBe(true);
-    tuiState({ type: "tui.state", sessionId: TUI, state: "running" });
+    tuiState({ type: "tui.state", sessionId: TUI, state: "idle" });
     await frames();
     expect(asks().filter((m) => m.type === "tui.attach").length).toBeGreaterThan(before);
   });

@@ -160,6 +160,25 @@ export function createTabs(app: App): TabsSlice {
   /** What a tab is called in toasts. */
   const tabLabel = (id: string) => (isPaneRef(id) ? paneTitle(id) : ownerTitle(id));
 
+  /** GH-17: after a handoff neither identity carries a stale unread or shown-activity mark; a fresh view may set its own. */
+  function resetMarks(ids: string[]) {
+    const drop = <T>(r: Record<string, T>, id: string) => (id in r ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== id)) : r);
+    let nextSeen = seen;
+    let nextShown = shownActivity;
+    for (const id of ids) {
+      nextSeen = drop(nextSeen, id);
+      nextShown = drop(nextShown, id);
+    }
+    if (nextSeen !== seen) {
+      seen = nextSeen;
+      saveSeen(nextSeen);
+    }
+    if (nextShown !== shownActivity) {
+      shownActivity = nextShown;
+      saveShownActivity(nextShown);
+    }
+  }
+
   /** What the tabs bar draws for tab `id`. */
   function tabInfo(id: string) {
     const s = app.ws.sessionOf(ownerOf(id));
@@ -370,7 +389,6 @@ export function createTabs(app: App): TabsSlice {
       if (kind === "others" && activeGone) app.ws.open(id);
     } else if (c === "pin" || c === "unpin") togglePin(id);
     else if (c === "reopen") reopenClosed();
-    else if (c === "copyId") app.ui.copyText(id, "session ID");
     else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(id)?.cwd, "cwd path");
     else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
@@ -463,6 +481,7 @@ export function createTabs(app: App): TabsSlice {
     tabCommand,
     togglePin,
     revealTab,
+    resetMarks,
     reopenClosed,
     get reopen() {
       return reopen;

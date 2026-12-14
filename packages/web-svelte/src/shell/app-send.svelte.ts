@@ -15,12 +15,14 @@ import type { PermissionAnswer } from "@web/permission-logic.ts";
 import { draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
+import { loadSidebarView } from "@web/sessions.ts";
 import { shownState, type SessionView } from "@web/store.ts";
 import { MODE_KEYS } from "@web/toolbar-options.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { signalOnly as signalOnlyRune } from "@/lib/runes/signal.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
+import { requestErrorMessage } from "@/lib/request-error";
 import { startSession, type FirstSendState } from "@web/start-session.ts";
 import type { App, ConfigureMsg, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
@@ -97,11 +99,14 @@ export function createSend(app: App): SendSlice {
       }
     },
   );
-  // A closed or replaced new-session tab starts with the defaults next time.
+  // A closed or replaced new-session tab starts with the defaults next time. One that opens (a click, a deep link,
+  // a restored tab) starts in the kind of the sidebar list the user is on; switching the list later does not touch it
+  // (the dependency is whether the tab is open, not the list) (SESSION-KINDS §8).
   watch(
     () => app.ws.tabs.includes(NEW_TAB),
     () => {
       if (!app.ws.tabs.includes(NEW_TAB)) pick = NEW_DRAFT;
+      else pick = { ...pick, sessionMode: loadSidebarView().kind };
     },
   );
   // A /clear that ended without moving the tab (it failed, or was a no-op): the queued prompts go to the session they were typed in.
@@ -160,7 +165,7 @@ export function createSend(app: App): SendSlice {
     delete clearQueue[from];
     for (const q of queued) {
       optimistic = dropPending(optimistic, from, q.key);
-      sendPrompt(to, q.text, q.images).catch((e: Error) => setError(t("app.main.promptNotSent", { message: e.message })));
+      sendPrompt(to, q.text, q.images).catch((e: Error) => setError(requestErrorMessage(e, (message) => t("app.main.promptNotSent", { message }))));
     }
   }
 
@@ -401,6 +406,7 @@ export function createSend(app: App): SendSlice {
 
   /** The new-session tab, starting in `cwd`: by default the active session's project, else the newest project. */
   function newSession(cwd?: string) {
+    // The tab-opening watch above sets `sessionMode` from the sidebar list; a panel already open keeps its pick.
     const id = app.ws.activeId;
     draftCwd = cwd ?? (id && id !== NEW_TAB ? app.ws.sessionOf(ownerOf(id))?.cwd : undefined) ?? draftCwd;
     // A maximized bottom panel would hide the draft.
