@@ -5,7 +5,7 @@ import type { DaemonHello, Request, RequestError } from "./client.ts";
 import { createEventEffects, type Effect } from "./event-effects.ts";
 import { FINISHED_MAX_AGE_MS } from "./focus.ts";
 import { followed } from "./follow.ts";
-import { applyEvent, emptySession, knownOf, MISSING_REFS, partOf, withArtifacts, withEdits, withPage, withHeads, withSubscribe, type SessionView } from "./store.ts";
+import { BACKGROUND_SEGMENTS, emptySession, foldEvents, knownOf, MISSING_REFS, partOf, SHOWN_SEGMENTS, shownState, trimPages, withArtifacts, withEdits, withPage, withHeads, withSubscribe, type SessionView } from "./store.ts";
 
 export type { Effect } from "./event-effects.ts";
 
@@ -108,6 +108,52 @@ export function createSessionFollow(host: FollowHost) {
   const intentToken = new Map<string, number>();
 
   const notify = () => listeners.forEach((l) => l());
+
+  /**
+   * The view lifecycle rule shared by the reconnect and every applied list (docs/spec.md "Client state"): no tab, Aside popup or hash
+   * shows the Session, no subscribe or catch-up owns it, the list has it and no longer follows it, and it is not unread.
+   */
+  function releasable(id: string): boolean {
+    if (host.shownAs(id) !== undefined) return false;
+    if (resubscribing.has(id) || catching.has(id)) return false;
+    const s = host.listed(id);
+    return !!s && !followed(s) && !host.unread(id);
+  }
+
+  /**
+   * A live list can be a moment behind the events it already caused: a view whose own turn still runs is not idle, whatever its row says.
+   * The reconnect keeps its old list-only rule, so what it restores does not change.
+   */
+  function idleView(id: string): boolean {
+    const v = views[id];
+    const state = v && shownState(v);
+    return !!state && state !== "running" && state !== "needs_input";
+  }
+
+  /** Forgets a Session in this page; `true` when it had a view. The caller commits (a batch of releases commits once). */
+  function forgetView(id: string, unsubscribe: boolean): boolean {
+    intent.delete(id);
+    intentToken.delete(id); // a subscribe still in flight must not bring the intent back when it fails
+    catching.delete(id);
+    requested.delete(id);
+    fromCache.delete(id);
+    const had = id in views;
+    if (had) {
+      const { [id]: _gone, ...rest } = views;
+      views = rest;
+    }
+    host.dropped(id);
+    if (unsubscribe) host.client()?.request({ type: "session.unsubscribe", sessionId: id }).catch(() => {});
+    return had;
+  }
+
+  /** The page budget: a background view keeps its newest segment, a shown one `SHOWN_SEGMENTS`; undefined when it is within the budget. */
+  function overBudget(id: string): SessionView | undefined {
+    const v = views[id];
+    if (!v) return undefined;
+    const t = trimPages(v, host.shownAs(id) !== undefined ? SHOWN_SEGMENTS : BACKGROUND_SEGMENTS);
+    return t === v ? undefined : t;
+  }
 
   /** Sets the views, takes a fresh snapshot of every view that turned stale (a rewind into its unloaded region), tells the listeners. */
   function commit(next: Record<string, SessionView>) {
@@ -248,11 +294,10 @@ export function createSessionFollow(host: FollowHost) {
     catching.delete(id);
     // Seq order, once each (an event of the old feed may sit in the buffer beside the replay).
     const buffered = [...new Map(c.buffer.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
-    let v = next[id] ?? emptySession();
-    for (const e of buffered) if (e.seq <= c.seq) v = applyEvent(v, e);
-    // A replayed rewind clears the todos the heads set: the heads go on again, then what happened after the reply (a newer head wins).
+    // One fold per run: the replay's own events, then (a replayed rewind clears the todos the heads set) the heads again, then what happened after the reply.
+    let v = foldEvents(next[id] ?? emptySession(), buffered.filter((e) => e.seq <= c.seq));
     v = withHeads(v, c.heads, c.attentionSeq);
-    for (const e of buffered) if (e.seq > c.seq) v = applyEvent(v, e);
+    v = foldEvents(v, buffered.filter((e) => e.seq > c.seq));
     next[id] = v;
     return effects.classify(buffered, (sid) => views[sid]?.state);
   }
@@ -307,8 +352,10 @@ export function createSessionFollow(host: FollowHost) {
       if (!o.addProject && intent.get(id) === "hold") return Promise.resolve();
       return subscribe(id, { addProject: o.addProject, startAt: o.startAt });
     },
-    /** Follow without hold (the CLI may close after the idle time). */
+    /** Follow without hold (the CLI may close after the idle time). A view that was shown keeps only its newest page. */
     background(id: string): Promise<void> {
+      const trimmed = overBudget(id);
+      if (trimmed) commit({ ...views, [id]: trimmed });
       if (intent.get(id) === "background") return Promise.resolve();
       return subscribe(id, { background: true });
     },
@@ -318,19 +365,9 @@ export function createSessionFollow(host: FollowHost) {
       requested.add(id);
       void followCached(id, o.hold);
     },
-    /** The Session has no view any more; `unsubscribe` also stops the daemon's events. */
+    /** A Session has no view any more; `unsubscribe` also stops the daemon's events. */
     drop(id: string, { unsubscribe = true }: { unsubscribe?: boolean } = {}) {
-      intent.delete(id);
-      intentToken.delete(id); // a subscribe still in flight must not bring the intent back when it fails
-      catching.delete(id);
-      requested.delete(id);
-      fromCache.delete(id);
-      if (id in views) {
-        const { [id]: _gone, ...rest } = views;
-        commit(rest);
-      }
-      host.dropped(id);
-      if (unsubscribe) host.client()?.request({ type: "session.unsubscribe", sessionId: id }).catch(() => {});
+      if (forgetView(id, unsubscribe)) commit(views);
     },
     /** A cached view, only where none exists; it stays marked until its first subscribe. */
     seed(id: string, view: SessionView): boolean {
@@ -422,6 +459,18 @@ export function createSessionFollow(host: FollowHost) {
       // A restored or cached Session (`live: false`, idle) has no CLI running: nothing new arrives, so it is not followed.
       for (const s of sessions)
         if (followed(s) && (s.state !== "error" || host.shownAs(s.id) !== undefined || now() - s.lastActivity <= FINISHED_MAX_AGE_MS) && !views[s.id] && !requested.has(s.id)) follow.ensure(s.id);
+      if (at !== gen) return; // a list of a replaced connection: its rows decide nothing here
+      // The reconnect's release rule applies to every list, and the page budget shrinks what is no longer shown (docs/spec.md "Client state").
+      let changed = false;
+      for (const id of Object.keys(views)) if (releasable(id) && idleView(id)) changed = forgetView(id, true) || changed;
+      const next = { ...views };
+      for (const id of Object.keys(next)) {
+        const trimmed = overBudget(id);
+        if (!trimmed) continue;
+        next[id] = trimmed;
+        changed = true;
+      }
+      if (changed) commit(next);
     },
     /** A connection is ready: per-connection state resets. Returns the connection's number. */
     opened(h: DaemonHello | undefined): number {
@@ -450,17 +499,13 @@ export function createSessionFollow(host: FollowHost) {
       // TUI row, `gone` keeps it (the unknown_session is expected).
       if (h && !views[h] && (host.listed(h)?.mode ?? host.knownMode?.(h)) !== "tui") settle.push(subscribe(h));
       // Shown Sessions at once; background views through a small queue.
-      // A background view of a Session that is no longer live (idle, not live) is dropped, unless it is unread: the list does not follow it either.
-      const live = (id: string) => {
-        const s = host.listed(id);
-        return !s || followed(s) || host.unread(id);
-      };
+      // A background view the release rule lets go (no longer live, not unread) is dropped, without unsubscribing: the new connection has no feed for it.
       const background: string[] = [];
       // The visible tab goes first, then asides (an open popup), then the other open tabs: on a slow link the daemon sends their backlogs in this order (GH-767).
       const rank = (id: string) => (id === h ? 0 : host.shownAs(id) === "aside" ? 1 : 2);
       for (const id of Object.keys(views).sort((x, y) => rank(x) - rank(y))) {
         if (host.shownAs(id) !== undefined) settle.push(subscribe(id));
-        else if (live(id)) background.push(id);
+        else if (!releasable(id)) background.push(id);
         else follow.drop(id, { unsubscribe: false });
       }
       const worker = async () => {
@@ -502,7 +547,14 @@ export function createSessionFollow(host: FollowHost) {
       if (pass.length === 0 && ready.length === 0) return out; // all buffered: nothing to render yet
       const next = { ...views };
       out.push(...effects.classify(pass, (id) => views[id]?.state));
-      for (const e of pass) next[e.sessionId] = applyEvent(next[e.sessionId] ?? emptySession(), e);
+      // One fold per Session: a batch copies each view's parts map once for all its events, not once per event.
+      const groups = new Map<string, Event[]>();
+      for (const e of pass) {
+        const group = groups.get(e.sessionId);
+        if (group) group.push(e);
+        else groups.set(e.sessionId, [e]);
+      }
+      for (const [id, events] of groups) next[id] = foldEvents(next[id] ?? emptySession(), events);
       for (const id of ready) out.push(...flushCatching(id, next));
       commit(next);
       return out;
