@@ -81,28 +81,6 @@ describe("serializeView / reviveView", () => {
     expect(reviveView("{")).toBeUndefined();
     expect(reviveView(JSON.stringify({ v: 2, view: { parts: [] }, info: info("s"), title: "" }))).toBeUndefined();
   });
-
-  it("stores at most the shown page budget; the boundary stack is not persisted, so a restored view starts as one segment", () => {
-    const ids = ["u1", "u2", "u3", "u4", "u5"];
-    const v = view(
-      ids.map((id) => user(id)),
-      {
-        boundaries: [
-          { before: "u5", pos: 50 },
-          { before: "u4", pos: 40 },
-          { before: "u3", pos: 30 },
-          { before: "u2", pos: 20 },
-        ],
-        older: { before: "u1", pos: 10 },
-      },
-    );
-    const json = serializeView(v, info("s"), "T")!;
-    expect(JSON.parse(json).view.boundaries).toBeUndefined();
-    const back = reviveView(json)!;
-    expect(back.view.order).toEqual(["u2", "u3", "u4", "u5"]);
-    expect(back.view.older).toEqual({ before: "u2", pos: 20 });
-    expect(back.view.boundaries).toBeUndefined();
-  });
 });
 
 describe("trimToCap", () => {

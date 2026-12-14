@@ -3,7 +3,7 @@
 // Failure rule (same as browser-logs.ts): no indexedDB, open error, quota error, blocked open > 3 s -> the cache turns unavailable, every call
 // resolves empty, nothing is thrown, and nothing is ever written to the console (it would feed the browser logs).
 import type { Part, SessionInfo } from "@claude-ui/protocol";
-import { emptySession, SHOWN_SEGMENTS, trimPages, type SessionView } from "./store.ts";
+import { emptySession, type SessionView } from "./store.ts";
 
 export const DB_NAME = "claude-ui-cache";
 export const SCHEMA = 1;
@@ -48,8 +48,7 @@ export function tokenHash(token: string): string {
 type Record1 = { v: 1; view: Record<string, unknown> & { parts: Part[] }; info: SessionInfo; title: string; trimmed?: true };
 
 function toRecord(view: SessionView, info: SessionInfo, title: string, parts: Part[], aux = view.aux): Record1 {
-  // The page boundaries are paging state, not a cache entry: a restored view starts as one segment with its `older` cursor.
-  const { parts: _p, order: _o, stale: _s, auxEdits: _e, auxArtifacts: _a, boundaries: _b, ...scalars } = view;
+  const { parts: _p, order: _o, stale: _s, auxEdits: _e, auxArtifacts: _a, ...scalars } = view;
   return { v: 1, view: { ...scalars, aux, parts }, info, title };
 }
 
@@ -60,9 +59,8 @@ const orderedParts = (view: SessionView): Part[] => view.order.flatMap((id) => {
 
 /**
  * The record JSON of a view, or undefined when it is not cacheable: a `stale` view, or one whose record exceeds the per session cap even after
- * `trimToCap` (aux alone over the cap, or not even the newest turn fits). Only the shown page budget is stored (`SHOWN_SEGMENTS` segments, the
- * same rule the view keeps in memory), so the cache and memory agree. Not stored: stale views, `auxEdits` / `auxArtifacts` flags (re-asked),
- * the page boundaries (a restored view starts as one segment), optimistic prompts (they are not part of the view).
+ * `trimToCap` (aux alone over the cap, or not even the newest turn fits). Not stored: stale views, `auxEdits` / `auxArtifacts` flags (re-asked),
+ * optimistic prompts (they are not part of the view).
  */
 export function serializeView(view: SessionView, info: SessionInfo, title: string, cap = MAX_SESSION_CHARS): string | undefined {
   return serializeViewRecord(view, info, title, cap)?.json;
@@ -71,10 +69,9 @@ export function serializeView(view: SessionView, info: SessionInfo, title: strin
 /** `serializeView` with the fact whether the record was cut to the cap (decided here, not read back from the text). */
 export function serializeViewRecord(view: SessionView, info: SessionInfo, title: string, cap = MAX_SESSION_CHARS): { json: string; trimmed: boolean } | undefined {
   if (view.stale) return undefined;
-  const kept = trimPages(view, SHOWN_SEGMENTS);
-  const full = JSON.stringify(toRecord(kept, info, title, orderedParts(kept)));
+  const full = JSON.stringify(toRecord(view, info, title, orderedParts(view)));
   if (full.length <= cap) return { json: full, trimmed: false };
-  const json = trimToCap(kept, info, title, cap);
+  const json = trimToCap(view, info, title, cap);
   return json === undefined ? undefined : { json, trimmed: true };
 }
 

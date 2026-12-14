@@ -1,5 +1,5 @@
 // Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
-import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type SubscribeResult, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
+import { isAttention, partHash, KNOWN_MAX, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type SubscribeResult, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
 export type ToolCall = Extract<Part, { type: "tool_call" }>;
@@ -54,11 +54,6 @@ export type SessionView = {
   parts: Map<string, Part>;
   /** Paging (docs/spec.md "Event log and sequence numbers"): the cursor of the oldest loaded turn; absent = the whole session is loaded. */
   older?: Cursor;
-  /**
-   * The bottom cursor of every loaded page segment except the oldest, newest first; `older` is the oldest segment's bottom.
-   * The page budget drops the oldest segments at these boundaries (docs/spec.md "Client state"); absent = one segment.
-   */
-  boundaries?: Cursor[];
   /** Parts of the not loaded region that whole-session features need (subagent runs, turn results, running background shells, loaded on demand Edit/Write calls), in pos order. */
   aux: PosPart[];
   /** `session.edits` of this boundary is merged into `aux`. */
@@ -112,16 +107,6 @@ export function orderLineage(order: string[]): object {
   return t;
 }
 
-/** Appends a new part id to an order; only the first append from an order continues its lineage token. */
-function appendPart(order: string[], id: string): string[] {
-  const next = [...order, id];
-  if (!extended.has(order)) {
-    extended.add(order);
-    lineage.set(next, orderLineage(order));
-  }
-  return next;
-}
-
 export function applyEvent(s: SessionView, e: Event): SessionView {
   if (e.seq <= s.lastSeq) return s;
   const { part } = e;
@@ -143,17 +128,16 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
   if (part.type === "rewind") {
     const at = s.order.indexOf(part.userMessageId);
     // A paged view that does not hold the message: it is in the not loaded region, so the loaded parts are all after it.
-    // Either way the page boundaries no longer describe the loaded segments.
-    if (at < 0) return s.older ? { ...s, lastSeq: e.seq, order: [], parts: new Map(), todos: [], lastTodos: [], boundaries: [], stale: true } : { ...s, lastSeq: e.seq, todos: [], lastTodos: [], boundaries: [] };
+    if (at < 0) return s.older ? { ...s, lastSeq: e.seq, order: [], parts: new Map(), todos: [], lastTodos: [], stale: true } : { ...s, lastSeq: e.seq, todos: [], lastTodos: [] };
     const parts = new Map(s.parts);
     for (const id of s.order.slice(at)) parts.delete(id);
-    return { ...s, lastSeq: e.seq, order: s.order.slice(0, at), parts, todos: [], lastTodos: [], boundaries: [] };
+    return { ...s, lastSeq: e.seq, order: s.order.slice(0, at), parts, todos: [], lastTodos: [] };
   }
   if (part.type === "retract") {
     const gone = new Set(part.partIds);
     const parts = new Map(s.parts);
     gone.forEach((id) => parts.delete(id));
-    return { ...s, lastSeq: e.seq, order: s.order.filter((id) => !gone.has(id)), parts, aux: s.aux.filter((a) => !gone.has(a.part.id)), boundaries: [] };
+    return { ...s, lastSeq: e.seq, order: s.order.filter((id) => !gone.has(id)), parts, aux: s.aux.filter((a) => !gone.has(a.part.id)) };
   }
   if (part.type === "external_turn") return { ...s, lastSeq: e.seq, externalTurn: part.running };
   if (part.type === "quick_compact") return { ...s, lastSeq: e.seq, compacting: part.running };
@@ -175,56 +159,15 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
   }
   const parts = new Map(s.parts).set(part.id, part);
   let order = s.order;
-  if (!s.parts.has(part.id)) order = appendPart(order, part.id);
-  return { ...s, lastSeq: e.seq, order, parts };
-}
-
-/**
- * Applies several events of one Session in one pass: the same result as `applyEvent` for each in order, but the parts map is copied once for
- * all part updates and additions of the batch, so a burst of streamed events does not allocate a map per event and caches keyed by the map
- * (for example awaiting-permission) see one map per batch. A head event or an aux update keeps that map; a rewind or retract ends the copy first.
- */
-export function foldEvents(s: SessionView, events: readonly Event[]): SessionView {
-  let v = s;
-  /** The batch's mutable parts map, made on the first part change. */
-  let parts: Map<string, Part> | undefined;
-  let order: string[] | undefined;
-  const flush = () => {
-    if (parts) v = { ...v, parts, ...(order && { order }) };
-    parts = undefined;
-    order = undefined;
-  };
-  /** Attaches the batch's map and order so an event that does not change them can apply on top. */
-  const carry = () => {
-    if (parts) v = { ...v, parts };
-    if (order) v = { ...v, order };
-    order = undefined;
-  };
-  for (const e of events) {
-    if (e.seq <= v.lastSeq) continue;
-    const { part } = e;
-    if (TIMELINE_EXCLUDED.has(part.type)) {
-      // A rewind or retract edits the order and the parts: the copied run ends first. A head event leaves both alone.
-      if (part.type === "rewind" || part.type === "retract") {
-        flush();
-      } else carry();
-      v = applyEvent(v, e);
-      continue;
+  if (!s.parts.has(part.id)) {
+    order = [...s.order, part.id];
+    // Only the first append from an order continues its lineage: a second one (a view branching from the same base) gets its own token.
+    if (!extended.has(s.order)) {
+      extended.add(s.order);
+      lineage.set(order, orderLineage(s.order));
     }
-    const known = parts ? parts.has(part.id) : v.parts.has(part.id);
-    // An update of a part in the not loaded region: only its aux entry follows.
-    if (v.older && e.pos !== undefined && e.pos < v.older.pos && !known) {
-      carry();
-      v = applyEvent(v, e);
-      continue;
-    }
-    parts ??= new Map(v.parts);
-    parts.set(part.id, part);
-    if (!known) order = appendPart(order ?? v.order, part.id);
-    v = { ...v, lastSeq: e.seq };
   }
-  flush();
-  return v;
+  return { ...s, lastSeq: e.seq, order, parts };
 }
 
 /** `withSubscribe` result for a reply that refers to a part the view does not hold: subscribe again with `fresh` (a plain snapshot, no `known`). */
@@ -321,75 +264,8 @@ export function withPage(s: SessionView, before: string, page: TimelinePage): Se
   const fresh = page.parts.filter((p) => !s.parts.has(p.id));
   const parts = new Map(s.parts);
   fresh.forEach((p) => parts.set(p.id, p));
-  return {
-    ...s,
-    order: [...fresh.map((p) => p.id), ...s.order],
-    parts,
-    older: page.older,
-    // The newest segment ends at the cursor this page came from.
-    boundaries: [...(s.boundaries ?? []), s.older],
-    // By id, not position: a budget-trimmed aux entry sits between segment boundaries, not at a real seq, and may stay unloaded
-    // while the page just fetched is only the newest dropped one. A page with no cursor reaches the session start: nothing is aux.
-    aux: page.older ? s.aux.filter((a) => !parts.has(a.part.id)) : [],
-  };
-}
-
-/** A shown view keeps this many page segments: the newest one plus three older (about 1600 parts; docs/spec.md "Client state"). */
-export const SHOWN_SEGMENTS = 4;
-/** A background view keeps this many page segments: the newest page. */
-export const BACKGROUND_SEGMENTS = 1;
-
-/**
- * The parts of a region that whole-session features need when it leaves the loaded pages, the daemon's aux rule: subagent runs, turn results,
- * background shells, and the newest ExitPlanMode call with its plan-file Write and the Edits of that file after it.
- */
-function neededParts(parts: readonly Part[], dirs?: readonly string[]): Part[] {
-  const keep = new Set<string>();
-  let call = false;
-  let path: string | undefined;
-  for (let i = parts.length - 1; i >= 0 && !(call && path); i--) {
-    const p = parts[i]!;
-    if (!call && p.type === "tool_call" && p.tool === "ExitPlanMode") (keep.add(p.id), (call = true));
-    else if (!path && isPlanFileWrite(p, dirs)) {
-      keep.add(p.id);
-      path = (p.input as { file_path: string }).file_path;
-      for (let j = i + 1; j < parts.length; j++) if (isEditOf(parts[j]!, path)) keep.add(parts[j]!.id);
-    }
-  }
-  return parts.filter((p) => keep.has(p.id) || p.type === "subagent" || p.type === "turn_result" || (p.type === "tool_call" && isBackgroundShell(p)));
-}
-
-/**
- * Drops the oldest loaded page segments above the newest `keep` (1 = background, `SHOWN_SEGMENTS` = shown): the parts they held go,
- * `older` becomes the dropped boundary's cursor so the next scroll-up fetches the same page again. Within the budget, or when a boundary
- * part is gone, the view is returned as it is. The remaining parts and the visible order are unchanged; the dropped region's subagent runs,
- * turn results, background shells and plan move into `aux` (positions between the old and the new cursor), and the on-demand Edit/Artifact
- * asks run again for the new boundary.
- */
-export function trimPages(s: SessionView, keep: number): SessionView {
-  const boundaries = s.boundaries;
-  if (!boundaries || boundaries.length < keep) return s;
-  const cut = boundaries[keep - 1]!;
-  const at = s.order.indexOf(cut.before);
-  if (at < 0) return s;
-  const order = s.order.slice(at);
-  const parts = new Map<string, Part>();
-  for (const id of order) parts.set(id, s.parts.get(id)!);
-  // The dropped region lies between the old cursor and the new one: keep what the whole-session features read. The plan is chosen over
-  // everything below the new cursor (the existing aux is older than the dropped pages), so a newer plan still loaded is not shadowed by a
-  // stale dropped one; only the dropped ids are new here.
-  const existing = s.aux.filter((a) => !s.parts.has(a.part.id));
-  const dropped = s.order.slice(0, at).flatMap((id) => {
-    const p = s.parts.get(id);
-    return p ? [p] : [];
-  });
-  const droppedIds = new Set(dropped.map((p) => p.id));
-  const have = new Set(existing.map((a) => a.part.id));
-  const added = neededParts([...existing.map((a) => a.part), ...dropped], s.planDirs).filter((p) => droppedIds.has(p.id) && !have.has(p.id));
-  const from = s.older?.pos ?? 0;
-  const span = Math.max(cut.pos - from, 0);
-  const aux = [...existing, ...added.map((part, i) => ({ part, pos: from + ((i + 1) * span) / (added.length + 1) }))].sort((a, b) => a.pos - b.pos);
-  return { ...s, order, parts, older: cut, boundaries: boundaries.slice(0, keep - 1), aux, auxEdits: false, auxArtifacts: false };
+  const boundary = page.older?.pos ?? 0;
+  return { ...s, order: [...fresh.map((p) => p.id), ...s.order], parts, older: page.older, aux: s.aux.filter((a) => a.pos < boundary) };
 }
 
 /** `session.edits` for the cursor `before` arrived: merges the Edit/Write parts into aux (by pos, no duplicates). */
@@ -401,11 +277,7 @@ export const withArtifacts = (s: SessionView, before: string, parts: PosPart[]):
 function mergeAux(s: SessionView, before: string, extra: PosPart[], flag: "auxEdits" | "auxArtifacts"): SessionView {
   if (s.older?.before !== before) return s;
   const have = new Set(s.aux.map((a) => a.part.id));
-  // Loaded parts are not aux; by id, not position (a trimmed aux entry sits between segment boundaries, not at a real seq).
-  const aux = [
-    ...s.aux.filter((a) => !s.parts.has(a.part.id)),
-    ...extra.filter((e) => !have.has(e.part.id) && !s.parts.has(e.part.id)),
-  ].sort((a, b) => a.pos - b.pos);
+  const aux = [...s.aux, ...extra.filter((e) => !have.has(e.part.id) && !s.parts.has(e.part.id))].filter((a) => a.pos < s.older!.pos).sort((a, b) => a.pos - b.pos);
   return { ...s, aux, [flag]: true };
 }
 
@@ -415,17 +287,7 @@ export const partOf = (s: SessionView, id: string): Part | undefined => s.parts.
 /** Every part a whole-session feature (agents, totals, background shells, changes) reads: aux (older) then the loaded parts in order. */
 export function wholeParts(s: SessionView): Part[] {
   const loaded = s.order.map((id) => s.parts.get(id)!);
-  if (!s.aux.length) return loaded;
-  // Once each: a part the pages loaded wins over its aux copy, and a trim/load cycle never double-counts.
-  const seen = new Set<string>();
-  const older: Part[] = [];
-  for (const a of s.aux) {
-    const id = a.part.id;
-    if (s.parts.has(id) || seen.has(id)) continue;
-    seen.add(id);
-    older.push(a.part);
-  }
-  return older.length ? [...older, ...loaded] : loaded;
+  return s.aux.length ? [...s.aux.filter((a) => !s.parts.has(a.part.id)).map((a) => a.part), ...loaded] : loaded;
 }
 
 const HIDDEN = new Set<Part["type"]>(["tool_result", "thinking", "permission_request"]);
