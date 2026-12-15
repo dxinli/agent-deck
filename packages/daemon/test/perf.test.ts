@@ -44,6 +44,19 @@ describe("spans", () => {
     expect(stall && stall.kind === "stall" && stall.spans.map((x) => x.name)).toEqual(["session.open"]);
     q.end();
   });
+
+  it("records the retained transcript window as a number; off records nothing and Clear drops it", () => {
+    const { p } = make();
+    p.setEnabled(true);
+    expect(p.report().retainedBytes).toBeUndefined();
+    p.retained(1234);
+    expect(p.report().retainedBytes).toBe(1234);
+    p.setEnabled(false);
+    p.retained(9);
+    expect(p.report().retainedBytes).toBe(1234);
+    p.clear();
+    expect(p.report().retainedBytes).toBeUndefined();
+  });
 });
 
 describe("privacy", () => {

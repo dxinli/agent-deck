@@ -52,7 +52,7 @@ import { announceText, changedSinceSent, includable, outcomePrompt, updateText }
 import { createBackReminders, TICK_MS as BACK_TICK_MS, type Due } from "./back-reminders.ts";
 import { CONTINUE_GAP_MS, CONTINUE_PROMPT, createAutoContinue } from "./auto-continue.ts";
 import { createCompactArchive } from "./compact-archive.ts";
-import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript } from "./session.ts";
+import { listModels, queuedQuery, type QuestionStore, Session, type SessionSettings, type Transcript, type TranscriptReadOptions, type TranscriptWindow } from "./session.ts";
 import { createTerminals } from "./terminals.ts";
 import { claudeBin } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
@@ -64,7 +64,7 @@ import { ConfigError, createConfig, runCli, timed, type CliRunner} from "./confi
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
-import { cliHolders, cliTurnRunning, JsonlTail, liveHolders, parseJsonl, transcriptEnd, withoutForkPrefix } from "./transcript.ts";
+import { cliHolders, cliTurnRunning, JsonlTail, liveHolders, parseJsonl, transcriptEnd, TRANSCRIPT_WINDOW_ENTRIES, withoutForkPrefix } from "./transcript.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
@@ -350,6 +350,8 @@ export function createDaemon(opts: {
   buildInfo?: { version?: string; stale(): string | undefined };
   /** Test seam (GH-272): the performance monitor (default: a real one, on unless the `performance.monitor` setting is off). */
   perf?: PerfMonitor;
+  /** Test seam: newest transcript entries a live mirror keeps between syncs (default TRANSCRIPT_WINDOW_ENTRIES). */
+  transcriptWindowEntries?: number;
   /** How long worker_stop and worker_close wait for a stopped worker to leave running/needs_input (orchestration.ts); tests shorten it. */
   stopWaitMs?: number;
   /** GH-553: the OS launcher shortcut (shortcut.ts); none: launcher.shortcut fails (a side, another OS). */
@@ -992,39 +994,73 @@ export function createDaemon(opts: {
    * Per session: its transcript entries read so far (JsonlTail), the main chain built from them for a file stamp, and each
    * subagent run's messages for its file stamp. Kept only while a live mirror watches the session: a one-shot read (restore,
    * cleared title, a prompt without subscriber) parses into a cache it drops. Dropped when the mirror stops or on delete.
+   * A persistent cache keeps only the newest transcript entries (TRANSCRIPT_WINDOW_ENTRIES); `anchor` remembers where the last
+   * message the session knew was read, so a sync can tell whether the window begins after it.
    */
-  type Cache = { tail: JsonlTail; stamp?: string; main?: SessionMessage[]; runs: Map<string, { stamp: string; messages: SessionMessage[] }> };
+  type Cache = {
+    tail: JsonlTail;
+    anchor?: { uuid: string; offset: number };
+    stamp?: string;
+    main?: SessionMessage[];
+    runs: Map<string, { tail: JsonlTail; stamp: string; messages: SessionMessage[] }>;
+  };
   const caches = new Map<string, Cache>();
+  /** Newest transcript entries a cache keeps; the cached chain is bounded to it too. */
+  const windowEntries = opts.transcriptWindowEntries ?? TRANSCRIPT_WINDOW_ENTRIES;
+  /** A tail with the mirror's retention budget; a one-shot read uses a bare tail instead. */
+  const newWindowedTail = () => new JsonlTail({ maxEntries: windowEntries });
+  /** Parsed entries retained right now (main windows and each subagent run's), for the perf gauge. */
+  const retainedBytesNow = () => [...caches.values()].reduce((n, c) => n + c.tail.retainedBytes() + [...c.runs.values()].reduce((m, r) => m + r.tail.retainedBytes(), 0), 0);
   const fileStamp = async (file: string | undefined) => (file ? stat(file).then(stampOf, () => undefined) : undefined);
   /**
    * Main chain and subagent runs of a session's transcript. An unreadable run transcript leaves that run out, not the session.
    * Stat-gated: the main chain is rebuilt only after its file changed, from the lines appended since the last read; a run is
    * read again only after its file changed. A transcript not at the expected path (long cwd) is read whole by the SDK.
+   * `full` forgets the retained entries and reads the file from its start (the sync's fallback); `anchor` is the last message
+   * the session knows, whose offset tells whether the window begins after it.
    */
-  async function readTranscript(id: string, listedCwd: string, o: { keep?: boolean } = {}): Promise<Transcript> {
+  async function readTranscript(id: string, listedCwd: string, o: TranscriptReadOptions = {}): Promise<Transcript> {
     const cwd = transcriptCwd(id, listedCwd);
-    const cache: Cache = caches.get(id) ?? { tail: new JsonlTail(), runs: new Map() };
-    // `keep` (the TUI transcript panel) reuses the incremental JsonlTail across reads: a growing transcript parses only
-    // its appended lines, not the whole file on every panel refetch.
-    if (mirrors.has(id) || o.keep) caches.set(id, cache);
+    const shared = caches.get(id);
+    // The TUI panel pages the whole history; it never shares a cache a live mirror owns (the sync may still hold entries
+    // it has not logged), and a shared cache whose window was trimmed cannot serve it. Both take a throwaway tail.
+    const wholeRead = !!o.keep && shared !== undefined && (mirrors.has(id) || shared.tail.windowStart > 0);
+    // Only a watched session (the live mirror) and the TUI panel (`keep`) keep a cache; every other read, one-shot or a
+    // sync of a session no subscriber follows, gets a bare tail it drops.
+    const persistent = ((!!o.sync && mirrors.has(id)) || !!o.keep) && !wholeRead;
+    const cache: Cache = persistent ? (shared ?? { tail: newWindowedTail(), runs: new Map() }) : { tail: new JsonlTail(), runs: new Map() };
+    if (persistent) caches.set(id, cache);
     if (o.keep && caches.size > 32) {
       for (const key of caches.keys()) {
         if (key !== id && !mirrors.has(key)) {
           caches.delete(key);
+          perfMon.retained(retainedBytesNow());
           break;
         }
       }
     }
     const file = transcriptFile(projectsDir, cwd, id);
+    const full = !!o.full;
     // Taken before the read: a write during it changes the stamp, so the next read takes it.
     const stamp = await fileStamp(file);
     let main: SessionMessage[];
+    let window: TranscriptWindow | undefined;
     if (stamp === undefined) main = await history.getSessionMessages(id, { dir: cwd });
-    else if (stamp === cache.stamp && cache.main) main = cache.main;
-    else {
+    else if (!full && stamp === cache.stamp && cache.main) {
+      main = cache.main;
+      window = persistent ? { ...cache.tail.window(), ...(cache.anchor !== undefined && cache.anchor.uuid === o.anchor && { anchorOffset: cache.anchor.offset }) } : undefined;
+    } else {
+      if (full) await cache.tail.reset();
       await cache.tail.read(file);
+      // The chain is built from the window as read; a shorter or replaced file reset it to the start.
       main = await history.getSessionMessages(id, { dir: cwd, sessionStore: cache.tail.store() });
-      Object.assign(cache, { stamp, main });
+      // Where the last message the session knows sits, when it is still retained (else where it was read last time).
+      const anchorOffset = o.anchor === undefined ? undefined : (cache.tail.offsetOf(o.anchor) ?? (cache.anchor?.uuid === o.anchor ? cache.anchor.offset : undefined));
+      if (o.anchor !== undefined && anchorOffset !== undefined) cache.anchor = { uuid: o.anchor, offset: anchorOffset };
+      window = persistent ? { ...cache.tail.window(), ...(anchorOffset !== undefined && { anchorOffset }) } : undefined;
+      // Kept until the sync consumes the chain; a sync that finds the session busy then re-reads them instead of losing them.
+      cache.stamp = stamp;
+      cache.main = main;
     }
     const agents = await history.listSubagents(id, { dir: cwd }).catch((err) => (console.error(`listing subagent runs of ${id} failed:`, err), []));
     const dir = transcriptFile(projectsDir, cwd, id).replace(/\.jsonl$/, "/subagents");
@@ -1038,21 +1074,53 @@ export function createDaemon(opts: {
       const f = files.find((f) => basename(f) === `agent-${a}.jsonl`);
       return f && join(dir, f);
     };
-    const runs = await Promise.all(
+    const results = await Promise.all(
       agents.map(async (a) => {
         const f = runFile(a);
         const runStamp = await fileStamp(f);
         const cached = cache.runs.get(a);
-        if (runStamp !== undefined && cached?.stamp === runStamp) return cached.messages;
+        if (!full && runStamp !== undefined && cached?.stamp === runStamp) return { messages: cached.messages, start: cached.tail.windowStart };
+        // A live run file gets the same window as the main transcript (a run is append-only, so the newest entries are enough).
+        if (persistent && f && runStamp !== undefined) {
+          const tail = cached?.tail ?? newWindowedTail();
+          try {
+            if (full) await tail.reset();
+            await tail.read(f);
+            const start = tail.windowStart;
+            const messages = await history
+              .getSubagentMessages(id, a, { dir: cwd, sessionStore: tail.store() })
+              .then((m) => withParallelCalls(f, m))
+              .then(withoutForkPrefix);
+            cache.runs.set(a, { tail, stamp: runStamp, messages });
+            return { messages, start };
+          } catch (err) {
+            console.error(`reading subagent run ${a} of ${id} failed:`, err);
+            return { messages: [], start: 0 };
+          }
+        }
         return history
           .getSubagentMessages(id, a, { dir: cwd })
           .then((m) => withParallelCalls(f, m))
           .then(withoutForkPrefix)
-          .then((messages) => (runStamp !== undefined && cache.runs.set(a, { stamp: runStamp, messages }), messages))
-          .catch((err) => (console.error(`reading subagent run ${a} of ${id} failed:`, err), []));
+          .then((messages) => {
+            if (runStamp !== undefined) cache.runs.set(a, { tail: new JsonlTail(), stamp: runStamp, messages });
+            return { messages, start: 0 };
+          })
+          .catch((err) => (console.error(`reading subagent run ${a} of ${id} failed:`, err), { messages: [], start: 0 }));
       }),
     );
-    return { main, runs, entries: stamp === undefined ? undefined : cache.tail.entries };
+    // After the engine consumed the chain: drop the oldest entries and bound the cached chain, so an idle watched session
+    // holds a window, not its whole history. The TUI panel consumes its whole chain at once and trims here.
+    const trim = persistent
+      ? () => {
+          cache.tail.trim();
+          for (const r of cache.runs.values()) r.tail.trim();
+          if (cache.main !== undefined && cache.main.length > windowEntries) cache.main = cache.main.slice(-windowEntries);
+          perfMon.retained(retainedBytesNow());
+        }
+      : undefined;
+    if (trim && o.keep) trim();
+    return { main, runs: results.map((r) => r.messages), ...(persistent && { runWindows: results.map((r) => r.start) }), entries: stamp === undefined ? undefined : cache.tail.entries, window, ...(trim && o.sync && { trim }) };
   }
 
   /**
@@ -1095,6 +1163,7 @@ export function createDaemon(opts: {
       unwatchFile(watch.file, watch.listener);
       mirrors.delete(s.id);
       caches.delete(s.id);
+      perfMon.retained(retainedBytesNow());
     };
   }
 
@@ -2039,6 +2108,7 @@ export function createDaemon(opts: {
       catalogues.ownerOf(id, at.live)?.settled?.();
     }
     caches.delete(id);
+    perfMon.retained(retainedBytesNow());
     // The folder of a session whose CLI a /clear heir still uses stays with the heir.
     if (!folderInUse(id)) await uploads.remove(id).catch((e) => console.error(`session ${id}: removing its uploads failed:`, e));
     if (settings.get(id)) saveSettings(() => settings.delete([id]));
@@ -2075,6 +2145,7 @@ export function createDaemon(opts: {
     queue.drop(id);
     orchestration.forget(id);
     caches.delete(id);
+    perfMon.retained(retainedBytesNow());
     stamps.delete(id);
     transcriptCwds.delete(id);
     syncRunning();

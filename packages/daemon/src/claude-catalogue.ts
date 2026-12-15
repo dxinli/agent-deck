@@ -12,7 +12,7 @@ import { readDefaultMode } from "./default-mode.ts";
 import { projectOverrides } from "./project-overrides.ts";
 import { isModel, type CatalogueContext, type CatalogueList, type EngineCatalogue, type ListCtx } from "./engine-catalogue.ts";
 import { lastEntryTime, mapLimit } from "./session-scan.ts";
-import { Session, transcriptModel, type SessionSettings, type Transcript } from "./session.ts";
+import { Session, transcriptModel, type SessionSettings, type Transcript, type TranscriptReadOptions } from "./session.ts";
 import { interleaveRuns } from "./transcript.ts";
 import { capOf, fitCap, writeDigestFiles } from "./quick-compact.ts";
 import { claudeDigestEvents, claudeSummarise, inPlaceRows, nameRows } from "./quick-compact-claude.ts";
@@ -126,7 +126,7 @@ export type ClaudeDeps = {
   projectsDir: string;
   /** The cached transcript scan. */
   transcripts(): Promise<Scanned>;
-  readTranscript(id: string, listedCwd: string): Promise<Transcript>;
+  readTranscript(id: string, listedCwd: string, o?: TranscriptReadOptions): Promise<Transcript>;
   /** Transcript folders by session id, and the transcript stamps of the live mirror (set when a restore starts). */
   transcriptCwds: Map<string, string>;
   stamps: Map<string, string>;
