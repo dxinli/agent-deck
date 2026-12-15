@@ -257,6 +257,29 @@ describe("menus", () => {
     expect(onAction).toHaveBeenLastCalledWith("x", "restart");
   });
 
+  it("the sidebar session menu has no handoff actions on SDK, owned TUI or external TUI rows (GH-37)", async () => {
+    const SDK_ID = "11111111-1111-1111-1111-111111111111";
+    const rows: { name: string; kind: "sdk" | "tui"; row: SessionListItem }[] = [
+      { name: "an SDK row", kind: "sdk", row: item(SDK_ID, "/home/u/web", "SDK resumable", 1, "idle") },
+      { name: "an exited owned TUI row", kind: "tui", row: tui(SDK_ID, "/home/u/web", "Owned exited", 1, { state: "closed", tuiState: "exited", transcript: true }) },
+      { name: "a running owned TUI row", kind: "tui", row: tui(SDK_ID, "/home/u/web", "Owned running", 1, { state: "running", tuiState: "running", transcript: true }) },
+      { name: "an exited external TUI row", kind: "tui", row: tui(SDK_ID, "/home/u/web", "External exited", 1, { state: "idle", tuiState: "exited", transcript: true, externalTui: true }) },
+      { name: "a running external TUI row", kind: "tui", row: tui(SDK_ID, "/home/u/web", "External running", 1, { state: "running", tuiState: "running", transcript: true, externalTui: true }) },
+    ];
+    for (const { name, kind, row } of rows) {
+      if (app) unmount(app);
+      app = undefined;
+      localStorage.clear();
+      saveSidebarView({ ...loadSidebarView(), kind });
+      const { q } = render({ list: [row] });
+      open(q(`[data-testid="session-menu"][aria-label="Actions for ${row.title}"]`));
+      await wait();
+      expect(document.querySelector('[data-testid="action-open-tui"]'), name).toBeNull();
+      expect(document.querySelector('[data-testid="action-handoff-sdk"]'), name).toBeNull();
+      expect(document.querySelector('[data-testid="action-rename"]'), name).not.toBeNull();
+    }
+  });
+
   it("the options menu has checkbox and radio items; Sort projects by name orders the groups A to Z", async () => {
     const { q, groups } = render();
     open(q('[data-testid="sidebar-options"]'));
