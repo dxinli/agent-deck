@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+import { setLocalePref } from "@web/i18n.ts";
 import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
@@ -589,6 +590,84 @@ it("a handoff (the TUI row becomes an SDK row) leaves the sidebar on the TUI lis
     expect(loadSidebarView().kind).toBe("tui");
     expect(kind(r, "tui").getAttribute("aria-pressed")).toBe("true");
     expect(r.rows().map((row) => row.dataset.sessionId)).toEqual(["t2"]);
+  });
+});
+
+describe("sidebar TUI row badges", () => {
+  const badges = (row: HTMLElement) =>
+    [...row.querySelectorAll<HTMLElement>('[data-testid="session-external-badge"], [data-testid="session-closed-badge"]')].map((b) => txt(b));
+  const openTui = (list: SessionListItem[], over: Over = {}) => {
+    saveSidebarView({ ...loadSidebarView(), kind: "tui" });
+    return render({ list, ...over });
+  };
+
+  const tuiCases: Array<{ kind: string; state: SessionState; tuiState: "running" | "needs_input" | "idle" | "exited"; external?: true; want: string[]; aria: string; title: string }> = [
+    { kind: "owned running", state: "running", tuiState: "running", want: [], aria: "Tui row, running", title: "Tui row (running)" },
+    { kind: "owned needs_input", state: "needs_input", tuiState: "needs_input", want: [], aria: "Tui row, needs input", title: "Tui row (needs input)" },
+    { kind: "owned idle", state: "idle", tuiState: "idle", want: [], aria: "Tui row", title: "Tui row" },
+    { kind: "owned closed", state: "closed", tuiState: "exited", want: ["Closed"], aria: "Tui row, Closed", title: "Tui row (Closed)" },
+    { kind: "external running", state: "running", tuiState: "running", external: true, want: ["Terminal"], aria: "Tui row, Terminal, running", title: "Tui row (Terminal, running)" },
+    { kind: "external needs_input", state: "needs_input", tuiState: "needs_input", external: true, want: ["Terminal"], aria: "Tui row, Terminal, needs input", title: "Tui row (Terminal, needs input)" },
+    { kind: "external idle", state: "idle", tuiState: "idle", external: true, want: ["Terminal"], aria: "Tui row, Terminal", title: "Tui row (Terminal)" },
+    { kind: "external exited", state: "closed", tuiState: "exited", external: true, want: ["Terminal", "Closed"], aria: "Tui row, Terminal, Closed", title: "Tui row (Terminal, Closed)" },
+  ];
+
+  it.each(tuiCases)("$kind row shows only its applicable badges and includes them in its accessible name and tooltip", ({ state, tuiState, external, want, aria, title }) => {
+    const row = tui("x", "/home/u/web", "Tui row", 1, { state, tuiState, ...(external && { externalTui: true as const, transcript: false }) });
+    const r = openTui([row]);
+    const el = r.rows()[0]!;
+    expect(badges(el)).toEqual(want);
+    expect(Boolean(el.querySelector('[data-part="loader"]'))).toBe(state === "running");
+    expect(Boolean(el.querySelector("svg.text-warning"))).toBe(state === "needs_input");
+    expect(el.getAttribute("aria-label")).toBe(aria);
+    expect(el.getAttribute("title")).toBe(title);
+  });
+
+  it.each<SessionState>(["running", "needs_input", "idle", "closed"])("SDK %s rows gain no TUI badges and keep their labels", (state) => {
+    const row = item("s", "/home/u/web", "Sdk row", 1, state);
+    const r = render({ list: [row] });
+    const el = r.rows()[0]!;
+    expect(badges(el)).toEqual([]);
+    expect(el.getAttribute("aria-label")).toBe(state === "running" ? "Sdk row, running" : state === "needs_input" ? "Sdk row, needs input" : "Sdk row");
+    expect(el.getAttribute("title")).toBe(state === "running" ? "Sdk row (running)" : state === "needs_input" ? "Sdk row (needs input)" : "Sdk row");
+  });
+
+  it("an external row's Closed badge follows the live state when the terminal exits", () => {
+    const row = tui("e", "/home/u/api", "External one", 1, { state: "running", tuiState: "running", externalTui: true, transcript: false });
+    const r = openTui([row], { state: () => "running" });
+    expect(badges(r.rows()[0]!)).toEqual(["Terminal"]);
+    r.rerender({ state: () => "closed" });
+    expect(badges(r.rows()[0]!)).toEqual(["Terminal", "Closed"]);
+  });
+
+  it("classic layout keeps both badges alongside the branch and state text", () => {
+    saveSidebarView({ ...loadSidebarView(), kind: "tui", layout: "classic" });
+    const external = tui("e", "/home/u/api", "External one", 2, { state: "closed", tuiState: "exited", externalTui: true, transcript: false });
+    const owned = tui("o", "/home/u/web", "Owned closed", 1, { state: "closed", tuiState: "exited" });
+    const r = render({ list: [external, owned], projects: ["/home/u/web", "/home/u/api"] });
+    const row = (id: string) => r.rows().find((x) => x.dataset.sessionId === id)!;
+    expect(badges(row("e"))).toEqual(["Terminal", "Closed"]);
+    expect(row("e").querySelector('[data-testid="session-state"]')!.textContent).toBe("closed");
+    expect(row("e").getAttribute("aria-label")).toBe("External one, Terminal, Closed");
+    expect(row("e").getAttribute("title")).toBe("External one (Terminal, Closed)");
+    expect(badges(row("o"))).toEqual(["Closed"]);
+    expect(row("o").querySelector('[data-testid="session-state"]')!.textContent).toBe("closed");
+    expect(row("o").getAttribute("aria-label")).toBe("Owned closed, Closed");
+    expect(row("o").getAttribute("title")).toBe("Owned closed (Closed)");
+  });
+
+  it("badge labels, accessible names and tooltips follow the UI language", () => {
+    setLocalePref("vi");
+    try {
+      const row = tui("e", "/home/u/api", "External one", 1, { state: "closed", tuiState: "exited", externalTui: true, transcript: false });
+      const r = openTui([row]);
+      const el = r.rows()[0]!;
+      expect(badges(el)).toEqual(["Terminal", "Đã đóng"]);
+      expect(el.getAttribute("aria-label")).toBe("External one, Terminal, Đã đóng");
+      expect(el.getAttribute("title")).toBe("External one (Terminal, Đã đóng)");
+    } finally {
+      setLocalePref("en");
+    }
   });
 });
 
