@@ -63,7 +63,7 @@
     compactGate?: (s: SessionListItem) => QuickCompactGate | undefined;
     /** Title still a placeholder after a prompt (GH-133): the row shows a skeleton. */
     titleLoading?: (s: SessionListItem) => boolean;
-    /** The row's implicit Resume is in flight: it shows busy and ignores clicks. */
+    /** An implicit Resume or external-terminal adoption on a row: it shows busy and ignores clicks. */
     resuming?: (s: SessionListItem) => boolean;
     unread: Set<string>;
     activeId?: string;

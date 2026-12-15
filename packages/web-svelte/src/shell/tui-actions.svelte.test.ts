@@ -403,6 +403,141 @@ describe("Continue in TUI follows the reverse handoff broadcast (GH-20)", () => 
   });
 });
 
+describe("Clicking an external terminal row (GH-39)", () => {
+  const EXTERNAL = "44444444-4444-4444-4444-444444444444";
+  const CREATED = "55555555-5555-5555-5555-555555555555";
+  const externalRow = (state: "exited" | "running"): SessionListItem =>
+    ({
+      ...base(EXTERNAL, "Tailscale"),
+      externalTui: true,
+      tuiState: state,
+      state: state === "exited" ? "idle" : state,
+      transcript: true,
+    }) as SessionListItem;
+  const clickRow = (id: string) => {
+    rowEl(id)!.click();
+    flushSync();
+  };
+
+  it("running: opens the read-only transcript tab with the external notice, no create, and no header menu", async () => {
+    showList("tui");
+    const ext = externalRow("running");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    clickRow(ext.id);
+    await settle();
+    expect(location.hash).toBe(`#${ext.id}`);
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeTruthy();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy(), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
+  });
+
+  it("lists external rows only in the TUI list", async () => {
+    const ext = externalRow("running");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    showList("sdk");
+    page = renderApp();
+    await settle();
+    expect(rowEl(ext.id)).toBeNull();
+    page.unmount();
+    showList("tui");
+    page = renderApp();
+    await settle();
+    expect(rowEl(ext.id)).toBeTruthy();
+  });
+
+  it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
+    showList("tui");
+    const ext = externalRow("exited");
+    const created = base(CREATED, "Tailscale", { state: "running" });
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    let finish!: () => void;
+    replies["tui.create"] = () =>
+      new Promise((resolve) => {
+        finish = () => {
+          replies["session.list"] = { sessions: [created], projects: ["/p/demo"] };
+          sessionsChanged({ type: "sessions.changed" });
+          resolve({ session: created });
+        };
+      });
+    page = renderApp();
+    await settle();
+    clickRow(ext.id);
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: ext.id, userTitle: true }),
+    ]);
+    // No read-only tab opens while adoption is in flight.
+    expect(location.hash).not.toBe(`#${ext.id}`);
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+    const row = rowEl(ext.id)!;
+    expect(row.getAttribute("aria-busy")).toBe("true");
+    expect(row.querySelector(".animate-spin")).not.toBeNull();
+    // Repeated clicks are ignored.
+    row.click();
+    row.click();
+    flushSync();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.create")).toHaveLength(1);
+    finish();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toHaveLength(1);
+    expect(location.hash).toBe(`#${created.id}`);
+    expect(document.querySelector(`[data-tab-id="${created.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+  });
+
+  it("exited: success opens the new TUI tab and closes the open read-only external tab", async () => {
+    showList("tui");
+    const ext = externalRow("exited");
+    const created = base(CREATED, "Tailscale", { state: "running" });
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    replies["tui.create"] = () => {
+      replies["session.list"] = { sessions: [created], projects: ["/p/demo"] };
+      sessionsChanged({ type: "sessions.changed" });
+      return { session: created };
+    };
+    location.hash = `#${ext.id}`;
+    page = renderApp();
+    await settle();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeTruthy();
+    clickRow(ext.id);
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: ext.id, userTitle: true }));
+    expect(location.hash).toBe(`#${created.id}`);
+    expect(document.querySelector(`[data-tab-id="${created.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+  });
+
+  it.each([
+    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI."],
+    ["no_transcript", "No transcript of that conversation in this folder."],
+    ["busy", "Another action on this session is in progress; try again."],
+  ])("exited: failure (%s) shows the mapped error, refreshes the list and opens no tab", async (code, message) => {
+    showList("tui");
+    const ext = externalRow("exited");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    replies["tui.create"] = () => Promise.reject(Object.assign(new Error("raw daemon detail"), { code }));
+    page = renderApp();
+    await settle();
+    const listsBefore = asks().filter((m) => m.type === "session.list").length;
+    clickRow(ext.id);
+    await settle();
+    await settle();
+    expect(page.el.textContent).toContain(message);
+    expect(asks().filter((m) => m.type === "session.list").length).toBeGreaterThan(listsBefore);
+    expect(location.hash).toBe("");
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+    expect(document.querySelector(`[data-tab-id="${CREATED}"]`)).toBeFalsy();
+    expect(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden")).toBe(true);
+    expect(rowEl(ext.id)!.getAttribute("aria-busy")).toBeNull();
+  });
+});
+
 describe("sidebar row click on a TUI Session (GH-38)", () => {
   const exited = () => ({ ...row, state: "closed", tuiState: "exited" });
   let finishRestart: ((v: unknown) => void) | undefined;

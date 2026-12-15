@@ -20,7 +20,7 @@
     s: SessionListItem;
     /** Title still a placeholder after a prompt: the row shows a skeleton. */
     loading: boolean;
-    /** The row's implicit Resume is in flight: it shows busy and ignores clicks. */
+    /** An implicit Resume or external-terminal adoption on this row is in flight: it shows busy and ignores clicks. */
     resuming?: boolean;
     /** Relative time of the last activity ("5m"). */
     ago: string;
