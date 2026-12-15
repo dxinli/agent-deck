@@ -40,6 +40,7 @@ type FakeTerm = {
   scrolled: number[];
   osc: Map<number, (data: string) => boolean | Promise<boolean>>;
   csi: Map<string, (params: (number | number[])[]) => boolean>;
+  cellAt?: (x: number, y: number) => { width: number; chars: string } | undefined;
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -71,7 +72,16 @@ vi.mock("@xterm/xterm", () => ({
           cursorY: this.t.cursorY,
           baseY: this.t.baseY,
           length: lines,
-          getLine: (y: number) => (y >= 0 && y < lines ? { getCell: () => ({ getWidth: () => 1 }) } : undefined),
+          getLine: (y: number) =>
+            y >= 0 && y < lines
+              ? {
+                  isWrapped: false,
+                  getCell: (x: number) => {
+                    const c = this.t.cellAt?.(x, y) ?? { width: 1, chars: "" };
+                    return { getWidth: () => c.width, getChars: () => c.chars };
+                  },
+                }
+              : undefined,
         },
       };
     }
@@ -299,6 +309,53 @@ it("Shift+Left/Right select from the cursor and extend or shrink the selection; 
   expect(t.cleared).toBeGreaterThan(0);
   expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
   expect(t.key!(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", cancelable: true }))).toBe(true);
+});
+
+it("Backspace/Delete deletes every selected character (CJK wide chars included), not just the one next to the cursor", async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  // "我是你的" on row 0: each wide character is a width-2 cell followed by a width-0 continuation cell.
+  const cjk: [string, number][] = [["我", 2], ["", 0], ["是", 2], ["", 0], ["你", 2], ["", 0], ["的", 2], ["", 0]];
+  t.cellAt = (x, y) => (y === 0 && x < cjk.length ? { width: cjk[x]![1], chars: cjk[x]![0] } : { width: 1, chars: "" });
+  t.cursorX = 8; t.cursorY = 0; t.baseY = 0;
+  const shift = (key: string) => t.key!(new KeyboardEvent("keydown", { key, code: key, shiftKey: true, cancelable: true }));
+  shift("ArrowLeft");
+  shift("ArrowLeft");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 4, row: 0, length: 4 });
+  const inputs = () => c.sent().filter((m) => m.type === "terminal.input");
+  // Cursor at the selection end (selected right-to-left): Backspace twice, one per character, not one per cell.
+  const backspace = new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", cancelable: true });
+  expect(t.key!(backspace)).toBe(false);
+  expect(backspace.defaultPrevented).toBe(true);
+  expect(t.selection).toBe("");
+  await settle();
+  expect(inputs()).toEqual([expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "\x7f\x7f" })]);
+
+  // Cursor at the selection start (selected left-to-right): forward deletes, again one per character.
+  t.cursorX = 4; t.cursorY = 0; t.baseY = 0;
+  shift("ArrowRight");
+  shift("ArrowRight");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 4, row: 0, length: 4 });
+  const clear = c.sent().length;
+  const del = new KeyboardEvent("keydown", { key: "Delete", code: "Delete", cancelable: true });
+  expect(t.key!(del)).toBe(false);
+  expect(del.defaultPrevented).toBe(true);
+  await settle();
+  expect(c.sent().slice(clear).filter((m) => m.type === "terminal.input")).toEqual([
+    expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "\x1b[3~\x1b[3~" }),
+  ]);
+
+  // A selection away from the terminal cursor (e.g. mouse-selected scrollback) stays the normal key.
+  t.selection = "picked";
+  t.selStart = { x: 0, y: 0 };
+  t.selLength = 2;
+  t.cursorX = 20; t.cursorY = 0; t.baseY = 0;
+  const before = c.sent().length;
+  expect(t.key!(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", cancelable: true }))).toBe(true);
+  await settle();
+  expect(c.sent().slice(before).filter((m) => m.type === "terminal.input")).toEqual([]);
 });
 
 it("the TUI pane ignores app mouse-mode enables so drag selects and Ctrl+C copies", async () => {

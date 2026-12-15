@@ -245,6 +245,45 @@
         if (x > 0 && x < cols && cellWidthAt(nextY * cols + x) === 0) x -= 1;
         return nextY * cols + x;
       };
+      /** Characters in the xterm selection: each written cell of width > 0 (a wide character has one; its trailing
+       *  cell and blank unwritten cells do not), plus a line break where the selection crosses lines that are not wrapped. */
+      const selectionChars = () => {
+        const range = tm.getSelectionPosition();
+        if (!range) return 0;
+        let n = 0;
+        for (let y = range.start.y; y <= range.end.y; y++) {
+          const line = tm.buffer.active.getLine(y);
+          if (!line) continue;
+          const from = y === range.start.y ? range.start.x : 0;
+          const to = y === range.end.y ? range.end.x : tm.cols;
+          for (let x = from; x < to; x++) {
+            const cell = line.getCell(x);
+            if (cell && cell.getWidth() > 0 && cell.getChars()) n++;
+          }
+          if (y < range.end.y && !tm.buffer.active.getLine(y + 1)?.isWrapped) n++;
+        }
+        return n;
+      };
+      /** Backspace/Delete over a selection deletes the selected input text like a text editor: send the app one delete
+       *  per selected character, from the end the terminal cursor sits at (Backspace at the selection end, forward
+       *  Delete at its start). A selection away from the cursor cannot be mapped to input edits, so it is left alone. */
+      const deleteSelection = () => {
+        const range = tm.getSelectionPosition();
+        const cols = tm.cols;
+        if (!range || !cols) return false;
+        const buf = tm.buffer.active;
+        const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
+        const start = range.start.y * cols + range.start.x;
+        const end = range.end.y * cols + range.end.x;
+        if (cursor !== start && cursor !== end) return false;
+        const count = selectionChars();
+        if (!count) return false;
+        const seq = cursor === end ? "\x7f" : "\x1b[3~";
+        tm.clearSelection();
+        keySel = undefined;
+        tm.input(seq.repeat(count));
+        return true;
+      };
       const extendKeyboardSelection = (key: string) => {
         const cols = tm.cols;
         if (!cols) return;
@@ -293,6 +332,11 @@
         if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && SELECTION_KEYS.has(e.key)) {
           e.preventDefault();
           extendKeyboardSelection(e.key);
+          return false;
+        }
+        // Backspace/Delete on a selection (Shift+arrows or mouse) removes the whole selected input text, not one character.
+        if ((e.key === "Backspace" || e.key === "Delete") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && tm.hasSelection() && deleteSelection()) {
+          e.preventDefault();
           return false;
         }
         // The CLI reads ESC CR as newline: xterm's own Enter handler would send a plain CR and submit.
