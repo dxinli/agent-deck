@@ -10,7 +10,7 @@ Right-click (or long press, or <kbd>Shift</kbd>+<kbd>F10</kbd> on the focused ro
 | --- | --- |
 | Project | New session, Create worktree…, Needs attention only, Archive idle sessions older than 1, 7 or 30 days, Clean up…, Remove from list (files stay) |
 | Worktree | New session, Needs attention only, the same archive items, Delete worktree… |
-| Session | Rename, Continue in TUI, Archive, Quick compact, Copy session ID, Resume (exited) / Close session (running), Delete… |
+| Session | Rename, Archive / Unarchive, Quick compact, Copy session ID, Resume (exited) / Close session (running), Delete… |
 | Worker | Close worker, Remove worker… (with an option to remove its worktree too) |
 | Coordinator, or its "N workers" row | Close finished workers, Remove closed workers…, Clean up workers… |
 
@@ -27,7 +27,7 @@ Right-click a session tab:
 - **Reveal in sidebar**, which shows and focuses the session's row.
 - **Split right** and **Split down**, see [Split view](split-view).
 
-The tab menu has no session actions: Rename, Continue in TUI, Copy session ID, Resume / Close session and Delete are in the session's sidebar row menu. A TUI Session's header has a **⋯** menu with Resume (exited) or Close session (running), and Delete; Rename and Copy session ID stay in the sidebar.
+The tab menu has no session actions: Rename, Archive, Quick compact, Copy session ID, Resume / Close session and Delete are in the session's sidebar row menu, and handoff lives in the session's own header menu. An owned TUI Session's header has a **⋯** menu with Resume (exited) or Close session (running), Delete, and Continue in SDK (disabled while the terminal runs); Rename and Copy session ID stay in the sidebar. A resumable Claude SDK Session's header has a **⋯** menu with only Continue in TUI, disabled while the session runs or waits for input. External terminal rows have no header menu, and sidebar row menus never show Continue in TUI or Continue in SDK.
 
 The close and pin commands are also in the [command palette](palette) and can be bound in [Keyboard shortcuts](../reference/shortcuts). More ways to close many tabs: [Clean up](clean-up).
 

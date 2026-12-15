@@ -17,6 +17,7 @@
   import { pasteTagId, summarizePasted } from "@web/pasted-text.ts";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import { signalItems, type SignalItem } from "@web/signal.ts";
+  import type { SessionAction } from "@web/session-action.ts";
   import { awaitingPermission, bashRunning, pendingPermission, pendingQuestion, timeline, type SessionView } from "@web/store.ts";
   import { totals } from "@web/status-totals.ts";
   import { isEntriesDrag, readEntriesDrag } from "@web/tree-drag.ts";
@@ -111,7 +112,11 @@
     loadingOlder?: boolean;
     /** A reconnect's catch-up of this session is still on its way: the "Syncing" indicator (GH-1192). */
     syncing?: boolean;
-    session: SessionInfo;
+    session: SessionInfo & { transcript?: boolean };
+    /** The list row's transcript flag when the session info comes from a subscribe reply. */
+    transcript?: boolean;
+    /** The SDK session header's handoff action (Continue in TUI). */
+    onHeaderAction?: (a: SessionAction) => void;
     /** "<project> · <branch>" of a linked worktree session. */
     place?: string;
     coordinator?: boolean;
@@ -216,6 +221,8 @@
     loadingOlder,
     syncing = false,
     session,
+    transcript,
+    onHeaderAction,
     view,
     pending,
     models,
@@ -482,7 +489,7 @@
   {#if current}
     <SubagentBar {view} run={current} onOpen={onOpenRun} />
   {:else if !isPhone.current}
-    <SessionPaneHeader {session} {view} {place} {syncing} />
+    <SessionPaneHeader {session} {view} {place} {syncing} {transcript} {onHeaderAction} />
   {/if}
   <!-- Phone: the header is hidden, the indicator is a row of its own above the conversation (an empty flex row has no height while not syncing). -->
   {#if isPhone.current && !current}

@@ -22,6 +22,7 @@ export default {
   "sidebar.action.continueInSdk": "Tiếp tục trong SDK",
   "sidebar.action.continueInSdkRunning": "Hãy đóng phiên trước",
   "sidebar.action.continueInSdkExternalRunning": "Hãy thoát terminal trước",
+  "sidebar.action.openTuiBusy": "Hãy dừng lượt trước",
   "sidebar.action.handoffBusy": "Một thao tác khác trên phiên này đang chạy; hãy thử lại.",
   "sidebar.action.handoffNotExited": "Hãy đóng phiên trước khi tiếp tục trong SDK.",
   "sidebar.action.handoffTerminalRunning": "Cuộc trò chuyện đang chạy trong terminal hoặc CLI khác; hãy thoát nó trước.",
