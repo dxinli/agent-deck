@@ -10,7 +10,7 @@ Nhấp chuột phải (hoặc nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kb
 | --- | --- |
 | Dự án | Phiên mới, Worktree mới (tạo ngay, tên tự sinh), Tạo worktree…, Chỉ phiên cần chú ý, Lưu trữ các phiên rảnh quá 1, 7 hoặc 30 ngày, Dọn dẹp…, Gỡ khỏi danh sách (tệp vẫn còn) |
 | Worktree | Phiên mới, Chỉ phiên cần chú ý, các mục lưu trữ tương tự, Xóa worktree… |
-| Phiên | Đổi tên, Tiếp tục trong TUI, Lưu trữ, Nén nhanh, Sao chép ID phiên, Chạy tiếp (đã thoát) / Đóng phiên (đang chạy), Xóa… |
+| Phiên | Đổi tên, Lưu trữ / Bỏ lưu trữ, Nén nhanh, Sao chép ID phiên, Chạy tiếp (đã thoát) / Đóng phiên (đang chạy), Xóa… |
 | Worker | Đóng worker, Gỡ worker… (có tùy chọn gỡ luôn worktree của nó) |
 | Coordinator, hoặc hàng "N worker" của nó | Đóng các worker đã xong, Gỡ các worker đã đóng…, Dọn dẹp worker… |
 
@@ -27,7 +27,7 @@ Nhấp chuột phải vào một tab phiên:
 - **Hiện trong thanh bên**, hiển thị và chọn hàng của phiên.
 - **Chia sang phải** và **Chia xuống dưới**, xem [Chia màn hình](split-view).
 
-Menu tab không có thao tác phiên: Đổi tên, Tiếp tục trong TUI, Sao chép ID phiên, Chạy tiếp / Đóng phiên và Xóa nằm trong menu hàng phiên ở thanh bên. Header của phiên TUI có menu **⋯** với Chạy tiếp (đã thoát) hoặc Đóng phiên (đang chạy), và Xóa; Đổi tên và Sao chép ID phiên vẫn ở thanh bên.
+Menu tab không có thao tác phiên: Đổi tên, Lưu trữ, Nén nhanh, Sao chép ID phiên, Chạy tiếp / Đóng phiên và Xóa nằm trong menu hàng phiên ở thanh bên, còn việc chuyển giao nằm trong menu trên header của chính phiên. Header của phiên TUI thuộc quản lý có menu **⋯** với Chạy tiếp (đã thoát) hoặc Đóng phiên (đang chạy), Xóa và Tiếp tục trong SDK (bị tắt khi terminal đang chạy); Đổi tên và Sao chép ID phiên vẫn ở thanh bên. Header của phiên SDK Claude có thể tiếp tục có menu **⋯** chỉ chứa Tiếp tục trong TUI, bị tắt khi phiên đang chạy hoặc chờ nhập liệu. Hàng terminal bên ngoài không có menu header, và menu hàng ở thanh bên không bao giờ hiện Tiếp tục trong TUI hay Tiếp tục trong SDK.
 
 Các lệnh đóng và ghim cũng có trong [bảng lệnh](palette) và có thể gán phím trong [Phím tắt](../reference/shortcuts). Thêm cách đóng nhiều tab: [Dọn dẹp](clean-up).
 

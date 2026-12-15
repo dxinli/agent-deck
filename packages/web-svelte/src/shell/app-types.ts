@@ -178,7 +178,7 @@ export interface TabsSlice { // S2, app-tabs.svelte.ts
 export interface ActionsSlice { // S3, app-actions.svelte.ts
   renaming: { id: string; in: "list" | "tab"; menu: boolean } | undefined; deleting: string | undefined;
   removing: string | undefined; removingAll: string[] | undefined;
-  sessionAction(where: "list" | "tab"): (sessionId: string, a: string) => void; openSession(sessionId: string): void; rowAdoptingOf(id: string): boolean; renamed(sessionId: string, title: string | undefined): void;
+  sessionAction(where: "list" | "tab"): (sessionId: string, a: string) => void; openSessionRow(sessionId: string): void; renamed(sessionId: string, title: string | undefined): void;
   deleteSession(sessionId: string): void; removeProject(cwd: string, all?: string[]): Promise<void>;
   openingProject: false | ProjectMode; openProject(path: string, side?: string): Promise<void>;
   createProject(a: { parent: string; name: string; gitInit: boolean; side?: string }): Promise<void>;
@@ -197,7 +197,7 @@ export interface ActionsSlice { // S3, app-actions.svelte.ts
   readonly last: { readonly removing: string | undefined; readonly removingAll: string[] | undefined; readonly removingWt: import("@web/app-shell.ts").RemovingWt | undefined; readonly removingWorker: ActionsSlice["removingWorker"]; readonly removingWorkers: ActionsSlice["removingWorkers"]; readonly archiving: ActionsSlice["archiving"] };
   confirmRemoveProject(): void; takeRemovedRow(): { next?: string } | undefined;
   confirmRemoveWorktree(): void; cancelRemoveWorktree(): void; takeRemovedWt(): string | undefined; confirmRemoveWorker(): void;
-  rowStateOf(s: SessionListItem): SessionState; rowLoadingOf(s: SessionListItem): boolean; rowGateOf(s: SessionListItem): QuickCompactGate | undefined; listState(s: SessionListItem): SessionState;
+  rowStateOf(s: SessionListItem): SessionState; rowLoadingOf(s: SessionListItem): boolean; rowGateOf(s: SessionListItem): QuickCompactGate | undefined; rowResumingOf(s: SessionListItem): boolean; listState(s: SessionListItem): SessionState;
 }
 
 export interface PanelsSlice { // S4, app-panels.svelte.ts

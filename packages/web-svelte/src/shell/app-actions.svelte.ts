@@ -31,13 +31,13 @@ export function createActions(app: App): ActionsSlice {
   let removingPaths = $state.raw<ReadonlySet<string>>(new Set());
   let removingWorker = $state.raw<RemovingWorker>();
   let alsoWorktree = $state.raw(false);
-  /** External terminal rows whose conversation this page is adopting into a TUI Session: their rows show busy. */
-  let adopting = $state.raw<ReadonlySet<string>>(new Set());
   let removingWorkers = $state.raw<ActionsSlice["removingWorkers"]>();
   let archiving = $state.raw<ActionsSlice["archiving"]>();
   let cleanup = $state.raw<CleanupScope>();
   let labeling = $state.raw<string>();
   let projectSettings = $state.raw<ActionsSlice["projectSettings"]>();
+  /** Sidebar rows whose Resume or external-terminal adoption is in flight: the row shows busy and ignores clicks. */
+  let resuming = $state.raw<ReadonlySet<string>>(new Set());
 
   // The dialogs keep their text while they close (a render-phase `last` ref in React).
   const lastRemoving = sticky(() => removing);
@@ -92,11 +92,11 @@ export function createActions(app: App): ActionsSlice {
 
   const cleanupRequest = <T>(m: Request) => client().request<T>(m);
 
-  const markAdopting = (id: string, on: boolean) => {
-    const next = new Set(adopting);
+  const setResuming = (id: string, on: boolean) => {
+    const next = new Set(resuming);
     if (on) next.add(id);
     else next.delete(id);
-    adopting = next;
+    resuming = next;
   };
 
   /** Continue in TUI refusal -> the readable copy shown in the app error area. */
@@ -114,14 +114,12 @@ export function createActions(app: App): ActionsSlice {
    *  Session and closes its read-only tab. The adopting row stays busy meanwhile and repeated clicks are ignored; a
    *  failure maps the error and refreshes the list without opening a tab. */
   async function continueInTui(sessionId: string): Promise<void> {
+    if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((x) => x.id === sessionId);
     if (!row) return;
     const adopted = row.mode === "tui" && row.externalTui === true;
-    if (adopted) {
-      if (adopting.has(sessionId)) return;
-      markAdopting(sessionId, true);
-    }
     setError(undefined);
+    setResuming(sessionId, true);
     try {
       // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
       // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
@@ -135,19 +133,8 @@ export function createActions(app: App): ActionsSlice {
       setError(resumeInTuiError(err));
       await app.conn.refreshList();
     } finally {
-      if (adopted) markAdopting(sessionId, false);
+      setResuming(sessionId, false);
     }
-  }
-
-  /** Sidebar row click: an exited external terminal row adopts its conversation into a TUI Session; every other row
-   *  opens or focuses its tab. Only the row click adopts (notifications, links and the hash keep their open-tab path). */
-  function openSession(sessionId: string): void {
-    const row = app.conn.list.find((s) => s.id === sessionId);
-    if (row?.mode === "tui" && row.externalTui === true && (app.conn.tuiStates[row.id]?.state ?? row.tuiState) === "exited") {
-      void continueInTui(sessionId);
-      return;
-    }
-    app.ws.open(sessionId);
   }
 
   function warmWorktree(project: string, path: string) {
@@ -206,6 +193,51 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
+  /** Readable text for a failed TUI resume/restart. No transcript never starts a new conversation. */
+  const restartErrorText = (e: RequestError): string =>
+    e.code === "no_transcript"
+      ? t("tui.resumeMissing")
+      : e.code === "busy"
+        ? t("sidebar.action.handoffBusy")
+        : e.code === "not_exited"
+          ? t("tui.resumeNotExited")
+          : e.code === "session_running" || e.code === "terminal_running"
+            ? t("tui.resumeBusy")
+            : e.message;
+
+  /** Resume an exited TUI Session, then open/focus its tab. A failure shows the mapped error and refreshes the list. */
+  function restartTui(sessionId: string): Promise<void> {
+    if (resuming.has(sessionId)) return Promise.resolve();
+    setError(undefined);
+    setResuming(sessionId, true);
+    return client()
+      .request({ type: "tui.restart", sessionId })
+      .then(
+        () => app.ws.open(sessionId),
+        (e: RequestError) => {
+          if (e.message === "disconnected") return;
+          setError(restartErrorText(e));
+          void app.conn.refreshList();
+        },
+      )
+      .finally(() => setResuming(sessionId, false));
+  }
+
+  /** Sidebar row click: an exited owned TUI Session resumes directly, an exited external terminal row adopts its
+   *  conversation into a TUI Session; every other row opens/focuses its tab as before. Only row clicks do this;
+   *  notifications, links, the URL hash and tab reopen keep their open-tab path. */
+  function openSessionRow(sessionId: string) {
+    if (resuming.has(sessionId)) return;
+    const row = app.conn.list.find((s) => s.id === sessionId);
+    if (!row) return app.ws.open(sessionId);
+    if (row.mode === "tui" && row.externalTui === true) {
+      if ((app.conn.tuiStates[row.id]?.state ?? row.tuiState) === "exited") return void continueInTui(sessionId);
+      return app.ws.open(sessionId);
+    }
+    if (row.mode === "tui" && listState(row) === "closed") return void restartTui(sessionId);
+    return app.ws.open(sessionId);
+  }
+
   /** Rename, archive and delete; the daemon's `sessions.changed` then updates every tab, this one too. */
   function sessionAction(where: "list" | "tab") {
     return (sessionId: string, a: string) => {
@@ -217,13 +249,7 @@ export function createActions(app: App): ActionsSlice {
       // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
       // The resumed Session opens in a tab like Continue in TUI's: a lifecycle action shows what it acted on, so the user
       // does not close the menu and hunt for the row again.
-      if (act === "restart")
-        return void client()
-          .request({ type: "tui.restart", sessionId })
-          .then(
-            () => app.ws.open(sessionId),
-            (e: RequestError) => e.message !== "disconnected" && setError(e.code === "no_transcript" ? t("tui.resumeMissing") : e.message),
-          );
+      if (act === "restart") return void restartTui(sessionId);
       // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
       if (act === "close")
         return void client()
@@ -505,8 +531,7 @@ export function createActions(app: App): ActionsSlice {
       projectSettings = v;
     },
     sessionAction,
-    openSession,
-    rowAdoptingOf: (id) => adopting.has(id),
+    openSessionRow,
     renamed,
     deleteSession,
     removeProject,
@@ -527,6 +552,7 @@ export function createActions(app: App): ActionsSlice {
     rowStateOf: (s) => rowStates.current[s.id] ?? s.state,
     rowLoadingOf: (s) => rowLoading.current.has(s.id),
     rowGateOf: (s) => rowGates.current[s.id],
+    rowResumingOf: (s) => resuming.has(s.id),
     listState,
   } as Omit<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt" | "confirmRemoveWorker">;
   // Dialog support: the `last` values, the focus targets and the confirm steps (read by shell-confirm-dialogs).
