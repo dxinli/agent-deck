@@ -11,27 +11,41 @@
   import { MenuItem, MenuSeparator } from "@/components/ui/menu";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  let { kind, target, onAction, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; /** The trigger's surface: the header menu is lifecycle only (no Rename, no Copy session ID). */ surface?: "sidebar" | "header" } = $props();
+  let { kind, target, onAction, surface = "sidebar" }: { kind: "menu" | "context"; target: ActionTarget; onAction: (a: SessionAction) => void; /** The trigger's surface: the session header menus own handoff; the sidebar menu never does. */ surface?: "sidebar" | "header" | "sdk-header" } = $props();
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
   const Separator = $derived(kind === "menu" ? MenuSeparator : ContextMenuSeparator);
   const reasonId = $props.id();
   const handoffReasonId = `${reasonId}-handoff`;
+  const openTuiReasonId = `${reasonId}-open-tui`;
   const compactOff = $derived(target.compactGate === "turn" || target.compactGate === "task");
 </script>
 
-{#if surface !== "header"}
+{#if surface === "sdk-header"}
+  <!-- GH-37: the SDK Session's header menu owns only Continue in TUI; lifecycle actions stay in the sidebar row menu. -->
+  {#if target.resumable}
+    <Item
+      class={cn(ITEM, target.busy && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
+      disabled={target.busy}
+      onSelect={() => onAction("open-tui")}
+      aria-describedby={target.busy ? openTuiReasonId : undefined}
+      data-testid="action-open-tui"
+    >
+      {t("sidebar.action.openTui")}
+      {#if target.busy}
+        <span id={openTuiReasonId} class="text-muted-foreground text-xs" data-testid="open-tui-reason">
+          {t("sidebar.action.openTuiBusy")}
+        </span>
+      {/if}
+    </Item>
+  {/if}
+{:else}
+{#if surface === "sidebar"}
   <Item class={ITEM} disabled={!target.transcript && !target.tui} onSelect={() => onAction("rename")} data-testid="action-rename">
     {t("sidebar.action.rename")}
   </Item>
 {/if}
-<!-- An SDK row with a Claude transcript can be resumed into a TUI Session (the conversation, not a new one). -->
-{#if target.resumable}
-  <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
-    {t("sidebar.action.openTui")}
-  </Item>
-{/if}
-<!-- GH-17: an owned terminal conversation continues in the SDK once its CLI exited; while it runs the reason is shown. -->
-{#if target.handoffSdk}
+<!-- GH-17: the TUI header menu owns Continue in SDK, disabled with the reason until its CLI exited. -->
+{#if surface === "header" && target.handoffSdk}
   <Item
     class={cn(ITEM, target.handoffSdk.disabled && "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11")}
     disabled={target.handoffSdk.disabled}
@@ -67,8 +81,8 @@
     {/if}
   </Item>
 {/if}
-{#if surface !== "header" && target.copyId}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
-{#if surface !== "header" && target.copyId}
+{#if surface === "sidebar" && target.copyId}<Separator class="-mx-1 my-1 h-px bg-border" />{/if}
+{#if surface === "sidebar" && target.copyId}
   <Item class={ITEM} onSelect={() => onAction("copy-id")} data-testid="action-copy-id">
     {t("sidebar.action.copySessionId")}
   </Item>
@@ -112,4 +126,5 @@
   <Item class={cn(ITEM, "text-destructive")} disabled={target.busy && !target.tui} onSelect={() => onAction("delete")} data-testid="action-delete">
     {t(target.busy && !target.tui ? "sidebar.action.deleteFirst" : "sidebar.action.delete")}
   </Item>
+{/if}
 {/if}

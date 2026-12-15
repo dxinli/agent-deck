@@ -119,3 +119,69 @@ describe("SessionPane", () => {
     }
   });
 });
+
+describe("SDK header handoff menu (GH-37)", () => {
+  const RESUME_ID = "22222222-2222-3333-4444-555555555555";
+  const resumable = { ...session, id: RESUME_ID, transcript: true };
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+  };
+  const openMenu = async () => {
+    q('[data-testid="session-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle();
+  };
+  const closeMenu = async () => {
+    document.querySelector<HTMLElement>('[role="menu"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const disabled = (n: HTMLElement) => n.hasAttribute("data-disabled") || n.getAttribute("aria-disabled") === "true";
+
+  it("shows a ... menu with only Continue in TUI for a resumable Claude SDK session", async () => {
+    await show({ session: resumable, view: view(turn) });
+    expect(q('[data-testid="session-header-menu"]')).toBeTruthy();
+    await openMenu();
+    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((x) => x.textContent?.trim())).toEqual(["Continue in TUI"]);
+    expect(document.querySelector('[data-testid="action-open-tui"]')).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-rename"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeNull();
+    await closeMenu();
+  });
+
+  it.each([
+    ["an OpenCode session", { ...session, id: RESUME_ID, engine: "opencode" as const, transcript: true }],
+    ["a session without a transcript", { ...session, id: RESUME_ID, transcript: false }],
+    ["a session id that is not a Claude UUID", { ...session, id: "not-a-uuid", transcript: true }],
+  ])("shows no menu for %s", async (_name, s) => {
+    await show({ session: s, view: view(turn) });
+    expect(q('[data-testid="session-header-menu"]')).toBeNull();
+  });
+
+  it("disables Continue in TUI with a reason while running or needs input and enables it when idle", async () => {
+    const onHeaderAction = vi.fn();
+    for (const state of ["running", "needs_input"] as const) {
+      if (app) unmount(app);
+      app = undefined;
+      await show({ session: resumable, view: { ...view(turn), state }, onHeaderAction });
+      await openMenu();
+      const item = document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!;
+      expect(disabled(item), state).toBe(true);
+      expect(document.querySelector('[data-testid="open-tui-reason"]')?.textContent?.trim(), state).toBe("Stop the turn first");
+      item.click();
+      await settle();
+      expect(onHeaderAction, state).not.toHaveBeenCalled();
+      await closeMenu();
+    }
+    if (app) unmount(app);
+    app = undefined;
+    await show({ session: resumable, view: view(turn), onHeaderAction });
+    await openMenu();
+    const item = document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!;
+    expect(disabled(item)).toBe(false);
+    expect(document.querySelector('[data-testid="open-tui-reason"]')).toBeNull();
+    item.click();
+    await settle();
+    expect(onHeaderAction).toHaveBeenCalledWith("open-tui");
+    await closeMenu();
+  });
+});
