@@ -180,6 +180,17 @@ describe("a TUI Session in the shell", () => {
     expect(tab!.querySelector('[data-testid="mode-badge"]')).toBeTruthy();
   });
 
+  it("clicking a running owned TUI row opens its tab and attaches without restarting it", async () => {
+    page = renderApp();
+    await frames();
+    const before = asks().filter((m) => m.type === "tui.attach").length;
+    await openRow();
+    await frames();
+    expect(location.hash).toBe(`#${TUI}`);
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(asks().filter((m) => m.type === "tui.attach").length).toBeGreaterThan(before);
+  });
+
   it("opens its tab with the TUI pane, attaches with replay then live output, and is never subscribed", async () => {
     location.hash = `#${TUI}`; // the tab is opened (a page load on its hash, or a click)
     page = renderApp();

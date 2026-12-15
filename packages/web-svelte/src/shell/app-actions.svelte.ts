@@ -36,6 +36,8 @@ export function createActions(app: App): ActionsSlice {
   let cleanup = $state.raw<CleanupScope>();
   let labeling = $state.raw<string>();
   let projectSettings = $state.raw<ActionsSlice["projectSettings"]>();
+  /** Sidebar rows whose implicit Resume (tui.restart) is in flight: the row shows busy and ignores clicks. */
+  let resuming = $state.raw<ReadonlySet<string>>(new Set());
 
   // The dialogs keep their text while they close (a render-phase `last` ref in React).
   const lastRemoving = sticky(() => removing);
@@ -146,6 +148,44 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
+  /** Readable text for a failed TUI resume/restart. No transcript never starts a new conversation. */
+  const restartErrorText = (e: RequestError): string =>
+    e.code === "no_transcript"
+      ? t("tui.resumeMissing")
+      : e.code === "busy"
+        ? t("sidebar.action.handoffBusy")
+        : e.code === "not_exited"
+          ? t("tui.resumeNotExited")
+          : e.code === "session_running" || e.code === "terminal_running"
+            ? t("tui.resumeBusy")
+            : e.message;
+
+  /** Resume an exited TUI Session, then open/focus its tab. A failure shows the mapped error and refreshes the list. */
+  function restartTui(sessionId: string): Promise<void> {
+    return client().request({ type: "tui.restart", sessionId }).then(
+      () => app.ws.open(sessionId),
+      (e: RequestError) => {
+        if (e.message === "disconnected") return;
+        setError(restartErrorText(e));
+        void app.conn.refreshList();
+      },
+    );
+  }
+
+  /** A sidebar row click: an exited owned TUI Session resumes directly; every other row opens/focuses its tab as before. */
+  function openSessionRow(sessionId: string) {
+    const row = app.conn.list.find((s) => s.id === sessionId);
+    if (!row || row.mode !== "tui" || row.externalTui || listState(row) !== "closed") return app.ws.open(sessionId);
+    if (resuming.has(sessionId)) return;
+    setError(undefined);
+    resuming = new Set(resuming).add(sessionId);
+    void restartTui(sessionId).finally(() => {
+      const next = new Set(resuming);
+      next.delete(sessionId);
+      resuming = next;
+    });
+  }
+
   /** Rename, archive and delete; the daemon's `sessions.changed` then updates every tab, this one too. */
   function sessionAction(where: "list" | "tab") {
     return (sessionId: string, a: string) => {
@@ -157,13 +197,7 @@ export function createActions(app: App): ActionsSlice {
       // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
       // The resumed Session opens in a tab like Continue in TUI's: a lifecycle action shows what it acted on, so the user
       // does not close the menu and hunt for the row again.
-      if (act === "restart")
-        return void client()
-          .request({ type: "tui.restart", sessionId })
-          .then(
-            () => app.ws.open(sessionId),
-            (e: RequestError) => e.message !== "disconnected" && setError(e.code === "no_transcript" ? t("tui.resumeMissing") : e.message),
-          );
+      if (act === "restart") return void restartTui(sessionId);
       // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
       if (act === "close")
         return void client()
@@ -472,6 +506,7 @@ export function createActions(app: App): ActionsSlice {
       projectSettings = v;
     },
     sessionAction,
+    openSessionRow,
     renamed,
     deleteSession,
     removeProject,
@@ -492,6 +527,7 @@ export function createActions(app: App): ActionsSlice {
     rowStateOf: (s) => rowStates.current[s.id] ?? s.state,
     rowLoadingOf: (s) => rowLoading.current.has(s.id),
     rowGateOf: (s) => rowGates.current[s.id],
+    rowResumingOf: (s) => resuming.has(s.id),
     listState,
   } as Omit<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt" | "confirmRemoveWorker">;
   // Dialog support: the `last` values, the focus targets and the confirm steps (read by shell-confirm-dialogs).

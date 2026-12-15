@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle } from "./app-test-utils.svelte.ts";
+import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 // R15 in the whole shell: a TUI Session row's Rename, Restart and Delete reach the TUI registry operations (tui.rename /
 // tui.restart / tui.delete), never the SDK transcript ones (session.rename / session.delete), and the Delete dialog says
@@ -400,5 +400,174 @@ describe("Continue in TUI follows the reverse handoff broadcast (GH-20)", () => 
     expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeFalsy();
     // The reverse direction must not fall back to the SDK path (that would restore a terminal-owned history).
     expect(asks().some((m) => m.type === "session.subscribe" && m.sessionId === to.id)).toBe(false);
+  });
+});
+
+describe("sidebar row click on a TUI Session (GH-38)", () => {
+  const exited = () => ({ ...row, state: "closed", tuiState: "exited" });
+  let finishRestart: ((v: unknown) => void) | undefined;
+  const pendingRestart = () => {
+    finishRestart = undefined;
+    replies["tui.restart"] = () => new Promise((r) => (finishRestart = r));
+  };
+
+  it("clicking an exited owned TUI row resumes it directly, shows busy, ignores repeated clicks, and opens the tab only on success", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    pendingRestart();
+    page = renderApp();
+    await settle();
+    const item = () => rowEl(row.id)!;
+    item().click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    // No tab before the restart answers.
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeFalsy();
+    expect(item().getAttribute("aria-busy")).toBe("true");
+    expect(item().textContent).toContain("Resuming…");
+    // A second click while pending sends nothing.
+    item().click();
+    flushSync();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.restart")).toHaveLength(1);
+    finishRestart!({ session: { ...exited(), state: "running" }, resumed: true });
+    await settle();
+    await settle();
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeTruthy();
+    expect(item().getAttribute("aria-busy")).toBeNull();
+  });
+
+  it.each([
+    ["no_transcript", "No transcript of that conversation in this folder."],
+    ["busy", "Another action on this session is in progress; try again."],
+    ["not_exited", "This session is already running."],
+    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI."],
+  ])("a failed Resume (%s) opens no tab, shows the mapped error, refreshes the list, and clears the busy row", async (code, text) => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("daemon detail"), { code }));
+    page = renderApp();
+    await settle();
+    const beforeLists = asks().filter((m) => m.type === "session.list").length;
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.restart")).toHaveLength(1);
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeFalsy();
+    expect(location.hash).not.toBe(`#${row.id}`);
+    expect(page.el.textContent).toContain(text);
+    expect(asks().filter((m) => m.type === "session.list").length).toBeGreaterThan(beforeLists);
+    expect(rowEl(row.id)!.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it.each(["running", "needs_input", "idle"] as const)("clicking a %s owned TUI row still opens its tab without restarting it", async (st) => {
+    showList("tui");
+    const live = { ...row, state: st, tuiState: st };
+    replies["session.list"] = { sessions: [live], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("an exited row whose tab is already open resumes it and focuses that tab", async () => {
+    showList("tui");
+    const other = base("33333333-3333-3333-3333-333333333333", "Other tui", { state: "running", tuiState: "running" });
+    replies["session.list"] = { sessions: [exited(), other], projects: ["/p/demo"] };
+    replies["tui.restart"] = { session: { ...exited(), state: "running" }, resumed: true };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(tabIds(document)).toContain(row.id);
+    // Another tab is active first.
+    rowEl(other.id)!.click();
+    flushSync();
+    await settle();
+    expect(location.hash).toBe(`#${other.id}`);
+    // Clicking the exited row resumes it; its existing tab is focused, not duplicated.
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document).filter((id) => id === row.id)).toHaveLength(1);
+  });
+
+  it("a URL/deep link to an exited TUI row opens its tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("the command palette opens an exited TUI row's tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    await settle(0);
+    const option = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.includes("Demo tui"));
+    expect(option).toBeTruthy();
+    option!.click();
+    flushSync();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("a notification open of an exited TUI row opens its tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    let onMessage: ((e: MessageEvent) => void) | undefined;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { addEventListener: (type: string, fn: (e: MessageEvent) => void) => type === "message" && (onMessage = fn), removeEventListener() {} },
+    });
+    try {
+      page = renderApp();
+      await settle();
+      expect(onMessage).toBeTruthy();
+      onMessage!({ data: { type: "open", sessionId: row.id } } as MessageEvent);
+      flushSync();
+      await settle();
+      expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+      expect(location.hash).toBe(`#${row.id}`);
+      expect(tabIds(document)).toContain(row.id);
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  it("reopening a closed tab of an exited TUI row does not resume it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(tabIds(document)).toContain(row.id);
+    document.querySelector<HTMLElement>(`[data-tab-id="${row.id}"] [data-testid="tab-close"]`)!.click();
+    flushSync();
+    await settle();
+    expect(tabIds(document)).not.toContain(row.id);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "T", code: "KeyT", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    await settle();
+    expect(tabIds(document)).toContain(row.id);
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
   });
 });
