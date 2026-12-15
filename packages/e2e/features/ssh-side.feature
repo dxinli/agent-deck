@@ -18,7 +18,7 @@ Feature: Open a project on an SSH host
     Then the sidebar shows the project under the side "SSH: e2e-ok"
     And the Files pane lists "hello.txt"
     And the Changes pane lists "hello.txt"
-    When I toggle the terminal from the titlebar
+    When I toggle the terminal from the side panel
     And I type "echo GH546-$((6*7))" in the terminal
     Then the terminal shows "GH546-42"
     And I capture "ssh-project"

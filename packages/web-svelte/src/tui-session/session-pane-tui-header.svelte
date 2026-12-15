@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { SessionInfo } from "@claude-ui/protocol";
-  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
@@ -38,7 +37,6 @@
   <span class="hidden min-w-0 truncate text-muted-foreground sm:inline" title={session.cwd}>{session.cwd}</span>
   {#if state && state !== "idle"}
     <span class="flex shrink-0 items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs" data-testid="tui-session-state">
-      {#if state === "running"}<LoaderCircleIcon class="size-3 animate-spin text-faint motion-reduce:animate-none" aria-hidden="true" />{/if}
       {t(`tui.state.${state}`)}
     </span>
   {/if}

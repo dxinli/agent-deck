@@ -503,7 +503,7 @@ it("Fetch shows a spinner, disables itself, then reloads the graph with fresh an
   expect(c.sent[0]).toMatchObject({ type: "git.log", skip: 0, fresh: true });
   expect(el.querySelector("[data-testid=graph-remote-result] [role=status]")!.textContent).toContain("Fetched all remotes");
   expect(el.querySelector("[data-testid=graph-remote-result] pre")!.textContent).toBe("x -> origin/x");
-  expect(btn().className).toContain("max-md:size-11");
+  expect(btn().className).toContain("max-md:h-11");
 });
 
 it("Fetch keeps focus while it runs and a second click sends nothing", async () => {
@@ -1265,65 +1265,14 @@ it("ArrowDown and Enter pick a row; Esc clears the query first, a second Esc clo
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });
 
-it("ArrowRight opens the branch's actions (no Checkout, Merge or Rebase on the current branch), ArrowLeft closes them", async () => {
-  const c = fake(withRefs());
-  await mount(c);
-  await openPopup();
-  await press("ArrowDown");
-  await press("ArrowDown");
-  await press("ArrowRight");
-  await flush();
-  expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
-  expect([...byId("branch-popup-sub").querySelectorAll("[role=menuitem]")].map((i) => collapse(i.textContent))).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
-  byId("branch-popup-sub").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })); await settle();
-  expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
-  expect(document.activeElement).toBe(search());
-});
-
-it("the › button of a row opens the same actions; Push there opens its dialog", async () => {
-  const c = fake(withRefs());
-  await mount(c);
-  await openPopup();
-  document.querySelector<HTMLElement>("[data-testid=branch-popup-more]")!.click(); await settle();
-  await flush();
-  byId("branch-push").click(); await settle();
-  expect(byId("git-push-dialog")).not.toBeNull();
-  await exited();
-  expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
-  byId("git-push-cancel").click(); await settle();
-  await flush();
-});
-
-it("mouse hover on a branch row opens its actions without taking focus from the search box; hover on All branches closes them", async () => {
+it("the branch popup has no action submenu or › button", async () => {
   await mount(fake(withRefs()));
   await openPopup();
-  let moveX = 100;
-  // GH-777: only a pointer move to new coordinates opens the actions; pointerenter and a synthetic move (same coordinates) come from layout under a still pointer.
-  const hover = async (el: Element, pointerType = "mouse", type = "pointermove", x = ++moveX) => {
-    const e = new MouseEvent(type, { bubbles: true });
-    Object.defineProperty(e, "pointerType", { value: pointerType });
-    Object.defineProperty(e, "clientX", { value: x });
-    Object.defineProperty(e, "clientY", { value: 5 });
-    el.dispatchEvent(e); await settle();
-    await flush();
-  };
-  const row = document.querySelector("[data-testid=branch-popup-row][data-ref='refs/heads/main']")!;
-  await hover(row, "touch");
   expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
-  const all = [...document.querySelectorAll("[data-testid=branch-popup-row]")].find((r) => r.textContent?.includes("All branches"))!;
-  await hover(all);
-  await hover(row, "mouse", "pointerover", moveX);
-  await hover(row, "mouse", "pointermove", moveX);
-  await hover(row, "mouse", "pointermove", moveX);
-  expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
-  await hover(row);
-  expect(byId("branch-popup-sub")).not.toBeNull();
-  expect(document.activeElement).toBe(search());
-  await hover(all);
-  expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
+  expect(document.querySelector("[data-testid=branch-popup-more]")).toBeNull();
 });
 
-it("an outside press closes the popup at once, with a query typed or the actions open", async () => {
+it("an outside press closes the popup at once, with a query typed", async () => {
   await mount(fake(withRefs()));
   // bits-ui settles an outside pointerdown a few ms later (its debounce), then the click.
   const outside = async () => {
@@ -1344,26 +1293,6 @@ it("an outside press closes the popup at once, with a query typed or the actions
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
   await openPopup();
   expect(search().value).toBe("");
-  document.querySelector<HTMLElement>("[data-testid=branch-popup-more]")!.click(); await settle();
-  await flush();
-  await outside();
-  await exited();
-  expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
-});
-
-it("Esc with the actions open closes only them; a printable key on an action goes to the search box", async () => {
-  await mount(fake(withRefs()));
-  await openPopup();
-  document.querySelector<HTMLElement>("[data-testid=branch-popup-more]")!.click(); await settle();
-  await flush();
-  const item = byId("branch-push");
-  item.focus(); await settle();
-  item.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true, cancelable: true })); await settle();
-  expect(document.activeElement).toBe(search());
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
-  await flush();
-  expect(document.querySelector("[data-testid=branch-popup-sub]")).toBeNull();
-  expect(byId("branch-popup")).not.toBeNull();
 });
 
 // ---- GH-722: palette commands (panel-ask.ts) ----

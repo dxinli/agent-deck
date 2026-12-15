@@ -73,32 +73,31 @@
   <div class="contents" {@attach portal(() => pn.hosts.changes)}>
     {#key sid ?? NEW_TAB}
       {#if sid}
-        {#if sess}
-          {#await import("@/git/changes-panel.svelte")}
-            <PaneFallback />
-          {:then m}
-            {@const ChangesPanel = m.default}
-            <ChangesPanel
-              hidden={!pn.shows("changes")}
-              onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-              onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
-              {client}
-              view={sess}
-              cwd={tgt.cwd}
-              onOpen={changesOpen}
-              sessionId={sid}
-              onPopOut={() => pn.openViewer({ kind: "changes" })}
-              reveal={pn.changesReveal}
-              repos={pn.repoList}
-              ignoreSubmodules={app.conn.ignoreSubmodules}
-              onReload={pn.reloadRepos}
-              onGitWrite={pn.editors.nudge}
-              onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
-              {onSend}
-              project={projectOf(tgt.cwd, app.conn.worktrees)}
-            />
-          {/await}
-        {/if}
+        <!-- A TUI session has no transcript view; its Changes panel still works in the git modes (view = EMPTY_VIEW). -->
+        {#await import("@/git/changes-panel.svelte")}
+          <PaneFallback />
+        {:then m}
+          {@const ChangesPanel = m.default}
+          <ChangesPanel
+            hidden={!pn.shows("changes")}
+            onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
+            onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
+            {client}
+            view={sess ?? EMPTY_VIEW}
+            cwd={tgt.cwd}
+            onOpen={changesOpen}
+            sessionId={sid}
+            onPopOut={() => pn.openViewer({ kind: "changes" })}
+            reveal={pn.changesReveal}
+            repos={pn.repoList}
+            ignoreSubmodules={app.conn.ignoreSubmodules}
+            onReload={pn.reloadRepos}
+            onGitWrite={pn.editors.nudge}
+            onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
+            {onSend}
+            project={projectOf(tgt.cwd, app.conn.worktrees)}
+          />
+        {/await}
       {:else}
         <!-- The new-session tab: no session yet, so nothing was edited; git modes work for the draft's project. -->
         {#await import("@/git/changes-panel.svelte")}

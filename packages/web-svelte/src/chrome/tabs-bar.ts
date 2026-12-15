@@ -12,7 +12,7 @@ export const GROUP_DRAG_TYPE = "application/x-claude-ui-tab-group";
 
 export { ICON_BUTTON } from "@web/icon-button.ts";
 
-/** Quiet pressed state of the aria-pressed toggles (sidebar, titlebar terminal, side panel header terminal; not the aria-expanded side panel toggle): no fill, no shadow, faint icon; hover shows the accent. */
+/** Quiet pressed state of the aria-pressed toggles (sidebar, side panel header terminal; not the aria-expanded side panel toggle): no fill, no shadow, faint icon; hover shows the accent. */
 export const QUIET_PRESSED = "aria-pressed:bg-transparent aria-pressed:text-faint aria-pressed:shadow-none aria-pressed:hover:bg-accent aria-pressed:hover:text-foreground";
 
 // Classes of toolbar.tsx (composer area, not importable): the phone switcher button and its rows.

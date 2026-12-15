@@ -58,8 +58,9 @@ afterEach(() => {
 const q = (id: string) => page.el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
 describe("terminal dock", () => {
-  it("the titlebar terminal button opens the bottom terminal and hides it again, pressed while shown", async () => {
-    const b = () => q("terminal-toggle-titlebar")!;
+  it("the side panel terminal button opens the bottom terminal and hides it again, pressed while shown", async () => {
+    expect(q("terminal-toggle-titlebar")).toBeNull();
+    const b = () => q("terminal-toggle")!;
     expect(b().getAttribute("aria-pressed")).toBe("false");
     b().click();
     await settle();

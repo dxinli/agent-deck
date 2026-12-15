@@ -645,16 +645,16 @@ it("wide screens dock the terminal at the bottom by default, spanning the sessio
   expect(q("work-area")!.contains(q("sidebar"))).toBe(false);
 });
 
-it("the titlebar terminal button opens and hides the terminal, pressed while shown", async () => {
-  const b = () => q("terminal-toggle-titlebar")!;
+it("the terminal toggle sits in the side panel header; the titlebar has no duplicate", async () => {
+  expect(q("terminal-toggle-titlebar")).toBeNull();
+  const b = () => q("terminal-toggle")!;
   expect(b().getAttribute("aria-pressed")).toBe("false");
-  expect(b().className).toContain("max-lg:hidden");
   expect(b().getAttribute("aria-label")).toBe("Toggle terminal (Ctrl+`)");
   expect(b().querySelector("svg.lucide-square-terminal")).not.toBeNull();
-  await clickId("terminal-toggle-titlebar");
+  await clickId("terminal-toggle");
   expect(b().getAttribute("aria-pressed")).toBe("true");
   expect(q("terminal-panel")).not.toBeNull();
-  await clickId("terminal-toggle-titlebar");
+  await clickId("terminal-toggle");
   expect(b().getAttribute("aria-pressed")).toBe("false");
   expect(q("terminal-panel")).toBeNull();
 });
@@ -742,14 +742,14 @@ const hasHidden = (n: Element | null) => {
 };
 const openFocus = () => act(async () => el.querySelector<HTMLElement>('[data-testid="focus-tab"] button')!.click());
 
-it("GH-367: Focus keeps the side and bottom panels and the titlebar toggles of the session shown last, and its page comes before the side panel in the DOM (right side)", async () => {
+it("GH-367: Focus keeps the side and bottom panels and their toggles of the session shown last, and its page comes before the side panel in the DOM (right side)", async () => {
   await clickId("terminal-toggle");
   await openFocus();
   expect(q("focus-page")).not.toBeNull();
   expect(hasHidden(q("side-panel")!.parentElement)).toBe(false);
   expect(hasHidden(q("bottom-panel"))).toBe(false);
   expect(q("panel-toggle")).not.toBeNull();
-  expect(q("terminal-toggle-titlebar")).not.toBeNull();
+  expect(q("terminal-toggle")).not.toBeNull();
   expect(q("focus-page")!.compareDocumentPosition(q("side-panel")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -802,7 +802,6 @@ it("GH-367: narrow Focus still shows no docks", async () => {
   else await clickId("focus-row-sidebar");
   expect(q("focus-page")).not.toBeNull();
   expect(mainHidden()).toBe(false);
-  expect(q("terminal-toggle-titlebar")).toBeNull();
   expect(q("bottom-panel")).toBeNull();
   width = 1440;
 });
@@ -909,7 +908,7 @@ it("shortcuts follow the panes: Ctrl+` shows the terminal in the side panel, Ctr
   await rerender();
   await press({ key: "`", ctrlKey: true });
   expect(q("side-panel")!.contains(q("terminal-panel"))).toBe(true);
-  expect(q("terminal-toggle-titlebar")!.getAttribute("aria-pressed")).toBe("true");
+  expect(paneTab("side-panel", "terminal")!.getAttribute("aria-selected")).toBe("true");
   await press({ key: "`", ctrlKey: true });
   expect(q("terminal-panel")).toBeNull();
   expect(q("side-panel")!.parentElement!.className).toContain("lg:hidden");
@@ -4041,6 +4040,25 @@ describe("GH-430: panels on the new-session tab", () => {
     }
   });
 
+  it("Changes renders for a TUI session (no transcript view): Uncommitted asks git.diff and shows the empty state", async () => {
+    saveDiffMode("uncommitted");
+    const tui: SessionListItem = { ...session, mode: "tui", terminalId: `tui:${ID}`, tuiState: "idle" };
+    const restore = await remount({
+      "session.list": { sessions: [tui], projects: ["/p/demo"] },
+      "git.status": { status: { branch: "main", added: 0, removed: 0, refs: "s1" } },
+      "git.diff": { diff: { prefix: "", base: "b", files: [] } },
+    });
+    try {
+      await pickSide(/changes/i);
+      await (new Promise((r) => setTimeout(r, 50))); await settleDom();
+      expect(q("changes-panel")).not.toBeNull();
+      expect(q("changes-empty")).not.toBeNull();
+      expect(sent.filter((m) => m.type === "git.diff")).toContainEqual({ type: "git.diff", cwd: "/p/demo", base: "head" });
+    } finally {
+      restore();
+    }
+  });
+
   it("AC4: switching the draft's project chip moves the panels to the new project", async () => {
     const restore = await remount({ "session.list": TWO });
     try {
@@ -4060,18 +4078,13 @@ describe("GH-430: panels on the new-session tab", () => {
     }
   });
 
-  it("AC5: on the new-session tab the titlebar side panel and terminal toggles show and work; the palette lists Toggle terminal and Toggle side panel; Ctrl+` toggles the terminal", async () => {
+  it("AC5: on the new-session tab the titlebar side panel toggle shows and works; the palette lists Toggle terminal and Toggle side panel; Ctrl+` toggles the terminal", async () => {
     await openNewTab();
     expect(q("panel-toggle")).not.toBeNull();
-    expect(q("terminal-toggle-titlebar")).not.toBeNull();
-    await clickId("terminal-toggle-titlebar");
-    expect(q("terminal-toggle-titlebar")!.getAttribute("aria-pressed")).toBe("true");
-    expect(panelShown("bottom-panel")).toBe(true);
-    expect(q("terminal-panel")).not.toBeNull();
-    await clickId("terminal-toggle-titlebar");
-    expect(q("bottom-panel")).toBeNull();
+    expect(q("terminal-toggle-titlebar")).toBeNull();
     await press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(panelShown("bottom-panel")).toBe(true);
+    expect(q("terminal-panel")).not.toBeNull();
     await press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(q("bottom-panel")).toBeNull();
     expect(q("panel-toggle")!.getAttribute("aria-expanded")).toBe("true");
@@ -4098,13 +4111,12 @@ describe("GH-430: panels on the new-session tab", () => {
     }
   });
 
-  it("AC7: below 1024px the new-session tab shows no side or bottom panel and no titlebar toggles", async () => {
+  it("AC7: below 1024px the new-session tab shows no side or bottom panel and no panel toggle", async () => {
     width = 390;
     localStorage.setItem("claude-ui.terminalOpen", "1");
     await rerender();
     await openNewTab();
     expect(q("panel-toggle")).toBeNull();
-    expect(q("terminal-toggle-titlebar")).toBeNull();
     expect(q("bottom-panel")).toBeNull();
     expect(panelShown("side-panel")).toBe(false);
     width = 1440;
@@ -4170,13 +4182,13 @@ describe("GH-430: panels on the new-session tab", () => {
     const restore = await remount(rest);
     sent.length = 0;
     try {
-      await clickId("terminal-toggle-titlebar");
+      await clickId("terminal-toggle");
       await (new Promise((r) => setTimeout(r, 100))); await settleDom();
       expect(q("terminal-panel")).not.toBeNull();
       expect(creates()).toHaveLength(1);
       // Hidden and shown again with a shell running: no second shell.
-      await clickId("terminal-toggle-titlebar");
-      await clickId("terminal-toggle-titlebar");
+      await clickId("terminal-toggle");
+      await clickId("terminal-toggle");
       await (new Promise((r) => setTimeout(r, 100))); await settleDom();
       expect(creates()).toHaveLength(1);
 

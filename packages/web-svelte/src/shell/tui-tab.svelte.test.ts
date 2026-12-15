@@ -105,6 +105,28 @@ beforeEach(() => {
   });
 });
 describe("TUI state follows the row", () => {
+  it("the tab shows the running spinner from tui.state, and needs input / idle follow it", async () => {
+    replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "idle" }], projects: ["/p/demo"] };
+    location.hash = `#${TUI}`;
+    page = renderApp();
+    await frames();
+    const tab = () => document.querySelector<HTMLElement>(`[data-tab-id="${TUI}"]`)!;
+    expect(tab().dataset.state).toBe("idle");
+    expect(tab().querySelector("svg.animate-spin")).toBeNull();
+    tuiState({ type: "tui.state", sessionId: TUI, state: "running" });
+    await settle();
+    expect(tab().dataset.state).toBe("running");
+    expect(tab().querySelector("svg.animate-spin")).not.toBeNull();
+    tuiState({ type: "tui.state", sessionId: TUI, state: "needs_input" });
+    await settle();
+    expect(tab().dataset.state).toBe("needs_input");
+    expect(tab().querySelector("svg.animate-spin")).toBeNull();
+    tuiState({ type: "tui.state", sessionId: TUI, state: "idle" });
+    await settle();
+    expect(tab().dataset.state).toBe("idle");
+    expect(tab().querySelector("svg.animate-spin")).toBeNull();
+  });
+
   it("a deleted session's tui.state is forgotten: reopening it shows no stale state", async () => {
     location.hash = `#${TUI}`;
     page = renderApp();

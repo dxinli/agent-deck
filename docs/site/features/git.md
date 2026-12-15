@@ -48,7 +48,7 @@ If the next step stops again, the banner stays and says "Stopped on conflicts".
 
 ## Merge and rebase
 
-Open the branch menu of the Git graph (the branch popup, or a right click on a branch label): **Merge into** *current*… and **Rebase** *current* **onto** *branch*…. A dialog shows what will happen. Cancel runs nothing. A conflict stops the operation: resolve it in Changes (see above). A rebase rewrites the commits of the current branch.
+Open the branch menu of the Git graph (the Fetch dropdown, or a right click on a branch label): **Merge into** *current*… and **Rebase** *current* **onto** *branch*…. A dialog shows what will happen. Cancel runs nothing. A conflict stops the operation: resolve it in Changes (see above). A rebase rewrites the commits of the current branch.
 
 The current branch has no Checkout, Merge or Rebase item. A temporary block (for example an unfinished merge) disables the item and says why.
 

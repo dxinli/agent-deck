@@ -18,11 +18,12 @@ The **Graph** pane shows the project's commit history as a graph, like `git log 
 - It loads 200 commits at a time. Older ones load as you scroll down.
 - **Refresh** reloads the graph.
 - **Fetch** and the branch menu act on the selected repository. Fetching a submodule fetches only its own remotes.
+- **Fetch** is a split button: **Fetch** fetches all remotes; its chevron opens the branch actions dropdown.
 - A commit that moved a submodule shows "Submodule *path* → *commit*" instead of a diff, with **Show graph of** *path*.
 
 ## Branch menu
 
-Click **›** on a branch in the branch popup, or right-click a branch label, to open the actions of that branch. What can never work is absent (the current branch has no Checkout, Merge or Rebase). A temporary block is disabled and says why. Each action asks in a dialog that shows the exact git command; Cancel runs nothing.
+Click the chevron next to **Fetch** and pick the branch at the top of the dropdown (the current branch by default), or right-click a branch label, to open the actions of that branch. The branch picker lists local and remote branches with a search box; your choice stays selected while the panel is open. What can never work is absent (the current branch has no Checkout, Merge or Rebase). A temporary block is disabled and says why. Each action asks in a dialog that shows the exact git command; Cancel runs nothing.
 
 - **Checkout**, or **Checkout as new local branch** for a remote branch. With local changes in the way, **Smart checkout** offers to carry them.
 - **Push**, **Force push…** (red, names the commits it replaces) and **Pull** (fast-forward only).

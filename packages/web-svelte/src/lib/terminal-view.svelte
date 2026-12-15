@@ -1,6 +1,8 @@
 <script lang="ts" module>
   /** What a phone key bar may ask of the xterm (the same functions the context menu uses). */
   export type TerminalController = { hasSelection: () => boolean; copySelection: () => void };
+  /** Keys that extend a terminal selection with Shift (the arrow keys; the same direction as a text editor). */
+  const SELECTION_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 </script>
 
 <script lang="ts">
@@ -61,8 +63,10 @@
     ctrlLatched?: boolean;
     /** The latch was used (or the next key was not a letter): the pane clears it. */
     onCtrlConsumed?: () => void;
+    /** Shift+Enter sends ESC CR (the CLI's newline sequence) instead of a plain Enter (Enter submits). */
+    shiftEnterNewline?: boolean;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
@@ -178,6 +182,69 @@
       });
       tm.onSelectionChange(() => ((selSeq += 1), (hasSel = tm.hasSelection())));
       tm.onScroll(() => (tick += 1));
+      // Keyboard selection: Shift+arrows extend a selection from the cursor (or from a mouse selection), like a text editor.
+      // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer.
+      let keySel: { anchor: number; focus: number } | undefined;
+      const lineAt = (pos: number) => ({ y: Math.floor(pos / tm.cols), x: pos % tm.cols });
+      const cellWidthAt = (pos: number) => {
+        const { y, x } = lineAt(pos);
+        return tm.buffer.active.getLine(y)?.getCell(x)?.getWidth() ?? 1;
+      };
+      const selectionRange = () => {
+        const p = tm.getSelectionPosition();
+        if (!p) return undefined;
+        const at = (c: { x: number; y: number }) => c.y * tm.cols + c.x;
+        return { start: at(p.start), end: at(p.end) };
+      };
+      const moveSelectionFocus = (focus: number, key: string) => {
+        const cols = tm.cols;
+        if (!cols) return focus;
+        const lines = Math.max(1, tm.buffer.active.length);
+        const max = lines * cols;
+        const clamp = (n: number) => Math.max(0, Math.min(max, n));
+        if (key === "ArrowLeft" || key === "ArrowRight") {
+          const dir = key === "ArrowLeft" ? -1 : 1;
+          let p = clamp(focus + dir);
+          // A wide character takes two cells: land on its far edge, not in the middle of it.
+          if (p !== focus && p % cols !== 0 && cellWidthAt(p) === 0) p = clamp(p + dir);
+          return p;
+        }
+        const line = lineAt(focus);
+        if (key !== "ArrowUp" && key !== "ArrowDown") return focus;
+        const nextY = Math.max(0, Math.min(lines - 1, line.y + (key === "ArrowUp" ? -1 : 1)));
+        let x = line.x;
+        if (x > 0 && x < cols && cellWidthAt(nextY * cols + x) === 0) x -= 1;
+        return nextY * cols + x;
+      };
+      const extendKeyboardSelection = (key: string) => {
+        const cols = tm.cols;
+        if (!cols) return;
+        const current = selectionRange();
+        let sel = keySel;
+        const keyRange = sel && { start: Math.min(sel.anchor, sel.focus), end: Math.max(sel.anchor, sel.focus) };
+        const matches = !!sel && (current ? keyRange!.start === current.start && keyRange!.end === current.end : sel.anchor === sel.focus);
+        if (!sel || !matches) {
+          if (current) sel = { anchor: current.start, focus: current.end };
+          else {
+            const buf = tm.buffer.active;
+            const cursor = (buf.baseY + buf.cursorY) * cols + buf.cursorX;
+            sel = { anchor: cursor, focus: cursor };
+          }
+        }
+        sel.focus = moveSelectionFocus(sel.focus, key);
+        keySel = sel;
+        const start = Math.min(sel.anchor, sel.focus);
+        const end = Math.max(sel.anchor, sel.focus);
+        if (start === end) tm.clearSelection();
+        else {
+          const from = lineAt(start);
+          tm.select(from.x, from.y, end - start);
+          const focusRow = Math.min(tm.buffer.active.length - 1, Math.floor(sel.focus / cols));
+          const top = tm.buffer.active.viewportY;
+          if (focusRow < top) tm.scrollToLine(focusRow);
+          else if (focusRow >= top + tm.rows) tm.scrollToLine(focusRow - tm.rows + 1);
+        }
+      };
       tm.attachCustomKeyEventHandler((e) => {
         if (e.type !== "keydown") return true;
         // The ContextMenu key opens the menu next to the selection end, else the cursor. Shift+F10 stays the shell's.
@@ -193,6 +260,18 @@
         }
         // Left to the app's shortcuts (Toggle terminal, tab keys, ...), not a NUL for the shell.
         if (leavesTerminal(e)) return false;
+        // Shift+arrows select text instead of moving the terminal cursor (or reaching the app).
+        if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && SELECTION_KEYS.has(e.key)) {
+          e.preventDefault();
+          extendKeyboardSelection(e.key);
+          return false;
+        }
+        // The CLI reads ESC CR as newline: xterm's own Enter handler would send a plain CR and submit.
+        if (shiftEnterNewline && e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) {
+          e.preventDefault();
+          tm.input("\x1b\r");
+          return false;
+        }
         const mod = e.ctrlKey || e.metaKey;
         const k = e.key.toLowerCase();
         // Copy: Ctrl+Shift+C, Cmd+C, or Ctrl+C over a selection (without one it is the shell's interrupt).

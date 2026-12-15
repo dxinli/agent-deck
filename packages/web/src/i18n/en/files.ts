@@ -324,6 +324,10 @@ export default {
   "files.graph.fetching": "Fetching all remotes",
   "files.graph.fetchAll": "Fetch all remotes",
   "files.graph.fetch": "Fetch",
+  "files.graph.fetchMenu": "Branch actions",
+  "files.graph.fetchBranch": "Branch: {branch}",
+  "files.graph.chooseBranch": "Choose a branch",
+  "files.graph.noBranchSelected": "No branch selected. Choose a branch to see its actions.",
   // git-stash.tsx
   "files.graph.stashes": "Stashes",
   "files.graph.stashPush": "Stash changes…",

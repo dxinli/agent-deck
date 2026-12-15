@@ -224,6 +224,7 @@
       bind:controller={termApi}
       ctrlLatched={ctrlLatched}
       onCtrlConsumed={() => (ctrlLatched = false)}
+      shiftEnterNewline
     />
     {#if tuiState?.state !== "exited"}
       <TuiMobileKeys

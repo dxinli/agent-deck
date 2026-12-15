@@ -9,6 +9,7 @@ import { inProject, keepsBranch, patchSession, removableWorktree, removeWorktree
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord, sameSet } from "@web/stable.ts";
 import { tabState } from "@web/store.ts";
+import { tuiSessionState } from "@web/tab-status.ts";
 import { workerState } from "@web/workers.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -370,11 +371,7 @@ export function createActions(app: App): ActionsSlice {
   // Sidebar rows read content-stable maps: a row re-renders when its own state changes, not on every event.
   // A TUI row's base state comes from its hook channel (the list seeds it after a page load); `exited` maps to the
   // row's "closed" state, and `attached` stays an overlay that never changes it.
-  const tuiRowState = (s: SessionListItem): SessionState | undefined => {
-    if (s.mode !== "tui") return undefined;
-    const st = app.conn.tuiStates[s.id]?.state ?? s.tuiState;
-    return st === undefined ? undefined : st === "exited" ? "closed" : st;
-  };
+  const tuiRowState = (s: SessionListItem): SessionState | undefined => (s.mode === "tui" ? tuiSessionState(app.conn.tuiStates[s.id]?.state ?? s.tuiState) : undefined);
   const listState = (s: SessionListItem) => tuiRowState(s) ?? (s.coordinatorId ? workerState(s, app.conn.views[s.id]) : (tabState(app.conn.views[s.id]) ?? s.state));
   // The Engine decides whether a background task disables the compact or only asks.
   // `follows.views()` is not reactive: reading `conn.views` makes the gate follow the live view.
