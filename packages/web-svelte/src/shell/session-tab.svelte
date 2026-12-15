@@ -34,6 +34,8 @@
   const tuiPane = lazyModule(() => import("@/tui-session/session-pane-tui.svelte").then((m) => m.default));
   const request = <T = unknown>(m: Record<string, unknown>) => app.conn.client!.request<T>(m as never);
   const down = () => new Error(`the daemon is ${app.conn.status}`);
+  /** The list row's transcript flag: the subscribe reply's SessionInfo carries no transcript. */
+  const transcript = $derived(app.conn.list.find((x) => x.id === s.id)?.transcript ?? (s as SessionInfo & { transcript?: boolean }).transcript);
   const tipCommitInChanges = (command: string, view: SessionView) => {
     if (!/^\s*git\s+(commit|add)\b/.test(command)) return;
     offer("commitInChanges", { n: count("gitCommitBash"), dirty: app.panels.changeCount > 0 || sessionChanges(view).length > 0 }, () => (app.panels.reveal("changes"), askCommitBox("commit")));
@@ -91,6 +93,8 @@
   onAlwaysAllowDenied={(toolUseId, scope) => request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope })}
   onRewindShown={() => (app.send.rewindTo = undefined)}
   session={s}
+  {transcript}
+  onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
   coordinator={app.ws.isCoordinator(id)}
   place={worktreeName(s.cwd, app.conn.worktrees)}
   view={v!}

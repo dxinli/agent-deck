@@ -10,7 +10,6 @@
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import type { ActionTarget, SessionAction } from "@/components/app/session-actions.svelte";
-  import { canOpenInTui } from "@web/session-action.ts";
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import { SideLabel } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -60,6 +59,11 @@
   const label = $derived.by(() => (void lang, resuming ? t("sidebar.resuming") : stateLabel(st)));
   const stateText = $derived.by(() => (void lang, classic && !workerName ? (resuming ? t("sidebar.resuming") : stateName(st)) : undefined));
   const title = $derived.by(() => (void lang, displayTitle(s.title)));
+  // TUI rows: an external terminal conversation shows the pane header's Terminal badge; an exited/closed row a muted Closed marker.
+  const externalTui = $derived(s.mode === "tui" && s.externalTui === true);
+  const closedTui = $derived(s.mode === "tui" && st === "closed");
+  const tuiLabels = $derived([externalTui && t("tui.external"), closedTui && t("tui.state.exited")].filter(Boolean));
+  const statePart = $derived(closedTui ? undefined : (stateText ?? label));
   const target = $derived<ActionTarget>({
     title: s.title,
     archived: s.archived,
@@ -69,25 +73,38 @@
     copyId: true,
     // R15: a TUI row hides the SDK-only menu items and offers Resume once the session exited (the row state maps exited→closed).
     tui: s.mode === "tui" ? { exited: st === "closed", external: s.externalTui } : undefined,
-    resumable: canOpenInTui(s),
-    // GH-17/GH-22: a terminal conversation continues in the SDK once no terminal holds it. An owned TUI row is held by
-    // its own (exited) record; an external row has no record, so its live terminal is the only holder: the row is
-    // read-only and the action unlocks when the terminal exits (`tuiState` "exited").
-    handoffSdk:
-      s.mode === "tui"
-        ? s.externalTui
-          ? { disabled: s.tuiState !== "exited", ...(s.tuiState !== "exited" && { reason: t("sidebar.action.continueInSdkExternalRunning") }) }
-          : { disabled: st !== "closed", ...(st !== "closed" && { reason: t("sidebar.action.continueInSdkRunning") }) }
-        : undefined,
     worker: workerName ? { closed: st === "closed" } : undefined,
     coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });
   const act = (a: SessionAction) => onAction(s.id, a);
   const ariaLabel = $derived(
-    (workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [title, stateText ?? label, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")]).filter(Boolean).join(", "),
+    (workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [title, ...tuiLabels, statePart, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")]).filter(Boolean).join(", "),
   );
-  const tip = $derived(workerName ? `${title}\n${s.cwd}` : stateText ? `${title} (${[stateText, branch, sideName].filter(Boolean).join(", ")})` : label ? `${title} (${label})` : title);
+  const tip = $derived(
+    workerName
+      ? `${title}\n${s.cwd}`
+      : tuiLabels.length
+        ? `${title} (${[...tuiLabels, statePart, branch, sideName].filter(Boolean).join(", ")})`
+        : stateText
+          ? `${title} (${[stateText, branch, sideName].filter(Boolean).join(", ")})`
+          : label
+            ? `${title} (${label})`
+            : title,
+  );
 </script>
+
+{#snippet tuiBadges()}
+  {#if tuiLabels.length}
+    <span class="flex shrink-0 items-center gap-1 self-center">
+      {#if externalTui}
+        <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-external-badge">{t("tui.external")}</span>
+      {/if}
+      {#if closedTui}
+        <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-closed-badge">{t("tui.state.exited")}</span>
+      {/if}
+    </span>
+  {/if}
+{/snippet}
 
 {#if renaming}
   <li class={cn("flex h-8 items-center pr-1.5 max-md:h-11", PAD[depth])}>
@@ -127,13 +144,20 @@
                 {#if loading}<TitleSkeleton title={s.title} class="h-3.5 w-28" />{:else}<span class="min-w-0 truncate font-medium text-foreground">{title}</span>{/if}
                 {#if branch}<span class="min-w-0 shrink-[2] truncate text-muted-foreground text-xs" data-testid="session-branch">{branch}</span>{/if}
                 {#if sideCwd && sideName}<span class="self-center"><SideBadge cwd={sideCwd} short /></span>{/if}
+                {@render tuiBadges()}
               </span>
               <span class="truncate text-muted-foreground text-xs" data-testid="session-state">{stateText}</span>
             </span>
           {:else if loading}
-            <TitleSkeleton title={s.title} class="h-3.5 w-28" />
+            <span class="flex min-w-0 flex-1 items-center gap-1.5">
+              <TitleSkeleton title={s.title} class="h-3.5 w-28" />
+              {@render tuiBadges()}
+            </span>
           {:else}
-            <span class="min-w-0 flex-1 truncate font-medium text-foreground">{title}</span>
+            <span class="flex min-w-0 flex-1 items-center gap-1.5">
+              <span class="min-w-0 truncate font-medium text-foreground">{title}</span>
+              {@render tuiBadges()}
+            </span>
           {/if}
           {#if unread}<span class="size-1.5 shrink-0 rounded-full bg-info" data-testid="unread-marker" aria-hidden="true"></span>{/if}
           {#if resuming}

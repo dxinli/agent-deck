@@ -20,6 +20,7 @@ export default {
   "sidebar.action.continueInSdk": "Continue in SDK",
   "sidebar.action.continueInSdkRunning": "Close the session first",
   "sidebar.action.continueInSdkExternalRunning": "Exit the terminal first",
+  "sidebar.action.openTuiBusy": "Stop the turn first",
   "sidebar.action.handoffBusy": "Another action on this session is in progress; try again.",
   "sidebar.action.handoffNotExited": "Close the session before continuing in SDK.",
   "sidebar.action.handoffTerminalRunning": "That conversation is running in a terminal or another CLI; exit it first.",
