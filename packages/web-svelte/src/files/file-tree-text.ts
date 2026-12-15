@@ -34,12 +34,17 @@ export const parentOf = (p: string) => {
 export function deleteText(d: DeleteAsk) {
   const tail = t("files.tree.deleteTail");
   let text: string;
-  if (!d.entry.isDir) text = t("files.tree.deleteFile", { tail });
-  else if (d.counting) text = t("files.tree.counting");
-  else if (d.countError !== undefined) text = t("files.tree.deleteCountError", { error: d.countError, tail });
-  else if (d.count?.more) text = t("files.tree.deleteMore", { tail });
-  else if (d.count && d.count.files + d.count.folders === 0) text = t("files.tree.deleteEmpty", { tail });
-  else text = t("files.tree.deleteFolder", { files: t("files.tree.nFiles", { count: d.count?.files ?? 0 }), folders: t("files.tree.nFolders", { count: d.count?.folders ?? 0 }), tail });
+  if (d.entries.length > 1) {
+    text = t("files.tree.deleteMany", { count: d.entries.length, tail });
+  } else {
+    const entry = d.entries[0]!;
+    if (!entry.isDir) text = t("files.tree.deleteFile", { tail });
+    else if (d.counting) text = t("files.tree.counting");
+    else if (d.countError !== undefined) text = t("files.tree.deleteCountError", { error: d.countError, tail });
+    else if (d.count?.more) text = t("files.tree.deleteMore", { tail });
+    else if (d.count && d.count.files + d.count.folders === 0) text = t("files.tree.deleteEmpty", { tail });
+    else text = t("files.tree.deleteFolder", { files: t("files.tree.nFiles", { count: d.count?.files ?? 0 }), folders: t("files.tree.nFolders", { count: d.count?.folders ?? 0 }), tail });
+  }
   if (d.dirty) text += ` ${t("files.tree.deleteDirty", { count: d.dirty })}`;
   return text;
 }

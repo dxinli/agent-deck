@@ -535,3 +535,115 @@ it("a selected path that is no longer visible leaves the selection", async () =>
   await key(t.row("/p/src"), "ArrowLeft");
   expect(sel(t)).toEqual(["/p/new.ts"]);
 });
+
+it("Delete on a multi-selection asks once and deletes every selected row; Esc clears and the selection follows", async () => {
+  const onDeleted = vi.fn();
+  const onChanged = vi.fn();
+  const t = await setup({ onDeleted, onChanged }, { "fs.delete": () => ({ files: 0, folders: 0 }) });
+  await click(t.row("/p/README.md"), { ctrlKey: true });
+  await click(t.row("/p/package.json"), { ctrlKey: true });
+  expect(sel(t)).toEqual(["/p/README.md", "/p/package.json"]);
+  t.row("/p/package.json").focus();
+  await key(t.row("/p/package.json"), "Delete");
+  await settle();
+  expect(q("tree-delete-dialog")!.textContent).toContain("Delete 2 items?");
+  expect(q("tree-delete-dialog")!.textContent).toContain("The 2 selected items are deleted for good. It does not go to the trash.");
+  q("tree-delete-confirm")!.click();
+  await settle();
+  await settle();
+  expect(sent(t, "fs.delete").map((m) => m.path)).toEqual(["/p/README.md", "/p/package.json"]);
+  expect(onDeleted.mock.calls.map(([p]) => p)).toEqual(["/p/README.md", "/p/package.json"]);
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(sel(t)).toEqual([]);
+  expect(document.activeElement).toBe(t.row("/p/new.ts"));
+});
+
+it("Ctrl+C on a multi-selection copies every selected row; paste copies all of them", async () => {
+  const t = await setup({}, copyReplies);
+  await click(t.row("/p/README.md"), { ctrlKey: true });
+  await click(t.row("/p/package.json"), { ctrlKey: true });
+  await key(t.row("/p/package.json"), "c", { ctrlKey: true });
+  await pasteEv(t.row("/p/src"));
+  await flush();
+  expect(sent(t, "fs.walk").map((m) => m.path)).toEqual(["/p/README.md", "/p/package.json"]);
+  expect(sent(t, "fs.copy")).toMatchObject([
+    { from: "/p/README.md" },
+    { from: "/p/package.json" },
+  ]);
+  expect(sent(t, "fs.rename").map((m) => m.name)).toEqual(["README.md", "package.json"]);
+});
+
+it("Ctrl+X on a multi-selection dims every selected row and paste moves all of them", async () => {
+  const onMoved = vi.fn();
+  const onChanged = vi.fn();
+  const t = await setup({ onMoved, onChanged }, copyReplies);
+  await click(t.row("/p/README.md"), { ctrlKey: true });
+  await click(t.row("/p/package.json"), { ctrlKey: true });
+  await key(t.row("/p/package.json"), "x", { ctrlKey: true });
+  expect(t.row("/p/README.md").className).toContain("opacity-60");
+  expect(t.row("/p/package.json").className).toContain("opacity-60");
+  await pasteEv(t.row("/p/src"));
+  await flush();
+  expect(sent(t, "fs.rename").map((m) => [m.path, m.dir, m.name])).toEqual([
+    ["/p/README.md", "/p/src", "README.md"],
+    ["/p/package.json", "/p/src", "package.json"],
+  ]);
+  expect(onMoved.mock.calls).toEqual([
+    ["/p/README.md", "/p/src/README.md"],
+    ["/p/package.json", "/p/src/package.json"],
+  ]);
+  expect(onChanged).toHaveBeenCalled();
+  expect(t.row("/p/README.md").className).not.toContain("opacity-60");
+  expect(t.row("/p/package.json").className).not.toContain("opacity-60");
+});
+
+it("right-click Delete on a selected row deletes the whole selection", async () => {
+  const onDeleted = vi.fn();
+  const t = await setup({ onDeleted }, { "fs.delete": () => ({ files: 0, folders: 0 }) });
+  await click(t.row("/p/README.md"), { ctrlKey: true });
+  await click(t.row("/p/new.ts"), { ctrlKey: true });
+  await ctxMenu(t.row("/p/new.ts"));
+  menuItem("delete").click();
+  await settle();
+  expect(q("tree-delete-dialog")!.textContent).toContain("Delete 2 items?");
+  q("tree-delete-confirm")!.click();
+  await settle();
+  await settle();
+  expect(sent(t, "fs.delete").map((m) => m.path)).toEqual(["/p/README.md", "/p/new.ts"]);
+  expect(onDeleted.mock.calls.map(([p]) => p)).toEqual(["/p/README.md", "/p/new.ts"]);
+});
+
+it("Delete on a selected folder and file counts the folder once and deletes both after one confirm", async () => {
+  const onDeleted = vi.fn();
+  const t = await setup({ onDeleted }, { "fs.delete": (m: { dryRun?: boolean }) => (m.dryRun ? { files: 3, folders: 1 } : { files: 0, folders: 0 }) });
+  await click(t.row("/p/src"), { ctrlKey: true });
+  await click(t.row("/p/README.md"), { ctrlKey: true });
+  t.row("/p/README.md").focus();
+  await key(t.row("/p/README.md"), "Delete");
+  await settle();
+  expect(sent(t, "fs.delete").filter((m) => m.dryRun).map((m) => m.path)).toEqual(["/p/src"]);
+  expect((q("tree-delete-confirm") as HTMLButtonElement).disabled).toBe(false);
+  q("tree-delete-confirm")!.click();
+  await settle();
+  await settle();
+  expect(sent(t, "fs.delete").filter((m) => !m.dryRun).map((m) => m.path)).toEqual(["/p/src", "/p/README.md"]);
+  expect(onDeleted.mock.calls.map(([p]) => p)).toEqual(["/p/src", "/p/README.md"]);
+});
+
+it("right-click Copy on a selected row copies the whole selection; a selected folder covers its selected children", async () => {
+  const t = await setup({}, copyReplies);
+  await click(t.row("/p/src"));
+  await click(t.row("/p/src/lib"), { ctrlKey: true });
+  await click(t.row("/p/src/app.ts"), { ctrlKey: true });
+  await ctxMenu(t.row("/p/src/app.ts"));
+  menuItem("copy").click();
+  await settle();
+  expect(treeClipboard.get()?.items.map((i) => i.path)).toEqual(["/p/src/lib", "/p/src/app.ts"]);
+  await pasteEv(t.row("/p/README.md"));
+  await flush();
+  expect(sent(t, "fs.walk").map((m) => m.path)).toEqual(["/p/src/lib", "/p/src/app.ts"]);
+  // Selecting the folder too leaves only the folder: its selected children are not copied separately.
+  await click(t.row("/p/src"), { ctrlKey: true });
+  await key(t.row("/p/src"), "c", { ctrlKey: true });
+  expect(treeClipboard.get()?.items.map((i) => i.path)).toEqual(["/p/src"]);
+});

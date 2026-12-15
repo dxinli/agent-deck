@@ -16,6 +16,6 @@ export type FileTreeHandle = {
   refreshDir: (dir: string) => Promise<void>;
 };
 
-export type DeleteAsk = { entry: FsEntry; dirty: number; counting: boolean; count?: FsDeleteResult; countError?: string };
+export type DeleteAsk = { entries: FsEntry[]; dirty: number; counting: boolean; count?: FsDeleteResult; countError?: string };
 
 export type ClashAsk = { name: string; folder: string; remaining: number; answer: (choice: Clash, all: boolean) => void };

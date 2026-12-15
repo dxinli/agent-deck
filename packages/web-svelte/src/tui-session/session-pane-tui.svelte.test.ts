@@ -38,10 +38,12 @@ type FakeTerm = {
   selLength: number;
   cleared: number;
   scrolled: number[];
+  osc: Map<number, (data: string) => boolean | Promise<boolean>>;
+  csi: Map<string, (params: (number | number[])[]) => boolean>;
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [] };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map() };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
@@ -108,6 +110,19 @@ vi.mock("@xterm/xterm", () => ({
     input(d: string) { this.t.data?.(d); }
     onResize(f: (s: { cols: number; rows: number }) => void) { this.t.resize = f; }
     attachCustomKeyEventHandler(f: (e: KeyboardEvent) => boolean) { this.t.key = f; }
+    get parser() {
+      return {
+        registerOscHandler: (ident: number, f: (data: string) => boolean | Promise<boolean>) => {
+          this.t.osc.set(ident, f);
+          return { dispose: () => void this.t.osc.delete(ident) };
+        },
+        registerCsiHandler: (id: { prefix?: string; intermediates?: string; final: string }, f: (params: (number | number[])[]) => boolean) => {
+          const key = `${id.prefix ?? ""}${id.intermediates ?? ""}${id.final}`;
+          this.t.csi.set(key, f);
+          return { dispose: () => void this.t.csi.delete(key) };
+        },
+      };
+    }
     dispose() { this.t.disposed = true; }
   },
 }));
@@ -284,6 +299,64 @@ it("Shift+Left/Right select from the cursor and extend or shrink the selection; 
   expect(t.cleared).toBeGreaterThan(0);
   expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
   expect(t.key!(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", cancelable: true }))).toBe(true);
+});
+
+it("the TUI pane ignores app mouse-mode enables so drag selects and Ctrl+C copies", async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const mouse = t.csi.get("?h")!;
+  expect(mouse).toBeTypeOf("function");
+  // Mouse tracking encodings/modes are dropped; any other private mode passes through to xterm.
+  for (const mode of [9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]) expect(mouse([mode])).toBe(true);
+  expect(mouse([1000, 1006])).toBe(true);
+  expect(mouse([1])).toBe(false);
+  expect(mouse([])).toBe(false);
+});
+
+it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without one it reaches the TUI; Ctrl+V stays the browser's paste", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const key = (k: string) => {
+    const e = new KeyboardEvent("keydown", { key: k, code: `Key${k.toUpperCase()}`, ctrlKey: true, cancelable: true });
+    return t.key!(e);
+  };
+  t.selection = "hello from TUI";
+  expect(key("c")).toBe(false);
+  expect(writeText).toHaveBeenCalledWith("hello from TUI");
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  writeText.mockClear();
+  t.selection = "";
+  expect(key("c")).toBe(true);
+  expect(writeText).not.toHaveBeenCalled();
+  expect(key("v")).toBe(false);
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+});
+
+it("OSC 52 copies UTF-8 text to the browser clipboard (the Claude TUI's mouse selection)", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const handle = t.osc.get(52)!;
+  expect(handle).toBeTypeOf("function");
+  // `data` is what xterm passes after `OSC 52;`: `[selection];base64`.
+  expect(handle(`;${Buffer.from("你好 🎉").toString("base64")}`)).toBe(true);
+  expect(writeText).toHaveBeenCalledWith("你好 🎉");
+  writeText.mockClear();
+  // Bare base64 and an empty selection both work; a query or malformed payload writes nothing.
+  handle(Buffer.from("bare").toString("base64"));
+  expect(writeText).toHaveBeenLastCalledWith("bare");
+  writeText.mockClear();
+  for (const data of [";?", "?", "", ";not base64!"]) expect(handle(data)).toBe(true);
+  expect(writeText).not.toHaveBeenCalled();
 });
 
 it("Shift+Up/Down select across buffer lines and an existing mouse selection extends from its end", async () => {

@@ -225,6 +225,7 @@
       ctrlLatched={ctrlLatched}
       onCtrlConsumed={() => (ctrlLatched = false)}
       shiftEnterNewline
+      textSelection
     />
     {#if tuiState?.state !== "exited"}
       <TuiMobileKeys

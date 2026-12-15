@@ -65,8 +65,11 @@
     onCtrlConsumed?: () => void;
     /** Shift+Enter sends ESC CR (the CLI's newline sequence) instead of a plain Enter (Enter submits). */
     shiftEnterNewline?: boolean;
+    /** True: text selection stays xterm's own even when the app enables mouse tracking (drag selects, Ctrl+C copies,
+     *  Ctrl+V pastes); false: the app's mouse reporting works (vim, tmux). */
+    textSelection?: boolean;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, textSelection = false }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
@@ -182,6 +185,32 @@
       });
       tm.onSelectionChange(() => ((selSeq += 1), (hasSel = tm.hasSelection())));
       tm.onScroll(() => (tick += 1));
+      // OSC 52 (clipboard): xterm.js ignores it, so a TUI that copies with its own mouse selection (Claude Code) never
+      // reaches the browser clipboard. `data` is `[selection];base64` (or bare base64); decode UTF-8 and copy it.
+      // A TUI (Claude Code) turns mouse tracking on for its own drag-select/auto-copy, which disables xterm's
+      // selection and makes Ctrl+C reach the app instead of copying. In the TUI pane the terminal keeps text
+      // selection: drop the app's mouse-mode changes so dragging selects, Ctrl+C copies and Ctrl+V pastes.
+      let mouseModeGuard: { dispose(): void } | undefined;
+      if (textSelection && tm.parser) {
+        const MOUSE_MODES = new Set([9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]);
+        const ignoreMouseMode = (params: (number | number[])[]) => {
+          const flat = params.flatMap((p) => (Array.isArray(p) ? p : [p]));
+          return flat.length > 0 && flat.every((n) => MOUSE_MODES.has(n));
+        };
+        mouseModeGuard = tm.parser.registerCsiHandler({ prefix: "?", final: "h" }, ignoreMouseMode);
+      }
+      const osc52 = tm.parser?.registerOscHandler(52, (data: string) => {
+        const payload = data.includes(";") ? data.slice(data.indexOf(";") + 1) : data;
+        if (!payload || payload === "?") return true;
+        try {
+          const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+          const text = new TextDecoder().decode(bytes);
+          if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+        } catch {
+          // Malformed or unavailable clipboard: ignore it like xterm ignores unknown OSC sequences.
+        }
+        return true;
+      });
       // Keyboard selection: Shift+arrows extend a selection from the cursor (or from a mouse selection), like a text editor.
       // Positions are linear cell boundaries (row * cols + column, column 0..cols) in the xterm buffer.
       let keySel: { anchor: number; focus: number } | undefined;
@@ -290,6 +319,8 @@
         disposed = true;
         ro.disconnect();
         off();
+        mouseModeGuard?.dispose();
+        osc52?.dispose();
         detach();
         tm.dispose();
         term = undefined;

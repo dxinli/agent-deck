@@ -1,5 +1,6 @@
-// The file tree's clipboard (GH-555): one entry, shared by every tree of the tab, and a "folder changed" signal so another tree lists it again.
-export type ClipEntry = { op: "copy" | "cut"; path: string; name: string; isDir: boolean; /** Daemon (side) id the entry lives on. */ side: string };
+// The file tree's clipboard (GH-555): the copied or cut entries, shared by every tree of the tab, and a "folder changed" signal so another tree lists it again.
+export type ClipItem = { path: string; name: string; isDir: boolean; /** Daemon (side) id the entry lives on. */ side: string };
+export type ClipEntry = { op: "copy" | "cut"; items: ClipItem[] };
 
 let entry: ClipEntry | undefined;
 const subs = new Set<() => void>();

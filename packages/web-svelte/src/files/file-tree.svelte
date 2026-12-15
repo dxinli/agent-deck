@@ -12,7 +12,7 @@
   import type { Key } from "@web/i18n.ts";
   import { cn } from "@web/lib/utils";
   import { canOpenSide, externalEntries, externalHow, isExternalId } from "@web/open-external-menu.ts";
-  import { baseName, isWinPath, joinPath, relPath } from "@web/paths.ts";
+  import { baseName, inDir, isWinPath, joinPath, relPath } from "@web/paths.ts";
   import { count, offer, tipMiddleClick, tipOpenInFileManager } from "@web/recommendations.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
   import { setRepoChoice, type RepoList } from "@web/repo-choice.ts";
@@ -20,7 +20,7 @@
   import { swallowKeyFollowup } from "@web/context-menu-key.ts";
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { dragEntries, ENTRIES_DRAG_TYPE, readTreeDrag, TREE_DRAG_TYPE as DRAG_TYPE } from "@web/tree-drag.ts";
-  import { treeClipboard } from "@web/tree-clipboard.ts";
+  import { treeClipboard, type ClipEntry, type ClipItem } from "@web/tree-clipboard.ts";
   import { browserItems, planPaste, rawItems, readFileBlob, readFolderZip, runTransfer, type Item, type Send, type Progress, type TransferResult } from "@web/transfer.ts";
   import type { RequestError } from "@web/client.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
@@ -153,6 +153,7 @@
   const external = $derived(canOpenSide(side) ? openExt : undefined);
   // Copy, cut, paste, drag and drop (GH-555).
   let clip = $state.raw(treeClipboard.get());
+  const cutPaths = $derived(new Set(clip?.op === "cut" ? clip.items.filter((c) => c.side === side).map((c) => c.path) : []));
   let clash = $state.raw<ClashAsk>();
   let progress = $state.raw<{ p: Progress; cancel: boolean }>();
   let note = $state<string>();
@@ -378,44 +379,113 @@
     busyPath = undefined;
   }
 
-  function askDelete(entry: FsEntry) {
+  /** The top-level rows of a list: a row inside another selected folder is covered by that folder. */
+  function topLevel(entries: FsEntry[]) {
+    const dirs = entries.filter((e) => e.isDir);
+    return entries.filter((e) => !dirs.some((d) => d.path !== e.path && inDir(e.path, d.path)));
+  }
+
+  /** The rows a command on `rowPath` acts on: every picked row when it is in a selection of 2 or more (tree order), else the row. */
+  function actionEntries(rowPath: string, row?: FsEntry): FsEntry[] {
+    if (picked.has(rowPath) && picked.size > 1) {
+      const selected = rows.flatMap((r) => (r.kind === "entry" && picked.has(r.entry.path) ? [r.entry] : []));
+      if (selected.length > 1) return topLevel(selected);
+    }
+    const own = row ?? rows.flatMap((r) => (r.kind === "entry" && r.entry.path === rowPath ? [r.entry] : []))[0];
+    return own ? [own] : [];
+  }
+
+  function askDelete(entries: FsEntry[], focusPath = entries[0]?.path) {
+    const targets = topLevel(entries);
+    if (!targets.length) return;
     setOpError(undefined);
-    delPath = entry.path;
+    delPath = focusPath ?? targets[0]!.path;
     delConfirmed = false;
-    del = { entry, dirty: dirtyUnder?.(entry.path) ?? 0, counting: entry.isDir };
-    if (!entry.isDir) return;
-    client.request<FsDeleteResult>({ type: "fs.delete", path: entry.path, dryRun: true }).then(
-      (count) => {
-        if (del?.entry.path === entry.path) del = { ...del, counting: false, count };
-      },
-      (e: Error) => {
-        if (del?.entry.path === entry.path) del = { ...del, counting: false, countError: e.message };
-      },
-    );
+    const dirs = targets.filter((e) => e.isDir);
+    const ask: DeleteAsk = {
+      entries: targets,
+      dirty: targets.reduce((n, e) => n + (dirtyUnder?.(e.path) ?? 0), 0),
+      counting: dirs.length > 0,
+    };
+    del = ask;
+    if (!dirs.length) return;
+    void Promise.all(dirs.map((e) => settle(client.request<FsDeleteResult>({ type: "fs.delete", path: e.path, dryRun: true })))).then((results) => {
+      if (del?.entries !== targets) return;
+      let files = 0;
+      let folders = 0;
+      let more = false;
+      let countError: string | undefined;
+      for (const r of results) {
+        if (!r.ok) {
+          countError ??= r.err.message;
+          continue;
+        }
+        files += r.result.files;
+        folders += r.result.folders;
+        if (r.result.more) more = true;
+      }
+      del = {
+        ...ask,
+        counting: false,
+        count: { files, folders, ...(more && { more: true }) },
+        ...(countError !== undefined && { countError }),
+      };
+    });
   }
   async function confirmDelete() {
     const d = del;
     if (!d || opBusy) return;
     delConfirmed = true;
     del = undefined;
-    const { entry } = d;
-    const parent = parentOf(entry.path);
-    // Focus goes to the next row after the deleted one (and what is inside it), else the previous one, else the parent folder.
+    const targets = d.entries;
+    // Focus goes to the next row after the deleted rows (and what is inside them), else the previous one, else the parent folder.
     const list0 = rows.flatMap((r) => (r.kind === "entry" ? [r.entry.path] : []));
-    const at = list0.indexOf(entry.path);
-    const inside = (p: string) => pathKey(p) === pathKey(entry.path) || pathKey(p).startsWith(pathKey(entry.path) + (windows ? "\\" : "/"));
-    const next = list0.slice(at + 1).find((p) => !inside(p)) ?? list0.slice(0, at).reverse().find((p) => !inside(p)) ?? (list0.includes(parent) ? parent : undefined);
-    busyPath = entry.path;
-    const r = await write<FsDeleteResult>({ type: "fs.delete", path: entry.path }, entry.name, parent);
-    busyPath = undefined;
-    if (!r.ok) return setOpError(r.text);
-    model = { ...model, ...dropPaths(model, entry.path) };
-    // A filter result list still holds the row.
-    found = found && { ...found, paths: found.paths.filter((p) => !inside(joinPath(cwd, p))) };
-    onDeleted?.(entry.path);
-    await list(parent);
-    onChanged?.();
-    if (next) goTo(next, true);
+    const deleted: FsEntry[] = [];
+    const failed: { entry: FsEntry; text: string }[] = [];
+    const parents = new Set<string>();
+    opBusy = true;
+    for (const entry of targets) {
+      const parent = parentOf(entry.path);
+      busyPath = entry.path;
+      const r = await settle(client.request<FsDeleteResult>({ type: "fs.delete", path: entry.path }));
+      busyPath = undefined;
+      if (!r.ok) {
+        if (r.err.code === "not_found") await list(parent);
+        failed.push({ entry, text: opErrorText(r.err.code ?? "", r.err.message, entry.name) });
+        continue;
+      }
+      const inside = (p: string) => pathKey(p) === pathKey(entry.path) || pathKey(p).startsWith(pathKey(entry.path) + (windows ? "\\" : "/"));
+      model = { ...model, ...dropPaths(model, entry.path) };
+      // A filter result list still holds the row.
+      found = found && { ...found, paths: found.paths.filter((p) => !inside(joinPath(cwd, p))) };
+      onDeleted?.(entry.path);
+      parents.add(parent);
+      deleted.push(entry);
+    }
+    for (const parent of parents) await list(parent);
+    opBusy = false;
+    if (deleted.length) {
+      onChanged?.();
+      const removed = (p: string) => deleted.some((e) => pathKey(p) === pathKey(e.path) || pathKey(p).startsWith(pathKey(e.path) + (windows ? "\\" : "/")));
+      picked = new Set([...picked].filter((p) => !removed(p)));
+      const indices = targets.map((e) => list0.indexOf(e.path)).filter((i) => i >= 0);
+      const [last, first] = indices.length ? [Math.max(...indices), Math.min(...indices)] : [-1, 0];
+      const next =
+        list0.slice(last + 1).find((p) => !removed(p)) ??
+        list0.slice(0, first).reverse().find((p) => !removed(p)) ??
+        targets.map((e) => parentOf(e.path)).find((p) => list0.includes(p));
+      if (next) goTo(next, true);
+    }
+    if (!failed.length) return;
+    if (targets.length === 1) return setOpError(failed[0]!.text);
+    if (failed.length === 1) {
+      opErr = { text: t("files.paste.rowError", { name: failed[0]!.entry.name, reason: failed[0]!.text }), list: [] };
+      return;
+    }
+    opErr = {
+      text: t("files.tree.deleteSomeFailed", { count: failed.length, total: targets.length }),
+      list: failed.map((f) => t("files.paste.rowError", { name: f.entry.name, reason: f.text })),
+    };
   }
 
   /** Runs a paste or drop into `dir`: the plan, the clash questions, the progress line, then the tree and the open tabs follow. `warn`: shown after a clean run. */
@@ -507,11 +577,14 @@
     if (items.length) await transfer(items, "copy", dir, warn);
     else if (warn) setOpError(warn);
   }
-  const clipItem = (c: NonNullable<typeof clip>): Item => ({ kind: "daemon", name: c.name, isDir: c.isDir, side: c.side, path: c.path });
-  function setClipboard(op: "copy" | "cut", entry: FsEntry) {
-    treeClipboard.set({ op, path: entry.path, name: entry.name, isDir: entry.isDir, side });
+  const clipItem = (c: ClipItem): Item => ({ kind: "daemon", name: c.name, isDir: c.isDir, side: c.side, path: c.path });
+  const clipItems = (c: ClipEntry): Item[] => c.items.map(clipItem);
+  function setClipboard(op: "copy" | "cut", entries: FsEntry[]) {
+    const targets = topLevel(entries);
+    if (!targets.length) return;
+    treeClipboard.set({ op, items: targets.map((e) => ({ path: e.path, name: e.name, isDir: e.isDir, side })) });
     // Also as text: a later paste that carries files then means the user copied files in the OS after this.
-    copyText(entry.path);
+    copyText(targets.map((e) => e.path).join("\n"));
   }
   /** The folder a paste or drop at `target` goes into: a folder row itself, a file row's folder, else the project. */
   const dirAt = (target: EventTarget | null) => {
@@ -530,7 +603,7 @@
     const c = treeClipboard.get();
     if (!c) return;
     e.preventDefault();
-    void transfer([clipItem(c)], c.op, dir);
+    void transfer(clipItems(c), c.op, dir);
   }
   const accepts = (e: DragEvent) => !!e.dataTransfer && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(DRAG_TYPE));
   function onDragOverEvent(e: DragEvent) {
@@ -581,10 +654,10 @@
     switch (id) {
       case "cut":
       case "copy":
-        return entry && setClipboard(id, entry);
+        return entry && setClipboard(id, actionEntries(entry.path, entry));
       case "paste": {
         const c = treeClipboard.get();
-        return c && void transfer([clipItem(c)], c.op, target.kind === "root" ? cwd : target.kind === "dir" ? target.entry.path : parentOf(target.entry.path));
+        return c && void transfer(clipItems(c), c.op, target.kind === "root" ? cwd : target.kind === "dir" ? target.entry.path : parentOf(target.entry.path));
       }
       case "rename":
         return void startRename(path);
@@ -593,7 +666,7 @@
       case "download":
         return entry && void download(entry);
       case "delete":
-        return entry && askDelete(entry);
+        return entry && askDelete(actionEntries(entry.path, entry), entry.path);
       case "newFile":
         return void startNew(path, false);
       case "newFolder":
@@ -669,9 +742,9 @@
     if (el && openContextMenuFromKey(e, el)) return void (keyOpenedAt.current = performance.now());
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
     if (plain && e.key === "F2") return (e.preventDefault(), void startRename(row.entry.path));
-    if ((plain && e.key === "Delete") || (MAC && e.key === "Backspace" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)) return (e.preventDefault(), askDelete(row.entry));
+    if ((plain && e.key === "Delete") || (MAC && e.key === "Backspace" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)) return (e.preventDefault(), askDelete(actionEntries(row.entry.path, row.entry), row.entry.path));
     const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (mod && !e.shiftKey && !e.altKey && (e.key === "c" || e.key === "x")) return (e.preventDefault(), setClipboard(e.key === "x" ? "cut" : "copy", row.entry));
+    if (mod && !e.shiftKey && !e.altKey && (e.key === "c" || e.key === "x")) return (e.preventDefault(), setClipboard(e.key === "x" ? "cut" : "copy", actionEntries(row.entry.path, row.entry)));
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -836,7 +909,7 @@
                   dt.effectAllowed = "copyMove";
                 }}
                 ondragend={() => (dropDir = undefined)}
-                class={`flex h-7 w-full cursor-pointer items-center gap-1 pr-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${coarse} ${marked ? "bg-secondary text-foreground" : "hover:bg-muted"} ${busyPath === entry.path || (clip?.op === "cut" && clip.side === side && clip.path === entry.path) ? "opacity-60" : ""} ${dropDir === entry.path ? "ring-2 ring-inset ring-ring" : ""}`}
+                class={`flex h-7 w-full cursor-pointer items-center gap-1 pr-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${coarse} ${marked ? "bg-secondary text-foreground" : "hover:bg-muted"} ${busyPath === entry.path || cutPaths.has(entry.path) ? "opacity-60" : ""} ${dropDir === entry.path ? "ring-2 ring-inset ring-ring" : ""}`}
                 style:padding-left="{8 + r.depth * 12}px"
                 onfocus={() => (focused = entry.path)}
                 onclick={(e) => !selectClick(e, entry.path) && (entry.isDir ? toggle(entry) : onOpen(entry.path, {}))}
@@ -942,7 +1015,7 @@
 />
 <ConfirmDialog
   open={!!del}
-  title={t("files.tree.deleteTitle", { name: del?.entry.name ?? "" })}
+  title={del ? (del.entries.length === 1 ? t("files.tree.deleteTitle", { name: del.entries[0]!.name }) : t("files.tree.deleteTitleMany", { count: del.entries.length })) : ""}
   description={del ? deleteText(del) : ""}
   confirm={t("files.tree.deleteConfirm")}
   destructive
