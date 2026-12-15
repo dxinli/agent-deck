@@ -59,9 +59,9 @@
 
 ### 5.1 TUI → SDK（Continue in SDK）
 
-入口：侧栏会话菜单；claude-ui 的 TUI 行另有面板头部 `⋯`（同一生命周期菜单）。外部行只在侧栏菜单，头部维持无菜单（ADR 0017）。
+入口：claude-ui TUI 行的面板头部 `⋯` 菜单（生命周期与交接）；侧栏会话菜单不提供 Continue in TUI / Continue in SDK。外部行没有头部菜单，也没有交接动作（ADR 0017）。
 
-前置条件：终端记录 exited（外部行：无任何 live holder）；存在可恢复 transcript；该行没有正在进行中的生命周期操作。
+前置条件：终端记录 exited 且存在可恢复 transcript；该行没有正在进行中的生命周期操作。
 
 顺序（每一阶段可重试）：
 
@@ -76,6 +76,8 @@
 崩溃语义：第 3 步之后崩溃会短暂出现两条行（都可见），启动 reconcile 删除“kind 已不是 tui”的孤儿记录；绝不能出现“一行都没有”。
 
 ### 5.2 SDK → TUI（Continue in TUI）
+
+入口：SDK 会话面板头部 `⋯` 菜单（仅对可恢复的 Claude SDK 会话显示，仅含 Continue in TUI；运行或等待输入时禁用并显示原因）；已退出的外部 TUI 行点击行直接以同一语义接管。
 
 沿用现有 `tui.create` + `resumeSessionId`，增加：
 
@@ -123,7 +125,7 @@
 - kind 显式翻转；SDK 独占检查；`tui.handoff`；in-flight 串行；标题迁移；`handoff` 广播；反向 kind 翻转。
 - 隐藏 exited TUI 对话的 SDK 副本（按 kind + holder 重新校验，替代只处理 live 行的 `linkTuiTranscripts`）。
 - 空行清理：退出时 + 启动 reconcile。
-- 会话菜单/头部菜单的 “Continue in SDK”；运行中禁用与原因；外部行只在侧栏菜单。
+- TUI 头部菜单的 “Continue in SDK”（运行中禁用与原因）；SDK 头部菜单的 “Continue in TUI”（运行或等待输入时禁用与原因）。
 - tab/hash 原地迁移；旧 SDK tab 重定向。
 - 验收：同一对话全流程只出现一行；交接后另一列表出现且可输入；SDK 直接访问被拒。
 
