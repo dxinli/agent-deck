@@ -117,6 +117,7 @@ export default {
   "sidebar.outsideRoots": "(outside the allowed roots)",
   "sidebar.outsideRootsTitle": "{path}: Outside the allowed roots (--roots)",
   "sidebar.removing": "Removing…",
+  "sidebar.resuming": "Resuming…",
   "sidebar.removeNamed": "Remove {name}",
   "sidebar.worker": "worker",
   "sidebar.unread": "unread",

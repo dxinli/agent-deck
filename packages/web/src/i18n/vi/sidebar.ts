@@ -119,6 +119,7 @@ export default {
   "sidebar.outsideRoots": "(ngoài thư mục gốc được phép)",
   "sidebar.outsideRootsTitle": "{path}: Ngoài thư mục gốc được phép (--roots)",
   "sidebar.removing": "Đang gỡ…",
+  "sidebar.resuming": "Đang chạy tiếp…",
   "sidebar.removeNamed": "Gỡ {name}",
   "sidebar.worker": "worker",
   "sidebar.unread": "chưa đọc",

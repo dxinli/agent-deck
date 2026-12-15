@@ -257,6 +257,19 @@ describe("menus", () => {
     expect(onAction).toHaveBeenLastCalledWith("x", "restart");
   });
 
+  it("an exited TUI row being resumed shows a busy state and ignores clicks", () => {
+    const exited = tui("x", "/home/u/api", "Exited tui", 2, { state: "closed", tuiState: "exited" });
+    saveSidebarView({ ...loadSidebarView(), kind: "tui" });
+    const { q, onOpen } = render({ list: [exited], resuming: (s) => s.id === exited.id });
+    const row = q('[data-testid="session-item"]')!;
+    expect(row.getAttribute("aria-busy")).toBe("true");
+    expect(row.textContent).toContain("Resuming…");
+    expect(row.querySelector('[data-testid="session-resuming-icon"]')).not.toBeNull();
+    row.click();
+    flushSync();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("the options menu has checkbox and radio items; Sort projects by name orders the groups A to Z", async () => {
     const { q, groups } = render();
     open(q('[data-testid="sidebar-options"]'));

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SessionListItem, SessionState } from "@claude-ui/protocol";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { cn } from "@web/lib/utils";
   import type { QuickCompactGate } from "@web/store.ts";
   import { displayTitle, stateName } from "@web/sessions.ts";
@@ -20,6 +21,8 @@
     s: SessionListItem;
     /** Title still a placeholder after a prompt: the row shows a skeleton. */
     loading: boolean;
+    /** The row's implicit Resume is in flight: it shows busy and ignores clicks. */
+    resuming?: boolean;
     /** Relative time of the last activity ("5m"). */
     ago: string;
     st: SessionState;
@@ -51,11 +54,11 @@
     onRenamed: (id: string, title: string | undefined) => void;
   }
 
-  let { s, ago, st, compactGate, loading, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
+  let { s, ago, st, compactGate, loading, resuming = false, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
   const sideBadge = SideLabel.get();
   const sideName = $derived(sideCwd ? sideBadge(sideCwd)?.label : undefined);
-  const label = $derived.by(() => (void lang, stateLabel(st)));
-  const stateText = $derived.by(() => (void lang, classic && !workerName ? stateName(st) : undefined));
+  const label = $derived.by(() => (void lang, resuming ? t("sidebar.resuming") : stateLabel(st)));
+  const stateText = $derived.by(() => (void lang, classic && !workerName ? (resuming ? t("sidebar.resuming") : stateName(st)) : undefined));
   const title = $derived.by(() => (void lang, displayTitle(s.title)));
   const target = $derived<ActionTarget>({
     title: s.title,
@@ -105,9 +108,11 @@
             active && "bg-secondary",
           )}
           aria-current={active ? "page" : undefined}
+          aria-busy={resuming || undefined}
           data-worker={workerName}
+          data-resuming={resuming || undefined}
           aria-label={ariaLabel}
-          onclick={() => onOpen(s.id)}
+          onclick={() => !resuming && onOpen(s.id)}
           title={tip}
         >
           {#if s.mode !== "tui"}<EngineTag engine={s.engine} />{/if}
@@ -131,8 +136,16 @@
             <span class="min-w-0 flex-1 truncate font-medium text-foreground">{title}</span>
           {/if}
           {#if unread}<span class="size-1.5 shrink-0 rounded-full bg-info" data-testid="unread-marker" aria-hidden="true"></span>{/if}
-          <StateIcon state={st} />
-          <span class="shrink-0 text-muted-foreground text-xs tabular-nums">{ago}</span>
+          {#if resuming}
+            <LoaderCircleIcon class="size-4 shrink-0 animate-spin text-faint motion-reduce:animate-none" aria-hidden="true" data-testid="session-resuming-icon" />
+          {:else}
+            <StateIcon state={st} />
+          {/if}
+          {#if resuming && !stateText}
+            <span class="shrink-0 text-muted-foreground text-xs" data-testid="session-resuming">{t("sidebar.resuming")}</span>
+          {:else}
+            <span class="shrink-0 text-muted-foreground text-xs tabular-nums">{ago}</span>
+          {/if}
         </button>
         <SessionMenu {target} onAction={act} class="-translate-y-1/2 absolute top-1/2 right-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100" />
       </li>
