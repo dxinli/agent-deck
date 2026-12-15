@@ -5,10 +5,14 @@
   import LoaderMark from "@/components/app/slots-loader-mark.svelte";
 
   /** Only states that need attention get an indicator; idle, error and closed rows stay plain. */
-  let { state }: { state: SessionState } = $props();
+  let { state, busy = false }: { state: SessionState; busy?: boolean } = $props();
 </script>
 
-{#if state === "running"}
+{#if busy}
+  <LoaderMark>
+    <LoaderCircleIcon class="size-4 shrink-0 animate-spin text-faint motion-reduce:animate-none" aria-hidden="true" />
+  </LoaderMark>
+{:else if state === "running"}
   <LoaderMark>
     <LoaderCircleIcon class="size-4 shrink-0 animate-spin text-faint motion-reduce:animate-none" aria-hidden="true" />
   </LoaderMark>

@@ -31,6 +31,8 @@ export function createActions(app: App): ActionsSlice {
   let removingPaths = $state.raw<ReadonlySet<string>>(new Set());
   let removingWorker = $state.raw<RemovingWorker>();
   let alsoWorktree = $state.raw(false);
+  /** External terminal rows whose conversation this page is adopting into a TUI Session: their rows show busy. */
+  let adopting = $state.raw<ReadonlySet<string>>(new Set());
   let removingWorkers = $state.raw<ActionsSlice["removingWorkers"]>();
   let archiving = $state.raw<ActionsSlice["archiving"]>();
   let cleanup = $state.raw<CleanupScope>();
@@ -89,6 +91,64 @@ export function createActions(app: App): ActionsSlice {
   }
 
   const cleanupRequest = <T>(m: Request) => client().request<T>(m);
+
+  const markAdopting = (id: string, on: boolean) => {
+    const next = new Set(adopting);
+    if (on) next.add(id);
+    else next.delete(id);
+    adopting = next;
+  };
+
+  /** Continue in TUI refusal -> the readable copy shown in the app error area. */
+  const resumeInTuiError = (e: RequestError): string =>
+    e.code === "session_running"
+      ? t("tui.resumeBusy")
+      : e.code === "no_transcript"
+        ? t("tui.resumeMissing")
+        : e.code === "busy"
+          ? t("sidebar.action.handoffBusy")
+          : e.message;
+
+  /** Continue in TUI: resume this transcript into a new TUI Session. An SDK row's tab moves through the daemon's handoff
+   *  broadcast; an external terminal row has no record, so adopting its conversation replaces that row with the new TUI
+   *  Session and closes its read-only tab. The adopting row stays busy meanwhile and repeated clicks are ignored; a
+   *  failure maps the error and refreshes the list without opening a tab. */
+  async function continueInTui(sessionId: string): Promise<void> {
+    const row = app.conn.list.find((x) => x.id === sessionId);
+    if (!row) return;
+    const adopted = row.mode === "tui" && row.externalTui === true;
+    if (adopted) {
+      if (adopting.has(sessionId)) return;
+      markAdopting(sessionId, true);
+    }
+    setError(undefined);
+    try {
+      // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
+      // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
+      // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
+      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true });
+      app.ws.open(r.session.id);
+      if (adopted) app.ws.close(sessionId);
+    } catch (e) {
+      const err = e as RequestError;
+      if (err.message === "disconnected") return;
+      setError(resumeInTuiError(err));
+      await app.conn.refreshList();
+    } finally {
+      if (adopted) markAdopting(sessionId, false);
+    }
+  }
+
+  /** Sidebar row click: an exited external terminal row adopts its conversation into a TUI Session; every other row
+   *  opens or focuses its tab. Only the row click adopts (notifications, links and the hash keep their open-tab path). */
+  function openSession(sessionId: string): void {
+    const row = app.conn.list.find((s) => s.id === sessionId);
+    if (row?.mode === "tui" && row.externalTui === true && (app.conn.tuiStates[row.id]?.state ?? row.tuiState) === "exited") {
+      void continueInTui(sessionId);
+      return;
+    }
+    app.ws.open(sessionId);
+  }
 
   function warmWorktree(project: string, path: string) {
     const w = warmed;
@@ -202,34 +262,7 @@ export function createActions(app: App): ActionsSlice {
       if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
       // Continue in TUI: resume this SDK session's transcript into a new TUI Session (the daemon refuses while another CLI
       // holds the conversation: the user must exit that terminal first).
-      if (act === "open-tui") {
-        const row = app.conn.list.find((x) => x.id === sessionId);
-        if (!row) return;
-        // An external terminal row has no record: adopting its conversation replaces that row with the new TUI Session, so
-        // its read-only tab is closed once the new one is open. An SDK source keeps its tab: the reverse handoff re-keys it.
-        const adopted = row.mode === "tui" && row.externalTui === true;
-        return void client()
-          // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
-          // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
-          // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
-          .request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true })
-          .then((r) => {
-            app.ws.open(r.session.id);
-            if (adopted) app.ws.close(sessionId);
-          })
-          .catch((e: RequestError) => {
-            if (e.message === "disconnected") return;
-            setError(
-              e.code === "session_running"
-                ? t("tui.resumeBusy")
-                : e.code === "no_transcript"
-                  ? t("tui.resumeMissing")
-                  : e.code === "busy"
-                    ? t("sidebar.action.handoffBusy")
-                    : e.message,
-            );
-          });
-      }
+      if (act === "open-tui") return void continueInTui(sessionId);
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
       if (act === "close-worker") return void runWorkers([sessionId], "close");
       if (act === "remove-worker") return void askRemoveWorker(sessionId);
@@ -472,6 +505,8 @@ export function createActions(app: App): ActionsSlice {
       projectSettings = v;
     },
     sessionAction,
+    openSession,
+    rowAdoptingOf: (id) => adopting.has(id),
     renamed,
     deleteSession,
     removeProject,

@@ -62,9 +62,10 @@
       state={(s) => app.actions.rowStateOf(s)}
       compactGate={(s) => app.actions.rowGateOf(s)}
       titleLoading={(s) => app.actions.rowLoadingOf(s)}
+      adopting={(s) => app.actions.rowAdoptingOf(s.id)}
       unread={app.tabs.unread as Set<string>}
       activeId={app.ws.currentId}
-      onOpen={(id) => app.ws.open(id)}
+      onOpen={(id) => app.actions.openSession(id)}
       onNew={(cwd) => app.send.newSession(cwd)}
       onRemove={(cwd, all) => {
         app.actions.removing = cwd;
