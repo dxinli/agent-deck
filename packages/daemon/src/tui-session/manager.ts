@@ -82,6 +82,9 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   hookHealthMs?: number;
   /** M2: the display-only permission card's TTL (default 5 s, matching the CLI's PermissionRequest HTTP timeout). */
   cardTtlMs?: number;
+  /** How long a turn must run before its CLI's own `idle` status may end it (default 2 s; tests shorten it). The CLI
+   *  writes `busy` a moment after the prompt, so an earlier read would race that write. */
+  cliIdleGraceMs?: number;
 };
 
 /** The registry row the protocol export merges into session.list (Q6: merge only here, listSessions stays SDK, C10).
@@ -130,6 +133,12 @@ export type TuiRecord = {
   transcriptTimer?: NodeJS.Timeout;
   /** M2: the last derived title was applied (or the default was reset by /clear). */
   titleAdopted?: boolean;
+  /** When the current turn started (a prompt, or a tool of a turn not yet seen): the CLI's own `idle` status may end it
+   *  only after the grace, never before the CLI had time to write `busy`. */
+  turnStartedAt?: number;
+  /** The pane's own CLI pid (`pane_pid`): its holder file `~/.claude/sessions/<pid>.json` is the turn-status read. Read
+   *  once, refreshed at a reconnect. */
+  panePid?: number;
   /** M3: the operator named this session; the name beats every Transcript-derived title (adoption never overrides it). */
   userTitle?: true;
   /** M2: a SessionEnd announced `exited`; the runtime stays ≤5 s for pane_dead_status, then `markExited` finalizes. */
@@ -214,6 +223,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const hookHealthMs = o.hookHealthMs ?? 20_000;
   const idleAfterMs = o.idleAfterMs ?? 10_000;
   const cardTtlMs = o.cardTtlMs ?? 5_000;
+  const cliIdleGraceMs = o.cliIdleGraceMs ?? 2_000;
   const reader = o.mainOf ? createTimelineReader({ mainOf: o.mainOf }) : undefined;
   const settingsFileOf = (sessionId: string) => join(hooksDir, `${sessionId}.json`);
   const digest = (t: string) => createHash("sha256").update(t).digest();
@@ -338,6 +348,25 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.idleTimer.unref?.();
   };
 
+  /** A turn the CLI already ended without a hook: Esc sends no Stop (probed on CLI 2.1.285; the `Interrupt` hook that
+   *  newer CLIs emit cannot be registered, since 2.1.285 warns about an unknown event at startup). The CLI's own holder
+   *  status is the cross-version signal: `idle` means it sits at its prompt again. Polled with the transcript; the grace
+   *  keeps the holder's own `busy` write (a moment after the prompt) from racing it. */
+  const settleTurnIfCliIdle = async (r: TuiRecord) => {
+    if (closed || r.exited || r.state !== "running" || r.live.live !== "running" || !r.live.turn) return;
+    if (now() - (r.turnStartedAt ?? 0) < cliIdleGraceMs) return;
+    if (!transcript?.holderStatus) return;
+    // The pane's own CLI is the precise holder (a resumed conversation may carry an id other records disagree on).
+    if (r.panePid === undefined) r.panePid = await adapter.panePid(tmuxNameOf(r.sessionId));
+    const live = r.live;
+    const status = transcript.holderStatus(r.claudeSessionId, r.panePid);
+    if (closed || r.exited || r.live !== live || !live.turn || live.live !== "running") return; // the await let the state move on
+    if (status !== "idle") return;
+    r.live = { ...live, live: "idle", turn: false, activity: undefined, ...(live.promptId !== undefined && { stoppedPromptId: live.promptId }) };
+    broadcastState(r);
+    tuiLog("state", { session: r.sessionId, state: "idle", previous: "running", via: "cli_idle" });
+  };
+
   /** Resolves the open card (if any) and broadcasts its outcome; clears the TTL. */
   const closeCard = (r: TuiRecord, decision: "allow" | "deny" | "timeout", cardId?: string) => {
     clearTimeout(r.cardTimer);
@@ -450,12 +479,17 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.transcriptTimer.unref?.();
   };
 
-  /** The 1 s transcript stamp poll while any record runs (the side panel refetches on its frames, never pushes). */
+  /** The 1 s transcript stamp poll while any record runs (the side panel refetches on its frames, never pushes), and with
+   *  it the CLI-idle settle: both read per live session, one stat and one small file read. */
   let transcriptPoll: NodeJS.Timeout | undefined;
   const startTranscriptPoll = () => {
-    if (closed || transcriptPoll || !o.projectsDir) return;
+    if (closed || transcriptPoll || (!o.projectsDir && !transcript?.holderStatus)) return;
     transcriptPoll = setInterval(() => {
-      for (const rec of records.values()) if (rec.state === "running" && rec.runtime && !rec.exited) void checkTranscript(rec);
+      for (const rec of records.values()) {
+        if (rec.state !== "running" || !rec.runtime || rec.exited) continue;
+        void settleTurnIfCliIdle(rec);
+        void checkTranscript(rec);
+      }
     }, 1_000);
     transcriptPoll.unref?.();
   };
@@ -512,6 +546,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
     }
     r.live = next;
+    // A turn's own start: the CLI-idle settle may not act on the first moments of it (its holder writes `busy` shortly after).
+    if (ev.kind === "UserPromptSubmit" || (next.turn && !prev.turn)) r.turnStartedAt = now();
     if (next.live !== prev.live) tuiLog("state", { session: r.sessionId, state: next.live, previous: prev.live });
     // A prompt starts a turn: the idle fallback must not fire behind it.
     if (ev.kind === "UserPromptSubmit") {
@@ -1051,10 +1087,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  the conversation it is really in, so no two rows show one history. A pane whose holder is missing or SDK-owned is
    *  left as is (a CLI that kept no holder, an SDK CLI in the same folder). */
   const syncConversationFromPane = async (rec: TuiRecord) => {
-    const holderOfPid = transcript?.holderOfPid;
-    if (!holderOfPid) return;
     const pid = await adapter.panePid(tmuxNameOf(rec.sessionId));
-    if (pid === undefined) return;
+    if (pid !== undefined) rec.panePid = pid;
+    const holderOfPid = transcript?.holderOfPid;
+    if (!holderOfPid || pid === undefined) return;
     const holder = holderOfPid(pid);
     if (!holder || holder.sdk || holder.claudeSessionId === rec.claudeSessionId) return;
     const old = rec.claudeSessionId;
@@ -1477,6 +1513,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         clearTimeout(rec.hookHealthTimer);
         rec.cardTimer = rec.hookExitTimer = rec.hookHealthTimer = undefined;
         rec.live = initialHookState();
+        rec.panePid = undefined;
+        rec.turnStartedAt = undefined;
         rec.hookExited = false;
         rec.hooks = injected ? "unknown" : "degraded";
         if (goneNow(sessionId)) {

@@ -112,26 +112,45 @@ export type TranscriptProbe = {
   /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
   heldByAny(cwd: string, claudeSessionId: string): Promise<boolean>;
   /** The conversation the CLI process `pid` holds (`~/.claude/sessions/<pid>.json`): the pane's own conversation, which
-   *  repairs a record another session's drift pointed elsewhere at the next reconcile. Optional (tests, a hookless build). */
-  holderOfPid?(pid: number): { claudeSessionId: string; sdk: boolean } | undefined;
+   *  repairs a record another session's drift pointed elsewhere at the next reconcile. `status` is the CLI's own turn
+   *  status. Optional (tests, a hookless build). */
+  holderOfPid?(pid: number): { claudeSessionId: string; sdk: boolean; status?: string } | undefined;
+  /**
+   * The CLI's own turn status (`~/.claude/sessions/<pid>.json` `status`): `busy` mid-turn, `waiting` at a permission
+   * dialog, `idle` at its prompt. A turn that ends without a hook (Esc: the CLI sends no Stop) shows up here, so a tab
+   * stops spinning. `pid` (the pane's own CLI) is the precise read; without it the live holders of the conversation are
+   * used. Undefined when no holder reports one (no holder, a CLI older than the field).
+   */
+  holderStatus?(claudeSessionId: string, pid?: number): "busy" | "waiting" | "idle" | undefined;
 };
 
 /** The default probe: `~/.claude/projects` for the transcripts, `~/.claude/sessions/<pid>.json` for the live CLI holders. */
 export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir: string; claudeDir: string }): TranscriptProbe {
+  /** One process's holder, or undefined (no file, not JSON, no Claude Session ID). */
+  const holderAt = (pid: number): { claudeSessionId: string; sdk: boolean; status?: string } | undefined => {
+    try {
+      const h = JSON.parse(readFileSync(join(claudeDir, "sessions", `${pid}.json`), "utf8")) as { sessionId?: unknown; entrypoint?: unknown; status?: unknown };
+      if (typeof h.sessionId !== "string" || !UUID.test(h.sessionId)) return undefined;
+      return { claudeSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk"), ...(typeof h.status === "string" && { status: h.status }) };
+    } catch {
+      return undefined;
+    }
+  };
   return {
     newestFor: (cwd, floorMs) => newestFor(projectsDir, cwd, { floorMs }),
     newestHeldFor: (cwd, floorMs) => newestHeldFor(projectsDir, claudeDir, cwd, floorMs),
     // `cwd` is unused: a holder file names only the Claude Session ID; the folder is the session's own.
     heldBy: async (_cwd, id) => hasTuiHolder(claudeDir, id),
     heldByAny: async (_cwd, id) => hasAnyHolder(claudeDir, id),
-    holderOfPid: (pid) => {
-      try {
-        const h = JSON.parse(readFileSync(join(claudeDir, "sessions", `${pid}.json`), "utf8")) as { sessionId?: unknown; entrypoint?: unknown };
-        if (typeof h.sessionId !== "string" || !UUID.test(h.sessionId)) return undefined;
-        return { claudeSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk") };
-      } catch {
-        return undefined;
-      }
+    holderOfPid: holderAt,
+    // The CLI's own status: a busy holder wins, a dialog is not idle, and a holder without the field (an older CLI) is no
+    // signal at all rather than idle.
+    holderStatus: (id, pid) => {
+      const statuses = pid === undefined ? cliHolders(claudeDir, id).map((h) => h.status) : [holderAt(pid)?.status];
+      if (!statuses.length || statuses.some((s) => s === undefined)) return undefined;
+      if (statuses.includes("busy")) return "busy";
+      if (statuses.includes("waiting")) return "waiting";
+      return "idle";
     },
   };
 }

@@ -114,12 +114,45 @@ describe("resumeTarget (the restart's Claude Session ID)", () => {
 
 /** A sessions dir with `<pid>.json` entries: the CLI's live holder files (cliHolders' source). `entrypoint: "sdk-ts"` is an
  *  SDK-spawned CLI, never the TUI pane's. */
-const claudeDirWith = (entries: { pid: number; sessionId: string; entrypoint?: string }[]) => {
+const claudeDirWith = (entries: { pid: number; sessionId: string; entrypoint?: string; status?: string }[]) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-claude-"));
   mkdirSync(join(dir, "sessions"), { recursive: true });
   for (const e of entries) writeFileSync(join(dir, "sessions", `${e.pid}.json`), JSON.stringify(e));
   return dir;
 };
+
+describe("holderStatus (the CLI's own turn state)", () => {
+  it("busy or waiting is a turn, idle only when every live holder is idle, and no status is no signal", () => {
+    const claudeDir = mkdtempSync(join(tmpdir(), "tui-claude-status-"));
+    mkdirSync(join(claudeDir, "sessions"), { recursive: true });
+    const probe = createTranscriptProbe({ projectsDir: projects([]), claudeDir });
+    const write = (pid: number, o: object) => writeFileSync(join(claudeDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId: A, ...o }));
+    expect(probe.holderStatus!(A)).toBeUndefined(); // no holder at all
+    write(process.pid, { status: "busy" });
+    expect(probe.holderStatus!(A)).toBe("busy");
+    write(process.pid, { status: "waiting" });
+    expect(probe.holderStatus!(A)).toBe("waiting");
+    write(process.pid, { status: "idle" });
+    expect(probe.holderStatus!(A)).toBe("idle");
+    // Another CLI on the same conversation still runs a turn: busy wins over idle.
+    write(process.ppid, { status: "busy" });
+    expect(probe.holderStatus!(A)).toBe("busy");
+    // A holder of an older CLI keeps no status: no signal (never read as idle).
+    write(process.pid, {});
+    expect(probe.holderStatus!(A)).toBeUndefined();
+    // The pane's own pid is the precise read (a resumed conversation may disagree with its holder's id).
+    write(process.pid, { status: "busy" });
+    expect(probe.holderStatus!("some-other-conversation", process.pid)).toBe("busy");
+    write(process.pid, { status: "idle" });
+    expect(probe.holderStatus!("some-other-conversation", process.pid)).toBe("idle");
+    expect(probe.holderStatus!(A, 2 ** 22 + 1)).toBeUndefined(); // no file for that pid
+  });
+
+  it("a dead process's leftover file is not a status", () => {
+    const probe = createTranscriptProbe({ projectsDir: projects([]), claudeDir: claudeDirWith([{ pid: 2 ** 22 + 1, sessionId: A, status: "busy" }]) });
+    expect(probe.holderStatus!(A)).toBeUndefined();
+  });
+});
 
 describe("the probe's heldBy (drift detection)", () => {
   it("a live process holding the session is held; a dead pid's file is not", async () => {

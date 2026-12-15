@@ -106,12 +106,13 @@ const writeTranscript = (dir: string, id: string, lines: string[]) => {
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   return file;
 };
-const probeOf = (id: () => string, floors: number[] = []): TranscriptProbe => ({
+const probeOf = (id: () => string, floors: number[] = [], holderStatus?: () => "busy" | "waiting" | "idle" | undefined): TranscriptProbe => ({
   newestFor: async (_cwd, floor) => (floor !== undefined && floors.push(floor), id()),
   newestHeldFor: async (_cwd, floor) => (floor !== undefined && floors.push(floor), id()),
   // The pane's CLI holds the conversation it is really in: after a /clear the stored id is no longer held.
   heldBy: async (_cwd, held) => held === id(),
   heldByAny: async () => false,
+  ...(holderStatus && { holderStatus }),
 });
 
 describe("settings and token lifecycle", () => {
@@ -240,6 +241,37 @@ describe("hook-driven state", () => {
     t.mgr.hook(c.id, c.token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "late" } }));
     expect(t.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
     expect(t.mgr.list()[0]!.tuiState).toBe("idle");
+  });
+
+  it("a turn the CLI ended without a Stop (Esc) settles to idle from the CLI's own status, past a short grace", async () => {
+    let clock = 1_000_000;
+    let status: "busy" | "waiting" | "idle" | undefined = "busy";
+    const s = setup({ run: aliveTmux().run, now: () => clock, cliIdleGraceMs: 100, transcript: probeOf(() => OLD, [], () => status) });
+    const { id, token } = await created(s);
+    expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
+    expect(s.mgr.list()[0]!.tuiState).toBe("running");
+
+    // An idle read right after the prompt is the holder's own `busy` write still in flight: the grace holds it.
+    status = "idle";
+    await new Promise((r) => setTimeout(r, 1_100));
+    expect(s.mgr.list()[0]!.tuiState).toBe("running");
+
+    // A dialog is not the prompt, and no status at all (an older CLI) is no signal either: both stay running.
+    clock += 100;
+    for (const next of ["waiting", undefined] as const) {
+      status = next;
+      await new Promise((r) => setTimeout(r, 1_100));
+      expect(s.mgr.list()[0]!.tuiState, String(next)).toBe("running");
+    }
+
+    // Esc: the CLI is back at its prompt and never sends a Stop. The next poll ends the turn.
+    status = "idle";
+    s.broadcasts.length = 0;
+    await vi.waitFor(() => expect(s.mgr.list()[0]!.tuiState).toBe("idle"), { timeout: 2_500 });
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", state: "idle" }));
+    // The late async PreToolUse of the settled turn cannot spin the tab again.
+    s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash" }));
+    expect(s.mgr.list()[0]!.tuiState).toBe("idle");
   });
 
   it("/clear does not exit: SessionStart source=clear adopts the new id, resets the title and signals the transcript", async () => {

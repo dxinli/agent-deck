@@ -100,7 +100,7 @@ create → running ⇄ needs_input → idle
               └─ claude 退出 → exited → restart/resume → running
 ```
 
-- **状态推导**：基态由 hooks + 进程推导——`UserPromptSubmit`/`PreToolUse` → `running`（一个回合在跑）；`SessionStart`（含 `/clear`）→ `idle`（CLI 停在 prompt，不是回合）；`PermissionRequest` → `needs_input`；`Stop`/`Notification idle_prompt` → `idle`；进程死 → `exited`。`SessionStart` 是异步 hook，晚到时不得把正在跑的回合改回 idle（用回合标记区分）。`attached`（订阅者 > 0）只叠加徽标，不改变基态。`exited` 以 `SessionEnd` hook 为主信号（立即置位并记退出码），500ms 轮询为无 hook 数据时的安全网；状态机幂等。
+- **状态推导**：基态由 hooks + 进程推导——`UserPromptSubmit`/`PreToolUse` → `running`（一个回合在跑）；`SessionStart`（含 `/clear`）→ `idle`（CLI 停在 prompt，不是回合）；`PermissionRequest` → `needs_input`；`Stop`/`Notification idle_prompt` → `idle`；进程死 → `exited`。`SessionStart` 是异步 hook，晚到时不得把正在跑的回合改回 idle（用回合标记区分）。**Esc 打断不发 `Stop`**（CLI 2.1.285 实测：打断不产生任何 hook；新版本 CLI 的 `Interrupt` hook 不注册，因为 2.1.285 对未知事件弹设置警告并跳过），所以回合是否结束另以 **CLI 自己的 holder 状态**为准：`~/.claude/sessions/<pid>.json` 的 `status`（`busy`/`waiting`/`idle`），优先按 pane 的 `pane_pid` 读（唯一对应这个 pane 的 CLI；会话 ID 可能因 resume 与记录不一致），拿不到 pid 时再按会话 ID 找 holder。与 transcript 轮询同频（1 s）读它，`running` 且 `turn` 的会话读到 `idle` 即结束回合（同 `Stop` 的处理：清 activity、记 `stoppedPromptId` 防迟到 `PreToolUse`）；回合开始后 2 s 内不采信，避开 CLI 写 `busy` 前的空窗。`attached`（订阅者 > 0）只叠加徽标，不改变基态。`exited` 以 `SessionEnd` hook 为主信号（立即置位并记退出码），500ms 轮询为无 hook 数据时的安全网；状态机幂等。
 - **`/clear` 漂移**：TUI 内执行 `/clear` 后 Claude Session ID 变更，metadata 过期。M1 用 30 s 轮询（仅在有 `running` 会话时）：只有当**本会话自己的 Claude Session ID 已不被存活 CLI 持有**（`/clear` 确已发生）才漂移，且不接管其他记录已拥有的对话（否则两行会显示同一份历史）。对账时以 pane 自己的 CLI holder（`~/.claude/sessions/<pane_pid>.json`）为准修正记录；重启时强制以 transcript 现状为准选 `--resume` 目标。
 - **退出**：`pane_dead` → `capture-pane -p -e` 回填 RingBuffer（若缓冲区不足）→ 记录退出码 → 保留元数据。
 - **主动关闭**（`tui.close`，A1）：只对 `running` 生效；杀 tmux、停 runtime，记录/行保留为 `exited`（已知时记退出码），可 Restart，Transcript 不动（C5）。`not_running` 表示已经退出；删除（`tui.delete`）才移除记录。
@@ -229,6 +229,7 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 | `UserPromptSubmit` | 记录 prompt；触发 `transcript.changed` |
 | `PostToolUse` / `PostToolUseFailure` | Activity；工具结果摘要；失败标记 |
 | `Stop` / `SubagentStop` | Activity=idle；turn 结束 |
+| （无 hook：读 CLI holder） | Esc 打断不发 `Stop`；`~/.claude/sessions/<pid>.json` 的 `status=idle` 结束回合（见 §5 状态推导）。`Interrupt` hook 不注册：2.1.285 不认识它，会弹设置警告 |
 | `SessionEnd` | Session 退出；清理状态 |
 | `Notification` | `notification_type=idle_prompt` → `idle`（CLI 停在提示符）；其它类型不改状态 |
 | `SessionEnd` reason `clear`/`resume` | **不退出**：更新 Claude Session ID，等待随后的 `SessionStart`（source `clear`/`resume`） |
