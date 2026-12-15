@@ -38,7 +38,7 @@ Right-click a session tab and pick **Move to side panel** or **Move to bottom pa
 
 ## The terminal
 
-The [terminal](terminal) is in the bottom panel by default, under the session and the side panel. The bottom panel resizes (drag the handle above it), maximizes (**Maximize panel** / **Restore panel**) and hides (**Hide bottom panel**). Press <kbd>Ctrl</kbd>+<kbd>`</kbd> or use the terminal button in the titlebar to show or hide it.
+The [terminal](terminal) is in the bottom panel by default, under the session and the side panel. The bottom panel resizes (drag the handle above it), maximizes (**Maximize panel** / **Restore panel**) and hides (**Hide bottom panel**). Press <kbd>Ctrl</kbd>+<kbd>`</kbd> or use the terminal button in the side panel header to show or hide it.
 
 To keep the terminal in the side panel or the main area, move its tab with the tab menu, like the Files or Git graph tab.
 

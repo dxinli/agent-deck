@@ -18,11 +18,12 @@ Khung **Đồ thị** hiển thị lịch sử commit của dự án dưới d�
 - Mỗi lần tải 200 commit. Các commit cũ hơn tải khi bạn cuộn xuống.
 - **Làm mới** tải lại đồ thị.
 - **Fetch** và menu nhánh tác động lên kho mã đang chọn. Fetch một submodule chỉ fetch các remote riêng của nó.
+- **Fetch** là nút tách: **Fetch** fetch mọi remote; mũi tên bên cạnh mở menu thao tác nhánh.
 - Commit đã di chuyển một submodule hiển thị "Submodule *đường dẫn* → *commit*" thay cho diff, kèm **Xem đồ thị của** *đường dẫn*.
 
 ## Menu nhánh {#branch-menu}
 
-Bấm **›** trên một nhánh trong popup nhánh, hoặc bấm chuột phải một nhãn nhánh, để mở các thao tác của nhánh đó. Thao tác không bao giờ dùng được thì không có (nhánh hiện tại không có Checkout, Merge hay Rebase). Một chặn tạm thời bị vô hiệu hóa và nói lý do. Mỗi thao tác hỏi trong một hộp thoại hiển thị đúng lệnh git; Hủy thì không chạy gì.
+Bấm mũi tên cạnh **Fetch** và chọn nhánh ở đầu menu (mặc định là nhánh hiện tại), hoặc bấm chuột phải một nhãn nhánh, để mở các thao tác của nhánh đó. Bộ chọn nhánh liệt kê nhánh local và từ xa kèm ô tìm kiếm; lựa chọn được giữ trong lúc khung mở. Thao tác không bao giờ dùng được thì không có (nhánh hiện tại không có Checkout, Merge hay Rebase). Một chặn tạm thời bị vô hiệu hóa và nói lý do. Mỗi thao tác hỏi trong một hộp thoại hiển thị đúng lệnh git; Hủy thì không chạy gì.
 
 - **Checkout**, hoặc **Checkout thành nhánh local mới** cho nhánh từ xa. Khi thay đổi local vướng, **Smart checkout** đề nghị mang chúng theo.
 - **Push**, **Force push…** (màu đỏ, nêu các commit bị thay thế) và **Pull** (chỉ fast-forward).

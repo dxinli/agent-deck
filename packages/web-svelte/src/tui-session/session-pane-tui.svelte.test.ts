@@ -29,10 +29,19 @@ type FakeTerm = {
   focused: number;
   fontSets: string[];
   options?: { fontFamily?: string };
+  cursorX: number;
+  cursorY: number;
+  baseY: number;
+  lines: number;
+  selectCalls: { column: number; row: number; length: number }[];
+  selStart?: { x: number; y: number };
+  selLength: number;
+  cleared: number;
+  scrolled: number[];
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [] };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [] };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
@@ -51,15 +60,52 @@ vi.mock("@xterm/xterm", () => ({
     focus() { if (this.t.parent) this.t.focused++; }
     write(d: string) { this.t.written.push(d); }
     reset() { this.t.resets++; this.t.written = []; }
-    get buffer() { return { active: { viewportY: this.t.viewportY, cursorX: 2, cursorY: 1, baseY: 0 } }; }
+    get buffer() {
+      const lines = this.t.lines;
+      return {
+        active: {
+          viewportY: this.t.viewportY,
+          cursorX: this.t.cursorX,
+          cursorY: this.t.cursorY,
+          baseY: this.t.baseY,
+          length: lines,
+          getLine: (y: number) => (y >= 0 && y < lines ? { getCell: () => ({ getWidth: () => 1 }) } : undefined),
+        },
+      };
+    }
     get modes() { return { mouseTrackingMode: this.t.mouse }; }
-    getSelectionPosition() { return this.t.selection ? { start: { x: 0, y: 0 }, end: { x: 5, y: 3 } } : undefined; }
+    getSelectionPosition() {
+      if (!this.t.selection) return undefined;
+      if (this.t.selStart) {
+        const cols = this.t.cols;
+        const start = this.t.selStart;
+        const end = start.y * cols + start.x + this.t.selLength;
+        return { start: { ...start }, end: { x: end % cols, y: Math.floor(end / cols) } };
+      }
+      return { start: { x: 0, y: 0 }, end: { x: 5, y: 3 } };
+    }
+    select(column: number, row: number, length: number) {
+      this.t.selectCalls.push({ column, row, length });
+      this.t.selection = "selected";
+      this.t.selStart = { x: column, y: row };
+      this.t.selLength = length;
+      this.t.onSel?.();
+    }
+    clearSelection() {
+      this.t.cleared++;
+      this.t.selection = "";
+      this.t.selStart = undefined;
+      this.t.selLength = 0;
+      this.t.onSel?.();
+    }
+    scrollToLine(line: number) { this.t.scrolled.push(line); }
     onSelectionChange(f: () => void) { this.t.onSel = f; }
     onScroll(f: () => void) { this.t.onScroll = f; }
     paste(s: string) { this.t.pasted.push(s); }
     getSelection() { return this.t.selection; }
     hasSelection() { return this.t.selection !== ""; }
     onData(f: (d: string) => void) { this.t.data = f; }
+    input(d: string) { this.t.data?.(d); }
     onResize(f: (s: { cols: number; rows: number }) => void) { this.t.resize = f; }
     attachCustomKeyEventHandler(f: (e: KeyboardEvent) => boolean) { this.t.key = f; }
     dispose() { this.t.disposed = true; }
@@ -199,6 +245,69 @@ it("sends typed input through terminal.input with the tui: id, and errors surfac
   xterm.all[0]!.data!("x");
   await settle();
   expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("the shell has not read");
+});
+
+it("Shift+Enter sends ESC CR (the CLI's newline) instead of a plain Enter", async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, cancelable: true });
+  expect(t.key!(shiftEnter)).toBe(false);
+  expect(shiftEnter.defaultPrevented).toBe(true);
+  await settle();
+  expect(c.sent()).toEqual([expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "\x1b\r" })]);
+  // Plain Enter stays xterm's own.
+  expect(t.key!(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", cancelable: true }))).toBe(true);
+});
+
+it("Shift+Left/Right select from the cursor and extend or shrink the selection; plain arrows stay the terminal's", async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  t.cursorX = 10; t.cursorY = 2; t.baseY = 0;
+  const shift = (key: string) => {
+    const e = new KeyboardEvent("keydown", { key, code: key, shiftKey: true, cancelable: true });
+    const handled = t.key!(e);
+    expect(e.defaultPrevented).toBe(true);
+    return handled;
+  };
+  expect(shift("ArrowLeft")).toBe(false);
+  expect(t.selectCalls.at(-1)).toEqual({ column: 9, row: 2, length: 1 });
+  expect(shift("ArrowLeft")).toBe(false);
+  expect(t.selectCalls.at(-1)).toEqual({ column: 8, row: 2, length: 2 });
+  expect(shift("ArrowRight")).toBe(false);
+  expect(t.selectCalls.at(-1)).toEqual({ column: 9, row: 2, length: 1 });
+  expect(shift("ArrowRight")).toBe(false);
+  expect(t.selection).toBe("");
+  expect(t.cleared).toBeGreaterThan(0);
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+  expect(t.key!(new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", cancelable: true }))).toBe(true);
+});
+
+it("Shift+Up/Down select across buffer lines and an existing mouse selection extends from its end", async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  t.cursorX = 2; t.cursorY = 1; t.baseY = 0; t.lines = 24;
+  const shift = (key: string) => t.key!(new KeyboardEvent("keydown", { key, code: key, shiftKey: true, cancelable: true }));
+  shift("ArrowDown");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 2, row: 1, length: 80 });
+  shift("ArrowDown");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 2, row: 1, length: 160 });
+  shift("ArrowUp");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 2, row: 1, length: 80 });
+  shift("ArrowRight");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 2, row: 1, length: 81 });
+  // A mouse selection (start 0,0, end 5,3 in the fake) is extended from its end, not restarted at the cursor.
+  t.selStart = undefined;
+  t.selLength = 0;
+  t.selection = "picked";
+  t.cursorX = 2; t.cursorY = 1;
+  shift("ArrowLeft");
+  expect(t.selectCalls.at(-1)).toEqual({ column: 0, row: 0, length: 244 });
 });
 
 it("resize goes out only while the tab is active (focusedOnly, C4)", async () => {
@@ -373,6 +482,14 @@ describe("M2 semantic side channel in the pane", () => {
     await render(fakeClient(), "connected", true, { state: "idle", hooks: "ok" });
     await flush();
     expect(el.querySelector("[data-testid=tui-session-state]")).toBeFalsy();
+  });
+
+  it("a running TUI shows the Running pill without a loading spinner", async () => {
+    await render(fakeClient(), "connected", true, { state: "running" });
+    await flush();
+    const pill = el.querySelector("[data-testid=tui-session-state]")!;
+    expect(pill.textContent?.trim()).toBe("Running");
+    expect(pill.querySelector("svg, .animate-spin")).toBeNull();
   });
 
   it("shows the display-only permission card with no answer buttons, and clears it when the card goes", async () => {

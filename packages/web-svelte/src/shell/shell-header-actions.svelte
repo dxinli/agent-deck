@@ -1,11 +1,10 @@
 <script lang="ts">
-  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel and terminal toggles (S4). The plan meter and quick open come first.
+  // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel toggle (S4). The plan meter and quick open come first.
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
@@ -13,7 +12,6 @@
   import PlanMeter from "@/composer/plan-meter.svelte";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
-  import { QUIET_PRESSED } from "@/chrome/tabs-bar";
   import { keymap } from "@/lib/runes/keymap.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
@@ -49,8 +47,5 @@
     command="panel.toggle"
   >
     {#if pn.layout.side === "left"}<PanelLeftIcon />{:else}<PanelRightIcon />{/if}
-  </IconButton>
-  <IconButton class={`max-lg:hidden ${QUIET_PRESSED}`} label={withKey(t("app.main.toggleTerminal"), specOf("terminal.toggle"))} pressed={pn.inSight("terminal")} onClick={() => app.term.toggleTerminal()} testId="terminal-toggle-titlebar" command="terminal.toggle">
-    <SquareTerminalIcon />
   </IconButton>
 {/if}

@@ -20,7 +20,7 @@ Given("I start a Haiku session with the terminal docked", async ({ page, project
   await openApp(page, daemon);
   await openProject(page, project.path);
   await prepareHaikuSession(page, project.name);
-  await page.getByTestId("terminal-toggle-titlebar").click();
+  await page.getByTestId("terminal-toggle").click();
   await expect(view(page).locator(".xterm")).toBeVisible({ timeout: 30_000 });
 });
 

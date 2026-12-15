@@ -9,7 +9,7 @@ import { isItem, isPaneRef, kindOf } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import type { DropZone, SplitRefusal } from "@web/split.ts";
 import { tabState } from "@web/store.ts";
-import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
+import { TAB_DRAG_TYPE, tuiSessionState } from "@web/tab-status.ts";
 import { flushDrafts } from "@web/use-draft.ts";
 import { canSplit, dockedHere as dockedOf, placeRefused } from "@web/workspace-layout.ts";
 import { type DockedCommand, type DockedSession, type DropAt, areaDrop, droppedPane, isPaneDrag } from "@/chrome/dock-area.ts";
@@ -137,7 +137,8 @@ export function createDocks(app: App): DocksSlice {
   const dockedProps = (a: DockArea) => ({
     sessions: dockedHere(a).map((id): DockedSession => {
       const item = app.conn.list.find((l) => l.id === id);
-      return { id, title: displayTitle(item?.title || app.conn.titles[id] || "Untitled"), cwd: app.ws.sessionOf(id)?.cwd, state: tabState(app.conn.views[id]) ?? app.ws.sessionOf(id)?.state, unread: app.tabs.unread.has(id) } as DockedSession;
+      const tuiState = app.conn.tuiStates[id]?.state ?? item?.tuiState;
+      return { id, title: displayTitle(item?.title || app.conn.titles[id] || "Untitled"), cwd: app.ws.sessionOf(id)?.cwd, state: tabState(app.conn.views[id]) ?? tuiSessionState(tuiState) ?? app.ws.sessionOf(id)?.state, unread: app.tabs.unread.has(id), tuiState } as DockedSession;
     }),
     activeSession: dockSelOf(a),
     onSelectSession: (id: string) => (app.ws.store.dispatch({ type: "pickDocked", area: a, id }), focusDockedPrompt(id)),

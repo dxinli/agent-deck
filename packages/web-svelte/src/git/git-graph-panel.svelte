@@ -5,13 +5,10 @@
   // `repoName`: names the repository in remote result and running texts. `toolbar`: first in the filter row (the repository selector).
   // `repos`, `onShowRepo`: a submodule entry of a commit that the list holds offers "Show graph of <path>".
   import ArchiveIcon from "@lucide/svelte/icons/archive";
-  import CloudDownloadIcon from "@lucide/svelte/icons/cloud-download";
-  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { GitCommit, GitCommitDetail, GitCommitResult, FsReadResult, GitFileChange, GitLogResult, GitRefsResult, GitRepo } from "@claude-ui/protocol";
   import type { RequestError } from "@web/client.ts";
-  import { ofRepo } from "@web/git-branch-model.ts";
   import { noteRefs } from "@web/git-refs.ts";
   import { emptyGraph, layoutPage, type GraphRow, type GraphState } from "@web/git-graph.ts";
   import { ALL, GRAPH_LIST_WIDTH_KEY, HEAD, INPUT, loadListWidth, PAGE, saveListWidth, short } from "@web/git-graph-panel-model.ts";
@@ -36,6 +33,7 @@
   import CommitRows from "./git-graph-panel-commit-rows.svelte";
   import CompareView from "./git-graph-panel-compare-view.svelte";
   import Details from "./git-graph-panel-details.svelte";
+  import FetchMenu from "./git-fetch-menu.svelte";
   import FileView from "./git-graph-panel-file-view.svelte";
   import GitOpResult from "./git-op-result.svelte";
   import StashSection from "./git-stash.svelte";
@@ -129,7 +127,6 @@
     freshNext = true;
     untrack(() => (reload += 1));
   });
-  const of = (x: string) => ofRepo(x, repoName);
   const filter = (skip: number) => ({ type: "git.log" as const, cwd, ...ex, skip, limit: PAGE, ...(ref !== ALL && { ref }), ...(q.author && { author: q.author }), ...(q.text && { text: q.text }) });
 
   const fetchFirst = () => {
@@ -292,19 +289,7 @@
       <input type="search" bind:value={text} placeholder={t("files.graph.textOrHash")} aria-label={t("files.graph.textOrHash")} class={cn(INPUT, "pl-8")} data-testid="graph-filter-text" />
     </label>
     <input type="search" bind:value={author} placeholder={t("files.graph.author")} aria-label={t("files.graph.author")} class={cn(INPUT, "w-32 flex-none")} data-testid="graph-filter-author" />
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      class="max-md:size-11 aria-disabled:pointer-events-none aria-disabled:opacity-50"
-      aria-disabled={!!op || notGit}
-      onclick={() => runRemote({ type: "git.fetch", cwd, ...ex }, of(t("files.graph.fetched")), `${of(t("files.graph.fetching"))}…`)}
-      title={t("files.graph.fetchAll")}
-      aria-label={t("files.graph.fetch")}
-      aria-busy={!!op}
-      data-testid="graph-fetch"
-    >
-      {#if op}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" />{:else}<CloudDownloadIcon />{/if}
-    </Button>
+    <FetchMenu {client} {cwd} {exact} {repoName} busy={!!op} {notGit} onRun={runRemote} {branches} {head} />
     <Button size="icon-sm" variant="ghost" class="max-md:size-11" aria-pressed={stashOpen} onclick={() => (stashOpen = !stashOpen)} title={t("files.graph.stashes")} aria-label={t("files.graph.stashes")} data-testid="graph-stashes">
       <ArchiveIcon />
     </Button>

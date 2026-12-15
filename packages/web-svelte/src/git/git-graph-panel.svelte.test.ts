@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { GitCommit, GitCommitDetail, GitCommitMenu } from "@claude-ui/protocol";
+import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@claude-ui/protocol";
 import type { connect } from "@web/client.ts";
 import { forgetRemoteOps } from "@web/git-remote-ops.ts";
 import { forgetRepoChoices } from "@web/repo-choice.ts";
@@ -62,7 +62,27 @@ const menuOf = (h: string): GitCommitMenu => ({
   reset: { soft: ["reset", "--soft", h], mixed: ["reset", "--mixed", h], hard: ["reset", "--hard", h] },
 });
 
-function fake(o: { log?: unknown; stamp?: string } = {}) {
+const branchInfoOf = (ref: string): GitBranchInfo => ({
+  ref,
+  local: hash(3),
+  ...(ref === "refs/heads/main" ? { checkedOut: "here" as const } : {}),
+  remote: "origin",
+  remoteRef: "refs/heads/main",
+  tracking: "refs/remotes/origin/main",
+  trackingHash: hash(2),
+  upstream: "origin/main",
+  ahead: 1,
+  behind: 0,
+  push: ["push", "origin", "refs/heads/main:refs/heads/main"],
+  forcePush: ["push", `--force-with-lease=refs/heads/main:${hash(2)}`, "origin", "refs/heads/main:refs/heads/main"],
+  pull: ["pull", "--no-rebase", "--ff-only", "origin", "refs/heads/main"],
+  headRef: "refs/heads/main",
+  headHash: hash(3),
+  merge: ["merge", "--no-edit", ref],
+  rebase: ["rebase", ref],
+});
+
+function fake(o: { log?: unknown; stamp?: string; branches?: string[]; detached?: boolean } = {}) {
   const sent: Req[] = [];
   const request = vi.fn(async (m: Req) => {
     sent.push(m);
@@ -71,7 +91,7 @@ function fake(o: { log?: unknown; stamp?: string } = {}) {
         if (o.log !== undefined) return { log: o.log };
         const text = m.text as string | undefined;
         const commits = text ? COMMITS.filter((c) => c.subject.includes(text) || c.hash.startsWith(text)) : COMMITS;
-        return { log: { commits, more: false, branches: ["refs/heads/main", "refs/remotes/origin/main"], head: "refs/heads/main", refs: o.stamp ?? "s1" } };
+        return { log: { commits, more: false, branches: o.branches ?? ["refs/heads/main", "refs/remotes/origin/main"], ...(o.detached ? {} : { head: "refs/heads/main" }), refs: o.stamp ?? "s1" } };
       }
       case "git.refs":
         return { refs: o.stamp ?? "s1" };
@@ -79,6 +99,8 @@ function fake(o: { log?: unknown; stamp?: string } = {}) {
         return { commit: detailOf(COMMITS.find((c) => c.hash === m.hash)!) };
       case "git.commitMenu":
         return { commitMenu: menuOf(m.hash!) };
+      case "git.branch":
+        return { branch: branchInfoOf(String(m.ref)) };
       case "git.repos":
         return { repos: [{ path: "/p", rel: ".", kind: "main" }] };
       case "git.stashList":
@@ -230,6 +252,92 @@ it("Fetch sends git.fetch and the graph reloads with fresh after it", async () =
   await settle();
   expect(c.sent.find((m) => m.type === "git.fetch")).toMatchObject({ cwd: "/p" });
   expect(logs(c).at(-1)).toMatchObject({ fresh: true });
+});
+
+const openFetchMenu = async () => {
+  q("graph-fetch-menu")!.click();
+  await settle();
+  await new Promise((r) => setTimeout(r, 50));
+  await settle();
+};
+const fetchItems = () => [...(q("graph-fetch-popover")?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((i) => i.textContent!.replace(/\s+/g, " ").trim());
+const fetchBranchRows = () => [...document.querySelectorAll<HTMLElement>("[data-testid=graph-fetch-branch-row]")].map((r) => r.textContent!.trim());
+const closeFetchMenu = async () => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle();
+  await new Promise((r) => setTimeout(r, 300));
+  await settle();
+};
+
+it("the Fetch split button labels Fetch and its chevron opens the branch actions of HEAD", async () => {
+  const c = fake();
+  await mountPanel(c);
+  expect(q("graph-fetch")!.textContent).toContain("Fetch");
+  await openFetchMenu();
+  expect(q("graph-fetch-popover")).not.toBeNull();
+  expect(q("graph-fetch-branch")!.textContent).toContain("main");
+  expect(fetchItems()).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
+  expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
+});
+
+it("the Fetch dropdown changes the branch its actions apply to and remembers the choice; remote branches offer Checkout only", async () => {
+  const c = fake({ branches: ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] });
+  await mountPanel(c);
+  await openFetchMenu();
+  await click(q("graph-fetch-branch"));
+  const input = q<HTMLInputElement>("graph-fetch-branch-search")!;
+  expect(input).not.toBeNull();
+  expect(fetchBranchRows()).toEqual(["main", "feature"]);
+  await typeInto(input, "feat");
+  expect(fetchBranchRows()).toEqual(["feature"]);
+  await click(q("graph-fetch-branch-row"));
+  expect(q("graph-fetch-branch-search")).toBeNull();
+  expect(q("graph-fetch-branch")!.textContent).toContain("feature");
+  expect(fetchItems()).toEqual(["Checkout", "Push", "Force push…", "Pull", "Merge into main…", "Rebase main onto feature…", "New branch from feature…"]);
+  expect(c.sent.filter((m) => m.type === "git.branch").at(-1)).toMatchObject({ ref: "refs/heads/feature" });
+  await click(q("graph-fetch-branch"));
+  await click(q("graph-fetch-remote-group"));
+  expect(fetchBranchRows()).toEqual(["main", "feature", "origin/main"]);
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/remotes/origin/main']")!);
+  expect(fetchItems()).toEqual(["Checkout as new local branch", "New branch from origin/main…"]);
+  await closeFetchMenu();
+  expect(q("graph-fetch-popover")).toBeNull();
+  await openFetchMenu();
+  expect(q("graph-fetch-branch")!.textContent).toContain("origin/main");
+});
+
+it("with detached HEAD the Fetch dropdown asks to pick a branch before showing actions", async () => {
+  const c = fake({ detached: true });
+  await mountPanel(c);
+  await openFetchMenu();
+  expect(q("graph-fetch-no-branch")).not.toBeNull();
+  expect(fetchItems()).toEqual([]);
+  await click(q("graph-fetch-branch"));
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/heads/main']")!);
+  expect(q("graph-fetch-branch")!.textContent).toContain("main");
+  expect(fetchItems()).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
+});
+
+it("an action from the Fetch dropdown closes it and runs for the chosen branch", async () => {
+  const c = fake({ branches: ["refs/heads/main", "refs/heads/feature"] });
+  await mountPanel(c);
+  await openFetchMenu();
+  await click(q("graph-fetch-branch"));
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/heads/feature']")!);
+  await click(q("branch-push"));
+  await new Promise((r) => setTimeout(r, 300));
+  await settle();
+  expect(q("graph-fetch-popover")).toBeNull();
+  expect(q("git-push-dialog")).not.toBeNull();
+  await click(q("git-push-confirm"));
+  expect(c.sent.find((m) => m.type === "git.push")).toMatchObject({ ref: "refs/heads/feature" });
+  await openFetchMenu();
+  expect(q("graph-fetch-branch")!.textContent).toContain("feature");
+  await click(q("branch-checkout"));
+  await new Promise((r) => setTimeout(r, 300));
+  await settle();
+  expect(q("graph-fetch-popover")).toBeNull();
+  expect(c.sent.find((m) => m.type === "git.checkout")).toMatchObject({ ref: "refs/heads/feature" });
 });
 
 it("GraphPane: without a repository list it says Loading graph… and reads nothing", async () => {

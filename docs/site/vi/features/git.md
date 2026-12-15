@@ -48,7 +48,7 @@ Nếu bước tiếp theo lại dừng, banner vẫn còn và hiển thị "Dừ
 
 ## Merge và rebase {#merge-and-rebase}
 
-Mở menu nhánh của Đồ thị Git (popup nhánh, hoặc bấm chuột phải một nhãn nhánh): **Merge vào** *hiện tại*… và **Rebase** *hiện tại* **lên** *nhánh*…. Một hộp thoại cho biết điều sẽ xảy ra. Hủy thì không chạy gì. Xung đột làm thao tác dừng: xử lý ở Thay đổi (xem trên). Rebase ghi lại các commit của nhánh hiện tại.
+Mở menu nhánh của Đồ thị Git (menu Fetch, hoặc bấm chuột phải một nhãn nhánh): **Merge vào** *hiện tại*… và **Rebase** *hiện tại* **lên** *nhánh*…. Một hộp thoại cho biết điều sẽ xảy ra. Hủy thì không chạy gì. Xung đột làm thao tác dừng: xử lý ở Thay đổi (xem trên). Rebase ghi lại các commit của nhánh hiện tại.
 
 Nhánh hiện tại không có mục Checkout, Merge hay Rebase. Một chặn tạm thời (ví dụ merge chưa xong) vô hiệu hóa mục đó và nói lý do.
 

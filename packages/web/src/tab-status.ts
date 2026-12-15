@@ -38,6 +38,10 @@ export type TabInfo = {
 
 export type TabStatus = "new" | "running" | "needs_input" | "unread" | "idle";
 
+/** A TUI Session's state for its tab and sidebar row: the live hook state mapped to SessionState (exited → closed). */
+export const tuiSessionState = (state: "running" | "needs_input" | "idle" | "exited" | undefined): SessionState | undefined =>
+  state === undefined ? undefined : state === "exited" ? "closed" : state;
+
 export const status = (id: string, t: TabInfo): TabStatus =>
   id === NEW_TAB ? "new" : t.state === "running" ? "running" : t.state === "needs_input" ? "needs_input" : t.unread ? "unread" : "idle";
 

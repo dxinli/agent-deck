@@ -12,6 +12,7 @@ import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, loadSidebarView, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
 import { sameSet } from "@web/stable.ts";
 import { tabState } from "@web/store.ts";
+import { tuiSessionState } from "@web/tab-status.ts";
 import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanupTargets, loadAutoClose, saveAutoClose, type AutoClose, type CleanupContext, type CleanupRule, type TabFacts } from "@web/tab-cleanup.ts";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "@web/tab-grouping.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
@@ -199,7 +200,9 @@ export function createTabs(app: App): TabsSlice {
     if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
     const item = app.conn.list.find((l) => l.id === id);
     const raw = item?.title || app.conn.titles[id] || "Untitled";
-    return { title: displayTitle(raw), titleLoading: titleLoading(raw, app.send.prompted.has(id)), cwd: s?.cwd, ...groupInfo, engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, state: tabState(app.conn.views[id]) ?? s?.state, unread: unread.current.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: app.asides.compactGateFor(id, item?.state), mode: item?.mode ?? s?.mode, tuiState: app.conn.tuiStates[id]?.state ?? item?.tuiState, externalTui: item?.externalTui };
+    // A TUI Session's live state comes from its hook channel, not the list row: the tab icon (running spinner, needs input) follows it.
+    const tuiState = app.conn.tuiStates[id]?.state ?? item?.tuiState;
+    return { title: displayTitle(raw), titleLoading: titleLoading(raw, app.send.prompted.has(id)), cwd: s?.cwd, ...groupInfo, engine: engineOf(s ?? {}), worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, state: tabState(app.conn.views[id]) ?? tuiSessionState(tuiState) ?? s?.state, unread: unread.current.has(id), archived: item?.archived, transcript: item?.transcript, compactGate: app.asides.compactGateFor(id, item?.state), mode: item?.mode ?? s?.mode, tuiState, externalTui: item?.externalTui };
   }
 
   // ---- close
