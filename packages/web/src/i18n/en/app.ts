@@ -991,6 +991,7 @@ export default {
   "tui.closed": "Session closed; Resume continues it.",
     "tui.resumeBusy": "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI.",
   "tui.resumeMissing": "No transcript of that conversation in this folder.",
+  "tui.resumeNotExited": "This session is already running.",
   "tui.external": "Terminal",
   "tui.externalNotice": "This conversation is running in a terminal outside claude-ui. It is shown read-only here; exit it first to continue in a TUI session.",
   "tui.externalExited": "This terminal conversation has exited. Continue in TUI resumes it here.",

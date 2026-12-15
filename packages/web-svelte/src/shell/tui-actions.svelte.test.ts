@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle } from "./app-test-utils.svelte.ts";
+import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 // R15 in the whole shell: a TUI Session row's Rename, Restart and Delete reach the TUI registry operations (tui.rename /
 // tui.restart / tui.delete), never the SDK transcript ones (session.rename / session.delete), and the Delete dialog says
@@ -169,10 +169,11 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo" }));
   });
 
-it("Continue in TUI re-keys the SDK session's open tab in place and opens the terminal (the client that asked)", async () => {
+  it("Continue in TUI from the SDK header re-keys the open tab in place and opens the terminal (the client that asked)", async () => {
     showList("sdk");
     const sdkRow = { ...base("33333333-3333-3333-3333-333333333333", "Sdk resume"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;
     replies["session.list"] = { sessions: [row, sdkRow], projects: ["/p/demo"] };
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: sdkRow };
     // The real daemon broadcasts the reverse handoff before it replies; the requesting client runs the same move.
     replies["tui.create"] = () => {
       replies["session.list"] = { sessions: [row], projects: ["/p/demo"] };
@@ -183,7 +184,10 @@ it("Continue in TUI re-keys the SDK session's open tab in place and opens the te
     page = renderApp();
     await settle();
     expect(document.querySelector(`[data-tab-id="${sdkRow.id}"]`)).toBeTruthy();
-    await menuOpen("Sdk resume");
+    const trigger = document.querySelector<HTMLElement>('[data-testid="session-header-menu"]')!;
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle(0);
+    await settle(0);
     document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!.click();
     flushSync();
     await settle(0);
@@ -197,31 +201,24 @@ it("Continue in TUI re-keys the SDK session's open tab in place and opens the te
     expect(asks().some((m) => m.type === "session.subscribe" && m.sessionId === row.id)).toBe(false);
   });
 
-  it("Continue in TUI on an external row opens the new tab and closes the read-only one", async () => {
-    showList("tui");
-    const ext = { ...base("44444444-4444-4444-4444-444444444444", "Tailscale"), externalTui: true, tuiState: "exited" as const, state: "idle" as const, transcript: true };
-    const created = base("55555555-5555-5555-5555-555555555555", "Tailscale", { state: "running" });
-    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
-    // The daemon replaces the external row with the TUI record (one conversation, one row).
-    replies["tui.create"] = () => {
-      replies["session.list"] = { sessions: [created], projects: ["/p/demo"] };
-      sessionsChanged({ type: "sessions.changed" });
-      return { session: created };
-    };
-    location.hash = `#${ext.id}`;
+  it("Continue in TUI from the SDK header shows a readable mapped error on a daemon refusal", async () => {
+    showList("sdk");
+    const sdkRow = { ...base("44444444-4444-4444-4444-444444444444", "Sdk busy"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;
+    replies["session.list"] = { sessions: [row, sdkRow], projects: ["/p/demo"] };
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: sdkRow };
+    replies["tui.create"] = () => Promise.reject(Object.assign(new Error("that conversation is running in a terminal or another CLI; exit it first"), { code: "session_running" }));
+    location.hash = `#${sdkRow.id}`;
     page = renderApp();
     await settle();
-    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeTruthy();
-    await menuOpen("Tailscale");
+    const trigger = document.querySelector<HTMLElement>('[data-testid="session-header-menu"]')!;
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle(0);
+    await settle(0);
     document.querySelector<HTMLElement>('[data-testid="action-open-tui"]')!.click();
     flushSync();
-    await settle(0);
     await settle();
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", resumeSessionId: ext.id, userTitle: true }));
-    // The adopted conversation shows in its new TUI tab; the old external tab is gone.
-    expect(location.hash).toBe(`#${created.id}`);
-    expect(document.querySelector(`[data-tab-id="${created.id}"]`)).toBeTruthy();
-    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+    expect(page.el.textContent).toContain("That conversation is running in a terminal or another CLI; exit it first, then continue in TUI.");
+    expect(location.hash).toBe(`#${sdkRow.id}`);
   });
 
   it("Rename sends tui.rename with the title as `name`", async () => {
@@ -317,61 +314,44 @@ it("Continue in TUI re-keys the SDK session's open tab in place and opens the te
 
 describe("Continue in SDK (GH-17)", () => {
   const disabled = (n: HTMLElement) => n.hasAttribute("data-disabled") || n.getAttribute("aria-disabled") === "true";
-  const EXTERNAL = "33333333-3333-3333-3333-333333333333";
-  const externalRow = (state: "exited" | "running"): SessionListItem =>
-    ({
-      ...base(EXTERNAL, "External one"),
-      mode: "tui",
-      externalTui: true,
-      tuiState: state,
-      state: state === "exited" ? "idle" : state,
-      transcript: true,
-    }) as SessionListItem;
+  const openTuiHeader = async () => {
+    document.querySelector<HTMLElement>('[data-testid="tui-header-menu"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    await settle(0);
+    await settle(0);
+  };
 
-  it("appears for an exited terminal row and sends tui.handoff", async () => {
+  it("the owned TUI header offers Continue in SDK once exited, sends tui.handoff and shows the SDK session", async () => {
     showList("tui");
+    const to = sdkRow("77777777-7777-7777-7777-777777777777", "After");
     replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
+    replies["tui.handoff"] = () => {
+      replies["session.list"] = { sessions: [to], projects: ["/p/demo"] };
+      sessionsChanged({ type: "sessions.changed", handoff: { from: row.id, to: to.id } });
+      return { sessionId: to.id };
+    };
+    location.hash = `#${row.id}`;
     page = renderApp();
     await settle();
-    await menuOpen("Demo tui");
+    await openTuiHeader();
     const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
     expect(item.textContent).toContain("Continue in SDK");
     expect(disabled(item)).toBe(false);
     item.click();
     flushSync();
     await settle(0);
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.handoff", sessionId: row.id }));
-  });
-
-  it("the asking client opens the session it handed off to when the source tab was closed", async () => {
-    showList("tui");
-    const to = sdkRow("77777777-7777-7777-7777-777777777777", "After");
-    replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
-    // The daemon broadcasts the handoff and lists the SDK row; the reply names the new owner.
-    replies["tui.handoff"] = () => {
-      replies["session.list"] = { sessions: [to], projects: ["/p/demo"] };
-      sessionsChanged({ type: "sessions.changed", handoff: { from: row.id, to: to.id } });
-      return { sessionId: to.id };
-    };
-    page = renderApp();
-    await settle();
-    await menuOpen("Demo tui");
-    document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!.click();
-    flushSync();
-    await settle(0);
     await settle();
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.handoff", sessionId: row.id }));
-    // The SDK session the handoff created is shown, not just listed.
     expect(location.hash).toBe(`#${to.id}`);
     expect(document.querySelector(`[data-tab-id="${to.id}"]`)).toBeTruthy();
   });
 
-  it("is disabled with a reason while the terminal runs; a click sends nothing", async () => {
+  it("the owned TUI header disables Continue in SDK with a reason while the terminal runs; a click sends nothing", async () => {
     showList("tui");
     replies["session.list"] = { sessions: [{ ...row, state: "running", tuiState: "running" }], projects: ["/p/demo"] };
+    location.hash = `#${row.id}`;
     page = renderApp();
     await settle();
-    await menuOpen("Demo tui");
+    await openTuiHeader();
     const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
     expect(disabled(item)).toBe(true);
     expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Close the session first");
@@ -379,54 +359,6 @@ describe("Continue in SDK (GH-17)", () => {
     flushSync();
     await settle(0);
     expect(asks().some((m) => m.type === "tui.handoff")).toBe(false);
-  });
-
-  it("an external row offers Continue in SDK once its terminal exited; the row stays read-only otherwise", async () => {
-    showList("tui");
-    const external = externalRow("exited");
-    replies["session.list"] = { sessions: [external], projects: ["/p/demo"] };
-    page = renderApp();
-    await settle();
-    await menuOpen("External one");
-    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
-    expect(item.textContent).toContain("Continue in SDK");
-    expect(disabled(item)).toBe(false);
-    // No Resume / Close session / Delete: the terminal owns the conversation.
-    expect(document.querySelector('[data-testid="action-restart"]')).toBeFalsy();
-    expect(document.querySelector('[data-testid="action-close-session"]')).toBeFalsy();
-    expect(document.querySelector('[data-testid="action-delete"]')).toBeFalsy();
-    item.click();
-    flushSync();
-    await settle(0);
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.handoff", sessionId: EXTERNAL }));
-  });
-
-  it("an external row with a live terminal disables Continue in SDK and sends nothing", async () => {
-    showList("tui");
-    replies["session.list"] = { sessions: [externalRow("running")], projects: ["/p/demo"] };
-    page = renderApp();
-    await settle();
-    await menuOpen("External one");
-    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
-    expect(disabled(item)).toBe(true);
-    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Exit the terminal first");
-    item.click();
-    flushSync();
-    await settle(0);
-    expect(asks().some((m) => m.type === "tui.handoff")).toBe(false);
-  });
-
-  it("an external handoff refusal shows readable copy naming the live terminal", async () => {
-    showList("tui");
-    replies["session.list"] = { sessions: [externalRow("exited")], projects: ["/p/demo"] };
-    replies["tui.handoff"] = () => Promise.reject(Object.assign(new Error("running in a terminal"), { code: "terminal_running" }));
-    page = renderApp();
-    await settle();
-    await menuOpen("External one");
-    document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!.click();
-    flushSync();
-    await settle();
-    expect(page.el.textContent).toContain("That conversation is running in a terminal or another CLI; exit it first.");
   });
 
   it("a client that did not ask follows the broadcast: the open tab and the URL hash re-key in place", async () => {
@@ -468,5 +400,309 @@ describe("Continue in TUI follows the reverse handoff broadcast (GH-20)", () => 
     expect(document.querySelector(`[data-tab-id="${from.id}"]`)).toBeFalsy();
     // The reverse direction must not fall back to the SDK path (that would restore a terminal-owned history).
     expect(asks().some((m) => m.type === "session.subscribe" && m.sessionId === to.id)).toBe(false);
+  });
+});
+
+describe("Clicking an external terminal row (GH-39)", () => {
+  const EXTERNAL = "44444444-4444-4444-4444-444444444444";
+  const CREATED = "55555555-5555-5555-5555-555555555555";
+  const externalRow = (state: "exited" | "running"): SessionListItem =>
+    ({
+      ...base(EXTERNAL, "Tailscale"),
+      externalTui: true,
+      tuiState: state,
+      state: state === "exited" ? "idle" : state,
+      transcript: true,
+    }) as SessionListItem;
+  const clickRow = (id: string) => {
+    rowEl(id)!.click();
+    flushSync();
+  };
+
+  it("running: opens the read-only transcript tab with the external notice, no create, and no header menu", async () => {
+    showList("tui");
+    const ext = externalRow("running");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    clickRow(ext.id);
+    await settle();
+    expect(location.hash).toBe(`#${ext.id}`);
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeTruthy();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy(), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
+  });
+
+  it("lists external rows only in the TUI list", async () => {
+    const ext = externalRow("running");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    showList("sdk");
+    page = renderApp();
+    await settle();
+    expect(rowEl(ext.id)).toBeNull();
+    page.unmount();
+    showList("tui");
+    page = renderApp();
+    await settle();
+    expect(rowEl(ext.id)).toBeTruthy();
+  });
+
+  it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
+    showList("tui");
+    const ext = externalRow("exited");
+    const created = base(CREATED, "Tailscale", { state: "running" });
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    let finish!: () => void;
+    replies["tui.create"] = () =>
+      new Promise((resolve) => {
+        finish = () => {
+          replies["session.list"] = { sessions: [created], projects: ["/p/demo"] };
+          sessionsChanged({ type: "sessions.changed" });
+          resolve({ session: created });
+        };
+      });
+    page = renderApp();
+    await settle();
+    clickRow(ext.id);
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: ext.id, userTitle: true }),
+    ]);
+    // No read-only tab opens while adoption is in flight.
+    expect(location.hash).not.toBe(`#${ext.id}`);
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+    const row = rowEl(ext.id)!;
+    expect(row.getAttribute("aria-busy")).toBe("true");
+    expect(row.querySelector(".animate-spin")).not.toBeNull();
+    // Repeated clicks are ignored.
+    row.click();
+    row.click();
+    flushSync();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.create")).toHaveLength(1);
+    finish();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toHaveLength(1);
+    expect(location.hash).toBe(`#${created.id}`);
+    expect(document.querySelector(`[data-tab-id="${created.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+  });
+
+  it("exited: success opens the new TUI tab and closes the open read-only external tab", async () => {
+    showList("tui");
+    const ext = externalRow("exited");
+    const created = base(CREATED, "Tailscale", { state: "running" });
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    replies["tui.create"] = () => {
+      replies["session.list"] = { sessions: [created], projects: ["/p/demo"] };
+      sessionsChanged({ type: "sessions.changed" });
+      return { session: created };
+    };
+    location.hash = `#${ext.id}`;
+    page = renderApp();
+    await settle();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeTruthy();
+    clickRow(ext.id);
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: ext.id, userTitle: true }));
+    expect(location.hash).toBe(`#${created.id}`);
+    expect(document.querySelector(`[data-tab-id="${created.id}"]`)).toBeTruthy();
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+  });
+
+  it.each([
+    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI."],
+    ["no_transcript", "No transcript of that conversation in this folder."],
+    ["busy", "Another action on this session is in progress; try again."],
+  ])("exited: failure (%s) shows the mapped error, refreshes the list and opens no tab", async (code, message) => {
+    showList("tui");
+    const ext = externalRow("exited");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    replies["tui.create"] = () => Promise.reject(Object.assign(new Error("raw daemon detail"), { code }));
+    page = renderApp();
+    await settle();
+    const listsBefore = asks().filter((m) => m.type === "session.list").length;
+    clickRow(ext.id);
+    await settle();
+    await settle();
+    expect(page.el.textContent).toContain(message);
+    expect(asks().filter((m) => m.type === "session.list").length).toBeGreaterThan(listsBefore);
+    expect(location.hash).toBe("");
+    expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();
+    expect(document.querySelector(`[data-tab-id="${CREATED}"]`)).toBeFalsy();
+    expect(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden")).toBe(true);
+    expect(rowEl(ext.id)!.getAttribute("aria-busy")).toBeNull();
+  });
+});
+
+describe("sidebar row click on a TUI Session (GH-38)", () => {
+  const exited = () => ({ ...row, state: "closed", tuiState: "exited" });
+  let finishRestart: ((v: unknown) => void) | undefined;
+  const pendingRestart = () => {
+    finishRestart = undefined;
+    replies["tui.restart"] = () => new Promise((r) => (finishRestart = r));
+  };
+
+  it("clicking an exited owned TUI row resumes it directly, shows busy, ignores repeated clicks, and opens the tab only on success", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    pendingRestart();
+    page = renderApp();
+    await settle();
+    const item = () => rowEl(row.id)!;
+    item().click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    // No tab before the restart answers.
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeFalsy();
+    expect(item().getAttribute("aria-busy")).toBe("true");
+    expect(item().textContent).toContain("Resuming…");
+    // A second click while pending sends nothing.
+    item().click();
+    flushSync();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.restart")).toHaveLength(1);
+    finishRestart!({ session: { ...exited(), state: "running" }, resumed: true });
+    await settle();
+    await settle();
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeTruthy();
+    expect(item().getAttribute("aria-busy")).toBeNull();
+  });
+
+  it.each([
+    ["no_transcript", "No transcript of that conversation in this folder."],
+    ["busy", "Another action on this session is in progress; try again."],
+    ["not_exited", "This session is already running."],
+    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI."],
+  ])("a failed Resume (%s) opens no tab, shows the mapped error, refreshes the list, and clears the busy row", async (code, text) => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("daemon detail"), { code }));
+    page = renderApp();
+    await settle();
+    const beforeLists = asks().filter((m) => m.type === "session.list").length;
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    await settle(0);
+    expect(asks().filter((m) => m.type === "tui.restart")).toHaveLength(1);
+    expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeFalsy();
+    expect(location.hash).not.toBe(`#${row.id}`);
+    expect(page.el.textContent).toContain(text);
+    expect(asks().filter((m) => m.type === "session.list").length).toBeGreaterThan(beforeLists);
+    expect(rowEl(row.id)!.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it.each(["running", "needs_input", "idle"] as const)("clicking a %s owned TUI row still opens its tab without restarting it", async (st) => {
+    showList("tui");
+    const live = { ...row, state: st, tuiState: st };
+    replies["session.list"] = { sessions: [live], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("an exited row whose tab is already open resumes it and focuses that tab", async () => {
+    showList("tui");
+    const other = base("33333333-3333-3333-3333-333333333333", "Other tui", { state: "running", tuiState: "running" });
+    replies["session.list"] = { sessions: [exited(), other], projects: ["/p/demo"] };
+    replies["tui.restart"] = { session: { ...exited(), state: "running" }, resumed: true };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(tabIds(document)).toContain(row.id);
+    // Another tab is active first.
+    rowEl(other.id)!.click();
+    flushSync();
+    await settle();
+    expect(location.hash).toBe(`#${other.id}`);
+    // Clicking the exited row resumes it; its existing tab is focused, not duplicated.
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document).filter((id) => id === row.id)).toHaveLength(1);
+  });
+
+  it("a URL/deep link to an exited TUI row opens its tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("the command palette opens an exited TUI row's tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    await settle(0);
+    const option = [...document.querySelectorAll<HTMLElement>('[data-testid="palette"] [role="option"]')].find((o) => o.textContent?.includes("Demo tui"));
+    expect(option).toBeTruthy();
+    option!.click();
+    flushSync();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(location.hash).toBe(`#${row.id}`);
+    expect(tabIds(document)).toContain(row.id);
+  });
+
+  it("a notification open of an exited TUI row opens its tab without resuming it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    let onMessage: ((e: MessageEvent) => void) | undefined;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { addEventListener: (type: string, fn: (e: MessageEvent) => void) => type === "message" && (onMessage = fn), removeEventListener() {} },
+    });
+    try {
+      page = renderApp();
+      await settle();
+      expect(onMessage).toBeTruthy();
+      onMessage!({ data: { type: "open", sessionId: row.id } } as MessageEvent);
+      flushSync();
+      await settle();
+      expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+      expect(location.hash).toBe(`#${row.id}`);
+      expect(tabIds(document)).toContain(row.id);
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
+  it("reopening a closed tab of an exited TUI row does not resume it", async () => {
+    showList("tui");
+    replies["session.list"] = { sessions: [exited()], projects: ["/p/demo"] };
+    location.hash = `#${row.id}`;
+    page = renderApp();
+    await settle();
+    expect(tabIds(document)).toContain(row.id);
+    document.querySelector<HTMLElement>(`[data-tab-id="${row.id}"] [data-testid="tab-close"]`)!.click();
+    flushSync();
+    await settle();
+    expect(tabIds(document)).not.toContain(row.id);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "T", code: "KeyT", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    flushSync();
+    await settle();
+    expect(tabIds(document)).toContain(row.id);
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
   });
 });

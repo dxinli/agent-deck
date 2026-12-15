@@ -63,6 +63,8 @@
     compactGate?: (s: SessionListItem) => QuickCompactGate | undefined;
     /** Title still a placeholder after a prompt (GH-133): the row shows a skeleton. */
     titleLoading?: (s: SessionListItem) => boolean;
+    /** An implicit Resume or external-terminal adoption on a row: it shows busy and ignores clicks. */
+    resuming?: (s: SessionListItem) => boolean;
     unread: Set<string>;
     activeId?: string;
     onOpen: (id: string) => void;
@@ -106,7 +108,7 @@
   }
 
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onWorkers, onCopy, onArchiveIdle }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, state: stateOf, compactGate, titleLoading, resuming, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onWorkers, onCopy, onArchiveIdle }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -525,6 +527,7 @@
     st={stateOf(x)}
     compactGate={compactGate?.(x)}
     loading={!!titleLoading?.(x)}
+    resuming={!!resuming?.(x)}
     unread={unread.has(x.id)}
     active={x.id === activeId}
     renaming={renaming === x.id}
