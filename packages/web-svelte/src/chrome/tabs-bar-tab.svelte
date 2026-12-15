@@ -1,5 +1,6 @@
 <script lang="ts">
   // A strip tab: status icon + title + close button, its context menu (move, close, bulk closes, pin, split, clean up).
+  // The new-session tab's pencil edits the draft's name, which the session it creates takes.
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import Columns2Icon from "@lucide/svelte/icons/columns-2";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
@@ -171,11 +172,19 @@
               pinned ? "justify-center px-0" : "pr-7 pl-1.5",
               active ? "text-foreground" : "text-muted-foreground",
             )}
-            onclick={(e) => onSelect(id, e.detail > 0)}
+            onclick={(e) => {
+              // The new-session tab's pencil opens its title editor; the session exists only once the first prompt is sent.
+              if (id === NEW_TAB && (e.target as Element | null)?.closest?.('[data-testid="tab-new-name"]')) return onAction("rename-inline");
+              onSelect(id, e.detail > 0);
+            }}
             onkeydown={m.onkeydown}
-            ondblclick={() => session && t.transcript !== false && onAction("rename-inline")}
+            ondblclick={() => (id === NEW_TAB || (session && t.transcript !== false)) && onAction("rename-inline")}
           >
-            <TabLead {s} {t} />
+            {#if id === NEW_TAB}
+              <span class="flex shrink-0 items-center" data-testid="tab-new-name" title={tr("sidebar.action.rename")}><TabLead {s} {t} /></span>
+            {:else}
+              <TabLead {s} {t} />
+            {/if}
             {#if t.mode === "tui" && !pinned}
               <ModeBadge />
             {/if}

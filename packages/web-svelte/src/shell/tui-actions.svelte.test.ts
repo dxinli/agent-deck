@@ -169,6 +169,27 @@ describe("TUI actions in the shell (R15)", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo" }));
   });
 
+  it("a name typed in the new-session tab names the TUI session", async () => {
+    page = renderApp();
+    await settle();
+    await newSessionIn("/p/demo");
+    document.querySelector<HTMLElement>('[data-tab-id="new"] [data-testid="tab-new-name"]')!.click();
+    flushSync();
+    await settle(0);
+    const input = document.querySelector<HTMLInputElement>('[data-testid="rename-input"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Sprint notes");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle(0);
+    expect(document.querySelector('[data-tab-id="new"]')?.textContent).toContain("Sprint notes");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Sprint notes" }));
+    // tui.rename makes it a user title: a /clear in the terminal then keeps it.
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.rename", sessionId: row.id, name: "Sprint notes" }));
+  });
+
   it("Continue in TUI from the SDK header re-keys the open tab in place and opens the terminal (the client that asked)", async () => {
     showList("sdk");
     const sdkRow = { ...base("33333333-3333-3333-3333-333333333333", "Sdk resume"), mode: "sdk" as const, transcript: true, terminalId: undefined } as SessionListItem;

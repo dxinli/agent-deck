@@ -14,7 +14,7 @@ import type { PermissionAnswer } from "@web/permission-logic.ts";
 import { draftStart, lastUsedOf, overridesOf } from "@web/project-settings.ts";
 import { readDataUrl } from "@web/read-images.ts";
 import { offer, streak } from "@web/recommendations.ts";
-import { loadSidebarView, VIEW_EVENT, type SidebarKind } from "@web/sessions.ts";
+import { loadSidebarView, patchSession, VIEW_EVENT, type SidebarKind } from "@web/sessions.ts";
 import { shownState, type SessionView } from "@web/store.ts";
 import { MODE_KEYS } from "@web/toolbar-options.ts";
 import { NEW_TAB } from "@web/tabs.ts";
@@ -29,6 +29,8 @@ import { raf, watch } from "./runes.svelte.ts";
 export function createSend(app: App): SendSlice {
   let optimistic = $state.raw<Record<string, Pending[]>>({});
   let draftCwd = $state.raw<string>();
+  /** The new-session tab's name, typed in its pencil editor: the session created from the draft takes it. */
+  let draftTitle = $state.raw<string>();
   // The new-session card's form and the sidebar list are one kind state (SESSION-KINDS §8): the card renders by it and its
   // switch writes it, so a draft carries no kind of its own.
   let sidebarKind = $state.raw<SidebarKind>(loadSidebarView().kind);
@@ -112,7 +114,10 @@ export function createSend(app: App): SendSlice {
   watch(
     () => app.ws.tabs.includes(NEW_TAB),
     () => {
-      if (!app.ws.tabs.includes(NEW_TAB)) pick = NEW_DRAFT;
+      if (!app.ws.tabs.includes(NEW_TAB)) {
+        pick = NEW_DRAFT;
+        draftTitle = undefined;
+      }
     },
   );
   // A /clear that ended without moving the tab (it failed, or was a no-op): the queued prompts go to the session they were typed in.
@@ -299,7 +304,16 @@ export function createSend(app: App): SendSlice {
   /** M0: a TUI Session starts in tmux (the real Claude Code TUI in the browser). The card's launch block only starts it:
    *  nothing is sent on the user's behalf, and the terminal takes the first prompt (R16/C1). */
   async function createTuiSession(cwd: string) {
-    const session = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: baseName(cwd), cwd });
+    const title = draftTitle;
+    const session = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: title || baseName(cwd), cwd });
+    // A new TUI Session's custom name is only a default until tui.rename marks it user-set (/clear keeps it).
+    if (title) {
+      draftTitle = undefined;
+      app.conn.titles = { ...app.conn.titles, [session.session.id]: title };
+      client()
+        .request({ type: "tui.rename", sessionId: session.session.id, name: title })
+        .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
+    }
     app.conn.infos = { ...app.conn.infos, [session.session.id]: session.session };
     void app.conn.refreshList();
     app.ws.openUi(session.session.id);
@@ -338,7 +352,17 @@ export function createSend(app: App): SendSlice {
         () => void (draftUpload = rotateDraftToken()),
         perfMarks,
       );
+      // The draft's name is applied once the first prompt created the transcript a rename needs.
+      const title = draftTitle;
       finishFirstSend(session);
+      if (title) {
+        draftTitle = undefined;
+        app.conn.list = patchSession(app.conn.list, session.id, { title });
+        app.conn.titles = { ...app.conn.titles, [session.id]: title };
+        client()
+          .request({ type: "session.rename", sessionId: session.id, title })
+          .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
+      }
       done = true;
     } catch (e) {
       optimistic = dropPending(optimistic, NEW_TAB, key);
@@ -436,6 +460,12 @@ export function createSend(app: App): SendSlice {
     },
     set draftCwd(v) {
       draftCwd = v;
+    },
+    get draftTitle() {
+      return draftTitle;
+    },
+    set draftTitle(v) {
+      draftTitle = v;
     },
     get pick() {
       return pick;

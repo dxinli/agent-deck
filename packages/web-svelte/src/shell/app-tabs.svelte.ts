@@ -183,7 +183,7 @@ export function createTabs(app: App): TabsSlice {
   /** What the tabs bar draws for tab `id`. */
   function tabInfo(id: string) {
     const s = app.ws.sessionOf(ownerOf(id));
-    if (id === NEW_TAB) return { title: t("app.main.newSession"), unread: false, titleLoading: !!app.send.optimistic[NEW_TAB]?.length };
+    if (id === NEW_TAB) return { title: app.send.draftTitle || t("app.main.newSession"), unread: false, titleLoading: !!app.send.optimistic[NEW_TAB]?.length };
     const g = tabGroup(s?.cwd, grouping, app.conn.worktrees, tabMerge);
     const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
     const pk = kindOf(id);

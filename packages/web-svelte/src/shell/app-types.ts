@@ -143,7 +143,7 @@ export interface SendSlice { // S1, app-send.svelte.ts
   answer(requestId: string, answers: Record<string, string>, choices?: Record<string, string[]>): Promise<void>;
   createSession(cwd: string, opts: StartOptions, first?: FirstMessage): Promise<void>; newSession(cwd?: string): void;
   newPrompt: HTMLTextAreaElement | null;
-  draftCwd: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
+  draftCwd: string | undefined; draftTitle: string | undefined; pick: DraftPick; defaultMode: PermissionMode;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
   readonly draftEngine: Engine; readonly engineEntry: NonNullable<ListResult["engines"]>[number] | undefined; readonly draftModes: PermissionMode[];
   readonly draft: StartOptions; changeDraft(d: StartOptions): void; modesFor(engine: Engine, model: string): PermissionMode[];

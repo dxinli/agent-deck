@@ -197,6 +197,27 @@ describe("first prompt", () => {
   });
 });
 
+describe("naming the new session", () => {
+  it("the pencil names the draft, and the session it creates takes that name", async () => {
+    replies["session.create"] = { session: info };
+    replies["session.prompt"] = {};
+    replies["session.subscribe"] = { logEpoch: "e1", seq: 0, session: info, title: "New session" };
+    await mountPage("#new");
+    one('[data-tab-id="new"] [data-testid="tab-new-name"]')!.click();
+    await settle(0);
+    const input = one<HTMLInputElement>('[data-testid="rename-input"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Release notes");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle(0);
+    expect(one('[data-tab-id="new"]')!.textContent).toContain("Release notes");
+    await type("hello");
+    await enter();
+    await settle();
+    expect(sent).toContainEqual(expect.objectContaining({ type: "session.rename", sessionId: NEW, title: "Release notes" }));
+  });
+});
+
 describe("later prompts", () => {
   const open = async () => {
     replies["session.list"] = { sessions: [item(OLD, "Demo", true)], projects: ["/p/demo"] };

@@ -5,12 +5,13 @@
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import CloudDownloadIcon from "@lucide/svelte/icons/cloud-download";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { name, ofRepo } from "@web/git-branch-model.ts";
   import { cn } from "@web/lib/utils";
   import { POPUP } from "@web/session-action.ts";
   import { Button } from "@/components/ui/button";
+  import { ButtonGroup, ButtonGroupSeparator } from "@/components/ui/button-group";
   import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { BranchActionsHost, Client, OnRun } from "./git-branch-menu.types";
@@ -97,11 +98,11 @@
   };
 </script>
 
-<div role="group" aria-label={t("files.graph.fetchAll")} class="inline-flex items-stretch">
+<ButtonGroup aria-label={t("files.graph.fetchAll")}>
   <Button
-    variant="ghost"
+    variant="secondary"
     size="sm"
-    class="h-7 rounded-r-none px-2 max-md:h-11 max-md:px-3"
+    class="max-md:h-11 max-md:px-3"
     aria-disabled={busy || notGit}
     onclick={fetchAll}
     title={t("files.graph.fetchAll")}
@@ -109,17 +110,18 @@
     aria-busy={busy}
     data-testid="graph-fetch"
   >
-    {#if busy}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" />{:else}<CloudDownloadIcon />{/if}
+    {#if busy}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" />{:else}<RefreshCwIcon />{/if}
     <span>{t("files.graph.fetch")}</span>
   </Button>
+  <ButtonGroupSeparator />
   <Popover bind:open {onOpenChange}>
     <PopoverTrigger disabled={notGit}>
       {#snippet child({ props })}
         <Button
           {...props}
-          variant="ghost"
+          variant="secondary"
           size="icon-sm"
-          class="size-7 rounded-l-none border-l border-border max-md:size-11"
+          class="max-md:size-11"
           aria-label={t("files.graph.fetchMenu")}
           title={t("files.graph.fetchMenu")}
           data-testid="graph-fetch-menu"
@@ -219,5 +221,5 @@
       {/if}
     </PopoverContent>
   </Popover>
-</div>
+</ButtonGroup>
 <BranchDialogs {host} />

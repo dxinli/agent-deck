@@ -8,6 +8,7 @@ import { titleLoading } from "@web/optimistic.ts";
 import { inProject, keepsBranch, patchSession, removableWorktree, removeWorktreeText, repoOf } from "@web/sessions.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord, sameSet } from "@web/stable.ts";
+import { NEW_TAB } from "@web/tabs.ts";
 import { tabState } from "@web/store.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
 import { workerState } from "@web/workers.ts";
@@ -304,6 +305,11 @@ export function createActions(app: App): ActionsSlice {
 
   function renamed(sessionId: string, title: string | undefined) {
     renaming = undefined;
+    // The new-session tab has no session yet: the name is the draft's, applied to the session it creates.
+    if (sessionId === NEW_TAB) {
+      if (title) app.send.draftTitle = title;
+      return;
+    }
     if (!title) return;
     // Shown at once; a failed rename restores the list title.
     app.conn.list = patchSession(app.conn.list, sessionId, { title });

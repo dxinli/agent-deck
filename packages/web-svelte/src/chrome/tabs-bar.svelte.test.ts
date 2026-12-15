@@ -139,6 +139,13 @@ describe("strip", () => {
     expect(props.tabs).toEqual(["a", "b", "c", "d", NEW_TAB]);
   });
 
+  it("the new-session tab's pencil starts its title editor without selecting the tab", () => {
+    const { tab, onAction, onSelect } = render();
+    tab(NEW_TAB).querySelector<HTMLElement>('[data-testid="tab-new-name"]')!.click();
+    expect(onAction).toHaveBeenCalledWith(NEW_TAB, "rename-inline");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("a double click renames a session tab; a tab with no transcript yet does not", () => {
     const { btn, onAction } = render({ info: (id: string) => (id === "b" ? { ...INFO.b!, transcript: false } : INFO[id]!) });
     btn("a").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
