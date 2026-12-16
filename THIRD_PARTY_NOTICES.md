@@ -339,7 +339,7 @@ The Apache License 2.0 text of Tokyo Night (folke/tokyonight.nvim):
 
 ## shadcn/ui
 
-`packages/web-svelte/src/components/ui/*` (on bits-ui) are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified.
+`packages/web-svelte/src/components/ui/*` (on bits-ui) are derived from shadcn/ui (https://github.com/shadcn-ui/ui), modified. `packages/web-svelte/src/shadcn-tailwind.css` is copied from the `shadcn` package (`dist/tailwind.css`).
 
 ```
 MIT License

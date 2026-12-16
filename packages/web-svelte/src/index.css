@@ -2,7 +2,7 @@
 @layer theme, base, components, utilities, host, addon;
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import "./shadcn-tailwind.css";
 @import "@fontsource-variable/inter";
 @import "@web/tokens.css";
 
