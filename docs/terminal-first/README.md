@@ -1,6 +1,6 @@
 # Terminal-first fork
 
-> 状态：draft · 2026-12-16 · 硬分叉基线：upstream `main` @ `8687905`（不再跟踪上游）
+> 状态：draft · 2026-12-16 · 硬分叉，已放弃 upstream，`main` 为唯一基准
 
 本目录是本 fork 的权威文档。上游的 SDK 会话、OpenCode Engine、composer/timeline 等已在 [ADR-0011](adr/0011-tui-only-remove-sdk.md) 中删除：**TUI Session 是本 fork 唯一的 Session 形态**；没有 Session kind、handoff 或 SDK 兼容模式。
 
@@ -17,7 +17,7 @@
 
 ## 与上游的关系
 
-- **正式硬分叉**（ADR-0011，取代 ADR-0004/0006/0010）：以 `8687905` 为起点独立演进，不再承诺 `main == upstream` 或每月 rebase；上游改动按需参考或 cherry-pick。
+- **正式硬分叉，放弃 upstream**（ADR-0011，取代 ADR-0004/0006/0010）：移除 `upstream` remote，以 `main` 为唯一基准独立演进，不再同步、rebase 或 cherry-pick 上游改动。
 - 根 `CONTEXT.md` 已按 fork 口径更新；本目录文档是 fork 的权威描述。
 - 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保持原样，只作为上游参考。其中 SDK 会话、OpenCode Engine、composer/timeline、orchestration 等章节已不适用于本 fork；与 fork 不一致处，以本目录与 `CONTEXT.md` 为准。
 - 上游 ADR 0018（one owning driver）与 0017（session tab action ownership）随两 kind/handoff 一起失效。

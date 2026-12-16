@@ -33,7 +33,7 @@
    - MCP / plugins / skills / marketplace 配置对话框保留：自写最小 CLI control 通道客户端（或 CLI 子命令）替代 SDK `openQuery`，不再依赖 SDK；
    - plan usage / usage ring 删除（SDK control API，TUI 无数据源）。
 9. **UI**：单一列表（无 `TUI | SDK` 分段控件、归档视图、EngineTag、kind 徽标、handoff 入口）；新建会话始终是 TUI 启动块；删除 SDK 专属设置行、项目覆盖项与组件；旧 SDK tab/hash 若对应 transcript 则重映射到外部终端对话行，否则移除；旧侧栏 kind 与 SDK view cache 丢弃。
-10. **上游关系**：正式硬分叉。以基线 `8687905` 为起点独立演进；不再承诺 `main == upstream` 或每月 rebase；上游代码按需参考/cherry-pick；上游文档（`docs/spec.md`、`docs/site/`、`docs/adr/`）保留为上游参考，与 fork 不一致处以下 `docs/terminal-first/` 与根 `CONTEXT.md` 为准。上游 ADR 0018/0017 不再适用于本 fork。
+10. **上游关系**：正式硬分叉，已放弃 upstream。移除 `upstream` remote；本 fork 以 `main` 为唯一基线独立演进，不再同步、rebase 或 cherry-pick 上游改动；上游文档（`docs/spec.md`、`docs/site/`、`docs/adr/`）仅作历史参考，与 fork 不一致处以下 `docs/terminal-first/` 与根 `CONTEXT.md` 为准。上游 ADR 0018/0017 不再适用于本 fork。
 
 ## 为什么
 

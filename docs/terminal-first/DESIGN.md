@@ -1,7 +1,7 @@
 # 设计（DESIGN）
 
 > 状态：draft · 2026-12-16（TUI-only；SDK 会话已删除，ADR-0011）
-> 基线：upstream `main` @ `8687905`（硬分叉，不再跟踪上游）
+> 基线：`main`（硬分叉，已放弃 upstream）
 > 关联：[CONSTRAINTS.md](CONSTRAINTS.md)、[REQUIREMENTS.md](REQUIREMENTS.md)、[adr/](adr/)
 
 ## 1. 上下文
@@ -325,7 +325,7 @@ M2 的补充（实现事实，不改变上述契约）：
 
 ## 16. 硬分叉与上游参考
 
-- 正式硬分叉（ADR-0011）：以基线 `8687905` 为起点；不再承诺 `main == upstream/main` 或每月 rebase；上游改动按需 cherry-pick。
+- 正式硬分叉，放弃 upstream（ADR-0011）：移除 `upstream` remote，以 `main` 为唯一基准；不再同步、rebase 或 cherry-pick 上游改动。
 - 上游 docs（`docs/spec.md`、`docs/site/`、`docs/adr/`）保留为上游参考；与 fork 不一致处以下 `docs/terminal-first/` 与根 `CONTEXT.md` 为准。
 - SDK 会话引擎、OpenCode、composer/timeline 等已删除；上游 ADR 0018/0017 不再适用。
 - 本地文档放 `docs/terminal-first/`。

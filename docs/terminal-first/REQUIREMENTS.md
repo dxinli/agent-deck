@@ -1,6 +1,6 @@
 # 需求（REQUIREMENTS）
 
-> 状态：draft · 2026-12-16 · 基线：upstream `main` @ `8687905`（硬分叉，ADR-0011）
+> 状态：draft · 2026-12-16 · 基线：`main`（硬分叉，已放弃 upstream，ADR-0011）
 > 关联：[CONSTRAINTS.md](CONSTRAINTS.md)、[DESIGN.md](DESIGN.md)、[SESSION-KINDS.md](SESSION-KINDS.md)、[ACCEPTANCE.md](ACCEPTANCE.md)
 
 ## 1. 目标
@@ -184,7 +184,7 @@ TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中�
 
 ### Q7 可维护性
 
-正式硬分叉：不再要求 `main == upstream` 或每月 rebase；上游代码与文档作为参考，按需 cherry-pick。TUI 是唯一会话形态；新代码仍尽量隔离在 `tui-session`/`tui-hooks` 与新协议消息，但允许清理上游 SDK 代码。
+正式硬分叉，放弃 upstream：移除 `upstream` remote，以 `main` 为唯一基准独立演进，不同步或 cherry-pick 上游；上游代码与文档仅作历史参考。TUI 是唯一会话形态；新代码仍尽量隔离在 `tui-session`/`tui-hooks` 与新协议消息，但允许清理上游 SDK 代码。
 
 ### Q8 可观测性
 

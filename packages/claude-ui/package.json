@@ -1,6 +1,6 @@
 {
   "name": "claude-code-ui",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
   "type": "module",
   "bin": {
@@ -9,12 +9,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cuonghuunguyen/claude-code-ui.git",
+    "url": "git+https://github.com/dxinli/claude-code-ui.git",
     "directory": "packages/claude-ui"
   },
-  "homepage": "https://claudecodeui.cuonghuunguyen.app/",
+  "homepage": "https://github.com/dxinli/claude-code-ui",
   "bugs": {
-    "url": "https://github.com/cuonghuunguyen/claude-code-ui/issues"
+    "url": "https://github.com/dxinli/claude-code-ui/issues"
   },
   "keywords": [
     "claude",

@@ -75,7 +75,7 @@
 
 ## C10 硬分叉与上游参考
 
-- **约束**：本 fork 以基线 `8687905` 为起点独立演进；不再承诺 `main == upstream` 或每月 rebase；上游代码按需参考/cherry-pick。本目录文档与根 `CONTEXT.md` 是权威描述；上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 仅作上游参考。
+- **约束**：本 fork 已放弃 upstream，移除 `upstream` remote，以 `main` 为唯一基准独立演进，不再同步、rebase 或 cherry-pick 上游改动。本目录文档与根 `CONTEXT.md` 是权威描述；上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 仅作历史参考。
 - **为什么**：SDK 会话删除直接改掉上游核心行为，继续宣称改动隔离/每月 rebase 会让冲突集长期膨胀，也不诚实（ADR-0011）。
 - **验证**：ADR-0011 记录分叉与取代关系；与上游不一致处以本目录为准；不再以 rebase 演练作为合并门槛。
 - **例外**：无（要恢复上游跟踪需新 ADR）。
