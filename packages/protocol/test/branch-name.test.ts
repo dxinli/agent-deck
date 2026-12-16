@@ -1,6 +1,6 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
-import { branchFolder, checkoutFolder, checkoutFolderError, branchNameError, DEFAULT_BRANCH_TEMPLATE, jiraIsCloud, jiraKeyOf, normalizeBranchName, ticketBranchName, worktreeQuickName } from "../src/branch-name.ts";
+import { branchFolder, checkoutFolder, checkoutFolderError, branchNameError, DEFAULT_BRANCH_TEMPLATE, jiraIsCloud, jiraKeyOf, normalizeBranchName, ticketBranchName } from "../src/branch-name.ts";
 
 describe("normalizeBranchName (GH-447 Name rule)", () => {
   it.each([
@@ -52,22 +52,6 @@ describe("branchFolder", () => {
     expect(branchFolder("feat/x")).toBe("feat-x");
     expect(branchFolder("fix-login-u")).toBe("fix-login-u");
     expect(branchFolder("feature/PRJ-1/a")).toBe("feature-PRJ-1-a");
-  });
-});
-
-describe("worktreeQuickName", () => {
-  it.each([
-    ["Fix Login Bug", "fix-login-bug"],
-    ["fix/oauth", "fix-oauth"],
-    ["  Space  Name  ", "space-name"],
-    ["中文", ""],
-    ["", ""],
-  ])("%j → %j", (input, want) => expect(worktreeQuickName(input)).toBe(want));
-
-  it("cuts to the 64-character folder limit", () => {
-    expect(worktreeQuickName(`${"a".repeat(30)} ${"b".repeat(40)}`)).toBe(`${"a".repeat(30)}-${"b".repeat(33)}`);
-    expect(worktreeQuickName("c".repeat(100))).toBe("c".repeat(64));
-    expect(worktreeQuickName(`${"a".repeat(63)} b`)).toBe("a".repeat(63));
   });
 });
 

@@ -1,9 +1,10 @@
 // Actions slice: rename, delete, projects (open, create, clone, remove), worktrees, Clean up, labels, project settings, sidebar row state (TUI-only, ADR-0011).
-import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeBranchesResult, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { ignoredText, type CleanupScope } from "@web/cleanup.ts";
 import { inProject, patchSession, repoOf } from "@web/sessions.ts";
+import { quickWorktreeTarget } from "@web/create-worktree.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import { sameRecord } from "@web/stable.ts";
 import { NEW_TAB } from "@web/tabs.ts";
@@ -45,13 +46,14 @@ export function createActions(app: App): ActionsSlice {
     if (openingProject) void app.conn.refreshList();
   });
 
-  async function newWorktree(project: string, name?: string) {
+  async function newWorktree(project: string, branch?: string) {
     if (worktreeJob && !worktreeJob.error) return;
     setError(undefined);
     worktreeJob = { project };
     app.send.newSession(project);
     try {
-      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...(name && { name }) });
+      const target = branch ? quickWorktreeTarget((await client().request<WorktreeBranchesResult>({ type: "worktree.branches", cwd: project })).branches, branch) : {};
+      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...target });
       await app.conn.refreshList();
       if (app.send.draftCwd === project) app.send.draftCwd = path;
       worktreeJob = undefined;

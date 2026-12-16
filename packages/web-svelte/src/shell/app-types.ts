@@ -149,7 +149,7 @@ export interface ActionsSlice {
   openingProject: false | ProjectMode; openProject(path: string, side?: string): Promise<void>;
   createProject(a: { parent: string; name: string; gitInit: boolean; side?: string }): Promise<void>;
   cloneRepo(a: { parent: string; url: string; name: string; id: string; side?: string }, onProgress: (p: CloneProgress) => void): Promise<void>;
-  worktreeJob: { project: string; error?: string } | undefined; newWorktree(project: string, name?: string): Promise<void>;
+  worktreeJob: { project: string; error?: string } | undefined; newWorktree(project: string, branch?: string): Promise<void>;
   creatingWt: string | undefined; openInWorktree(project: string, path: string): Promise<void>;
   removingWt: import("@web/app-shell.ts").RemovingWt | undefined; askRemoveWorktree(project: string, path: string): Promise<void>;
   removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult }): Promise<void>; warmWorktree(project: string, path: string): void;

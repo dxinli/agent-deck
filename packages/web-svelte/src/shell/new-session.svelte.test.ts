@@ -110,9 +110,9 @@ describe("project and worktree pickers", () => {
     expect(onCwd).toHaveBeenCalledWith("/p/a-wt");
   });
 
-  it("Create worktree opens an inline name field; Create sends the normalized slug", async () => {
+  it("Create worktree opens an inline branch field; Create sends the normalized branch and derives the folder like the modal", async () => {
     const onNewWorktree = vi.fn();
-    const { byTestId, el } = await render({
+    const { byTestId } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
       onNewWorktree,
     });
@@ -123,9 +123,12 @@ describe("project and worktree pickers", () => {
       input.value = "Feature / Login Form";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    const preview = byTestId("new-worktree-name-preview")!.textContent;
+    expect(preview).toContain("feature-login-form");
+    expect(preview).toContain("feature/login-form");
     await act(async () => byTestId("new-worktree-name-create")!.click());
     await settle();
-    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature-login-form");
+    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature/login-form");
   });
 
   it("the name field pre-fills from the new-session tab title", async () => {
@@ -139,10 +142,10 @@ describe("project and worktree pickers", () => {
     expect((byTestId("new-worktree-name") as HTMLInputElement).value).toBe("fix-login-bug");
   });
 
-  it("a taken worktree name shows an inline error and creates nothing", async () => {
+  it("a taken branch shows an inline error and creates nothing", async () => {
     const onNewWorktree = vi.fn();
     const { byTestId, el } = await render({
-      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }, { path: "/p/a/.claude/worktrees/fix", main: false, branch: "worktree-fix" }] } as never,
+      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }, { path: "/p/a/.claude/worktrees/fix", main: false, branch: "fix" }] } as never,
       onNewWorktree,
     });
     await act(async () => openSelect(byTestId("worktree-chip")!));
@@ -155,7 +158,7 @@ describe("project and worktree pickers", () => {
     await act(async () => byTestId("new-worktree-name-create")!.click());
     await settle();
     expect(onNewWorktree).not.toHaveBeenCalled();
-    expect(el.querySelector('[data-testid="new-worktree-name-error"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="new-worktree-name-error"]')?.textContent).toContain("checked out in worktree fix");
   });
 
   it("a worktree error from the daemon shows under the chips, and creating holds the Start button", async () => {

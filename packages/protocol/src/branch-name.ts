@@ -57,15 +57,6 @@ const lowerName = (input: string) =>
 export const branchFolder = (branch: string) => branch.replaceAll("/", "-");
 
 /**
- * Quick-create worktree name from the single name field of the new-session tab: the Name rule with `/` folded to `-`
- * (folder and branch `worktree-<name>` share the one field), cut to the 64-character folder limit. Empty: no name (the
- * daemon generates one).
- */
-export function worktreeQuickName(input: string): string {
-  return branchFolder(normalizeBranchName(input)).slice(0, FOLDER_MAX).replace(/[-.]+$/, "");
-}
-
-/**
  * The worktree folder when an existing branch is checked out: `branchFolder`, cut to 64 characters at a word (`-`) like the Ticket source's summary; a ticket key in the name is never cut.
  * The branch name stays as is. A key that itself crosses the limit stays whole (the folder rule refuses it then).
  */

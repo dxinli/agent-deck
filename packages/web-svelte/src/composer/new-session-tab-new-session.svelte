@@ -2,7 +2,7 @@
   // New-session tab: the TUI launch block (one click starts the CLI in tmux); the project and worktree pickers are shared.
   import { tick, untrack } from "svelte";
   import type { Worktree } from "@claude-ui/protocol";
-  import { worktreeQuickName } from "@claude-ui/protocol";
+  import { branchFolder, branchNameError, normalizeBranchName } from "@claude-ui/protocol";
   import { lastSegment } from "@web/app-shell.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
@@ -51,14 +51,16 @@
   let wtError = $state<string | undefined>();
   let wtSubmitted = false;
   let seenJobError = $state<string | undefined>();
-  const quickWtName = $derived(worktreeQuickName(wtName));
+  const wtBranch = $derived(normalizeBranchName(wtName));
+  const wtProblem = $derived(wtBranch ? branchNameError(wtBranch) : undefined);
   const wtPreview = $derived.by(() => {
     const random = t("app.main.worktreeRandomName");
-    return { folder: quickWtName || random, branch: quickWtName ? `worktree-${quickWtName}` : random };
+    return { folder: wtBranch ? branchFolder(wtBranch) : random, branch: wtBranch || random };
   });
   async function openNameWorktree() {
     namingWt = true;
-    wtName = worktreeQuickName(draftTitle ?? "");
+    // The draft title through the Name rule, cut to the 64-character folder limit when it is longer.
+    wtName = normalizeBranchName(normalizeBranchName(draftTitle ?? "").slice(0, 64));
     wtError = undefined;
     await tick();
     wtInput?.focus();
@@ -71,15 +73,24 @@
   }
   function createNamedWorktree() {
     if (creating) return;
-    const name = quickWtName;
-    if (name && (worktrees[project] ?? []).some((w) => w.branch === `worktree-${name}` || lastSegment(w.path) === name)) {
-      wtError = t("app.main.worktreeNameTaken", { name });
-      return;
+    const branch = wtBranch;
+    if (branch) {
+      const problem = wtProblem;
+      if (problem) {
+        wtError = problem;
+        return;
+      }
+      const folder = branchFolder(branch);
+      const taken = (worktrees[project] ?? []).find((w) => w.branch === branch || lastSegment(w.path) === folder);
+      if (taken) {
+        wtError = taken.branch === branch ? t("app.main.worktreeBranchCheckedOut", { branch, folder: lastSegment(taken.path) }) : t("app.main.worktreeNameTaken", { name: branch });
+        return;
+      }
     }
     wtSubmitted = true;
     namingWt = false;
     wtError = undefined;
-    onNewWorktree?.(project, name || undefined);
+    onNewWorktree?.(project, branch || undefined);
   }
   $effect(() => {
     const err = worktreeJob?.error;
@@ -194,7 +205,7 @@
                 class="h-8 min-w-36 max-w-56 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
                 data-testid="new-worktree-name"
               />
-              <Button type="submit" size="sm" disabled={creating} data-testid="new-worktree-name-create">{t("app.main.worktreeNameCreate")}</Button>
+              <Button type="submit" size="sm" disabled={creating || !!wtProblem} data-testid="new-worktree-name-create">{t("app.main.worktreeNameCreate")}</Button>
               <Button type="button" variant="ghost" size="sm" onclick={cancelNameWorktree} data-testid="new-worktree-name-cancel">{t("app.main.cancel")}</Button>
             </form>
           {:else}
@@ -231,8 +242,8 @@
         <p class="w-full text-center text-muted-foreground text-xs" data-testid="new-worktree-name-preview">
           {t("app.main.worktreeNamePreview", { folder: wtPreview.folder, branch: wtPreview.branch })}
         </p>
-        {#if wtError}
-          <p role="alert" class="w-full text-center text-destructive text-sm" data-testid="new-worktree-name-error">{wtError}</p>
+        {#if wtError || wtProblem}
+          <p role="alert" class="w-full text-center text-destructive text-sm" data-testid="new-worktree-name-error">{wtError || wtProblem}</p>
         {/if}
       {/if}
       {#if worktreeJob?.error && !namingWt}

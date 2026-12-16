@@ -2,7 +2,7 @@
 // @module-tag smoke
 import type { BranchRow } from "@claude-ui/protocol";
 import { expect, it } from "vitest";
-import { baseOptions, branchKind, branchWithKey, checkoutRef, filterBranches } from "./create-worktree.ts";
+import { baseOptions, branchKind, branchWithKey, checkoutRef, filterBranches, quickWorktreeTarget } from "./create-worktree.ts";
 
 const rows: BranchRow[] = [
   { name: "main", local: true, remote: "refs/remotes/origin/main", worktree: "/r" },
@@ -17,6 +17,13 @@ it("branchKind: Local, Remote or both", () => {
 
 it("checkoutRef: the local ref when there is one, else the remote ref", () => {
   expect(rows.map(checkoutRef)).toEqual(["refs/heads/main", "refs/remotes/origin/feature/PRJ-12-login", "refs/heads/local-only", "refs/heads/bugfix/prj-120-x"]);
+});
+
+it("quickWorktreeTarget: checks out an existing branch (local first, else remote), else creates a new one", () => {
+  expect(quickWorktreeTarget(rows, "new-branch")).toEqual({ branch: "new-branch" });
+  expect(quickWorktreeTarget(rows, "local-only")).toEqual({ checkout: "refs/heads/local-only" });
+  expect(quickWorktreeTarget(rows, "feature/PRJ-12-login")).toEqual({ checkout: "refs/remotes/origin/feature/PRJ-12-login" });
+  expect(quickWorktreeTarget(rows, "main")).toEqual({ checkout: "refs/heads/main" });
 });
 
 it("filterBranches: case-insensitive, every word", () => {

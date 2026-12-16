@@ -28,6 +28,11 @@ export function saveSource(s: Source) {
 export const branchKind = (r: BranchRow) => t(r.local && r.remote ? "sidebar.wt.kindBoth" : r.local ? "sidebar.wt.kindLocal" : "sidebar.wt.kindRemote");
 /** What `worktree.create {checkout}` gets: the local branch when there is one, else the remote one. */
 export const checkoutRef = (r: BranchRow) => (r.local ? `refs/heads/${r.name}` : r.remote!);
+/** Target of the new-session tab's inline worktree field: an existing branch is checked out, else a new branch of that name is created. */
+export function quickWorktreeTarget(rows: BranchRow[], branch: string): { branch: string } | { checkout: string } {
+  const row = rows.find((r) => r.name === branch);
+  return row ? { checkout: checkoutRef(row) } : { branch };
+}
 const remoteLabel = (ref: string) => ref.replace(/^refs\/remotes\//, "");
 
 /** Rows whose name holds every typed word (any case). */
