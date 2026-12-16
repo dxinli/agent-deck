@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { transcriptFile } from "../../src/claude-catalogue.ts";
+import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
@@ -68,7 +68,7 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
     const { mgr } = setup({ run: r.run });
     const resume = "aaaaaaaa-1111-2222-3333-444444444444";
     const created = await mgr.create({ cwd: REAL, name: "resumed", resumeSessionId: resume });
-    expect(created).toMatchObject({ session: { claudeSessionId: resume, mode: "tui" } });
+    expect(created).toMatchObject({ session: { claudeSessionId: resume, state: "idle" } });
     const start = r.calls.find((c) => c.includes("new-session"))!;
     const script = start[start.length - 1]!;
     expect(script).toContain("--resume");
@@ -118,11 +118,6 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
         id: expect.any(String),
         cwd: REAL,
         state: "idle",
-        model: "default",
-        permissionMode: "default",
-        effort: "default",
-        mode: "tui",
-        permissionModes: [],
         terminalId: expect.stringMatching(/^tui:/),
         title: "demo",
       },
@@ -168,7 +163,7 @@ describe("registry, attach and the tui: terminal routing", () => {
     const id = records[0]!.id;
     const seen: string[] = [];
     const l: TuiListener = { onOutput: (d) => seen.push(d) };
-    const attached = mgr.attach(id, {}, l);
+    const attached = await mgr.attach(id, {}, l);
     expect(attached && "scrollback" in attached ? attached.scrollback : undefined).toBe("");
     mgr.detach(id, {});
     // terminal.id routes input and resize into the Attach PTY of that session.
@@ -179,19 +174,37 @@ describe("registry, attach and the tui: terminal routing", () => {
     expect(mgr.terminal("11111111-2222-3333-4444-555555555555")).toBeUndefined();
   });
 
-  it("attach of an unknown session is session_not_found", () => {
+  it("attach of an unknown session is session_not_found", async () => {
     const { mgr } = setup();
-    expect(mgr.attach("nope", {}, { onOutput: () => {} })).toEqual({ code: "session_not_found", message: expect.any(String) });
+    expect(await mgr.attach("nope", {}, { onOutput: () => {} })).toEqual({ code: "session_not_found", message: expect.any(String) });
   });
 
-  it("list rows carry the mode for the protocol merge, the cwd and no live:false", async () => {
+  it("attach sends a fresh capture-pane screen snapshot rendered with the app's modes, not a raw ring replay", async () => {
+    const run: TmuxRunner = async (argv) => {
+      if (argv.includes("capture-pane")) return { status: 0, stdout: "\x1b[31mhello\x1b[0m\n\n❯ hi\n", stderr: "" };
+      if (argv.some((w) => w.includes("#{cursor_x}"))) return { status: 0, stdout: "4 2 1 1 0\n", stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    // The live stream enabled alternate screen, mouse tracking and bracketed paste; the snapshot carries them.
+    mgr.onFifoChunk(id, Buffer.from("\x1b[?1049h\x1b[?1000h\x1b[?2004h"));
+    const attached = await mgr.attach(id, {}, { onOutput: () => {} });
+    const text = Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8");
+    expect(text.startsWith("\x1b[?1049h")).toBe(true);
+    expect(text).toContain("\x1b[?1000h\x1b[?2004h");
+    expect(text).toContain("\x1b[3;1H❯ hi");
+    expect(text).toContain("\x1b[3;5H\x1b[?25h");
+  });
+
+  it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {
     const { mgr } = setup();
     await mgr.create({ cwd: REAL, name: "demo" });
     const row = mgr.list()[0]!;
-    expect(row.mode).toBe("tui");
-    expect(row.live).toBeUndefined();
+    expect(row.state).toBe("idle");
     expect(row.cwd).toBe(REAL);
-    expect(row.archived).toBe(false);
+    expect(row.terminalId).toMatch(/^tui:/);
     expect(row.transcript).toBe(false);
   });
 });
@@ -222,14 +235,14 @@ describe("state and teardown", () => {
     r.calls.length = 0;
     broadcasts.length = 0;
     const closed = await mgr.closeSession(id);
-    expect(closed).toMatchObject({ session: { id, state: "idle", tuiState: "exited", terminalId: `tui:${id}` } });
+    expect(closed).toMatchObject({ session: { id, state: "exited", terminalId: `tui:${id}` } });
     expect(r.calls.some((c) => c.includes("kill-session"))).toBe(true);
     expect(broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "exited" }));
     expect(broadcasts).toContainEqual(expect.objectContaining({ type: "sessions.changed" }));
     // An exited record has no runtime, so a stale tab cannot attach; the record itself stays, so Restart is available.
-    expect(mgr.attach(id, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" });
+    expect(await mgr.attach(id, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" });
     expect(mgr.list()).toHaveLength(1);
-    expect(mgr.list()[0]!.tuiState).toBe("exited");
+    expect(mgr.list()[0]!.state).toBe("exited");
     // Closing again answers not_running (the same meaning as tui.restart's not_exited, from the other side).
     expect(await mgr.closeSession(id)).toMatchObject({ code: "not_running" });
     // Restarting is unchanged: only an exited session restarts.
@@ -329,8 +342,8 @@ describe("SHOULD-FIX regressions (manager)", () => {
     const id = (created as { session: { id: string } }).session.id;
     // DESIGN section 7: the tmux name is the whole session id (M1's reconcile maps it unambiguously).
     expect(r.calls.some((c) => c.includes(`ccui_${id}`))).toBe(true);
-    const attached = mgr.attach(id, {}, { onOutput: () => {} });
-    expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toBe("BACKFILL-TEXT");
+    const attached = await mgr.attach(id, {}, { onOutput: () => {} });
+    expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain("BACKFILL-TEXT");
   });
 
   it("a second Attach PTY death marks the session exited (while tmux is alive)", async () => {
@@ -341,7 +354,7 @@ describe("SHOULD-FIX regressions (manager)", () => {
     await new Promise((res) => setTimeout(res, 0));
     ptyDeaths.x.forEach((cb) => cb(1));
     expect(broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(true);
-    expect(mgr.list()[0]!.state).toBe("idle"); // exited is the idle base state in M0's row
+    expect(mgr.list()[0]!.state).toBe("exited");
   });
 
   it("re-attach by the same owner replaces its listener; detach leaves none", async () => {
@@ -351,8 +364,8 @@ describe("SHOULD-FIX regressions (manager)", () => {
     const owner = {};
     const first: string[] = [];
     const second: string[] = [];
-    mgr.attach(id, owner, { onOutput: (d) => first.push(d) });
-    mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
+    await mgr.attach(id, owner, { onOutput: (d) => first.push(d) });
+    await mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
     mgr.onFifoChunk(id, Buffer.from("x"));
     expect(first).toEqual([]); // the old listener is gone
     expect(second).toEqual([Buffer.from("x").toString("base64")]);
@@ -403,8 +416,8 @@ describe("M1 review regressions", () => {
     };
     const { mgr } = setup({ run });
     const created = await mgr.create({ cwd: REAL, name: "demo" });
-    expect((created as { session: { tuiState?: string } }).session).toMatchObject({ tuiState: "idle" });
-    await vi.waitFor(() => expect(mgr.list()[0]!.tuiState).toBe("exited"), { timeout: 4_000 });
+    expect((created as { session: { state?: string } }).session).toMatchObject({ state: "idle" });
+    await vi.waitFor(() => expect(mgr.list()[0]!.state).toBe("exited"), { timeout: 4_000 });
   });
 });
 
@@ -437,7 +450,7 @@ describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
     await mgr.closeSession(session.id);
     await new Promise((r) => setTimeout(r, 100));
     expect(mgr.list().map((r) => r.id)).toEqual([session.id]);
-    expect(mgr.list()[0]!.tuiState).toBe("exited");
+    expect(mgr.list()[0]!.state).toBe("exited");
     expect(broadcasts.some((m) => m.type === "sessions.changed" && "deleted" in m)).toBe(false);
   });
 

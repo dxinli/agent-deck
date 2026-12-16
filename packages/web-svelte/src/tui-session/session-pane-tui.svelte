@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PermissionCard, SessionInfo, TuiAttachResult } from "@claude-ui/protocol";
+  import type { PermissionCard, SessionInfo, TuiAttachResult, TuiImageResult } from "@claude-ui/protocol";
   import { tuiTerminalId } from "@claude-ui/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
@@ -46,18 +46,14 @@
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   const isPhone = phone();
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
-  const external = $derived(!!s.externalTui);
+  const external = $derived(!!s.external);
   /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). A live `tui.state` wins over
    *  the row's list state: a restart's idle frame arrives before the list refresh, so Closed clears at once. */
-  const exited = $derived(tuiState ? tuiState.state === "exited" : s.state === "closed");
+  const exited = $derived(tuiState ? tuiState.state === "exited" : s.state === "exited");
   const headerTarget = $derived<ActionTarget>({
     title: title ?? s.cwd.split("/").pop() ?? s.id,
-    archived: false,
-    busy: tuiState?.state === "running" || tuiState?.state === "needs_input",
-    transcript: true,
-    tui: { exited, external },
-    // GH-17: Continue in SDK for this owned terminal conversation; disabled until the CLI exits. External rows keep no menu.
-    handoffSdk: external ? undefined : { disabled: !exited, ...(!exited && { reason: t("sidebar.action.continueInSdkRunning") }) },
+    exited,
+    external,
   });
   /** A5: an exited session has no runtime; the pane shows the exited header + Resume bar and never attaches. */
   const running = $derived(!external && !exited);
@@ -92,6 +88,8 @@
       if (m.type !== "terminal.output" || m.terminalId !== termId) return;
       listener(decodeTuiOutput(m.data));
     });
+  /** `[Image #N]` hover preview: the daemon answers the Claude CLI's pasted image of this session; any failure: no preview. */
+  const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
       client.request({ type: "terminal.input", terminalId: termId, data: part }).then(
@@ -225,7 +223,7 @@
       ctrlLatched={ctrlLatched}
       onCtrlConsumed={() => (ctrlLatched = false)}
       shiftEnterNewline
-      textSelection
+      {imageSrc}
     />
     {#if tuiState?.state !== "exited"}
       <TuiMobileKeys
@@ -244,7 +242,7 @@
         <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
       </div>
     {:else}
-      <div class="w-[420px] shrink-0 xl:w-[520px]">
+      <div class="w-1/2 min-w-0 max-w-[420px] shrink-0 xl:max-w-[520px]">
         <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
       </div>
     {/if}

@@ -9,8 +9,7 @@ import type { AvatarColor } from "@web/tabs.ts";
 import type { OpenExternal } from "@web/open-external-menu.ts";
 import type { ThemeSlots } from "@web/themes.ts";
 import type { OpenViewer } from "@web/viewer.ts";
-import type { AgentLinks } from "@web/workers.ts";
-import type { Engine, SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@claude-ui/protocol";
 import { getContext, hasContext, setContext } from "svelte";
 
 /** A value that changes over time. Provide `{ get current() { return state; } }`. */
@@ -51,7 +50,7 @@ export const ViewerContext = context<OpenViewer>("Viewer");
 export const PlanTabContext = context<() => void>("PlanTab");
 export const BackgroundShellContext = context<(toolUseId: string) => Promise<unknown>>("BackgroundShell");
 export const InlineMoveContext = context<Ref<boolean>>("InlineMove", constant(false));
-export const SessionEngineContext = context<Ref<Engine>>("SessionEngine", constant<Engine>("claude"));
+export const SessionEngineContext = context<Ref<string>>("SessionEngine", constant("claude"));
 export const AllowDeniedContext = context<(toolUseId: string) => Promise<unknown>>("AllowDenied");
 export const AlwaysAllowDeniedContext = context<(toolUseId: string, scope: "session" | "local") => Promise<unknown>>("AlwaysAllowDenied");
 export const InlineStepContext = context<Ref<boolean>>("InlineStep", constant(false));
@@ -74,7 +73,6 @@ export const QuoteContext = context<(quote: string) => void>("Quote");
 export type QuickCompactSource = { open: (id: string) => void; title: (id: string) => string | undefined };
 export const QuickCompactSourceContext = context<QuickCompactSource>("QuickCompactSource");
 export const OpenRunContext = context<(id?: string) => void>("OpenRun");
-export const AgentLinksContext = context<Ref<{ links: AgentLinks; onOpenSession: (id: string) => void }>>("AgentLinks", constant({ links: { workers: [], closed: [] }, onOpenSession: () => {} }));
 
 // --- artifacts ---
 export type ArtifactPreviewLoader = (partId: string) => Promise<unknown>;

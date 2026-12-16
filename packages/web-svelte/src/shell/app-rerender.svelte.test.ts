@@ -27,14 +27,8 @@ const mk = (i: number, project: number): SessionListItem => ({
   id: i === 0 ? ID : `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
   cwd: `/p/proj${project}`,
   state: i === 0 ? "running" : "idle",
-  model: "default",
-  permissionMode: "default",
-  effort: "default",
-  mode: "sdk",
-  permissionModes: ["default"],
   title: `Session ${i}`,
   lastActivity: 1_000 - i,
-  archived: false,
   transcript: true,
 });
 const sessions = Array.from({ length: 50 }, (_, i) => mk(i, i % 3));

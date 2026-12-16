@@ -10,7 +10,6 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PerfReport, type ServerMessage
 import { createPerf } from "../src/perf.ts";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "perf-")));
@@ -18,7 +17,7 @@ writeFileSync(join(root, "index.html"), "<h1>app</h1>");
 const settings = createSettings();
 // worstMs 0: every process and request is kept in the worst list, so the test can read which request a process served.
 const perf = createPerf({ worstMs: 0 });
-const http = createDaemon({ webRoot: root, roots: [root], query: fakeQuery as never, token, appSettings: settings, perf });
+const http = createDaemon({ webRoot: root, roots: [root], token, appSettings: settings, perf });
 await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
 const port = (http.address() as AddressInfo).port;
 afterAll(() => void http.close());
@@ -41,18 +40,6 @@ function client() {
 const report = async (c: Awaited<ReturnType<typeof client>>) => ((await c.request({ type: "perf.report" })).result as PerfReport).daemon;
 
 describe("performance monitor in the daemon", () => {
-  it("session.subscribe records a session.open span", async () => {
-    const c = await client();
-    await c.request({ type: "perf.clear" });
-    const created = (await c.request({ type: "session.create", cwd: root })) as { result: { session: { id: string } } };
-    await c.request({ type: "session.subscribe", sessionId: created.result.session.id, sinceSeq: 0 });
-    const d = await report(c);
-    expect(d.spans["session.open"]?.n).toBe(1);
-    expect(d.handlers["session.subscribe"]?.n).toBe(1);
-    expect(d.monitor).toBe(true);
-    c.ws.close();
-  });
-
   it("git.status records git processes with the request git.status", async () => {
     const repo = join(root, "repo");
     mkdirSync(repo);

@@ -60,15 +60,9 @@ const row: SessionListItem = {
   id: TUI,
   cwd: "/p/demo",
   state: "running",
-  model: "default",
-  permissionMode: "default",
-  effort: "default",
-  mode: "tui",
   terminalId: `tui:${TUI}`,
-  permissionModes: [],
   title: "demo",
   lastActivity: 1,
-  archived: false,
   transcript: false,
   live: true,
 } as unknown as SessionListItem;
@@ -106,7 +100,7 @@ beforeEach(() => {
 });
 describe("TUI state follows the row", () => {
   it("the tab shows the running spinner from tui.state, and needs input / idle follow it", async () => {
-    replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "idle" }], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [{ ...row, state: "idle" }], projects: ["/p/demo"] };
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
@@ -140,7 +134,7 @@ describe("TUI state follows the row", () => {
     await frames();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-session-header"]')).toBeFalsy(), { timeout: 3000 });
     // The session is listed again and reopened: no stale tui.state entry survives.
-    replies["session.list"] = { sessions: [row], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [{ ...row, state: "idle" }], projects: ["/p/demo"] };
     sessionsChanged({ type: "sessions.changed" });
     await frames();
     location.hash = `#${TUI}`;
@@ -171,13 +165,13 @@ describe("a TUI Session in the shell", () => {
     expect(page.el.textContent).not.toContain("no longer exists");
   });
 
-  it("A7 the tab strip carries the TUI mode badge, like the sidebar row", async () => {
+  it("the tab strip carries no TUI mode badge (one kind only)", async () => {
     location.hash = `#${TUI}`;
     page = renderApp();
     await frames();
     const tab = document.querySelector<HTMLElement>(`[data-tab-id="${TUI}"]`);
     expect(tab).toBeTruthy();
-    expect(tab!.querySelector('[data-testid="mode-badge"]')).toBeTruthy();
+    expect(tab!.querySelector('[data-testid="mode-badge"]')).toBeNull();
   });
 
   it("clicking a running owned TUI row opens its tab and attaches without restarting it", async () => {
@@ -223,7 +217,7 @@ describe("a TUI Session in the shell", () => {
     const before = asks().filter((m) => m.type === "tui.attach").length;
     const subsBefore = asks().filter((m) => m.type === "session.subscribe" && m.sessionId === TUI).length;
     // A refresh: the list reply again, the tab still open.
-    replies["session.list"] = { sessions: [row], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [{ ...row, state: "idle" }], projects: ["/p/demo"] };
     sessionsChanged({ type: "sessions.changed" }); // the broadcast comes from the fake client's connect options
     await frames();
     expect(document.querySelector(`[data-testid="session-item"][data-session-id="${TUI}"], [data-session-id="${TUI}"][data-testid="session-item"]`)).toBeTruthy();
@@ -274,19 +268,10 @@ describe("a TUI Session that exited", () => {
   });
 });
 
-describe("an SDK tab pointing at a terminal-owned history", () => {
+describe("an old Claude Session ID hash", () => {
   const S = "bbbbbbbb-1111-2222-3333-444444444444";
-  const sdkRow = { ...row, id: S, mode: "sdk", terminalId: undefined, title: "chat", transcript: true, live: false } as unknown as SessionListItem;
-  const owned = (message: string) => Object.assign(new Error(message), { code: "terminal_owned" });
-
-  it("redirects to the TUI row that owns it instead of showing a composer that cannot prompt", async () => {
-    // The first list does not link them yet; the daemon's refusal makes the page look again and the fresh list names the owner.
-    let lists = 0;
-    replies["session.list"] = () => (++lists === 1 ? { sessions: [sdkRow, row], projects: ["/p/demo"] } : { sessions: [{ ...sdkRow, linkedSessionId: TUI }, row], projects: ["/p/demo"] });
-    replies["session.subscribe"] = (m: { sessionId: string }) => {
-      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
-      return {};
-    };
+  it("maps to the TUI row that owns that conversation", async () => {
+    replies["session.list"] = { sessions: [{ ...row, claudeSessionId: S, state: "idle" }], projects: ["/p/demo"] };
     location.hash = `#${S}`;
     localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
     page = renderApp();
@@ -294,20 +279,6 @@ describe("an SDK tab pointing at a terminal-owned history", () => {
     expect(location.hash).toBe(`#${TUI}`);
     expect(tabIds(page.el)).toContain(TUI);
     expect(tabIds(page.el)).not.toContain(S);
-    expect(page.el.textContent).not.toContain("hand the conversation to the SDK");
-  });
-
-  it("shows the readable error naming both exits when no terminal row owns it", async () => {
-    replies["session.list"] = { sessions: [sdkRow], projects: ["/p/demo"] };
-    replies["session.subscribe"] = (m: { sessionId: string }) => {
-      if (m.sessionId === S) throw owned("This conversation is owned by a terminal.");
-      return {};
-    };
-    location.hash = `#${S}`;
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
-    page = renderApp();
-    await frames();
-    expect(page.el.textContent).toContain("Continue it in the terminal, or hand the conversation to the SDK first.");
   });
 });
 
@@ -315,7 +286,7 @@ describe("an exited TUI Session after a page load (M1 review #2)", () => {
   it("takes the base state from the list row and offers Resume without a tui.state frame", async () => {
     // The daemon restart case: reconcile sends no per-record tui.state, and the list maps exited→idle. The row's own
     // tuiState is what seeds the header; without it the Resume item was unreachable after a page load.
-    replies["session.list"] = { sessions: [{ ...row, state: "idle", tuiState: "exited" }], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [{ ...row, state: "exited" }], projects: ["/p/demo"] };
     replies["tui.restart"] = { session: { ...row, state: "running" }, resumed: true };
     location.hash = `#${TUI}`;
     page = renderApp();

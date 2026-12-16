@@ -1,6 +1,6 @@
 // Normalized message model (docs/spec.md "Message model"). The UI renders only parts.
 // Every part has an `id`; the client store is keyed by it and replaces a part on update.
-import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
+import type { PermissionUpdate } from "./transcript.ts";
 
 /** How a session asks before a tool runs; the modes an Engine offers are in `EngineCapabilities.permissionModes`. */
 /** `config` (OpenCode only): no rules of claude-ui's own; OpenCode's permission config and the agent decide. */
@@ -16,7 +16,8 @@ export type AgentInfo = { name: string; description?: string };
 /** Thinking effort; "default" = the model's default (no `effort` option). */
 export type Effort = EffortLevel | "default";
 
-export type SessionState = "idle" | "running" | "needs_input" | "error" | "closed";
+/** Unified Session state (TUI-only, ADR-0011): TUI hook/process state or an external conversation's holder state; `exited` when no process runs. */
+export type SessionState = "running" | "needs_input" | "idle" | "exited";
 
 /** `stopped`: a subagent run or background task stopped (Stop agent, or its CLI exited mid-run). */
 export type ToolStatus = "pending" | "running" | "done" | "error" | "denied" | "stopped";
@@ -240,11 +241,11 @@ export const TIMELINE_EXCLUDED: ReadonlySet<Part["type"]> = new Set<Part["type"]
 /** Part types of which only the latest event matters ("heads": session state, commands, context usage, todos, ...). The daemon's PartIndex keeps the latest of each; a reconnect replay skips the superseded ones (GH-1192). */
 export const HEAD_PART_TYPES: ReadonlySet<Part["type"]> = new Set<Part["type"]>(["session_state", "commands", "agents", "context_usage", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "todo_update"]);
 
-/** A session_state that makes the session unread: needs input, or finished (idle without background work, or error) after being busy. */
+/** A session_state that makes the session unread: needs input, or finished (idle without background work) after being busy. */
 export function isAttention(prev: SessionState, part: { state: SessionState; working?: true; keepWarm?: true }): boolean {
   if (part.keepWarm) return false;
   const busy = prev === "running" || prev === "needs_input";
-  return part.state === "needs_input" || (busy && (part.state === "error" || (part.state === "idle" && !part.working)));
+  return part.state === "needs_input" || (busy && part.state === "idle" && !part.working);
 }
 
 /** A Bash call that runs or ran as a background shell: `run_in_background`, or moved to the background (GH-440). Any status. */

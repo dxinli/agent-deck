@@ -9,11 +9,10 @@ import WebSocket from "ws";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "lhs-")));
-const http = createDaemon({ webRoot: root, roots: [root], query: fakeQuery as never, token, historyDir: join(root, ".history") });
+const http = createDaemon({ webRoot: root, roots: [root], token, historyDir: join(root, ".history") });
 await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
 const port = (http.address() as AddressInfo).port;
 afterAll(() => void http.close());

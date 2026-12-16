@@ -208,6 +208,13 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     async capturePane(name: string): Promise<string> {
       return exec(["capture-pane", "-t", name, "-p", "-e"]);
     },
+    /** The pane's cursor position, visibility, alternate-screen and mouse-tracking flags (for an attach snapshot). */
+    async paneCursor(name: string): Promise<{ x: number; y: number; visible: boolean; alternate: boolean; mouse: boolean }> {
+      const out = await exec(["display-message", "-t", name, "-p", "#{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{mouse_any_flag}"]);
+      const parts = out.trim().split(/\s+/);
+      if (parts.length < 4 || !/^\d+$/.test(parts[0]!) || !/^\d+$/.test(parts[1]!)) throw { code: "tmux_failed", message: `unexpected tmux output: ${out.trim()}` } as TmuxError;
+      return { x: Number(parts[0]), y: Number(parts[1]), visible: parts[2] === "1", alternate: parts[3] === "1", mouse: parts[4] === "1" };
+    },
     /** The pane's process id: its Claude CLI's holder file (`~/.claude/sessions/<pid>.json`) names the conversation it
      *  is really in. Undefined when the pane is gone or tmux answers no pid. */
     async panePid(name: string): Promise<number | undefined> {
@@ -235,6 +242,7 @@ export const startCommand = ({
   sessionId,
   resume,
   settingsFile,
+  env,
 }: {
   cwd: string;
   claudeBin: string;
@@ -243,9 +251,19 @@ export const startCommand = ({
   resume?: string | boolean;
   /** M2: the per-session hook settings file, merged by the CLI (`--settings`). */
   settingsFile?: string;
+  /** The CLI's env (ADR-0011: the Project's Claude account): only the keys that differ from this daemon's environment are applied. */
+  env?: NodeJS.ProcessEnv;
 }): string => {
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const settings = settingsFile ? `--settings ${quote(settingsFile)} ` : "";
   const script = `cd ${quote(cwd)} && exec ${quote(claudeBin)} ${settings}${resumed ? `--resume ${quote(sessionId)}` : `--session-id ${quote(sessionId)}`}`;
-  return `unset PATH; exec "$SHELL" -lic ${quote(script)}`;
+  let envPart = "";
+  if (env) {
+    for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] as const) {
+      const value = env[key];
+      if (value === process.env[key]) continue;
+      envPart += value === undefined ? `unset ${key}; ` : `export ${key}=${quote(value)}; `;
+    }
+  }
+  return `unset PATH; ${envPart}exec "$SHELL" -lic ${quote(script)}`;
 };

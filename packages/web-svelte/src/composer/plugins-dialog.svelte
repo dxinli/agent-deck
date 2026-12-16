@@ -8,8 +8,7 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import type {
     AvailablePlugin,
-    ConfigCapabilities,
-    Engine,
+    ConfigScope,
     InstalledPlugin,
     MarketplaceInfo,
     McpListResult,
@@ -18,7 +17,6 @@
     PluginUpdateFailure,
     PluginUpdateResult,
     PluginWriteResult,
-    ReloadResult,
   } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
@@ -36,26 +34,15 @@
 
   type Failure = { plugin: InstalledPlugin; kind: PluginUpdateFailure; message: string };
 
-  /**
-   * `cwd`: the project of the shown tab; `sessionId`: the shown session (its MCP status feeds the chips; Restart restarts it).
-   * `changed`: bumped on `config.changed` for `cwd`. `reloadFailed`: the shown session's last plugin reload failed (restart banner).
-   * `onRestarted`: sessions whose query was restarted (no longer failed).
-   */
+  /** `cwd`: the project. `changed`: bumped on `config.changed` for `cwd`. */
   type Props = {
     open: boolean;
     cwd: string;
-    /** The Engine of the shown session or new-session tab; sent with every request. */
-    engine?: Engine;
-    /** What the Engine's Plugins dialog can do (`capabilities.config`); absent = Claude's full set. */
-    config?: ConfigCapabilities;
-    sessionId?: string;
     changed?: number;
-    reloadFailed?: boolean;
     request: <T>(msg: Request) => Promise<T>;
-    onRestarted: (sessionIds: string[]) => void;
     onClose: () => void;
   };
-  let { open, cwd, engine, config, sessionId, changed = 0, reloadFailed, request, onRestarted, onClose }: Props = $props();
+  let { open, cwd, changed = 0, request, onClose }: Props = $props();
 
   const CHIP: Record<string, string> = { connected: "bg-success", failed: "bg-destructive", "needs-auth": "bg-warning", pending: "bg-info" };
 
@@ -74,27 +61,18 @@
   let notice = $state<string>();
   let error = $state<string>();
   let failure = $state.raw<Failure>();
-  // Sessions whose reload after this dialog's own change failed: the "Reload plugins" dialog.
-  let failedReload = $state.raw<string[]>();
   let source = $state("");
   let adding = $state(false);
   let removing = $state<string>();
   let confirmRemove = $state<string>();
-  /** A global plugin of an Engine with its own dialog (OpenCode): its removal cannot be undone here (install writes the project), so it asks first. */
-  let confirmUninstall = $state.raw<InstalledPlugin>();
-  let spec = $state("");
-  let typing = $state(false);
-  const eng = $derived(engine && { engine });
-  const gaps = $derived(config?.gaps ?? {});
 
   let sent = 0;
   /** Lists plugins and marketplaces (one CLI call each) and the MCP status for the chips; a newer answer wins. */
   const load = async () => {
     const n = ++sent;
-    // The chips need the servers of Claude plugins; an Engine with its own dialog lists none.
-    const mcp = config ? Promise.resolve(undefined) : request<McpListResult>({ type: "mcp.list", cwd, ...(sessionId && { sessionId }) }).catch(() => undefined);
+    const mcp = request<McpListResult>({ type: "mcp.list", cwd }).catch(() => undefined);
     try {
-      const r = await request<PluginsListResult>({ type: "plugins.list", cwd, ...eng });
+      const r = await request<PluginsListResult>({ type: "plugins.list", cwd });
       if (n !== sent) return;
       installed = r.installed;
       available = r.available;
@@ -116,45 +94,39 @@
 
   $effect(() => {
     if (!open) return;
-    void [cwd, sessionId];
+    void [cwd];
     untrack(() => {
       tab = "plugins";
       loading = true;
       installed = [];
       available = [];
       marketplaces = [];
+      servers = [];
       search = "";
       picking = undefined;
       notice = undefined;
       error = undefined;
       failure = undefined;
-      failedReload = undefined;
       confirmRemove = undefined;
       void load();
     });
   });
-  // The folder was reloaded (config.changed): the saved-for-later text no longer holds.
+  // The folder was reloaded (config.changed): refresh the lists.
   $effect(() => {
     const c = changed;
     untrack(() => {
       if (!open || !c) return;
-      if (notice === t("session.pluginsDialog.savedLater")) notice = undefined;
       void load();
     });
   });
 
   const clear = () => ((error = undefined), (notice = undefined));
-  const afterReload = (reload?: ReloadResult) => {
-    if (reload?.failed.length) failedReload = reload.failed;
-  };
-  /** A write that answers PluginWriteResult: the error line on failure, the reload-failed dialog, then a fresh list. */
+  /** A write that answers PluginWriteResult: the error line on failure, then a fresh list. */
   const write = async (msg: Request): Promise<boolean> => {
     clear();
     let done = false;
     try {
-      const r = await request<PluginWriteResult>(msg);
-      afterReload(r.reload);
-      if (r.applied === false) notice = t("session.pluginsDialog.savedLater");
+      await request<PluginWriteResult>(msg);
       done = true;
     } catch (e) {
       error = (e as Error).message;
@@ -162,23 +134,11 @@
     await refresh();
     return done;
   };
-  /** The install box of an Engine without a catalog: the typed npm package or path goes into the project's plugin list. */
-  async function addSpec() {
-    const v = spec.trim();
-    if (!v || typing) return;
-    typing = true;
-    try {
-      // A refused entry stays typed, so it can be corrected.
-      if (await write({ type: "plugins.install", cwd, ...eng, pluginId: v, scope: "project" })) spec = "";
-    } finally {
-      typing = false;
-    }
-  }
-  const install = async (p: AvailablePlugin, scope: string) => {
+  const install = async (p: AvailablePlugin, scope: ConfigScope) => {
     picking = undefined;
     installing = p.pluginId;
     try {
-      await write({ type: "plugins.install", cwd, ...eng, pluginId: p.pluginId, scope: scope as never });
+      await write({ type: "plugins.install", cwd, pluginId: p.pluginId, scope });
     } finally {
       installing = undefined;
     }
@@ -201,8 +161,8 @@
       pending = pending.filter((x) => x.id !== id);
     }
   };
-  const setEnabled = (id: string, enabled: boolean) => pend(id, enabled ? "enabling" : "disabling", { type: "plugins.setEnabled", cwd, ...eng, pluginId: id, enabled });
-  const uninstall = (p: InstalledPlugin) => pend(p.id, "uninstalling", { type: "plugins.uninstall", cwd, ...eng, pluginId: p.id, scope: p.scope });
+  const setEnabled = (id: string, enabled: boolean) => pend(id, enabled ? "enabling" : "disabling", { type: "plugins.setEnabled", cwd, pluginId: id, enabled });
+  const uninstall = (p: InstalledPlugin) => pend(p.id, "uninstalling", { type: "plugins.uninstall", cwd, pluginId: p.id, scope: p.scope });
 
   async function update(p: InstalledPlugin) {
     if (updating) return;
@@ -210,14 +170,13 @@
     failure = undefined;
     updating = p.id;
     try {
-      const r = await request<PluginUpdateResult>({ type: "plugins.update", cwd, ...eng, pluginId: p.id, scope: p.scope });
+      const r = await request<PluginUpdateResult>({ type: "plugins.update", cwd, pluginId: p.id, scope: p.scope });
       if (r.outcome === "failed") {
         // A "turned off" answer for a plugin that is on is the generic failure (the extension's rule).
         failure = { plugin: p, kind: r.kind === "disabled" && p.enabled ? "other" : r.kind, message: r.message };
         return;
       }
-      if (r.reload) afterReload(r.reload);
-      else if (r.message) notice = updateNotice(p.id, r.message);
+      if (r.message) notice = updateNotice(p.id, r.message);
       await refresh();
     } catch (e) {
       failure = { plugin: p, kind: "other", message: (e as Error).message };
@@ -231,33 +190,13 @@
     try {
       if (action === "refreshList") return void (await refresh());
       if (action === "refreshMarketplace") await request({ type: "marketplace.update", cwd, name: marketplaceOf(f.plugin.id) });
-      if (action === "enableAndUpdate") afterReload((await request<PluginWriteResult>({ type: "plugins.setEnabled", cwd, pluginId: f.plugin.id, enabled: true })).reload);
+      if (action === "enableAndUpdate") await request<PluginWriteResult>({ type: "plugins.setEnabled", cwd, pluginId: f.plugin.id, enabled: true });
     } catch (e) {
       failure = { ...f, kind: "other", message: (e as Error).message };
       return;
     }
     await update(f.plugin);
   }
-  const restart = async (ids: string[]) => {
-    clear();
-    failedReload = undefined;
-    try {
-      for (const id of ids) await request({ type: "plugins.restart", cwd, sessionId: id });
-      onRestarted(ids);
-      onClose();
-    } catch (e) {
-      error = (e as Error).message;
-    }
-  };
-  const retryReload = async () => {
-    const was = failedReload;
-    failedReload = undefined;
-    try {
-      afterReload(await request<ReloadResult>({ type: "plugins.reload", cwd }));
-    } catch {
-      failedReload = was;
-    }
-  };
 
   async function addMarketplace() {
     const s = source.trim();
@@ -291,19 +230,13 @@
     await refresh();
   };
 
-  /** An Engine with its own dialog removes only the rows of the scope its Uninstall writes (the project's plugin list). */
-  const removable = (p: InstalledPlugin) => !config || (config.pluginRemoveScopes ?? ["project"]).some((x) => x === p.scope);
   const shown = $derived(filterAvailable(available, search));
   // Install and update clone from git and can take minutes: the dialog says what it waits for and holds the other writes.
-  const working = $derived(!!(installing || updating || typing));
-  const tabs = $derived(
-    (
-      [
-        ["plugins", t("session.pluginsDialog.tabPlugins"), installed.length],
-        ["marketplaces", t("session.pluginsDialog.tabMarketplaces"), marketplaces.length],
-      ] as const
-    ).filter(([id]) => id === "plugins" || !gaps.marketplaces),
-  );
+  const working = $derived(!!(installing || updating));
+  const tabs = $derived([
+    ["plugins", t("session.pluginsDialog.tabPlugins"), installed.length],
+    ["marketplaces", t("session.pluginsDialog.tabMarketplaces"), marketplaces.length],
+  ] as const);
   const failureView = $derived((loc.locale, failure && failureDialog(failure.kind, failure.plugin.id)));
 </script>
 
@@ -314,7 +247,7 @@
 {#snippet lines()}
   {#if working}
     <p role="status" class="text-muted-foreground text-sm" data-testid="plugins-installing">
-      {installing ? t("session.pluginsDialog.installing", { name: installing }) : typing ? t("session.pluginsDialog.installing", { name: spec.trim() }) : t("session.pluginsDialog.updating", { name: updating! })}
+      {installing ? t("session.pluginsDialog.installing", { name: installing }) : t("session.pluginsDialog.updating", { name: updating! })}
     </p>
   {/if}
   {#if error}<Banner kind="error">{error}</Banner>{/if}
@@ -328,50 +261,23 @@
     {@render status(t("session.pluginsDialog.addingMarketplace"))}
   {:else if loadError}
     <Banner kind="error">{t("session.pluginsDialog.loadFailed", { error: loadError })}</Banner>
-  {:else if !config && !installed.length && !shown.length && !search}
+  {:else if !installed.length && !shown.length && !search}
     {@render status(t("session.pluginsDialog.none"))}
   {:else}
     {@render lines()}
-    {#if config}
-      <div class="flex flex-col gap-1.5">
-        <div class="flex gap-2">
-          <input
-            type="text"
-            bind:value={spec}
-            onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && void addSpec()}
-            placeholder={t("session.pluginsDialog.specPlaceholder")}
-            aria-label={t("session.pluginsDialog.specPlaceholder")}
-            autocomplete="off"
-            spellcheck={false}
-            class="h-9 min-w-0 flex-1 rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
-            data-testid="plugins-spec"
-          />
-          <Button class="h-9 max-md:h-11" disabled={!spec.trim() || working} onclick={() => void addSpec()}>
-            {t("session.pluginsDialog.specAdd")}
-          </Button>
-        </div>
-        <p class="text-muted-foreground text-xs leading-4" data-testid="plugins-gaps">
-          {[gaps.pluginCatalog, gaps.pluginSwitch, gaps.pluginUpdate, gaps.pluginStatus, gaps.marketplaces].filter(Boolean).join(" ")}
-        </p>
-        <p class="text-muted-foreground text-xs leading-4">{t("session.pluginsDialog.specHint")}</p>
-      </div>
-    {/if}
-    {#if config && !installed.length}{@render status(t("session.pluginsDialog.noneOpenCode"))}{/if}
-    {#if !config}
-      <label class="relative flex items-center">
-        <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
-        <input
-          type="text"
-          bind:value={search}
-          placeholder={t("session.pluginsDialog.search")}
-          aria-label={t("session.pluginsDialog.search")}
-          autocomplete="off"
-          spellcheck={false}
-          class="h-9 w-full rounded-md bg-secondary/60 pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
-          data-testid="plugins-search"
-        />
-      </label>
-    {/if}
+    <label class="relative flex items-center">
+      <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
+      <input
+        type="text"
+        bind:value={search}
+        placeholder={t("session.pluginsDialog.search")}
+        aria-label={t("session.pluginsDialog.search")}
+        autocomplete="off"
+        spellcheck={false}
+        class="h-9 w-full rounded-md bg-secondary/60 pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
+        data-testid="plugins-search"
+      />
+    </label>
     {#if installed.length > 0}
       <Section title={t("session.pluginsDialog.installed")}>
         {#each installed as p (`${p.id}:${p.scope}`)}
@@ -379,7 +285,7 @@
           <li class="flex min-h-11 items-start gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="plugin-installed">
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex min-w-0 items-center gap-2 font-medium text-[13px]">
-                {#if !gaps.pluginStatus}<span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>{/if}
+                <span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>
                 <span class="min-w-0 [overflow-wrap:anywhere]">{p.id}</span>
               </div>
               {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
@@ -394,7 +300,6 @@
                   {/each}
                 </div>
               {/if}
-              {#if config && !removable(p) && gaps.pluginRemoveScope}<p class="text-muted-foreground text-xs leading-4" data-testid="plugin-remove-gap">{gaps.pluginRemoveScope}</p>{/if}
             </div>
             <div class="flex shrink-0 items-center gap-1">
               {#if pend}
@@ -402,24 +307,20 @@
                   {PENDING_TEXT[pend]}
                 </span>
               {/if}
-              {#if !gaps.pluginSwitch}
-                <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
-              {/if}
+              <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
               {#if p.updatable}
                 <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working} onClick={() => void update(p)}>
                   <RefreshCwIcon class={cn(updating === p.id && "motion-safe:animate-spin")} />
                 </IconButton>
               {/if}
-              {#if removable(p)}
-                <IconButton
-                  label={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstallLabel", { name: p.id })}
-                  title={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstall")}
-                  disabled={working || !!pend}
-                  onClick={() => (config && p.scope === "user" ? (confirmUninstall = p) : void uninstall(p))}
-                >
-                  <Trash2Icon />
-                </IconButton>
-              {/if}
+              <IconButton
+                label={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstallLabel", { name: p.id })}
+                title={pend === "uninstalling" ? t("session.pluginsDialog.uninstalling") : t("session.pluginsDialog.uninstall")}
+                disabled={working || !!pend}
+                onClick={() => void uninstall(p)}
+              >
+                <Trash2Icon />
+              </IconButton>
             </div>
           </li>
         {/each}
@@ -553,14 +454,6 @@
 {/snippet}
 
 <ConfigDialog title={t("session.pluginsDialog.title")} {open} {onClose} busy={!!removing} testId="plugins-dialog">
-  {#if reloadFailed && sessionId}
-    <div role="status" class="flex flex-wrap items-center gap-2 rounded-md bg-warning/10 px-3 py-2 text-sm" data-testid="plugins-restart-banner">
-      <span class="flex-1">{t("session.pluginsDialog.restartBanner")}</span>
-      <Button size="sm" class="max-md:h-11" onclick={() => void restart([sessionId])}>
-        {t("session.pluginsDialog.restart")}
-      </Button>
-    </div>
-  {/if}
   <div role="tablist" aria-label={t("session.pluginsDialog.title")} class="flex gap-1 border-b pb-2">
     {#each tabs as [id, label, count] (id)}
       <button
@@ -580,20 +473,8 @@
     {/each}
   </div>
   <div role="tabpanel" class="flex flex-col gap-3">
-    {#if tab === "plugins" || gaps.marketplaces}{@render pluginsTab()}{:else}{@render marketplacesTab()}{/if}
+    {#if tab === "plugins"}{@render pluginsTab()}{:else}{@render marketplacesTab()}{/if}
   </div>
-  {#if confirmUninstall}
-    {@const target = confirmUninstall}
-    <SmallDialog title={t("session.pluginsDialog.uninstallGlobalTitle", { name: target.id })} message={t("session.pluginsDialog.uninstallGlobalMessage")} close={t("session.pluginsDialog.cancel")} onClose={() => (confirmUninstall = undefined)} testId="plugin-uninstall-confirm">
-      <Button class="max-md:h-11" onclick={() => {
-          const p = target;
-          confirmUninstall = undefined;
-          void uninstall(p);
-        }}>
-        {t("session.pluginsDialog.uninstall")}
-      </Button>
-    </SmallDialog>
-  {/if}
   {#if failure && failureView}
     {@const f = failure}
     <SmallDialog title={failureView.title} message={failureView.message} close={failureView.close} closePrimary={!failureView.actions.length} onClose={() => (failure = undefined)} testId="plugins-update-failure">
@@ -602,17 +483,6 @@
           {a.label}
         </Button>
       {/each}
-    </SmallDialog>
-  {/if}
-  {#if failedReload}
-    {@const ids = failedReload}
-    <SmallDialog title={t("session.pluginsDialog.reloadTitle")} message={t("session.pluginsDialog.reloadFailed")} close={t("session.pluginsDialog.cancel")} onClose={() => (failedReload = undefined)} testId="plugins-reload-failed">
-      <Button class="max-md:h-11" onclick={() => void retryReload()}>
-        {t("session.pluginsDialog.tryAgain")}
-      </Button>
-      <Button variant="secondary" class="max-md:h-11" onclick={() => void restart(ids)}>
-        {t("session.pluginsDialog.restart")}
-      </Button>
     </SmallDialog>
   {/if}
 </ConfigDialog>

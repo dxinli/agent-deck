@@ -55,9 +55,8 @@
     messages={{
       cwd: app.send.project,
       search: (query, cwd, onResult) => (app.conn.status === "connected" ? app.conn.client!.search({ type: "sessions.search", query, ...(cwd && { cwd }) }, onResult) : Promise.reject(new Error(`the daemon is ${app.conn.status}`))),
-      open: (sessionId, hit, query) => {
+      open: (sessionId) => {
         app.ws.open(sessionId);
-        app.send.revealHit = { sessionId, hit, query };
         app.panels.showSession();
       },
     }}

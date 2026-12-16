@@ -2,7 +2,7 @@
 // (App.tsx 707-714 (visibleIds), 1286-1310, 2285-2345 (splitDrop, areaRef, drawnRatio, splitShown, partner ensure, onScreen, splitProps), 3522-3528).
 import { isPaneRef, kindOf } from "@web/pane-ref.ts";
 import { CARD } from "@web/app-layout.ts";
-import { SPLIT_MIN_H, SPLIT_MIN_W, isSession, ratioFor, splitContent, splitShowable, dropRefusal, type Split, type SplitDir } from "@web/split.ts";
+import { SPLIT_MIN_H, SPLIT_MIN_W, ratioFor, splitContent, splitShowable, dropRefusal, type Split, type SplitDir } from "@web/split.ts";
 import { stripOf } from "@web/workspace-layout.ts";
 import { mainDrop } from "@web/pane-drop.ts";
 import { splitDrop } from "@/lib/runes/split-drop.svelte";
@@ -36,7 +36,7 @@ export function createSplit(app: App): SplitSlice {
     splitOn &&
       splitShowable(split()!.ids, {
         listed: (id) => !!app.ws.sessionOf(id),
-        ready: (id) => app.ws.sessionOf(id)?.mode === "tui" || !!app.ws.viewOf(id) || app.ws.loadingTab(id),
+        ready: (id) => !!app.ws.sessionOf(id),
       }),
   );
   const visibleIds = $derived<string[]>([...(splitOn ? split()!.ids : [app.ws.activeId]), ...app.docks.dockedVisible].filter((id): id is string => !!id));
@@ -76,20 +76,6 @@ export function createSplit(app: App): SplitSlice {
     ro.observe(n);
     return () => (off?.(), ro.disconnect());
   });
-
-  // GH-774: a split partner with no view (restored by a reload, idle, not followed) is asked for, so its skeleton does not stay.
-  watch(
-    () => [app.conn.status, app.conn.listLoaded, splitOn, split()?.ids.join("\n"), app.ws.activeId],
-    () => {
-      if (app.conn.status !== "connected" || !app.conn.listLoaded || !splitOn) return;
-      for (const id of split()!.ids) {
-        if (id === app.ws.activeId || !isSession(id) || app.conn.follows.views()[id] || app.conn.failedTabs.has(id) || !app.ws.sessionOf(id)) continue;
-        // A TUI Session has no SDK subscribe: its terminal pane mounts by itself (C1/C13).
-        if (app.ws.sessionOf(id)?.mode === "tui") continue;
-        app.conn.follows.ensure(id, { hold: true });
-      }
-    },
-  );
 
   const splitProps = (id: string) => {
     const sp = split()!;

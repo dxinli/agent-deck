@@ -73,15 +73,9 @@ const row = (id: string, cwd: string, title: string): SessionListItem =>
     id,
     cwd,
     state: "running",
-    model: "default",
-    permissionMode: "default",
-    effort: "default",
-    mode: "tui",
     terminalId: `tui:${id}`,
-    permissionModes: [],
     title,
     lastActivity: 1,
-    archived: false,
     transcript: false,
     live: true,
   }) as unknown as SessionListItem;
@@ -129,7 +123,7 @@ describe("two TUI tabs (C4)", () => {
     await frames();
     // Both split panes draw and both terminals attach: a TUI row needs no SessionView to be showable.
     expect(document.querySelectorAll('[data-testid="split"]').length).toBe(2);
-    expect(xterm.all).toHaveLength(2);
+    await vi.waitFor(() => expect(xterm.all).toHaveLength(2), { timeout: 3000 });
     expect(asks().filter((m) => m.type === "tui.attach").map((m) => m.sessionId).sort()).toEqual([A, B]);
     // The non-focused split is visible (not the `hidden` class)...
     const views = [...document.querySelectorAll<HTMLElement>('[data-testid="terminal-view"]')];
@@ -163,7 +157,7 @@ describe("two TUI tabs (C4)", () => {
     await frames();
     expect(tabIds(document)).toEqual([A, B]);
     // Two xterms (both panes mounted), two Attaches, and no tab detached the other.
-    expect(xterm.all).toHaveLength(2);
+    await vi.waitFor(() => expect(xterm.all).toHaveLength(2), { timeout: 3000 });
     expect(asks().filter((m) => m.type === "tui.attach").map((m) => m.sessionId).sort()).toEqual([A, B]);
     expect(asks().filter((m) => m.type === "tui.detach")).toEqual([]);
     // The active tab (B) sends its keys; the hidden tab's xterm would send nothing (the callback refuses a non-active tab).

@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -24,7 +24,7 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
-const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath) => {
+const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[]) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
   const tui: TuiManager = createTuiManager({
     socket: join(dir, "tmux.sock"),
@@ -36,12 +36,14 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
     spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
     writeMaster: () => 0,
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+    ...(imageBases && { imageBases }),
   });
   const sent: ServerMessage[] = [];
-  const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: () => "" };
+  const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: (key: string) => `n${Buffer.from(key).toString("hex").length}` };
+  const media = new Map();
   const projects: string[] = [];
-  const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd) }, conn);
-  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.rename" | "tui.delete" | "tui.handoff", msg: Record<string, unknown>) => {
+  const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd), media: media as never }, conn);
+  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
     sent.length = 0;
     const r: Respond = {
       reply: (result) => (sent.push({ type: "reply", reqId: "1", result })),
@@ -50,17 +52,17 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
     await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
     return sent;
   };
-  return { tui, area, call, conn, sent, dir, projects };
+  return { tui, area, call, conn, sent, dir, projects, media };
 };
 
 describe("tui.create through the area", () => {
-  it("replies the created session (mode tui, the tui: terminal id) and opens its project", async () => {
+  it("replies the created session (running, the tui: terminal id) and opens its project", async () => {
     const { call, projects } = setup(recording().run);
     const out = await call("tui.create", { name: "demo", cwd: REAL });
     expect(out[0]).toMatchObject({ type: "reply" });
     expect(out[0] && "result" in out[0] && out[0].type === "reply").toBe(true);
-    const result = (out[0] as { result: { session: { mode: string; terminalId: string } } }).result;
-    expect(result.session.mode).toBe("tui");
+    const result = (out[0] as { result: { session: { state: string; terminalId: string } } }).result;
+    expect(result.session.state).toBe("idle");
     expect(result.session.terminalId).toMatch(/^tui:/);
     // R15: the cwd joins the project list, so the TUI row is listed like an SDK session's.
     expect(projects).toEqual([REAL]);
@@ -120,7 +122,7 @@ describe("tui.attach through the area", () => {
     const created = await tui.create({ cwd: REAL, name: "demo" });
     const sessionId = (created as { session: { id: string } }).session.id;
     const out = await call("tui.close", { sessionId });
-    expect(out).toMatchObject([{ type: "reply", result: { session: { id: sessionId, tuiState: "exited" } } }]);
+    expect(out).toMatchObject([{ type: "reply", result: { session: { id: sessionId, state: "exited" } } }]);
     expect(await call("tui.close", { sessionId })).toMatchObject([{ type: "error", code: "not_running" }]);
     expect(await call("tui.close", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
   });
@@ -136,25 +138,13 @@ describe("tui.attach through the area", () => {
     expect(projects).toEqual([]); // a refused restart opens no project
   });
 
-  it("GH-17 tui.handoff replies the Claude Session ID and removes the terminal row", async () => {
-    const { tui, call } = setup(recording().run);
-    const created = await tui.create({ cwd: REAL, name: "demo" });
-    const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
-    const claudeSessionId = session.claudeSessionId!;
-    await tui.closeSession(session.id);
-    expect(await call("tui.handoff", { sessionId: session.id })).toMatchObject([{ type: "reply", result: { sessionId: claudeSessionId } }]);
-    expect(tui.list()).toEqual([]);
-    // An unknown id is the manager's session_not_found, surfaced as the wire error.
-    expect(await call("tui.handoff", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
-  });
-
   it("close detaches every session of the connection", async () => {
     const { tui, area } = setup(recording().run);
     const created = await tui.create({ cwd: REAL, name: "demo" });
     const sessionId = (created as { session: { id: string } }).session.id;
     area.close?.();
     // The session keeps running in tmux: attaching from another connection still replays.
-    const attached = tui.attach(sessionId, {}, { onOutput: () => {} });
+    const attached = await tui.attach(sessionId, {}, { onOutput: () => {} });
     expect(attached).toEqual({ scrollback: "" });
   });
 });
@@ -234,5 +224,25 @@ describe("the tui: terminal wire codes (A2, DESIGN section 4.2)", () => {
     expect(await ask(areaFor(() => "write_failed"), "terminal.input", { data: "x" })).toMatchObject([{ type: "error", code: "pty_write_failed" }]);
     expect(await ask(areaFor(() => "unknown_terminal"), "terminal.input", { data: "x" })).toMatchObject([{ type: "error", code: "pty_write_failed" }]);
     expect(await ask(areaFor(() => "input_backlog"), "terminal.input", { data: "x" })).toMatchObject([{ type: "error", code: "input_backlog" }]);
+  });
+});
+
+
+describe("tui.image through the area", () => {
+  it("replies a media URL for the session's pasted image; missing images, unknown sessions and bad n are refused", async () => {
+    const base = mkdtempSync(join(tmpdir(), "tui-img-base-"));
+    const { tui, call, dir, media } = setup(recording().run, undefined, undefined, [base]);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const rec = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions.find((r: { sessionId: string }) => r.sessionId === id);
+    const images = join(base, REAL.replace(/[^a-zA-Z0-9]/g, "-"), rec.claudeSessionId, "images");
+    mkdirSync(images, { recursive: true });
+    writeFileSync(join(images, "2.jpg"), "jpeg-bytes");
+    const out = await call("tui.image", { sessionId: id, n: 2 });
+    expect(out[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/2\.jpg\?v=/), mime: "image/jpeg", size: 10 } });
+    expect(media.size).toBe(1);
+    expect(await call("tui.image", { sessionId: id, n: 3 })).toMatchObject([{ type: "error", code: "not_found" }]);
+    expect(await call("tui.image", { sessionId: "nope", n: 1 })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+    expect(await call("tui.image", { sessionId: id, n: 0 })).toMatchObject([{ type: "error", code: "bad_request" }]);
   });
 });

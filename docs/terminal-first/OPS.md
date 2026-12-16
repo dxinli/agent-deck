@@ -1,7 +1,9 @@
 # Operations — terminal-first fork (M5)
 
-Scope: WSL2/Linux hosts running the daemon (Hub), Node 22+, `tmux` on `PATH`, Claude Code logged in
-(subscription auth). Windows native has no tmux and is out of scope (CONSTRAINTS C12).
+Scope: WSL2/Linux hosts running the daemon (Hub), Node 22+, `tmux` on `PATH`, Claude Code CLI installed
+and logged in (subscription auth). `claude` is resolved from `PATH` or `CLAUDE_UI_CLAUDE_BIN`; the daemon no
+longer bundles the CLI through the Agent SDK (ADR-0011). Windows native has no tmux and is out of scope
+(CONSTRAINTS C12).
 
 ## Isolation and trust boundary (read first)
 
@@ -36,6 +38,10 @@ Scope: WSL2/Linux hosts running the daemon (Hub), Node 22+, `tmux` on `PATH`, Cl
 | `<configDir>/tui-sessions.json` | 0600 | TUI Session metadata, including each per-session hook token |
 | `<configDir>/settings/` | 0700 dir | Per-session `--settings` files, 0600 |
 | `<configDir>/tui/*.fifo` | 0600 | `pipe-pane` output FIFO per session (state dir) |
+
+`transcript-kinds.json` and `sessions.json` belong to the removed SDK/kind era: they are no longer read and
+are deleted on startup (old `settings.json` fields for removed features are ignored and dropped on the next
+save). Transcripts under `~/.claude/projects` are never modified.
 
 The daemon creates these owner-only; a file copied from elsewhere is `chmod 600` on first read
 (`token`, `tui-sessions.json`, settings). Verify with:
@@ -92,8 +98,8 @@ keeps a crash loop visible in the journal instead of hiding it.
    the next start) or `npm install -g claude-code-ui@latest`. Then `systemctl --user restart claude-ui`.
    The launcher keeps the previous version for one rollback (`claude-ui --version` shows what runs).
 2. **Source checkout:** `git -C <repo> pull --ff-only && npm ci && npm run build`, then restart the
-   daemon. Never `npm install` in a checkout: it can move the pinned `@anthropic-ai/claude-agent-sdk`
-   and `@pierre/diffs`; use `npm ci` and verify with `npm ls @anthropic-ai/claude-agent-sdk @pierre/diffs`.
+   daemon. Never `npm install` in a checkout: it can move pinned dependencies; use `npm ci`.
+   The Agent SDK packages are no longer dependencies; provide `claude` via `PATH` or `CLAUDE_UI_CLAUDE_BIN`.
 3. TUI sessions survive the restart: tmux keeps them, and the next attach replays `capture-pane` +
    the in-memory ring (ADR-0002/0007). Running panes keep the **old** hook settings until restarted
    (`--settings` is read once at CLI start); restart a TUI session if hook activity stays degraded.
@@ -103,18 +109,19 @@ keeps a crash loop visible in the journal instead of hiding it.
 
 ## Claude Code version: display and update
 
-TUI sessions run the same binary as SDK sessions: `CLAUDE_UI_CLAUDE_BIN` if set, else the binary
-bundled with `@anthropic-ai/claude-agent-sdk` (`claudeBin()` in `packages/daemon/src/config.ts`).
+TUI sessions run the user's `claude` binary: `CLAUDE_UI_CLAUDE_BIN` if set, otherwise `claude` on
+`PATH` (the daemon no longer bundles a CLI through the Agent SDK). When neither resolves, create/start
+reports `claude_missing`.
 
 ```sh
 # What a TUI session will run (the override wins):
-readlink -f "${CLAUDE_UI_CLAUDE_BIN:-$(node -p "require.resolve('@anthropic-ai/claude-agent-sdk-'+process.platform+'-'+process.arch+'/package.json')" 2>/dev/null)}" || true
+which claude
 "${CLAUDE_UI_CLAUDE_BIN:-claude}" --version
 ```
 
-Update by updating claude-code-ui (the SDK pins the matching CLI), or point `CLAUDE_UI_CLAUDE_BIN` at a
-newer CLI and restart the daemon. Existing TUI panes keep the binary they started with; restart the
-session to switch. `/status` inside the TUI shows the CLI's own version.
+Update Claude Code with its own installer/`claude update`, or point `CLAUDE_UI_CLAUDE_BIN` at a newer
+binary and restart the daemon. Existing TUI panes keep the binary they started with; restart the session
+to switch. `/status` inside the TUI shows the CLI's own version.
 
 ## Structured logs
 
@@ -165,7 +172,14 @@ with `--port <n>` (or `PORT=<n>`).
 
 Creating a TUI Session fails with an install hint instead of degrading: Debian/Ubuntu
 `sudo apt install tmux`, Fedora/RHEL `sudo dnf install tmux`, Arch `sudo pacman -S tmux`, macOS
-`brew install tmux`. Re-run the create. Without tmux there is no persistence and no TUI mode (C12).
+`brew install tmux`. Re-run the create. Without tmux there is no persistence and no TUI session (C12).
+
+### `claude_missing`
+
+Creating or starting a TUI Session fails when no `claude` binary is found on `PATH` and
+`CLAUDE_UI_CLAUDE_BIN` is unset or missing. Install Claude Code CLI, log in, or point
+`CLAUDE_UI_CLAUDE_BIN` at the binary and restart the daemon. The daemon no longer ships the CLI through
+the Agent SDK.
 
 ### FIFO loss / Attach PTY death
 

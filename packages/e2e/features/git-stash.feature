@@ -4,7 +4,7 @@ Feature: Stash in the Git graph (GH-563)
     Given the viewport is 1440x900
     And the scratch project is a git repository with an origin inside the allowed roots
     And the scratch project has the committed file "a.txt" with the text "base"
-    And a Haiku session with one finished reply
+    And a TUI session
     When I edit "a.txt" on disk to "edited"
     And I open the Graph tab of the side panel
     And I open the Stashes section of the Graph

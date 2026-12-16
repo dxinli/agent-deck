@@ -3,14 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
-import { emit, reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const B = "66666666-7777-8888-9999-000000000000";
 const NEXT = "99999999-2222-3333-4444-555555555555";
-const item = (id: string, cwd: string, title: string): SessionListItem => ({ id, cwd, state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: ["default"], title, lastActivity: 0, archived: false, transcript: true });
+const item = (id: string, cwd: string, title: string): SessionListItem => ({ id, cwd, state: "idle", title, lastActivity: 0, transcript: true });
 const session = item(ID, "/p/demo", "Demo");
 const second = item(B, "/p/other", "Beta");
 
@@ -36,11 +36,13 @@ beforeEach(() => {
   resetFakeDaemon();
   clearDrafts();
   Object.assign(replies, {
-    "session.list": { sessions: [session], projects: ["/p/demo"] },
-    "session.subscribe": { logEpoch: "e1", session },
-    "models.list": { models: [] },
+    "session.list": { sessions: [{ ...session, terminalId: `tui:${ID}` }], projects: ["/p/demo"] },
     "fs.list": { entries: [] },
     "fs.search": { paths: [] },
+    "terminal.list": { terminals: [] },
+    "git.repos": { repos: [] },
+    "tui.attach": { sessionId: ID, terminalId: `tui:${ID}`, scrollback: "" },
+    "tui.transcript": { parts: [] },
   });
 });
 afterEach(() => {
@@ -51,13 +53,13 @@ afterEach(() => {
 });
 
 describe("connect and open", () => {
-  it("connects, lists the sessions in the sidebar, opens the hash session in a tab and subscribes to it", async () => {
+  it("connects, lists the sessions in the sidebar, opens the hash session in a TUI tab and attaches", async () => {
     await mountPage();
     expect(q('[data-testid="connection-status"]')?.getAttribute("data-status")).toBe("connected");
     expect(tabIds(page.el)).toEqual([ID]);
     expect(q(`[data-testid="sidebar"] [data-session-id="${ID}"]`)).not.toBeNull();
-    expect(sent).toContainEqual(expect.objectContaining({ type: "session.subscribe", sessionId: ID }));
-    expect(q(`[data-session-id="${ID}"] [data-testid="prompt-box"], [data-testid="session-area"] textarea[aria-label="Prompt"]`)).not.toBeNull();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "tui.attach", sessionId: ID })), { timeout: 3000 });
+    expect(sent.some((m) => m.type === "session.subscribe")).toBe(false);
   });
 
   it("a click on a sidebar row opens its tab and the hash; the tab's close button closes it; a reload keeps the tabs", async () => {
@@ -105,117 +107,14 @@ describe("connect and open", () => {
     q('[data-testid="tab-switcher"]')!.click();
     await settle();
     const options = [...document.querySelectorAll<HTMLElement>("[role=option]")];
-    expect(options).toHaveLength(3);
+    expect(options).toHaveLength(2);
     // bits-ui selects an item on pointerup, not on click.
-    options[2]!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true }));
-    options[2]!.click();
+    options[1]!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true }));
+    options[1]!.click();
     await settle();
     expect(location.hash).toBe(`#${B}`);
   });
 
-  it("a tab shown again sends to its own session", async () => {
-    replies["session.list"] = { sessions: [session, second], projects: ["/p/demo", "/p/other"] };
-    replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === B ? second : session });
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, B]));
-    await mountPage();
-    q<HTMLElement>(`[data-tab-id="${B}"] [role="tab"]`)!.click();
-    await settle();
-    q<HTMLElement>(`[data-tab-id="${ID}"] [role="tab"]`)!.click();
-    await settle();
-    q<HTMLElement>(`[data-tab-id="${B}"] [role="tab"]`)!.click();
-    await settle();
-    const box = promptBox();
-    await typeInto(box, "hello");
-    await enter(box);
-    expect(sent).toContainEqual(expect.objectContaining({ type: "session.prompt", sessionId: B, text: "hello" }));
-  });
-});
-
-describe("/clear", () => {
-  const holdNext = () => (replies["session.subscribe"] = (m: { sessionId: string }) => (m.sessionId === NEXT ? new Promise(() => {}) : { logEpoch: "e1", seq: 1, session }));
-
-  it("a live session_cleared moves the open tab to the session the CLI goes on in; a replayed one does not", async () => {
-    replies["session.subscribe"] = { logEpoch: "e1", seq: 1, session };
-    localStorage.setItem("claude-ui.pinned-tabs", JSON.stringify([ID]));
-    await mountPage();
-    // Replayed (seq 1 <= the subscribe reply's seq): reopening the old session later must not jump away.
-    emit({ type: "event", sessionId: ID, seq: 1, part: { type: "session_cleared", id: "c0", sessionId: NEXT } });
-    await settle();
-    expect(location.hash).toBe(`#${ID}`);
-    sent.length = 0;
-    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
-    await settle();
-    expect(location.hash).toBe(`#${NEXT}`);
-    expect(sent).toContainEqual(expect.objectContaining({ type: "session.subscribe", sessionId: NEXT }));
-    const tabs: string[] = JSON.parse(localStorage.getItem("claude-ui.tabs")!);
-    expect([tabs.includes(NEXT), tabs.includes(ID)]).toEqual([true, false]);
-    // The pin goes with the tab.
-    expect(JSON.parse(localStorage.getItem("claude-ui.pinned-tabs")!)).toEqual([NEXT]);
-    expect(q('[data-testid="raw-part"]')).toBeNull();
-  });
-
-  it("the tab keeps its prompt box (same element, same text) and shows the new session before its subscribe reply", async () => {
-    holdNext();
-    await mountPage();
-    const box = promptBox();
-    await typeInto(box, "draft");
-    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
-    await settle();
-    expect(location.hash).toBe(`#${NEXT}`);
-    expect(promptBox()).toBe(box);
-    expect(box.value).toBe("draft");
-    expect(page.el.textContent).not.toContain("Open or create a session");
-  });
-
-  it("a prompt sent before the new session's subscribe reply goes to the new session", async () => {
-    holdNext();
-    await mountPage();
-    await typeInto(promptBox(), "draft");
-    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
-    await settle();
-    sent.length = 0;
-    await enter(promptBox());
-    expect(sent).toContainEqual(expect.objectContaining({ type: "session.prompt", sessionId: NEXT, text: "draft" }));
-    expect(page.el.textContent).toContain("draft");
-  });
-
-  it("Enter while /clear runs queues the message: it shows at once and goes to the new session once session_cleared moves the tab", async () => {
-    await mountPage();
-    emit({ type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "/clear", images: [] } });
-    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_state", id: "s1", state: "running" } });
-    await settle();
-    expect(page.el.textContent).toContain("Clearing the conversation…");
-    await typeInto(promptBox(), "next");
-    sent.length = 0;
-    await enter(promptBox());
-    expect(sent.some((m) => m.type === "session.prompt")).toBe(false);
-    expect(promptBox().value).toBe("");
-    expect(page.el.textContent).toContain("next");
-    emit({ type: "event", sessionId: ID, seq: 3, part: { type: "rewind", id: "r1", userMessageId: "u1" } });
-    await settle();
-    expect(sent.some((m) => m.type === "session.prompt")).toBe(false);
-    emit({ type: "event", sessionId: ID, seq: 4, part: { type: "session_cleared", id: "c1", sessionId: NEXT } });
-    await settle();
-    expect(sent.filter((m) => m.type === "session.prompt")).toEqual([expect.objectContaining({ sessionId: NEXT, text: "next" })]);
-    emit({ type: "event", sessionId: ID, seq: 5, part: { type: "session_state", id: "s2", state: "idle" } });
-    await settle();
-    expect(page.el.textContent).not.toContain("Clearing the conversation…");
-    expect(sent.filter((m) => m.type === "session.prompt")).toHaveLength(1);
-  });
-
-  it("a /clear that ends without session_cleared sends the queued message to the same session", async () => {
-    await mountPage();
-    emit({ type: "event", sessionId: ID, seq: 1, part: { type: "user_text", id: "u1", text: "/clear", images: [] } });
-    emit({ type: "event", sessionId: ID, seq: 2, part: { type: "session_state", id: "s1", state: "running" } });
-    await settle();
-    await typeInto(promptBox(), "next");
-    sent.length = 0;
-    await enter(promptBox());
-    expect(sent.some((m) => m.type === "session.prompt")).toBe(false);
-    emit({ type: "event", sessionId: ID, seq: 3, part: { type: "session_state", id: "s2", state: "idle" } });
-    await settle();
-    expect(sent.filter((m) => m.type === "session.prompt")).toEqual([expect.objectContaining({ sessionId: ID, text: "next" })]);
-  });
 });
 
 describe("session list versions (GH-767)", () => {
@@ -277,23 +176,17 @@ describe("session list versions (GH-767)", () => {
 
 describe("list refresh coalescing", () => {
   const listReqs = () => sent.filter((m) => m.type === "session.list").length;
-  const live = (seq: number, state: string) => emit({ type: "event", sessionId: ID, seq, part: { type: "session_state", id: `s${seq}`, state } });
-
-  it("a burst of live state changes asks once after the window; a sessions.changed asks at once", async () => {
+  it("a sessions.changed asks the list at once; a tui.state frame does not ask it", async () => {
     await mountPage();
     sent.length = 0;
-    live(1, "running");
-    live(2, "idle");
+    tuiState({ type: "tui.state", sessionId: ID, state: "running" });
     await settle();
     expect(listReqs()).toBe(0);
-    await settle(350);
-    expect(listReqs()).toBe(1);
     sessionsChanged({ type: "sessions.changed" });
     await settle();
-    expect(listReqs()).toBe(2);
+    expect(listReqs()).toBe(1);
   });
-
-  it("a reconnect resync does not wait for the window", async () => {
+  it("a reconnect asks the list at once", async () => {
     await mountPage();
     sent.length = 0;
     reconnect();
@@ -330,7 +223,7 @@ describe("repository list refresh", () => {
     await settle();
     expect.soft(reposReqs(), "a new Project asks once").toBe(base + 2);
     // A settings save can carry git settings.
-    settingsChanged({ settings: { orchestration: {} } });
+    settingsChanged({ settings: { git: { ignoreSubmodules: true } } });
     await settle();
     expect.soft(reposReqs(), "a settings change asks once").toBe(base + 3);
   });

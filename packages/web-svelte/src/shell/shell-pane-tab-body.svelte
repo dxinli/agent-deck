@@ -1,16 +1,13 @@
 <script lang="ts">
-  // The body of one pane tab by kind (App.tsx 3236-3385, `paneTabBody`). Terminal: its instance portals into its own host (or the dock host when carried).
-  // Plan, Files, Git graph and the rest: kept mounted, CSS hidden while another tab shows (React `Activity` hidden).
+  // The body of one pane tab by kind (App.tsx 3236-3385): Terminal portals into its host; Files, Git graph and files stay mounted hidden.
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { dirName, inDir } from "@web/paths.ts";
   import { isAddonPane } from "@web/layout.ts";
-  import { isStandalone, kindOf, ownerOf, partIdOf, pathOf } from "@web/pane-ref.ts";
+  import { isStandalone, kindOf, ownerOf, pathOf } from "@web/pane-ref.ts";
   import { repoProjectKey } from "@web/repo-choice.ts";
   import PaneSlot from "@/chrome/dock-area-pane-slot.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import AddonFrame from "@/markdown/addon-frame.svelte";
-  import ArtifactTab from "@/transcript/artifact-tab.svelte";
-  import PlanPane from "@/transcript/plan-pane.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
 
@@ -32,28 +29,9 @@
 </script>
 
 <div {...boxAttrs} class={boxClass} data-pane-tab-body={ref} tabindex="-1">
-  {#if kind === "plan"}
-    <PlanPane view={app.conn.views[owner]} failed={app.conn.failedTabs.has(owner)} label={app.tabs.tabLabel(ref)} onGoToRequest={() => app.paneTab.goToRequest(owner)} />
-  {:else if kind === "artifacts"}
-    {#await import("@/transcript/artifacts-pane.svelte")}
-      <PaneFallback />
-    {:then m}
-      {@const ArtifactsPane = m.default}
-      <ArtifactsPane
-        view={app.conn.views[owner]}
-        {owner}
-        failed={app.conn.failedTabs.has(owner)}
-        label={app.tabs.tabLabel(ref)}
-        load={pn.artifactLoad(owner)}
-        {connected}
-        onOpenTab={(partId: string) => app.paneTab.openArtifactTab(owner, partId)}
-        requestOlder={() => pn.requestArtifacts(owner)}
-        hidden={!here}
-      />
-    {/await}
-  {:else if kind && isAddonPane(kind)}
+  {#if kind && isAddonPane(kind)}
     {#if addonView}
-      <AddonFrame addon={addonView.addon} entry={addonView.view.entry} role="pane" view={addonView.view.id} sessionId={owner} session={app.conn.views[owner]} />
+      <AddonFrame addon={addonView.addon} entry={addonView.view.entry} role="pane" view={addonView.view.id} sessionId={owner} />
     {/if}
   {:else if kind === "terminal"}
     {#if app.term.termSeen.has(ref)}
@@ -101,21 +79,6 @@
     {:else}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingFile")}</p>
     {/if}
-  {:else if kind === "artifact"}
-    <!-- Mounted once the list names the owner (the connection is up by then): the first request needs the client. -->
-    {#if cwd && client}
-      <ArtifactTab
-        partId={partIdOf(ref)!}
-        title={app.tabs.paneTitle(ref)}
-        load={(partId: string) => pn.artifactLoad(owner)(partId)}
-        {connected}
-        onTitle={(title: string) => {
-          if (app.paneTab.artTitles[ref] !== title) app.paneTab.artTitles = { ...app.paneTab.artTitles, [ref]: title };
-        }}
-      />
-    {:else}
-      <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingPreview")}</p>
-    {/if}
   {:else if !cwd || !client}
     <p class="m-auto text-muted-foreground text-sm">{t(kind === "files" ? "app.main.loadingFiles" : "app.main.loadingGraph")}</p>
   {:else if kind === "files"}
@@ -161,7 +124,7 @@
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
     {:then m}
       {@const GraphTab = m.default}
-      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} connected={connected && app.conn.synced} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
+      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} {connected} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
     {/await}
   {/if}
 </div>

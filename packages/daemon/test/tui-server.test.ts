@@ -23,25 +23,18 @@ const fake = () => {
     id: "tui-session-1",
     cwd: webRoot,
     state: "running",
-    model: "default",
-    permissionMode: "default",
-    effort: "default",
-    mode: "tui",
-    permissionModes: [],
+    terminalId: "tui:tui-session-1",
     title: "demo",
     lastActivity: 0,
-    archived: false,
     transcript: false,
-    live: true,
-    tuiState: "running",
-  } as unknown as SessionListItem;
+  };
   const mgr: TuiManager = {
     adapter: { missing: async () => false } as never,
     create: async ({ cwd, name }) => {
       calls.push(`create:${cwd}:${name}`);
       return { session: row };
     },
-    attach: (sessionId, owner, l) => {
+    attach: async (sessionId, owner, l) => {
       calls.push(`attach:${sessionId}`);
       listeners.set(sessionId, new Map([[owner, l]]));
       return { scrollback: Buffer.from("older\n").toString("base64") };
@@ -67,6 +60,7 @@ const fake = () => {
     list: () => [row as unknown as TuiSessionRow, exitedRow() as unknown as TuiSessionRow],
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
+    image: () => ({ code: "not_found", message: "no image" }),
     hooksReady: () => {},
     sessionCwd: (sessionId) => (sessionId === "tui-session-1" ? webRoot : undefined),
     start: async () => void calls.push("start"),
@@ -88,12 +82,7 @@ const fake = () => {
     closeSession: async (sessionId) => {
       calls.push(`closeSession:${sessionId}`);
       if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      return { session: { ...row, state: "idle", tuiState: "exited" } as unknown as SessionListItem };
-    },
-    handoff: async (sessionId) => {
-      calls.push(`handoff:${sessionId}`);
-      if (sessionId !== "tui-session-1") return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      return { sessionId: "claude-session-1" };
+      return { session: { ...row, state: "exited" } as unknown as SessionListItem };
     },
     close: () => calls.push("close"),
     closeProcess: () => calls.push("closeProcess"),
@@ -103,7 +92,7 @@ const fake = () => {
 };
 
 /** An exited TUI Session as the manager lists it: the idle row state, restartable. */
-const exitedRow = () => ({ id: "tui-session-2", cwd: webRoot, state: "idle", mode: "tui", title: "stopped", live: true, terminalId: "tui:tui-session-2", tuiState: "exited" });
+const exitedRow = () => ({ id: "tui-session-2", cwd: webRoot, state: "exited", title: "stopped", terminalId: "tui:tui-session-2" });
 
 const webRoot = realpathSync(mkdtempSync(join(tmpdir(), "tui-web-")));
 writeFileSync(join(webRoot, "index.html"), "<h1>app</h1>");
@@ -143,12 +132,12 @@ describe("TUI frames over a real socket (fake manager)", () => {
     const ws = await open();
     const out = await ask(ws, { type: "tui.create", name: "demo", cwd: webRoot });
     expect(out.find((m) => m.type === "reply")).toBeTruthy();
-    expect((out.find((m) => m.type === "reply") as { result: { session: SessionListItem } }).result.session).toMatchObject({ mode: "tui", cwd: webRoot, state: "running" });
+    expect((out.find((m) => m.type === "reply") as { result: { session: SessionListItem } }).result.session).toMatchObject({ cwd: webRoot, state: "running" });
     // The fake manager's row is a listed TUI Session once its cwd is a project (the real tui.create opens it, R15).
     await ask(ws, { type: "project.open", cwd: webRoot });
     const listed = await ask(ws, { type: "session.list" });
     const sessions = ((listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions ?? []);
-    expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ mode: "tui", title: "demo" });
+    expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running" });
     expect(f.calls.some((c) => c.startsWith("create:"))).toBe(true);
   });
 
@@ -169,10 +158,10 @@ describe("TUI frames over a real socket (fake manager)", () => {
     const ws = await open();
     const listed = await ask(ws, { type: "session.list" });
     const sessions = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions ?? [];
-    expect(sessions.find((s) => s.id === "tui-session-2")).toMatchObject({ mode: "tui", state: "idle", tuiState: "exited" });
+    expect(sessions.find((s) => s.id === "tui-session-2")).toMatchObject({ state: "exited" });
     expect(f.calls.filter((c) => c === "start")).toHaveLength(1);
     const out = await ask(ws, { type: "tui.restart", sessionId: "tui-session-1" });
-    expect((out.find((m) => m.type === "reply") as { result: { session: SessionListItem } }).result.session).toMatchObject({ id: "tui-session-1", mode: "tui", state: "running" });
+    expect((out.find((m) => m.type === "reply") as { result: { session: SessionListItem } }).result.session).toMatchObject({ id: "tui-session-1", state: "running" });
     const fresh = await ask(ws, { type: "tui.restart", sessionId: "tui-session-1", fresh: true });
     expect(fresh.find((m) => m.type === "reply")).toBeTruthy();
     expect(f.calls).toContain("restart:tui-session-1:fresh");

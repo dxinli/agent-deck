@@ -1,6 +1,6 @@
 // One WebSocket per tab, reconnected with backoff. Requests resolve on the reply with the same reqId; events go to onEvent.
 // onOpen runs after every (re)connect, so the caller resubscribes there with its last seq and logEpoch.
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ClientMessage, type Engine, type Event, type PlanUsage, type ServerMessage, type SessionsSearchResult } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ClientMessage, type ServerMessage, type SessionsSearchResult } from "@claude-ui/protocol";
 import { storedToken } from "./pairing.ts";
 import { stallLog } from "./stall-log.ts";
 import { browserWakeEvents, type WakeEvents } from "./wake.ts";
@@ -40,19 +40,10 @@ export function connect(opts: {
   url?: string;
   /** Pairing token; defaults to the one this browser stored (pairing.ts). */
   token?: string;
-  onEvent?: (e: Event) => void;
-  /** Consecutive events applied in one task: one call per drain, in arrival order (a non-event message in between ends the batch). Preferred over `onEvent` when both are given. */
-  onEvents?: (events: Event[]) => void;
   /** Another tab (or this one) renamed, archived or deleted a session. */
   onSessionsChanged?: (m: Extract<ServerMessage, { type: "sessions.changed" }>) => void;
-  /** Account plan usage, on connect and on each change; null = no plan limits. */
-  onPlanUsage?: (u: PlanUsage | null) => void;
-  /** Plan usage of one Claude account (`key`: `""` Default, `"cli"`, a token account id), on connect and on each change; the meter of a Project that overrides the account reads it (GH-900). */
-  onAccountUsage?: (key: string, u: PlanUsage | null) => void;
   /** A config write (e.g. an MCP server added) in a project: an open config dialog of it refreshes. */
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
-  /** OpenCode read a changed provider set (login, logout): its model list is stale. */
-  onProvidersChanged?: (engine: Engine) => void;
   /** Another client changed the app settings. */
   onSettingsChanged?: (m: Extract<ServerMessage, { type: "settings_changed" }>) => void;
   /** A newer claude-ui and the update under way (update.tsx). */
@@ -159,17 +150,14 @@ export function connect(opts: {
   };
 
   /** Applies one message that is not an event. True when it settled a request (its continuation must run before later messages). */
-  function dispatch(m: Exclude<ServerMessage, Event>): boolean {
+  function dispatch(m: ServerMessage): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
     if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
     if (m.type === "terminal.output" || m.type === "terminal.exit") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
-    if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage), false;
-    if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
-    if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode"), false;
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m), false;
     if (m.type === "daemon_stale") return opts.onStale?.(m.note), false;
     if (m.type === "daemon_slept") return opts.onSlept?.(m), false;
@@ -194,13 +182,6 @@ export function connect(opts: {
   function drain() {
     drainScheduled = false;
     const start = clock();
-    let events: Event[] = [];
-    const flush = () => {
-      if (!events.length) return;
-      const batch = events;
-      events = [];
-      guard("event handler", () => (opts.onEvents ? opts.onEvents(batch) : batch.forEach((e) => opts.onEvent?.(e))));
-    };
     while (head < queue.length) {
       const { sock, data } = queue[head++]!;
       // A socket that closed or was replaced: its resync is void, the next one resubscribes from the last applied seq.
@@ -222,11 +203,9 @@ export function connect(opts: {
       since.parseMs += t1 - t0;
       stall.message(bytes, t1 - t0);
       let settled = false;
-      if (m.type === "event") events.push(m);
-      else (flush(), guard("message handler", () => (settled = dispatch(m))));
+      guard("message handler", () => (settled = dispatch(m)));
       if (settled || clock() - start >= DRAIN_BUDGET_MS) break;
     }
-    flush();
     if (head < queue.length) return scheduleDrain();
     queue = [];
     head = 0;

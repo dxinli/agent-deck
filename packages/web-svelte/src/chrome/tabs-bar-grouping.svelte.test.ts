@@ -14,7 +14,7 @@ const INFO: Record<string, TabInfo> = {
   a: { title: "Fix login", cwd: "/home/u/web", state: "running", unread: false },
   b: { title: "Docs", cwd: "/home/u/docs", state: "needs_input", unread: true },
   c: { title: "Refactor", cwd: "/home/u/api", state: "idle", unread: true },
-  d: { title: "Old", cwd: "/home/u/api", state: "closed", unread: false },
+  d: { title: "Old", cwd: "/home/u/api", state: "exited", unread: false },
   [NEW_TAB]: { title: "New session", unread: false },
 };
 const W1: TabInfo = { title: "Registry", cwd: "/r/acme/.claude/worktrees/a", group: "/r/acme/.claude/worktrees/a", groupLabel: "a", groupSub: "acme · ACME-397-registry-adapt", groupColor: "/r/acme", state: "idle", unread: false };
@@ -295,10 +295,10 @@ it("by worktree: the chip shows the icon of the project in groupColor", async ()
   expect(chevron(chips(el)[2]!)).not.toBeNull();
 });
 
-it("a merged project across Sides (GH-1051): one chip with the summed count; every tab and popover item shows its Side badge in place of the avatar, the engine stays in the tooltip", async () => {
+it("a merged project across Sides (GH-1051): one chip with the summed count; every tab and popover item shows its Side badge in place of the avatar", async () => {
   const side = (cwd: string) => (cwd.startsWith("/srv") ? { label: "SSH box", short: "SSH" } : { label: "This machine", short: "Local" });
   const key = "repo:github.com/o/acme";
-  const T = (title: string, cwd: string): TabInfo => ({ title, cwd, group: key, groupLabel: "acme", groupColor: "/r/acme", groupSides: true, engine: "opencode", state: "idle", unread: false });
+  const T = (title: string, cwd: string): TabInfo => ({ title, cwd, group: key, groupLabel: "acme", groupColor: "/r/acme", groupSides: true, state: "idle", unread: false });
   const merged: Record<string, TabInfo> = { x: T("Local one", "/r/acme"), y: T("Remote one", "/srv/acme-code"), z: T("Remote two", "/srv/acme-code") };
   const el = await mount(
     h(WithContext, { setup: () => SideLabel.set(side), child: h(TabsBar, { ...noop, tabs: ["x", "y", "z"], activeId: "x", info: (id: string) => ({ ...merged[id]!, ...(id === "x" && { group: key }) }), compact: true }) }),
@@ -309,7 +309,7 @@ it("a merged project across Sides (GH-1051): one chip with the summed count; eve
   c[0]!.click(); await settleDom();
   const items = [...document.querySelectorAll<HTMLElement>("[data-menu-tab]")];
   expect(items.map((i) => collapse(i.querySelector('[data-testid="side-badge"]')?.textContent))).toEqual(["Local", "SSH", "SSH"]);
-  expect(items[1]!.title).toBe("Remote one\nSSH box\nOpenCode\n/srv/acme-code");
+  expect(items[1]!.title).toBe("Remote one\nSSH box\n/srv/acme-code");
   const head = document.querySelector('[data-testid="tab-group-menu"]')!;
   expect(head.textContent).toContain("acme");
   expect(head.textContent).not.toContain("/r/acme");
@@ -328,9 +328,9 @@ it("GH-1179 compact: a Side without an icon keeps its full text badge in the chi
   expect(lead.classList.contains("w-9")).toBe(false);
 });
 
-it("a merged project across Sides (GH-1051): strip tabs show the Side badge, not the avatar, and name Side and Engine; a running tab keeps its status icon", async () => {
+it("a merged project across Sides (GH-1051): strip tabs show the Side badge, not the avatar, and name the Side; a running tab keeps its status icon", async () => {
   const side = (cwd: string) => (cwd.startsWith("/srv") ? { label: "SSH box", short: "SSH" } : { label: "This machine", short: "Local" });
-  const T = (title: string, cwd: string, groupSides: boolean, state: TabInfo["state"] = "idle"): TabInfo => ({ title, cwd, group: "repo:o/acme", groupLabel: "acme", groupSides, engine: "claude", state, unread: false });
+  const T = (title: string, cwd: string, groupSides: boolean, state: TabInfo["state"] = "idle"): TabInfo => ({ title, cwd, group: "repo:o/acme", groupLabel: "acme", groupSides, state, unread: false });
   const merged: Record<string, TabInfo> = { x: T("Local one", "/r/acme", true), y: T("Remote one", "/srv/acme-code", true, "running"), w: { ...T("Plain", "/p/web", false), group: "/p/web", groupLabel: "web" } };
   const el = await mount(
     h(WithContext, { setup: () => SideLabel.set(side), child: h(TabsBar, { ...noop, tabs: ["x", "y", "w"], activeId: "x", info: (id: string) => merged[id] ?? { title: "New session", unread: false } }) }),
@@ -338,8 +338,8 @@ it("a merged project across Sides (GH-1051): strip tabs show the Side badge, not
   const tab = (id: string) => el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
   expect(squash(tab("x").querySelector('[data-testid="side-badge"]')?.textContent)).toBe(squash("Local"));
   expect(squash(tab("x").textContent)).toBe(squash("LocalLocal one"));
-  expect(tab("x").querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, This machine, Claude");
-  expect(tab("x").title).toContain("Claude");
+  expect(tab("x").querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, This machine");
+  expect(tab("x").title).not.toContain("Claude");
   expect(squash(tab("y").querySelector('[data-testid="side-badge"]')?.textContent)).toBe(squash("SSH"));
   expect(tab("y").querySelector("svg.animate-spin")).not.toBeNull();
   // A single-Side group is unchanged: the avatar, no badge, no engine in the label.

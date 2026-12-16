@@ -6,7 +6,7 @@ import type { Part, SessionInfo } from "@claude-ui/protocol";
 import { emptySession, SHOWN_SEGMENTS, trimPages, type SessionView } from "./store.ts";
 
 export const DB_NAME = "claude-ui-cache";
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 /** Characters (UTF-16 units) of one record JSON. */
 export const MAX_SESSION_CHARS = 4_000_000;
 export const MAX_TOTAL_CHARS = 40_000_000;

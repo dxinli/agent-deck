@@ -42,7 +42,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
     switch (cli.cmd) {
       case "status": {
         const l = await list();
-        const live = l.sessions.filter((s) => !s.archived);
+        const live = l.sessions;
         const byState: Record<string, number> = {};
         for (const s of live) byState[s.state] = (byState[s.state] ?? 0) + 1;
         const file = readDaemonFile(io.dir);
@@ -59,7 +59,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
       }
       case "sessions": {
         const project = cli.project && resolve(cli.project);
-        const rows = (await list()).sessions.filter((s) => (cli.archived || !s.archived) && (!project || s.cwd === project) && (!cli.state || s.state === cli.state));
+        const rows = (await list()).sessions.filter((s) => (!project || s.cwd === project) && (!cli.state || s.state === cli.state));
         if (cli.json) json(rows);
         else out(rows.length ? table(["ID", "STATE", "PROJECT", "ACTIVITY", "TITLE"], rows.map(row)) : "No sessions.");
         return 0;
@@ -71,27 +71,8 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
         return 0;
       }
       case "workers": {
-        const l = await list();
-        const workers = l.sessions.filter((s) => s.coordinatorId && s.workerName);
-        if (cli.json) return json(workers), 0;
-        if (!workers.length) return out("No workers."), 0;
-        const byId = new Map(l.sessions.map((s) => [s.id, s]));
-        const title = (id: string) => byId.get(id)?.title;
-        const depth = (id: string) => {
-          let d = 0;
-          for (let cur = byId.get(id); cur?.coordinatorId && d < 20; d++) cur = byId.get(cur.coordinatorId);
-          return d;
-        };
-        const groups = new Map<string, SessionListItem[]>();
-        for (const w of workers) groups.set(w.coordinatorId!, [...(groups.get(w.coordinatorId!) ?? []), w]);
-        // A worker that has workers heads a group too: its header names the worker row it is (and its coordinator).
-        const header = (id: string) => {
-          const me = byId.get(id);
-          const own = me?.coordinatorId && me.workerName ? ` (worker ${me.workerName} of ${me.coordinatorId})` : "";
-          return `coordinator ${id}${title(id) ? ` ${oneLine(title(id)!)}` : ""}${own}`;
-        };
-        const ordered = [...groups].sort(([a], [b]) => depth(a) - depth(b));
-        out(ordered.map(([id, ws]) => `${header(id)}\n${table(["WORKER", "STATE", "ID", "ACTIVITY"], ws.map((w) => [w.workerName!, w.state, w.id, when(w.lastActivity)]))}`).join("\n\n"));
+        if (cli.json) return json([]), 0;
+        out("No workers.");
         return 0;
       }
       case "addon": {
@@ -171,7 +152,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
 
 const oneLine = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 60);
 const when = (ms: number) => (ms ? new Date(ms).toISOString().slice(0, 16).replace("T", " ") : "");
-const row = (s: SessionListItem) => [s.id, s.state + (s.archived ? " (archived)" : ""), s.cwd, when(s.lastActivity), (s.workerName ? `[worker ${s.workerName}] ` : s.coordinator ? "[coordinator] " : "") + oneLine(s.title)];
+const row = (s: SessionListItem) => [s.id, s.state, s.cwd, when(s.lastActivity), oneLine(s.title)];
 const table = (head: string[], rows: string[][]) => {
   const all = [head, ...rows];
   const w = head.map((_, i) => Math.max(...all.map((r) => r[i]!.length)));

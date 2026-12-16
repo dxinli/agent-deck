@@ -11,7 +11,6 @@ const setup = (sameHost: boolean) => {
   const appSettings = createSettings();
   const secrets = createSecrets();
   const sent: ServerMessage[] = [];
-  const claudeLoginChanged = vi.fn();
   const ctx: SettingsAreaContext = {
     appSettings,
     secrets,
@@ -20,19 +19,13 @@ const setup = (sameHost: boolean) => {
     broadcastSettings: (settings = appSettings.get()) => void sent.push({ type: "settings_changed", settings, claudeAccounts: secrets.claudeAccounts() } as ServerMessage),
     testAccount: vi.fn(),
     applyAccountToken: vi.fn(),
-    claudeLoginChanged,
-    projectAccountsChanged: vi.fn(),
-    warmCommit: { prewarm: vi.fn(), stop: vi.fn() } as never,
-    catalogues: { all: [] } as never,
-    autoContinue: { clear: vi.fn() } as never,
-    sessions: new Map(),
     perfMon: { setEnabled: vi.fn() } as never,
     syncRunning: vi.fn(),
     addons: undefined,
     updater: undefined,
     focused: new Map(),
     covered: new Map(),
-    opts: {},
+    opts: { keepAwake: undefined, push: undefined, shortcut: undefined },
   };
   const area = createSettingsArea(ctx, { ws: {} as never, sameHost, fromHub: false });
   /** The reply or error a handler gives, in the shape of dispatch.ts. */
@@ -42,7 +35,7 @@ const setup = (sameHost: boolean) => {
     await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
     return out as ServerMessage;
   };
-  return { ctx, call, sent, claudeLoginChanged };
+  return { ctx, call, sent };
 };
 
 describe("settings area", () => {
@@ -59,37 +52,36 @@ describe("settings area", () => {
   });
 
   it("removing the active Claude account falls back to the default login", async () => {
-    const { ctx, call, sent, claudeLoginChanged } = setup(true);
+    const { ctx, call, sent } = setup(true);
     await call("claude.account.add", { name: "work", token: "sk-ant-oat01-abc" });
     const id = ctx.secrets.claudeAccounts()[0]!.id;
     await call("settings.set", { patch: { claude: { account: id } } });
     expect(ctx.appSettings.get().claude.account).toBe(id);
-    claudeLoginChanged.mockClear();
     sent.length = 0;
     const reply = await call("claude.account.remove", { id });
     expect(reply).toMatchObject({ type: "reply", result: { settings: { claude: { account: "" } }, claudeAccounts: [] } });
-    expect(claudeLoginChanged).toHaveBeenCalledTimes(1);
+    expect(ctx.applyAccountToken).toHaveBeenCalled();
     expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
   });
 
   it("two clients saving different Projects at the same time both persist; the same Project is last write wins", async () => {
     const { ctx, call } = setup(true);
     await Promise.all([
-      call("settings.project", { side: "local", cwd: "/a", overrides: { mode: "plan" } }),
-      call("settings.project", { side: "local", cwd: "/b", overrides: { effort: "high" } }),
-      call("settings.project", { side: "ssh:box", cwd: "/a", overrides: { model: "opus" } }),
+      call("settings.project", { side: "local", cwd: "/a", overrides: { account: "cli" } }),
+      call("settings.project", { side: "local", cwd: "/b", overrides: { history: { enabled: false } } }),
+      call("settings.project", { side: "ssh:box", cwd: "/a", overrides: { commitMessage: { model: "opus" } } }),
     ]);
-    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/a": { mode: "plan" }, "/b": { effort: "high" } }, "ssh:box": { "/a": { model: "opus" } } });
-    await call("settings.project", { side: "local", cwd: "/a", overrides: { mode: "auto" } });
-    expect(ctx.appSettings.get().projects.overrides.local).toEqual({ "/a": { mode: "auto" }, "/b": { effort: "high" } });
+    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/a": { account: "cli" }, "/b": { history: { enabled: false } } }, "ssh:box": { "/a": { commitMessage: { model: "opus" } } } });
+    await call("settings.project", { side: "local", cwd: "/a", overrides: { account: "" } });
+    expect(ctx.appSettings.get().projects.overrides.local).toEqual({ "/a": { account: "" }, "/b": { history: { enabled: false } } });
   });
 
   it("null or an empty entry removes only that Project (and an emptied Side); a refused entry changes nothing", async () => {
     const { ctx, call, sent } = setup(true);
-    await call("settings.set", { patch: { projects: { overrides: { local: { "/a": { mode: "plan" }, "/b": { mode: "auto" } }, "ssh:box": { "/a": { mode: "plan" } } } } } });
+    await call("settings.set", { patch: { projects: { overrides: { local: { "/a": { account: "cli" }, "/b": { history: { enabled: false } } }, "ssh:box": { "/a": { account: "cli" } } } } } });
     expect(await call("settings.project", { side: "local", cwd: "/a", overrides: null })).toMatchObject({ type: "reply" });
     expect(await call("settings.project", { side: "ssh:box", cwd: "/a", overrides: {} })).toMatchObject({ type: "reply" });
-    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/b": { mode: "auto" } } });
+    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/b": { history: { enabled: false } } } });
     sent.length = 0;
     const bad = [
       { side: "local", cwd: "/b", overrides: { mode: "bypassPermissions" } },
@@ -101,14 +93,14 @@ describe("settings area", () => {
     ];
     for (const m of bad) expect(await call("settings.project", m), JSON.stringify(m)).toMatchObject({ type: "error", code: "bad_settings" });
     expect(await call("settings.set", { patch: { projects: { overrides: { local: { "/p": { account: "nope" } } } } } })).toMatchObject({ type: "error", code: "bad_settings" });
-    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/b": { mode: "auto" } } });
+    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/b": { history: { enabled: false } } } });
     expect(sent).toEqual([]);
   });
 
   it("a per-Project change broadcasts settings_changed and replies with the whole settings", async () => {
     const { call, sent } = setup(true);
-    const r = await call("settings.project", { side: "local", cwd: "/a", overrides: { mode: "plan" } });
-    expect(r).toMatchObject({ type: "reply", result: { settings: { projects: { overrides: { local: { "/a": { mode: "plan" } } } } } } });
+    const r = await call("settings.project", { side: "local", cwd: "/a", overrides: { account: "cli" } });
+    expect(r).toMatchObject({ type: "reply", result: { settings: { projects: { overrides: { local: { "/a": { account: "cli" } } } } } } });
     expect(sent).toHaveLength(1);
   });
 
@@ -117,9 +109,9 @@ describe("settings area", () => {
     await call("claude.account.add", { name: "work", token: "sk-ant-oat01-abc" });
     await call("claude.account.add", { name: "home", token: "sk-ant-oat01-def" });
     const [work, home] = ctx.secrets.claudeAccounts().map((a) => a.id) as [string, string];
-    const patch = { projects: { overrides: { local: { "/a": { account: work, mode: "plan" }, "/b": { account: work }, "/c": { account: home } } } } };
+    const patch = { projects: { overrides: { local: { "/a": { account: work, history: { enabled: false } }, "/b": { account: work }, "/c": { account: home } } } } };
     expect(await call("settings.set", { patch })).toMatchObject({ type: "reply" });
     await call("claude.account.remove", { id: work });
-    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/a": { mode: "plan" }, "/c": { account: home } } });
+    expect(ctx.appSettings.get().projects.overrides).toEqual({ local: { "/a": { history: { enabled: false } }, "/c": { account: home } } });
   });
 });

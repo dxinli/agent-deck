@@ -1,159 +1,122 @@
-# 会话 Kind 与交接（Session kinds and handoff）
+# 单一 Session 形态与迁移（TUI-only sessions and migration）
 
-> 状态：draft · 2026-12-14
-> 决策记录：`docs/adr/0018-one-owning-driver.md`
-> 通用术语：`CONTEXT.md` 的 Driver / Session kind / Handoff / Composer
+> 状态：draft · 2026-12-16
+> 决策记录：[ADR-0011](adr/0011-tui-only-remove-sdk.md)（取代原两 kind/handoff 计划与上游 ADR 0018/0017）
 
-本文是分阶段实现计划：一个 Session 只属于一个驱动方，TUI 与 SDK 列表互不重叠，两个方向都通过显式交接移动所有权。
+本文是删除 SDK 会话后的单一会话模型与迁移施工清单：TUI Session 是唯一由 claude-ui 管理的 Session 形态；**SDK 就是不存在**——没有 Session kind、handoff、composer 或 SDK 兼容模式。
 
 ## 1. 目标与非目标
 
 目标：
 
-- 一条 Engine 历史任一时刻只有一个 owner（`kind: tui | sdk`）和至多一个驱动进程。
-- 侧栏按 kind 分成两个列表；同一条 Session 只出现在一个列表里。
-- 所有权只能通过 handoff 改变，两个方向共用同一套语义。
-- SDK 路径不能绕过 UI 直接驱动终端持有的历史。
+- 一条 Engine 历史任一时刻只属于一种形态：TUI Session（有记录）或外部终端对话（无记录、只读）。同一时刻至多一个驱动进程。
+- 唯一会话列表同时显示 TUI Session 行与外部终端对话行，布局与现有 UI 基本一致（只少掉 SDK 入口）。
+- 删除全部 SDK 会话、OpenCode Engine 及其依赖功能；旧数据与旧浏览器状态平滑迁移。
 
 非目标：
 
-- 不做混合列表或“第三种统一视图”。
-- 不删除、不改写 transcript。
-- 不改终端渲染、Attach PTY、RingBuffer。
-- 不做跨驱动方的设置迁移（model / permission mode / effort 属于驱动方）。
+- 不恢复 SDK 会话、composer、时间线、OpenCode 或任何 handoff。
+- 不删除、不改写 transcript（C5）；不移除用户历史对话。
+- 不改终端渲染、Attach PTY、RingBuffer、Hooks 语义旁路。
 
 ## 2. 不变量
 
 | 编号 | 不变量 |
 |---|---|
-| I1 | 一条 Claude Session ID 只有一个 kind，且被持久记住。 |
-| I2 | 同一时刻至多一个驱动进程；SDK 路径对 `kind=tui` 一律拒绝。 |
-| I3 | 改变 kind 只有 handoff 一个动作，且必须先翻转 kind，再移动或删除行。 |
-| I4 | 每个列表只显示自己的 kind；不存在同一 Session 的两行。 |
+| I1 | 一条 Claude Session ID 只作为一行出现：有 TUI 记录时归 TUI 行；否则为外部终端对话行。 |
+| I2 | 同一时刻至多一个驱动进程（tmux 里的 CLI 或用户终端里的 CLI）；外部行被活跃 CLI 持有时不可接管。 |
+| I3 | Transcript 只读：任何路径都不 rename/delete/fork/tag/archive 写 transcript（C5）。 |
+| I4 | 没有 SDK 会话形态：不存在 kind、mode、Engine、handoff 或 composer。 |
 | I5 | 退出且没有任何 transcript 的 TUI 记录不是 Session，直接清理。 |
-| I6 | 命令面板、搜索、通知保持全局，并标明 kind；列表切换不改变标签页。 |
+| I6 | 命令面板、搜索、通知保持全局；单一列表是唯一的会话列表。 |
 
 ## 3. 数据模型
 
-- **kind**：`~/.config/claude-ui/transcript-kinds.json`，键为 Claude Session ID。自动分类仍遵循“tui 永远赢”；handoff 增加一次显式翻转（`sdk` 可以覆盖 `tui`）。
-- **TUI 记录**：`tui-sessions.json`，只在 `kind=tui` 时存在。带 Session ID、Claude Session ID、cwd、state、`userTitle`。
-- **SDK 会话**：不额外持久化行；由 Claude catalogue 从 transcript 惰性 restore，`kind=sdk` 时出现在 SDK 列表。
-- **外部终端对话**：`kind=tui` 且没有 TUI 记录；只读行，可交接。
-- **空会话**：exited 且探测不到 transcript（cwd 内 `createdAt − 60s` 之后的最新文件，或存量 ID 的文件存在），删除记录。
+- **TUI 记录**：`tui-sessions.json`，带 Session ID、Claude Session ID、cwd、state、`userTitle`、hook token、退出码/退出时间。
+- **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude` 与旧 SDK 时代产生的 transcript）；只读行。
+- **空会话**：exited 且探测不到 transcript，删除记录（沿用 `transcript-probe.ts` 的 `resumeTarget` 语义）。
+- **废弃文件**：`transcript-kinds.json` 与 `sessions.json` 删除（启动时清理）；旧 `settings.json` 中被删字段读取忽略、保存丢弃。
+- **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；不再通过 SDK 平台包内置。
+- **TUI 协议行**（字段按 TUI-only 清理）：
+  - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`terminalId?`、`external?: true`、`claudeSessionId?`；
+  - `SessionListItem`：另含 `title`、`lastActivity`、`transcript`；
+  - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
 
-归类判定沿用 `transcript-probe.ts` 的 `resumeTarget` 语义，避免把 `/clear` 之后仍可恢复的旧对话误判为空。
+## 4. 状态与操作
 
-## 4. 状态机
+| 形态 | 进程 / 记录 | 操作 |
+|---|---|---|
+| TUI Session | running 记录 | Attach、输入/Resize、Rename、Close（杀 tmux 保留 exited 记录）、Delete（清记录） |
+| TUI Session | exited 记录 + transcript | 看只读 transcript/图片、Restart（`--resume`）、Rename、Delete |
+| TUI Session | exited 记录 + 无 transcript | 不出现（启动 reconcile / 退出时清理） |
+| 外部终端对话 | 无记录 + transcript，被终端 CLI 持有 | 只读查看 transcript/图片；不可 Attach/Restart/Close/Rename/Delete，不可接管 |
+| 外部终端对话 | 无记录 + transcript，无活跃持有者 | 只读；点击行或 Continue in TUI 可接管为 TUI Session |
 
-| kind | 进程 / 记录 | 出现在 | handoff | SDK 访问 |
-|---|---|---|---|---|
-| tui | running 记录 | TUI 列表 | 禁用（先 Close session） | 拒绝 |
-| tui | exited 记录 + transcript | TUI 列表 | 允许 | 拒绝 |
-| tui | 无记录 + transcript（外部） | TUI 列表（只读） | 终端退出后允许 | 拒绝 |
-| tui | 旧 `/clear` 对话 | TUI 列表 | 允许 | 拒绝 |
-| tui | exited 记录 + 无 transcript | 不出现（清理） | — | — |
-| sdk | 普通 SDK 行 | SDK 列表 | 允许（Continue in TUI），被 live CLI 持有时拒绝 | 允许 |
-| sdk | 无 transcript 的 New session | SDK 列表 | 不提供 | — |
+`Continue in TUI`：`tui.create { resumeSessionId }` 恢复已有 transcript 为新 TUI Session；成功后生成 TUI 记录，标题由 `userTitle` 管理。没有 Continue in SDK，也没有 handoff。
 
-## 5. Handoff
+## 5. 删除面清单
 
-### 5.1 TUI → SDK（Continue in SDK）
+- **引擎**：`claude-engine.ts`、SDK 会话模型/路由、OpenCode 1/2 引擎（`opencode-*`）、`session-settings.ts`（`sessions.json`）、`session-scan` 的 SDK worker。
+- **能力**：composer、SDK timeline、prompt queue、auto-continue、quick compact/cold cache、orchestration/worker、inline task、aside、discussion、back marks、fork 子代理、终端访问 MCP、daemon MCP server、handoff、归档/标签、模型/命令/config 查询、plan usage/usage ring。
+- **协议**：`session.create/prompt/bash/subscribe/unsubscribe/page/edits/artifacts/media/setModel/setPermissionMode/setEffort/setAgent/interrupt/cancelContinue/enqueue/dequeue/sendQueued/stopSubagent/backgroundShell/allowDenied/localSettingsFile/alwaysAllowDenied/shellOutput/stopShell/quickCompact/rewindPreview/rewind/rename/delete/archive`、`permission.respond`、`question.respond`、`discussion.*`、`aside.*`、`back.*`、`worker.*`、`artifact.preview`、`models.list`、`claude.account.*`、`opencode.*`、`tui.handoff`、`plan_usage`/`account_usage` 事件。
+- **设置（全局与项目覆盖）**：`sessions.defaultMode`、`sessions.coldCacheCompact`、`sessions.engine`、`chat.visualize`、`focus.nextForYou`、`fork.enabled`、`terminalAccess.enabled`、`inlineTask.*`、`usageLimit.autoContinue`、`orchestration.*`、`chrome.enabled`、`opencode.path`、`git.commitMessageEngine`、`git.commitMessageOpenCodeModel`、`git.commitMessageWarm`；项目覆盖 `engine`/`model`/`effort`/`mode`（账号保留）、`inlineTask`、`commitMessage.engine/openCodeModel`。
+- **UI**：SDK 会话/时间线/composer/权限回答/question、orchestration、inline task、aside、discussion、back、fork、quick compact、usage ring、OpenCode/Engines 设置页（Claude 账号保留）、归档、kind 徽标、EngineTag、handoff 菜单、SDK 专属 palette 命令。Sending 设置删除；Signal-only 若仍作用于 TUI 只读 Transcript 则保留。
 
-入口：claude-ui TUI 行的面板头部 `⋯` 菜单（生命周期与交接）；侧栏会话菜单不提供 Continue in TUI / Continue in SDK。外部行没有头部菜单，也没有交接动作（ADR 0017）。
+## 6. 迁移
 
-前置条件：终端记录 exited 且存在可恢复 transcript；该行没有正在进行中的生命周期操作。
+- **旧 transcript**：不删除、不改写；所有没有 TUI 记录的 transcript（含旧 SDK transcript）成为外部终端对话行，只读、可 Continue in TUI 接管。
+- **旧浏览器状态**：旧 SDK tab/hash/通知引用 Claude Session ID → 若找到 transcript 则重映射到对应外部行，否则移除；旧侧栏 kind 存储忽略；IndexedDB 中 SDK 会话 view cache 条目丢弃。
+- **旧设置**：`settings.json` 中被删字段读取忽略、保存丢弃；`transcript-kinds.json`、`sessions.json` 启动时删除。
+- **旧 TUI 记录**：不合法/空记录按 `resumeTarget` 语义清理（沿用现有 reconcile）。
 
-顺序（每一阶段可重试）：
+## 7. 自写 transcript 读取层
 
-1. 解析目标 Claude Session ID（存量 ID 的文件存在，否则按 `resumeTarget` 的 newest 规则），复查 holder；否则 `no_transcript` / `terminal_running`。
-2. 标记该行 in-flight，拒绝并发的 restart/close/delete/handoff（`busy`）。
-3. 持久翻转 kind 为 `sdk`（`transcript-kinds.json` 先落盘）。
-4. 删除 TUI 记录与它的 hook settings。
-5. 若 `userTitle` 为真，用 `session.rename` 把标题写到 SDK 会话。
-6. 广播 `sessions.changed` + `handoff: { from: <TUI Session ID>, to: <Claude Session ID> }`。
-7. 返回新的 Session ID；失败时清掉 in-flight，不改变任何状态。
+新增只读本地模块替代 SDK `History`/`listSessions`：
 
-崩溃语义：第 3 步之后崩溃会短暂出现两条行（都可见），启动 reconcile 删除“kind 已不是 tui”的孤儿记录；绝不能出现“一行都没有”。
+- **列表**：扫描 `~/.claude/projects/<encoded-cwd>/<id>.jsonl`，从 head/tail 取标题、cwd、时间、文件大小与增量 patch；
+- **信息**：`getSessionInfo` 等价（custom title/summary/lastActivity 等）；
+- **消息**：`getSessionMessages` 等价——按 `parentUuid` 拼主链、锚点分页、子代理 `subagents/agent-*.jsonl` 合并（复用 `interleaveRuns`）；
+- **图片引用**与 `resumeTarget`/外部行探测；
+- **不做** rename/delete/fork/tag/archive 写操作；
+- 复用 `transcript.ts` 的 `JsonlTail`、`parseJsonl`；不再通过 SDK 读取或启动 `session-scan` SDK worker；
+- 测试使用 fixture JSONL，与旧 SDK 行为做对照用例（列表、chain、subagent、锚点分页、`/clear` 后 resume 目标）。
 
-### 5.2 SDK → TUI（Continue in TUI）
+## 8. 外围功能
 
-入口：SDK 会话面板头部 `⋯` 菜单（仅对可恢复的 Claude SDK 会话显示，仅含 Continue in TUI；运行或等待输入时禁用并显示原因）；已退出的外部 TUI 行点击行直接以同一语义接管。
+- **Commit message**：`git.commitMessage` 保留，改一次性 `claude -p` 调用；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku）；删除 engine/OpenCode model/warm 设置与 warm 进程；取消 abort 子进程。
+- **Claude 账号**：全局与项目账号设置保留；TUI 启动时向 tmux 注入对应凭据环境变量。
+- **配置对话框**：MCP / plugins / skills / marketplace 保留；用自写最小 CLI control 通道（`claude --input-format stream-json --output-format stream-json` 收发 control_request/response）或 CLI 子命令替代 SDK `openQuery`。
+- **Usage/plan**：plan usage / usage ring 删除。
 
-沿用现有 `tui.create` + `resumeSessionId`，增加：
+## 9. UI 规则
 
-- 成功后把 kind 从 `sdk` 翻成 `tui`。
-- 若 SDK 侧的标题是用户设置，创建记录时写入 `userTitle: true`（客户端显式传 `userTitle` 标志）。
-- 广播 `handoff: { from: <Claude Session ID>, to: <新 TUI Session ID> }`；客户端 tab/hash 原地迁移。
-- 被 live CLI 持有或另一 TUI 记录认领时照旧拒绝（`session_running` / `session_owned`）。
+- 侧栏：单一列表；去掉 `TUI | SDK` 分段控件、按浏览器记住的 kind、归档视图/操作、EngineTag、kind 徽标、handoff 入口。
+- 新建会话：永远是 TUI 启动块（一个启动按钮），无 composer/模型/权限模式/effort 选择器。
+- 外部行：显示外部/只读标识；只读操作；可点击接管（ exited 时）。
+- 项目设置：删除 Engine/Model/Effort/Mode、inline task、commit engine/model/OpenCode model（保留 commit instruction、Claude 账号、history、Jira、Label）。
+- 兼容：旧 SDK tab 原位置重映射；旧 view cache 丢弃；其余 shell 布局不变。
 
-### 5.3 携带与不携带
+## 10. 实施阶段与测试
 
-- 携带：transcript、用户设过的标题。
-- 不携带：model、permission mode、effort、hooks/token；它们属于驱动方，交接后重置为该驱动的默认值。
-- 未读 / follow 状态重置；侧栏保持用户当前所在的列表。
-
-## 6. 服务端独占
-
-- `findSession` / catalogue restore / prompt 的入口检查：`kind(id) === "tui"` → `terminal_owned`；任何 live holder → 同样拒绝。错误文案指向两条出路：去终端继续，或先切到 SDK。
-- 客户端把 `terminal_owned` 映射为可读提示；指向该对话的旧 SDK tab 重定向到对应终端行（有记录→TUI 行；无记录→只读外部行），而不是停在不能输入的 composer。
-- 每个 TUI 记录一个 in-flight 标记，`tui.restart` / `tui.closeSession` / `tui.delete` / `tui.handoff` 串行。
-
-## 7. 协议变更（提案）
-
-| 项 | 内容 |
+| 阶段 | 内容 |
 |---|---|
-| `tui.handoff` | `{ sessionId }` → `{ sessionId: claudeSessionId }`。`sessionId` 可以是 TUI Session ID，或外部对话的 Claude Session ID（先查 TUI 注册表，再查 kind）。 |
-| 错误 | `busy`、`not_exited`（running）、`no_transcript`、`terminal_running`、`session_not_found`、`terminal_owned`（SDK 路径）。 |
-| `tui.create` | 增加可选 `userTitle?: true`，用于反向交接时标记标题来源。 |
-| `sessions.changed` | 增加可选 `handoff?: { from: string; to: string }`；`deleted` 语义不变。 |
-| SDK 访问 | `session.subscribe` / prompt 在 restore 前检查 kind 与 holder，返回 `terminal_owned`。 |
-
-## 8. 列表规则
-
-- 侧栏工具行的 `TUI | SDK` 分段控件；默认 SDK；按浏览器记住；命令面板提供切换命令。
-- 客户端按 kind 过滤同一份 `session.list`（不在 daemon 侧过滤），保证深链接、tab 与命令面板仍能解析任意会话。
-- 项目分组与排序不变；当前列表里没有行的项目组隐藏；空列表显示对应的 New 入口。
-- TUI 列表：隐藏归档视图与归档入口；不渲染 “TUI” 徽标（列表已说明）。
-- SDK 列表：保留 EngineTag；归档照旧。
-- `@mode` 从搜索建议移除，解析保留；`attentionOnly` 在两个列表内各自生效。
-- 新建会话面板与侧栏列表是同一个 kind 状态：唯一的 `TUI | SDK` 开关在侧栏列表上方，面板内不再有开关；面板按它换形态——`sdk` 是 composer，`tui` 是启动块（一个按钮，不发首条 prompt）。切换列表会改写已打开的面板。
-
-## 9. 分阶段实施
-
-### Phase 1 — 所有权核心（daemon + 最小 UI）
-
-- kind 显式翻转；SDK 独占检查；`tui.handoff`；in-flight 串行；标题迁移；`handoff` 广播；反向 kind 翻转。
-- 隐藏 exited TUI 对话的 SDK 副本（按 kind + holder 重新校验，替代只处理 live 行的 `linkTuiTranscripts`）。
-- 空行清理：退出时 + 启动 reconcile。
-- TUI 头部菜单的 “Continue in SDK”（运行中禁用与原因）；SDK 头部菜单的 “Continue in TUI”（运行或等待输入时禁用与原因）。
-- tab/hash 原地迁移；旧 SDK tab 重定向。
-- 验收：同一对话全流程只出现一行；交接后另一列表出现且可输入；SDK 直接访问被拒。
-
-### Phase 2 — 列表拆分
-
-- 分段控件、成员过滤、空组/空态、归档隐藏、徽标、新建默认、`@mode` 建议移除。
-- 验收：两个列表无交集；切换不改 tab；面板/快捷键全局。
-
-### Phase 3 — 加固与文档
-
-- 外部行交接、`/clear` 旧对话、交接中删 transcript、busy/拒绝文案（en/vi）。
-- 迁移：既有重复行、旧 SDK tab、启动 reconcile。
-- 文档：ADR 落地说明、`docs/site` 功能页、验收清单。
-- 验收：升级后旧数据无需手工处理；重复行消失；无不可达对话。
-
-## 10. 测试
+| P0 | 自写 transcript 读取层 + fixture 测试；删除 SDK `History` 调用与 `session-scan` worker |
+| P1 | 删除 SDK 引擎/OpenCode/相关模块与协议消息；依赖移除；设置校验清理；`transcript-kinds.json`/`sessions.json` 启动清理 |
+| P2 | UI 单一列表、删除 SDK 组件/设置/入口；新会话 TUI 启动块；旧 tab/hash 迁移 |
+| P3 | 外围功能：CLI PATH 来源、commit message 一次性调用、账号 env 注入、配置 control 通道、删除 usage ring |
+| P4 | 文档与验收：A8、ADR-0011；真实浏览器/手机验收 |
 
 | 层 | 覆盖 | 标签 |
 |---|---|---|
-| daemon | kind 翻转、guard、handoff 成败/busy、空行清理、reconcile、反向交接 | `contract` / `regression` |
-| web | 列表成员、菜单可见/禁用、tab/hash 迁移、徽标、归档、新建默认 | `user-visible` |
-| 集成 | 一条对话 TUI→SDK→TUI 往返，始终一行、始终单进程 | `contract` |
-
-风险点：SDK guard 的插入位置（restore、subscribe、prompt）要一次测全；既有 SDK 会话不能被误伤。
+| daemon | transcript 读取（list/info/messages/subagents/分页/探测）、外部行只读、接管、设置清理、迁移 | `contract` / `regression` |
+| web | 单一列表、无 SDK 入口、旧 tab 重映射、外部行只读 UI、新建 TUI 块 | `user-visible` |
+| 集成 | 旧数据升级：旧 SDK transcript 出现为外部行；旧 SDK tab 映射；无 SDK 依赖 | `contract` / `smoke` |
+| 失效测试 | 删除 SDK 会话/OpenCode/orchestration 等测试与 fixture；保留共享功能测试 | — |
 
 ## 11. 待实现时确认的事实
 
-- `findSession` 的调用链里 guard 的最佳插入点，以及它是否影响列表路径。
-- SDK 用户标题的来源（rename 存储位置），以决定反向交接的 `userTitle` 标志。
-- 外部对话交接是否需要独立的请求名，或共用 `tui.handoff`。
-- Delete 对话框标题改为 “Remove terminal session?” 后的中英文案。
+- 自写 transcript 读取层与 SDK `listSessions`/`getSessionMessages` 的边界行为差异（head/tail 字段、continued-in、同名文件夹、read error）。
+- `config.ts` 的 MCP/plugins/skills/marketplace 控制请求在 CLI 2.x 的 stream-json control 协议细节（最小客户端需要的 request subtype 集合）。
+- Claude 账号 env 注入的确切位置（tmux 启动命令 vs per-session settings）与 token 脱敏检查。
+- 旧 view cache 清理范围与版本迁移键。
+- 删除后 daemon RSS 与全量测试用时的新基线。

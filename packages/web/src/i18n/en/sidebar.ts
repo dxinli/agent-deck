@@ -182,6 +182,7 @@ export default {
   "sidebar.state.idle": "idle",
   "sidebar.state.error": "error",
   "sidebar.state.closed": "closed",
+  "sidebar.state.exited": "Exited",
   // open-project.tsx
   "sidebar.op.title": "Open project",
   "sidebar.op.windowsFolder": "This is a Windows folder. Its sessions belong to Windows, where the Windows CLI and VS Code see them.",

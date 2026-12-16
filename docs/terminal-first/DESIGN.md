@@ -1,18 +1,20 @@
 # 设计（DESIGN）
 
-> 状态：draft · 2026-12-10 · 基线：upstream `main` @ `8687905`
+> 状态：draft · 2026-12-16（TUI-only；SDK 会话已删除，ADR-0011）
+> 基线：upstream `main` @ `8687905`（硬分叉，不再跟踪上游）
 > 关联：[CONSTRAINTS.md](CONSTRAINTS.md)、[REQUIREMENTS.md](REQUIREMENTS.md)、[adr/](adr/)
 
 ## 1. 上下文
 
-上游 `claude-code-ui` 的会话区由 Claude Agent SDK 驱动：`packages/daemon/src/claude-engine.ts` 把 SDK 消息转成 Part/Event，`packages/web-svelte/src/transcript/*` 渲染时间线。这个模式看不到 TUI 内置的 `/ship`、`/steward`，也没有 TUI 的补全和权限弹窗。
+上游 `claude-code-ui` 的会话区由 Claude Agent SDK 驱动：`claude-engine.ts` 把 SDK 消息转成 Part/Event，`web-svelte/src/transcript/*` 渲染时间线；OpenCode 1/2 是另外两个 Engine。它们看不到 TUI 内置的 `/ship`、`/steward`，也没有 TUI 的补全和权限弹窗。
 
-本设计新增一个 **TUI Session mode**：
+本 fork 已删除全部 SDK 会话与 OpenCode Engine（ADR-0011），**TUI Session 是唯一的 Session 形态**：
 
 - daemon 用 **tmux + PTY** 运行真实 `claude`；
 - Web 端用 **xterm** 渲染会话区；
-- 语义走 **Transcript（只读）+ Hooks（尽力而为）** 旁路；
-- 上游 **SDK Session** 保持原样，作为兼容模式。
+- 语义走 **Transcript（只读，自写本地读取层）+ Hooks（尽力而为）** 旁路；
+- 上游 Svelte 壳、files/git/worktree、settings（删减后）、addons、通知等保留；
+- 不再有 Session kind、handoff、composer、SDK timeline、orchestration 等。
 
 ## 2. 架构
 
@@ -21,17 +23,17 @@ Browser
   ├── UI shell（上游 Svelte：sidebar / tabs / panels / settings）
   ├── TUI pane（xterm 6；会话区）
   └── semantic panels（Transcript 时间线/图片；Hooks Activity/Permission）
-        │ HTTP：sessions / fs / git / settings
-        │ WS：terminal bytes；events
+        │ WS：terminal bytes；TUI 请求/事件（session.list / tui.* / …）
         ▼
-Daemon（上游 Node/TS + 新模块）
-  ├── TuiSessionManager ── tmux (<stateDir>/tmux.sock) ── claude TUI
+Daemon（Node/TS；TUI-only）
+  ├── TuiSessionManager ── tmux (<stateDir>/tmux.sock) ── claude TUI（PATH 或 CLAUDE_UI_CLAUDE_BIN）
   │     ├── Attach PTY（每 Session 一个）
   │     ├── pipe-pane → FIFO → RingBuffer → WS
   │     └── capture-pane → reconcile / replay
   ├── TuiHooks（per-session settings 注入 + loopback 接收 + 状态机）
-  ├── Transcript reader（复用 upstream：transcript.ts / claude-catalogue.ts）
-  └── Event stream（WS）
+  ├── Transcript reader（自写只读：~/.claude/projects JSONL）
+  ├── Config client（MCP/plugins/skills/marketplace 的最小 CLI control 通道）
+  └── Event stream（WS；仅 TUI/共享事件）
 ```
 
 ## 3. 组件与职责
@@ -42,54 +44,68 @@ Daemon（上游 Node/TS + 新模块）
 | TmuxAdapter | `packages/daemon/src/tui-session/tmux.ts` | tmux 命令封装、配置、错误映射 | 新增（参考归档 Go 项目） |
 | TuiRuntime | `packages/daemon/src/tui-session/runtime.ts` | PTY、FIFO、RingBuffer、订阅者、输入/Resize | 新增，复用 `terminals.ts` 的缓冲/背压思路 |
 | TuiHooks | `packages/daemon/src/tui-hooks/` | settings 生成、token、事件解析、权限/活动 | 新增（参考归档 `internal/hooks`） |
-| Transcript | `packages/daemon/src/transcript.ts`、`claude-catalogue.ts` | 标题/历史/图片 | 复用 |
-| Protocol | `packages/protocol/src/wire.ts` | `mode` 字段 + `tui.*` 消息 | 扩展 |
-| TUI pane | `packages/web-svelte/src/tui-session/` | xterm、header、status、mobile keys | 新增 |
+| Transcript reader | 新模块（替代 SDK `History`/`session-scan`）；复用 `transcript.ts` 的 JsonlTail/parseJsonl/interleaveRuns | 列表、信息、消息分页、子代理、图片、resumeTarget/外部行探测 | 新增只读 |
+| Config client | `packages/daemon/src/config.ts` 改造 | MCP/plugins/skills/marketplace 配置对话框（自写 CLI control 通道或 CLI 子命令） | 替换 SDK `openQuery` |
+| Protocol | `packages/protocol/src/wire.ts` | TUI-only 会话模型 + `tui.*` 消息 + 共享消息 | 删 SDK 消息/字段 |
+| TUI pane | `packages/web-svelte/src/tui-session/` | xterm、header、status、mobile keys、只读 Transcript | 新增 |
 | Terminal view | `packages/web-svelte/src/files/terminal-panel-terminal-view.svelte` | xterm 初始化/输入/选择/IME | 抽取复用 |
-| Session pane | `packages/web-svelte/src/transcript/session-pane.svelte` | 按 `mode` 分支；TUI 隐藏 composer/timeline | 最小改动 |
-| UI shell | `packages/web-svelte/src/chrome/*` | sidebar / tabs / panels / settings | 不改 |
-| Server routes | `packages/daemon/src/server.ts`、`dispatch.ts`、`areas.ts` | 新消息分发、hook 端点 | 最小改动 |
+| Session pane | `packages/web-svelte/src/transcript/session-pane.svelte` | 删除 SDK 分支/组件；TUI 始终走 `tui-session` | 删除 |
+| UI shell | `packages/web-svelte/src/chrome/*` | sidebar / tabs / panels / settings | 删 SDK 入口 |
+| Server routes | `packages/daemon/src/server.ts`、`dispatch.ts`、`areas.ts` | 请求分发、hook 端点、静态/媒体 | 删除 SDK area/消息 |
 
-## 4. 会话模式与协议
+## 4. 会话模型与协议（TUI-only）
 
 ### 4.1 数据模型
 
-`SessionInfo` 增加：
+`SessionInfo` / `SessionListItem` 只描述 TUI Session 或外部终端对话；字段按 TUI-only 清理：
 
 ```ts
-mode: "sdk" | "tui";
-terminalId?: string;      // TUI mode：可 Attach 的终端 id
-claudeSessionId: string;  // 两种模式都有
+type SessionInfo = {
+  id: string;              // TUI Session ID（外部行用 Claude Session ID 作 id）
+  cwd: string;
+  state: "running" | "needs_input" | "idle" | "exited";
+  terminalId?: string;     // 可 Attach 的终端 id（tui:<sessionId>）
+  external?: true;         // 外部终端对话：无 claude-ui 记录，只读
+  claudeSessionId?: string;// 拥有的 transcript（/clear 后可变）
+};
+// SessionListItem 另含 title、lastActivity、transcript 等
 ```
 
-`SessionListItem` 继续用上游字段；sidebar 根据 `mode` 显示徽标。
+- 删除字段：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator`/`coordinatorId`/`workerName`、`archived`；`tuiState` 并入 `state`（保留 `exited`）；`externalTui` 更名为 `external`。不再有 `kind` 字段或 `transcript-kinds.json`。
+- 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
 
 ### 4.2 消息
 
-保持上游 SDK 消息不变，新增：
+保留 TUI 与共享消息；删除全部 SDK 专属消息/事件：
 
 ```ts
-// client → daemon
-{ type: "tui.create", name: string, cwd: string, resume?: "new" | "last" }
-{ type: "tui.attach", sessionId: string }
-{ type: "tui.detach", sessionId: string }
-// 复用现有 terminal.input / terminal.resize / terminal.close
+// client → daemon（TUI）
+{ type: "tui.create"; name, cwd, resume?: "new" | "last", resumeSessionId?, userTitle?: true }
+{ type: "tui.attach"; sessionId }
+{ type: "tui.detach"; sessionId }
+{ type: "tui.restart" | "tui.close" | "tui.rename" | "tui.delete"; ... }
+{ type: "tui.transcript"; sessionId; cwd?; before?; limit? }
+{ type: "tui.image"; sessionId; n }
+{ type: "session.list" } // 唯一列表：TUI 记录 + 外部终端对话
+// 复用 terminal.input / terminal.resize / terminal.close
 
 // daemon → client
-{ type: "tui.attach.result", sessionId, terminalId, scrollback: string }
-{ type: "tui.state", sessionId, state: "running"|"needs_input"|"idle"|"exited", attached?: boolean, activity?: string }
-{ type: "permission", sessionId, card: PermissionCard }
-{ type: "permission.resolved", sessionId, cardId, decision: "allow"|"deny"|"timeout" }
-{ type: "transcript.changed", sessionId }
+{ type: "tui.attach.result"; sessionId, terminalId, scrollback: string }
+{ type: "tui.state"; sessionId, state, attached?, activity? }
+{ type: "permission"; sessionId, card: PermissionCard }        // 只读
+{ type: "permission.resolved"; sessionId, cardId, decision }
+{ type: "transcript.changed"; sessionId }
+{ type: "sessions.changed"; ... }
 ```
 
 规则：
 
 - `tui.attach` 原子订阅：在同一把锁下注册 listener 并快照 RingBuffer；先发 `scrollback`，再流式 `terminal.output`。
 - 输出用 base64；单帧 ≤ 256 KiB；输入帧 ≤ 64 KiB；每 30s ping。
-- 错误码：`tmux_missing`、`port_in_use`、`cwd_not_allowed`、`session_not_found`、`resize_invalid`、`pty_write_failed`、`input_backlog`。
+- 错误码：`tmux_missing`、`claude_missing`、`port_in_use`、`cwd_not_allowed`、`session_not_found`、`resize_invalid`、`pty_write_failed`、`input_backlog`。
   `already_attached` 保留但**不再发送**：R2 允许多个 Attach，同一连接再次 Attach 只替换它自己的 listener（不制造重连失败）。
-- 协议细节随 M0 spike 更新；本文件是契约的索引。
+- 删除的 SDK 消息：`session.create/prompt/bash/subscribe/unsubscribe/page/edits/artifacts/media/setModel/setPermissionMode/setEffort/setAgent/interrupt/cancelContinue/enqueue/dequeue/sendQueued/stopSubagent/backgroundShell/allowDenied/localSettingsFile/alwaysAllowDenied/shellOutput/stopShell/quickCompact/rewindPreview/rewind/rename/delete/archive`、`permission.respond`、`question.respond`、`discussion.*`、`aside.*`、`back.*`、`worker.*`、`artifact.preview`、`models.list`、`claude.account.*`、`opencode.*`、`tui.handoff`、`plan_usage`/`account_usage` 事件。`git.commitMessage`/`git.commitMessageCancel` 保留（改走一次性 CLI）。
+- 协议细节随实现更新；本文件是契约的索引。
 
 ## 5. 生命周期
 
@@ -111,10 +127,10 @@ create → running ⇄ needs_input → idle
   - 无元数据的 `ccui_*` → 收养（读 `pane_current_path`，生成名称；id 取 `ccui_<uuid>` 的 UUID）；
   - 超过 7 天的 `exited` → 清理；
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
-- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、名称、cwd、创建时间、状态、Claude Session ID，以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。M1 **不含 settings token**（hooks 在 M2），M2 以附加字段加入、版本仍为 1。Transcript 仍是消息的唯一 store。
-- **列表（一段对话一行）**：TUI Session 拥有其 Claude Session ID，而 SDK catalogue 对同一 transcript 也会列出一行（composer）。合并时把该 SDK 行标上 `linkedSessionId`（指向 TUI 行）：客户端列表隐藏它，打开它的 id（通知、链接、旧 hash）时归一化到 TUI 行。已退出的 TUI 行不参与链接（它的 claim 不可信，不能遮住可能被终端 CLI 使用的会话）。
-- **外部 TUI 行**：某个 transcript 正被一个**终端 TUI**（holder `entrypoint` 不是 `sdk-ts`）持有、且没有 claude-ui TUI 记录拥有它时，这一行以 `mode: "tui"` + `externalTui` 出现在列表（状态取 holder 的 `busy`/`waiting`/`idle`）：网页里只读 transcript，不能 attach（PTY 在终端手里），也不提供 Restart/Close/Delete。终端退出后它**仍是 TUI 行**（`tuiState: "exited"`，只读，进不去），而不是变回 composer 行：终端会话的身份从 transcript 第一条 human 记录的 `entrypoint` 学来（`transcript-kinds.json` 持久化；活 holder 每次列表都会再确认）。只有此刻正被 SDK CLI 持有的对话才保留 composer 行。exited 的外部行点击该行可直接接管为 claude-ui TUI（Continue in TUI 语义）。claude-ui 自己的 TUI Session 行优先于该转换。
-- **Continue in TUI**：SDK/composer 行在面板头部 `⋯` 菜单（仅可恢复的 Claude SDK 会话；运行或等待输入时禁用）、已退出的外部 TUI 行在点击行时，用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`、SDK 会话）持有时拒绝（`session_running`），需先退出它。
+- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、名称、cwd、创建时间、状态、Claude Session ID，以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
+- **列表（一段对话一行）**：唯一列表由 `session.list` 提供，来自自写 transcript 读取层。TUI 记录行优先（按其 `claudeSessionId` 认领 transcript）；没有 TUI 记录的 transcript 作为**外部终端对话**行（`external: true`）出现。不再有 SDK catalogue 重复行、`linkedSessionId` 或 `transcript-kinds.json`。
+- **外部终端对话行**：没有 claude-ui TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（状态取 holder 的 `busy`/`waiting`/`idle`），终端退出后点击该行或 Continue in TUI 可直接接管为 claude-ui TUI（`external` + `state: "exited"` 的只读行）。
+- **Continue in TUI**：仅外部终端对话行（未被 live CLI 持有）可用，用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`）持有时拒绝（`session_running`），需先退出它。没有 Continue in SDK，也没有 handoff。
 
 ## 6. 数据流
 
@@ -131,8 +147,8 @@ create → running ⇄ needs_input → idle
 ### 6.2 Attach
 
 1. 客户端发 `tui.attach`。
-2. daemon 注册 listener + 快照 RingBuffer，返回 `scrollback`。
-3. 后续 `terminal.output` 流式发送；客户端 xterm 先 `reset()` 再写入。
+2. daemon 在 tmux 上取当前可见屏幕（`capture-pane -p -e` + 光标 + 应用已启用的 DEC 私有模式），渲染成一份自包含的 xterm 写入作为 `scrollback`（取不到时回退到 RingBuffer 快照）；随后同步注册 listener，保证快照先于实时帧。
+3. 后续 `terminal.output` 流式发送；客户端 xterm 先 fit，再 `reset()` 写入快照。全屏 TUI 用绝对光标定位增量重绘，原始 RingBuffer 历史跨尺寸不可回放，因此快照以 tmux 当前屏幕为准。
 4. 客户端发 `terminal.input` / `terminal.resize`；daemon 串行写 Attach PTY / `Setsize`。
 5. `tui.detach` 或 WS 关闭 → 注销 listener；Session 保持运行。
 
@@ -191,7 +207,7 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 ## 8. PTY、RingBuffer 与背压
 
 - **一个 Session 一个 Attach PTY**；输入串行化；Resize 只改该 PTY（`window-size latest`）。
-- `pipe-pane` 把 pane 原始字节写入 FIFO；daemon 读 FIFO，追加到 RingBuffer，广播给订阅者。
+- `pipe-pane` 把 pane 原始字节写入 FIFO；daemon 读 FIFO，追加到 RingBuffer（并跟踪 DEC 私有模式供 Attach 快照），广播给订阅者。
 - **RingBuffer 上限 1 MiB**（可配置）；按换行/ESC 边界裁剪，避免截断转义序列或代理对。
 - **输出帧**合并到 ≤ 256 KiB 再 base64；慢客户端的有界队列满时丢弃分块；下次 Replay 恢复。
 - **输入队列**上限 1 MiB；超过返回 `input_backlog`，客户端稍后重试。
@@ -200,8 +216,9 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 
 ## 9. Transcript 旁路
 
-- 路径：`~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl`。
-- 复用 `packages/daemon/src/transcript.ts` 与 `claude-catalogue.ts`；只读。
+- 路径：`~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl`；只读（C5）。
+- 自写只读读取层（替代 SDK `History`/`listSessions`/`session-scan`）：列表扫描（head/tail 元数据、增量 patch）、主链拼接、锚点分页、子代理 `subagents/agent-*.jsonl`、图片引用、`resumeTarget`/外部行探测；不做 rename/delete/fork/tag/archive 写操作。
+- 复用 `transcript.ts` 的 `JsonlTail`/`parseJsonl`/`interleaveRuns` 与 `claude-catalogue.ts` 的路径/摘要工具；不再通过 SDK 读取。
 - 提取：人类 prompt、assistant text、tool call/result、图片块。
 - 分页/缓存；文件 mtime 变化 → `transcript.changed`；前端按需刷新。
 - 标题：首条人类 prompt（截断）；找不到 → 上游规则/目录名。
@@ -240,24 +257,25 @@ M2 的补充（实现事实，不改变上述契约）：
 
 - `SubagentStop` 映射为 `idle`（DESIGN §5）：子代理常在主 turn 继续时停止，侧栏可能短暂显示 `idle`，下一个主线程事件立即回到 `running`。
 - Permission Card 的 TTL 为 5 s（与 `PermissionRequest` HTTP hook 的 `timeout` 一致）：到期以 `timeout` 关闭卡片，但 `needs_input` 保留（TUI 的对话框可能仍开着）。网页从不抢答。
-- CLI 的 `PermissionDenied` hook（SDK `HOOK_EVENTS` 已包含）在 TUI 拒绝后把打开的卡片以 `deny` 关闭并回到 `running`；`PostToolUseFailure` 是“工具运行失败”，**不**映射为 deny（它按 allow/运行结果处理）。若旧版 CLI 不发送 `PermissionDenied`，卡片只能等 5 s TTL 以 `timeout` 关闭——这是文档化的降级路径。
+- CLI 的 `PermissionDenied` hook（CLI 的 hook 事件列表已包含）在 TUI 拒绝后把打开的卡片以 `deny` 关闭并回到 `running`；`PostToolUseFailure` 是“工具运行失败”，**不**映射为 deny（它按 allow/运行结果处理）。若旧版 CLI 不发送 `PermissionDenied`，卡片只能等 5 s TTL 以 `timeout` 关闭——这是文档化的降级路径。
 - `/clear` 的 `SessionEnd reason=clear` 是 Claude Session ID 切换信号，不是 pane 退出；`SessionStart source=clear` 立即接管新 id/transcript，标题先回到目录名，新对话的第一条 prompt 再覆盖。
 
 ### 10.3 降级
 
 - Hook 超时/失败/未授权：只更新侧栏为“未知/降级”，不阻塞 TUI。
-- TUI 模式下权限由 TUI 自己弹窗；网页 Permission Card MVP **只读**，不抢答。
+- 权限由 TUI 自己弹窗；网页 Permission Card **只读**，不抢答。
 - 没有 hooks 时：Activity 由 PTY 输出/Transcript mtime 粗粒度推导；不显示 Permission Card。
 
 ## 11. UI
 
 - **会话区**：xterm 6 + `@xterm/addon-fit`；WebGL addon 可选；字体/主题沿用上游 terminal 设置。
-- **Header**：名称、cwd、mode 徽标、连接状态、restart/close。
+- **Header**：名称、cwd、连接状态、restart/close；不再有 mode 徽标。
 - **Mobile**：Esc/Tab/方向键/Ctrl 屏幕按键栏；IME；触摸滚动；粘贴。
-- **Sidebar/tabs**：`mode` 徽标；状态来自 hooks/transcript；多 Session 独立。
-- **Composer/timeline/permission shelf**：TUI mode 隐藏；SDK mode 保持上游。
+- **Sidebar/tabs**：单一会话列表（TUI Session + 外部终端对话）；无 `TUI | SDK` 切换、无归档视图、无 EngineTag/kind 徽标；状态来自 hooks/transcript；多 Session 独立。
+- **新建会话**：始终 TUI 启动块（一个启动按钮），无 composer/模型/模式/effort 选择器。
+- **已删除 UI**：SDK 会话/时间线/composer/permission 回答/question、orchestration、inline task、aside、discussion、back marks、fork 子代理、quick compact、usage ring、归档、OpenCode/旧 Engine 设置页。Claude 账号设置保留；commit message 保留（走 CLI）；MCP/plugins/skills/marketplace 配置对话框保留（自写 control 通道）；Sending 设置删除，Signal-only 若仍作用于 TUI 只读 Transcript 则保留。
 - **图片条**：Transcript 只读。
-- **Parity**：P0/P1/P2 见 REQUIREMENTS R8。
+- **Parity**：P0/P1/P2 见 REQUIREMENTS R8（删掉的 SDK UI 不在对比范围）。
 - 复用 `terminal-panel-terminal-view.svelte` 的 xterm 初始化、选择、复制/粘贴、`ResizeObserver` 逻辑；抽成共享 `terminal-view`，避免复制两份。
 
 ## 12. 失败模式与恢复
@@ -282,7 +300,7 @@ M2 的补充（实现事实，不改变上述契约）：
 
 ## 13. 性能
 
-- TUI mode 不渲染 timeline/composer；会话区只有一个字符网格，DOM/事件量远低于 SDK 时间线。
+- 会话区只有一个字符网格，DOM/事件量远低于旧的 SDK 时间线（已删除）。
 - 渲染器：**xterm 6 + WebGL** 首选；`ghostty-web` 做 1 天 A/B；`restty`/`@wterm/core` 观察，不用于 MVP。
 - 合成基准（headless Chromium，软件 GL，方向性）：xterm 解析 p50 约 4.2–4.4 ms/24×80 彩色帧，8 MiB 突发约 8 MB/s；ghostty-web 约 16.7 ms/帧（帧同步），约 2.5 MB/s。两者都远超 TUI 实际输出；真机需复测。
 - 预算与测量见 Q1/Q2；回归门禁：会话区 p95 退化 >10% 阻止合并；流式期间无 >50ms long task。
@@ -303,18 +321,14 @@ M2 的补充（实现事实，不改变上述契约）：
 - **Integration**：fake PTY/tmux + 协议帧；Attach 原子性；Replay；慢客户端。
 - **E2E**：不启动真实 `claude`；TUI 路径用 fake TUI 输出；`/shi` 只做手工。
 - **Perf**：合成输出 + 真机手工；记录硬件/网络。
-- **上游回归**：上游测试全绿；新测试带 `docs/testing.md` 的 tag。
+- **上游回归**：`npm test` 全绿；新测试带 `docs/testing.md` 的 tag；自写 transcript 读取层用 fixture JSONL 测试。
 
-## 16. 上游集成与 rebase
+## 16. 硬分叉与上游参考
 
-- `main` 永远等于 `upstream/main`；开发在 `feat/terminal-first`。
-- 新代码放新目录；上游文件只做最小 hook：
-  - `packages/protocol/src/wire.ts`：加 `mode` / `tui.*`；
-  - `packages/daemon/src/server.ts` / `dispatch.ts` / `areas.ts`：注册新 area/route；
-  - `packages/web-svelte/src/transcript/session-pane.svelte`：按 mode 分支；
-  - 其他尽量不动。
-- 每月 `git fetch upstream && git rebase upstream/main`；冲突优先保留上游，重新应用本地改动。
-- 本地文档不放进上游 `docs/site`；放 `docs/terminal-first/`。
+- 正式硬分叉（ADR-0011）：以基线 `8687905` 为起点；不再承诺 `main == upstream/main` 或每月 rebase；上游改动按需 cherry-pick。
+- 上游 docs（`docs/spec.md`、`docs/site/`、`docs/adr/`）保留为上游参考；与 fork 不一致处以下 `docs/terminal-first/` 与根 `CONTEXT.md` 为准。
+- SDK 会话引擎、OpenCode、composer/timeline 等已删除；上游 ADR 0018/0017 不再适用。
+- 本地文档放 `docs/terminal-first/`。
 - TUI Session 的 cwd allowlist 限 Hub 本机；Side 上的目录在 UI 中禁用并说明（MVP Hub-only；Side 场景留 M5 后评估）。
 
 ## 17. 里程碑
@@ -327,7 +341,18 @@ M2 的补充（实现事实，不改变上述契约）：
 | M3 | 多 Session/tabs、手机按键栏、Shell Terminal 回归 |
 | M4 | 上游壳对齐（P0/P1） |
 | M5 | 性能/安全/运维硬化 |
+| M6 | 删除 SDK 会话/OpenCode、自写 transcript 读取层、单一列表、旧数据迁移 | ADR-0011、A8 |
 
 ## 18. 开放问题
 
 见 [REQUIREMENTS.md §9](REQUIREMENTS.md#9-开放问题)。
+
+## 19. SDK 删除与迁移（ADR-0011）
+
+- **删除**：Claude Agent SDK 会话引擎、OpenCode 1/2 引擎、composer、SDK timeline、prompt queue、auto-continue、quick compact/cold cache、orchestration/worker、inline task、aside、discussion、back marks、fork 子代理、终端访问 MCP、daemon MCP server、handoff、归档/标签、SDK 模型/命令查询、plan usage/usage ring；对应协议消息/设置/前端组件/测试。
+- **数据**：启动时删除 `transcript-kinds.json`、`sessions.json`；旧 `settings.json` 中已删字段读取忽略、保存丢弃；不写/不删任何 transcript（C5）。
+- **旧 transcript**：没有 TUI 记录的 transcript（含旧 SDK transcript）都作为外部终端对话行出现在唯一列表（只读、可 Continue in TUI 接管）；不可 rename/delete/restart/close。
+- **旧浏览器状态**：旧 SDK tab/hash 按 Claude Session ID 找到 transcript → 重映射到外部行；找不到则移除；旧侧栏 kind 存储忽略，SDK view cache 丢弃。
+- **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 可覆盖）；版本显示/更新使用该二进制；找不到报 `claude_missing`。
+- **外围功能**：commit message 改一次性 `claude -p`（保留 instruction 全局+项目、model 默认 haiku；删 engine/OpenCode model/warm）；Claude 账号通过 TUI 启动环境注入；MCP/plugins/skills/marketplace 对话框保留，改用自写最小 CLI control 通道或 CLI 子命令；删除 usage ring/plan usage。
+- **协议清理**：见 §4；`mode`/`engine`/model/permission/effort/capabilities 等字段删除，`externalTui`→`external`，`tuiState` 并入 `state`；`tui.handoff`、`session.rename/delete/archive` 删除。

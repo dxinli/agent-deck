@@ -12,7 +12,6 @@ import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
 import { setGitRunner, threadRunner, type GitRunOptions } from "../src/git-runner.ts";
 import { gitSub } from "../src/perf.ts";
 // Windows, full suite: this file's git-heavy tests (a scan of 20 worktrees: 32 s alone) take 3-4x that with every core busy (60-106 s seen); the global 60 s is not enough, 180 s is.
@@ -55,11 +54,9 @@ async function daemon(o: { root: string; repo?: string; secretsFile?: string; se
     webRoot,
     token,
     roots: [o.root],
-    query: fakeQuery as never,
     projects,
     appSettings: createSettings({ file: o.settingsFile }),
     secrets: createSecrets({ file: o.secretsFile }),
-    history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
   });
   await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
   closers.push(() => d.close());
@@ -222,21 +219,6 @@ describe("worktree.cached and turn-end marks (GH-463)", () => {
     expect(r.result.statuses[paths[0]!].stale).toBeUndefined();
     expect(await c.request({ type: "worktree.cached", cwd: repo, paths: "x" })).toMatchObject({ code: "bad_request" });
     expect(await c.request({ type: "worktree.cached", cwd: repo, paths: Array(501).fill(paths[0]) })).toMatchObject({ code: "bad_request" });
-  });
-
-  it("a session turn ending in a worktree marks it stale", async () => {
-    const { root, repo, paths } = fixture(2, 0);
-    const c = await client(await daemon({ root, repo }));
-    const created = (await c.request({ type: "session.create", cwd: paths[0] })) as R;
-    await c.request({ type: "worktree.status", cwd: repo, path: paths[0] });
-    await c.request({ type: "worktree.status", cwd: repo, path: paths[1] });
-    const stale = async (p: string) => (((await c.request({ type: "worktree.cached", cwd: repo, paths: [p] })) as R).result.statuses[p] ?? {}).stale;
-    expect(await stale(paths[0]!)).toBeUndefined();
-    await c.request({ type: "session.prompt", sessionId: created.result.session.id, text: "hi" });
-    let s: unknown;
-    await until(() => (stale(paths[0]!).then((v) => (s = v)), s === true));
-    // Only the worktree of the session.
-    expect(await stale(paths[1]!)).toBeUndefined();
   });
 
   it("a plain tracked-file edit and a new file after a Safe check show in every worktree.status (dialog and scan); the cache is display only; remove with expectSafe refuses the cached Safe", async () => {

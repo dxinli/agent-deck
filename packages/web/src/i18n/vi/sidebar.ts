@@ -184,6 +184,7 @@ export default {
   "sidebar.state.idle": "rảnh",
   "sidebar.state.error": "lỗi",
   "sidebar.state.closed": "đã đóng",
+  "sidebar.state.exited": "Đã thoát",
   // open-project.tsx
   "sidebar.op.title": "Mở dự án",
   "sidebar.op.windowsFolder": "Đây là thư mục Windows. Phiên của nó thuộc về Windows, nơi CLI Windows và VS Code nhìn thấy.",

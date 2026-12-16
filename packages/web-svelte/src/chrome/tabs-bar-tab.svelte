@@ -12,7 +12,6 @@
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
   import { NEW_TAB } from "@web/tabs.ts";
-  import ModeBadge from "@/components/app/mode-badge.svelte";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
@@ -178,15 +177,12 @@
               onSelect(id, e.detail > 0);
             }}
             onkeydown={m.onkeydown}
-            ondblclick={() => (id === NEW_TAB || (session && t.transcript !== false)) && onAction("rename-inline")}
+            ondblclick={() => (id === NEW_TAB || (session && !t.external)) && onAction("rename-inline")}
           >
             {#if id === NEW_TAB}
               <span class="flex shrink-0 items-center" data-testid="tab-new-name" title={tr("sidebar.action.rename")}><TabLead {s} {t} /></span>
             {:else}
               <TabLead {s} {t} />
-            {/if}
-            {#if t.mode === "tui" && !pinned}
-              <ModeBadge />
             {/if}
             {#if splitDir && !pinned}
               {#if splitDir === "row"}<Columns2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{:else}<Rows2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{/if}

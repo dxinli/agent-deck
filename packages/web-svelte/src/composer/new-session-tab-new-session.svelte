@@ -1,17 +1,11 @@
 <script lang="ts">
-  // New-session tab: by the sidebar list's kind, the SDK composer (the first prompt creates the session) or the TUI launch
-  // block (one click starts the CLI in tmux); the project and worktree pickers are shared.
-  import { untrack } from "svelte";
-  import type { Worktree, ModelInfo, PermissionMode, Engine, EngineCapabilities, SlashCommand, AgentsResult, AgentInfo } from "@claude-ui/protocol";
-  import { ENGINES } from "@claude-ui/protocol";
-  import type { DialogName } from "@web/commands.ts";
-  import type { RequestError } from "@web/client.ts";
-  import { NEW_TAB_DRAFT } from "@web/drafts.ts";
-  import { ENGINE_NAME } from "@web/engine-name.ts";
-  import { agentOfDraft, draftEngine, isEngineStartError } from "@web/new-session.ts";
+  // New-session tab: the TUI launch block (one click starts the CLI in tmux); the project and worktree pickers are shared.
+  import { tick, untrack } from "svelte";
+  import type { Worktree } from "@claude-ui/protocol";
+  import { worktreeQuickName } from "@claude-ui/protocol";
+  import { lastSegment } from "@web/app-shell.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
-  import { GHOST, ROW } from "@web/toolbar-logic.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
   import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger } from "@/components/ui/select";
@@ -24,85 +18,88 @@
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import ProjectPicker from "./project-picker.svelte";
-  import PromptBox from "./prompt-box.svelte";
-  import EngineIcon from "./new-session-tab-engine-icon.svelte";
-  import type { StartOptions, FirstMessage } from "./new-session-tab.types.ts";
-  import type { ModelFooterProps } from "./toolbar.types.ts";
 
   interface Props {
     projects: string[];
-    /** session.list worktrees: the chosen project's ones fill the Run session in chip. */
     worktrees?: Record<string, Worktree[]>;
     cwd?: string;
     onCwd: (cwd: string) => void;
-    /** Run session in → New worktree: creates one in this project's repository. */
-    onNewWorktree?: (project: string) => void;
-    /** Worktree being created for this project: the prompt is held; `error`: shown under the chips. */
+    onNewWorktree?: (project: string, name?: string) => void;
+    draftTitle?: string;
     worktreeJob?: { error?: string };
-    models: ModelInfo[];
-    draft: StartOptions;
-    onDraft: (d: StartOptions) => void;
-    modes: PermissionMode[];
-    /** Flags of the draft's Engine; none = all. */
-    caps?: EngineCapabilities;
-    /** The inline OpenCode error's button. */
-    onOpenOpenCodeSettings?: (engine: Engine) => void;
-    /** The model picker's footer (OpenCode): link to its providers, and a failed list with Retry. */
-    modelFooter?: ModelFooterProps;
     onOpenProject: () => void;
     onNewProject: () => void;
     onCloneRepo: () => void;
     onOpenPath?: () => void;
-    onUpload: (file: File) => Promise<string>;
-    onSearch: (cwd: string) => (query: string) => Promise<string[]>;
-    /** Commands and skills of a project for the `/` menu (no session exists yet). */
-    onCommands: (cwd: string, engine: Engine) => Promise<SlashCommand[]>;
-    /** The primary agents of a project's folder (Engines with `agents`) for the agent chooser. */
-    onAgents?: (cwd: string, engine: Engine) => Promise<AgentsResult>;
-    /** Changes on any config.changed (a user-wide change shows in every project): the commands are asked again. */
-    commandsRev?: number;
-    /** Rejects when the session was not created; the prompt box keeps the draft. A TUI start sends no first message. */
-    onStart: (cwd: string, opts: StartOptions, first?: FirstMessage) => Promise<void>;
-    /** `/mcp`, `/skills`, `/plugins` typed alone, `/resume` with or without text: opens that dialog of `cwd` instead of creating a session. */
-    onDialog?: (dialog: DialogName, arg?: string) => void;
-    inputRef?: HTMLTextAreaElement | null /* bindable: ref -> $bindable element */;
+    onStart: (cwd: string) => Promise<void>;
+    inputRef?: HTMLElement | null;
     connected?: boolean;
-    /** Text the panels send to the prompt (a file mention, a quote): GH-430, the panels show on this tab too. */
-    insert?: string;
-    onInserted?: () => void;
-    /** R15: the project chip's rows this tab may start in, and why not (undefined: all). The TUI mode is Hub-local (DESIGN §16). */
     projectAllow?: (cwd: string) => { ok: true; reason?: undefined } | { ok: false; reason: string };
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, worktreeJob, models, draft, onDraft, modes, caps, onOpenOpenCodeSettings, modelFooter, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onUpload, onSearch, onCommands, onAgents, commandsRev, onStart, onDialog, inputRef = $bindable(null), connected = true, insert, onInserted, projectAllow }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
 
-  type ShownError = Error & { shown?: boolean };
-  const engine = $derived(draftEngine(draft));
-  // The kind is the sidebar list's (SESSION-KINDS §8): the SDK surfaces the composer, the TUI a launch block.
-  const tui = $derived(draft.sessionMode === "tui");
-  // A failed start of the OpenCode engine shows under the chips with the way to fix it.
-  // `engine`: the Engine of the failed start (the draft may be switched meanwhile); the settings button opens its group.
-  let engineError = $state<{ message: string; engine: Engine }>();
-  const start = (c: string, first?: FirstMessage) => {
-    engineError = undefined;
-    const { model, mode, effort } = draft;
-    const failedEngine = engine;
-    return onStart(c, { model, mode, effort, engine: draft.engine, ...(draft.sessionMode && { sessionMode: draft.sessionMode }), ...(agent && { agent }) }, first).catch((e: RequestError) => {
-      // Shown under the chips with the settings button: the prompt box keeps the draft and adds no "Prompt not sent" line.
-      if (isEngineStartError(e.code)) {
-        engineError = { message: e.message, engine: failedEngine };
-        (e as ShownError).shown = true;
-      }
-      throw e;
-    });
-  };
   const project = $derived(cwd ? projectOf(cwd, worktrees) : "");
   const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
   const NEW_WT = "\0worktree";
   const creating = $derived(worktreeJob && !worktreeJob.error);
-  // The TUI start: the daemon starts the CLI in tmux and the terminal takes it from there. Its failures (a missing claude
-  // or tmux, a refused cwd) stay under the launch block with the daemon's message, which carries the install hint.
+
+  let namingWt = $state(false);
+  let wtName = $state("");
+  let wtInput = $state<HTMLInputElement | null>(null);
+  let wtError = $state<string | undefined>();
+  let wtSubmitted = false;
+  let seenJobError = $state<string | undefined>();
+  const quickWtName = $derived(worktreeQuickName(wtName));
+  const wtPreview = $derived.by(() => {
+    const random = t("app.main.worktreeRandomName");
+    return { folder: quickWtName || random, branch: quickWtName ? `worktree-${quickWtName}` : random };
+  });
+  async function openNameWorktree() {
+    namingWt = true;
+    wtName = worktreeQuickName(draftTitle ?? "");
+    wtError = undefined;
+    await tick();
+    wtInput?.focus();
+    wtInput?.select();
+  }
+  function cancelNameWorktree() {
+    namingWt = false;
+    wtName = "";
+    wtError = undefined;
+  }
+  function createNamedWorktree() {
+    if (creating) return;
+    const name = quickWtName;
+    if (name && (worktrees[project] ?? []).some((w) => w.branch === `worktree-${name}` || lastSegment(w.path) === name)) {
+      wtError = t("app.main.worktreeNameTaken", { name });
+      return;
+    }
+    wtSubmitted = true;
+    namingWt = false;
+    wtError = undefined;
+    onNewWorktree?.(project, name || undefined);
+  }
+  $effect(() => {
+    const err = worktreeJob?.error;
+    if (!err) return void (seenJobError = undefined);
+    if (!wtSubmitted || namingWt || err === seenJobError) return;
+    seenJobError = err;
+    namingWt = true;
+    wtError = err;
+    void tick().then(() => (wtInput?.focus(), wtInput?.select()));
+  });
+  let lastWtCwd = untrack(() => cwd);
+  $effect(() => {
+    const next = cwd;
+    if (next === lastWtCwd) return;
+    lastWtCwd = next;
+    namingWt = false;
+    wtName = "";
+    wtError = undefined;
+  });
+
   let tuiError = $state<string>();
   let tuiStarting = $state(false);
   let startButton = $state<HTMLButtonElement | null>(null);
@@ -112,206 +109,136 @@
     tuiError = undefined;
     tuiStarting = true;
     try {
-      await start(cwd);
+      await onStart(cwd);
     } catch (e) {
       tuiError = (e as Error).message;
     } finally {
       tuiStarting = false;
     }
   }
-  // A message from another project or mode does not stay under the launch block.
   $effect(() => {
     void cwd;
-    void tui;
     tuiError = undefined;
-  });
-  // The agents of the folder (OpenCode), asked when the tab shows an Engine with agents; the draft starts as build (else the first).
-  let agentList = $state<AgentInfo[]>([]);
-  let subagentList = $state<AgentInfo[]>([]);
-  let agentsFailed = $state(false);
-  let agentsTry = $state(0);
-  $effect(() => {
-    const c = cwd;
-    const eng = engine;
-    void agentsTry;
-    agentsFailed = false;
-    if (!c || !connected || !caps?.agents) return void ((agentList = []), (subagentList = []));
-    let stale = false;
-    untrack(() => onAgents?.(c, eng))?.then(
-      (r) => !stale && ((agentList = r.agents), (subagentList = r.subagents ?? [])),
-      () => !stale && ((agentList = []), (subagentList = []), (agentsFailed = true)),
-    );
-    return () => void (stale = true);
-  });
-  // Until the list arrives (or when it failed) the chooser shows the pick, else the first agent of the list (OpenCode's default agent), else build.
-  const agent = $derived(agentOfDraft(caps, draft.agent, agentList));
-  // The project's commands, asked when the tab shows or the project changes; until they arrive only the dialog commands are listed.
-  let commands = $state<SlashCommand[]>([]);
-  $effect(() => {
-    const c = cwd;
-    const eng = engine;
-    void commandsRev;
-    if (!c || !connected) return void (commands = []);
-    let stale = false;
-    untrack(() => onCommands(c, eng)).then(
-      (list) => !stale && (commands = list),
-      () => {},
-    );
-    return () => void (stale = true);
-  });
-  $effect(() => {
-    void cwd;
-    void engine;
-    commands = [];
   });
 </script>
 
 <div class="flex w-full max-w-[720px] flex-col items-center gap-4">
   <div class="w-full">
-    {#if tui}
-      <!-- TUI: a launch block, not a composer. The composer is the SDK Session's surface (CONTEXT.md); a TUI Session is
-           typed into in its terminal. Everything after the start is the daemon's: tmux, the Claude CLI, its own settings. -->
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
-      <div
-        class="flex w-full flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs"
-        data-testid="tui-launcher"
-        role="group"
-        aria-label={t("tui.launchTitle")}
-        onclick={(e) => {
-          // The card's plain text does not swallow a click: a click anywhere in the block lands on Start, so Enter starts.
-          if (!(e.target as HTMLElement).closest("button, a, input, select, textarea")) startButton?.focus();
-        }}
-      >
-        <div class="flex items-center gap-2">
-          <TerminalIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
-          <h2 class="select-none font-medium text-sm">{t("tui.launchTitle")}</h2>
-        </div>
-        <p class="select-none text-muted-foreground text-sm" data-testid="tui-launch-hint">
-          {cwd ? t("tui.launchHint", { place: worktreeName(cwd, worktrees) ?? projectName(cwd) }) : t("app.main.openProjectToStart")}
-        </p>
-        {#if tuiError}
-          <p role="alert" class="text-destructive text-sm" data-testid="tui-launch-error">{tuiError}</p>
-        {/if}
-        <div class="flex justify-end">
-          <Button bind:ref={startButton} size="sm" class="max-md:h-11" data-testid="tui-launch-start" disabled={!canStartTui} aria-busy={tuiStarting} onclick={startTui}>
-            {#if tuiStarting}
-              <LoaderCircleIcon aria-hidden="true" class="animate-spin motion-reduce:animate-none" />
-            {/if}
-            {t("tui.startSession")}
-          </Button>
-        </div>
+    <!-- TUI: a launch block, not a composer. The composer is the SDK Session's surface (CONTEXT.md); a TUI Session is
+         typed into in its terminal. Everything after the start is the daemon's: tmux, the Claude CLI, its own settings. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="flex w-full flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs"
+      data-testid="tui-launcher"
+      role="group"
+      aria-label={t("tui.launchTitle")}
+      onclick={(e) => {
+        if (!(e.target as HTMLElement).closest("button, a, input, select, textarea")) startButton?.focus();
+      }}
+    >
+      <div class="flex items-center gap-2">
+        <TerminalIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
+        <h2 class="select-none font-medium text-sm">{t("tui.launchTitle")}</h2>
       </div>
-    {:else}
-      <PromptBox
-        draftKey={NEW_TAB_DRAFT}
-        {cwd}
-        {commands}
-        onDialog={cwd ? onDialog : undefined}
-        {models}
-        {modelFooter}
-        model={draft.model}
-        onModel={(m) => onDraft({ ...draft, model: m })}
-        effort={draft.effort}
-        onEffort={(e) => onDraft({ ...draft, effort: e })}
-        {caps}
-        mode={draft.mode}
-        {modes}
-        onMode={(m) => onDraft({ ...draft, mode: m })}
-        {agent}
-        {agentList}
-        subagents={subagentList}
-        onAgent={(a) => onDraft({ ...draft, agent: a })}
-        {agentsFailed}
-        onRetryAgents={() => agentsTry++}
-        {onUpload}
-        onSearch={cwd ? onSearch(cwd) : async () => []}
-        onPrompt={(text, images) => (cwd ? start(cwd, { text, images }) : Promise.reject(new Error("no project")))}
-        onBash={cwd && caps?.shell !== false ? (command) => start(cwd, { command }) : undefined}
-        state={connected ? "idle" : "disconnected"}
-        blocked={creating ? t("app.main.creatingWorktree") : undefined}
-        blockedIcon={creating ? spinner : undefined}
-        label={t("app.main.firstPrompt")}
-        placeholder={!cwd ? t("app.main.openProjectToStart") : t("app.main.askClaudeIn", { engine: ENGINE_NAME[engine], place: worktreeName(cwd, worktrees) ?? projectName(cwd) })}
-        autoFocus
-        disabled={!cwd}
-        bind:inputRef
-        {insert}
-        {onInserted}
-      />
-    {/if}
+      <p class="select-none text-muted-foreground text-sm" data-testid="tui-launch-hint">
+        {cwd ? t("tui.launchHint", { place: worktreeName(cwd, worktrees) ?? projectName(cwd) }) : t("app.main.openProjectToStart")}
+      </p>
+      {#if tuiError}
+        <p role="alert" class="text-destructive text-sm" data-testid="tui-launch-error">{tuiError}</p>
+      {/if}
+      <div class="flex justify-end">
+        <Button
+          bind:ref={startButton}
+          size="sm"
+          class="max-md:h-11"
+          data-testid="tui-launch-start"
+          disabled={!canStartTui}
+          aria-busy={tuiStarting}
+          onclick={startTui}
+          aria-describedby={undefined}
+        >
+          {#if tuiStarting}
+            <LoaderCircleIcon aria-hidden="true" class="animate-spin motion-reduce:animate-none" />
+          {/if}
+          {t("tui.startSession")}
+        </Button>
+      </div>
+    </div>
   </div>
   {#if cwd}
-    <!-- Project chip: searchable Combobox (ProjectPicker); "Open project…" is pinned below the list. -->
     <div class="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1">
-      <!-- The kind is chosen above the session list (the sidebar's TUI | SDK switch); the card has no switch of its own. -->
-      {#if !tui}
-      <Select value={engine} onValueChange={(v) => v && onDraft({ ...draft, engine: v as Engine })}>
-        <SelectTrigger aria-label={t("app.main.engineNamed", { name: ENGINE_NAME[engine] })} data-testid="engine-chip" class="{GHOST} max-md:h-11! text-foreground hover:bg-secondary">
-          <span class="text-muted-foreground">{t("app.main.engine")}</span>
-          <EngineIcon {engine} />
-          <span class="font-medium">{ENGINE_NAME[engine]}</span>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-40 p-0.5">
-          {#each ENGINES as e (e)}
-            <SelectItem value={e} class={ROW} data-testid="engine-{e}">
-              <EngineIcon engine={e} />
-              {ENGINE_NAME[e]}
-            </SelectItem>
-          {/each}
-        </SelectContent>
-      </Select>
-      {/if}
       <ProjectPicker {projects} value={project} onChange={onCwd} {onOpenProject} {onNewProject} {onCloneRepo} {trigger} allow={projectAllow} />
       {#if projectAllow && cwd && !projectAllow(cwd).ok}
-        <!-- The current project cannot host this session (a TUI Session is Hub-local): said under the chips, not only in the popup. -->
         <p role="alert" class="w-full text-center text-muted-foreground text-xs" data-testid="project-not-allowed">{projectAllow(cwd).reason}</p>
       {/if}
       {#if runIn.length > 1 || (onNewWorktree && runIn.length > 0)}
         <span class="inline-flex min-w-0 max-w-full items-center gap-1">
           <span aria-hidden="true" class="select-none text-faint">/</span>
-          <!-- OpenCode PromptWorkspaceSelector: "Run session in", Run session in, Primary worktree (OpenCode: Local repository), the worktrees, New worktree. -->
-          <Select value={cwd} onValueChange={(v) => (v === NEW_WT ? onNewWorktree?.(project) : v && onCwd(v))}>
-            <SelectTrigger aria-label={t("app.main.runSessionInLabel", { name: here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd)) })} title={cwd} data-testid="worktree-chip" class="{GHOST} min-w-0 max-w-full max-md:h-11! text-foreground hover:bg-secondary">
-              {#if here?.main}<MonitorIcon />{:else}<GitBranchIcon />{/if}
-              <span class="min-w-0 max-w-50 truncate">{here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd))}</span>
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-48 max-w-[calc(100vw-2rem)] p-0.5">
-              <SelectGroup>
-                <SelectLabel>{t("app.main.runSessionIn")}</SelectLabel>
-                {#each runIn as w (w.path)}
-                  {@const allowed = projectAllow ? projectAllow(w.path) : ({ ok: true } as const)}
-                  <SelectItem value={w.path} title={allowed.ok ? w.path : allowed.reason} disabled={!allowed.ok} class={ROW} data-testid="worktree-option" data-worktree={w.path}>
-                    {#if w.main}<MonitorIcon />{:else}<GitBranchIcon />{/if}
-                    <span class="truncate">{w.main ? t("app.main.primaryWorktree") : (w.branch ?? projectName(w.path))}</span>
-                    {#if !allowed.ok}<span class="truncate text-muted-foreground text-xs">{allowed.reason}</span>{/if}
+          {#if namingWt}
+            <form class="inline-flex min-w-0 max-w-full items-center gap-1" onsubmit={(e) => (e.preventDefault(), createNamedWorktree())}>
+              <GitBranchPlusIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
+              <input
+                bind:this={wtInput}
+                bind:value={wtName}
+                oninput={() => (wtError = undefined)}
+                onkeydown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelNameWorktree();
+                  }
+                }}
+                placeholder={t("app.main.worktreeNamePlaceholder")}
+                aria-label={t("app.main.worktreeNamePlaceholder")}
+                maxlength={120}
+                class="h-8 min-w-36 max-w-56 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+                data-testid="new-worktree-name"
+              />
+              <Button type="submit" size="sm" disabled={creating} data-testid="new-worktree-name-create">{t("app.main.worktreeNameCreate")}</Button>
+              <Button type="button" variant="ghost" size="sm" onclick={cancelNameWorktree} data-testid="new-worktree-name-cancel">{t("app.main.cancel")}</Button>
+            </form>
+          {:else}
+            <Select value={cwd} onValueChange={(v) => (v === NEW_WT ? void openNameWorktree() : v && onCwd(v))}>
+              <SelectTrigger aria-label={t("app.main.runSessionInLabel", { name: here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd)) })} title={cwd} data-testid="worktree-chip" class="h-7! min-w-0 max-w-full max-md:h-11! cursor-pointer gap-1.5 rounded-md border-0 bg-transparent px-[11px] text-muted-foreground text-sm font-normal hover:bg-accent hover:text-foreground">
+                {#if here?.main}<MonitorIcon />{:else}<GitBranchIcon />{/if}
+                <span class="min-w-0 max-w-50 truncate">{here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd))}</span>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-48 max-w-[calc(100vw-2rem)] p-0.5">
+                <SelectGroup>
+                  <SelectLabel>{t("app.main.runSessionIn")}</SelectLabel>
+                  {#each runIn as w (w.path)}
+                    {@const allowed = projectAllow ? projectAllow(w.path) : ({ ok: true } as const)}
+                    <SelectItem value={w.path} title={allowed.ok ? w.path : allowed.reason} disabled={!allowed.ok} class="min-h-7 cursor-pointer gap-2 rounded-sm py-1 pr-8 pl-3 font-normal pointer-coarse:min-h-11 data-[selected]:font-medium" data-testid="worktree-option" data-worktree={w.path}>
+                      {#if w.main}<MonitorIcon />{:else}<GitBranchIcon />{/if}
+                      <span class="truncate">{w.main ? t("app.main.primaryWorktree") : (w.branch ?? projectName(w.path))}</span>
+                      {#if !allowed.ok}<span class="truncate text-muted-foreground text-xs">{allowed.reason}</span>{/if}
+                    </SelectItem>
+                  {/each}
+                </SelectGroup>
+                {#if onNewWorktree}
+                  <SelectSeparator />
+                  <SelectItem value={NEW_WT} class="min-h-7 cursor-pointer gap-2 rounded-sm py-1 pr-8 pl-3 font-normal pointer-coarse:min-h-11 data-[selected]:font-medium" data-testid="new-worktree-item">
+                    <GitBranchPlusIcon />
+                    <span class="truncate">{t("app.main.newWorktree")}</span>
                   </SelectItem>
-                {/each}
-              </SelectGroup>
-              {#if onNewWorktree}
-                <SelectSeparator />
-                <SelectItem value={NEW_WT} class={ROW} data-testid="new-worktree-item">
-                  <GitBranchPlusIcon />
-                  <span class="truncate">{t("app.main.newWorktree")}</span>
-                </SelectItem>
-              {/if}
-            </SelectContent>
-          </Select>
+                {/if}
+              </SelectContent>
+            </Select>
+          {/if}
         </span>
       {/if}
-      {#if worktreeJob?.error}
+      {#if namingWt}
+        <p class="w-full text-center text-muted-foreground text-xs" data-testid="new-worktree-name-preview">
+          {t("app.main.worktreeNamePreview", { folder: wtPreview.folder, branch: wtPreview.branch })}
+        </p>
+        {#if wtError}
+          <p role="alert" class="w-full text-center text-destructive text-sm" data-testid="new-worktree-name-error">{wtError}</p>
+        {/if}
+      {/if}
+      {#if worktreeJob?.error && !namingWt}
         <p role="alert" class="w-full text-center text-destructive text-sm" data-testid="worktree-error">
           {t("app.main.worktreeNotCreated", { message: worktreeJob.error })}
         </p>
-      {/if}
-      {#if engineError}
-        <div role="alert" class="flex w-full flex-col items-center gap-1 text-center text-destructive text-sm" data-testid="engine-error">
-          <p>{engineError.message}</p>
-          {#if onOpenOpenCodeSettings}
-            <Button variant="secondary" size="sm" onclick={() => onOpenOpenCodeSettings(engineError!.engine)} class="max-md:h-11" data-testid="engine-error-settings">
-              {t("app.main.openOpenCodeSettings")}
-            </Button>
-          {/if}
-        </div>
       {/if}
     </div>
   {:else}
@@ -327,9 +254,6 @@
   {/if}
 </div>
 
-{#snippet spinner()}
-  <LoaderCircleIcon aria-hidden="true" class="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
-{/snippet}
 {#snippet trigger()}
   <ProjectAvatar cwd={project} />
   <span class="min-w-0 truncate font-medium" data-testid="new-project">{projectName(project)}</span>

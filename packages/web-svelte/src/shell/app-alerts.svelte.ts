@@ -1,26 +1,17 @@
-// Alerts slice: Focus (waiting requests), in-app notification cards, tab title and favicon, push, keep awake, recommendations
-// (App.tsx 448-455, 579-583, 604-606, 1696-1704, 1741-1830, 2668-2745; render 4857-4859).
-import { capabilitiesOf } from "@claude-ui/protocol";
+// Alerts slice: TUI notifications, tab title and favicon, push, keep awake, recommendations (TUI-only, ADR-0011).
 import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon } from "@web/attention.ts";
-import { type Effect } from "@web/session-follow.ts";
-import { nextWaiting, waitingCount, waitingRequests, waitingStatus } from "@web/focus.ts";
-import { anySessionRunning } from "@web/keep-awake.ts";
 import { cardText, describeCard, IN_APP_EVENT, loadInApp, type Card } from "@web/notify.ts";
 import { disablePush, enablePush, pushSupported } from "@web/push.ts";
 import { draggedTab } from "@web/tab-status.ts";
 import { tabGroup } from "@web/tab-grouping.ts";
 import { onDaemonMachine } from "@web/open-external-menu.ts";
 import { ownerOf } from "@web/pane-ref.ts";
-import { count, offer, offerAfterTurn, promptBusy, setRecommendationHost } from "@web/recommendations.ts";
-import { reopenMenu, sessionRow } from "@web/rec-highlight.ts";
-import { sidebarKindOf, worktreeName } from "@web/sessions.ts";
-import { FOCUS_TAB, NEW_TAB, projectName } from "@web/tabs.ts";
+import { offer, promptBusy, setRecommendationHost, subscribeRecommendations } from "@web/recommendations.ts";
+import { worktreeName } from "@web/sessions.ts";
+import { NEW_TAB, projectName } from "@web/tabs.ts";
 import { keyText } from "@web/shortcuts.ts";
-import { isSession } from "@web/split.ts";
 import { tabTitle } from "@web/unread.ts";
-import { notifications } from "@/chrome/notifications.svelte.ts";
 import type { CardItem } from "@/chrome/notifications.types.ts";
-import { now } from "@/chrome/focus-page.svelte.ts";
 import { appIcon, appName } from "@/lib/runes/app-icon.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import { keepAwake } from "@/lib/runes/keep-awake.svelte";
@@ -32,10 +23,6 @@ export function createAlerts(app: App): AlertsSlice {
   const specOf = keymap();
   const icon = appIcon();
   const name = appName();
-  /** The request the Focus page has selected; the oldest waiting one while unset. */
-  let focusSel = $state.raw<string>();
-  /** When this browser first saw a request that came without the daemon's `at`. */
-  const firstSeen = new Map<string, number>();
   let inApp = $state(loadInApp());
   let pushOn = $state(false);
   let pushBusy = $state(false);
@@ -43,79 +30,36 @@ export function createAlerts(app: App): AlertsSlice {
   let cardFocus = $state(0);
   let rec = $state.raw<ToastState>();
   let recKey = 0;
-  let pushTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The daemon's machine slept during a run (a daemon_slept message); suggests Keep computer awake. */
   let slept = false;
-  let hinted = false;
-  let cardNote = $state.raw<{ card: Card; hint: boolean; at?: number }>();
-  const cardsNowRune = now(60_000);
+  let cards = $state.raw<Card[]>([]);
+  let cardsNow = $state(Date.now());
+  let everWaiting = $state(false);
 
   const client = () => app.conn.client!;
   const sv = () => app.conn.settingsView;
 
-  // The in-app switch of Settings tells this page by event.
   $effect(() => {
     const sync = (e: globalThis.Event) => (inApp = (e as CustomEvent<boolean>).detail ?? loadInApp());
     window.addEventListener(IN_APP_EVENT, sync);
     return () => window.removeEventListener(IN_APP_EVENT, sync);
   });
-  $effect(() => () => clearTimeout(pushTimer));
+  $effect(() => () => clearInterval(timer));
+  const timer = setInterval(() => (cardsNow = Date.now()), 60_000);
 
-  // Keep screen awake (GH-361): "running" = a listed, unarchived session that works or waits for the user.
-  const anyRunning = $derived(anySessionRunning(app.conn.list, app.conn.views));
+  const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
+  const anyRunning = $derived(app.conn.list.some((s) => ["running", "needs_input"].includes(stateOf(s.id) ?? s.state)));
   const awake = keepAwake(() => anyRunning);
   const computerAwake = () => app.conn.computerAwake;
   const setComputer = (on: boolean) => client().request({ type: "settings.set", patch: { power: { keepAwake: on } } }).catch((e) => void (app.conn.error = (e as Error).message));
   const toggleScreen = () => (awake.toggle(), computerAwake()?.supported && void setComputer(!awake.setting.on));
 
-  // Listed sessions this page covers with in-app cards: only while in-app notifications are on and the page is focused and visible.
-  const coveredKey = $derived(
-    inApp && app.ui.focused
-      ? app.conn.list
-          .filter((s) => !s.archived)
-          .map((s) => s.id)
-          .sort()
-          .slice(0, 2000)
-          .join(",")
-      : undefined,
-  );
-  // The daemon suppresses pushes for the session a focused, visible tab shows; resent after every reconnect.
+  // Needs input count (tab title, favicon, status region).
+  const waitingN = $derived(app.conn.list.filter((s) => stateOf(s.id) === "needs_input").length);
   watch(
-    () => [app.conn.status, app.ui.focused, app.ws.activeId, coveredKey],
+    () => waitingN,
     () => {
-      if (app.conn.status !== "connected") return;
-      const id = app.ws.activeId;
-      const sessionId = app.ui.focused && isSession(id) ? id : undefined;
-      // One event, one channel: what this page shows as in-app cards needs no push (the Focus page covers every session too).
-      const covered = coveredKey === undefined ? undefined : coveredKey.split(",").filter(Boolean);
-      client().request({ type: "push.focus", ...(sessionId && { sessionId }), ...(covered && { covered }) }).catch(() => {});
+      if (waitingN > 0) everWaiting = true;
     },
-  );
-
-  // Focus (GH-159): every unanswered request; the sidebar row, the Focus tab, the browser tab and the status text all show the same number of sessions.
-  const waiting = $derived.by(() => {
-    const w = waitingRequests(app.asides.focusList, app.conn.views, firstSeen, Date.now());
-    for (const x of w) if (!firstSeen.has(x.part.id)) firstSeen.set(x.part.id, x.since);
-    const ids = new Set(w.map((x) => x.part.id));
-    for (const id of firstSeen.keys()) if (!ids.has(id)) firstSeen.delete(id);
-    return w;
-  });
-  const waitingN = $derived(waitingCount(waiting));
-  let ever = false;
-  const everWaiting = $derived.by(() => {
-    if (waitingN > 0) ever = true;
-    return ever;
-  });
-  /** A permission request or question of the shown session needs the session view or side panel: restore. */
-  const needKey = $derived(
-    waiting
-      .filter((x) => app.split.visibleIds.includes(x.sessionId))
-      .map((x) => x.part.id)
-      .join(),
-  );
-  watch(
-    () => needKey,
-    () => void (needKey && (app.panels.bottomMax = false)),
   );
   watch(
     () => [waitingN, icon.current, name.current],
@@ -130,41 +74,49 @@ export function createAlerts(app: App): AlertsSlice {
     () => setAppleTouchIcon(icon.current),
   );
 
-  // In-app notification cards: live events of sessions this page does not show (docs/spec.md "In-app notifications").
-  const notify = notifications(
-    () => ({ enabled: inApp, focused: app.ui.focused, focusPage: app.ws.activeId === FOCUS_TAB, shown: (id) => app.split.visibleIds.includes(id), list: app.conn.list, views: app.conn.views, workers: app.conn.workerNotices }),
-    (card: Card) => {
-      // Said once per page load: how to reach the cards without the mouse. The text itself is made at render, with the session's title as the card shows it.
-      const hint = !hinted && !!specOf("notifications.focus");
-      hinted = true;
-      cardNote = { card, hint };
-    },
-  );
-  const noteText = $derived.by(() => {
-    const n = cardNote;
-    if (!n) return undefined;
-    // The card as it is now: one that moved on to its session's next request says that request, not the settled one.
-    const card = notify.cards.find((c) => c.sessionId === n.card.sessionId && (c.kind === n.card.kind || (!!c.requestId && !!n.card.requestId))) ?? n.card;
-    const s = app.conn.list.find((x) => x.id === card.sessionId);
-    const d = describeCard(card, app.conn.views[card.sessionId], s?.cwd ?? "");
-    const keys = specOf("notifications.focus");
-    return cardText({ kind: d.kind, title: s?.title || t("app.palette.untitled"), body: d.summary }) + (n.hint && keys ? ` ${t("app.main.notificationsHint", { key: keyText(keys) })}` : "");
-  });
-  // The note holds for the count it was said with; another count takes over with the plain count text.
+  // The daemon suppresses pushes for the session a focused, visible tab shows; resent after every reconnect.
   watch(
-    () => [waitingN, cardNote],
+    () => [app.conn.status, app.ui.focused, app.ws.activeId],
     () => {
-      const n = cardNote;
-      cardNote = n && n.at === undefined ? { ...n, at: waitingN } : n && n.at !== waitingN ? undefined : n;
+      if (app.conn.status !== "connected") return;
+      const id = app.ws.activeId;
+      const sessionId = app.ui.focused && id && id !== NEW_TAB ? ownerOf(id) : undefined;
+      client().request({ type: "push.focus", ...(sessionId && { sessionId }) }).catch(() => {});
     },
   );
-  const cardItems = $derived<CardItem[]>(
-    notify.cards.map((card) => {
-      const s = app.conn.list.find((x) => x.id === card.sessionId);
-      const cwd = s?.cwd ?? "";
-      return { card, d: describeCard(card, app.conn.views[card.sessionId], cwd), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined, kind: sidebarKindOf(s) };
-    }),
+
+  // In-app cards from TUI state transitions: needs input and finished while this page is focused.
+  const prevStates = new Map<string, string>();
+  const tuiStateKey = $derived(Object.entries(app.conn.tuiStates).map(([id, s]) => `${id}:${s.state}`).join());
+  watch(
+    () => [app.conn.list, tuiStateKey],
+    () => {
+      const next = new Map<string, string>();
+      const visible = new Set(app.split.visibleIds);
+      const add: Card[] = [];
+      for (const s of app.conn.list) {
+        const state = stateOf(s.id) ?? s.state;
+        next.set(s.id, state);
+        const prev = prevStates.get(s.id);
+        if (!inApp || !app.ui.focused || visible.has(s.id)) continue;
+        if (prev !== state && (prev === "running" || prev === "needs_input")) {
+          if (state === "idle") add.push({ sessionId: s.id, kind: "finished", text: t("notify.finished"), since: Date.now() });
+          else if (state === "needs_input" && prev !== "needs_input") add.push({ sessionId: s.id, kind: "question", text: t("sidebar.state.needs_input"), since: Date.now() });
+        }
+      }
+      prevStates.clear();
+      for (const [id, st] of next) prevStates.set(id, st);
+      if (add.length) cards = [...add, ...cards.filter((c) => !add.some((a) => a.sessionId === c.sessionId))];
+    },
   );
+  // Cards of sessions shown, gone or with in-app notifications off leave.
+  $effect(() => {
+    const list = app.conn.list;
+    const visible = new Set(app.split.visibleIds);
+    const on = inApp;
+    const keep = cards.filter((c) => on && !visible.has(c.sessionId) && list.some((s) => s.id === c.sessionId));
+    if (keep.length !== cards.length) cards = keep;
+  });
 
   // Settings › Notifications owns the switch; its error shows under the row (not in the sidebar).
   async function togglePush() {
@@ -182,37 +134,14 @@ export function createAlerts(app: App): AlertsSlice {
     }
   }
 
-  // ---- recommendations (GH-518): their own toast slot; the triggers read the slices at call time.
   const desktopOn = () => onDaemonMachine() && !!sv()?.desktop && !sv()!.desktopForcedOff;
-  const accounts = () => (app.conn.claudeEnvToken ? 1 : 0) + 1 + app.conn.claudeAccounts.length;
-
-  /** Quick compact rule (GH-1015): `running` also covers a running turn (the menu item is disabled then). */
-  function quickCompactFacts(id: string) {
-    const item = app.conn.list.find((x) => x.id === id);
-    const info = item ?? app.conn.infos[id];
-    const row = sessionRow(id);
-    return { supported: !!info && !!item?.transcript && capabilitiesOf(info).contextUsage, running: app.asides.isQuickCompacting(id) || ["turn", "task"].includes(app.asides.compactGateFor(id, item?.state) ?? ""), row: !!row };
-  }
-  /** The quick-compact recommendation's button: the session's menu opens with Quick compact ringed. It does not run it. */
-  function showQuickCompact(sessionId: string) {
-    reopenMenu(sessionRow(sessionId), '[data-testid="action-quick-compact"]');
-  }
-  /** The recommendation's button: the context meter of the session's area opens. */
-  function openContextMeter(sessionId: string) {
-    document.querySelector<HTMLElement>(`[data-testid="session-area"] [data-session-id="${CSS.escape(sessionId)}"] [data-testid="context-meter"]`)?.click();
-  }
   function offerPush() {
-    const needed = app.conn.follows.takeHiddenNeed();
-    return needed && offer("push", { needed, pushOn, supported: pushSupported(), secure: window.isSecureContext, permission: "Notification" in window ? Notification.permission : "denied", local: true, desktopOn: desktopOn() }, () => void togglePush());
+    return !!pushSupported() && !pushOn && window.isSecureContext && "Notification" in window && Notification.permission === "default" && desktopOn()
+      ? offer("push", { needed: true, pushOn, supported: pushSupported(), secure: true, permission: Notification.permission, local: true, desktopOn: desktopOn() }, () => void togglePush())
+      : false;
   }
   function offerKeepAwake() {
     offer("keepAwake", { slept, supported: !!computerAwake()?.supported, on: !!computerAwake()?.on }, () => void setComputer(true));
-  }
-  /** Performs the notify / offerPush / offerContextBreakdown effects of the follow module's event rules. */
-  function effect(f: Effect) {
-    if (f.type === "notify") notify.observe(f.event, f.live);
-    else if (f.type === "offerPush") (clearTimeout(pushTimer), (pushTimer = setTimeout(() => document.visibilityState === "visible" && offerPush(), f.afterMs)));
-    else if (f.type === "offerContextBreakdown") offerAfterTurn({ visible: f.visible, percent: f.percent, ...quickCompactFacts(f.sessionId) }, () => showQuickCompact(f.sessionId), () => openContextMeter(f.sessionId));
   }
   $effect(() => {
     setRecommendationHost({
@@ -235,40 +164,43 @@ export function createAlerts(app: App): AlertsSlice {
   };
   $effect(() => {
     const onVis = () => {
-      if (document.visibilityState === "hidden") return void app.conn.follows.pageHidden();
-      offerPush() || offerKeepAwake();
+      if (document.visibilityState === "visible") offerPush() || offerKeepAwake();
     };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   });
 
+  const cardItems = $derived<CardItem[]>(
+    cards.map((card) => {
+      const s = app.conn.list.find((x) => x.id === card.sessionId);
+      const cwd = s?.cwd ?? "";
+      return { card, d: describeCard(card, undefined, cwd), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
+    }),
+  );
+
+  const noteText = $derived.by(() => {
+    void specOf("notifications.focus");
+    const card = cards[0];
+    if (!card) return undefined;
+    const s = app.conn.list.find((x) => x.id === card.sessionId);
+    return cardText({ kind: card.kind, title: s?.title || t("app.palette.untitled"), body: card.text ?? "" });
+  });
+
   return {
-    get focusSel() {
-      return focusSel;
-    },
-    set focusSel(v) {
-      focusSel = v;
-    },
-    get waiting() {
-      return waiting;
-    },
     get waitingN() {
       return waitingN;
-    },
-    get everWaiting() {
-      return everWaiting;
     },
     get inApp() {
       return inApp;
     },
     get cards() {
-      return notify.cards;
+      return cards;
     },
     get cardItems() {
       return cardItems;
     },
     get cardsNow() {
-      return cardsNowRune.current;
+      return cardsNow;
     },
     get cardFocus() {
       return cardFocus;
@@ -276,9 +208,9 @@ export function createAlerts(app: App): AlertsSlice {
     set cardFocus(v) {
       cardFocus = v;
     },
-    dismissCard: (sessionId) => notify.dismiss(sessionId),
+    dismissCard: (sessionId) => (cards = cards.filter((c) => c.sessionId !== sessionId)),
     get statusText() {
-      return noteText !== undefined ? noteText + (waitingN ? ` ${waitingStatus(waitingN)}.` : "") : announcement(waitingN, everWaiting);
+      return noteText !== undefined ? `${noteText} ${announcement(waitingN, everWaiting)}`.trim() : announcement(waitingN, everWaiting);
     },
     get pushOn() {
       return pushOn;
@@ -302,20 +234,12 @@ export function createAlerts(app: App): AlertsSlice {
     set rec(v) {
       rec = v;
     },
-    effect,
     tabOpened,
     offerKeepAwake,
     offerPush,
     noteSlept() {
       slept = true;
-      if (app.conn.follows.connection() > 1) offerKeepAwake();
-    },
-    quickCompactFacts,
-    showQuickCompact,
-    nextWaitingId: () => (waiting.length ? nextWaiting(waiting, app.ws.activeId === FOCUS_TAB ? (focusSel ?? waiting[0]?.part.id) : undefined)?.part.id : undefined),
-    openFocus(requestId) {
-      app.ws.open(FOCUS_TAB);
-      focusSel = requestId;
+      offerKeepAwake();
     },
   };
 }

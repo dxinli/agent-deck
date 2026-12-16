@@ -26,13 +26,10 @@
   import { AddonsContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme, dark as darkRune } from "@/lib/runes/theme.svelte";
-  import PlanWindowRow from "../composer/plan-meter-plan-window-row.svelte";
-  import ContextBar from "../composer/context-meter-context-bar.svelte";
   import TabsBar from "../chrome/tabs-bar.svelte";
   import SessionList from "../chrome/sidebar.svelte";
   import FilesPanel from "../files/files-panel.svelte";
   import Finishing from "./addon-preview-finishing.svelte";
-  import Focus from "./addon-preview-focus.svelte";
   import Pane from "./addon-preview-pane.svelte";
   import Palette from "./addon-preview-palette.svelte";
   import Sample from "./addon-preview-sample.svelte";
@@ -153,16 +150,13 @@
       </Sample>
       <Sample name="addonPreview.tabs" state="data-state=new|running|needs_input|unread|idle · data-active">
         <div class="min-w-0 overflow-hidden rounded-lg border bg-background">
-          <TabsBar tabs={TABS.map((x) => x.id)} activeId={SAMPLE.tab} info={tabInfo} onSelect={noop} onClose={noop} onMove={noop} onMoveGroup={noop} onMoveGroupTo={noop} onNew={noop} onAction={noop} onRenamed={noop} focus={{ count: 2 }} />
+          <TabsBar tabs={TABS.map((x) => x.id)} activeId={SAMPLE.tab} info={tabInfo} onSelect={noop} onClose={noop} onMove={noop} onMoveGroup={noop} onMoveGroupTo={noop} onNew={noop} onAction={noop} onRenamed={noop} />
         </div>
       </Sample>
       <Sample name="addonPreview.sidebar" state="data-state=running|needs_input|idle|error|closed">
         <aside class="flex h-[28rem] min-w-0 flex-col overflow-hidden rounded-2xl border p-2" data-testid="sidebar" data-part="sidebar" data-preview-standin="">
           <SessionList list={LIST} projects={[PROJECT]} state={(s) => s.state} unread={new Set(["s-idle"])} activeId={SAMPLE.session} onOpen={noop} onNew={noop} onRemove={noop} onOpenProject={noop} onAction={noop} onRenamed={noop} />
         </aside>
-      </Sample>
-      <Sample name="addonPreview.focus" state="data-focus-opened (1200 ms)">
-        <Focus {run} />
       </Sample>
     </Section>
 
@@ -209,14 +203,19 @@
       <Sample name="addonPreview.plan" state="data-level=ok|warning|limit">
         <ul class="flex flex-col gap-3 rounded-2xl border bg-popover p-3 text-popover-foreground">
           {#each PLAN_WINDOWS as w (w.kind)}
-            <PlanWindowRow {w} now={Date.now()} />
+            <li class="flex items-center justify-between gap-2 text-sm">
+              <span>{w.label}</span>
+              <span class="text-muted-foreground">{w.percent}%</span>
+            </li>
           {/each}
         </ul>
       </Sample>
       <Sample name="addonPreview.context">
         <div class="rounded-2xl border bg-popover p-3 text-popover-foreground text-sm">
           <p class="text-muted-foreground text-xs">{`${CONTEXT.totalTokens} / ${CONTEXT.maxTokens} · ${CONTEXT.percentage}%`}</p>
-          <ContextBar usage={CONTEXT} />
+          <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
+            <div class="h-full rounded-full bg-primary" style={`width:${CONTEXT.percentage}%`}></div>
+          </div>
         </div>
       </Sample>
       <Sample name="addonPreview.toast">

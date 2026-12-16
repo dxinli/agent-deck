@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { projectFolder, transcriptFile, UUID } from "../claude-catalogue.ts";
+import { projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
 import { cliHolders } from "../transcript.ts";
 
 /** One transcript file's ordering keys: its id, mtime, size and creation time (the CLI rewrites one file per session). */

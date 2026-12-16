@@ -7,14 +7,15 @@ import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import type { ListResult, SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@claude-ui/protocol";
+import { transcriptFile } from "../src/transcript-reader.ts";
+import { utimesSync } from "node:fs";
 import { parseCli, type Cli } from "../src/cli.ts";
 import { claimDaemonFile, daemonFile, readDaemonFile, removeDaemonFile, writeDaemonFile } from "../src/ctl/daemon-file.ts";
 import { readToken, resolvePort, request } from "../src/ctl/connect.ts";
 import { runClient, runOpener, updateLiveHub, type ClientIo } from "../src/ctl/commands.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 const tmp = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const token = "t0ken-for-ctl-tests_abcdefghijklmnopqrstuvwxyz";
@@ -64,15 +65,22 @@ const webRoot = tmp("cu-web-");
 const dir = tmp("cu-cfg-");
 writeFileSync(join(dir, "token"), token + "\n", { mode: 0o600 });
 const sessionIds = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
+const projectsDir = tmp("cu-projects-");
 const listed = [
   { sessionId: sessionIds[0], summary: "Alpha", cwd: projectDir, lastModified: 3000 },
   { sessionId: sessionIds[1], summary: "Beta", cwd: projectDir, lastModified: 2000 },
   { sessionId: sessionIds[2], summary: "Gamma", cwd: other, lastModified: 1000 },
 ];
+for (const t of listed) {
+  const f = transcriptFile(projectsDir, t.cwd, t.sessionId);
+  mkdirSync(join(f, ".."), { recursive: true });
+  writeFileSync(f, JSON.stringify({ type: "user", uuid: `u-${t.sessionId}`, parentUuid: null, sessionId: t.sessionId, cwd: t.cwd, timestamp: new Date(t.lastModified * 1000).toISOString(), message: { role: "user", content: t.summary } }) + "\n");
+  utimesSync(f, new Date(t.lastModified * 1000), new Date(t.lastModified * 1000));
+}
 const projects = createProjects({ file: join(dir, "projects.json") });
 projects.open(projectDir);
 projects.open(other);
-const daemon = createDaemon({ webRoot, roots: [projectDir, other, webRoot], query: fakeQuery as never, token, uploadDir: join(tmp("cu-up-"), "u"), projects, history: { listSessions: (async () => listed) as never, getSessionInfo: (async () => undefined) as never } as never });
+const daemon = createDaemon({ webRoot, roots: [projectDir, other, webRoot], token, uploadDir: join(tmp("cu-up-"), "u"), projects, projectsDir });
 await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
 const port = (daemon.address() as AddressInfo).port;
 afterAll(() => void daemon.close());
@@ -202,52 +210,6 @@ describe("client against a real daemon", () => {
     const j = await run(["status", "--json"], { env: { PORT: "1" } });
     expect(JSON.parse(j.err)).toMatchObject({ error: { code: "not_running" } });
     expect(j.out).toBe("");
-  });
-});
-
-describe("workers grouping", () => {
-  const item = (o: Partial<SessionListItem>): SessionListItem => ({ id: "i", cwd: "/p", state: "idle", model: "m", permissionMode: "default", effort: "high", mode: "sdk", permissionModes: [], title: "t", lastActivity: 0, archived: false, transcript: true, ...o });
-  const list: ListResult = {
-    sessions: [item({ id: "c1", coordinator: true, title: "Coord" }), item({ id: "w1", coordinatorId: "c1", workerName: "fix-a", state: "running" }), item({ id: "w2", coordinatorId: "c1", workerName: "fix-b" }), item({ id: "x" })],
-    projects: [],
-    recentProjects: [],
-    permissionModes: [],
-  };
-  it("groups by coordinator id", async () => {
-    const t = await run(["workers"], { request: async () => list });
-    expect(t.out).toContain("c1");
-    expect(t.out).toContain("fix-a");
-    expect(t.out).toContain("running");
-    expect(t.out).not.toContain("x ");
-    const j = JSON.parse((await run(["workers", "--json"], { request: async () => list })).out);
-    expect(j.map((w: SessionListItem) => w.workerName)).toEqual(["fix-a", "fix-b"]);
-    const one = JSON.parse((await run(["workers", "--json"], { request: async () => ({ ...list, sessions: [item({ id: "w9", coordinatorId: "c9", workerName: "z" })] }) })).out);
-    expect(one).toHaveLength(1);
-  });
-});
-
-describe("workers grouping, worker tree", () => {
-  const item = (o: Partial<SessionListItem>): SessionListItem => ({ id: "i", cwd: "/p", state: "idle", model: "m", permissionMode: "default", effort: "high", mode: "sdk", permissionModes: [], title: "t", lastActivity: 0, archived: false, transcript: true, ...o });
-  const list: ListResult = {
-    sessions: [
-      item({ id: "w1", coordinatorId: "c1", workerName: "fix-a", coordinator: true, title: "Impl" }),
-      item({ id: "c1", coordinator: true, title: "Coord" }),
-      item({ id: "g1", coordinatorId: "w1", workerName: "rev" }),
-    ],
-    projects: [],
-    recentProjects: [],
-    permissionModes: [],
-  };
-  it("a worker coordinator is a worker row and a group naming its coordinator", async () => {
-    const t = await run(["workers"], { request: async () => list });
-    const lines = t.out.split("\n");
-    const c1 = lines.findIndex((l) => l.startsWith("coordinator c1"));
-    const w1 = lines.findIndex((l) => l.startsWith("coordinator w1"));
-    expect(c1).toBeGreaterThanOrEqual(0);
-    expect(w1).toBeGreaterThan(c1);
-    expect(lines[w1]).toContain("worker fix-a of c1");
-    expect(lines.slice(c1, w1).join("\n")).toContain("fix-a");
-    expect(lines.slice(w1).join("\n")).toContain("rev");
   });
 });
 

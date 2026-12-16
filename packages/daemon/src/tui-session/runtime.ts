@@ -8,6 +8,7 @@ import { flush as flushMaster, shellEnv } from "../terminals.ts";
 import { open, type PtyMaster, stop as stopQueue } from "../terminals.ts";
 import { createFifoSource, type FifoSource } from "./fifo.ts";
 import { MAX_RAW_FRAME_BYTES, splitFrames, TuiRingBuffer } from "./ring-buffer.ts";
+import { DecModeTracker } from "./screen-snapshot.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
 
 /** Initial Attach PTY size (tui.create carries no size; the first browser resize corrects it, C4). */
@@ -55,11 +56,14 @@ export type TuiRuntime = {
   resize(cols: number, rows: number): void;
   /** Test seam: one FIFO chunk, as the poller hands it over. */
   onFifoChunk(chunk: Buffer): void;
+  /** The DEC private modes currently enabled by the pane's app (for a fresh attach screen snapshot). */
+  modes(): number[];
   close(): void;
 };
 
 export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const ring = o.ring ?? new TuiRingBuffer();
+  const modeTracker = new DecModeTracker();
   const spawnPty = o.spawnPty ?? (o.pty ? () => o.pty as IPty : spawn);
   const writeMaster = o.writeMaster ?? ((fd, chunk) => writeSync(fd, chunk));
   const makeSource = o.makeSource ?? ((path) => createFifoSource({ path }));
@@ -97,6 +101,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
 
   const seedRing = (chunk: Buffer) => {
     ring.append(chunk);
+    modeTracker.feed(chunk);
     emit();
   };
 
@@ -150,7 +155,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const startFifo = () => {
     source = makeSource(o.fifoPath);
     source.start(
-      (chunk) => ((ring.append(chunk), (staging = Buffer.concat([staging, chunk])), emit())),
+      (chunk) => ((ring.append(chunk), modeTracker.feed(chunk), (staging = Buffer.concat([staging, chunk])), emit())),
       (why) => onFifoEnd(why),
     );
   };
@@ -204,8 +209,12 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     },
     onFifoChunk(chunk) {
       ring.append(chunk);
+      modeTracker.feed(chunk);
       staging = Buffer.concat([staging, chunk]);
       emit();
+    },
+    modes() {
+      return modeTracker.enabled();
     },
     close() {
       closed = true;

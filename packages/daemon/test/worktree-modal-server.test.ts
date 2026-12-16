@@ -13,7 +13,6 @@ import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
 import { fakeJira, type FakeJira } from "./fake-jira.ts";
 // Windows, full suite: this file's git-heavy tests (worktree creates and removes: up to 23 s alone) take 3-4x that with every core busy (60-106 s seen); the global 60 s is not enough, 180 s is.
 if (process.platform === "win32") vi.setConfig({ testTimeout: 180_000 });
@@ -74,12 +73,10 @@ async function daemon(o: { root: string; repo?: string; secretsFile?: string; se
     webRoot,
     token,
     roots: [o.root],
-    query: fakeQuery as never,
     projects,
     appSettings: createSettings({ file: o.settingsFile }),
     secrets: createSecrets({ file: o.secretsFile }),
     ...(o.jiraFetch && { jiraFetch: o.jiraFetch }),
-    history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never },
   });
   await new Promise<void>((r) => d.listen(0, "127.0.0.1", r));
   closers.push(() => d.close());

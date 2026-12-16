@@ -128,7 +128,7 @@ export async function killTreeAsync(pid: number): Promise<void> {
     } catch {}
 }
 
-/** The daemon's environment: own config dir and port, subscription login only, Haiku. */
+/** The daemon's environment: own config dir and port, subscription login only. */
 export function daemonEnv(base: NodeJS.ProcessEnv, run: string, port: number, platform: NodeJS.Platform = process.platform, pathPrefix?: string): NodeJS.ProcessEnv {
   const env = { ...base };
   delete env.ANTHROPIC_API_KEY;
@@ -294,14 +294,3 @@ export async function startDaemon(run: string, worker: number, opts: { port?: nu
   };
 }
 
-/** Forgets the engine the daemon remembers for a new session (Settings `sessions.engine`), so a scenario starts on the default, Claude. The file is shared by every daemon of the run. */
-export function forgetEngine(run: string): void {
-  const file = join(daemonConfigDir(run), "settings.json");
-  try {
-    const settings = JSON.parse(readFileSync(file, "utf8"));
-    if (!settings?.sessions || !("engine" in settings.sessions)) return;
-    delete settings.sessions.engine;
-    if (Object.keys(settings.sessions).length === 0) delete settings.sessions;
-    writeFileSync(file, JSON.stringify(settings));
-  } catch {}
-}

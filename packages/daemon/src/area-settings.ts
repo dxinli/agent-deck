@@ -2,13 +2,11 @@
 // The handlers keep no per-connection state; they read the daemon only through the context.
 import type { SettingsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
-import { claudeEnv } from "./claude-env.ts";
-import { warmWanted } from "./commit-message.ts";
+import { claudeEnv, usesOauthToken } from "./claude-env.ts";
 import { ConfigError } from "./config.ts";
 import type { AddonsRequest } from "./addons.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { JiraError, jiraOrigin } from "./jira.ts";
-import { usesOauthToken } from "./plan-usage.ts";
 import type { ProjectRef, Settings, SettingsPatch } from "@claude-ui/protocol";
 import { jiraOriginsInUse, jiraSettings, ownJiraUrl } from "./project-overrides.ts";
 import { overrideAccounts, withoutOverrideAccount } from "./settings.ts";
@@ -31,12 +29,6 @@ export type SettingsAreaContext = Pick<
   | "broadcastSettings"
   | "testAccount"
   | "applyAccountToken"
-  | "claudeLoginChanged"
-  | "projectAccountsChanged"
-  | "warmCommit"
-  | "catalogues"
-  | "autoContinue"
-  | "sessions"
   | "perfMon"
   | "syncRunning"
   | "addons"
@@ -80,14 +72,11 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     if (typeof msg.id !== "string") return fail("bad_settings", "id must be a string");
     try {
       const active = appSettings.get().claude.account === msg.id;
-      const before = appSettings.get();
       secrets.removeClaudeAccount(msg.id);
       // One write: the global account and every Project that named it are Default again.
       const cleaned = withoutOverrideAccount(appSettings.get().projects.overrides, msg.id);
       if (active || cleaned) appSettings.set({ ...(active && { claude: { account: "" } }), ...(cleaned && { projects: { overrides: cleaned } }) });
       ctx.applyAccountToken();
-      if (active) ctx.claudeLoginChanged();
-      else ctx.projectAccountsChanged(before);
     } catch (err) {
       return fail("bad_settings", (err as Error).message);
     }
@@ -133,15 +122,7 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
       const before = appSettings.get().claude.account;
       const settingsBefore = appSettings.get();
       const settings = write();
-      // GH-984: a new global model or engine restarts the ready process (or ends it: the engine is OpenCode).
-      const g = patch?.git;
-      if (g && (g.commitMessageWarm !== undefined || g.commitMessageEngine !== undefined || g.commitMessageModel !== undefined)) {
-        ctx.warmCommit.stop();
-        if (warmWanted(settings)) ctx.warmCommit.prewarm();
-      }
-      for (const c of ctx.catalogues.all) c.settingsChanged?.(settingsBefore, settings);
-      if (settings.claude.account !== before) (ctx.applyAccountToken(), ctx.claudeLoginChanged());
-      else ctx.projectAccountsChanged(settingsBefore);
+      if (settings.claude.account !== before) ctx.applyAccountToken();
       const origin = jiraOrigin(settings.jira.url);
       const urlPatched = patch?.jira?.url !== undefined;
       // GH-487: a token saved without URL takes the first URL set here, in one write: only when the URL before was empty, so never a URL a hand edit
@@ -155,8 +136,6 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
         secrets.pruneJiraTokens([...jiraOriginsInUse(settingsBefore), ""].filter((o) => !now.includes(o)), origin);
         if (urlPatched && !origin) secrets.endJiraTokenReset();
       }
-      if (!settings.usageLimit.autoContinue) ctx.autoContinue.clear();
-      if (!settings.focus.nextForYou) for (const s of ctx.sessions.values()) s.clearSuggestion();
       ctx.perfMon.setEnabled(settings.performance.monitor);
       if (!settings.power.keepAwake) opts.keepAwake?.reset();
       ctx.syncRunning();

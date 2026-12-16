@@ -217,20 +217,19 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
     const bin = dir("chk-bin-");
     const log = join(dir("chk-log-"), "calls.log");
     const root = join(home, ".local/share/claude-ui/side");
-    const pkg = (name: string, binary: boolean) => {
+    const pkg = (name: string) => {
       mkdirSync(join(root, name, "node_modules/claude-code-ui/dist"), { recursive: true });
       writeFileSync(join(root, name, "node_modules/claude-code-ui/dist/cli.js"), "x");
-      if (binary) mkdirSync(join(root, name, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"), { recursive: true });
     };
-    if (o.install === "current") pkg(KEY, true);
-    if (o.install === "no-binary") pkg(KEY, false);
-    if (o.install === "other") pkg("0.4.0-1", true);
+    if (o.install === "current") pkg(KEY);
+    if (o.install === "no-binary") pkg(KEY);
+    if (o.install === "other") pkg("0.4.0-1");
     if (o.credentials !== false) (mkdirSync(join(home, ".claude")), writeFileSync(join(home, ".claude/.credentials.json"), "SECRET-DO-NOT-READ"));
     // A fake node answers `-p` (the version), `-v` and `--version`; run as the side it prints a marker.
     if (o.node !== false) writeFileSync(join(bin, "node"), `#!/bin/sh\necho "node $*" >> '${log}'\ncase "$1" in -e) if [ "${(o.node ?? "22.4.0").split(".")[0]}" -ge 22 ]; then echo claude-ui-node-ok; fi;; -p) case "$2" in *execPath*) echo "$0";; *split*) echo ${(o.node ?? "22.4.0").split(".")[0]};; *) echo ${o.node ?? "22.4.0"};; esac;; -v) echo v${o.node ?? "22.4.0"};; *) echo side started;; esac\n`, { mode: 0o755 });
     if (o.tools !== false) for (const t of ["make", "python3", "g++"]) writeFileSync(join(bin, t), "#!/bin/sh\n", { mode: 0o755 });
     // npm only logs (and fakes a complete install into the --prefix).
-    writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> '${log}'\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\nmkdir -p "$p/node_modules/claude-code-ui/dist" "$p/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"\necho x > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> '${log}'\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\nmkdir -p "$p/node_modules/claude-code-ui/dist"\necho x > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
     // The check runs with nothing but the fakes on PATH; the setup script also needs rm, mv and mkdir.
     const run = (script: string, system = false) => spawnSync(SH, ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: system ? `${bin}:/usr/bin:/bin` : bin, HOME: home } });
     const calls = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
@@ -262,13 +261,14 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
     }
     {
       expect(check({ install: "other" }).parsed).toMatchObject({ installed: "other", installedKey: "0.4.0-1" });
-      expect(check({ install: "no-binary" }).parsed).toMatchObject({ installed: "other", installedKey: KEY });
     }
     {
       const c = check({ install: "current" });
       expect(c.parsed).toMatchObject({ installed: "current" });
       expect(c.parsed!.installedKey).toBeUndefined();
       expect(c.unchanged).toBe(true);
+      // cli.js alone is an install: no Claude binary package is checked.
+      expect(check({ install: "no-binary" }).parsed).toMatchObject({ installed: "current" });
     }
     {
       expect(check({ node: false }).parsed!.node).toBeUndefined();

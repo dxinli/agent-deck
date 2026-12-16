@@ -7,7 +7,7 @@ import { afterEach, expect, it } from "vitest";
 import CleanupDialog from "./cleanup-dialog.svelte";
 
 const NOW = Date.now();
-const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, archived: false, transcript: true, state: "idle", ...o }) as SessionListItem;
+const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
 const st = (o: Partial<WorktreeStatusResult> = {}): WorktreeStatusResult => ({ checkedAt: 0, uncommitted: 0, untracked: 0, commits: 0, ahead: 0, ignored: 0, branch: "b", branchMerged: false, running: 0, safety: "safe", ...o });
 const M = "/r";
 const P = (n: string) => `/r/.claude/worktrees/${n}`;
@@ -26,12 +26,7 @@ const STATUS: Record<string, WorktreeStatusResult> = {
   [P("busy")]: st({ safety: "blocked", blocked: "sessions_running", running: 1 }),
   "/x/ext": st({ branchMerged: true, ignored: 3 }),
 };
-const list = [
-  item("co", M, { coordinator: true }),
-  item("w-closed", M, { coordinatorId: "co", workerName: "closed-one", state: "closed", live: false }),
-  item("w-idle", M, { coordinatorId: "co", workerName: "idle-one", state: "idle" }),
-  item("w-wt", P("safe"), { coordinatorId: "co", workerName: "in-wt", state: "closed", live: false }),
-];
+const list = [item("s-safe", P("safe")), item("s-work", P("work"))];
 
 let root: Root | undefined;
 afterEach(async () => {

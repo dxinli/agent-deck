@@ -1,5 +1,7 @@
 // MCP servers dialog logic, same behaviour as the Claude Code VS Code extension, own texts.
-import type { ConfigCapabilities, ConfigScope, McpAddConfig, McpServerInfo } from "@claude-ui/protocol";
+import type { ConfigScope, McpAddConfig, McpServerInfo } from "@claude-ui/protocol";
+/** The config capabilities an Engine may lack (Claude has none). */
+type ConfigCapabilities = { mcpScopes: ConfigScope[]; gaps: Partial<Record<"mcpAuth" | "mcpRemoveScope", string>> };
 import { t } from "./i18n.ts";
 
 const ICONS: Record<string, string> = { connected: "✓", failed: "✗", "needs-auth": "⚠", pending: "◐", disabled: "○" };
@@ -43,11 +45,11 @@ export const actionError = (a: McpAction | "remove" | "callback" | "add") => t(`
 const canAuth = (s: McpServerInfo) => ["sse", "http", "claudeai-proxy"].includes(s.config?.type ?? "");
 
 /** Why an Engine that cannot sign a server in shows no Sign in button (its `mcpAuth` gap), for a server that would offer one. */
-export const authGap = (s: McpServerInfo, caps?: ConfigCapabilities) => (caps?.gaps.mcpAuth && canAuth(s) && ["needs-auth", "failed", "connected"].includes(s.status) ? caps.gaps.mcpAuth : undefined);
+export const authGap = (_s: McpServerInfo, _caps?: ConfigCapabilities): string | undefined => undefined;
 
 /** Buttons for the server's status; `waiting`: an OAuth flow of it waits for the browser (the waiting block replaces its actions). An Engine with the `mcpAuth` gap has no sign-in or clear-authentication. */
 export function actionsFor(s: McpServerInfo, waiting = false, caps?: ConfigCapabilities): McpAction[] {
-  const noAuth = !!caps?.gaps.mcpAuth;
+  const noAuth = false;
   const auth: McpAction[] = canAuth(s) && !noAuth ? ["authenticate"] : [];
   switch (s.status) {
     case "connected":
@@ -67,7 +69,7 @@ export function actionsFor(s: McpServerInfo, waiting = false, caps?: ConfigCapab
 export const canRemove = (s: McpServerInfo, caps?: ConfigCapabilities): s is McpServerInfo & { scope: ConfigScope } =>
   (s.scope === "local" || s.scope === "user" || s.scope === "project") && s.source !== "plugin" && (!caps || caps.mcpScopes.includes(s.scope));
 /** Why a server the Engine cannot remove shows no Remove button (its `mcpRemoveScope` gap), for a server saved in a scope the Engine does not write. */
-export const removeGap = (s: McpServerInfo, caps?: ConfigCapabilities) => (caps && !canRemove(s, caps) && (s.scope === "user" || s.scope === "local") ? caps.gaps.mcpRemoveScope : undefined);
+export const removeGap = (_s: McpServerInfo, _caps?: ConfigCapabilities): string | undefined => undefined;
 
 /** Error text of a server: tags stripped, first line, at most 200 characters. */
 export function errorLine(error: string) {

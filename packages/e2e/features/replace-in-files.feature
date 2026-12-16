@@ -5,7 +5,7 @@ Feature: Replace in files rewrites the checked matches of Find in files (GH-650)
 
   Scenario: Preview, exclude a match, Replace all, summary, results, Undo
     Given the viewport is 1440x900
-    And a Haiku session with one finished reply
+    And a TUI session
     When I press "ControlOrMeta+Shift+F"
     And I turn on regular expressions in Find in files
     And I search files for "user\((\d)\)"

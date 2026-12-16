@@ -6,7 +6,7 @@ Feature: Find in files searches the content of the project's files (GH-649)
 
   Scenario: Find in files on desktop: panel, plain search, Enter opens the match
     Given the viewport is 1440x900
-    And a Haiku session with one finished reply
+    And a TUI session
     When I press "ControlOrMeta+Shift+F"
     Then the Find in files panel is open
     And I capture "find-open"

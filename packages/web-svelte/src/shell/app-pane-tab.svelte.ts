@@ -1,16 +1,13 @@
 // Pane tab slice: Files / Git graph / Plan / Artifacts / file / artifact / terminal / addon tabs in the main area, open by path, `claude-ui open` hashes
 // (App.tsx 776-779, 2202-2223, 3085-3175, 3176-3236, 3588 (goToRequest 3387-3398), 3976-3982).
 import type { FsOutsideResult } from "@claude-ui/protocol";
-import { sessionArtifacts } from "@web/artifacts.ts";
-import { selectArtifact } from "@web/artifact-selection.ts";
 import { enabledAddons, paneIdsOf } from "@web/addons.ts";
 import { areaOf, isAddonPane, loadLayout, paneLabel, type PaneId } from "@web/layout.ts";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { inDir } from "@web/paths.ts";
-import { artifactRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, partIdOf, pathOf, refOf, standaloneOwner } from "@web/pane-ref.ts";
+import { identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
-import { latestPlan } from "@web/viewer.ts";
 import { LOCAL_SIDE } from "@claude-ui/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PaneTabSlice } from "./app-types.ts";
@@ -19,19 +16,8 @@ import { raf, sticky, watch } from "./runes.svelte.ts";
 export function createPaneTab(app: App): PaneTabSlice {
   // GH-399 file tabs: the tab whose editor takes the focus (`seq` tells a repeat apart).
   let fileFocus = $state.raw<{ ref: string; seq: number }>();
-  /** Artifact tab titles the daemon told (the reply of artifact.preview) for a part that is not loaded in its view (GH-400). */
-  let artTitles = $state.raw<Record<string, string>>({});
   const bumpFocus = (ref: string) => (fileFocus = { ref, seq: (fileFocus?.seq ?? 0) + 1 });
 
-  // Every owner of an open pane tab is followed (reload, a closed owner, Undo, Reopen); `follows.ensure` keeps it to one subscribe.
-  const ownersKey = $derived([...new Set(app.ws.tabs.filter((tab) => isPaneRef(tab) && !isStandalone(tab)).map(ownerOf))].sort().join());
-  watch(
-    () => [ownersKey, app.conn.status === "connected"],
-    () => {
-      if (app.conn.status !== "connected" || !ownersKey) return;
-      for (const o of ownersKey.split(",")) app.conn.follows.ensure(o);
-    },
-  );
   // A pane tab whose kind has no main-area home (another browser tab moved it, or an older stored value) closes silently,
   // and so does a later tab of an identity that is open already (two stored Files tabs of one folder: another browser tab, an Undo race).
   const addonPanesAll = $derived(paneIdsOf(enabledAddons(app.addons.addons.addons), false));
@@ -62,17 +48,6 @@ export function createPaneTab(app: App): PaneTabSlice {
     },
   );
 
-  /** Move to Artifacts: the artifact tab closes and the pane selects its row. */
-  const moveToArtifacts = (ref: string) => {
-    const part = partIdOf(ref);
-    if (!part) return;
-    const owner = ownerOf(ref);
-    app.tabs.closeGroup([ref], true);
-    selectArtifact(owner, part, true);
-    // The pane shows the shown session's artifacts: the owner shows first (closing the tab may have opened another session).
-    if (areaOf(loadLayout(), "artifacts") !== "main") app.ws.open(owner);
-    app.panels.showArtifacts(owner);
-  };
   /** Files in the main area: its tab (of `owner`'s folder); in a dock: the dock. */
   const showFiles = (owner = app.panels.paneOwner) => (areaOf(loadLayout(), "files") === "main" ? showKind("files", owner) : app.panels.reveal("files"));
   /** Open in tab (GH-399): `path` (inside the owner's folder) as a main-area tab right of the owner's tab, one tab per file. The file leaves Files with its draft, cursor and undo history. */
@@ -191,30 +166,12 @@ export function createPaneTab(app: App): PaneTabSlice {
     if (focus) focusTabOf(ref);
     return ref;
   };
-  /** Open in tab of an Artifact card (GH-400): the page of `partId` as a main-area tab right of its session's tab, one tab per part. */
-  const openArtifactTab = (owner: string, partId: string) => openPaneTab(artifactRef(owner, partId));
-  /** "Go to request": the session of the plan, then the plan approval's popup button, else its first control (no answer by accident). */
-  const goToRequest = (sid: string) => {
-    app.ws.open(sid);
-    app.panels.showSession();
-    raf(() => {
-      const root = document.getElementById(`split-${sid}`) ?? document.querySelector(`[data-docked-session="${sid}"]`) ?? document;
-      const panel = [...root.querySelectorAll<HTMLElement>('[data-testid="permission-panel"]')].find((e) => e.getClientRects().length > 0);
-      const target = panel?.querySelector<HTMLElement>('[data-testid="plan-open"]') ?? panel?.querySelector<HTMLElement>("button, input");
-      if (target) return void target.focus();
-      return false;
-    }, 60);
-  };
   /** GH-402: the tab `p` shows as in the main area once moved there, when it can open now (an owner shows, the plan exists); the conditions of `move`. */
   const mainTab = (p: PaneId): string | undefined => {
-    const id = app.ws.currentId;
-    const owner = id && isSession(id) ? id : undefined;
     const owned = app.panels.paneOwner;
     if (p === "files" || p === "graph" || p === "terminal") return owned && (p !== "graph" || app.panels.isGit) ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner) : undefined;
     if (isAddonPane(p)) return owned ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner) : undefined;
-    const view = owner ? app.conn.views[owner] : undefined;
-    if (p === "artifacts") return owner && view && sessionArtifacts(view).length ? refOf({ kind: "artifacts", owner }) : undefined;
-    return owner && view && latestPlan(view) ? refOf({ kind: "plan", owner }) : undefined;
+    return undefined;
   };
 
   return {
@@ -224,25 +181,16 @@ export function createPaneTab(app: App): PaneTabSlice {
     set fileFocus(v) {
       fileFocus = v;
     },
-    get artTitles() {
-      return artTitles;
-    },
-    set artTitles(v) {
-      artTitles = v;
-    },
     showFiles,
     openFileTab,
     openByPath,
     focusFileTab,
     revealInFiles,
     moveToFiles,
-    moveToArtifacts,
     showKind,
     focusTabOf,
     openPaneTab,
-    openArtifactTab,
     mainTab,
-    goToRequest,
     get pathDialog() {
       return pathDialog;
     },

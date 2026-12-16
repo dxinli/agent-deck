@@ -1,8 +1,6 @@
 // One mapping of the daemon's settings to the app's derived settings, for both settings.get (connect, reconnect) and settings_changed.
-import { DEFAULT_ENGINE, type ClaudeAccountInfo, type Engine, type PermissionMode, type Settings, type SettingsResult } from "@claude-ui/protocol";
+import type { ClaudeAccountInfo, Settings, SettingsResult } from "@claude-ui/protocol";
 import { setApp } from "./app-icon.ts";
-import { setBack } from "./back-marks.ts";
-import { setDiscussions } from "./discussions.ts";
 import { setLabels } from "./labels.ts";
 import { setCommitGenerator } from "./commit-generator.ts";
 import { customEditor, type EditorInfo } from "./open-external-menu.ts";
@@ -10,34 +8,19 @@ import { customEditor, type EditorInfo } from "./open-external-menu.ts";
 export type SettingsChangedMessage = { settings: Settings; claudeAccounts?: ClaudeAccountInfo[] };
 
 export type SettingsView = {
-  lastEngine: Engine;
-  /** Settings projects.overrides: Project overrides by Side id, then cwd; none on an older daemon. */
+  /** Settings projects.overrides: Project overrides by Side id, then cwd. */
   projectOverrides?: Settings["projects"]["overrides"];
-  /** Settings projects.lastUsed: the last Engine, model and effort per Project, by Side id, then cwd; none on an older daemon. */
-  projectLastUsed?: Settings["projects"]["lastUsed"];
-  sessionsMode?: PermissionMode;
-  coldCacheCompact?: Settings["sessions"]["coldCacheCompact"];
-  workerNotices: boolean;
   ignoreSubmodules: boolean;
-  chromeOn?: boolean;
-  visualizeOn: boolean;
-  /** Settings › Performance monitor: the app reports its first-send marks (perf.client) only while on. */
   perfMonitor: boolean;
   claudeAccount: string;
   claudeAccounts: ClaudeAccountInfo[];
-  /** Settings › Notifications › desktop. */
   desktop: boolean;
-  // Daemon facts: only settings.get carries them; settings_changed keeps the previous value.
   desktopForcedOff: boolean;
   claudeEnvToken: boolean;
-  /** The daemon takes a per-Project overrides patch (settings.project); false: an older daemon, which only takes the whole map. */
   projectPatch: boolean;
-  /** undefined: the daemon reports no keep-awake (side, older daemon). */
   keepAwakeSupported?: boolean;
   computerAwake?: { on: boolean; supported: boolean };
-  /** The editors the daemon found, without its "custom" entry; undefined: none listed. */
   detectedEditors?: EditorInfo[];
-  /** detectedEditors plus the custom editor of the settings. */
   appEditors?: EditorInfo[];
 };
 
@@ -46,15 +29,8 @@ const NO_FACTS: Facts = { desktopForcedOff: false, claudeEnvToken: false, projec
 
 function project(s: Settings, accounts: ClaudeAccountInfo[] | undefined, f: Facts): SettingsView {
   return {
-    lastEngine: s.sessions?.engine ?? DEFAULT_ENGINE,
     projectOverrides: s.projects?.overrides,
-    projectLastUsed: s.projects?.lastUsed,
-    sessionsMode: s.sessions?.defaultMode,
-    coldCacheCompact: s.sessions?.coldCacheCompact,
-    workerNotices: s.orchestration.workerNotifications !== false,
     ignoreSubmodules: s.git?.ignoreSubmodules === true,
-    chromeOn: s.chrome?.enabled,
-    visualizeOn: s.chat?.visualize === true,
     perfMonitor: s.performance?.monitor === true,
     claudeAccount: s.claude?.account ?? "",
     claudeAccounts: accounts ?? [],
@@ -84,11 +60,8 @@ export function applySettingsChanged(prev: SettingsView | undefined, m: Settings
   return project(m.settings, m.claudeAccounts, prev ?? NO_FACTS);
 }
 
-/** Module stores: labels, back marks (settings.get is `first`: no reminder card, a reconnect must not replay them), app name and icon. */
-export function publishSettings(s: Settings, source: "get" | "changed") {
+export function publishSettings(s: Settings, _source: "get" | "changed") {
   setLabels(s.labels);
   setCommitGenerator(s);
-  setBack(s.back, source === "get");
-  setDiscussions(s.discussion);
   setApp(s.app);
 }

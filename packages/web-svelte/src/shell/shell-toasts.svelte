@@ -1,18 +1,14 @@
 <script lang="ts">
-  // The `toasts` snippet (App.tsx 5124-5162): the update and stale notices, the toast, the recommendation, key tips, Back reminder cards and the notification cards.
-  import { displayTitle } from "@web/sessions.ts";
-  import { FOCUS_TAB } from "@web/tabs.ts";
+  // The `toasts` snippet: the update and stale notices, the toast, the recommendation, key tips and the notification cards.
   import KeyTips from "@/components/app/key-tip.svelte";
   import Toast from "@/components/app/toast.svelte";
   import NotificationStack from "@/chrome/notifications.svelte";
   import StaleToast from "@/chrome/stale-toast.svelte";
   import UpdateToast from "@/chrome/update.svelte";
-  import BackReminderCards from "@/transcript/back-panel-back-reminder-cards.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
-  // A drawer, a dialog or the palette is open: the cards wait out of sight (key tips also wait for the tour).
   const covered = $derived(app.ui.drawer || !!app.cmds.settingsOpen || !!app.cmds.shortcutsOpen || !!app.cmds.palette || !!app.cmds.quickOpen || !!app.cmds.findOpen || !!app.actions.openingProject);
 </script>
 
@@ -42,23 +38,13 @@
   }}
   onTurnedOff={() => app.ui.setToast(t("app.main.tipsOff"))}
 />
-<BackReminderCards
-  enabled={app.alerts.inApp}
-  skip={(id) => !!app.conn.list.find((x) => x.id === id)?.archived}
-  marks={app.asides.backMarks}
-  title={(id) => displayTitle(app.conn.list.find((x) => x.id === id)?.title || "") || t("app.focusPage.untitled")}
-  onOpen={(sessionId, partId) => app.asides.openBackMark(sessionId, partId)}
-  request={(m) => app.conn.client!.request(m as never)}
-/>
 <NotificationStack
   items={app.alerts.cardItems}
   now={app.alerts.cardsNow}
   focusTick={app.alerts.cardFocus}
   hidden={covered}
-  onRespond={(card, decision) => app.conn.client!.request({ type: "permission.respond", requestId: card.requestId!, decision })}
-  onOpenFocus={(card) => app.alerts.openFocus(card.requestId)}
   onOpenSession={(card) => (app.ws.open(card.sessionId), app.ws.bumpScroll(card.sessionId))}
   onDismiss={(sessionId) => app.alerts.dismissCard(sessionId)}
-  onOpenAll={() => app.ws.open(FOCUS_TAB)}
-  restoreFocus={() => (app.ws.activeId === FOCUS_TAB ? document.querySelector<HTMLElement>("main")?.focus() : app.ws.focusShownPrompt())}
+  onOpenAll={() => app.ws.open(app.ws.activeId)}
+  restoreFocus={() => app.ws.focusShownPrompt()}
 />

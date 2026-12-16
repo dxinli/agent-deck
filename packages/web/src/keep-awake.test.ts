@@ -59,12 +59,12 @@ describe("keep awake setting", () => {
 });
 
 describe("anySessionRunning", () => {
-  const item = (id: string, state: string, archived = false) => ({ id, state, archived }) as never;
-  it("counts running and needs_input, not idle or archived", () => {
+  const item = (id: string, state: string) => ({ id, state }) as never;
+  it("counts running and needs_input, not idle", () => {
     expect(anySessionRunning([item("a", "idle")], {})).toBe(false);
     expect(anySessionRunning([item("a", "running")], {})).toBe(true);
     expect(anySessionRunning([item("a", "needs_input")], {})).toBe(true);
-    expect(anySessionRunning([item("a", "running", true)], {})).toBe(false);
+    expect(anySessionRunning([item("a", "exited")], {})).toBe(false);
     expect(anySessionRunning([item("a", "idle")], { a: { state: "needs_input" } as never })).toBe(true);
   });
 });

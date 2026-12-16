@@ -1,6 +1,6 @@
 # 验收（ACCEPTANCE）
 
-> 状态：draft · 2026-12-10 · 关联：[REQUIREMENTS.md](REQUIREMENTS.md) A1–A6
+> 状态：draft · 2026-12-16 · 关联：[REQUIREMENTS.md](REQUIREMENTS.md) A1–A8
 
 ## 0. 验收原则
 
@@ -68,21 +68,19 @@
 - 测量脚本与原始数据。
 - 性能 trace 文件（或摘要）。
 
-## A4 UI 一致与 rebase
+## A4 UI 一致与硬分叉
 
 ### UI
 
 - 冻结参考版本（本 fork 基线 `8687905`）与截图矩阵：1440×900、1024×768、390×844；浅色/深色；空/有会话。
-- **P0**：shell/sidebar/tabs/panels/settings 截图 diff ≤ 阈值（阈值由团队定，建议 ≤2% 像素）。
-- **P1**：菜单、快捷键、响应式、空状态、错误提示按手工清单逐项通过。
+- **P0**：shell/sidebar/tabs/panels/settings 截图 diff ≤ 阈值（阈值由团队定，建议 ≤2% 像素）；按 ADR-0011 删除的 SDK UI（SDK 列表、composer/timeline、归档、usage ring、SDK 设置组等）不在对比范围。
+- **P1**：菜单、快捷键、响应式、空状态、错误提示按手工清单逐项通过（SDK 专属条目除外）。
 - **P2**：会话区为终端，截图不参与 diff；但字体、间距、边框、header 与 shell 一致。
 
-### Rebase
+### 硬分叉
 
-- `main` == `upstream/main`。
-- `git diff upstream/main...feat/terminal-first` 只包含隔离的新模块/最小 hook。
-- `npm test` 全绿；上游 e2e 关键路径通过。
-- 演练一次 `git rebase upstream/main`，冲突可解，测试仍绿。
+- `docs/terminal-first/` 与 `CONTEXT.md` 已按 ADR-0011 更新；上游 `docs/spec.md`/`docs/site/`/`docs/adr/` 标注为上游参考。
+- `npm test` 全绿；无 `main == upstream` 或 rebase 演练要求。
 
 ## A5 安全
 
@@ -98,6 +96,7 @@
 | 场景 | 预期 |
 |---|---|
 | tmux 未安装 | 创建失败，明确错误与安装提示；不静默降级 |
+| `claude` CLI 缺失 | 创建/启动失败，明确 `claude_missing` 与安装提示 |
 | 端口占用 | fail-fast，打印检查命令与 WSL 提示 |
 | FIFO 丢失 | 自动重连一次；失败则 `exited`，元数据保留 |
 | Attach 进程死亡 | 自动重连；连续失败 → `exited` |
@@ -119,6 +118,21 @@
 ### 通过标准
 
 - 步骤 1–4 全部通过；`tui.state` 无独立的 `attached` 值（见 DESIGN §4.2）。
+
+## A8 SDK 删除与迁移（ADR-0011）
+
+### 步骤
+
+1. 用旧版本留下的状态目录启动新 daemon：`transcript-kinds.json`、`sessions.json` 被删除/不再读取；旧 `settings.json` 中被删字段不报错，保存后消失。
+2. 侧栏只有一份会话列表：没有 `TUI | SDK` 切换、归档视图、EngineTag/kind 徽标；旧 SDK 产生的 transcript 以外部终端对话行出现，只读可查看。
+3. 旧 SDK tab / URL hash：能找到 transcript 的重映射到外部终端对话行；找不到的静默移除。
+4. 已退出/未被持有的外部行点击或 Continue in TUI 可接管为 TUI Session；被活跃 CLI 持有时拒绝接管；外部行不提供 Rename/Delete/Restart/Close。
+5. Git 面板生成 commit message 正常（一次性 `claude -p`）；Settings 中 MCP/plugins/skills/marketplace 可打开与操作；Claude 账号切换对新启动的 TUI Session 生效；usage ring 入口不存在。
+6. 依赖与来源检查：`package.json`/`npm ls` 不含 `@anthropic-ai/claude-agent-sdk`、`@modelcontextprotocol/sdk`、`@opencode/client`；`claude` 从 `PATH`/`CLAUDE_UI_CLAUDE_BIN` 解析，删除后报 `claude_missing`。
+
+### 通过标准
+
+- 1–6 全部通过；没有任何 transcript 被改写、删除或迁移；无 SDK 专属 UI 入口残留。
 
 ## 证据模板
 

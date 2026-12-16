@@ -1,6 +1,6 @@
 # 约束（CONSTRAINTS）
 
-> 状态：draft · 2026-12-10 · 变更需 ADR
+> 状态：draft · 2026-12-16 · 变更需 ADR（SDK 会话删除见 ADR-0011）
 
 约束是**不可变量**：任何里程碑、任何实现都必须成立。违反约束视为 bug，不是“以后优化”。
 需求（R/Q）可以分期、可以协商；约束不可以。
@@ -11,9 +11,9 @@
 
 ## C1 会话区必须是真实 TUI 终端
 
-- **约束**：TUI Session 的会话区只渲染 PTY 字节流；不得用 SDK timeline、composer 或聊天卡片作为主视图。
+- **约束**：TUI Session 的会话区只渲染 PTY 字节流；不得用时间线、composer 或聊天卡片作为主视图。SDK 会话与 OpenCode Engine 已删除（ADR-0011），不得重新引入。
 - **为什么**：`/ship`、`/steward`、`/shi` 补全、权限弹窗、交互确认只存在于 TUI；SDK 会话看不到它们。
-- **验证**：M0 手工验收（输入 `/shi` 出现补全）；代码评审禁止 TUI mode 挂 timeline；E2E 断言 TUI mode 的会话区是终端。
+- **验证**：M0 手工验收（输入 `/shi` 出现补全）；代码评审禁止 TUI 会话挂聊天时间线；E2E 断言会话区是终端。
 - **例外**：无。变更需新 ADR。
 
 ## C2 禁止抓屏生成语义
@@ -40,9 +40,9 @@
 
 ## C5 Transcript 只读
 
-- **约束**：不得改写、删除、迁移或重新生成 Claude Code 的 JSONL Transcript；只读取。
-- **为什么**：上游 ADR 0001 把 SDK transcript 作为唯一 store；写入会破坏 resume、审计和上游兼容。
-- **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture。
+- **约束**：不得改写、删除、迁移或重新生成 Claude Code 的 JSONL Transcript；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。
+- **为什么**：Transcript 是 Claude Code CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。
+- **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture；删除后 transcript 文件仍在。
 - **例外**：无。
 
 ## C6 Hooks 不得阻塞 TUI
@@ -73,16 +73,16 @@
 - **验证**：安全测试（伪造 Origin、跨站 WS、路径穿越、命令注入、日志扫描）；评审 checklist。
 - **例外**：无。
 
-## C10 上游边界
+## C10 硬分叉与上游参考
 
-- **约束**：不改变上游公共行为；新代码隔离在 `tui-session`/`tui-hooks` 模块与新 protocol 消息；上游文件只做最小 hook；`main` 始终等于上游，开发在特性分支；每月 rebase 一次。
-- **为什么**：保持 fork 可合并、可升级；上游每周发版，硬分叉会腐烂。
-- **验证**：`git diff upstream/main...feat/terminal-first` 范围；rebase 演练；上游测试全绿。
-- **例外**：需要修改上游公共行为时，先写 ADR 并评估 rebase 成本。
+- **约束**：本 fork 以基线 `8687905` 为起点独立演进；不再承诺 `main == upstream` 或每月 rebase；上游代码按需参考/cherry-pick。本目录文档与根 `CONTEXT.md` 是权威描述；上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 仅作上游参考。
+- **为什么**：SDK 会话删除直接改掉上游核心行为，继续宣称改动隔离/每月 rebase 会让冲突集长期膨胀，也不诚实（ADR-0011）。
+- **验证**：ADR-0011 记录分叉与取代关系；与上游不一致处以本目录为准；不再以 rebase 演练作为合并门槛。
+- **例外**：无（要恢复上游跟踪需新 ADR）。
 
 ## C11 测试边界
 
-- **约束**：自动化测试不启动真实 `claude`；用 fake PTY/tmux 与 fixture；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
+- **约束**：自动化测试不启动真实 `claude`；用 fake PTY/tmux 与 fixture JSONL；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
 - **为什么**：真实 Claude 启动慢、有副作用、依赖登录；CI 不可重复。
 - **验证**：CI 不调用真实 `claude`；手工验收清单；测试标记符合上游 `docs/testing.md`。
 - **例外**：无。
@@ -94,9 +94,9 @@
 - **验证**：平台矩阵；WSL/Linux 验收；启动时检测 tmux 并给出明确错误。
 - **例外**：支持 Windows 需 ADR（可能走 WSL Side 或 detached supervisor）。
 
-## C13 不以 SDK 聊天替代 TUI
+## C13 TUI 是唯一的 Session 形态
 
-- **约束**：SDK Session 可以保留为兼容模式，但不得作为 TUI Session 的主视图或验收路径；TUI 模式不得回退到 timeline。
-- **为什么**：SDK 模式看不到 TUI 内置命令；把两者混在一起会让验收标准失真。
-- **验证**：验收只走 TUI mode；代码评审禁止 TUI mode 渲染 composer/timeline；模式徽标可区分。
+- **约束**：只有 TUI Session 与只读外部终端对话；不存在 Session kind、SDK 会话、OpenCode Engine、composer/聊天时间线、handoff。共享功能也不得退回 SDK 驱动。
+- **为什么**：SDK 会话看不到 TUI 内置命令；维护两条会话路径成本高且违背本 fork 目标（ADR-0011）。
+- **验证**：依赖与协议检查（无 `@anthropic-ai/claude-agent-sdk`、无 `session.prompt`/`/opencode.*`）；验收只走 TUI；代码评审禁止 SDK 引擎/composer 与双列表。
 - **例外**：无。

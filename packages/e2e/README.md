@@ -1,6 +1,6 @@
 # @claude-ui/e2e
 
-Scripted acceptance tests: Cucumber `.feature` files compiled by [playwright-bdd](https://vitalets.github.io/playwright-bdd/) and run by Playwright against a **real daemon and real Claude** (Haiku). Local only: it needs the subscription login (`claude login`, ADR 0002), so it is not part of `npm test` and not run in CI.
+Scripted acceptance tests: Cucumber `.feature` files compiled by [playwright-bdd](https://vitalets.github.io/playwright-bdd/) and run by Playwright against a **real daemon and the real Claude Code CLI** on `PATH` (TUI sessions, ADR-0011). Local only: it needs tmux and the CLI subscription login (`claude login`, ADR 0002), so it is not part of `npm test` and not run in CI.
 
 The suite holds the critical journeys listed in `docs/testing.md`; nothing else belongs here.
 
@@ -15,8 +15,8 @@ npx playwright install chromium     # once per machine (from the repo root or pa
 
 ```sh
 npm run e2e                                                  # every feature
-npm run e2e -- permission.feature                            # one feature (a path regex)
-npm run e2e -- permission.feature -g "Deny"                  # one scenario
+npm run e2e -- reconnect.feature                             # one feature (a path regex)
+npm run e2e -- reconnect.feature -g "phone"                  # one scenario
 npm run e2e:steps                                            # list the steps (bddgen export)
 ```
 
@@ -32,9 +32,8 @@ Everything after `--` goes to `playwright test`. Environment:
 
 ## What a run does
 
-- Builds the web app, then starts its **own daemon**: a free port, `XDG_CONFIG_HOME=<run>/ui-config`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` unset (subscription login only), `ANTHROPIC_MODEL=haiku`, every inherited `CLAUDE_UI_*` unset, on Windows `LOCALAPPDATA=<run>/localappdata` (the daemon keeps uploads there, not under `XDG_CONFIG_HOME`), roots `<run>/projects`. The daemon is stopped by PID tree (`taskkill /T /F /PID` on Windows, the process group elsewhere), never by name.
-- Each scenario gets a scratch project `<run>/projects/<scenario>-r<retry>` whose `.claude/settings.json` sets `permissions.defaultMode` to `default`, so a write asks first whatever your own Claude settings say. The session picks Haiku in the model chooser.
-- Before each scenario the remembered new-session engine (Settings `sessions.engine`) is reset, so scenario order does not change the engine.
+- Builds the web app, then starts its **own daemon**: a free port, `XDG_CONFIG_HOME=<run>/ui-config`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` unset (subscription login only), every inherited `CLAUDE_UI_*` unset, on Windows `LOCALAPPDATA=<run>/localappdata` (the daemon keeps uploads there, not under `XDG_CONFIG_HOME`), roots `<run>/projects`. The daemon is stopped by PID tree (`taskkill /T /F /PID` on Windows, the process group elsewhere), never by name.
+- Each scenario gets a scratch project `<run>/projects/<scenario>-r<retry>` whose `.claude/settings.json` sets `permissions.defaultMode` to `default`, so a write asks first whatever your own Claude settings say.
 - A guard fails the run if the run folder shows up in your real claude-ui config (`%APPDATA%\claude-ui`, `~/.config/claude-ui`) or if the daemon did not write its `daemon.json` under `<run>/ui-config`.
 - Claude Code keeps transcripts of the scratch projects in `~/.claude/projects/<encoded path>` (the login lives there); the run does not delete them.
 - One worker, one retry at most, 240 s per scenario, 120 s for each turn. Assertions are on structure (reply shown, card shown, turn ended), never on reply wording.
@@ -42,7 +41,7 @@ Everything after `--` goes to `playwright test`. Environment:
 ## Add a step
 
 1. `npm run e2e:steps`: reuse a step when one fits.
-2. Otherwise add it to the matching `steps/*.steps.ts` (`app`, `composer`, `permission`, `daemon`, `layout`, `evidence`); shared locators and flows live in `support/ui.ts` and `support/flow.ts`. Keep the vocabulary small and the steps worded as what the user does or sees.
+2. Otherwise add it to the matching `steps/*.steps.ts` (`app`, `daemon`, `layout`, `evidence`, ...); shared locators and flows live in `support/ui.ts` and `support/flow.ts`. Keep the vocabulary small and the steps worded as what the user does or sees.
 3. Pure helpers (ports, kill command, paths) go in `support/` without a Playwright import and get a vitest test in `test/` (`npm test` runs those).
 4. Every scenario ends with `Then I capture "<name>"`.
 
@@ -51,12 +50,12 @@ Everything after `--` goes to `playwright test`. Environment:
 A paused run you drive with `playwright-cli`. Run it in the background; the runner writes its own PID to `<run>/runner.pid`. The run folder is printed as `e2e run folder: <path>` at the top of `debug.log` (it is `<E2E_SCRATCH or tmp/claude-ui-e2e>/<stamp>-<pid>`, also in `E2E_RUN_DIR` inside the run).
 
 ```sh
-npm run e2e -- permission.feature -g "Deny" --debug=cli > debug.log 2>&1 &
+npm run e2e -- reconnect.feature -g "phone" --debug=cli > debug.log 2>&1 &
 # wait for "Debugging Instructions" in debug.log; it prints: playwright-cli attach tw-XXXXXX
 playwright-cli attach tw-XXXXXX
-playwright-cli -s=tw-XXXXXX pause-at permission.steps.ts:17     # a line of a step file; see the Windows caveat below
+playwright-cli -s=tw-XXXXXX pause-at reconnect.steps.ts:17     # a line of a step file; see the Windows caveat below
 playwright-cli -s=tw-XXXXXX snapshot
-playwright-cli -s=tw-XXXXXX click "getByTestId('permission-panel')"
+playwright-cli -s=tw-XXXXXX click "getByTestId('tui-transcript-toggle')"
 playwright-cli -s=tw-XXXXXX step-over                           # or: resume
 ```
 

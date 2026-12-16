@@ -40,7 +40,7 @@ export type Messages = {
 export const messageItems = (m: MessageSearch, messages: Messages, setAll: (all: boolean) => void): PaletteItem[] => {
   const group = grp(m.error ? "app.palette.groupMessagesFailed" : !m.done ? "app.palette.groupMessagesSearching" : m.done.stopped === "time" || m.done.stopped === "bytes" ? "app.palette.groupMessagesStopped" : "app.palette.groupMessages");
   const rows = m.results.flatMap((r) =>
-    r.hits.map((h) => ({ id: `msg:${r.sessionId}:${h.messageId}`, ...group, title: r.title || t("app.palette.untitled"), cwd: r.cwd, ...(r.kind && { kind: r.kind }), snippet: { text: cleanSnippet(h.snippet), query: m.query }, run: () => messages.open(r.sessionId, h, m.query) })),
+    r.hits.map((h) => ({ id: `msg:${r.sessionId}:${h.messageId}`, ...group, title: r.title || t("app.palette.untitled"), cwd: r.cwd, snippet: { text: cleanSnippet(h.snippet), query: m.query }, run: () => messages.open(r.sessionId, h, m.query) })),
   );
   return !m.all && messages.cwd ? [...rows, { id: "msg:all", ...group, title: t("app.palette.searchAllProjects"), keep: true, run: () => setAll(true) }] : rows;
 };

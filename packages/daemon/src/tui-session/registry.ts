@@ -8,7 +8,7 @@
 //   characters (0600 here and in the settings file). REGISTRY_VERSION stays 1: the field is additive, an older daemon drops
 //   unknown fields and its rows still load; hooks then fail and the sidebars degrade (acceptable on downgrade).
 import { chmodSync, readFileSync, renameSync, statSync } from "node:fs";
-import { UUID } from "../claude-catalogue.ts";
+import { UUID } from "../transcript-reader.ts";
 import { createJsonFile } from "../json-file.ts";
 
 export type TuiSessionState = "running" | "exited";

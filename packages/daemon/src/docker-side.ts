@@ -5,7 +5,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DockerState, SideCheck, SideCheckReason, SidePhase, SideSetup } from "@claude-ui/protocol";
 import { blockedCheck, checkScript, dockerExecArgs, hasBuild, parseCheck, verdictOf, type SideBundle } from "./sides.ts";
-import { assembleBundle, claudePackage, DOCKER_PROBE, ensureParts, bundleParts, markUsed, nodeDirName, parseTarget, partsFor, installMethodOf, probeFailReason, pruneCache, removeStale, safeKey, sideBuild } from "./side-bundle.ts";
+import { assembleBundle, DOCKER_PROBE, ensureParts, bundleParts, markUsed, nodeDirName, parseTarget, partsFor, installMethodOf, probeFailReason, pruneCache, removeStale, safeKey, sideBuild } from "./side-bundle.ts";
 import { runCommand, type Runner } from "./update.ts";
 export { installMethodOf };
 
@@ -171,7 +171,7 @@ export async function sendBundle(io: BundleIo, o: { pinned?: boolean; pkgDir: st
   // Marked before the fetch: a slow cold download must not let another version's hub prune this folder meanwhile.
   markUsed(src.cacheRoot, version);
   try {
-    parts = await ensureParts({ dir, parts: (src.parts ?? partsFor)(m.target, { sdkVersion: build!.sdkVersion, node: m.node }), registry: src.registry, fetch: src.fetch, onDownload: () => o.onPhase?.("downloading") });
+    parts = await ensureParts({ dir, parts: (src.parts ?? partsFor)(m.target, { node: m.node }), registry: src.registry, fetch: src.fetch, onDownload: () => o.onPhase?.("downloading") });
   } catch (e) {
     return { fallback: (e as Error).message };
   }
@@ -191,7 +191,7 @@ export async function sendBundle(io: BundleIo, o: { pinned?: boolean; pkgDir: st
   try {
     o.onPhase?.("copying");
     const path = await io.send(tar, `claude-ui-side-${safeKey(o.key)}.tar`);
-    return { path, bundle: { target: m.target, ...(m.node === "pinned" && { nodeDir: nodeDirName(m.target) }), claudePackage: claudePackage(m.target) } };
+    return { path, bundle: { target: m.target, ...(m.node === "pinned" && { nodeDir: nodeDirName(m.target) }) } };
   } finally {
     rmSync(tar, { force: true });
   }
@@ -222,7 +222,7 @@ export async function checkDockerSide(o: { name: string; pkgDir: string; key: st
   const checked = parseCheck(r.stdout);
   if (!checked) return blocked(r.code === null ? "unreachable" : "check_failed", r.code === null ? "no answer in time" : lastLines(r.stderr).replace(/\.$/, "") || `exit code ${r.code}`, true);
   const m = installMethodOf(checked.target, !!sideBuild(o.pkgDir));
-  return verdictOf({ key: o.key, label, kind: "docker", name: o.name, build: hasBuild(o.pkgDir, true), checked, cpUsable: cp, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m, sideBuild(o.pkgDir)!.sdkVersion) }) } : m, network });
+  return verdictOf({ key: o.key, label, kind: "docker", name: o.name, build: hasBuild(o.pkgDir, true), checked, cpUsable: cp, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m) }) } : m, network });
 }
 
 /** Directories tried in order; "HOME" is the container user's $HOME. */

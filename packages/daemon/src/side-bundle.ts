@@ -1,10 +1,9 @@
 // The side bundle (docs/spec.md "Sides"): the hub assembles, per target (linux-x64, linux-arm64 with glibc; darwin-x64, darwin-arm64 for SSH hosts), one tar with
 // everything the side runs on, so the container needs no Node.js, npm, network or build tools. Parts, each fetched from its
 // official source and checked before any use (also when cached): the Node.js runtime (nodejs.org, pinned version and SHA-256 from
-// its SHASUMS256.txt), node-pty with its N-API prebuilds (npm registry, pinned sha512 integrity) and the Claude Code binary
-// and the Agent SDK's JS (`@anthropic-ai/claude-agent-sdk-<target>` and `@anthropic-ai/claude-agent-sdk` of the SDK version
-// this build was made with, npm registry, the registry's integrity). The side JS is this build's dist/side (build.mjs), with its
-// inlined packages' license texts. Nothing is re-hosted: the hub downloads, the container gets a copy.
+// its SHASUMS256.txt) and node-pty with its N-API prebuilds (npm registry, pinned sha512 integrity). The side JS is this build's
+// dist/side (build.mjs), with its inlined packages' license texts. Claude Code comes from the side's PATH (no SDK or binary is
+// bundled). Nothing is re-hosted: the hub downloads, the container gets a copy.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -129,15 +128,11 @@ export const nodeDirName = (target: BundleTarget) => `node-v${NODE.version}-${ta
 /** The target's arch as `process.arch` names it (`x64`, `arm64`). */
 export const archOf = (target: BundleTarget) => target.slice(target.indexOf("-") + 1);
 export const isDarwin = (target: BundleTarget) => target.startsWith("darwin-");
-export const claudePackage = (target: BundleTarget) => `claude-agent-sdk-${target}`;
-
 /** `node: "found"`: the target has its own Node.js in range, so the Node.js part is left out (nothing is fetched from nodejs.org). */
-export function partsFor(target: BundleTarget, o: { sdkVersion: string; node?: "found" | "pinned" }): Part[] {
+export function partsFor(target: BundleTarget, o: { node?: "found" | "pinned" }): Part[] {
   return [
     ...(o.node === "found" ? [] : [{ file: "node.tar.gz", label: "Node.js", url: `https://nodejs.org/dist/v${NODE.version}/${nodeDirName(target)}.tar.gz`, sha256: NODE.sha256[target] }]),
     { file: "node-pty.tgz", label: "node-pty", registryPackage: { name: PTY.name, version: PTY.version }, integrity: PTY.integrity },
-    { file: "sdk.tgz", label: "the Claude Agent SDK", registryPackage: { name: "@anthropic-ai/claude-agent-sdk", version: o.sdkVersion } },
-    { file: "claude.tgz", label: "Claude Code", registryPackage: { name: `@anthropic-ai/${claudePackage(target)}`, version: o.sdkVersion } },
   ];
 }
 
@@ -270,8 +265,8 @@ export function partsCached(dir: string, parts: Part[]): boolean {
 export const safeKey = (key: string) => key.replace(/[^\w.-]/g, "_");
 
 /** The bundle's parts of a check (`install.parts`): in the host's cache, or the start downloads them. */
-export function bundleParts(src: { cacheRoot: string; version: string; parts?: typeof partsFor }, m: { target: BundleTarget; node: "found" | "pinned" }, sdkVersion: string): "cached" | "download" {
-  return partsCached(join(src.cacheRoot, safeKey(src.version), m.target), (src.parts ?? partsFor)(m.target, { sdkVersion, node: m.node })) ? "cached" : "download";
+export function bundleParts(src: { cacheRoot: string; version: string; parts?: typeof partsFor }, m: { target: BundleTarget; node: "found" | "pinned" }): "cached" | "download" {
+  return partsCached(join(src.cacheRoot, safeKey(src.version), m.target), (src.parts ?? partsFor)(m.target, { node: m.node })) ? "cached" : "download";
 }
 
 /** The reason text of a probe that did not run (`code` null: no answer in time): wsl.exe or docker exec failed, not "target not covered". */
@@ -323,8 +318,8 @@ export async function writeTar(out: string, entries: TarEntry[]) {
 }
 
 /**
- * The bundle tar: the parts as they were downloaded (the container unpacks them), the side JS (`dist/side`, without its
- * side.json) and its `plugins` folder (the visualize skill) under `app/dist/` and a package.json (name, version, ESM) under `app/`. Written to a new file in `outDir`.
+ * The bundle tar: the parts as they were downloaded (the container unpacks them), the side JS (`dist/side`) and its `plugins`
+ * folder under `app/dist/` and a package.json (name, version, ESM) under `app/`. Written to a new file in `outDir`.
  */
 export async function assembleBundle(o: { partFiles: Record<string, string>; sideDir: string; version: string; outDir: string }) {
   mkdirSync(o.outDir, { recursive: true });
@@ -346,16 +341,10 @@ export async function assembleBundle(o: { partFiles: Record<string, string>; sid
   return out;
 }
 
-/** This build's side JS: `dist/side` with `cli.js` and `side.json` (`{sdk}`: the SDK version it bundles); undefined when it has none. */
-export function sideBuild(pkgDir: string): { dir: string; sdkVersion: string } | undefined {
+/** This build's side JS: `dist/side` with `cli.js`; undefined when it has none. */
+export function sideBuild(pkgDir: string): { dir: string } | undefined {
   const dir = join(pkgDir, "dist", "side");
-  try {
-    const sdk = (JSON.parse(readFileSync(join(dir, "side.json"), "utf8")) as { sdk?: unknown }).sdk;
-    if (typeof sdk === "string" && /^\d+\.\d+\.\d+[\w.+-]*$/.test(sdk) && existsSync(join(dir, "cli.js"))) return { dir, sdkVersion: sdk };
-  } catch {
-    // No side build (older build or a build that is running).
-  }
-  return undefined;
+  return existsSync(join(dir, "cli.js")) ? { dir } : undefined;
 }
 
 const PRUNE_AFTER_MS = 7 * 24 * 3_600_000;

@@ -2,8 +2,7 @@
 // dist/side/: the Docker side bundle's JS (docs/spec.md "Sides").
 import { build } from "esbuild";
 import { chmodSync, cpSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pkg from "../package.json" with { type: "json" };
 
@@ -23,8 +22,7 @@ await build({
   alias,
   banner: { js: "#!/usr/bin/env node" },
 });
-// The side JS of the Docker bundle: everything but node-pty (native) and the Agent SDK (Anthropic's terms: the hub fetches it
-// from the npm registry like the Claude Code binary, never re-hosted here) is inlined. Their license texts go next to it.
+// The side JS of the Docker bundle: everything but node-pty (native) is inlined. Their license texts go next to it.
 const side = await build({
   entryPoints: { cli: at("../../daemon/src/main.ts") },
   outdir: at("../dist/side"),
@@ -33,7 +31,7 @@ const side = await build({
   format: "esm",
   target: `node${pkg.engines.node.replace(/^>=\s*/, "").split(".")[0]}`,
   // bufferutil and utf-8-validate are optional to ws.
-  external: ["node-pty", "@anthropic-ai/claude-agent-sdk", "bufferutil", "utf-8-validate"],
+  external: ["node-pty", "bufferutil", "utf-8-validate"],
   alias,
   // Inlined CommonJS packages call require() for Node built-ins.
   banner: { js: "import { createRequire as __cuiRequire } from 'node:module'; const require = __cuiRequire(import.meta.url);" },
@@ -51,9 +49,6 @@ const sections = [...roots].sort().map((root) => {
   return `${p.name} ${p.version} (${p.license ?? "see text"})${p.license === "MPL-2.0" ? `\nSource Code Form: the npm package ${p.name}@${p.version} (https://www.npmjs.com/package/${p.name}), inlined unmodified.` : ""}\n\n${texts.join("\n\n") || "No license file shipped."}`;
 });
 writeFileSync(at("../dist/side/THIRD_PARTY_LICENSES.txt"), `Packages inlined in cli.js\n\n${sections.join(`\n\n${"-".repeat(80)}\n\n`)}\n`);
-// The SDK version the side JS was built with: the hub fetches this version of the SDK and its Claude Code binary for the bundle.
-const sdkDir = dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"));
-writeFileSync(at("../dist/side/side.json"), JSON.stringify({ sdk: JSON.parse(readFileSync(join(sdkDir, "package.json"), "utf8")).version }));
 for (const f of ["cli.js", "launcher.js"]) chmodSync(at(`../dist/${f}`), 0o755);
 cpSync(at("../../web-svelte/dist"), at("../dist/web"), { recursive: true });
 // The visualize skill (GH-690): the daemon passes this folder to the CLI as a local plugin. A copy in dist/side/plugins too: the side bundles pack it next to the side JS (GH-693).

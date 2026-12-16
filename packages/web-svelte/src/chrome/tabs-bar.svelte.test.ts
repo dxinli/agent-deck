@@ -10,7 +10,7 @@ const INFO: Record<string, TabInfo> = {
   a: { title: "Fix login", cwd: "/home/u/web", state: "running", unread: false },
   b: { title: "Docs", cwd: "/home/u/docs", state: "needs_input", unread: true },
   c: { title: "Refactor", cwd: "/home/u/api", state: "idle", unread: true },
-  d: { title: "Old", cwd: "/home/u/api", state: "closed", unread: false },
+  d: { title: "Old", cwd: "/home/u/api", state: "exited", unread: false },
   [NEW_TAB]: { title: "New session", unread: false },
 };
 
@@ -146,8 +146,8 @@ describe("strip", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("a double click renames a session tab; a tab with no transcript yet does not", () => {
-    const { btn, onAction } = render({ info: (id: string) => (id === "b" ? { ...INFO.b!, transcript: false } : INFO[id]!) });
+  it("a double click renames an owned session tab; an external terminal tab is read-only", () => {
+    const { btn, onAction } = render({ info: (id: string) => (id === "b" ? { ...INFO.b!, external: true } : INFO[id]!) });
     btn("a").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(onAction).toHaveBeenCalledWith("a", "rename-inline");
     onAction.mockClear();
@@ -296,24 +296,6 @@ describe("compact chips", () => {
   });
 });
 
-describe("Focus tab", () => {
-  it("is first with the number of waiting sessions, selects the page and is reached by the arrow keys", () => {
-    const { tab, btn, onSelect } = render({ focus: { count: 3 }, activeId: "a" });
-    const focus = document.querySelector<HTMLElement>('[data-testid="focus-tab"]')!;
-    expect(focus.nextElementSibling ?? focus.parentElement!.querySelector('[data-testid="tab-group"]')).not.toBeNull();
-    expect(focus.querySelector('[data-testid="focus-badge"]')!.textContent!.trim()).toBe("3");
-    expect(focus.querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Focus, 3 sessions need input");
-    expect(focus.querySelector('[data-testid="tab-close"]')).toBeNull();
-    focus.querySelector<HTMLElement>('[role="tab"]')!.click();
-    expect(onSelect).toHaveBeenCalledWith("focus");
-    btn("a").focus();
-    // The arrow keys reach the Focus tab from the first tab.
-    btn("a").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
-    expect(onSelect).toHaveBeenLastCalledWith("focus");
-    expect(tab("a")).not.toBeNull();
-  });
-});
-
 describe("pinned", () => {
   it("a pinned tab is icon only, has no close button, is labelled '<title>, pinned' and comes first in its group", () => {
     const { tab, btn } = render({ tabs: ["c", "d"], pinned: new Set(["d"]), activeId: "c" });
@@ -340,7 +322,7 @@ describe("phone switcher", () => {
     expect(sw.querySelector(".truncate")!.textContent!.trim()).toBe("Refactor");
     expect(sw.querySelector(".ml-auto")!.textContent).toBe("5");
     await open();
-    expect(rows().map((r) => r.textContent!.replace(/\s+/g, " ").trim())).toEqual(["Fix login web", "Docs docs", "A Refactor api unread", "A Old api closed", "New session"]);
+    expect(rows().map((r) => r.textContent!.replace(/\s+/g, " ").trim())).toEqual(["Fix login web", "Docs docs", "A Refactor api unread", "A Old api Closed", "New session"]);
     // The select commits a pick on the pointer release.
     rows()[1]!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
     await wait();

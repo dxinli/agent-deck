@@ -31,9 +31,9 @@ When("the connection to the daemon is back", async ({ page }) => {
   cuts.get(page)!.offline = false;
 });
 
-// The reply of the counting prompt is whole once its last word shows (a cut-off text would end in a number).
-Then("the shown reply has its last word", async ({ page }) => {
-  await expect(page.locator('[data-testid="assistant-text"]:visible').last()).toContainText(/done/i, { timeout: 15_000 });
+Then("the TUI terminal is shown", async ({ page }) => {
+  await expect(page.getByTestId("tui-session-header")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-testid="terminal-view"]:visible .xterm-rows').last()).toContainText(/\S/, { timeout: 30_000 });
 });
 
 // GH-1192: the "Syncing" status shows while the missed events are on their way and is gone once they were applied.

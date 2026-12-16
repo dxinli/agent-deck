@@ -13,7 +13,6 @@ Commands:
                                --print prints the link (without an argument the link holds the token)
   sessions, ls                 list sessions [--project <dir>] [--state <state>] [--archived]
   projects                     list projects
-  workers                      list orchestration workers by coordinator
   addon dev <path>             install a local folder as an addon in Dev mode (watched, reloads on edit) and
                                enable it when it needs no approval; an addon with capabilities waits for approval
                                in the Addons dialog
@@ -32,7 +31,6 @@ Options (a flag overrides its environment variable, which overrides Settings ›
   --lan               also listen on the local network, plain HTTP: the token is
                       readable on the network; no browser push, Copy or app install
                                                              (CLAUDE_UI_LAN=1)
-  --allow-bypass      offer the "Bypass permissions" mode    (CLAUDE_UI_ALLOW_BYPASS=1)
   --no-update-check   do not check npm for a newer version   (CLAUDE_UI_UPDATE_CHECK=0)
   --no-os-notify      no desktop notification on this machine when no browser
                       is subscribed to push                  (CLAUDE_UI_OS_NOTIFY=0)
@@ -43,12 +41,12 @@ Options (a flag overrides its environment variable, which overrides Settings ›
 `;
 
 /** Printed under a usage error; the full HELP is for `--help`. */
-export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claude-ui status|open|sessions|projects|workers|addon dev <path> [options]\nRun claude-ui --help for the options.";
+export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claude-ui status|open|sessions|projects|addon dev <path> [options]\nRun claude-ui --help for the options.";
 
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
-export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; allowBypass: boolean; idleCloseMinutes: number; /** Idle release grace after an idle close (docs/spec.md "Release"); 0: off. */ idleReleaseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
+export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; idleCloseMinutes: number; /** Idle release grace after an idle close (docs/spec.md "Release"); 0: off. */ idleReleaseMinutes: number; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; archived?: true; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
 
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "workers" | "addon";
 const CLIENT_CMDS: Record<string, ClientCmd> = { status: "status", open: "open", sessions: "sessions", ls: "sessions", projects: "projects", workers: "workers", addon: "addon" };
@@ -145,7 +143,6 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
     roots: values.roots ?? env.CLAUDE_UI_ROOTS ? (values.roots ?? env.CLAUDE_UI_ROOTS)!.split(delimiter).filter(Boolean) : saved?.roots.length ? saved.roots : home.split(delimiter).filter(Boolean),
     hostname,
     lan: values.lan ?? (env.CLAUDE_UI_LAN !== undefined ? env.CLAUDE_UI_LAN === "1" : saved?.lan ?? false),
-    allowBypass: values["allow-bypass"] ?? (env.CLAUDE_UI_ALLOW_BYPASS !== undefined ? env.CLAUDE_UI_ALLOW_BYPASS === "1" : saved?.allowBypass ?? false),
     ...(tailscale && { tailscale: true as const }),
     idleCloseMinutes: Number(rawIdle),
     idleReleaseMinutes: Number(rawRelease),

@@ -3,7 +3,7 @@
 // touching fs or tmux; the manager applies the plans (rebuild runtime, kill a tombstone, adopt, prune).
 // Only `ccui_*` sessions are ever looked at (a foreign tmux session is never touched).
 import { randomUUID } from "node:crypto";
-import { UUID } from "../claude-catalogue.ts";
+import { UUID } from "../transcript-reader.ts";
 import type { TuiMeta } from "./registry.ts";
 
 /** A tmux session's session name (derived, never stored twice). */

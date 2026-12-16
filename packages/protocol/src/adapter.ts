@@ -1,7 +1,7 @@
 // Adapter: converts raw SDK messages into parts (CONTEXT.md "Adapter").
 // One adapter instance per session; it holds the accumulated text of streaming blocks and the known tool calls.
 import { INLINE_TASK_TOOL, inlineNotice, inlineOrphan, isInlinePlaceholder } from "./inline-notice.ts";
-import type { SDKMessage, SlashCommand as SDKSlashCommand } from "@anthropic-ai/claude-agent-sdk";
+import type { TranscriptMessage, TranscriptSlashCommand } from "./transcript.ts";
 import { alwaysRuleString } from "./always-rule.ts";
 import type { Part, TodoItem, ToolStatus } from "./parts.ts";
 
@@ -255,17 +255,17 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
     return { call: next, parts: [next] };
   }
 
-  let knownCommands: SDKSlashCommand[] | undefined;
+  let knownCommands: TranscriptSlashCommand[] | undefined;
   // Terminal-only names arrive only with system/init, i.e. after the first prompt; until then use the
   // set seen from SDK 0.3.285. ponytail: hardcoded fallback goes stale on SDK upgrades; cache the last
   // init set daemon-wide if that happens.
   let terminalOnly = new Set(["doctor", "color", "focus", "reload-plugins"]);
 
   /** The full command list (supportedCommands() or a commands_changed push), minus terminal-only commands. */
-  function commands(list: SDKSlashCommand[]): Part[] {
+  function commands(list: TranscriptSlashCommand[]): Part[] {
     knownCommands = list;
     // Rows can share a name; /name runs the builtin one.
-    const byName = new Map<string, SDKSlashCommand>();
+    const byName = new Map<string, TranscriptSlashCommand>();
     for (const c of list) if (!terminalOnly.has(c.name) && (!byName.has(c.name) || c.builtin)) byName.set(c.name, c);
     const commands = [...byName.values()].map(({ name, description, argumentHint, aliases }) =>
       aliases?.length ? { name, description, argumentHint, aliases } : { name, description, argumentHint },
@@ -274,7 +274,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
   }
 
   /** Parts from inside a subagent get `parentId` = the subagent's toolUseId. */
-  function convert(m: SDKMessage): Part[] {
+  function convert(m: TranscriptMessage): Part[] {
     const timestamp = (m as { timestamp?: unknown }).timestamp;
     stamp = (typeof timestamp === "string" && Date.parse(timestamp)) || undefined;
     now = stamp ?? Date.now();
@@ -291,7 +291,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
     });
   }
 
-  function convertMessage(m: SDKMessage): Part[] {
+  function convertMessage(m: TranscriptMessage): Part[] {
     switch (m.type) {
       case "stream_event": {
         const e = m.event;
@@ -320,7 +320,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
       case "assistant": {
         const msgId = m.message.id;
         const failed: Part[] = m.error === "authentication_failed" ? [{ type: "raw", id: `${m.uuid ?? msgId}:error`, message: { error: m.error } }] : [];
-        return [...failed, ...m.message.content.flatMap((block): Part[] => {
+        return [...failed, ...m.message.content.flatMap((block: any): Part[] => {
           const index = blocksSeen.get(msgId) ?? 0;
           blocksSeen.set(msgId, index + 1);
           const id = `${msgId}:${index}`;
@@ -395,12 +395,12 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           return userString(id, content);
         }
         const parts: Part[] = [];
-        const rest = content.filter((b) => {
+        const rest = content.filter((b: any) => {
           if (b.type !== "tool_result") return true;
           const isError = b.is_error ?? false;
           const output =
-            Array.isArray(b.content) && b.content.every((c) => c.type === "text")
-              ? b.content.map((c) => c.text).join("\n")
+            Array.isArray(b.content) && b.content.every((c: any) => c.type === "text")
+              ? b.content.map((c: any) => c.text).join("\n")
               : b.content;
           const result: Part = { type: "tool_result", id: `${b.tool_use_id}:result`, toolUseId: b.tool_use_id, output, isError };
           const call = calls.get(b.tool_use_id);
@@ -440,9 +440,9 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
         });
         if (rest.length === 0 || synthetic) return parts;
         if (rest.length === 1 && rest[0]!.type === "text" && INTERRUPTED.test(rest[0]!.text)) return [...parts, { type: "turn_interrupted", id }];
-        if (rest.every((b) => b.type === "text" || (b.type === "image" && b.source.type === "base64"))) {
-          const text = rest.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
-          const images = rest.flatMap((b) =>
+        if (rest.every((b: any) => b.type === "text" || (b.type === "image" && b.source.type === "base64"))) {
+          const text = rest.flatMap((b: any) => (b.type === "text" ? [b.text] : [])).join("\n");
+          const images = rest.flatMap((b: any) =>
             b.type === "image" && b.source.type === "base64" ? [`data:${b.source.media_type};base64,${b.source.data}`] : [],
           );
           return [...parts, { type: "user_text", id, text, images }];
@@ -459,7 +459,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
         // them and a shouldQuery:false append (bash mode); a resumed total is no reason to show one.
         const empty = !m.is_error && u.input_tokens === 0 && u.output_tokens === 0 && !u.cache_read_input_tokens && !u.cache_creation_input_tokens;
         return [
-          ...(m.permission_denials ?? []).flatMap((d) => deny(d.tool_use_id)),
+          ...(m.permission_denials ?? []).flatMap((d: any) => deny(d.tool_use_id)),
           // An aborted turn has its turn_interrupted instead.
           ...(ABORTED.has(m.terminal_reason ?? "") || empty ? [] : [{
             type: "turn_result",
@@ -512,7 +512,7 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
           return m.level === "info" ? [] : [{ type: "notice", id: m.tool_use_id ? `${m.tool_use_id}:notice` : m.uuid, level: m.level === "notice" ? "notice" : "warning", text: m.content }];
         if (m.type === "system" && m.subtype === "model_refusal_fallback") {
           // The refused partial answer: the CLI asks hosts to remove these messages.
-          const partIds = (m.retracted_message_uuids ?? []).flatMap((u) => partsOf.get(u) ?? []);
+          const partIds = (m.retracted_message_uuids ?? []).flatMap((u: string) => partsOf.get(u) ?? []);
           const notice: Part = { type: "notice", id: m.uuid, level: "warning", text: m.content };
           return partIds.length ? [notice, { type: "retract", id: `${m.uuid}:retract`, partIds }] : [notice];
         }

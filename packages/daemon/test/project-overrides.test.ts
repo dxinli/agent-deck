@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@claude-ui/protocol";
-import { commitMessageSettings, historySettings, inlineTaskSettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
+import { commitMessageModelFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
 import { createLocalHistory } from "../src/local-history.ts";
 import { parseSettings } from "../src/settings.ts";
 
@@ -16,19 +16,19 @@ const settings = (local: Record<string, ProjectOverrides>) => parseSettings({ pr
 describe("projectOverrides", () => {
   it("unset gives nothing (the global value applies), set gives the override; only this daemon's entries count, not another Side's", () => {
     expect(projectOverrides(settings({}), "/p")).toEqual({});
-    expect(projectOverrides(settings({ "/p": { mode: "plan" } }), "/p")).toEqual({ mode: "plan" });
-    expect(projectOverrides(settings({ "/p": { mode: "plan" } }), "/other")).toEqual({});
-    expect(projectOverrides(parseSettings({ projects: { overrides: { "ssh:box": { "/p": { mode: "plan" } } } } }), "/p")).toEqual({});
+    expect(projectOverrides(settings({ "/p": { account: "cli" } }), "/p")).toEqual({ account: "cli" });
+    expect(projectOverrides(settings({ "/p": { account: "cli" } }), "/other")).toEqual({});
+    expect(projectOverrides(parseSettings({ projects: { overrides: { "ssh:box": { "/p": { account: "cli" } } } } }), "/p")).toEqual({});
   });
 
   it("a key named like an Object property is data, not a prototype", () => {
     expect(projectOverrides(settings({}), "__proto__")).toEqual({});
-    expect(projectOverrides(parseSettings({ projects: { overrides: JSON.parse('{"__proto__":{"/p":{"mode":"plan"}}}') } }), "/p")).toEqual({});
+    expect(projectOverrides(parseSettings({ projects: { overrides: JSON.parse('{"__proto__":{"/p":{"account":"cli"}}}') } }), "/p")).toEqual({});
   });
 
   it("a folder that is not a git repository gives nothing and does not throw", () => {
     const dir = tmp();
-    expect(projectOverrides(settings({ "/p": { mode: "plan" } }), dir)).toEqual({});
+    expect(projectOverrides(settings({ "/p": { account: "cli" } }), dir)).toEqual({});
   });
 
   describe.skipIf(process.platform === "win32")("Worktrees", () => {
@@ -43,8 +43,8 @@ describe("projectOverrides", () => {
 
     it("a linked Worktree uses the values of its main checkout's Project; its own entry wins", () => {
       const { main, wt } = repo();
-      expect(projectOverrides(settings({ [main]: { mode: "acceptEdits", history: { enabled: false } } }), wt)).toEqual({ mode: "acceptEdits", history: { enabled: false } });
-      expect(projectOverrides(settings({ [main]: { mode: "plan" }, [wt]: { mode: "auto" } }), wt)).toEqual({ mode: "auto" });
+      expect(projectOverrides(settings({ [main]: { account: "cli", history: { enabled: false } } }), wt)).toEqual({ account: "cli", history: { enabled: false } });
+      expect(projectOverrides(settings({ [main]: { account: "cli" }, [wt]: { account: "" } }), wt)).toEqual({ account: "" });
     });
 
     it("a Worktree of a bare repository gives nothing", () => {
@@ -55,8 +55,7 @@ describe("projectOverrides", () => {
       git(seed, "clone", "-q", "--bare", seed, bare);
       const wt = join(tmp(), "wt");
       git(bare, "worktree", "add", "-q", wt, "-b", "feature");
-      // The folder that holds the bare repository is no Project of it.
-      expect(projectOverrides(settings({ [join(bare, "..")]: { mode: "plan" } }), wt)).toEqual({});
+      expect(projectOverrides(settings({ [join(bare, "..")]: { account: "cli" } }), wt)).toEqual({});
     });
 
     it("a file takes the override of the nearest Project above it, through a Worktree too", () => {
@@ -72,24 +71,18 @@ describe("projectOverrides", () => {
 });
 
 describe("readers", () => {
-  it("inline task: the Project's models replace the global ones, unset ones stay, other Projects are unchanged", () => {
-    const s = settings({ "/a": { inlineTask: { model: "sonnet" } }, "/b": { inlineTask: { openCodeModel: "deepseek/flash" } } });
-    expect(inlineTaskSettings(s, "/a")).toEqual({ enabled: true, model: "sonnet", openCodeModel: "" });
-    expect(inlineTaskSettings(s, "/b")).toEqual({ enabled: true, model: "haiku", openCodeModel: "deepseek/flash" });
-    expect(inlineTaskSettings(s, "/c")).toEqual(s.inlineTask);
-  });
-
-  it("commit message generator: Project fields replace the global ones, a Worktree uses its main checkout, a blank model is haiku", () => {
-    const s = parseSettings({ git: { commitMessageEngine: "claude", commitMessageModel: "sonnet", commitMessageOpenCodeModel: "a/b" }, projects: { overrides: { local: { "/a": { commitMessage: { engine: "opencode" } }, "/b": { commitMessage: { model: "opus", openCodeModel: "c/d" } } } } } });
-    expect(commitMessageSettings(s, "/a")).toEqual({ engine: "opencode", model: "sonnet", openCodeModel: "a/b" });
-    expect(commitMessageSettings(s, "/b")).toEqual({ engine: "claude", model: "opus", openCodeModel: "c/d" });
-    expect(commitMessageSettings(s, "/c")).toEqual({ engine: "claude", model: "sonnet", openCodeModel: "a/b" });
+  it("commit message model: the Project's model replaces the global one, a Worktree uses its main checkout, a blank model is haiku", () => {
+    const s = parseSettings({ git: { commitMessageModel: "sonnet" }, projects: { overrides: { local: { "/a": { commitMessage: { model: "opus" } }, "/b": {} } } } });
+    expect(commitMessageModelFor(s, "/a")).toBe("opus");
+    expect(commitMessageModelFor(s, "/b")).toBe("sonnet");
+    expect(commitMessageModelFor(s, "/c")).toBe("sonnet");
+    expect(commitMessageModelFor(parseSettings({ git: { commitMessageModel: "" } }), "/c")).toBe("haiku");
     const main = tmp();
     git(main, "init", "-q", "-b", "main");
     git(main, "commit", "-q", "--allow-empty", "-m", "init");
     const wt = join(tmp(), "wt");
     git(main, "worktree", "add", "-q", "-b", "x", wt);
-    expect(commitMessageSettings(parseSettings({ projects: { overrides: { local: { [main]: { commitMessage: { engine: "opencode" } } } } } }), wt).engine).toBe("opencode");
+    expect(commitMessageModelFor(parseSettings({ projects: { overrides: { local: { [main]: { commitMessage: { model: "opus" } } } } } }), wt)).toBe("opus");
   });
 
   it("local history: the Project override of enabled decides per file, both ways; exclude stays global", () => {
@@ -130,7 +123,6 @@ describe("Jira per Project (Hub)", () => {
     expect(jiraSettings(s, { side: "ssh:box", cwd: "/p" })).toEqual({ ...global, email: "bob@example.com" });
     expect(jiraSettings(s, { side: "local", cwd: "/other" })).toEqual(global);
     expect(jiraSettings(s, { side: "wsl:A", cwd: "/p" })).toEqual(global);
-    // A Worktree path is no Project: the web sends the Project's own folder.
     expect(jiraSettings(s, { side: "local", cwd: "/p/.claude/worktrees/x" })).toEqual(global);
   });
 
@@ -143,7 +135,7 @@ describe("Jira per Project (Hub)", () => {
 
   it("origins in use: the global URL's, those of every Project on every Side, once each; no URL = \"\"", () => {
     expect(jiraOriginsInUse(all({}))).toEqual(["https://acme.atlassian.net"]);
-    const s = all({ local: { "/a": { jira: { url: "https://jira.example.com/path" } }, "/b": { jira: { url: "https://jira.example.com" } }, "/c": { mode: "plan" } }, "ssh:box": { "/d": { jira: { url: "https://acme.atlassian.net/x" } }, "/e": { jira: { email: "e@example.com" } } } });
+    const s = all({ local: { "/a": { jira: { url: "https://jira.example.com/path" } }, "/b": { jira: { url: "https://jira.example.com" } }, "/c": { account: "cli" } }, "ssh:box": { "/d": { jira: { url: "https://acme.atlassian.net/x" } }, "/e": { jira: { email: "e@example.com" } } } });
     expect(jiraOriginsInUse(s).sort()).toEqual(["https://acme.atlassian.net", "https://jira.example.com"]);
     expect(jiraOriginsInUse(parseSettings({ projects: { overrides: { local: { "/a": { jira: { url: "https://jira.example.com" } } } } } }))).toEqual(["", "https://jira.example.com"]);
   });

@@ -6,7 +6,7 @@ import CleanupDialog from "./cleanup-dialog.svelte";
 import { click, q, render, settle } from "./dialogs-test-utils.svelte";
 
 const NOW = Date.now();
-const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, archived: false, transcript: true, state: "idle", ...o }) as SessionListItem;
+const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
 const st = (o: Partial<WorktreeStatusResult> = {}): WorktreeStatusResult => ({ checkedAt: 0, uncommitted: 0, untracked: 0, commits: 0, ahead: 0, ignored: 0, branch: "b", branchMerged: false, running: 0, safety: "safe", ...o });
 const M = "/r";
 const P = (n: string) => `/r/.claude/worktrees/${n}`;
@@ -25,12 +25,7 @@ const STATUS: Record<string, WorktreeStatusResult> = {
   [P("busy")]: st({ safety: "blocked", blocked: "sessions_running", running: 1 }),
   "/x/ext": st({ branchMerged: true, ignored: 3 }),
 };
-const list = [
-  item("co", M, { coordinator: true, state: "closed", live: false }),
-  item("w-closed", M, { coordinatorId: "co", workerName: "closed-one", state: "closed", live: false }),
-  item("w-idle", M, { coordinatorId: "co", workerName: "idle-one", state: "idle" }),
-  item("w-wt", P("safe"), { coordinatorId: "co", workerName: "in-wt", state: "closed", live: false }),
-];
+const list = [item("s-safe", P("safe")), item("s-work", P("work"))];
 
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
@@ -70,24 +65,24 @@ it("lists worktrees with External tag and safety badges once statuses arrive; a 
   expect(text("wt:/x/ext")).toContain("3 ignored files will be deleted");
 });
 
-it("pre-selects Safe managed worktrees and closed workers; button reads 'Remove 2'", async () => {
-  await open({ list: list.filter((s) => s.id !== "w-wt") });
+it("pre-selects Safe managed worktrees; button reads 'Remove 1'", async () => {
+  await open();
   const on = qa('[data-testid="cleanup-row"]').filter((r) => r.querySelector<HTMLInputElement>('[data-testid="cleanup-check"]')!.checked).map((r) => r.dataset.key);
-  expect(on).toEqual([`wt:${P("safe")}`, "wk:w-closed"]);
-  expect(confirm().textContent?.trim()).toBe("Remove 2");
+  expect(on).toEqual([`wt:${P("safe")}`]);
+  expect(confirm().textContent?.trim()).toBe("Remove 1");
   expect(q("cleanup-ack")).toBeNull();
 });
 
-it("ticking a Has work row reads 'Remove 3 (1 with unsaved work)' and stays disabled until the acknowledge box is ticked", async () => {
-  await open({ list: list.filter((s) => s.id !== "w-wt") });
+it("ticking a Has work row reads 'Remove 2 (1 with unsaved work)' and stays disabled until the acknowledge box is ticked", async () => {
+  await open();
   await click(check(`wt:${P("work")}`));
-  expect(confirm().textContent?.trim()).toBe("Remove 3 (1 with unsaved work)");
+  expect(confirm().textContent?.trim()).toBe("Remove 2 (1 with unsaved work)");
   expect(confirm().disabled).toBe(true);
   expect(q("cleanup-ack")!.closest("label")!.textContent?.trim()).toBe("Discard uncommitted files and unpushed commits in 1 worktree");
   await click(q("cleanup-ack"));
   expect(confirm().disabled).toBe(false);
   await click(check(`wt:${P("work")}`));
-  expect(confirm().textContent?.trim()).toBe("Remove 2");
+  expect(confirm().textContent?.trim()).toBe("Remove 1");
   expect(confirm().disabled).toBe(false);
 });
 
@@ -106,16 +101,6 @@ it("Also delete branch shows only for a merged kept branch and sends deleteBranc
   ]);
 });
 
-it("Also remove its worktree on a worker ticks the worktree row", async () => {
-  await open({ scope: { kind: "coordinator", id: "co", title: "Boss" } });
-  const also = () => row("wk:w-wt").querySelector<HTMLInputElement>('[data-testid="cleanup-also-worktree"]')!;
-  expect(also().checked).toBe(true);
-  await click(also());
-  expect(check(`wt:${P("safe")}`).checked).toBe(false);
-  await click(also());
-  expect(check(`wt:${P("safe")}`).checked).toBe(true);
-});
-
 it("Only safe hides the rows with work or blocked", async () => {
   await open();
   await click(q("cleanup-only-safe"));
@@ -128,7 +113,6 @@ it("run sends one request at a time, then shows 'Removed 2, skipped 1' with the 
   let active = 0;
   let max = 0;
   const { onDone, onClose, sent } = await open({
-    list: list.filter((s) => s.id === "w-closed" || s.id === "co"),
     remove: async (m) => {
       active++;
       max = Math.max(max, active);
@@ -145,8 +129,8 @@ it("run sends one request at a time, then shows 'Removed 2, skipped 1' with the 
   await vi.waitFor(() => expect(q("cleanup-summary")).not.toBeNull(), { timeout: 3000 });
   await settle();
   expect(max).toBe(1);
-  expect(sent.filter((m) => !["worktree.status", "worktree.cached", "git.fetch", "worktree.cancel"].includes(m.type as string)).map((m) => m.type)).toEqual(["worker.remove", "worktree.remove", "worktree.remove"]);
-  expect(q("cleanup-summary")!.textContent).toContain("Removed 2, skipped 1");
+  expect(sent.filter((m) => !["worktree.status", "worktree.cached", "git.fetch", "worktree.cancel"].includes(m.type as string)).map((m) => m.type)).toEqual(["worktree.remove", "worktree.remove"]);
+  expect(q("cleanup-summary")!.textContent).toContain("Removed 1, skipped 1");
   expect(q("cleanup-summary")!.textContent).toContain("Changed since it was checked");
   expect(document.activeElement).toBe(q("cleanup-close"));
   expect(onDone).toHaveBeenCalledTimes(1);

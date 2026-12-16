@@ -10,7 +10,7 @@
   // status allows, OAuth with paste-back, tools, add form, remove. Logic and texts in mcp.ts.
   import { untrack } from "svelte";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { ConfigCapabilities, ConfigScope, Engine, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@claude-ui/protocol";
+  import type { ConfigScope, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";
@@ -18,11 +18,9 @@
     actionError,
     actionLabel,
     actionsFor,
-    authGap,
     canRemove,
     errorLine,
     groupServers,
-    removeGap,
     resultText,
     safeAuthUrl,
     scopeLabel,
@@ -42,23 +40,18 @@
   type Busy = { server: string; action: McpAction | "remove" };
 
   /**
-   * `cwd`: the project (session cwd or the new-session tab's project); `sessionId`: the shown session, whose live query answers
-   * when it has one. `server`: opens that server's detail. `changed`: bumped on `config.changed` for `cwd`.
+   * `cwd`: the project (session cwd or the new-session tab's project). `server`: opens that server's detail. `changed`: bumped
+   * on `config.changed` for `cwd`.
    */
   type Props = {
     open: boolean;
     cwd: string;
-    sessionId?: string;
     server?: string;
     changed?: number;
-    /** The Engine of the shown session or tab; absent = Claude. */
-    engine?: Engine;
-    /** What the Engine's MCP dialog can do (`capabilities.config`); absent = Claude's full set. */
-    config?: ConfigCapabilities;
     request: <T>(msg: Request) => Promise<T>;
     onClose: () => void;
   };
-  let { open, cwd, sessionId, server: initialServer, changed = 0, engine, config, request, onClose }: Props = $props();
+  let { open, cwd, server: initialServer, changed = 0, request, onClose }: Props = $props();
 
   let servers = $state.raw<McpServerInfo[]>([]);
   let loading = $state(true);
@@ -72,20 +65,18 @@
   // OAuth flow waiting for the browser: the server and its sign-in page.
   let waiting = $state<string>();
   let authUrl = $state<string>();
-  let opened = $state(false);
   let callbackUrl = $state("");
   let adding = $state(false);
   let formBusy = $state(false);
   let filter = $state("");
 
-  const base = $derived({ cwd, ...(sessionId && { sessionId }), ...(engine && { engine }) });
   // A slower older answer must not replace a newer one.
   let sent = 0;
   let shown = 0;
   async function load() {
     const n = ++sent;
     try {
-      const r = await request<McpListResult>({ type: "mcp.list", ...base });
+      const r = await request<McpListResult>({ type: "mcp.list", cwd });
       if (n < shown) return;
       shown = n;
       loadError = undefined;
@@ -103,7 +94,7 @@
 
   $effect(() => {
     if (!open) return;
-    void [cwd, sessionId];
+    void [cwd];
     untrack(() => {
       servers = [];
       loading = true;
@@ -122,12 +113,11 @@
     const s = initialServer;
     untrack(() => void (open && (selected = s)));
   });
-  // The folder was reloaded (config.changed): the saved-for-later text no longer holds.
+  // The folder was reloaded (config.changed): refresh the list.
   $effect(() => {
     const c = changed;
     untrack(() => {
       if (!open || !c) return;
-      if (success === t("session.mcpDialog.savedLater")) success = undefined;
       void load();
     });
   });
@@ -155,9 +145,8 @@
     clear();
     busy = { server, action };
     try {
-      const r = (await run()) as McpListResult | undefined;
-      // Saved, but the Engine loads it when the folder is idle.
-      success = r?.applied === false ? t("session.mcpDialog.savedLater") : ok;
+      await run();
+      success = ok;
       after?.();
     } catch (e) {
       // The failure text of the action, with the CLI's reason when it gives one.
@@ -170,8 +159,8 @@
   };
   /** Back to the whole list after Disable or Remove (a filter would show only part of it). */
   const toList = () => ((selected = undefined), (waiting = undefined), (filter = ""));
-  const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, ...base, name });
-  const toggle = (name: string, enabled: boolean) => request({ type: "mcp.toggle", ...base, name, enabled });
+  const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, cwd, name });
+  const toggle = (name: string, enabled: boolean) => request({ type: "mcp.toggle", cwd, name, enabled });
   const run: Record<McpAction, (name: string) => unknown> = {
     reconnect: (n) => act(n, "reconnect", () => named("mcp.reconnect", n), resultText.reconnect(n)),
     clearAuth: (n) => act(n, "clearAuth", () => named("mcp.clearAuth", n), resultText.clearAuth(n)),
@@ -188,14 +177,13 @@
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     try {
-      const r = await request<McpAuthResult>({ type: "mcp.authenticate", ...base, name });
+      const r = await request<McpAuthResult>({ type: "mcp.authenticate", cwd, name });
       if (r.authUrl && !safeAuthUrl(r.authUrl)) throw new Error(t("session.mcpDialog.signInNotOpened", { url: r.authUrl }));
-      if (r.authUrl && tab && !r.opened) tab.location.href = r.authUrl;
+      if (r.authUrl && tab) tab.location.href = r.authUrl;
       else tab?.close();
       if (r.requiresUserAction) {
         waiting = name;
         authUrl = r.authUrl;
-        opened = !!r.opened;
         callbackUrl = "";
       } else {
         success = resultText.authenticate();
@@ -212,7 +200,7 @@
     const url = callbackUrl.trim();
     if (!url) return;
     try {
-      await request({ type: "mcp.oauthCallback", ...base, name, callbackUrl: url });
+      await request({ type: "mcp.oauthCallback", cwd, name, callbackUrl: url });
       callbackUrl = "";
       void checkConnection(name);
     } catch (e) {
@@ -220,10 +208,10 @@
     }
   }
   const remove = (name: string, scope: ConfigScope) =>
-    act(name, "remove", () => request({ type: "mcp.remove", cwd, ...(engine && { engine }), name, scope }), resultText.remove(name, scope), toList);
+    act(name, "remove", () => request({ type: "mcp.remove", cwd, name, scope }), resultText.remove(name, scope), toList);
   const add = async (name: string, scope: ConfigScope, config: McpAddConfig) => {
-    const r = await request<McpListResult | undefined>({ type: "mcp.add", cwd, ...(engine && { engine }), name, scope, config });
-    success = r?.applied === false ? t("session.mcpDialog.savedLater") : resultText.add(name, scope);
+    await request({ type: "mcp.add", cwd, name, scope, config });
+    success = resultText.add(name, scope);
     adding = false;
     filter = "";
     void load();
@@ -327,7 +315,7 @@
     {@render addButton()}
   {/if}
   {#if !loading && adding}
-    <AddServer {config} onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} />
+    <AddServer onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} />
   {/if}
   {#if !loading && !adding && current}
     {@const cur = current}
@@ -349,7 +337,7 @@
         <StatusBadge status={cur.status} />
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        {#each actionsFor(cur, waiting === cur.name, config) as a (a)}
+        {#each actionsFor(cur, waiting === cur.name) as a (a)}
           <Button
             variant={a === "clearAuth" ? "destructive" : a === "authenticate" || a === "enable" ? "default" : "secondary"}
             class="max-md:h-11"
@@ -360,13 +348,12 @@
             {(loc.locale, actionLabel(a, busy?.server === cur.name && busy.action === a))}
           </Button>
         {/each}
-        {#if canRemove(cur, config)}
+        {#if canRemove(cur)}
           {#key cur.name}
             <Remove name={cur.name} scope={cur.scope} disabled={!!busy} removing={busy?.server === cur.name && busy.action === "remove"} onRemove={() => remove(cur.name, cur.scope)} />
           {/key}
         {/if}
       </div>
-      {#if removeGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-remove-gap">{(loc.locale, removeGap(cur, config))}</p>{/if}
       {#if waiting === cur.name && cur.status !== "connected"}
         <div class="flex w-full flex-col gap-2 rounded-md bg-secondary/60 p-3 text-sm" data-testid="mcp-auth-wait">
           <div class="flex flex-wrap items-center gap-2">
@@ -375,36 +362,31 @@
               {t("session.mcpDialog.checkConnection")}
             </Button>
           </div>
-          {#if opened}<span data-testid="mcp-sign-in-opened">{t("session.mcpDialog.signInOpened")}</span>{/if}
           <!-- The CLI's redirect listener is on the daemon machine: a phone's redirect fails, so its URL is pasted here. -->
-          {#if !opened}<strong class="font-medium">{t(config ? "session.mcpDialog.callbackHintOpenCode" : "session.mcpDialog.callbackHint")}</strong>{/if}
-          {#if !opened}
-            <div class="flex gap-2">
-              <input
-                type="text"
-                bind:value={callbackUrl}
-                onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && void submitCallback(cur.name)}
-                placeholder={t("session.mcpDialog.callbackPlaceholder")}
-                aria-label={t("session.mcpDialog.callbackLabel")}
-                autocomplete="off"
-                spellcheck={false}
-                class="h-8 min-w-0 flex-1 rounded-md bg-background px-3 text-sm outline-none ring-1 ring-border placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:text-base"
-                data-testid="mcp-callback"
-              />
-              <Button class="max-md:h-11" onclick={() => void submitCallback(cur.name)}>
-                {t("session.mcpDialog.submit")}
-              </Button>
-            </div>
-          {/if}
-          {#if authUrl && !opened}
+          <strong class="font-medium">{t("session.mcpDialog.callbackHint")}</strong>
+          <div class="flex gap-2">
+            <input
+              type="text"
+              bind:value={callbackUrl}
+              onkeydown={(e) => e.key === "Enter" && !isImeKey(e) && void submitCallback(cur.name)}
+              placeholder={t("session.mcpDialog.callbackPlaceholder")}
+              aria-label={t("session.mcpDialog.callbackLabel")}
+              autocomplete="off"
+              spellcheck={false}
+              class="h-8 min-w-0 flex-1 rounded-md bg-background px-3 text-sm outline-none ring-1 ring-border placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:text-base"
+              data-testid="mcp-callback"
+            />
+            <Button class="max-md:h-11" onclick={() => void submitCallback(cur.name)}>
+              {t("session.mcpDialog.submit")}
+            </Button>
+          </div>
+          {#if authUrl}
             <a href={authUrl} target="_blank" rel="noopener noreferrer" class="self-start text-muted-foreground underline underline-offset-4 hover:text-foreground max-md:inline-flex max-md:min-h-11 max-md:items-center">
               {t("session.mcpDialog.reopenAuth")}
             </a>
           {/if}
         </div>
       {/if}
-      {#if authGap(cur, config)}<p class="text-muted-foreground text-sm" data-testid="mcp-auth-gap">{(loc.locale, authGap(cur, config))}</p>{/if}
-      {#if cur.status === "connected" && config?.gaps.mcpTools && !cur.tools?.length}<p class="text-muted-foreground text-sm" data-testid="mcp-tools-gap">{config.gaps.mcpTools}</p>{/if}
       {#if cur.status === "connected" && !!cur.tools?.length}
         <button type="button" class="text-muted-foreground text-sm hover:text-foreground max-md:min-h-11" onclick={() => (showTools = !showTools)} aria-expanded={showTools} data-testid="mcp-tools-toggle">
           {showTools ? t("session.mcpDialog.hideTools") : t("session.mcpDialog.viewTools", { count: cur.tools.length })}

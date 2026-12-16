@@ -1,6 +1,5 @@
 // Pure helpers of timeline.svelte and its parts (React: App.tsx next to Timeline, PartView, CompactionDivider; pasted-text.tsx for pastedBlockId).
 import type { SessionView, TimelineItem } from "@web/store.ts";
-import type { SignalItem } from "@web/signal.ts";
 
 /** The result part of a tool call (`<toolUseId>:result`). */
 export const resultOf = (view: SessionView, call: { toolUseId: string }) => {
@@ -9,7 +8,7 @@ export const resultOf = (view: SessionView, call: { toolUseId: string }) => {
 };
 
 /** Key of an item of the (signal) timeline. */
-export const timelineKey = (item: SignalItem | TimelineItem) => (item.kind === "part" ? item.part.id : item.id);
+export const timelineKey = (item: TimelineItem) => (item.kind === "part" ? item.part.id : item.id);
 
 // Ids of compaction summaries the user opened, kept outside the component so an item leaving the rendered window keeps its open summary (React `useExpanded`).
 const expanded = new Set<string>();

@@ -14,7 +14,6 @@ import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
 import { createAlerts } from "./app-alerts.svelte.ts";
-import { createAsides } from "./app-asides.svelte.ts";
 import { createCmds } from "./app-commands.svelte.ts";
 import { createAddons } from "./app-addons.svelte.ts";
 import { createCache } from "./app-cache.svelte.ts";
@@ -35,7 +34,6 @@ export function createApp(): App {
   app.term = createTerm(app);
   app.docks = createDocks(app);
   app.split = createSplit(app);
-  app.asides = createAsides(app);
   app.alerts = createAlerts(app);
   app.cmds = createCmds(app);
   app.addons = createAddons(app);

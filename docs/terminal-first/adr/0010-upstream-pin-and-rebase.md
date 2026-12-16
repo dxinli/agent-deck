@@ -1,6 +1,6 @@
 # ADR-0010：main 永远等于上游，特性分支开发，每月 rebase
 
-- 状态：draft
+- 状态：superseded by [ADR-0011](0011-tui-only-remove-sdk.md)（2026-12-16；正式硬分叉，不再承诺跟踪上游）
 - 日期：2026-12-10
 - 关联：C10、Q7、R8、A4
 

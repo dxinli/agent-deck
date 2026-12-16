@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The `overlays` part 3: the open-path dialogs (S5), Open project (S3), the config dialogs (S9): MCP, slash commands, shells, addons, plugins, settings (App.tsx 4926-5042).
+  // The `overlays` part 3: the open-path dialogs, Open project, the config dialogs (MCP, addons, plugins, settings) and addon command frames.
   import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@claude-ui/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
@@ -19,7 +19,6 @@
   const root = $derived(proj ? projectOf(proj, app.conn.worktrees) : undefined);
 </script>
 
-<!-- Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, the "add as a project?" of `claude-ui open <folder>` (App.tsx 4961-4978). -->
 <OnFirstOpen
   open={pt.pathDialog !== undefined || pt.outsideAsk !== undefined || pt.folderAsk !== undefined}
   load={() => import("@/files/open-path-dialogs.svelte")}
@@ -57,7 +56,6 @@
     onPick: act.openProject,
     recent: app.conn.recentProjects,
     sides: app.conn.sides,
-    docker: app.conn.docker,
     ssh: !!app.conn.ssh,
     onAddSshHost: async (command: string) => {
       const r = await app.conn.request<SshAddResult>({ type: "ssh.add", command });
@@ -68,8 +66,6 @@
     onCheckSide: (side: string) => app.conn.request<SideCheck>({ type: "side.check", side }),
     onUpdateRemote: (side: string) => app.conn.request({ type: "side.updateRemote", side }),
     sideOf: app.conn.sideOf.sideOf,
-    // Focus goes to the new-session prompt, not back to the button that opened the dialog.
-    finalFocus: app.send.newPrompt,
   }}
 />
 {#if cmds.mcp}
@@ -79,11 +75,7 @@
     props={{
       open: cmds.mcp.open,
       cwd: cmds.mcp.cwd,
-      sessionId: cmds.mcp.sessionId,
-      server: cmds.mcp.server,
       changed: app.conn.configChanged[cmds.mcp.cwd],
-      engine: app.send.shownEngine,
-      config: app.send.shownCaps.config,
       request,
       onClose: () => (cmds.mcp = { ...cmds.mcp!, open: false }),
     }}
@@ -96,34 +88,9 @@
     props={{
       open: cmds.skillsDialog.open,
       cwd: cmds.skillsDialog.cwd,
-      sessionId: cmds.skillsDialog.sessionId,
-      commands: cmds.skillsCommands,
       changed: app.conn.configChanged[cmds.skillsDialog.cwd],
-      engine: app.send.shownEngine,
-      config: app.send.shownCaps.config,
       request,
-      onRun: cmds.runCommand,
       onClose: () => (cmds.skillsDialog = { ...cmds.skillsDialog!, open: false }),
-    }}
-  />
-{/if}
-{#if cmds.shellsDialog}
-  <OnFirstOpen
-    open={cmds.shellsDialog.open}
-    load={() => import("@/composer/shells-dialog.svelte")}
-    props={{
-      open: cmds.shellsDialog.open,
-      view: cmds.shellsDialog.sessionId ? app.conn.views[cmds.shellsDialog.sessionId] : undefined,
-      engine: app.conn.list.find((s) => s.id === cmds.shellsDialog!.sessionId)?.engine,
-      output: (toolUseId: string) => request({ type: "session.shellOutput", sessionId: cmds.shellsDialog!.sessionId!, toolUseId }),
-      kill: (toolUseId: string) => request({ type: "session.stopShell", sessionId: cmds.shellsDialog!.sessionId!, toolUseId }),
-      stopRun: (subagentId: string) => request({ type: "session.stopSubagent", sessionId: cmds.shellsDialog!.sessionId!, subagentId }),
-      showRun: (toolUseId: string) => {
-        const sessionId = cmds.shellsDialog!.sessionId!;
-        cmds.shellsDialog = { ...cmds.shellsDialog!, open: false };
-        app.send.revealRun = { sessionId, callId: toolUseId };
-      },
-      onClose: () => (cmds.shellsDialog = { ...cmds.shellsDialog!, open: false }),
     }}
   />
 {/if}
@@ -147,13 +114,8 @@
     props={{
       open: cmds.plugins.open,
       cwd: cmds.plugins.cwd,
-      engine: app.send.shownEngine,
-      config: app.send.shownCaps.config,
-      sessionId: cmds.plugins.sessionId,
       changed: app.conn.configChanged[cmds.plugins.cwd],
-      reloadFailed: !!cmds.plugins.sessionId && app.conn.reloadFailed.has(cmds.plugins.sessionId),
       request,
-      onRestarted: (ids: string[]) => (app.conn.reloadFailed = new Set([...app.conn.reloadFailed].filter((x) => !ids.includes(x)))),
       onClose: () => (cmds.plugins = { ...cmds.plugins!, open: false }),
     }}
   />
@@ -171,7 +133,6 @@
     update: app.conn.update,
     onCheckUpdate: () => app.conn.checkUpdate(),
     sides: app.conn.sides,
-    docker: app.conn.docker,
     push: { on: app.alerts.pushOn, supported: pushSupported(), busy: app.alerts.pushBusy, error: app.alerts.pushError, toggle: () => void app.alerts.togglePush() },
     changed: app.conn.settingsChanged,
     request,
@@ -185,6 +146,5 @@
     onTabAutoClose: (v: typeof app.tabs.autoClose) => (app.tabs.autoClose = v),
     onShortcuts: () => ((cmds.settingsOpen = false), (cmds.shortcutsOpen = true)),
     onAddons: () => ((cmds.settingsOpen = false), (cmds.addonsOpen = true)),
-    onProvidersChanged: app.conn.catalogue.providersChanged,
   }}
 />

@@ -14,7 +14,6 @@ import { createTuiManager } from "../src/tui-session/manager.ts";
 import { createTmuxAdapter, startCommand } from "../src/tui-session/tmux.ts";
 import type { TmuxRunner } from "../src/tui-session/tmux.ts";
 import { canSymlink } from "./symlink-support.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 // A5 security matrix (R9/Q6): forged Origin on WS and the hook endpoint, cwd traversal/`..`/symlink escape through the
 // real allowlist and tui area, command injection through the one shell-quoting path and the tmux argv boundary, no
@@ -57,7 +56,7 @@ const fakeTui = {
   closeProcess: () => {},
   adapter: {},
 };
-const http = createDaemon({ webRoot, roots: [root], query: fakeQuery as never, token, privateDir: state, tui: fakeTui as never });
+const http = createDaemon({ webRoot, roots: [root], token, privateDir: state, tui: fakeTui as never });
 await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
 const port = (http.address() as AddressInfo).port;
 const origin = `http://127.0.0.1:${port}`;

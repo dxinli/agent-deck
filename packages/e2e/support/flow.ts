@@ -2,9 +2,7 @@
 import { basename } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Daemon } from "./daemon.ts";
-import { idleSend, promptBox, sendButton, TURN_MS, waitConnected } from "./ui.ts";
-
-export const REPLY_PROMPT = "Reply with exactly: OK";
+import { waitConnected } from "./ui.ts";
 
 /** Opens the paired app. The first-run tour is marked as offered, as it is for any returning user. */
 export async function openApp(page: Page, daemon: Daemon): Promise<void> {
@@ -43,8 +41,8 @@ export async function openProject(page: Page, path: string): Promise<void> {
   await expect(dialog).toBeHidden();
 }
 
-/** The new-session tab (shown after Open project) with Haiku chosen; asserts the session starts in the Default permission mode. */
-export async function prepareHaikuSession(page: Page, projectName: string): Promise<void> {
+/** The TUI launch block (shown after Open project) with the scratch project chosen, then Start. */
+export async function prepareTuiSession(page: Page, projectName: string): Promise<void> {
   // The app scans every listed project transcript after "Open project" and only then shows the tab: seconds on a loaded machine.
   await expect(page.getByTestId("new-session-tab")).toBeVisible({ timeout: 60_000 });
   // The tab keeps the project it had chosen before until the project list has refreshed; then ours is in the chooser: pick it, as a user would.
@@ -60,28 +58,8 @@ export async function prepareHaikuSession(page: Page, projectName: string): Prom
       throw e;
     }
   }).toPass({ timeout: 60_000 });
-  // A phone keeps mode, model and effort in a popup behind one button.
-  const settings = page.getByTestId("session-settings");
-  const phone = await settings.isVisible();
-  if (phone) await settings.click();
-  const model = page.getByTestId("session-model");
-  await model.click();
-  await page.getByRole("option", { name: "Haiku" }).click();
-  await expect(model).toContainText("Haiku");
-  // The project's .claude/settings.json asks for "default" (Ask before edits); the owner's own "auto" must not leak in.
-  await expect(page.getByTestId("mode-select")).toHaveAttribute("aria-label", /^Ask before edits/);
-  if (phone) await page.keyboard.press("Escape");
-}
-
-export async function sendPrompt(page: Page, text: string): Promise<void> {
-  const box = promptBox(page);
-  await box.fill(text);
-  await expect(sendButton(page)).toBeEnabled();
-  await sendButton(page).click();
-}
-
-/** The send button is idle before the session exists too: wait for the sent prompt first, then for idle. */
-export async function waitTurnEnd(page: Page): Promise<void> {
-  await expect(page.locator('[data-testid="user-message"]:not([data-pending])').first()).toBeVisible({ timeout: TURN_MS });
-  await expect(idleSend(page)).toBeVisible({ timeout: TURN_MS });
+  await expect(page.getByTestId("tui-launch-hint")).toContainText(projectName, { timeout: 10_000 });
+  await page.getByTestId("tui-launch-start").click();
+  await expect(page.getByTestId("tui-session-header")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('[data-testid="terminal-view"]:visible .xterm').first()).toBeVisible({ timeout: 30_000 });
 }

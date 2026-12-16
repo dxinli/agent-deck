@@ -1,137 +1,39 @@
 <script lang="ts">
-  // One session tab's pane (App.tsx `renderTab`, 2393-2490): the main area's tabs render it; `o` overrides props (an Aside's, a split's `active`).
-  // The eight callbacks the pane reads once at mount are always passed (as React did), reading the latest state when called.
-  import type { ComponentProps } from "svelte";
-  import type { GitStatusResult, MediaResult, ArtifactPreviewResult, RewindPreview, SessionInfo } from "@claude-ui/protocol";
-  import { capabilitiesOf, engineOf } from "@claude-ui/protocol";
-  import { askCommitBox } from "@web/commit-ask.ts";
-  import { noteRefs } from "@web/git-refs.ts";
-  import type { Pending } from "@web/optimistic.ts";
-  import { count, offer, seen as recSeen } from "@web/recommendations.ts";
-  import { sessionArtifacts } from "@web/artifacts.ts";
-  import { sessionChanges } from "@web/changes.ts";
-  import type { SessionView } from "@web/store.ts";
-  import { worktreeName } from "@web/sessions.ts";
+  // One TUI Session tab's pane: the terminal (no SDK view, ADR-0011).
+  import type { SessionInfo } from "@claude-ui/protocol";
   import { lazyModule } from "@/lib/runes/lazy-module.svelte";
-  import SessionPane from "@/transcript/session-pane.svelte";
   import { useApp } from "./app-context.ts";
 
   interface Props {
     id: string;
     s: SessionInfo;
-    /** The SDK view; absent for a TUI Session (its pane is the terminal, C1). */
-    v?: SessionView;
-    pend: Pending[] | undefined;
     /** The tab is on screen (a split shows two); defaults to the active tab. */
     visible?: boolean;
-    o?: Partial<ComponentProps<typeof SessionPane>>;
+    /** Own docked pane: active while its dock tab shows. */
+    docked?: boolean;
   }
-  let { id, s, v, pend, visible, o = {} }: Props = $props();
+  let { id, s, visible, docked = false }: Props = $props();
   const app = useApp();
-  // The TUI pane loads once, outside the render: an `{#await import()}` inside the template destroyed the mounted pane
-  // (and its xterm) on every switch of the active tab, detaching and re-attaching it — with two tabs open that meant a
-  // replayed screen and a fight over the Attach PTY (M3, C4).
+  // Loaded once, outside the render: an `{#await import()}` inside the template destroyed the mounted pane on every tab switch.
   const tuiPane = lazyModule(() => import("@/tui-session/session-pane-tui.svelte").then((m) => m.default));
-  const request = <T = unknown>(m: Record<string, unknown>) => app.conn.client!.request<T>(m as never);
-  const down = () => new Error(`the daemon is ${app.conn.status}`);
-  /** The list row's transcript flag: the subscribe reply's SessionInfo carries no transcript. */
-  const transcript = $derived(app.conn.list.find((x) => x.id === s.id)?.transcript ?? (s as SessionInfo & { transcript?: boolean }).transcript);
-  const tipCommitInChanges = (command: string, view: SessionView) => {
-    if (!/^\s*git\s+(commit|add)\b/.test(command)) return;
-    offer("commitInChanges", { n: count("gitCommitBash"), dirty: app.panels.changeCount > 0 || sessionChanges(view).length > 0 }, () => (app.panels.reveal("changes"), askCommitBox("commit")));
-  };
 </script>
 
-{#if s.mode === "tui"}
-  <!-- TUI Session (ADR-0006): the terminal pane, no SDK view (C1/C13). Lazy: xterm stays out of the entry chunk. -->
+{#if app.conn.client}
   {@const TuiPane = tuiPane.current}
   {#if TuiPane}
     <TuiPane
       {id}
       {s}
-      client={app.conn.client!}
+      client={app.conn.client}
       status={app.conn.status}
       tuiState={app.conn.tuiStates[s.id]}
       title={app.conn.list.find((x) => x.id === s.id)?.title}
       card={app.conn.tuiCards[s.id]}
       transcriptTick={app.conn.transcriptTicks[s.id] ?? 0}
-      active={id === app.ws.activeId}
-      visible={visible ?? id === app.ws.activeId}
+      active={docked || id === app.ws.activeId}
+      visible={docked ? true : (visible ?? id === app.ws.activeId)}
       onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
       onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
     />
   {/if}
-{:else}
-<SessionPane
-  scrollKey={app.ws.scrollKeys[id] ?? 0}
-  insert={id === app.ws.activeId ? app.send.insert : undefined}
-  onInserted={() => (app.send.insert = undefined)}
-  rewindTo={id === app.ws.activeId ? app.send.rewindTo : undefined}
-  revealHit={id === app.send.revealHit?.sessionId ? app.send.revealHit : undefined}
-  onRevealShown={() => (app.send.revealHit = undefined)}
-  revealRun={id === app.send.revealRun?.sessionId ? app.send.revealRun!.callId : undefined}
-  onRunRevealed={() => (app.send.revealRun = undefined)}
-  revealBack={id === app.asides.revealBack?.sessionId ? app.asides.revealBack.partId : undefined}
-  onBackRevealed={() => (app.asides.revealBack = undefined)}
-  onBack={(m) => request(m as never)}
-  onDiscussion={capabilitiesOf(s).fork && !o.aside ? (m) => request(m) : undefined}
-  onDiscussStart={(d) => app.asides.startPointDraft(s.id, d)}
-  onOpenPoint={(p) => app.asides.openPoint(s.id, p)}
-  onNotice={(m) => app.ui.setToast(m)}
-  run={id === app.ws.activeId ? app.ws.run : app.split.splitShown ? app.ws.split?.runs?.[id] : undefined}
-  onOpenRun={(r) => app.ws.openRun(s.id, r)}
-  links={app.conn.linksOf(id)}
-  onOpenSession={(sid) => app.ws.open(sid)}
-  onLoadOlder={(opts) => app.conn.follows.loadOlder(s.id, opts)}
-  loadingOlder={!!app.conn.olderLoading[s.id]}
-  syncing={!!app.conn.syncing[s.id]}
-  onStopRun={(subagentId) => request({ type: "session.stopSubagent", sessionId: s.id, subagentId })}
-  onBackgroundShell={(toolUseId) => request({ type: "session.backgroundShell", sessionId: s.id, toolUseId })}
-  canMoveInline={engineOf(s) === "claude"}
-  onAllowDenied={(toolUseId) => request({ type: "session.allowDenied", sessionId: s.id, toolUseId })}
-  onLocalSettingsFile={() => request({ type: "session.localSettingsFile", sessionId: s.id }).then((r) => (r as { file: string }).file)}
-  onAlwaysAllowDenied={(toolUseId, scope) => request({ type: "session.alwaysAllowDenied", sessionId: s.id, toolUseId, scope })}
-  onRewindShown={() => (app.send.rewindTo = undefined)}
-  session={s}
-  {transcript}
-  onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
-  coordinator={app.ws.isCoordinator(id)}
-  place={worktreeName(s.cwd, app.conn.worktrees)}
-  view={v!}
-  pending={pend}
-  models={app.conn.modelsOf(engineOf(s), s.cwd)}
-  {...app.conn.modelFooterProps(engineOf(s), s.cwd)}
-  onModel={(model) => app.send.configure({ type: "session.setModel", sessionId: s.id, model })}
-  onMode={(mode) => app.send.configure({ type: "session.setPermissionMode", sessionId: s.id, mode })}
-  onAgent={(agent) => app.send.configure({ type: "session.setAgent", sessionId: s.id, agent })}
-  onRetryAgents={() => void request({ type: "session.agents", cwd: s.cwd, engine: engineOf(s), sessionId: s.id }).catch(() => {})}
-  onEffort={(effort) => app.send.configure({ type: "session.setEffort", sessionId: s.id, effort })}
-  onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
-  onPrompt={app.send.promptOf(s, v!, pend)}
-  onColdSetting={(mode) => void request({ type: "settings.set", patch: { sessions: { coldCacheCompact: mode } } }).catch((e) => (app.conn.error = (e as Error).message))}
-  onBash={(command) => (app.conn.connected ? (tipCommitInChanges(command, v!), request({ type: "session.bash", sessionId: s.id, command })) : Promise.reject(down()))}
-  onQueue={(text, images) => app.send.queueRequest({ type: "session.enqueue", sessionId: s.id, text, images })}
-  onDequeue={(itemId) => app.send.queueRequest<{ text: string; images: string[]; bash?: boolean }>({ type: "session.dequeue", sessionId: s.id, itemId })}
-  onSendQueued={(itemId) => app.send.queueRequest({ type: "session.sendQueued", sessionId: s.id, itemId })}
-  onCancelContinue={() => request({ type: "session.cancelContinue", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
-  onInterrupt={() => request({ type: "session.interrupt", sessionId: s.id }).catch((e) => (app.conn.error = (e as Error).message))}
-  onRewindPreview={(userMessageId) => request<RewindPreview>({ type: "session.rewindPreview", sessionId: s.id, userMessageId })}
-  onRewind={(userMessageId, mode) => request({ type: "session.rewind", sessionId: s.id, userMessageId, mode })}
-  onMedia={(partId, index) => request<MediaResult>({ type: "session.media", sessionId: s.id, partId, index }).then((r) => r.dataUrl)}
-  onFileImage={(path, cwd) => app.conn.fileImage(path, cwd, s.id)}
-  onArtifactPreview={(partId) => request<ArtifactPreviewResult>({ type: "artifact.preview", sessionId: s.id, partId })}
-  onArtifactTab={(partId) => (app.paneTab.openArtifactTab(s.id, partId), offer("artifactsPane", { artifacts: sessionArtifacts(app.conn.follows.views()[s.id] ?? v!).length, paneSeen: recSeen("artifactsPane") > 0 }, () => app.panels.showArtifacts(s.id)))}
-  onRespond={(requestId, answer) => app.send.respond(requestId, answer)}
-  onSearch={app.send.search(s.cwd)}
-  onDialog={(d, arg) => app.cmds.openDialog(d, arg)}
-  onAside={capabilitiesOf(s).fork ? (q) => app.asides.openAside(s.id, q) : undefined}
-  onQuickCompact={() => app.asides.requestQuickCompact(s.id)}
-  quickCompacting={app.asides.compactingIds.has(s.id) || !!v!.compacting}
-  onShells={() => app.cmds.openShells(s.id)}
-  signalOnly={app.send.signalOnly}
-  onAnswer={(requestId, answers, choices) => app.send.answer(requestId, answers, choices)}
-  connected={app.conn.connected}
-  onGitStatus={() => (app.conn.connected ? request<GitStatusResult>({ type: "git.status", cwd: s.cwd }).then((r) => (noteRefs(s.cwd, r.status?.refs), r.status)) : Promise.reject(down()))}
-  {...o}
-/>
 {/if}

@@ -26,7 +26,6 @@ const sideBuildPkg = (withSide = true) => {
   if (withSide) {
     mkdirSync(join(d, "dist", "side"), { recursive: true });
     writeFileSync(join(d, "dist", "side", "cli.js"), "side");
-    writeFileSync(join(d, "dist", "side", "side.json"), JSON.stringify({ sdk: "0.3.1" }));
   }
   return d;
 };
@@ -63,7 +62,7 @@ describe("prepareWslSide", () => {
     const a = go({});
     const b = (await a.result)!;
     expect(b.target).toBe("linux-x64");
-    expect(b.host).toEqual({ partsDir: join(a.cacheRoot, "1.0.0", "linux-x64"), sideDir: expect.stringMatching(/dist[\\/]side$/), version: "1.0.0", partsId: partsIdOf("linux-x64", "0.3.1") });
+    expect(b.host).toEqual({ partsDir: join(a.cacheRoot, "1.0.0", "linux-x64"), sideDir: expect.stringMatching(/dist[\\/]side$/), version: "1.0.0", partsId: partsIdOf("linux-x64") });
     expect(a.phases).toEqual(["downloading"]);
     expect(a.installs).toEqual([{ bundle: true }]);
     expect(readFileSync(join(b.host!.partsDir, "node.tar.gz"), "utf8")).toBe("node");
@@ -81,17 +80,17 @@ describe("prepareWslSide", () => {
     expect(seen).toEqual(["found"]);
     expect(b.nodeDir).toBeUndefined();
     expect(b.host!.partsId).toMatch(/^node-found\|/);
-    expect(b.host!.partsId).toBe(partsIdOf("linux-x64", "0.3.1", "found"));
-    expect(partsIdOf("linux-x64", "0.3.1", "pinned")).toBe(partsIdOf("linux-x64", "0.3.1"));
-    expect(partsIdOf("linux-x64", "0.3.1")).toMatch(/^node-24\./);
+    expect(b.host!.partsId).toBe(partsIdOf("linux-x64", "found"));
+    expect(partsIdOf("linux-x64", "pinned")).toBe(partsIdOf("linux-x64"));
+    expect(partsIdOf("linux-x64")).toMatch(/^node-24\./);
     const pinned = (await go({ foundnode: "0" }).result)!;
     expect(pinned.nodeDir).toBeTruthy();
   });
 
-  it("aarch64 picks the arm64 parts; the parts id changes with the target and the SDK", async () => {
+  it("aarch64 picks the arm64 parts; the parts id changes with the target and the Node.js mode", async () => {
     expect((await go({ arch: "aarch64" }).result)?.target).toBe("linux-arm64");
-    expect(partsIdOf("linux-x64", "0.3.1")).not.toBe(partsIdOf("linux-arm64", "0.3.1"));
-    expect(partsIdOf("linux-x64", "0.3.1")).not.toBe(partsIdOf("linux-x64", "0.3.2"));
+    expect(partsIdOf("linux-x64")).not.toBe(partsIdOf("linux-arm64"));
+    expect(partsIdOf("linux-x64")).not.toBe(partsIdOf("linux-x64", "found"));
   });
 
   it("musl, no side build, or offline with an empty cache: npm, with the reason", async () => {
@@ -153,7 +152,7 @@ describe("prepareWslSide", () => {
   });
 
   it("the parts id includes the Node.js checksum", () => {
-    expect(partsIdOf("linux-x64", "1")).toContain(NODE.sha256["linux-x64"]);
+    expect(partsIdOf("linux-x64")).toContain(NODE.sha256["linux-x64"]);
   });
   it("never: nothing is probed or downloaded", async () => {
     const g = go({ setup: "never" });
@@ -165,7 +164,7 @@ describe("prepareWslSide", () => {
 });
 
 const host = { partsDir: "C:\\cache\\side\\1.0.0\\linux-x64", sideDir: "C:\\pkg\\dist\\side", version: "1.0.0", partsId: "id-1" };
-const bundle = { target: "linux-x64" as const, nodeDir: "node-v24.22.1-linux-x64", claudePackage: "claude-agent-sdk-linux-x64", host };
+const bundle = { target: "linux-x64" as const, nodeDir: "node-v24.22.1-linux-x64", host };
 
 describe("setupScript for a WSL distro: bundle, npm fallback, never", () => {
   it("a bundle: no npm, no Node.js check, no compile, no tar from the host; the parts are read in place and never removed", () => {
@@ -188,7 +187,7 @@ describe("setupScript for a WSL distro: bundle, npm fallback, never", () => {
     const s = setupScript("C:\\pkg", "1.0.0-1", "wsl", "needed", bundle);
     for (const part of ['"$d/parts.id"', "cp -al", '"${m##*/}" = claude-code-ui', '"$d/node/bin/node" --version', 'printf \'%s\\n\' "$id" > "$new/parts.id"']) expect(s).toContain(part);
     expect(s.indexOf('> "$new/parts.id"')).toBeLessThan(s.indexOf('mv "$new" "$dir"'));
-    expect(s).toContain('if [ ! -f "$cli" ] || ! sdk "$dir" || [ ! -x "$dir/node/bin/node" ]; then');
+    expect(s).toContain('if [ ! -f "$cli" ] || [ ! -x "$dir/node/bin/node" ]; then');
     // force installs again from the parts: the install of the same key is no source.
     expect(setupScript("C:\\pkg", "1.0.0-1", "wsl", "force", bundle)).toContain('[ "$d" != "$dir" ]');
     expect(setupScript("C:\\pkg", "1.0.0-1", "wsl", "needed", bundle)).not.toContain('[ "$d" != "$dir" ]');
@@ -198,7 +197,7 @@ describe("setupScript for a WSL distro: bundle, npm fallback, never", () => {
     const npm = setupScript("C:\\pkg", "1.0.0-1", "wsl", "needed");
     expect(npm).toContain("npm install");
     expect(npm).toContain("build_tools_missing");
-    expect(npm).toContain('if [ -x "$dir/node/bin/node" ] && [ -f "$cli" ] && sdk "$dir"; then :; else');
+    expect(npm).toContain('if [ -x "$dir/node/bin/node" ] && [ -f "$cli" ]; then :; else');
     expect(npm).toContain('exec "${n:-node}" "$cli" side --attach --start');
     const never = setupScript("C:\\pkg", "1.0.0-1", "wsl", "never", bundle);
     expect(never).toBe(setupScript("C:\\pkg", "1.0.0-1", "wsl", "never"));
@@ -275,16 +274,11 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     put("pty/package/package.json", "{}");
     put(`pty/package/prebuilds/${TARGET}/pty.node`, "elf");
     put("pty/package/prebuilds/win32-x64/pty.node", "pe");
-    put("sdk/package/package.json", "{}");
-    put(`claude/package/claude`, "bin");
     const tar = (out: string, dirIn: string, ...paths: string[]) => expect(spawnSync("tar", ["-czf", join(partsDir, out), "-C", join(src, dirIn), ...paths]).status).toBe(0);
     tar("node.tar.gz", ".", NODE_DIR);
     tar("node-pty.tgz", "pty", "package");
-    tar("sdk.tgz", "sdk", "package");
-    tar("claude.tgz", "claude", "package");
     writeFileSync(join(sideDir, "cli.js"), 'if (process.argv.includes("--version")) { console.log("1.0.0"); process.exit(0); } console.log("side started");');
     writeFileSync(join(sideDir, "chunk.js"), "");
-    writeFileSync(join(sideDir, "side.json"), '{"sdk":"1"}');
     mkdirSync(join(sideDir, "plugins/visualize/skills/visualize"), { recursive: true });
     writeFileSync(join(sideDir, "plugins/visualize/skills/visualize/SKILL.md"), "skill");
     writeFileSync(join(sideDir, "THIRD_PARTY_LICENSES.txt"), "licenses");
@@ -295,7 +289,7 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     const run = (key: string, mode: "needed" | "force" | "never", id = "id-1", extra: Record<string, string> = {}, found = false) => {
       if (found) copyFileSync(join(bin, "found-node"), join(bin, "node"));
       else rmSync(join(bin, "node"), { force: true });
-      const b = { target: TARGET, ...(!found && { nodeDir: NODE_DIR }), claudePackage: `claude-agent-sdk-${TARGET}`, host: { partsDir, sideDir, version: "1.0.0", partsId: id } } as const;
+      const b = { target: TARGET, ...(!found && { nodeDir: NODE_DIR }), host: { partsDir, sideDir, version: "1.0.0", partsId: id } } as const;
       const r = spawnSync("bash", ["-c", setupScript("C:\\unused", key, "wsl", mode, b)], { cwd: home, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, ANTHROPIC_API_KEY: "test", ...extra } });
       return { status: r.status, out: r.stdout, entries: existsSync(root) ? readdirSync(root).sort() : [] };
     };
@@ -304,7 +298,7 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
   }
   const installed = (root: string, key: string) => join(root, key);
 
-  it("installs from the parts: node, node-pty with only this target's prebuild, SDK, Claude Code, side JS, package.json, parts.id; starts; the host files stay", () => {
+  it("installs from the parts: node, node-pty with only this target's prebuild, side JS, package.json, parts.id; starts; the host files stay", () => {
     const w = world();
     const before = w.hostFiles();
     const r = w.run("1.0.0-1", "needed");
@@ -314,8 +308,8 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     const d = installed(w.root, "1.0.0-1");
     expect(statSync(join(d, "node/bin/node")).mode & 0o111).toBeTruthy();
     expect(readdirSync(join(d, "node_modules/node-pty/prebuilds"))).toEqual([TARGET]);
-    for (const f of ["@anthropic-ai/claude-agent-sdk/package.json", `@anthropic-ai/claude-agent-sdk-${TARGET}/claude`, "claude-code-ui/dist/cli.js", "claude-code-ui/dist/chunk.js", "claude-code-ui/dist/THIRD_PARTY_LICENSES.txt", "claude-code-ui/dist/plugins/visualize/skills/visualize/SKILL.md"]) expect(existsSync(join(d, "node_modules", f)), f).toBe(true);
-    expect(existsSync(join(d, "node_modules/claude-code-ui/dist/side.json"))).toBe(false);
+    for (const f of ["claude-code-ui/dist/cli.js", "claude-code-ui/dist/chunk.js", "claude-code-ui/dist/THIRD_PARTY_LICENSES.txt", "claude-code-ui/dist/plugins/visualize/skills/visualize/SKILL.md"]) expect(existsSync(join(d, "node_modules", f)), f).toBe(true);
+    expect(existsSync(join(d, "node_modules/@anthropic-ai"))).toBe(false);
     expect(JSON.parse(readFileSync(join(d, "node_modules/claude-code-ui/package.json"), "utf8"))).toEqual({ name: "claude-code-ui", version: "1.0.0", type: "module" });
     expect(readFileSync(join(d, "parts.id"), "utf8").trim()).toBe("id-1");
     expect(w.hostFiles()).toEqual(before);
@@ -335,7 +329,6 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     expect(r.entries).toEqual(["1.0.0-2"]);
     const d = installed(w.root, "1.0.0-2");
     expect(existsSync(join(d, "node_modules/claude-code-ui/dist/cli.js"))).toBe(true);
-    expect(existsSync(join(d, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"))).toBe(true);
     expect(readFileSync(join(d, "parts.id"), "utf8").trim()).toBe("id-1");
     expect(existsSync(join(d, "b"))).toBe(false);
     // Other parts: no reuse, and the parts are gone: the install fails and the old one stays.
@@ -353,11 +346,10 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     expect(forced.status).toBe(3);
     expect(forced.out).toContain("install_failed");
     expect(forced.entries).toEqual(["1.0.0-1"]);
-    // npm install of this build: cli.js and the SDK binary, no node/bin/node.
+    // npm install of this build: cli.js, no node/bin/node.
     const v = world();
     const npmDir = installed(v.root, "1.0.0-1");
     mkdirSync(join(npmDir, "node_modules/claude-code-ui/dist"), { recursive: true });
-    mkdirSync(join(npmDir, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"), { recursive: true });
     writeFileSync(join(npmDir, "node_modules/claude-code-ui/dist/cli.js"), "old npm build");
     const r = v.run("1.0.0-1", "needed");
     expect(r.out).toContain("side started");
@@ -368,11 +360,11 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
   it("a part that does not unpack leaves the old install; the host files stay", () => {
     const w = world();
     w.run("1.0.0-1", "needed");
-    writeFileSync(join(w.partsDir, "sdk.tgz"), "not a tarball");
+    writeFileSync(join(w.partsDir, "node-pty.tgz"), "not a tarball");
     const before = w.hostFiles();
     const r = w.run("1.0.0-2", "needed", "id-2");
     expect(r.status).toBe(3);
-    expect(r.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*Agent SDK could not be unpacked/m);
+    expect(r.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*node-pty could not be unpacked/m);
     expect(r.entries).toEqual(["1.0.0-1"]);
     expect(w.hostFiles()).toEqual(before);
   });
@@ -399,16 +391,6 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     expect(existsSync(join(installed(w.root, "1.0.0-2"), "node"))).toBe(false);
     const pinned = w.run("1.0.0-3", "needed", "node-24|x");
     expect(pinned.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*parts were not found/m);
-  });
-
-  it("a candidate for reuse without the SDK binary is not linked: the parts are unpacked", () => {
-    const w = world();
-    w.run("1.0.0-1", "needed");
-    rmSync(join(installed(w.root, "1.0.0-1"), `node_modules/@anthropic-ai/claude-agent-sdk-${TARGET}`), { recursive: true });
-    const r = w.run("1.0.0-2", "needed");
-    expect(r.out).toContain("side started");
-    expect(r.entries).toEqual(["1.0.0-2"]);
-    expect(existsSync(join(installed(w.root, "1.0.0-2"), `node_modules/@anthropic-ai/claude-agent-sdk-${TARGET}/claude`))).toBe(true);
   });
 
   it("a reused install that does not start is dropped and the parts are unpacked once", () => {

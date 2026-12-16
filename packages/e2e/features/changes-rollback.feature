@@ -1,4 +1,4 @@
-Feature: Changes tab rolls back files and hunks and adds files and diff lines to the prompt
+Feature: Changes tab rolls back files and hunks
 
   Background:
     Given the scratch project is a git repository with two commits
@@ -9,7 +9,7 @@ Feature: Changes tab rolls back files and hunks and adds files and diff lines to
     And the viewport is 1440x900
     And the app is open
     And I open the scratch project
-    And I start a new Haiku session
+    And I start a new TUI session
     When I open the Changes tab of the side panel
     And I choose the "Uncommitted" diff mode
     And I open the diff of "README.md" in the Changes tab

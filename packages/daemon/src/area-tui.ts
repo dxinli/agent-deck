@@ -1,17 +1,19 @@
-// Area: the TUI Session mode (`tui.*`, DESIGN section 4, ADR-0006). Per connection: the attached sessions; `close`
+// Area: TUI Sessions (`tui.*`, DESIGN section 4, ADR-0006; the only Session kind, ADR-0011). Per connection: the attached sessions; `close`
 // detaches them (the tmux session keeps running, C3). tui.create is the allowlisted-cwd gate + the manager; tui.attach
 // registers the listener, snapshots the ring and answers tui.attach.result with the request's reqId directly (the reply
 // is its own message shape, not `{type:"reply"}`), then the live frames stream on the same socket.
 import { statSync } from "node:fs";
+import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { tuiTerminalId } from "@claude-ui/protocol";
+import { mediaType } from "./media.ts";
 
-export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject">;
+export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;
 
 export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTypes> {
-  const { allowed, isRemoving, tui, addProject } = ctx;
+  const { allowed, isRemoving, tui, addProject, media } = ctx;
 
   const create = async (msg: Msg<"tui.create">, r: Respond) => {
     const cwd = allowed(msg.cwd);
@@ -27,14 +29,14 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     if (msg.resumeSessionId !== undefined && typeof msg.resumeSessionId !== "string") return r.fail("bad_request", "resumeSessionId must be a string");
     const created = await tui.create({ cwd, name: msg.name, resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }), ...(msg.userTitle === true && { userTitle: true }) });
     if (created && "code" in created) return r.fail(created.code, created.message);
-    // Like session.create: a created session's cwd is a project, so its row shows in session.list (R15).
+    // A created session's cwd is a project, so its row shows in session.list.
     addProject(cwd);
     return r.reply(created);
   };
 
-  const attach = (msg: Msg<"tui.attach">, r: Respond) => {
+  const attach = async (msg: Msg<"tui.attach">, r: Respond) => {
     const terminalId = tuiTerminalId(msg.sessionId);
-    const attached = tui.attach(msg.sessionId, conn.ws, {
+    const attached = await tui.attach(msg.sessionId, conn.ws, {
       onOutput: (data) => conn.send({ type: "terminal.output", terminalId, data }),
       backlog: () => conn.ws.bufferedAmount,
     });
@@ -73,6 +75,22 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       if ("code" in result) return r.fail(result.code, result.message);
       return r.reply(result);
     },
+    /** The pasted image of a `[Image #N]` placeholder: the manager resolves the CLI's file of this session and N; the
+     *  media nonce serves it like fs.media. A missing file is `not_found`; the client treats any failure as no preview. */
+    "tui.image": async (msg, r) => {
+      const found = tui.image(msg.sessionId, msg.n);
+      if ("code" in found) return r.fail(found.code, found.message);
+      try {
+        const st = statSync(found.path);
+        const mime = mediaType(found.path);
+        if (!mime?.startsWith("image/")) return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
+        const nonce = conn.nonceFor(found.path);
+        media.set(nonce, { src: { kind: "file", path: found.path, root: found.root }, ws: conn.ws, used: Date.now() });
+        return r.reply({ url: `/media/${nonce}/${encodeURIComponent(basename(found.path))}?v=${st.mtimeMs}`, mime, size: st.size, mtime: st.mtimeMs });
+      } catch {
+        return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
+      }
+    },
     "tui.detach": async (msg, r) => {
       tui.detach(msg.sessionId, conn.ws);
       return r.reply({});
@@ -87,12 +105,6 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     "tui.delete": async (msg, r) => {
       const failed = await tui.delete(msg.sessionId);
       return failed ? r.fail(failed.code, failed.message) : r.reply({});
-    },
-    /** GH-17: Continue in SDK. The daemon flips the persisted kind before removing the terminal row and broadcasts the
-     *  identity change; the caller only needs the new (Claude Session) id. */
-    "tui.handoff": async (msg, r) => {
-      const handed = await tui.handoff(msg.sessionId);
-      return "code" in handed ? r.fail(handed.code, handed.message) : r.reply(handed);
     },
   };
   return {

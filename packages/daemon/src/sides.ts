@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { DEFAULT_ENGINE, ENGINES, LOCAL_SIDE, NODE_MIN, type Engine, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -144,21 +144,16 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
     'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
     // A reattach installs nothing: it bridges from this build's install when there is one, else from the one a running attach-started Hub records in `.live`.
     ...(runArgs === attachArgs(true) ? ['[ -f "$cli" ] || { live=$(cat "$root/.live" 2>/dev/null); [ -n "$live" ] && [ -f "$live/node_modules/claude-code-ui/dist/cli.js" ] || say no_daemon; dir="$live"; cli="$dir/node_modules/claude-code-ui/dist/cli.js"; }'] : []),
-    // npm skips an optional dependency it could not fetch: without the SDK's Linux binary (any arch or libc) the side lists no
-    // models (no auto mode) and runs no query. Such an install is installed again: into an empty temp folder next to the old
-    // install (npm does not fetch a missing optional dependency into an existing node_modules), checked there (dist/cli.js and the
-    // binary), then swapped in. On any failure the old install stays (disk: both exist while npm runs).
-    sdkFn(host),
     // A bundle install of this build carries its own Node.js; running it needs none in the container or distro (force reinstalls with npm: it does).
-    ...(mode !== "force" ? ['if [ -x "$dir/node/bin/node" ] && [ -f "$cli" ] && sdk "$dir"; then :; else'] : []),
+    ...(mode !== "force" ? ['if [ -x "$dir/node/bin/node" ] && [ -f "$cli" ]; then :; else'] : []),
     // The side runs on the real binary of the found node (`$n`), never on a shim.
     `  usable_node "" ${host ? "posix " : ""}|| { command -v node >/dev/null 2>&1 && say node_old "$(node -v 2>/dev/null)"; say node_missing; }`,
     ...(mode !== "force" ? ["fi"] : []),
     ...(docker && !never ? [`src=${src}`] : []),
     ...(never
-      ? ['if [ ! -f "$cli" ] || ! sdk "$dir"; then say not_installed; fi']
+      ? ['if [ ! -f "$cli" ]; then say not_installed; fi']
       : [
-    mode === "force" ? "if true; then" : 'if [ ! -f "$cli" ] || ! sdk "$dir"; then',
+    mode === "force" ? "if true; then" : 'if [ ! -f "$cli" ]; then',
     docker
       ? `  [ -f "$src" ] || say install_failed "the claude-ui package was not copied in"`
       : `  src=$(wslpath -u ${src}) && [ -f "$src/dist/cli.js" ] || say install_failed "the Windows claude-ui package was not found"`,
@@ -181,7 +176,6 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
     "  fi",
     `  out=$({ [ -z "$nd" ] || export npm_config_nodedir="$nd"; npm install --prefix "$new" ${docker ? "" : "--install-links "}--omit=dev --no-save --no-fund --no-audit --loglevel=error "$src" 2>&1 >/dev/null; }) || { rm -rf "$new"; say install_failed "$(printf '%s' "$out" | tail -n 3 | tr '\\n' ' ')"; }`,
     '  [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] || { rm -rf "$new"; say install_failed "the package has no dist/cli.js"; }',
-    '  sdk "$new" || { rm -rf "$new"; say install_failed "npm did not install the Claude Agent SDK binary for Linux (an optional dependency)"; }',
     // The new install must run (node exits non-zero on a missing or unloadable dependency) before it replaces the old one.
     '  node "$new/node_modules/claude-code-ui/dist/cli.js" --version >/dev/null 2>&1 || { rm -rf "$new"; say install_failed "the new install does not start"; }',
     // Swap: mv onto an existing folder would move into it, so the old one moves aside first (put back if the new one cannot move in).
@@ -203,15 +197,12 @@ export type SideBundle = {
   target: BundleTarget;
   /** Absent: the target's own Node.js runs the side (nothing of Node.js is unpacked). */
   nodeDir?: string;
-  claudePackage: string;
   /** WSL: no tar is sent; the distro reads the host's cached parts and `dist/side` through /mnt (Windows paths). `partsId`: what the parts are (see wslBundleScript). */
   host?: { partsDir: string; sideDir: string; version: string; partsId: string };
 };
 
 /** `v` as one single-quoted POSIX shell word (a quote inside becomes `'\''`): paths with an apostrophe or a space stay intact. */
 export const shq = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
-/** `sdk <dir>`: the install has the Agent SDK's native binary package. A host may be macOS or BSD (npm install): any platform's, else Linux's. */
-const sdkFn = (host: boolean) => `sdk() { for b in "$1"/node_modules/@anthropic-ai/claude-agent-sdk-${host ? "*-*" : "linux-*"}; do [ -d "$b" ] && return 0; done; return 1; }`;
 /** An SSH host's install folder must be creatable: the one message when the home folder is read-only or missing. */
 const HOME_CHECK = 'mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || say home_not_writable';
 /** Roots, then the side runs on its own Node.js when the install carries one (a bundle install), else on the container's. */
@@ -230,20 +221,18 @@ const runWsl = (args: string) => ["printf 'CLAUDE_UI_PHASE %s\\n' starting", `if
 /** The unpack of the four parts found in `parts` (a folder: the unpacked Docker tar, or the host cache read by a WSL distro) into `$new`. */
 function unpackLines(parts: string, withNode: boolean) {
   return [
-    `  mkdir -p ${withNode ? '"$new/node/bin" ' : ""}"$new/node_modules/@anthropic-ai" "$new/b/pty" "$new/b/claude" "$new/b/sdk" || fail "no folder could be made in $root"`,
+    `  mkdir -p ${withNode ? '"$new/node/bin" ' : ""}"$new/node_modules" "$new/b/pty" || fail "no folder could be made in $root"`,
     ...(withNode ? [`  tar -xzf "${parts}/node.tar.gz" -C "$new/b" "$nd/bin/node" "$nd/LICENSE" 2>/dev/null && mv "$new/b/$nd/bin/node" "$new/node/bin/node" && mv "$new/b/$nd/LICENSE" "$new/node/LICENSE" || fail "Node.js could not be unpacked"`] : []),
     `  tar -xzf "${parts}/node-pty.tgz" -C "$new/b/pty" 2>/dev/null && mv "$new/b/pty/package" "$new/node_modules/node-pty" || fail "node-pty could not be unpacked"`,
     // Only this target's prebuild stays (the package also carries the other platforms' builds).
     '  for p in "$new/node_modules/node-pty/prebuilds"/*; do [ "${p##*/}" = "$tg" ] || rm -rf "$p"; done',
-    `  tar -xzf "${parts}/claude.tgz" -C "$new/b/claude" 2>/dev/null && mv "$new/b/claude/package" "$new/node_modules/@anthropic-ai/$cp" || fail "Claude Code could not be unpacked"`,
-    `  tar -xzf "${parts}/sdk.tgz" -C "$new/b/sdk" 2>/dev/null && mv "$new/b/sdk/package" "$new/node_modules/@anthropic-ai/claude-agent-sdk" || fail "the Claude Agent SDK could not be unpacked"`,
   ];
 }
 
 /** The common end of a bundle install: complete? starts on its own Node.js? then swap it in and sweep the other installs. `before`: lines run on `$new` first. */
 function finishLines(found: boolean, before: string[] = []) {
   return [
-    '  [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] && [ -f "$new/node_modules/@anthropic-ai/claude-agent-sdk/package.json" ] && sdk "$new" || fail "the bundle is incomplete"',
+    '  [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] || fail "the bundle is incomplete"',
     ...before,
     // The new install must run on its Node.js `$nb` (a missing library or a node-pty that does not load shows here) before it replaces the old one.
     // It must print a version, not only exit 0. A found Node.js that fails here is not the end: the hub starts again with its own (`node_unusable`).
@@ -258,15 +247,13 @@ function finishLines(found: boolean, before: string[] = []) {
 
 /** The node of a bundle install: found (`$n`, set by usable_node in the target) or the bundle's own. The arch is process.arch's name of the target; a darwin target takes a macOS Node.js (`posix`). */
 const foundNodeLines = (b: SideBundle, docker: boolean) => (b.nodeDir ? [] : [...(docker ? [NVM_LINE] : []), USABLE_NODE_FN, `usable_node ${shq(archOf(b.target))}${isDarwin(b.target) ? " posix" : ""}`]);
-/** `sdk <dir>`: the install has the Agent SDK's native binary package of the bundle's platform. */
-const bundleSdkFn = (b: SideBundle) => `sdk() { for b in "$1"/node_modules/@anthropic-ai/claude-agent-sdk-${isDarwin(b.target) ? "darwin" : "linux"}-*; do [ -d "$b" ] && return 0; done; return 1; }`;
 /** Keeps an install that has a Node.js of its own (also when the target has one now) or, in found mode, runs on the found one; else installs. */
-const keepCondition = (b: SideBundle) => `if [ ! -f "$cli" ] || ! sdk "$dir" || ${b.nodeDir ? '[ ! -x "$dir/node/bin/node" ]' : '{ [ ! -x "$dir/node/bin/node" ] && [ -z "$n" ]; }'}; then`;
+const keepCondition = (b: SideBundle) => `if [ ! -f "$cli" ] || ${b.nodeDir ? '[ ! -x "$dir/node/bin/node" ]' : '{ [ ! -x "$dir/node/bin/node" ] && [ -z "$n" ]; }'}; then`;
 
 /**
  * Docker setup from the host-assembled bundle (`source`: the bundle tar in the container): needs sh, tar and gzip, no Node.js, npm,
  * network or build tools. Unpacks into a temp folder next to the old install (Node.js binary and license, node-pty with only this
- * target's prebuild, the Claude Code binary package, the Agent SDK package, the side JS), checks that it starts on its own Node.js, then swaps it in like
+ * target's prebuild, the side JS), checks that it starts on its own Node.js, then swaps it in like
  * the npm install. An install of this build that carries its Node.js is kept (needed); force unpacks again.
  */
 function bundleScript(source: string, key: string, mode: SideSetup, b: SideBundle, host = false, runArgs = attachArgs(false)) {
@@ -277,8 +264,7 @@ function bundleScript(source: string, key: string, mode: SideSetup, b: SideBundl
     ...(host && mode !== "never" ? [HOME_CHECK] : []),
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
     'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
-    `src=${q(source)}; ${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}cp=${q(b.claudePackage)}; tg=${q(b.target)}`,
-    bundleSdkFn(b),
+    `src=${q(source)}; ${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}tg=${q(b.target)}`,
     VER_FN,
     ...foundNodeLines(b, true),
     mode === "force" ? "if true; then" : keepCondition(b),
@@ -317,13 +303,12 @@ function wslBundleScript(key: string, mode: SideSetup, b: SideBundle, h: NonNull
     'root="$HOME/.local/share/claude-ui/side"',
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
     'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
-    `${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}cp=${q(b.claudePackage)}; tg=${q(b.target)}; id=${q(h.partsId)}`,
-    bundleSdkFn(b),
+    `${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}tg=${q(b.target)}; id=${q(h.partsId)}`,
     VER_FN,
     // Another install made from the same parts, hard-linked into $new (any failure: the caller unpacks the parts). The hard links
     // assume installs are immutable: nothing writes in place inside node/ or node_modules/ after the swap (a new build is a new
     // folder), so a file shared by two installs never changes under one of them. The candidate must be complete and run.
-    `reuse() { for d in "$root"/*; do [ -d "$d" ] ${mode === "force" ? '&& [ "$d" != "$dir" ] ' : ""}&& [ "$(cat "$d/parts.id" 2>/dev/null)" = "$id" ] && [ -f "$d/node_modules/claude-code-ui/dist/cli.js" ] && [ -f "$d/node_modules/@anthropic-ai/claude-agent-sdk/package.json" ] && sdk "$d" && ${b.nodeDir ? '[ -x "$d/node/bin/node" ] && "$d/node/bin/node" --version >/dev/null 2>&1' : '[ ! -e "$d/node" ]'} || continue; mkdir -p "$new/node_modules" && ${b.nodeDir ? 'cp -al "$d/node" "$new/node" && ' : ""}for m in "$d"/node_modules/* "$d"/node_modules/.[!.]*; do [ -e "$m" ] || continue; [ "\${m##*/}" = claude-code-ui ] || cp -al "$m" "$new/node_modules/" || return 1; done && return 0; return 1; done; return 1; }`,
+    `reuse() { for d in "$root"/*; do [ -d "$d" ] ${mode === "force" ? '&& [ "$d" != "$dir" ] ' : ""}&& [ "$(cat "$d/parts.id" 2>/dev/null)" = "$id" ] && [ -f "$d/node_modules/claude-code-ui/dist/cli.js" ] && ${b.nodeDir ? '[ -x "$d/node/bin/node" ] && "$d/node/bin/node" --version >/dev/null 2>&1' : '[ ! -e "$d/node" ]'} || continue; mkdir -p "$new/node_modules" && ${b.nodeDir ? 'cp -al "$d/node" "$new/node" && ' : ""}for m in "$d"/node_modules/* "$d"/node_modules/.[!.]*; do [ -e "$m" ] || continue; [ "\${m##*/}" = claude-code-ui ] || cp -al "$m" "$new/node_modules/" || return 1; done && return 0; return 1; done; return 1; }`,
     ...foundNodeLines(b, false),
     mode === "force" ? "if true; then" : keepCondition(b),
     ...(b.nodeDir ? [] : ['  [ -n "$n" ] || say node_changed']),
@@ -338,7 +323,7 @@ function wslBundleScript(key: string, mode: SideSetup, b: SideBundle, h: NonNull
     // The app: the side JS, its licenses and the plugins folder (dist/side without side.json), then package.json.
     `  app() { mkdir -p "$new/node_modules/claude-code-ui/dist" || return 1; for f in "$sd"/*.js "$sd/THIRD_PARTY_LICENSES.txt"; do [ -f "$f" ] && { cp "$f" "$new/node_modules/claude-code-ui/dist/" || return 1; }; done; { [ ! -d "$sd/plugins" ] || cp -R "$sd/plugins" "$new/node_modules/claude-code-ui/dist/"; } || return 1; printf '%s' ${shq(pkg)} > "$new/node_modules/claude-code-ui/package.json"; }`,
     // A reused install must start before it is trusted; if not, it is dropped and the parts are unpacked (once).
-    '  reused=; if reuse && app && [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] && sdk "$new" && ver "$nb" "$new/node_modules/claude-code-ui/dist/cli.js"; then reused=1; rm -rf "$new/b"; fi',
+    '  reused=; if reuse && app && [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] && ver "$nb" "$new/node_modules/claude-code-ui/dist/cli.js"; then reused=1; rm -rf "$new/b"; fi',
     '  if [ -z "$reused" ]; then',
     '  rm -rf "$new"; mkdir -p "$new/b" || fail "no folder could be made in $root"',
     '  [ -f "$pd/node-pty.tgz" ] || fail "the verified claude-ui parts were not found from the distro"',
@@ -388,9 +373,7 @@ export function checkScript(key: string, kind: "wsl" | "docker" | "ssh", source 
     'root="$HOME/.local/share/claude-ui/side"',
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
     '[ -x "$dir/node/bin/node" ] && emit bundled 1 || emit bundled 0',
-    sdkFn(host),
-    // Same test as the setup script: a build without the SDK's native binary is not installed.
-    'if [ -f "$dir/node_modules/claude-code-ui/dist/cli.js" ] && sdk "$dir"; then emit installed current',
+    'if [ -f "$dir/node_modules/claude-code-ui/dist/cli.js" ]; then emit installed current',
     'else o=; for d in "$root"/*; do [ -d "$d" ] && [ "$d" != "$dir" ] && o="${d##*/}" && break; done',
     '  if [ -n "$o" ]; then emit installed other; emit installedKey "$o"',
     '  elif [ -d "$dir" ]; then emit installed other; emit installedKey "${dir##*/}"',
@@ -559,7 +542,7 @@ export async function checkWslSide(o: { distro: string; pkgDir: string; key: str
   }
   // The install method follows the distro's target and whether this build has dist/side (the bundle's JS), like a container's.
   const m = installMethodOf(checked.target, !!sideBuild(o.pkgDir), "distro");
-  return verdictOf({ key: o.key, label, kind: "wsl", build: hasBuild(o.pkgDir, false), checked, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m, sideBuild(o.pkgDir)!.sdkVersion) }) } : m });
+  return verdictOf({ key: o.key, label, kind: "wsl", build: hasBuild(o.pkgDir, false), checked, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m) }) } : m });
 }
 
 /** Arguments for wsl.exe: the script travels base64-encoded (no quotes or newlines in the Windows command line) and is sourced. */
@@ -1381,8 +1364,6 @@ export function createRouter(opts: {
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
   encodeList?: (result: ListLike & object, since: unknown) => object;
-  /** A side created a session for a forwarded session.create (`engine`: the session's): the Hub records the Project's last choice (server.ts rememberLastUsed). */
-  onCreated?: (side: string, msg: Extract<ClientMessage, { type: "session.create" }>, engine: Engine) => void;
 }) {
   const { sides, send } = opts;
   const conns = new Map<string, Conn>();
@@ -1393,8 +1374,6 @@ export function createRouter(opts: {
   let nextReq = 1;
   /** Requests forwarded to each side, by the browser's reqId: only a reply or error to one of these is accepted from that side (GH-279). */
   const forwarded = new Map<string, Map<string, string>>();
-  /** session.create requests forwarded to a side (`<side>\0<reqId>`), until its answer: a reply calls `onCreated`. */
-  const creates = new Map<string, Extract<ClientMessage, { type: "session.create" }>>();
   const { noteRequest, requestSide, forgetRequest } = sides;
   /**
    * A side owns a session ID only when it was told so by a reply to a request it was sent (or by its own /clear heir): never an
@@ -1445,25 +1424,9 @@ export function createRouter(opts: {
         // A search streams results before its reply.
         if (!isStreamed(m)) f.delete(reqId);
       }
-      const create = kind === "session.create" && reqId ? creates.get(`${id}\0${reqId}`) : undefined;
-      if (create) creates.delete(`${id}\0${reqId}`);
       if (m.type === "reply" && !(await noteReply(id, m, kind))) return send(conflict(m));
-      if (create && m.type === "reply") {
-        const engine = (m.result as { session?: { engine?: unknown } } | null)?.session?.engine ?? create.engine ?? DEFAULT_ENGINE;
-        if ((ENGINES as readonly unknown[]).includes(engine)) opts.onCreated!(id, create, engine as Engine);
-      }
       return send(m);
     }
-    if (m.type === "event") {
-      const owner = sides.sessionSide.get(m.sessionId);
-      if (owner !== id) return;
-      // /clear: the owner hands the live query to a new session, announced on the old one.
-      if (m.part.type === "session_cleared" && !(await claimSession(id, m.part.sessionId))) return;
-      noteRequest(id, m.part as never);
-      return send(m);
-    }
-    // Plan usage is the local accounts'; a side's would overwrite it.
-    if (m.type === "plan_usage" || m.type === "account_usage") return;
     // The browser's connection has the Hub's identity and epoch (GH-771); a side's hello would replace it.
     if (m.type === "daemon_hello") return;
     // A side deletes its own sessions from the list only.
@@ -1486,7 +1449,6 @@ export function createRouter(opts: {
     detach(id) {
       if (!conns.delete(id)) return;
       forwarded.delete(id);
-      for (const key of creates.keys()) if (key.startsWith(`${id}\0`)) creates.delete(key);
       // A call the side can no longer answer ends with side_not_ready (a GET /media waiting for a piece ends).
       for (const [reqId, pend] of pending) if (pend.id === id) pend.settle({ type: "error", reqId, code: "side_not_ready", message: `${id} stopped` });
       send({ type: "sessions.changed" });
@@ -1516,7 +1478,6 @@ export function createRouter(opts: {
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
     forwarded.get(id)?.set(msg.reqId, msg.type);
-    if (msg.type === "session.create" && opts.onCreated) creates.set(`${id}\0${msg.reqId}`, msg);
     c.send(msg);
   };
   const all = () => [LOCAL_SIDE, ...conns.keys()];
@@ -1638,7 +1599,7 @@ export function createRouter(opts: {
     // A saved side that is not ready keeps its last projects and sessions (not live) in the list, owned by that side.
     const cached = sides.cached().filter(([id]) => !conns.has(id)) as [string, ListLike][];
     const cachedIds = new Set(cached.map(([id]) => id));
-    const stale = cached.map(([id, l]) => [id, { type: "reply", reqId: msg.reqId, result: { ...l, sessions: l.sessions.map((s) => ({ ...s, live: false, state: "closed" })) } }] as const);
+    const stale = cached.map(([id, l]) => [id, { type: "reply", reqId: msg.reqId, result: { ...l, sessions: l.sessions.map((s) => ({ ...s, live: false, state: "exited" })) } }] as const);
     const lists = await claimListed([...answers.slice(1), ...stale], new Set((local.result as ListLike).sessions.map((s) => s.id)));
     const perSide = [(local.result as ListLike).projects];
     for (const [id, r] of lists) if (!cachedIds.has(id)) sides.remember(id, r);

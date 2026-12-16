@@ -16,8 +16,8 @@
   const badge = SideLabel.get();
   const sideLabel = (cwd?: string) => (cwd ? badge(cwd)?.label : undefined);
   const Item = $derived(kind === "menu" ? MenuItem : ContextMenuItem);
-  // The error and closed states only the session header showed: noted in the rows.
-  const stateNote = (x: TabInfo) => (x.state === "error" ? t("app.tabs.state.error") : x.state === "closed" ? t("app.tabs.state.closed") : "");
+  // The exited state only the session header showed: noted in the rows.
+  const stateNote = (x: TabInfo) => (x.state === "exited" ? t("tui.state.exited") : "");
   // The focused close item is about to unmount: focus goes to the next row's close item, else the previous one's, else Close group (non-compact context menu only).
   // After the row left the list (setTimeout): earlier leaves the list's highlight index off by one.
   const close = (id: string, e: { currentTarget: EventTarget | null }) => {

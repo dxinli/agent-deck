@@ -12,7 +12,20 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const SETTINGS = { orchestration: { enabled: false, workerCap: 4, workerMode: "coordinator", workerNotifications: true, closeFinished: true }, sessions: { defaultMode: "auto", engine: "claude" }, opencode: { path: "" }, usageLimit: { autoContinue: true }, focus: { nextForYou: false }, notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, chrome: { enabled: false }, chat: { visualize: true }, terminalAccess: { enabled: true }, inlineTask: { enabled: true, model: "haiku", openCodeModel: "" }, fork: { enabled: true }, claude: { account: "" }, history: { enabled: true, exclude: [] }, jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageWarm: false, commitMessageEngine: "claude", commitMessageModel: "haiku", commitMessageOpenCodeModel: "" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, allowBypass: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, back: { marks: {} }, discussion: { byOwner: {} }, app: { icon: "", name: "" } } as unknown as Settings;
+const SETTINGS = {
+  notifications: { desktop: true },
+  power: { keepAwake: false },
+  performance: { monitor: true },
+  claude: { account: "" },
+  history: { enabled: true, exclude: [] },
+  jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" },
+  git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" },
+  launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true },
+  labels: { projects: {}, sides: {} },
+  projects: { overrides: {} },
+  editor: { command: "", name: "" },
+  app: { icon: "", name: "" },
+} as unknown as Settings;
 
 type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void };
 async function render({ project, overrides, onProjectSettings }: Extra = {}) {
@@ -37,7 +50,7 @@ async function render({ project, overrides, onProjectSettings }: Extra = {}) {
   const pick = (group: string) => (q(`settings-group-${group}`)!.click(), flushSync());
   return { q, pick, calls, props };
 }
-const type = (input: HTMLInputElement, v: string) => {
+const type = (input: HTMLInputElement | HTMLTextAreaElement, v: string) => {
   input.value = v;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   flushSync();
@@ -46,18 +59,23 @@ const blur = (el: HTMLElement) => (el.dispatchEvent(new FocusEvent("focusout", {
 const sets = (calls: Request[]) => calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch);
 
 describe("Settings dialog", () => {
-  it("lists the groups under category headings and shows one group at a time", async () => {
+  it("lists the TUI-only groups under category headings and shows one group at a time", async () => {
     const { q, pick } = await render();
-    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Orchestration", "Engines", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
+    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Claude account", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
     const heads = [...q("settings-groups")!.querySelectorAll('[data-testid^="settings-category-"]')];
-    expect(heads.map((h) => h.textContent?.trim())).toEqual(["App", "Sessions", "Integrations", "System"]);
-    expect(q("settings-category-sessions")!.nextElementSibling).toBe(q("settings-group-sessions"));
+    expect(heads.map((h) => h.textContent?.trim())).toEqual(["App", "Integrations", "System"]);
+    expect(q("settings-category-integrations")!.nextElementSibling).toBe(q("settings-group-engines"));
     expect(q("settings-appearance")).not.toBeNull();
-    pick("orchestration");
+    expect(q("settings-group-appearance")!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("picking another group shows it and remembers it", async () => {
+    const { q, pick } = await render();
+    pick("files");
     expect(q("settings-appearance")).toBeNull();
-    expect(q("settings-orchestration")).not.toBeNull();
-    expect(q("settings-group-orchestration")!.getAttribute("aria-selected")).toBe("true");
-    expect(localStorage.getItem("claude-ui.settingsGroup")).toBe("orchestration");
+    expect(q("settings-git")).not.toBeNull();
+    expect(q("settings-group-files")!.getAttribute("aria-selected")).toBe("true");
+    expect(localStorage.getItem("claude-ui.settingsGroup")).toBe("files");
   });
 
   it("arrow keys move through the groups (roving tabindex), Home and End jump", async () => {
@@ -67,10 +85,12 @@ describe("Settings dialog", () => {
     key("ArrowDown");
     expect(document.activeElement).toBe(q("settings-group-general"));
     key("ArrowDown");
+    expect(document.activeElement).toBe(q("settings-group-layout"));
     key("ArrowDown");
-    expect(document.activeElement).toBe(q("settings-group-sessions"));
+    expect(document.activeElement).toBe(q("settings-group-engines"));
     expect(q("settings-group-appearance")!.getAttribute("tabindex")).toBe("-1");
-    expect(q("settings-group-sessions")!.getAttribute("tabindex")).toBe("0");
+    expect(q("settings-group-layout")!.getAttribute("tabindex")).toBe("-1");
+    expect(q("settings-group-engines")!.getAttribute("tabindex")).toBe("0");
     key("End");
     expect(document.activeElement).toBe(q("settings-group-help"));
     key("ArrowDown");
@@ -79,58 +99,54 @@ describe("Settings dialog", () => {
     expect(document.activeElement).toBe(q("settings-group-help"));
   });
 
-  it("an Orchestration switch saves its own patch; an out-of-range cap shows the daemon's error in a banner", async () => {
+  it("a switch saves its own patch; a refused save shows the daemon's error in a banner", async () => {
     const { q, pick, calls, props } = await render();
-    pick("orchestration");
-    expect(q("settings-orchestration-enabled")!.getAttribute("aria-checked")).toBe("false");
-    q("settings-orchestration-enabled")!.click();
-    await vi.waitFor(() => expect(sets(calls)).toEqual([{ orchestration: { enabled: true } }]));
+    pick("general");
+    expect(q("settings-notifications-desktop")!.getAttribute("aria-checked")).toBe("true");
+    q("settings-notifications-desktop")!.click();
+    await vi.waitFor(() => expect(sets(calls)).toEqual([{ notifications: { desktop: false } }]));
     props.request = (async (msg: Request) => {
-      if (msg.type === "settings.set") throw new Error("Maximum workers per tree must be a whole number from 1 to 20");
+      if (msg.type === "settings.set") throw new Error("Desktop notifications refused");
       return { settings: SETTINGS, claudeAccounts: [] };
     }) as never;
     flushSync();
-    const cap = q("settings-orchestration-workerCap") as HTMLInputElement;
-    expect(cap.value).toBe("4");
-    type(cap, "25");
-    blur(cap);
-    await vi.waitFor(() => expect(q("banner-error")?.textContent).toContain("Maximum workers per tree"));
+    q("settings-notifications-desktop")!.click();
+    await vi.waitFor(() => expect(q("banner-error")?.textContent).toContain("Desktop notifications refused"));
   });
 
   it("two fields edited before the refetch of the first save both keep their edit", async () => {
     const { q, pick, calls, props } = await render();
-    pick("sessions");
-    const first = q("settings-inlineTask-model") as HTMLInputElement;
-    const second = q("settings-inlineTask-openCodeModel") as HTMLInputElement;
+    pick("files");
+    const first = q("settings-git-commitMessageModel") as HTMLInputElement;
+    const second = q("settings-git-commitMessageInstruction-input") as HTMLTextAreaElement;
     type(first, "sonnet");
-    type(second, "p/m");
+    type(second, "Use Vietnamese.");
     blur(first);
-    props.changed++; // settings_changed of the first save arrives: the dialog refetches
+    props.changed++;
     await vi.waitFor(() => expect(calls.filter((c) => c.type === "settings.get").length).toBeGreaterThan(1));
     await Promise.resolve();
     flushSync();
-    expect((q("settings-inlineTask-openCodeModel") as HTMLInputElement).value).toBe("p/m");
+    expect((q("settings-git-commitMessageInstruction-input") as HTMLTextAreaElement).value).toBe("Use Vietnamese.");
     blur(second);
-    await vi.waitFor(() => expect(sets(calls)).toEqual([{ inlineTask: { model: "sonnet" } }, { inlineTask: { openCodeModel: "p/m" } }]));
+    await vi.waitFor(() => expect(sets(calls)).toEqual([{ git: { commitMessageModel: "sonnet" } }, { git: { commitMessageInstruction: "Use Vietnamese." } }]));
   });
 
   it("Enter in a field commits it and is default-prevented, so it cannot activate the Back button the focus falls to on a phone", async () => {
     const { q, pick } = await render();
-    pick("orchestration");
+    pick("files");
     const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-    q("settings-orchestration-workerCap")!.dispatchEvent(enter);
+    q("settings-git-commitMessageModel")!.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
     expect(q("settings-panel")!.className).not.toContain("max-md:hidden");
   });
 
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {
     const onProjectSettings = vi.fn();
-    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { mode: "plan", history: { enabled: false } } } } as never, onProjectSettings });
-    pick("sessions");
-    expect(q("settings-sessions-defaultMode-overridden")?.textContent).toContain("Overridden in this project");
-    expect(q("settings-sessions-defaultMode")!.getAttribute("aria-describedby")).toContain("settings-sessions-defaultMode-overridden-text");
-    expect(q("settings-inlineTask-model-overridden")).toBeNull();
+    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus" } } } } as never, onProjectSettings });
     pick("files");
+    expect(q("settings-history-enabled-overridden")?.textContent).toContain("Overridden in this project");
+    expect(q("settings-history-enabled")!.getAttribute("aria-describedby")).toContain("settings-history-enabled-overridden-text");
+    expect(q("settings-git-commitMessageModel-overridden")).not.toBeNull();
     q("settings-history-enabled-overridden-open")!.click();
     expect(onProjectSettings).toHaveBeenCalledTimes(1);
   });

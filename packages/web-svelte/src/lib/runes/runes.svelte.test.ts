@@ -2,9 +2,7 @@
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocalePref } from "@web/i18n.ts";
-import { HOLD_MS } from "@web/lifecycle.ts";
 import { external } from "../external.svelte.ts";
-import { hold } from "./lifecycle.svelte.ts";
 import { locale, t } from "./i18n.svelte.ts";
 
 afterEach(() => {
@@ -49,22 +47,5 @@ describe("runes", () => {
     expect(out[1]).not.toBe(out[0].replace(/^en:en/, "vi:vi"));
   });
 
-  it("hold is true for HOLD_MS after the stamp changes", () => {
-    vi.useFakeTimers();
-    let stamp = $state(0);
-    let h!: ReturnType<typeof hold>;
-    const stop = $effect.root(() => {
-      h = hold(() => stamp);
-    });
-    flushSync();
-    expect(h.current).toBe(false);
-    stamp = 5;
-    flushSync();
-    expect(h.current).toBe(true);
-    vi.advanceTimersByTime(HOLD_MS - 1);
-    expect(h.current).toBe(true);
-    vi.advanceTimersByTime(1);
-    expect(h.current).toBe(false);
-    stop();
-  });
+;
 });

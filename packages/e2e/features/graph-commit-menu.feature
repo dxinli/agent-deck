@@ -6,7 +6,7 @@ Feature: Commit menu of the Graph: Undo Commit, Revert Commit, Cherry-Pick and R
     And the scratch project's main has the local commit "local work" that adds "work.txt"
     And the app is open
     And I open the scratch project
-    And I start a new Haiku session
+    And I start a new TUI session
     When I open the Graph tab of the side panel
     And I open the commit menu on the row "local work"
     And I pick "Revert Commit" in the commit menu

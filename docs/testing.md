@@ -29,7 +29,7 @@ Raise the impact one level when:
 |---|---|
 | Not undoable | Rollback, worktree remove, stash drop, file delete |
 | Silent failure (wrong result, no error) | Transcript missing a part, wrong diff, commit missing files |
-| External dependency changes format | Claude Agent SDK, OpenCode, git output: contract test on recorded fixtures |
+| External dependency changes format | Claude Transcript JSONL, Claude CLI control channel, git output: contract test on recorded fixtures |
 | First run (install, login, setup) | Provider login, side install error, launcher settings |
 | Platform-specific | Windows/WSL paths and shells, 390px layout |
 
@@ -48,8 +48,7 @@ Order of pruning only, not keep or delete: high churn, past bug density and comp
 9. E2E only for the critical journeys below.
 10. The PR description states, per new test, the risk it covers. Test names state the behaviour; no risk comments in code.
 11. A flaky test is fixed or deleted. No retry to hide it.
-12. A behaviour every Engine adapter has or lacks (ADR 0012) is proven in the engine conformance suite (`packages/daemon/test/conformance`): one scenario with one engine-neutral reference sequence, run against every adapter, plus a support-table entry per adapter and a proof entry in `test/conformance/proofs.ts` (a scenario, a check, or "flag only" with its reason). Do not write a separate per-adapter test of the same behaviour; adapter-only edge cases stay in the adapter's own test file.
-13. Journey or big-render test (several checks sharing one expensive setup, e.g. a daemon or a full app render): one setup, ordered steps in one test, each check `expect.soft(value, "<step name>")` so a failed step names itself and does not hide the next. Never merge a regression test into a journey; it keeps its own test, so its failure names the bug.
+12. Journey or big-render test (several checks sharing one expensive setup, e.g. a daemon or a full app render): one setup, ordered steps in one test, each check `expect.soft(value, "<step name>")` so a failed step names itself and does not hide the next. Never merge a regression test into a journey; it keeps its own test, so its failure names the bug.
 
 ## Tags
 
@@ -66,7 +65,7 @@ Every test carries at least one keep-group tag. `vitest.config.ts` declares the 
 - File level by default: `// @module-tag user-visible` at the top of the file. A file may carry several.
 - `regression` is added next to the file's `user-visible` or `contract`, never instead of it: at file level only when every test of the file is one; otherwise on the regression test itself (`it("…", { tags: ["regression"] }, …)`) or on its `describe`. A regression test is found by the issue it names (test name, the comment above it, its `describe`) having the `bug` label, or by the commit that last wrote its call line being a fix (subject `fix…`, or `GH-<n>` with the `bug` label).
 - A `describe` or a single test that differs adds its own: `describe("…", { tags: ["regression"] }, …)`. Tags add up; a test cannot drop a file tag. A file whose tests belong to different groups tags each `describe` instead of the file.
-- `smoke` is on a few fast files (1 s or less each in a full run), one per covered critical journey: send (`first-send`), worktree (`create-worktree`), find in files (`find-in-files.test.ts`), terminal (`terminals`), SSH reattach (`ssh-reattach`), OpenCode providers and login (`opencode-providers.test.ts`). The permission, commit and stash journeys had a smoke file each in the React app; they come back with the Svelte component tests of `packages/web-svelte`. `--tags-filter=smoke` runs them in seconds.
+- `smoke` is on a few fast files (1 s or less each in a full run), one per covered critical journey, for example worktree (`create-worktree`), find in files (`find-in-files.test.ts`), terminal (`terminals`) and SSH reattach (`ssh-reattach`). `--tags-filter=smoke` runs them in seconds.
 - A test with no keep-group tag is a prune candidate. `npm run test:untagged` lists them (expected: none).
 - Filter: `--tags-filter="!slow"`, `--tags-filter="regression || contract"`.
 
@@ -98,26 +97,17 @@ No nightly full run. E2E (`npm run e2e`) does not run in CI.
 
 ## Critical user journeys (E2E scope)
 
-1. Start a session, send a prompt, see the reply, stop a turn.
-2. Permission request: allow, always allow, deny.
-3. Session restore after daemon restart and client reconnect.
+TUI-only (ADR-0011): a Session is a TUI Session or a read-only External terminal conversation.
+
+1. TUI Session lifecycle: start a session, type in its terminal, see its state, restart/close and restore after a daemon restart and client reconnect.
+2. TUI side channel: the read-only Transcript panel and Permission Card stay in sync with the Claude CLI.
+3. External terminal conversation: listed read-only, opens its Transcript, and Continue in TUI adopts it when no CLI holds it.
 4. Changes: view diff, commit, rollback.
 5. Git: checkout branch, stash, resolve a conflict, graph actions.
 6. Worktree: create, open, remove.
 7. Files: open a file tab, find and replace in files.
-8. Terminal: open, run a command, send output to chat.
+8. Terminal: open the Shell Terminal and run a command.
 9. SSH host side: attach, reattach, survive a disconnect.
-10. OpenCode engine: provider login, pick a model, prompt, permissions.
-11. Orchestration: start a worker, answer its question, read its result.
-12. Narrow layout (390×844): the journeys above stay usable.
+10. Narrow layout (390×844): the journeys above stay usable.
 
 A scenario that maps to none of these journeys is moved to a unit test or deleted. A ticket's acceptance criterion outside these journeys is verified by the UI tester's run and screenshots; its scenario is deleted before commit.
-
-## Existing suite
-
-The suite predates this policy. It is pruned one package at a time (`web`, `daemon`, `protocol`, `e2e`): score each test against the keep rule, delete or merge the rest, one PR per package.
-
-- Unsure whether a test is in a keep group: keep it and list it in the PR description for the owner to decide.
-- Regression tests have no marker: find the commit that added the test (`git log --follow`, `git blame`). Added by a bug fix (issue labelled bug, or a fix commit): keep.
-- UI style tests: keep accessibility and layout checks (contrast, touch target size, no horizontal scroll at 390px). Delete tests that pin a className or a specific token value; screenshots cover those.
-- No coverage threshold. Track unit cases per 1k source LOC and suite run time instead.

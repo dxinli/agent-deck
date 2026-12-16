@@ -14,10 +14,10 @@ import { runGit } from "../src/git-runner.ts";
 import { SideGone } from "../src/wsl-git.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSettings, DEFAULTS } from "../src/settings.ts";
+import { projectFolder, transcriptFile } from "../src/transcript-reader.ts";
 import { ROUTES } from "../src/side-routes.ts";
 import { createDaemon } from "../src/server.ts";
 import { checkMessage, checkScript, createRouter, createSides, dockerExecArgs, dockerSide, parseDistros, runSide, setupMessage, setupScript, wslArgs, wslSide, type SavedSide, type SideProcess } from "../src/sides.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 const dir = (p: string) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const webRoot = dir("web-");
@@ -29,19 +29,22 @@ const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 
 /** A side daemon in this process, wired like the attach server of a Hub (`claude-ui side --attach`). */
 function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: ReturnType<typeof createDaemon>) => void): SideProcess {
+  // A fixture transcript so the side's single session list has a row (the reader scans the projects folder).
+  const projectsDir = dir("side-projects-");
+  const tx = transcriptFile(projectsDir, root, session);
+  mkdirSync(join(projectsDir, projectFolder(root)), { recursive: true });
+  writeFileSync(
+    tx,
+    JSON.stringify({ sessionId: session, isSidechain: false, timestamp: "2026-01-01T00:00:00.000Z", cwd: root, userType: "external", type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "side work" } }) + "\n",
+  );
   const side = createDaemon({
     openExternal: sideOpen,
     webRoot,
     token: "",
     roots: [root],
+    projectsDir,
     appSettings: createSettings(),
-    query: fakeQuery as never,
     projects: createProjects(),
-    history: {
-      listSessions: (async () => [session, ...Object.keys(sideMessages)].map((id) => ({ sessionId: id, cwd: root, summary: "side work", lastModified: 1000 }))) as never,
-      getSessionInfo: (async (id: string) => (id === session || id in sideMessages ? { sessionId: id, cwd: root } : undefined)) as never,
-      getSessionMessages: (async (id: string) => sideMessages[id] ?? []) as never,
-    },
   });
   onDaemon?.(side);
   const stdin = new PassThrough();
@@ -53,9 +56,6 @@ function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: Ret
   return { stdin, stdout, stderr: new PassThrough(), kill: () => stdin.end(), on: (e, l) => exit.on(e, l) };
 }
 let sidePush: (p: PushPayload) => void = () => {};
-/** Extra sessions of the side by id, with their transcript (GH-336 artifact parts). */
-const sideMessages: Record<string, unknown[]> = {};
-const artifactSession = "6e2f3a4b-5c6d-4e7f-8a81-92b3c4d5e6f7";
 /** The side daemon's fs.openExternal option (a WSL daemon: `winPath` set); `run` records the commands. */
 const sideRun = vi.fn(async (_c: { cmd: string; args: string[] }) => {});
 const sideOpen = { run: sideRun, editors: () => new Map(), winPath: async (p: string) => "\\\\wsl.localhost\\Ubuntu" + p.replaceAll("/", "\\") };
@@ -81,7 +81,7 @@ const sides = createSides({
   save: (x) => (saved = x),
   posixLocal: true,
 });
-const hub = createDaemon({ webRoot, token, roots: [winRoot], query: fakeQuery as never, projects: createProjects(), history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, sides });
+const hub = createDaemon({ webRoot, token, roots: [winRoot], projects: createProjects(), sides });
 await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
 const { port } = hub.address() as AddressInfo;
 afterAll(() => void (hub.close(), sides.close()));
@@ -137,7 +137,7 @@ describe("sides", () => {
     for (const kind of ["wsl", "docker"] as const) {
       const s = setupScript(kind === "docker" ? "/tmp/a.tgz" : "C:\\p", "1.2.3-1", kind);
       const at = (part: string) => { const i = s.indexOf(part); expect(i, part).toBeGreaterThan(-1); return i; };
-      const order = [at('npm install --prefix "$new"'), at('[ -f "$new/node_modules/claude-code-ui/dist/cli.js" ]'), at('sdk "$new"'), at('node "$new/node_modules/claude-code-ui/dist/cli.js" --version'), at('mv "$dir" "$old"'), at('mv "$new" "$dir"')];
+      const order = [at('npm install --prefix "$new"'), at('[ -f "$new/node_modules/claude-code-ui/dist/cli.js" ]'), at('node "$new/node_modules/claude-code-ui/dist/cli.js" --version'), at('mv "$dir" "$old"'), at('mv "$new" "$dir"')];
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(s).not.toContain('npm install --prefix "$dir"');
       expect(s).not.toMatch(/rm -rf "\$dir"; mkdir/);
@@ -153,93 +153,6 @@ describe("sides", () => {
     for (const part of ["wslpath", "<(", "[[", "--install-links", "-exec"]) expect(s).not.toContain(part);
     expect(dockerExecArgs("dev", s)).toEqual(["exec", "-i", "dev", "sh", "-c", s]);
     if (hasSh) expect(spawnSync("sh", ["-n", "-c", s]).status).toBe(0);
-  });
-
-  // npm skips an optional dependency it could not fetch: a side without the SDK's Linux binary lists no models (no auto mode) and runs no prompt.
-  describe.skipIf(!hasSh || process.platform === "win32")("the setup script and the SDK's Linux binary", () => {
-    const key = "0.4.1-1";
-    /** Runs the docker setup script with a fake npm (writes the package; the SDK binary only when `native`); the npm calls and the output. */
-    function setup({ installed, native, fail, seed, broken }: { installed?: "complete" | "no-binary"; native: boolean; fail?: boolean; broken?: boolean; seed?: string[] }) {
-      const home = dir("side-home-");
-      const bin = dir("side-bin-");
-      const log = join(home, "npm.log");
-      const pkg = (prefix: string, withBinary: boolean) => {
-        mkdirSync(join(prefix, "node_modules/claude-code-ui/dist"), { recursive: true });
-        writeFileSync(join(prefix, "node_modules/claude-code-ui/dist/cli.js"), 'console.log("side started")');
-        if (withBinary) mkdirSync(join(prefix, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"), { recursive: true });
-      };
-      const sideDir = join(home, ".local/share/claude-ui/side", key);
-      if (installed) pkg(sideDir, installed === "complete");
-      const root = join(home, ".local/share/claude-ui/side");
-      for (const s of seed ?? []) pkg(join(root, s), true);
-      for (const tool of ["make", "python3", "g++"]) writeFileSync(join(bin, tool), "#!/bin/sh\n", { mode: 0o755 });
-      // Like npm: an existing node_modules without the optional dependency does not get it.
-      const writeBinary = native ? '[ "$fresh" = 1 ] && mkdir -p "$p/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"' : "";
-      const failNow = fail ? '\necho "npm ERR! network request failed" >&2\nexit 1' : "";
-      const cliSource = broken ? "process.exit(1)" : 'console.log("side started")';
-      const npm = `#!/bin/sh\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\necho "$p" >> '${log}'\nfresh=1; [ -d "$p/node_modules" ] && fresh=0\nmkdir -p "$p/node_modules/claude-code-ui/dist"\n${fail ? 'echo partial > "$p/node_modules/partial"' : `echo '${cliSource}' > "$p/node_modules/claude-code-ui/dist/cli.js"`}${failNow}\n${writeBinary}\n`;
-      writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
-      // The host node is no "linux" node on macOS: a node that passes the usable_node rule and runs the rest on the host's.
-      writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) case "$2" in *execPath*) echo "$0";; *) exec '${process.execPath}' "$@";; esac;; *) exec '${process.execPath}' "$@";; esac\n`, { mode: 0o755 });
-      const tgz = join(home, "side.tgz");
-      writeFileSync(tgz, "");
-      const r = spawnSync("sh", ["-c", setupScript(tgz, key, "docker")], { cwd: home, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, ANTHROPIC_API_KEY: "test" } });
-      const prefixes = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
-      const entries = existsSync(root) ? readdirSync(root).sort() : [];
-      return { status: r.status, out: r.stdout, npmCalls: prefixes.length, prefixes, entries, root, sideDir };
-    }
-    const cliOf = (d: string) => join(d, "node_modules/claude-code-ui/dist/cli.js");
-    const binOf = (d: string) => join(d, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64");
-
-    it("installs into a temp folder, then swaps it in over an install without the binary, then starts", () => {
-      const r = setup({ installed: "no-binary", native: true });
-      expect(r.npmCalls).toBe(1);
-      expect(r.prefixes[0]).not.toBe(r.sideDir);
-      expect(r.prefixes[0]).toMatch(/\.new-\d+$/);
-      expect(r.out).toContain("side started");
-      expect(existsSync(binOf(r.sideDir))).toBe(true);
-      expect(r.entries).toEqual([key]);
-    });
-
-    it.each([
-      ["npm leaves the binary out of a first install", { native: false }, /Claude Agent SDK/, false],
-      ["npm fails", { installed: "no-binary", native: true, fail: true }, /npm ERR! network/, true],
-      ["npm leaves the binary out again", { installed: "no-binary", native: false }, /Claude Agent SDK/, true],
-      ["the new install does not run", { installed: "no-binary", native: true, broken: true }, /does not start/, true],
-    ] as const)("install_failed when %s: the old install, if any, stays", (_n, opts, msg, hadOld) => {
-      const r = setup({ ...opts });
-      expect(r.status).toBe(3);
-      expect(r.out).toMatch(new RegExp(`^CLAUDE_UI_SETUP install_failed .*${msg.source}`, "m"));
-      expect(r.out).not.toContain("side started");
-      if (hadOld) {
-        expect(existsSync(cliOf(r.sideDir))).toBe(true);
-        expect(existsSync(binOf(r.sideDir))).toBe(false);
-        expect(r.entries).toEqual([key]);
-      } else {
-        expect(existsSync(r.sideDir)).toBe(false);
-        expect(r.entries).toEqual([]);
-      }
-    });
-
-    it("a failed install leaves earlier versions alone; a successful one removes them", () => {
-      const failed = setup({ installed: "no-binary", native: true, fail: true, seed: ["0.4.0-1"] });
-      expect(failed.entries).toEqual(["0.4.0-1", key]);
-      expect(existsSync(cliOf(join(failed.root, "0.4.0-1")))).toBe(true);
-      const ok = setup({ installed: "no-binary", native: true, seed: ["0.4.0-1"] });
-      expect(ok.entries).toEqual([key]);
-    });
-
-    it("sweeps the leftovers of a killed run after a successful install", () => {
-      const r = setup({ installed: "no-binary", native: true, seed: [".new-123", ".old-456"] });
-      expect(r.out).toContain("side started");
-      expect(r.entries).toEqual([key]);
-    });
-
-    it("starts a complete install without npm", { tags: ["regression"] }, () => {
-      const r = setup({ installed: "complete", native: true });
-      expect(r.npmCalls).toBe(0);
-      expect(r.out).toContain("side started");
-    });
   });
 
   // node-gyp downloads the Node headers unless npm_config_nodedir names a folder with include/node (GH-260).
@@ -269,7 +182,7 @@ describe("sides", () => {
         nodeBin = join(link, "bin");
       }
       const log = join(home, "nodedir.log");
-      writeFileSync(join(tools, "npm"), `#!/bin/sh\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\necho "\${npm_config_nodedir-unset}" >> '${log}'\nmkdir -p "$p/node_modules/claude-code-ui/dist" "$p/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"\necho 'console.log("side started nodedir=" + process.env.npm_config_nodedir)' > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
+      writeFileSync(join(tools, "npm"), `#!/bin/sh\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\necho "\${npm_config_nodedir-unset}" >> '${log}'\nmkdir -p "$p/node_modules/claude-code-ui/dist"\necho 'console.log("side started nodedir=" + process.env.npm_config_nodedir)' > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
       const tgz = join(home, "side.tgz");
       writeFileSync(tgz, "");
       const r = spawnSync("sh", ["-c", setupScript(tgz, "0.5.0-1", "docker")], { cwd: home, encoding: "utf8", env: { PATH: `${nodeBin}:${tools}:${process.env.PATH}`, HOME: home, ANTHROPIC_API_KEY: "test", ...env } });
@@ -420,50 +333,6 @@ describe("sides", () => {
 
   // Routes by the path's form: a real WSL path is POSIX, while this test stands in for it with a native temp dir, which on a Windows host is a Windows path and so (correctly) local.
   // The in-process side needs that same path on the real filesystem, so these cannot run on Windows; they run on Linux and macOS.
-  it.skipIf(process.platform === "win32")("routes a side project's sessions to the side: create, subscribe, prompt, events", { tags: ["regression"] }, async () => {
-    const c = await client();
-    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
-    await c.request({ type: "session.list" });
-    const created = await c.request({ type: "session.create", cwd: wslRoot });
-    const id = created.result.session.id;
-    expect(created.result.session.cwd).toBe(wslRoot);
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-    expect(await c.request({ type: "session.prompt", sessionId: id, text: "hi" })).toMatchObject({ type: "reply" });
-    await c.waitFor((m) => m.type === "event" && m.sessionId === id && m.part.type === "turn_result");
-    // A local project stays local.
-    const local = await c.request({ type: "session.create", cwd: winRoot });
-    expect(local.result.session.cwd).toBe(winRoot);
-    // The side's own sessions are listed; the local one is not a side session.
-    const list = await c.request({ type: "session.list" });
-    expect(list.result.cwdSides[winRoot]).toBeUndefined();
-    c.ws.close();
-  });
-
-  it("finds a side session by ID on a link before the list, and forwards the side's pushes", async () => {
-    const c = await client();
-    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
-    sides.sessionSide.delete(sideSession);
-    expect(await c.request({ type: "session.subscribe", sessionId: sideSession, sinceSeq: 0 })).toMatchObject({ result: { session: { id: sideSession, cwd: wslRoot } } });
-    // The hub finds the session by asking the side for its IDs: no side frame names the ID before that (GH-328).
-    const at = (re: RegExp) => sideFrames.findIndex((f) => re.test(f));
-    expect(at(/"type":"session\.ids"/)).toBeGreaterThanOrEqual(0);
-    expect(at(new RegExp(sideSession))).toBeGreaterThan(at(/"type":"session\.ids"/));
-    sidePush({ sessionId: sideSession, title: "side work", body: "Finished" });
-    await expect.poll(() => pushes).toEqual([{ sessionId: sideSession, title: "side work", body: "Finished" }]);
-    c.ws.close();
-  });
-
-  it("finds a side session of a project that is not added on the side, and adds the project", async () => {
-    const c = await client();
-    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
-    await c.request({ type: "project.remove", cwd: wslRoot, side: "wsl:Ubuntu" });
-    expect((await c.request({ type: "session.list" })).result.sessions.map((x: { id: string }) => x.id)).not.toContain(sideSession);
-    sides.sessionSide.delete(sideSession);
-    expect(await c.request({ type: "session.subscribe", sessionId: sideSession, sinceSeq: 0, addProject: true })).toMatchObject({ result: { session: { id: sideSession, cwd: wslRoot } } });
-    expect(sides.sessionSide.get(sideSession)).toBe("wsl:Ubuntu");
-    c.ws.close();
-  });
-
   it("a side that cannot start says what to do; the error shows in the side list", async () => {
     const c = await client();
     const r = await c.request({ type: "side.start", side: "wsl:Old" });
@@ -553,7 +422,7 @@ describe("sides", () => {
     const list = { sessions: [], projects: [], recentProjects: [] };
     const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: list }), isLocalSession: async () => false });
     await router.handle({ type: "session.list", reqId: "r" } as never);
-    expect((sent.find((m) => m.type === "reply") as any).result.sessions).toEqual([expect.objectContaining({ id: "y", live: false, state: "closed" })]);
+    expect((sent.find((m) => m.type === "reply") as any).result.sessions).toEqual([expect.objectContaining({ id: "y", live: false, state: "exited" })]);
   });
 
   it("session.list: a saved side that is not ready keeps its cached origins, so its project stays in the merged repository group", async () => {
@@ -642,50 +511,6 @@ describe("sides", () => {
     expect(frames.filter((f) => f.type === "fs.openExternal")).toEqual([]);
     await run("wsl:Ubuntu");
     expect(frames.filter((f) => f.type === "fs.openExternal")).toHaveLength(1);
-  });
-
-  it.skipIf(win32)("artifact.preview of a side session: the hub serves the page and its supporting files, bytes read from the side (GH-336)", async () => {
-    const site = join(wslRoot, "art336");
-    mkdirSync(site, { recursive: true });
-    const page = Buffer.concat([Buffer.from("<!doctype html><link rel=stylesheet href=style.css><p>"), Buffer.alloc((2 << 20) + 5, 97)]);
-    writeFileSync(join(site, "page.html"), page);
-    writeFileSync(join(site, "style.css"), "body{color:red}");
-    writeFileSync(join(site, "a.png"), "png-bytes");
-    writeFileSync(join(site, "x.exe"), "MZ");
-    const call = { id: "toolu_p", name: "Artifact", input: { action: "publish", title: "T", file_path: join(site, "page.html"), files: { "style.css": join(site, "style.css"), "a.png": join(site, "a.png"), "x.exe": join(site, "x.exe"), "gone.css": join(site, "gone.css") } } };
-    sideMessages[artifactSession] = [
-      { type: "user", uuid: "u1", session_id: artifactSession, parent_tool_use_id: null, message: { role: "user", content: "publish" } },
-      { type: "assistant", uuid: "a1", session_id: artifactSession, parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "tool_use", ...call }], stop_reason: "tool_use" } },
-      { type: "user", uuid: "r1", session_id: artifactSession, parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: call.id, content: "ok" }] } },
-    ];
-    const c = await client();
-    await c.request({ type: "side.start", side: "wsl:Ubuntu" });
-    await c.request({ type: "session.list" });
-    const r = await c.request({ type: "artifact.preview", sessionId: artifactSession, partId: "toolu_p" });
-    expect(r, JSON.stringify(r)).toMatchObject({ type: "reply" });
-    expect(r.result.url).toMatch(/^\/artifact\/[0-9a-f]{32}\/page\.html\?v=\d/);
-    expect(r.result.unavailable?.sort()).toEqual(["gone.css", "x.exe"]);
-    expect(r.result).not.toHaveProperty("assets");
-    const base = r.result.url.split("/page.html")[0];
-    const g = await get(r.result.url, { "sec-fetch-dest": "iframe" });
-    expect(g.status).toBe(200);
-    expect(g.body.equals(page)).toBe(true);
-    expect(String(g.headers["content-security-policy"])).toContain("sandbox allow-scripts");
-    expect(String(g.headers["content-security-policy"])).toContain(`http://127.0.0.1:${port}${base}/`);
-    const css = await get(`${base}/style.css`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" });
-    expect(css.status).toBe(200);
-    expect(String(css.headers["content-type"])).toContain("text/css");
-    expect(css.body.toString()).toBe("body{color:red}");
-    expect((await get(`${base}/x.exe`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" })).status).toBe(404);
-    expect(sideFrames.some((f) => f.includes('"preview.read"'))).toBe(true);
-    // A page swapped for a symlink after the URL was issued is refused by the side's rules.
-    rmSync(join(site, "page.html"));
-    symlinkSync(join(site, "style.css"), join(site, "page.html"));
-    expect((await get(r.result.url, { "sec-fetch-dest": "iframe" })).status).toBe(404);
-    // The nonce dies with the browser connection.
-    delete sideMessages[artifactSession];
-    c.ws.close();
-    await vi.waitFor(async () => expect((await get(`${base}/style.css`, { "sec-fetch-dest": "style", "sec-fetch-site": "cross-site" })).status).toBe(404));
   });
 
   it.skipIf(win32)("fs.htmlPreview of a side file: the hub serves the page and its files by request path, each read from the side with the side's rules (GH-1020)", async () => {
@@ -806,7 +631,7 @@ describe.skipIf(process.platform === "win32")("side media failures", () => {
         return { ...p, stdout: out, on: (e, l) => (exits.push(l), p.on(e, l)) };
       },
     });
-    const h = createDaemon({ webRoot, token, roots: [winRoot], query: fakeQuery as never, projects: createProjects(), history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, sides: own, sideCallTimeoutMs: timeoutMs });
+    const h = createDaemon({ webRoot, token, roots: [winRoot], projects: createProjects(), sides: own, sideCallTimeoutMs: timeoutMs });
     await new Promise<void>((r) => h.listen(0, "127.0.0.1", r));
     const p = (h.address() as AddressInfo).port;
     const c = await client(p);
@@ -933,7 +758,7 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     spawn: async (id) => (id === "docker:dev" ? inProcessSide(dockRoot, dockSession, (d) => (sideDaemon = d)) : Promise.reject(new Error("Docker: stopped is not running. Start it (docker start stopped), then retry."))),
     save: (x) => (dockSaved = x),
   });
-  const dhub = createDaemon({ webRoot, token, roots: [localRoot], query: fakeQuery as never, projects: createProjects(), appSettings: createSettings(), history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never }, sides: dsides });
+  const dhub = createDaemon({ webRoot, token, roots: [localRoot], projects: createProjects(), appSettings: createSettings(), sides: dsides });
   const ready = new Promise<void>((r) => dhub.listen(0, "127.0.0.1", r));
   const dport = async () => (await ready, (dhub.address() as AddressInfo).port);
   afterAll(() => void (dhub.close(), dsides.close()));
@@ -972,42 +797,9 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     c.ws.close();
   });
 
-  it("starts a container side from the chooser; its projects and sessions route to it", async () => {
-    const c = await client(await dport());
-    expect(await c.request({ type: "side.start", side: "docker:dev" })).toMatchObject({ type: "reply" });
-    expect(dockSaved.map((x) => x.id)).toEqual(["docker:dev"]);
-    expect((await c.request({ type: "fs.list", side: "docker:dev" })).result.entries).toEqual([{ name: dockRoot, path: dockRoot, isDir: true }]);
-    expect(await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" })).toMatchObject({ result: { cwd: dockRoot } });
-    await c.request({ type: "session.list" });
-    const created = await c.request({ type: "session.create", cwd: dockRoot });
-    const id = created.result.session.id;
-    expect(created.result.session.cwd).toBe(dockRoot);
-    await c.request({ type: "session.subscribe", sessionId: id, sinceSeq: 0 });
-    expect(await c.request({ type: "session.prompt", sessionId: id, text: "hi" })).toMatchObject({ type: "reply" });
-    await c.waitFor((m) => m.type === "event" && m.sessionId === id && m.part.type === "turn_result");
-    const list = await c.request({ type: "session.list" });
-    expect(list.result.cwdSides[dockRoot]).toBe("docker:dev");
-    c.ws.close();
-  });
-
-  it("a draft upload and its session.create route by cwd to the same side; a session upload routes by session", { tags: ["regression"] }, async () => {
-    const c = await client(await dport());
-    await c.request({ type: "side.start", side: "docker:dev" });
-    await c.request({ type: "project.open", cwd: dockRoot, side: "docker:dev" });
-    await c.request({ type: "session.list" });
-    const draft = "c".repeat(64);
-    const up = await c.request({ type: "fs.upload", name: "a.txt", data: "aGk=", cwd: dockRoot, draft });
-    expect(up.type).toBe("reply");
-    const created = await c.request({ type: "session.create", cwd: dockRoot, draft });
-    const id = created.result.session.id;
-    expect(up.result.path).toContain(`${sep}${id}${sep}u-`);
-    const own = await c.request({ type: "fs.upload", name: "b.txt", data: "aGk=", sessionId: id });
-    expect(own.result.path).toContain(`${sep}${id}${sep}u-`);
-    c.ws.close();
-  });
-
   it("a host project and a container project each route to their own side on a POSIX hub", { tags: ["regression"] }, async () => {
     const c = await client(await dport());
+    expect(await c.request({ type: "side.start", side: "docker:dev" })).toMatchObject({ type: "reply" });
     await c.request({ type: "project.open", cwd: localRoot, side: "local" });
     await c.request({ type: "session.list" });
     expect(dsides.pathSide(localRoot)).toBe("local");
@@ -1024,38 +816,6 @@ describe.skipIf(process.platform === "win32")("docker sides", () => {
     containers = ["dev"];
     await dsides.refresh();
     expect(ids(await c.request({ type: "session.list" }))).toEqual(["local:ready", "docker:dev:ready", "docker:stopped:error"]);
-    c.ws.close();
-  });
-
-  it("the hub's settings reach a side, so a coordinator there starts workers in the container", async () => {
-    const c = await client(await dport());
-    await c.request({ type: "side.start", side: "docker:dev" });
-    expect(await c.request({ type: "settings.set", patch: { orchestration: { enabled: true, workerNotifications: false }, editor: { command: "subl" } } })).toMatchObject({ type: "reply" });
-    await expect.poll(async () => (await c.request({ type: "settings.get", side: "docker:dev" })).result?.settings.orchestration.workerNotifications).toBe(false);
-    await expect.poll(async () => (await c.request({ type: "settings.get", side: "docker:dev" })).result?.settings.orchestration.enabled).toBe(true);
-    // GH-646: the editor command runs on the Hub's desktop only.
-    expect((await c.request({ type: "settings.get", side: "docker:dev" })).result?.settings.editor.command).toBe("");
-    const coord = await c.request({ type: "session.create", cwd: dockRoot });
-    expect(coord).toMatchObject({ type: "reply" });
-    const tools = sideDaemon.orchestration.tools(coord.result.session.id);
-    const r = (await tools.find((t) => t.name === "worker_start")!.handler({ name: "w1", cwd: dockRoot, prompt: "p" } as never, {})) as { content: { text: string }[]; isError?: boolean };
-    expect(r.isError).toBeFalsy();
-    const worker = JSON.parse(r.content[0]!.text);
-    expect(worker.cwd).toBe(dockRoot);
-    const list = await c.request({ type: "session.list" });
-    expect(list.result.sessions.some((s: { id: string }) => s.id === worker.sessionId)).toBe(true);
-    expect(list.result.cwdSides[dockRoot]).toBe("docker:dev");
-    c.ws.close();
-  });
-
-  it("a coordinator on the host cannot start a worker in a container", async () => {
-    const c = await client(await dport());
-    const coord = await c.request({ type: "session.create", cwd: localRoot, side: "local" });
-    expect(coord).toMatchObject({ type: "reply" });
-    const tools = dhub.orchestration.tools(coord.result.session.id);
-    const r = (await tools.find((t) => t.name === "worker_start")!.handler({ name: "w2", cwd: dockRoot, prompt: "p" } as never, {})) as { content: { text: string }[]; isError?: boolean };
-    expect(r.isError).toBe(true);
-    expect(r.content[0]!.text).toMatch(/is on Docker: dev: a coordinator starts workers on its own side only/);
     c.ws.close();
   });
 
@@ -1222,17 +982,6 @@ describe("local cwds on a POSIX hub", () => {
     expect(r.result.cwdSides[hostCwd]).toBeUndefined();
     expect(s.pathSide(hostCwd)).toBe("local");
     expect(s.pathSide(hostCwd + "/sub")).toBe("local");
-    router.close();
-    s.close();
-  });
-
-  it("a side reply carrying a local cwd does not remap it", async () => {
-    const { s, router, request } = await setup((m) => (m.type === "session.list" ? list("/ct/other") : m.type === "project.open" ? { cwd: hostCwd } : m.type === "session.create" ? { session: { id: "s2", cwd: hostCwd } } : {}));
-    await request({ type: "session.list" });
-    await request({ type: "project.open", cwd: hostCwd, side: "docker:dev" });
-    await request({ type: "session.create", cwd: "/ct/other", side: "docker:dev" });
-    expect(s.pathSide(hostCwd)).toBe("local");
-    expect(s.pathSide("/ct/other")).toBe("docker:dev");
     router.close();
     s.close();
   });

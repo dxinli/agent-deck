@@ -246,4 +246,12 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     const { scrollback } = rt.attach((d) => seen.push(d), () => 0);
     expect(scrollback).toBe(Buffer.from("backfill\n").toString("base64"));
   });
+
+  it("tracks the app's DEC private modes (split chunks included) for a fresh attach snapshot", () => {
+    const { rt } = setup();
+    rt.onFifoChunk(Buffer.from("\x1b[?1049h\x1b[?1000;"));
+    rt.onFifoChunk(Buffer.from("1006h\x1b[?2004h"));
+    rt.onFifoChunk(Buffer.from("\x1b[?1000l"));
+    expect(rt.modes()).toEqual([1006, 1049, 2004]);
+  });
 });

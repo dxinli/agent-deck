@@ -9,7 +9,7 @@
   import { TooltipProvider } from "@/components/ui/tooltip";
   import Slots from "@/components/app/slots.svelte";
   import AddonEffects from "@/transcript/addon-effects.svelte";
-  import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, QuickCompactSourceContext, SideLabel, SideState, VisualizeContext, VisualizeReadContext } from "@/lib/context";
+  import { AddonApiContext, AddonCommandContext, AddonStatusContext, AddonsContext, AvatarColors, ClaudeLoginContext, OpenExternalContext, RunInTerminalContext, SideLabel, SideState } from "@/lib/context";
   import { AppContext } from "./app-context.ts";
   import { createApp } from "./app.svelte.ts";
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
@@ -35,13 +35,6 @@
       return app.panels.openExternal;
     },
   });
-  VisualizeContext.set({
-    get current() {
-      return app.conn.visualizeOn;
-    },
-  });
-  VisualizeReadContext.set((path, cwd) => app.conn.visualizeRead(path, cwd));
-  QuickCompactSourceContext.set({ open: (id) => app.ws.open(id), title: (id) => app.conn.list.find((s) => s.id === id)?.title });
   AddonsContext.set({
     get current() {
       return app.addons.addons;

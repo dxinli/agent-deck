@@ -1,7 +1,8 @@
 // Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
-import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type SubscribeResult, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
+import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
+type SubscribeResult = { logEpoch: string; seq: number; session: unknown; snapshot?: Snapshot; planDirs?: string[] };
 export type ToolCall = Extract<Part, { type: "tool_call" }>;
 export type PermissionRequest = Extract<Part, { type: "permission_request" }>;
 export type QuestionRequest = Extract<Part, { type: "question" }>;
@@ -128,7 +129,7 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
   if (part.type === "session_state") {
     const attention = isAttention(s.state, part);
     // Not live: drop the list, so a later turn without TodoWrite shows no stale one (OpenCode todoState "clear").
-    const todos = part.state === "idle" || part.state === "error" ? [] : s.todos;
+    const todos = part.state === "idle" ? [] : s.todos;
     return { ...s, lastSeq: e.seq, state: part.state, working: !!part.working, attentionSeq: attention ? e.seq : s.attentionSeq, todos };
   }
   if ((part.type === "session_model" || part.type === "session_permission_mode" || part.type === "session_effort" || part.type === "session_agent") && e.seq <= s.settingsSeq)
@@ -260,7 +261,7 @@ const isRef = (p: Part | RefPart): p is RefPart => "ref" in p;
  */
 export function withSubscribe(s: SessionView, reply: Omit<SubscribeResult, "title" | "snapshot"> & { snapshot?: Snapshot }): SessionView;
 export function withSubscribe(s: SessionView, reply: Omit<SubscribeResult, "title">): SessionView | typeof MISSING_REFS;
-export function withSubscribe(s: SessionView, { logEpoch, seq, session, snapshot: wire, planDirs }: Omit<SubscribeResult, "title">): SessionView | typeof MISSING_REFS {
+export function withSubscribe(s: SessionView, { logEpoch, seq, snapshot: wire }: Omit<SubscribeResult, "title">): SessionView | typeof MISSING_REFS {
   if (wire) {
     // A reply with refs: each {ref} is the view's own part (same object, it may hold media the snapshot omits).
     let missing = false;
@@ -275,7 +276,7 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, session, snapshot
       heads: wire.heads,
       attentionSeq: wire.attentionSeq,
       page: { parts: wire.page.parts.map(resolve), ...(wire.page.older && { older: wire.page.older }) },
-      aux: wire.aux.map((a) => ({ part: resolve(a.part), pos: a.pos })),
+      aux: wire.aux.map((a: { part: Part | RefPart; pos: number }) => ({ part: resolve(a.part), pos: a.pos })),
     };
     if (missing) return MISSING_REFS;
     // A snapshot is authoritative as of `seq`: heads give the state, the page the parts. Nothing is replayed after it.
@@ -286,23 +287,18 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, session, snapshot
       ...v,
       lastSeq: seq,
       settingsSeq: seq,
-      model: session.model,
-      permissionMode: session.permissionMode,
-      effort: session.effort,
-      agent: session.agent,
       attentionSeq: snapshot.attentionSeq,
-      order: page.parts.map((p) => p.id),
-      parts: new Map(page.parts.map((p) => [p.id, p])),
+      order: page.parts.map((p: Part) => p.id),
+      parts: new Map(page.parts.map((p: Part) => [p.id, p])),
       older: page.older,
       aux: snapshot.aux,
-      planDirs,
       auxEdits: false,
       auxArtifacts: false,
       stale: false,
     };
   }
   const view = s.logEpoch === logEpoch ? s : { ...emptySession(), logEpoch };
-  return { ...view, model: session.model, permissionMode: session.permissionMode, effort: session.effort, agent: session.agent, settingsSeq: seq, planDirs: planDirs ?? view.planDirs };
+  return { ...view, settingsSeq: seq };
 }
 
 /**

@@ -1,12 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, DEFAULT_ENGINE, EFFORTS, jiraIsCloud, LOCAL_SIDE, SESSION_MODES, type ClaudeAccountInfo, type Effort, type Engine, type Label, type ModelInfo, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
-  import { ENGINE_NAME } from "@web/engine-name.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
   import { baseName } from "@web/paths.ts";
   import { jiraOf, jiraOriginOf, jiraTokenFor, overridesOf, overridesRequest } from "@web/project-settings.ts";
-  import { EFFORT_LABEL, MODE_KEYS } from "@web/toolbar-options.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import LabelIcon from "@/components/app/label-icon.svelte";
@@ -28,18 +26,12 @@
     name: string;
     /** Side id of the Project, `local` for this daemon. */
     side: string;
-    /** Engines this Project's machine offers. */
-    engines: Engine[];
-    /** Models of an Engine for this Project (the model catalogue). */
-    modelsOf: (engine: Engine) => ModelInfo[];
-    /** Asks for the model list of an Engine that is fetched on demand. */
-    loadModels: (engine: Engine) => void;
     request: <T>(msg: Request) => Promise<T>;
     /** Bumped when another client changed the settings. */
     changed?: number;
     onClose: () => void;
   };
-  let { open, cwd, name, side, engines, modelsOf, loadModels, request, changed = 0, onClose }: Props = $props();
+  let { open, cwd, name, side, request, changed = 0, onClose }: Props = $props();
 
   /** What `git.commitMessageModel` means when the daemon sends none (an older one). */
   const DEFAULT_COMMIT_MODEL = "haiku";
@@ -85,13 +77,6 @@
 
   const all = $derived(settings?.projects?.overrides);
   const o: ProjectOverrides = $derived(overridesOf(all, side === LOCAL_SIDE ? {} : { [cwd]: side }, cwd));
-  const globalEngine = $derived(settings?.sessions.engine ?? DEFAULT_ENGINE);
-  const engine = $derived(o.engine ?? globalEngine);
-  const hasSettings = $derived(!!settings);
-  $effect(() => {
-    const e = engine;
-    if (open && hasSettings) untrack(() => loadModels(e));
-  });
 
   const save = async (id: string, change: Change): Promise<boolean> => {
     busy = true;
@@ -137,13 +122,8 @@
     save,
   };
 
-  const modeOptions = $derived(SESSION_MODES.map((m) => ({ value: m, label: t(MODE_KEYS[m].label) })));
-  const effortOptions = $derived(EFFORTS.filter((e) => e !== "default").map((e) => ({ value: e, label: t(EFFORT_LABEL[e]) })));
-  const models = $derived(modelsOf(engine));
-  const modelOptions = $derived([...models.map((m) => ({ value: m.value, label: m.displayName })), ...(o.model && !models.some((m) => m.value === o.model) ? [{ value: o.model, label: o.model }] : [])]);
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
-  const modeNow = $derived(settings?.sessions.defaultMode);
   // Jira: the connection in effect, and who shares the token of its origin. Shown only when the daemon keeps a token per origin (`jiraTokens`).
   const jiraNow = $derived(settings?.jira ? jiraOf(all, side, cwd, settings.jira) : undefined);
   const jiraOrigin = $derived(jiraNow ? jiraOriginOf(jiraNow.url) : "");
@@ -151,8 +131,6 @@
     const others = Object.entries(all ?? {}).flatMap(([s, projects]) => Object.entries(projects).filter(([c, p]) => !(s === side && c === cwd) && p.jira?.url && jiraOriginOf(p.jira.url) === jiraOrigin));
     return [...(settings?.jira && jiraOriginOf(settings.jira.url) === jiraOrigin ? [t("projectSettings.jira.sharedGlobal")] : []), ...(others.length ? [t("projectSettings.jira.sharedProjects", { count: others.length })] : [])].join(", ");
   });
-  // A model or effort belongs to an Engine: setting one pins the Engine the Project uses now, so a later change of the global Engine (the last one used) does not give it to another Engine.
-  const pinEngine = (v: string | undefined): Change => (v !== undefined && o.engine === undefined ? { engine: globalEngine } : {});
 </script>
 
 <ConfigDialog title={t("projectSettings.title", { name })} {open} {onClose} testId="project-settings-dialog">
@@ -180,34 +158,6 @@
       </Section>
     {/if}
     <Section id="sessions" title={t("projectSettings.group.sessions")}>
-      <Row {ui} id="project-engine" label={t("projectSettings.engine.label")} hint={t("projectSettings.engine.hint")} set={o.engine !== undefined} reset={{ engine: undefined, model: undefined, effort: undefined }}>
-        {#snippet children(p)}
-          <Choice
-            {ui}
-            id="project-engine"
-            {p}
-            value={o.engine}
-            globalValue={ENGINE_NAME[globalEngine]}
-            options={engines.map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
-            onChange={(v) => ui.save("project-engine", { engine: v as Engine | undefined, model: undefined, effort: undefined })}
-          />
-        {/snippet}
-      </Row>
-      <Row {ui} id="project-model" label={t("projectSettings.model.label")} hint={t("projectSettings.model.hint")} set={o.model !== undefined} reset={{ model: undefined }}>
-        {#snippet children(p)}
-          <Choice {ui} id="project-model" {p} value={o.model} globalValue={t("projectSettings.default")} options={modelOptions} onChange={(v) => ui.save("project-model", { model: v, ...pinEngine(v) })} />
-        {/snippet}
-      </Row>
-      <Row {ui} id="project-effort" label={t("projectSettings.effort.label")} hint={t("projectSettings.effort.hint")} set={o.effort !== undefined} reset={{ effort: undefined }}>
-        {#snippet children(p)}
-          <Choice {ui} id="project-effort" {p} value={o.effort} globalValue={t("projectSettings.default")} options={effortOptions} onChange={(v) => ui.save("project-effort", { effort: v as Effort | undefined, ...pinEngine(v) })} />
-        {/snippet}
-      </Row>
-      <Row {ui} id="project-mode" label={t("projectSettings.mode.label")} hint={t("projectSettings.mode.hint")} set={o.mode !== undefined} reset={{ mode: undefined }}>
-        {#snippet children(p)}
-          <Choice {ui} id="project-mode" {p} value={o.mode} globalValue={modeNow ? t(MODE_KEYS[modeNow].label) : t("projectSettings.default")} options={modeOptions} onChange={(v) => ui.save("project-mode", { mode: v as ProjectOverrides["mode"] })} />
-        {/snippet}
-      </Row>
       {#if side === LOCAL_SIDE}
         <Row {ui} id="project-account" label={t("projectSettings.account.label")} hint={t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
           {#snippet children(p)}
@@ -226,42 +176,12 @@
         <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-side">{t("projectSettings.account.side")}</p>
       {/if}
     </Section>
-    <Section id="inline" title={t("projectSettings.group.inline")}>
-      <Row {ui} id="project-inline-model" label={t("projectSettings.inlineModel.label")} hint={t("projectSettings.inlineModel.hint")} set={o.inlineTask?.model !== undefined} reset={{ inlineTask: { model: undefined } }}>
-        {#snippet children(p)}
-          <TextField {ui} id="project-inline-model" value={o.inlineTask?.model} globalValue={s.inlineTask?.model ?? ""} onSave={(v) => ui.save("project-inline-model", { inlineTask: { model: v } })} {p} />
-        {/snippet}
-      </Row>
-      <Row {ui} id="project-inline-opencode" label={t("projectSettings.inlineOpenCode.label")} hint={t("projectSettings.inlineOpenCode.hint")} set={o.inlineTask?.openCodeModel !== undefined} reset={{ inlineTask: { openCodeModel: undefined } }}>
-        {#snippet children(p)}
-          <TextField {ui} id="project-inline-opencode" value={o.inlineTask?.openCodeModel} globalValue={s.inlineTask?.openCodeModel ?? ""} onSave={(v) => ui.save("project-inline-opencode", { inlineTask: { openCodeModel: v } })} {p} />
-        {/snippet}
-      </Row>
-    </Section>
     {#if s.git}
       {@const git = s.git}
       <Section id="commit" title={t("projectSettings.group.commit")}>
-        <Row {ui} id="project-commit-engine" label={t("projectSettings.commitEngine.label")} hint={t("projectSettings.commitEngine.hint")} set={o.commitMessage?.engine !== undefined} reset={{ commitMessage: { engine: undefined } }}>
-          {#snippet children(p)}
-            <Choice
-              {ui}
-              id="project-commit-engine"
-              {p}
-              value={o.commitMessage?.engine}
-              globalValue={ENGINE_NAME[git.commitMessageEngine ?? "claude"]}
-              options={engines.map((e) => ({ value: e, label: ENGINE_NAME[e] }))}
-              onChange={(v) => ui.save("project-commit-engine", { commitMessage: { engine: v as Engine | undefined } })}
-            />
-          {/snippet}
-        </Row>
         <Row {ui} id="project-commit-model" label={t("projectSettings.commitModel.label")} hint={t("projectSettings.commitModel.hint")} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
           {#snippet children(p)}
             <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />
-          {/snippet}
-        </Row>
-        <Row {ui} id="project-commit-opencode" label={t("projectSettings.commitOpenCode.label")} hint={t("projectSettings.commitOpenCode.hint")} set={o.commitMessage?.openCodeModel !== undefined} reset={{ commitMessage: { openCodeModel: undefined } }}>
-          {#snippet children(p)}
-            <TextField {ui} id="project-commit-opencode" value={o.commitMessage?.openCodeModel} globalValue={git.commitMessageOpenCodeModel ?? ""} onSave={(v) => ui.save("project-commit-opencode", { commitMessage: { openCodeModel: v } })} {p} />
           {/snippet}
         </Row>
         <InstructionSetting

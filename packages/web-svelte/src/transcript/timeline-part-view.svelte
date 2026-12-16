@@ -1,20 +1,14 @@
 <script lang="ts">
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { Part } from "@claude-ui/protocol";
-  import { quickCompactOf } from "@claude-ui/protocol";
   import { splitUploads } from "@web/mentions.ts";
   import { splitPasted } from "@web/pasted-text.ts";
-  import { awaitingPermission, lastTextOf, stepCountOf, timeline, withoutResultText, type SessionView } from "@web/store.ts";
-  import { inlineTaskResult, inlineTaskTool } from "@web/tools.ts";
+  import type { SessionView } from "@web/store.ts";
   import { planOfPart } from "@web/viewer.ts";
   import { Message, MessageContent } from "@/components/ai-elements/message";
-  import { OpenRunContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
-  import QuestionMarker from "../composer/question-question-marker.svelte";
   import ImageStrip from "./images.svelte";
-  import QuickCompactCard from "./quick-compact-card.svelte";
   import RawPart from "./raw-part.svelte";
-  import ForkCard from "./run-card-fork-card.svelte";
   import Timeline from "./timeline.svelte";
   import AssistantText from "./timeline-assistant-text.svelte";
   import BashCard from "./timeline-bash-card.svelte";
@@ -28,7 +22,6 @@
   import UserMarkdown from "./user-markdown.svelte";
 
   let { part, view }: { part: Part; view: SessionView } = $props();
-  const openRun = OpenRunContext.get();
   const extOf = (name: string) => /\.([^.]+)$/.exec(name)?.[1]!.toUpperCase();
 
   // A pasted_content block (GH-441) is a collapsed block in place; attached files come from the typed text around it.
@@ -66,42 +59,15 @@
 {:else if part.type === "assistant_text"}
   <AssistantText text={part.text} streaming={part.streaming} />
 {:else if part.type === "tool_call"}
-  {#if inlineTaskTool(part.tool)}
-    <!-- GH-734: the inline task's steps are the child parts of its call. -->
-    {@const items = timeline(view, part.toolUseId)}
-    <!-- The card shows the result text once: not also as the last assistant text step. -->
-    {@const res = resultOf(view, part)}
-    {@const out = res && inlineTaskResult(res.output)}
-    {@const stepItems = out?.text ? withoutResultText(items, out.text, out.truncated) : items}
-    {#snippet steps()}<Timeline {view} items={stepItems} />{/snippet}
-    <ToolCard call={part} result={res} awaiting={awaitingPermission(view).has(part.toolUseId)} run={{ steps, stepCount: stepCountOf(items), hasParts: items.length > 0 }} />
-  {:else}
-    <ToolCard call={part} result={resultOf(view, part)} awaiting={awaitingPermission(view).has(part.toolUseId)} plan={planOfPart(view, part)} />
-  {/if}
+  <ToolCard call={part} result={resultOf(view, part)} plan={planOfPart(view, part)} />
 {:else if part.type === "subagent"}
-  {#if part.agentType === "fork"}
-    <!-- GH-718: a Fork run's steps are the child parts of its call; its result is its last text step, shown once in the card. -->
-    {@const items = timeline(view, part.id)}
-    {@const text = part.status === "running" || part.status === "pending" ? "" : lastTextOf(items)}
-    {@const stepItems = text ? withoutResultText(items, text) : items}
-    {#snippet steps()}<Timeline {view} items={stepItems} />{/snippet}
-    <ForkCard {part} {text} awaiting={awaitingPermission(view).has(part.id)} run={{ steps, stepCount: stepCountOf(stepItems), hasParts: items.length > 0 }} onOpen={openRun && (() => openRun(part.id))} />
-  {:else}
-    <SubagentGroup {part} result={resultOf(view, part)} awaiting={awaitingPermission(view).has(part.id)} onOpen={openRun && (() => openRun(part.id))}>
-      <Timeline {view} parentId={part.id} />
-    </SubagentGroup>
-  {/if}
-{:else if part.type === "question"}
-  <QuestionMarker {part} />
+  <SubagentGroup {part} result={resultOf(view, part)}>
+    <Timeline {view} parentId={part.id} />
+  </SubagentGroup>
 {:else if part.type === "turn_result"}
   <TurnFooter {part} />
 {:else if part.type === "compaction"}
-  <!-- A quick compact in place: the digest is the compaction's summary. -->
-  {#if part.summary && quickCompactOf(part.summary)}
-    <QuickCompactCard text={part.summary} inPlace />
-  {:else}
-    <CompactionDivider id={part.id} summary={part.summary} />
-  {/if}
+  <CompactionDivider id={part.id} summary={part.summary} />
 {:else if part.type === "turn_interrupted"}
   <div class="text-muted-foreground text-xs" data-testid="turn-interrupted">
     {t("app.timeline.interrupted")}

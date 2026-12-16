@@ -1,7 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  import { untrack } from "svelte";
-  import type { ConfigCapabilities, ConfigScope, McpAddConfig } from "@claude-ui/protocol";
+  import type { ConfigScope, McpAddConfig } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
   import { actionError, buildAdd, projectScopeWarning, SCOPES, TRANSPORTS, type AddForm } from "@web/mcp.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
@@ -14,19 +13,13 @@
     "w-full rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:text-base";
 
   /** "Add MCP server" form. `onSubmit` rejects with the daemon's error, shown above the form. */
-  type Props = { config?: ConfigCapabilities; onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>; onBack: () => void; onBusy: (b: boolean) => void };
-  let { config, onSubmit, onBack, onBusy }: Props = $props();
+  type Props = { onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>; onBack: () => void; onBusy: (b: boolean) => void };
+  let { onSubmit, onBack, onBusy }: Props = $props();
 
   let form = $state<AddForm>({ name: "", transport: "stdio", command: "", args: "", env: "", url: "", headers: "" });
-  // OpenCode: Project first and the default (a User server is in a file that affects every project), User described by its file.
-  const scopes = $derived(
-    SCOPES.filter((o) => !config || config.mcpScopes.includes(o.value))
-      .map((o) => (config && o.value === "project" ? { ...o, description: t("session.mcp.scopeOption.projectHintOpenCode") } : config && o.value === "user" ? { ...o, description: t("session.mcp.scopeOption.userHintOpenCode") } : o))
-      .sort((a, b) => (config ? Number(b.value === "project") - Number(a.value === "project") : 0)),
-  );
-  const transports = $derived(TRANSPORTS.filter((o) => !config || config.mcpTransports.includes(o.value)));
-  // First render picks the first offered scope (the list is fixed for the dialog's life).
-  let scope = $state<ConfigScope>(untrack(() => scopes[0]?.value) ?? "local");
+  const scopes = SCOPES;
+  const transports = TRANSPORTS;
+  let scope = $state<ConfigScope>(scopes[0].value);
   let busy = $state(false);
   let error = $state<string>();
   const submit = async () => {
@@ -115,7 +108,7 @@
     </div>
   {/if}
   {@render options(t("session.mcpDialog.scope"), scopes, scope, (v) => (scope = v as ConfigScope))}
-  {#if scope === "project" && !config}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm">{projectScopeWarning()}</p>{/if}
+  {#if scope === "project"}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm">{projectScopeWarning()}</p>{/if}
   <Button class="self-start max-md:h-11" onclick={() => void submit()} disabled={busy} data-testid="mcp-add-submit">
     {busy ? t("session.mcpDialog.adding") : t("session.mcpDialog.addServer")}
   </Button>

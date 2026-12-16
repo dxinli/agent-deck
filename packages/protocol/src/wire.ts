@@ -1,250 +1,42 @@
-// WebSocket wire protocol (docs/spec.md "Wire protocol"). JSON, one message per frame.
-import type { AgentInfo, Effort, EffortLevel, Part, PermissionMode, PlanUsage, SessionState, SlashCommand } from "./parts.ts";
+// WebSocket wire protocol (docs/spec.md "Wire protocol"). JSON, one message per frame. TUI-only (ADR-0011):
+// a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
+import type { Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 
-/** A model an Engine offers (models.list). `value` goes to session.setModel; "default" = the Engine's default. */
-export type ModelInfo = {
-  value: string;
-  /** The model id an alias `value` resolves to. */
-  resolvedModel?: string;
-  displayName: string;
-  description: string;
-  /** Picker group label (OpenCode: the provider name). */
-  group?: string;
-  supportsEffort?: boolean;
-  supportedEffortLevels?: EffortLevel[];
-  supportsAdaptiveThinking?: boolean;
-  supportsFastMode?: boolean;
-  supportsAutoMode?: boolean;
-};
-
-/** All permission modes, in picker order. Shift+Tab cycles them without dontAsk (Claude Code's order). */
-export const PERMISSION_MODES: PermissionMode[] = ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
-/** The agent runtimes a session can run on (ADR 0012); the engine of a session follows its id (UUID = claude, `ses_` = opencode). */
-export const ENGINES = ["claude", "opencode"] as const;
-export type Engine = (typeof ENGINES)[number];
-/** The Engine of a session or draft that names none (an older daemon, a Claude-only request). */
-export const DEFAULT_ENGINE: Engine = "claude";
-/** The Engine a session runs on; absent (an older daemon) = DEFAULT_ENGINE. */
-export const engineOf = (s: { engine?: Engine }): Engine => s.engine ?? DEFAULT_ENGINE;
-/** Oldest OpenCode this daemon works with: its API was checked against 1.18.34. Raise when a later feature needs newer endpoints. */
-export const OPENCODE_MIN = "1.18.0";
-/** Oldest OpenCode 2 this daemon works with: its API was checked against 2.3.0. */
-export const OPENCODE2_MIN = "2.3.0";
-/** Config dialog controls an Engine lacks (ADR 0012): each gap hides its control and shows the reason text in its place. */
-export type ConfigGap = "mcpTools" | "mcpAuth" | "mcpRemoveScope" | "skillTokens" | "pluginSwitch" | "pluginUpdate" | "pluginCatalog" | "pluginRemoveScope" | "pluginStatus" | "marketplaces";
-export type ConfigCapabilities = {
-  /** Scopes `mcp.add` and `mcp.remove` write. */
-  mcpScopes: ConfigScope[];
-  /** Scopes `plugins.uninstall` writes. Absent with `config` present = `["project"]` (an older daemon or Side bundle). */
-  pluginRemoveScopes?: ConfigScope[];
-  /** Transports `mcp.add` takes. */
-  mcpTransports: ("stdio" | "http" | "sse")[];
-  /** States the skill button cycles through. */
-  skillStates: SkillState[];
-  gaps: Partial<Record<ConfigGap, string>>;
-};
-/** What an Engine supports for its sessions (ADR 0012); web hides or disables a control by these, never by engine name. */
-export type EngineCapabilities = {
-  /** Every permission mode the Engine has; SessionInfo.permissionModes is the subset offered now. */
-  permissionModes: PermissionMode[];
-  effort: boolean;
-  rewind: boolean;
-  fork: boolean;
-  steering: boolean;
-  slashCommands: boolean;
-  planMeter: boolean;
-  account: boolean;
-  contextUsage: boolean;
-  /** Quick compact keeps the session ID (docs/spec.md "Quick compact"): workers and background tasks keep reporting. Absent = false (a new session). */
-  quickCompactInPlace?: boolean;
-  /** An in-place quick compact leaves background tasks running (they keep reporting to the session): a running one does not disable it. Absent = false. */
-  quickCompactKeepsTasks?: boolean;
-  /** Bash mode (`!`): shell commands run in the session cwd. */
-  shell: boolean;
-  /** Primary agents to choose from (OpenCode): the agent chooser; Shift+Tab cycles agents. Absent = false. */
-  agents?: boolean;
-  /** The Engine's models come from providers the user connects in Settings: the model list is fetched per Side when a session shows, dropped on a provider change, and the picker offers Connect. Absent = false. */
-  providers?: boolean;
-  /** What the config dialogs (MCP servers, skills, plugins) can do on this Engine. Absent = Claude's full set. */
-  config?: ConfigCapabilities;
-};
-/** The wire fallback for a daemon that sends no capabilities (`capabilitiesOf`): not an Engine's flags. Each Engine's flags derive from its support table (`capabilitiesFromSupport`). */
-export const ALL_CAPABILITIES: EngineCapabilities = { permissionModes: PERMISSION_MODES, effort: true, rewind: true, fork: true, steering: true, slashCommands: true, planMeter: true, account: true, contextUsage: true, shell: true };
-/** The session's flags; absent (a daemon before Engines) = ALL_CAPABILITIES. */
-export const capabilitiesOf = (s: { capabilities?: EngineCapabilities; engine?: Engine }): EngineCapabilities =>
-  engineCapabilities({ engine: engineOf(s), capabilities: s.capabilities ?? ALL_CAPABILITIES });
-/** The flags of an `engines` row or a session. Wire compatibility: a daemon built before `providers` sends OpenCode without it, and OpenCode always had providers. */
-export const engineCapabilities = (e: { engine: Engine; capabilities: EngineCapabilities }): EngineCapabilities =>
-  e.engine === "opencode" && e.capabilities.providers === undefined ? { ...e.capabilities, providers: true } : e.capabilities;
-/** The modes offered now, of `modes` (the Engine's own): auto only when the model has `supportsAutoMode`, bypass only when the daemon config enables it. */
-export const permissionModesFor = ({ allowBypass, supportsAuto, modes = PERMISSION_MODES }: { allowBypass?: boolean; supportsAuto?: boolean; modes?: PermissionMode[] }) =>
-  modes.filter((m) => (m === "bypassPermissions" ? allowBypass : m === "auto" ? supportsAuto : true));
-export const EFFORTS: Effort[] = ["default", "low", "medium", "high", "xhigh", "max"];
-/** Context usage (percent of the window) above which Quick compact is recommended and offered before a prompt to a cold session. */
-export const QUICK_COMPACT_OFFER_PERCENT = 70;
-/** Prefix of the user message the daemon sends a coordinator on worker events; the web app shows it as a chip. */
-export const ORCHESTRATION_NOTICE = "[claude-ui orchestration notice]";
-/** First line prefix of the first message of a quick-compacted session (docs/spec.md "Quick compact"): `[claude-ui quick compact] source=<id>[ summarised]`. */
-export const QUICK_COMPACT_MARKER = "[claude-ui quick compact]";
-/** The source session id and summary flag of a quick-compact digest message; undefined for any other text. */
-export const quickCompactOf = (text: string): { sourceId: string; summarised: boolean } | undefined => {
-  const m = /^\[claude-ui quick compact\] source=(\S+)( summarised)?\r?(?:\n|$)/.exec(text);
-  return m ? { sourceId: m[1]!, summarised: !!m[2] } : undefined;
-};
-/** Prefix of the one-line message the daemon sends an idle coordinator to keep its prompt cache warm; shown like a notice. */
-export const ORCHESTRATION_KEEPWARM = "[claude-ui keep-warm]";
-/** Prefix of the message the daemon sends a coordinator with the user's answer to its detached question (`question.detached`); shown like a notice. */
-export const QUESTION_ANSWER = "[claude-ui question answer]";
-
 /**
- * `model` is a `ModelInfo.value` from models.list; "default" = the SDK default model. `effort`: "default" = the model's default.
- * `permissionModes`: the modes this session can switch to (permissionModesFor: auto follows the session's model).
+ * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
+ * no TUI record, read-only). `state` is the unified state: `running`, `needs_input`, `idle` or `exited`.
+ * `terminalId` is the Attach PTY id of a TUI Session; `claudeSessionId` is the transcript it owns (or, on an external
+ * row, the transcript's Claude Session ID).
  */
 export type SessionInfo = {
   id: string;
   cwd: string;
   state: SessionState;
-  model: string;
-  permissionMode: PermissionMode;
-  effort: Effort;
-  /** The session's mode (ADR-0006): "sdk" = the upstream Claude Agent SDK session timeline; "tui" = tmux + PTY + xterm (the TUI Session mode). SDK sessions never send another value. */
-  mode: "sdk" | "tui";
-  /** TUI mode only: the id of the Attach PTY a client Attachs to ("": none attached yet). */
   terminalId?: string;
-  /** The primary agent prompts run as (Engines with `agents`); absent for Claude. */
-  agent?: string;
-  permissionModes: PermissionMode[];
-  /** What the session's Engine supports; absent (an older daemon) = everything (capabilitiesOf). */
-  capabilities?: EngineCapabilities;
-  /** The Engine the session runs on; absent (an older daemon) = claude. */
-  engine?: Engine;
-  /** A TUI conversation a terminal CLI is running right now (a claude-ui TUI Session does not own it): it is listed as a
-   *  TUI row but cannot be attached here (the terminal owns the PTY); its transcript is readable. */
-  externalTui?: true;
+  external?: true;
+  claudeSessionId?: string;
 };
 /**
- * A `session.list` entry: a transcript from `listSessions()` (terminal CLI sessions too) or a session of this daemon run.
- * `archived`: hidden from the list unless the archived filter is on (SDK session tag "archived").
- * `transcript`: false until the first prompt; such a session cannot be renamed or archived (the SDK has no file to write to).
- * `coordinator`: started as coordinator; `coordinatorId` + `workerName`: a worker's link (sessions.json, survives restarts).
- * `live`: false when the session has no CLI process in this daemon (never prompted, `worker_close`, idle close, CLI ended, not loaded); absent while one runs (and from older daemons).
- * `tuiState`: a `mode: "tui"` row's base state (`running`/`needs_input`/`idle`/`exited`); the client seeds its header from it after a page
- * load or a daemon restart, since reconcile sends no per-record `tui.state` frame. Absent on SDK rows and old daemons.
- * `linkedSessionId`: this is the SDK catalogue's row for a TUI Session's transcript, and `linkedSessionId` is the TUI Session
- * that owns that conversation. One conversation is one row: the sidebar hides this row and an open of this id opens the owner.
- * A `mode: "tui"` row instead carries `claudeSessionId`: the transcript it owns (the client resolves that id to this row).
+ * A `session.list` entry: a TUI row or an external terminal conversation, with its title, last activity (ms) and
+ * whether a readable transcript exists.
  */
-export type SessionListItem = SessionInfo & { title: string; lastActivity: number; archived: boolean; transcript: boolean; coordinator?: true; coordinatorId?: string; workerName?: string; live?: false; tuiState?: "running" | "needs_input" | "idle" | "exited"; linkedSessionId?: string; claudeSessionId?: string };
+export type SessionListItem = SessionInfo & { title: string; lastActivity: number; transcript: boolean };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
+ * TUI-only (ADR-0011): no SDK session, prompt, permission, question, model, usage, aside, discussion, back, worker or
+ * handoff messages exist.
  */
 export type ClientMessage = { reqId: string; side?: string } & (
-  /** `coordinator`: the session gets the orchestration tools (docs/spec.md "Orchestration"); refused while orchestration is off. */
-  /** `draft`: the new-session tab's upload token (fs.upload `draft`); the session gets the id, and with it the folder, of those uploads; one claim per token. A `draft` already used by a loaded session of the same `cwd` and Engine returns that session and creates none (a retry after a lost reply). */
-  /** `effort`: the effort the client sets next (session.setEffort). Not applied here: recorded with Engine and model as the Project's last choice (Settings `projects.lastUsed`). */
-  | { type: "session.create"; cwd: string; model?: string; draft?: string; engine?: Engine; effort?: Effort }
-  /** Binary and version of OpenCode, never starts its server. Reply OpenCodeStatus. */
-  | { type: "opencode.status" }
-  /** Stops OpenCode's server (the next use starts it again) and drops its cached model data; broadcasts opencode.providersChanged. Reply `{}`; error `opencode_busy` while a turn runs, an OAuth login waits or a session is created. */
-  | { type: "opencode.restart" }
-  /** Providers of the OpenCode server with their login methods (starts the server). Reply OpenCodeProvidersResult. */
-  | { type: "opencode.providers" }
-  /** `api` method: stores `key` (`inputs` = the method's prompt values), reply OpenCodeProvidersResult. `oauth` method: reply OpenCodeLoginStart. `method` = index in the provider's `methods`. The daemon never logs or keeps `key`. */
-  | { type: "opencode.login"; provider: string; method: number; key?: string; inputs?: Record<string, string> }
-  /** Ends an OAuth login: waits for the browser (`auto`) or sends `code`. Reply OpenCodeProvidersResult; error `cancelled` after opencode.loginCancel. */
-  | { type: "opencode.loginFinish"; provider: string; method: number; code?: string }
-  /** Stops the daemon's wait of a pending OAuth login; reply `{}`. */
-  | { type: "opencode.loginCancel"; provider: string }
-  /** Removes the saved login of a provider; reply OpenCodeProvidersResult. */
-  | { type: "opencode.logout"; provider: string }
-  /** The mode a new session in `cwd` starts in: Claude settings `permissions.defaultMode` (local > project > user), when offered; else "default". */
-  | { type: "session.defaultMode"; cwd: string }
-  /** Commands and skills of a project, for the new-session tab's `/` menu (no session yet); the daemon caches the list per cwd for a minute. */
-  | { type: "session.commands"; cwd: string; engine?: Engine }
-  /** The primary agents of `cwd` for the new-session draft; none for Claude. */
-  | { type: "session.agents"; cwd: string; engine?: Engine; /** A live session: its `agents` part is emitted again (the chooser's retry). */ sessionId?: string }
-  /** `addProject`: an explicit open (link, notification) of a session of a project that is not added adds the project; a resubscribe must not. */
-  /** `background`: follow only (unread markers); it does not keep the session's CLI from the idle close (docs/spec.md "Idle close"). */
-  | { type: "session.subscribe"; sessionId: string; sinceSeq: number; logEpoch?: string; addProject?: boolean; background?: boolean; paged?: boolean; from?: string; known?: [string, string][] }
-  /** Stops this connection's events of the session; reply `{}`. Never restores a session. */
-  | { type: "session.unsubscribe"; sessionId: string }
-  /** The page of whole turns before `before` (a cursor's id); `until` (part id, or API message id) extends it back to the turn holding that part. Reply `PageResult`. */
-  | { type: "session.page"; sessionId: string; logEpoch: string; before: string; until?: string }
-  /** Edit/Write calls (and their results) older than the cursor `before`, for the changes tab. Reply `EditsResult`. */
-  | { type: "session.edits"; sessionId: string; logEpoch: string; before: string }
-  /** Done Artifact publishes (and their results) older than the cursor `before`, for the Artifacts pane (GH-176). Reply `ArtifactsResult`. */
-  | { type: "session.artifacts"; sessionId: string; logEpoch: string; before: string }
-  /** A base64 payload a snapshot or page left out (images.ts omitMedia): `index` into the tool_result output or the user_text images. Reply `MediaResult`; error `unknown_media`. */
-  | { type: "session.media"; sessionId: string; partId: string; index: number }
-  /** URL of the local page an Artifact publish part of the session names (GH-175, GH-335); reply ArtifactPreviewResult. */
-  | { type: "artifact.preview"; sessionId: string; partId: string }
-  /** URL of the preview of an HTML file of the Files panel (GH-1020); `cwd` is the project folder: supporting files are served by their path below it. Reply HtmlPreviewResult; errors `bad_request`, `path_not_allowed`, `not_found`, `not_a_file`, `unsupported_type`, `too_large`. */
   | { type: "fs.htmlPreview"; path: string; cwd: string }
   // images: data URLs (`data:image/png;base64,...`); png, jpeg, gif, webp. Reply `{}`; `{ local: true }` (PromptResult) when the Engine ran the text as its own command (OpenCode `/compact`, `/undo`, `/redo`, `/clear`): no `user_text` echo follows, the client drops its pending bubble. `/undo` also sets `draft`: the undone prompt, which the client puts back into the prompt box.
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
   // cold (docs/spec.md "Quick compact" › "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
-  | { type: "session.prompt"; sessionId: string; text: string; images?: string[]; once?: string; cold?: "check" | "compact" | "send" }
-  /** Bash mode: runs `command` with the user's shell in the session cwd; output streams as a `bash` part; Claude sees it with the next prompt. `session.interrupt` kills it. Idle: runs, reply `{}`. Busy (turn, pending input, rewind, shell command, terminal CLI turn): queued as a bash item (`prompt_queue`), reply `{ itemId }`; error `queue_full`. */
-  | { type: "session.bash"; sessionId: string; command: string; once?: string }
-  | { type: "session.setModel"; sessionId: string; model: string }
-  /** Applies from the next turn on (`setPermissionMode()`); the session's start option before its query runs. */
-  | { type: "session.setPermissionMode"; sessionId: string; mode: PermissionMode }
-  /** Applies from the next turn on (`applyFlagSettings({effortLevel})`); the `effort` start option before the query runs. */
-  | { type: "session.setEffort"; sessionId: string; effort: Effort }
-  /** Applies from the next prompt; one of the session's `agents`. */
-  | { type: "session.setAgent"; sessionId: string; agent: string }
-  /**
-   * Attach button, non-image file: the daemon stores it in a folder of its own (a browser cannot tell a file's path)
-   * and replies its absolute path, which the prompt gets as an `@path` mention. `data`: base64 content.
-   * Stored in the folder of `sessionId`, or of the draft `draft` (64 hex chars, made by the client, secret) before the
-   * session exists; one of them is required.
-   */
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
   /** Stops the running turn; a no-op while idle. */
-  | { type: "session.interrupt"; sessionId: string }
-  /** Drops the session's scheduled continue (auto_continue); reply `{}`, also when none was scheduled. */
-  | { type: "session.cancelContinue"; sessionId: string }
-  /** Queues a message: sent as a prompt when the session is next idle (docs/spec.md "Queued messages"). Reply `{ itemId }`; errors bad_prompt, bad_images, queue_full, session_not_live. */
-  | { type: "session.enqueue"; sessionId: string; text: string; images?: string[] }
-  /** Removes a queued message (Delete, Edit); reply `{ text, images, bash? }`; error unknown_item. */
-  | { type: "session.dequeue"; sessionId: string; itemId: string }
-  /** Send now: removes the item and sends it like session.prompt (steers a running turn); reply `{}`; errors unknown_item and the session.prompt codes (the item stays queued on failure). A bash item while busy: error `session_busy`. */
-  | { type: "session.sendQueued"; sessionId: string; itemId: string }
-  /** Stop agent: stops one running subagent run (`subagentId` = its subagent part id); the turn goes on. `unknown_subagent` when none runs. */
-  | { type: "session.stopSubagent"; sessionId: string; subagentId: string }
-  /** Run in background (GH-440): moves the running foreground Bash call `toolUseId` to the background (`backgroundTasks()`, Ctrl+B in Claude Code); the turn goes on. Also the running bash mode command whose `bash` part id is `toolUseId` (GH-485): the session is free, the command runs on as a background shell. Errors `unknown_shell` (no foreground task of that call runs), `background_failed`. */
-  | { type: "session.backgroundShell"; sessionId: string; toolUseId: string }
-  /** Allow and retry (GH-711): the tool call `toolUseId` (`denial.by` "classifier" on its part) was denied by the auto mode classifier: arms a one-shot approval for that exact call (same tool and command/input) and sends a follow-up user message that asks Claude to run it again; the part is re-emitted with `denial.allowed`. The approval lives until the call matches, the follow-up's turn ends, Stop, or the CLI closes. Reply `{}`. Errors `unknown_call` (no such denied main-thread call, or already allowed), `unsupported` (OpenCode), `session_not_live`, `external_turn`, `bash_running`. */
-  | { type: "session.allowDenied"; sessionId: string; toolUseId: string }
-  /** Always allow (GH-756): like `session.allowDenied`, and saves the allow rule `denial.rule` of the denied call first: `scope` "session" (this session's CLI and restarts) or "local" (also `.claude/settings.local.json` at the repository root). Only after a throwaway auto mode CLI confirmed it keeps the rule; then sends the follow-up and re-emits the part with `denial.always`. Reply `{}`. Errors: those of `session.allowDenied`, plus `no_rule` (no rule fits this call), `ignored_in_auto` (auto mode would ignore the rule; the message says why), `managed_only`, `check_failed`, `settings_write_failed`, `rule_saved` (the rule is saved, a later step failed: the message says which; the call was not retried), `session_busy` (also: a save for that call runs). */
-  /** The local settings file Always allow with scope "local" writes for this session (the repository root or main checkout; else the session folder). Reply `{ file }`. */
-  | { type: "session.localSettingsFile"; sessionId: string }
-  | { type: "session.alwaysAllowDenied"; sessionId: string; toolUseId: string; scope: "session" | "local" }
-  /** Shells list (GH-442): the tail of background Bash call `toolUseId`'s output file (stdout and stderr merged, at most MAX_BASH_OUTPUT_CHARS chars); reply ShellOutputResult. Error `no_output` (no file known, it lies outside the CLI's task folder, or it is gone). */
-  | { type: "session.shellOutput"; sessionId: string; toolUseId: string }
-  /** Kill (GH-442): stops the running background shell `toolUseId` (`stopTask()`); its task_notification ends it. Also a bash mode command moved to the background (kills its process group). Errors `unknown_shell` (no task of that call runs), `stop_failed`. */
-  | { type: "session.stopShell"; sessionId: string; toolUseId: string }
-  /**
-   * First answer wins; a later one gets `{ settled: false }`. "allow_always" applies `suggestions[ruleIndex]`
-   * (all suggestions when ruleIndex is omitted). `message`: feedback for Claude with "deny".
-   * `updatedInput`: the full tool input to run instead (edit before accept), with "allow"/"allow_always".
-   */
-  | {
-      type: "permission.respond";
-      requestId: string;
-      decision: "allow" | "allow_always" | "deny";
-      ruleIndex?: number;
-      message?: string;
-      updatedInput?: Record<string, unknown>;
-    }
-  /** `answers`: question text -> answer. First answer wins, like permission.respond. `choices`: question text -> the chosen option labels, then the Other text; optional, an Engine that needs the structure of a multi-select answer (OpenCode) uses it, Claude ignores it. */
-  | { type: "question.respond"; requestId: string; answers: Record<string, string>; choices?: Record<string, string[]> }
-  | { type: "models.list"; engine?: Engine; cwd?: string }
-  /** `since`: the `version` of a list the client applied (`""`: none yet); the reply carries a `version` and may be a delta (GH-767). Without `since` the reply is the plain list. */
   | { type: "session.list"; since?: string }
   /** Every session ID this daemon has (live, or a transcript inside its roots), added project or not; the hub's lookup of an unlisted ID (GH-328), which names no ID. Reply SessionIdsResult. */
   | { type: "session.ids" }
@@ -265,30 +57,6 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Sets one Project's entry of `projects.overrides` (`side`: its Side id, `cwd`: its own folder) and keeps every other entry, so two browsers saving different Projects both persist. `overrides` replaces that Project's entry; `null` or an empty object removes it. Same checks as the whole-map patch. Reply SettingsResult, error `bad_settings`; broadcasts `settings_changed`. A daemon that replies `projectPatch` has it; an older one answers `unknown_type`. */
   | { type: "settings.project"; side: string; cwd: string; overrides: ProjectOverrides | null }
   /** GH-622 "I'll be back": upserts the Back mark of an assistant reply. A new mark makes the daemon send the brief turn at once. `remindMs` (a whole number, BACK_REMIND_MIN_MS..BACK_REMIND_MAX_MS) sets the reminder `now + remindMs` on the daemon's clock and re-arms a fired one (Snooze); `null` removes it (Dismiss). Reply `{}`; broadcasts `settings_changed`. Errors bad_request, unknown_session, too_many_marks, back_unsupported (a Side). */
-  | { type: "back.set"; sessionId: string; partId: string; title: string; lastLine?: string; prompt?: string; note?: string; remindMs?: number | null }
-  /** Removes the Back mark (Done). A queued brief turn is removed from the queue; a running one goes on and its answer is dropped. */
-  | { type: "back.done"; sessionId: string; partId: string }
-  /** Refresh or Retry: sends a new brief turn for the mark. Error `brief_busy` while one is queued or running, `unknown_mark`. */
-  | { type: "back.brief"; sessionId: string; partId: string }
-  /** GH-1117 Discussion mode (docs/spec.md "Discussion mode"): one Point of a Discussion on an assistant reply. The first Point of a session creates the Discussion; the Point is an Aside forked at the session's latest fork-safe message, the first prompt carries the anchor. `anchor` absent: the whole reply. Reply `{discussion, point, session, from}`. Errors bad_request, unknown_session, discussion_active (another reply has one), too_many_points, discussion_unsupported (a Side, or an Engine that cannot fork). */
-  | { type: "discussion.point"; sessionId: string; partId: string; title: string; anchor?: DiscussionAnchor; /** The reply text when the Point has no excerpt (cut to DISCUSSION_REPLY_MAX), for the first prompt. */ reply?: string; text: string }
-  /** Done on a Point: the outcome turn runs in the Point's session (status `summarizing`); again on a done Point = regenerate. Reply `{}`. Errors unknown_discussion, unknown_point, discussion_busy. */
-  | { type: "discussion.done"; sessionId: string; id: string; pointId: string }
-  /** The user's edit of a Point's outcome (status `done`). Reply `{}`. */
-  | { type: "discussion.outcome"; sessionId: string; id: string; pointId: string; outcome: string }
-  /** Skip (`skipped: true`) or include a Point; a skipped Point is left out of the announce turn. Reply `{}`. */
-  | { type: "discussion.skip"; sessionId: string; id: string; pointId: string; skipped: boolean }
-  /** Deletes a Point and its Aside; the last Point of an `active` Discussion removes the Discussion. Reply `{}`. */
-  | { type: "discussion.deletePoint"; sessionId: string; id: string; pointId: string }
-  /** End: open Points get their outcome turns in parallel, then one tagged announce turn goes to the owner through the prompt queue. `carry`: the message the user typed (a normal message ends the Discussion). Reply `{}`. Errors unknown_discussion, bad_request. */
-  | { type: "discussion.end"; sessionId: string; id: string; carry?: { text: string; images?: string[] } }
-  /** Cancel send: allowed while `ending` (until the queue item is taken); the Discussion is `active` again. Reply `{carry?}`: the carried text, for the prompt box. */
-  | { type: "discussion.cancelSend"; sessionId: string; id: string }
-  /** Cancel discussion: deletes every Point session and the record; sends nothing. Reply `{}`. */
-  | { type: "discussion.cancel"; sessionId: string; id: string }
-  /** Send update: after a send, one update turn with the Points whose outcome changed since. Reply `{}`. */
-  | { type: "discussion.update"; sessionId: string; id: string }
-  /** Saves (string) or clears (null) the Jira token in secrets.json; write-only. The token belongs to the origin of the Jira URL in effect: the global one, or with `project` the one that Project's overrides set (a Project without its own URL: the global one). Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. */
   | { type: "jira.token"; token: string | null; project?: ProjectRef }
   /** Saves a named Claude token (from `claude setup-token`) in secrets.json; write-only, at most 20. Reply SettingsResult; broadcasts `settings_changed`. Error `bad_settings`. Hub only. */
   | { type: "claude.account.add"; name: string; token: string }
@@ -307,23 +75,6 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Empties the performance store; reply {}. */
   | { type: "perf.clear" }
   /** Sets the SDK custom title (the terminal CLI shows it too). Needs a transcript: a session with no prompt yet has none. */
-  | { type: "session.rename"; sessionId: string; title: string }
-  | { type: "session.archive"; sessionId: string; archived: boolean }
-  /** Removes the transcript. Refused while a turn runs or input is pending: stop it first. */
-  | { type: "session.delete"; sessionId: string }
-  /** Web app Close worker (docs/spec.md "Orchestration"): as `worker_close` for the worker's own coordinator. Reply `{}`; errors not_worker, unknown_worker, unknown_session, held_elsewhere, stop_timeout, has_workers. */
-  | { type: "worker.close"; sessionId: string }
-  /** /btw (docs/spec.md "Aside"): forks the session into an Aside and sends `text` there. Reply AsideOpenResult; errors bad_prompt, unknown_session, aside_unavailable, aside_failed. */
-  | { type: "aside.open"; sessionId: string; text: string }
-  /** Quick compact (docs/spec.md "Quick compact"): digests the session into a new one on the same Engine, or in place (the reply's `session.id` is the source's) when its `quickCompactInPlace` flag is set. A new session archives the source session (at once, or when its background tasks end: reply `source`). Reply QuickCompactResult; errors unknown_session, quick_compact_busy (a turn or background task runs, a terminal CLI has the session open; `message` is the reason), quick_compact_unavailable, quick_compact_failed. */
-  | { type: "session.quickCompact"; sessionId: string }
-  /** Closes the Aside popup: stops its CLI, deletes its transcript and link. Reply `{}`; errors not_an_aside. */
-  | { type: "aside.close"; sessionId: string }
-  /** Keep as session: the Aside becomes a listed Session (link to its owner dropped). Reply `{}`; errors unknown_session, not_an_aside. */
-  | { type: "aside.keep"; sessionId: string }
-  /** Web app Remove worker: as `worker_remove` (session and transcript deleted, link dropped, worktree kept). Reply `{}`; errors not_worker, unknown_worker, held_elsewhere, session_running, has_workers, delete_failed. Broadcasts `sessions.changed`. */
-  | { type: "worker.remove"; sessionId: string }
-  /** Without `path`: the allowlisted roots (of `side`). */
   | { type: "fs.list"; path?: string }
   /**
    * Starts a side (WSL distro, Docker container); replies when it is ready, `side_failed` with the next step for the user otherwise.
@@ -339,9 +90,6 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "ssh.add"; command: string; alias?: string }
   /** "Start with Claude UI" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
   | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
-  | { type: "session.rewindPreview"; sessionId: string; userMessageId: string }
-  | { type: "session.rewind"; sessionId: string; userMessageId: string; mode: RewindMode }
-  /** @-mention autocomplete: fuzzy matches under `cwd` (a session's cwd, inside the roots). */
   | { type: "fs.search"; cwd: string; query: string }
   /** Find in files (docs/spec.md "Wire protocol"): git grep over the cwd's files, one reply FsGrepResult. A new one on the connection cancels the running one; a blank query only cancels. `includeIgnored` undefined: false in a git repository, true elsewhere. */
   | { type: "fs.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }
@@ -477,14 +225,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  carries a user title through the SDK rename, and broadcasts `sessions.changed` (with `handoff: { from, to }` for a
    *  claude-ui record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
    *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
-  | { type: "tui.handoff"; sessionId: string }
-  /** The read-only Transcript of a TUI Session (DESIGN §9): the newest page, or the page before `before` (the oldest part
-   *  id the client holds). `limit` defaults TUI_TRANSCRIPT_PARTS, clamps to 1..TUI_TRANSCRIPT_PARTS_MAX. The reply is
-   *  TuiTranscriptResult; the transcript file is only read (C5). Errors: `session_not_found`, `bad_request` (a bad
-   *  before/limit). */
-  /** The read-only transcript of a TUI Session (`sessionId`) or, for an `externalTui` row (no claude-ui record), of the
-   *  transcript at `cwd`'s project folder. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
+  /** The pasted image of one `[Image #N]` placeholder of a TUI Session's terminal: the Claude CLI's own paste file of this
+   *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), served through `/media`. Works
+   *  for images still in the input line and those already sent (no transcript read). Reply TuiImageResult. Errors:
+   *  `session_not_found`, `not_found`, `bad_request` (n not a positive integer). */
+  | { type: "tui.image"; sessionId: string; n: number }
   /**
    * Status bar: branch and diff size of `cwd` (a session's cwd, inside the roots).
    * `exact` (every git.* message below and `fs.media` / `media.read` with `hash`): refused with `not_git` "Not a repository top" unless `cwd` is its repository's top (an uninitialised submodule folder would answer for the superproject).
@@ -589,51 +335,47 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
   | { type: "worktree.remove"; cwd: string; path: string; expectSafe?: boolean; expect?: { uncommitted: number; ahead: number; ignored?: number }; deleteBranch?: boolean }
-  // MCP servers dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`. `engine`: the Engine of the shown session or new-session tab (absent = the session's own, else claude).
+  // MCP servers dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
   /** Reply McpListResult. */
-  | { type: "mcp.list"; cwd: string; sessionId?: string; engine?: Engine }
+  | { type: "mcp.list"; cwd: string }
   /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. */
-  | { type: "mcp.toggle"; cwd: string; sessionId?: string; engine?: Engine; name: string; enabled: boolean }
+  | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean }
   /** Reply McpListResult. */
-  | { type: "mcp.reconnect"; cwd: string; sessionId?: string; engine?: Engine; name: string }
+  | { type: "mcp.reconnect"; cwd: string; name: string }
   /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
-  | { type: "mcp.authenticate"; cwd: string; sessionId?: string; engine?: Engine; name: string }
+  | { type: "mcp.authenticate"; cwd: string; name: string }
   /** The redirect URL pasted from a browser that could not reach the CLI's callback port. */
-  | { type: "mcp.oauthCallback"; cwd: string; sessionId?: string; engine?: Engine; name: string; callbackUrl: string }
+  | { type: "mcp.oauthCallback"; cwd: string; name: string; callbackUrl: string }
   /** HTTP/SSE servers only. */
-  | { type: "mcp.clearAuth"; cwd: string; sessionId?: string; engine?: Engine; name: string }
+  | { type: "mcp.clearAuth"; cwd: string; name: string }
   /** `claude mcp add --scope <scope>`; running sessions do not get it. Broadcasts `config.changed`. */
-  | { type: "mcp.add"; cwd: string; engine?: Engine; name: string; scope: ConfigScope; config: McpAddConfig }
+  | { type: "mcp.add"; cwd: string; name: string; scope: ConfigScope; config: McpAddConfig }
   /** `claude mcp remove --scope <scope>`; running sessions keep it until restarted. Broadcasts `config.changed`. */
-  | { type: "mcp.remove"; cwd: string; engine?: Engine; name: string; scope: ConfigScope }
-  // "Slash commands" dialog (docs/spec.md "Config dialogs"): the live query of `sessionId` when it has one, else the config query of `cwd`.
+  | { type: "mcp.remove"; cwd: string; name: string; scope: ConfigScope }
+  // "Slash commands" dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
   /** `getSkillsDialog()`; reply SkillsResult (empty when the CLI does not support it). */
-  | { type: "skills.list"; cwd: string; sessionId?: string; engine?: Engine }
+  | { type: "skills.list"; cwd: string }
   /** `claude edit-skill-overrides --json`, then `reloadSkills()` and a poll until the row shows `state`; reply SkillsSetStateResult. Broadcasts `config.changed`. */
-  | { type: "skills.setState"; cwd: string; sessionId?: string; engine?: Engine; name: string; state: SkillState; handles?: SkillHandles }
-  // Manage Plugins dialog (docs/spec.md "Config dialogs: plugins"): `claude plugin …` in `cwd`; each write then reloads plugins in
-  // every live query and broadcasts `config.changed` (kind plugins). `engine`: the Engine of the shown session or new-session tab (absent = claude); OpenCode edits the plugin list of the project's opencode.json.
+  | { type: "skills.setState"; cwd: string; name: string; state: SkillState; handles?: SkillHandles }
+  // Manage Plugins dialog (docs/spec.md "Config dialogs: plugins"): `claude plugin …` in `cwd`; each write broadcasts `config.changed` (kind plugins).
   /** Reply PluginsListResult. */
-  | { type: "plugins.list"; cwd: string; engine?: Engine }
+  | { type: "plugins.list"; cwd: string }
   /** Reply PluginWriteResult. */
-  | { type: "plugins.install"; cwd: string; engine?: Engine; pluginId: string; scope: ConfigScope }
+  | { type: "plugins.install"; cwd: string; pluginId: string; scope: ConfigScope }
   /** `scope`: the installed row's (the CLI uninstalls from user scope otherwise). */
-  | { type: "plugins.uninstall"; cwd: string; engine?: Engine; pluginId: string; scope?: PluginScope }
-  | { type: "plugins.setEnabled"; cwd: string; engine?: Engine; pluginId: string; enabled: boolean }
+  | { type: "plugins.uninstall"; cwd: string; pluginId: string; scope?: PluginScope }
+  | { type: "plugins.setEnabled"; cwd: string; pluginId: string; enabled: boolean }
   /** Reply PluginUpdateResult. */
-  | { type: "plugins.update"; cwd: string; engine?: Engine; pluginId: string; scope: PluginScope }
+  | { type: "plugins.update"; cwd: string; pluginId: string; scope: PluginScope }
   /** `reloadPlugins()` in every live query; reply ReloadResult. */
-  | { type: "plugins.reload"; cwd: string; engine?: Engine }
-  /** Closes the session's live query; its next prompt resumes the transcript in a new CLI. */
-  | { type: "plugins.restart"; cwd: string; engine?: Engine; sessionId: string }
-  /** Reply MarketplacesResult. */
-  | { type: "marketplace.list"; cwd: string; engine?: Engine }
+  | { type: "plugins.reload"; cwd: string }
+  | { type: "marketplace.list"; cwd: string }
   /** `source`: GitHub repo, URL or path. Reply `{}`. */
-  | { type: "marketplace.add"; cwd: string; engine?: Engine; source: string }
+  | { type: "marketplace.add"; cwd: string; source: string }
   /** Uninstalls its plugins too. Reply PluginWriteResult. */
-  | { type: "marketplace.remove"; cwd: string; engine?: Engine; name: string }
+  | { type: "marketplace.remove"; cwd: string; name: string }
   /** Refreshes its catalog. Reply `{}`. */
-  | { type: "marketplace.update"; cwd: string; engine?: Engine; name: string }
+  | { type: "marketplace.update"; cwd: string; name: string }
   // Addons (docs/spec.md "Addons"): Hub only, never routed to a Side. Each write broadcasts `config.changed` (kind addons, cwd "").
   /** Reply AddonsListResult. Re-reads local-folder addons. */
   | { type: "addons.list" }
@@ -722,55 +464,38 @@ export type EditsResult = { parts: PosPart[] };
 export type ArtifactsResult = { parts: PosPart[] };
 
 export type ServerMessage =
-  | Event
   | { type: "reply"; reqId: string; result: unknown }
-  /** The first message on every connection (before `plan_usage`): this daemon's persistent identity (`<config dir>/daemon-id`) and the epoch of its event log. A side daemon's hello is not relayed by the Hub. */
+  /** The first message on every connection: this daemon's persistent identity (`<config dir>/daemon-id`). A side daemon's hello is not relayed by the Hub. */
   | { type: "daemon_hello"; daemonId: string; logEpoch: string }
   /** A watched file changed on disk; `path` as given in `fs.watch`, `mtime` 0 when it was deleted. */
   | { type: "fs.changed"; path: string; mtime: number }
-  /** Sent to every connection after a rename, archive, delete, project open or project remove, worktree create or remove: refetch `session.list`. `deleted`: drop that session. `handoff`: the conversation moved to another
-   *  owning driver (GH-17); `from` is the old Session ID and `to` the new one, so a client re-keys an open tab and the
-   *  URL hash in place instead of closing it. Both rows are listed until this frame arrives. */
-  | { type: "sessions.changed"; deleted?: string; handoff?: { from: string; to: string } }
+  /** Sent to every connection after a rename, delete, project open or project remove, worktree create or remove, TUI state change: refetch `session.list`; `deleted`: drop that session. */
+  | { type: "sessions.changed"; deleted?: string }
   /** One session's hits of a running `sessions.search`; `reqId` is the search request's. */
   | ({ type: "sessions.search.result"; reqId: string } & SessionSearchHits)
   /** Progress of a running `project.clone` (`reqId` is the clone request's): `line` is git's last progress line, `phase` and `percent` when it names them. At most 5 per second. */
   | { type: "project.clone.progress"; reqId: string; line: string; phase?: string; percent?: number }
-  /** Plan usage, not a session event: on connect and on each change. `usage` null: no plan limits (API key, Bedrock, Vertex). */
-  | { type: "plan_usage"; usage: PlanUsage | null }
-  /** Plan usage of one Claude account (GH-900): `key` = `""` Default, `"cli"` (CLI login) or a token account id. One per account in use, on connect and on each change; `plan_usage` stays the global account's. */
-  | { type: "account_usage"; key: string; usage: PlanUsage | null }
   /** Output of an attached terminal. */
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number }
-  /** The reply of tui.attach: `scrollback` is the newest RingBuffer snapshot as base64 (raw PTY bytes are not UTF-8-safe, so TUI
-   * output is base64, unlike the Shell Terminal's UTF-8 strings), then this connection's live `terminal.output` frames stream as
-   * they arrive. `terminalId` is the Attach PTY id for `terminal.input` / `terminal.resize`. */
+  /** The reply of tui.attach: `scrollback` is the newest RingBuffer snapshot as base64 followed by this connection's live terminal.output frames. */
   | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string }
-  /** The TUI session's state (R13): `state` is the base state derived from hooks and process liveness, `running` / `needs_input` /
-   * `idle` / `exited`; `attached`: this session has subscribers now (an overlay badge only, never the base state);
-   * `activity`: the latest hook event summary, when known; `hooks`: the hook channel's health for this pane ("unknown" on an
-   * older daemon). SessionEnd leads `exited`; the 500 ms pane poll is the safety net. Sent on state transitions and on attach. */
+  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health. */
   | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" }
-  /** A Permission Card from the PermissionRequest hook (DESIGN section 10.1, the M2 semantic side channel): the TUI shows its own
-   * dialog; this card is read-only display. `permission.resolved` follows with the outcome. */
+  /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
   | { type: "permission"; sessionId: string; card: PermissionCard }
-  /** The outcome of one permission request: `decision` "allow" (the TUI allowed it) or "deny"; "timeout" when nothing answered in
-   * time. Closes the matching `permission` card. */
+  /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
   | { type: "permission.resolved"; sessionId: string; cardId: string; decision: "allow" | "deny" | "timeout" }
-  /** The session's Transcript file changed on disk (mtime or a new file): a client showing a transcript timeline refetches it
-   * (DESIGN section 9). TUI semantics come only from the Transcript, never from the screen (C2). */
+  /** The session's Transcript file changed on disk (mtime or a new file): a client showing a transcript timeline refetches it (DESIGN section 9). */
   | { type: "transcript.changed"; sessionId: string }
-  /** To every connection when OpenCode read a changed provider set (after a login or logout): its model list is stale. */
-  | { type: "opencode.providersChanged" }
   /** To every connection of this daemon after `settings.set`. */
   | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
-  /** On connect: this daemon runs older code than is on disk (a source checkout changed after the start, or a newer install waits for a restart). `note` says which. */
+  /** On connect: this daemon runs older code than is on disk. `note` says which. */
   | { type: "daemon_stale"; note: string }
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
   | { type: "daemon_slept"; at: number; gapMs: number }
-  /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: set when plugins were reloaded: the sessions whose reload failed (empty: none; restart banners then clear). */
+  /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
   /** A newer claude-ui is on npm: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
@@ -792,66 +517,16 @@ export type UpdateRestartResult = { waitingFor: number };
 
 /** `messageId`: a prompt's transcript uuid, an answer's API message id. `snippet`: at most ~120 chars around the first match, redacted. */
 export type SearchHit = { messageId: string; role: "user" | "assistant"; snippet: string };
-export type SessionSearchHits = { sessionId: string; cwd: string; title: string; /** The sidebar list the conversation belongs to (I6): search stays global and labels it. */ kind?: "tui" | "sdk"; hits: SearchHit[] };
+export type SessionSearchHits = { sessionId: string; cwd: string; title: string; hits: SearchHit[] };
 /** `stopped`: why the scan ended before the last transcript: cap of sessions, time or byte budget, or a newer search. */
 export type SessionsSearchResult = { scannedFiles: number; scannedBytes: number; ms: number; firstMs?: number; stopped?: "sessions" | "time" | "bytes" | "canceled" };
 export const MIN_SEARCH_CHARS = 2;
 export const MAX_SEARCH_CHARS = 200;
-
-export type CreateResult = { session: SessionInfo };
-/** `from`: the Aside question's user_text part id: the popup subscribes from it (only the Aside's own messages). */
-/** Reply of `session.prompt`: `local` = the Engine ran the text as one of its own commands and echoes nothing. */
-/** `draft`: the prompt `/undo` took back (its shown text and image URLs); only the client that sent `/undo` gets it. */
-export type PromptResult = {
-  local?: true;
-  draft?: { text: string; images: string[] };
-  /** The prompt was NOT sent: the session's cache is cold and its context large (`tokens` now, `cap` the digest estimate); the user picks Compact and send or Send. */
-  cold?: { tokens: number; cap: number };
-  /** The prompt was sent after a Quick compact in place (`tokens` of the digest), or after the compact was refused (`skipped`: the reason). */
-  compacted?: { tokens: number; summarised: boolean } | { skipped: string };
-};
-export type AsideOpenResult = { session: SessionInfo; title: string; from: string };
-/** discussion.point reply: the Discussion and Point as stored, the Point's Aside session and `from` (the id of its first `user_text`, as `AsideOpenResult`). */
-export type DiscussionPointResult = { discussion: Discussion; point: DiscussionPoint; session: SessionInfo; from: string };
-/** Reply of `session.quickCompact`: the new session, the digest's size (~chars/4) and whether a model condensed the oldest part. */
-/** `fallback`: the Engine compacts in place, but could not here (e.g. an untested OpenCode version): why `session` is a new one. */
-/** `source` (new-session results only): what became of the source session: `archived` (no background task: archived now), `waiting` (a background task runs: the daemon archives it when the last one ends). Absent: the archive failed, the source stays listed. */
-export type QuickCompactResult = { session: SessionInfo; tokens: number; summarised: boolean; fallback?: string; source?: "archived" | "waiting" };
-/**
- * `logEpoch` differs from the one the client sent: its store belongs to an earlier daemon run and the events are a full replay.
- * `seq`: the last event seq when `session` was read; the replayed events up to it are older than `session`.
- */
-/** `title`: as `session.list` titles the session, for a tab opened before (or without) the list. */
-/** `planDirs`: the folders the session's CLI keeps plan files in (absolute), to find the plan of an ExitPlanMode call written there. */
-/** `catchUp` (replay reply, no snapshot; absent from an older daemon): the latest head events (state, commands, todos, ...) as of `seq`, the unread `attentionSeq`, and `replayTo`, the seq of the last event the replay will send up to `seq` (`sinceSeq` when none). The replay skips the head events that `heads` supersedes, so the client applies the current state first, then the buffered replay at once at `replayTo` (GH-1192). */
-export type CatchUp = { heads: Event[]; attentionSeq: number; replayTo: number };
-export type SubscribeResult = { logEpoch: string; seq: number; session: SessionInfo; title: string; snapshot?: SnapshotWire; catchUp?: CatchUp; planDirs?: string[] };
-/** session.setModel, session.setPermissionMode, session.setEffort, session.setAgent. */
-export type SetModelResult = { session: SessionInfo };
-/** opencode.status: `missing` no binary, `old` below OPENCODE_MIN (major 1) or OPENCODE2_MIN (major 2), `failed` the last start failed, `stopped` found and not started, `running`. `major`: the OpenCode major version of the binary (absent when none was read). */
-export type OpenCodeStatus = { state: "running" | "stopped" | "missing" | "old" | "failed"; version?: string; major?: 1 | 2; path?: string; message?: string };
-export type OpenCodeAuthPrompt = { type: "text"; key: string; message: string; placeholder?: string; when?: { key: string; op: "eq" | "neq"; value: string } } | { type: "select"; key: string; message: string; options: { label: string; value: string; hint?: string }[]; when?: { key: string; op: "eq" | "neq"; value: string } };
-export type OpenCodeAuthMethod = { type: "api" | "oauth"; label: string; prompts?: OpenCodeAuthPrompt[] };
-/** `source`: where the connection comes from; only `api` and `custom` (OAuth, plugin) can be logged out. `unavailable`: why `methods` is empty (OpenCode 2: a login only OpenCode's own app can run). */
-export type OpenCodeProvider = { id: string; name: string; connected: boolean; source?: "env" | "config" | "custom" | "api"; methods: OpenCodeAuthMethod[]; unavailable?: string };
-/** opencode.providers, and the login and logout requests that end with a changed list. */
-export type OpenCodeProvidersResult = { providers: OpenCodeProvider[] };
-/** opencode.login with an OAuth method: open `url`; `auto` = OpenCode finishes by itself, `code` = the user pastes a code. */
-export type OpenCodeLoginStart = { url: string; mode: "auto" | "code"; instructions: string };
-/** session.defaultMode. */
-export type DefaultModeResult = { mode: PermissionMode };
-/** session.commands. */
-export type CommandsResult = { commands: SlashCommand[] };
-/** session.agents. */
-export type AgentsResult = { agents: AgentInfo[]; /** OpenCode subagents for the `@` picker; absent for Claude. */ subagents?: AgentInfo[] };
-export type UploadResult = { path: string };
-/** fs.upload / session.create `draft`: a secret token, 32 random bytes as lowercase hex. */
+/** fs.upload: a secret draft token, 32 random bytes as lowercase hex (unused by TUI-only; kept for the upload endpoint). */
 export const DRAFT_TOKEN = /^[0-9a-f]{64}$/;
 /** fs.upload size cap; the client checks it before reading the file. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-/** permission.respond and question.respond. `settled`: false when the request was already settled (or unknown) and this answer was ignored. */
-export type RespondResult = { settled: boolean };
-export type ModelsResult = { models: ModelInfo[] };
+export type UploadResult = { path: string };
 
 /**
  * WebSocket subprotocols (browsers cannot set headers on a WebSocket): the client offers
@@ -867,17 +542,11 @@ export type SessionIdsResult = { ids: string[] };
  * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
- * `permissionModes`: the modes a new session can start in (permissionModesFor, for the default model).
  */
 export type ListResult = {
   sessions: SessionListItem[];
   projects: string[];
   recentProjects: RecentProject[];
-  permissionModes: PermissionMode[];
-  /** Every Engine of this daemon with its flags and the modes a new session starts with; the new-session tab reads the selected one. Absent (an older daemon): claude only. */
-  engines?: { engine: Engine; capabilities: EngineCapabilities; permissionModes: PermissionMode[] }[];
-  /** A hub with sides: `engines` of each ready side, by side id (a side's daemon may allow other modes, e.g. bypass). The new-session tab of a folder of that side reads its entry; absent: use `engines`. */
-  sideEngines?: Record<string, NonNullable<ListResult["engines"]>>;
   /** A daemon with sides (WSL distros, Docker containers): every side, this daemon's own ("local": Windows, Linux or macOS) first. Absent: no sides. */
   sides?: SideInfo[];
   /**
@@ -922,7 +591,7 @@ export type WorktreeBranchesResult = { branches: BranchRow[]; defaultBase: strin
 export type JiraTicket = { key: string; type: string; summary: string; status: string };
 export type JiraSearchResult = { tickets: JiraTicket[] };
 /** Why a worktree cannot be removed now. */
-export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_running" | "workers_running" | "removing" | "contains_worktree";
+export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_running" | "removing" | "contains_worktree";
 /**
  * `uncommitted`: changed and untracked files (ignored not); `untracked`: the untracked part of it; `commits`: commits only this worktree's branch
  * (or detached HEAD) holds, 0 when the branch is kept (not a Created branch); `ahead`: commits of HEAD in neither the base branch nor the upstream
@@ -1067,32 +736,29 @@ export type TerminalListResult = { terminals: TerminalInfo[] };
 /** `buffer`: the last output (capped), to replay into a fresh view. */
 export type TerminalAttachResult = { buffer: string };
 
-/** tui.create: the session as created (SessionInfo with `mode: "tui"`, DESIGN section 4.1); `terminalId` is `tui:<sessionId>`.
+/** tui.create: the session as created (SessionInfo); `terminalId` is `tui:<sessionId>`.
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the
  * tui.create comment). */
-export type TuiCreateResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
+export type TuiCreateResult = { session: SessionInfo };
 /** tui.restart: the restarted session (the same shape as TuiCreateResult; the same Session ID, `state` running).
  * `resumed: false` only when the request passed `fresh`, which starts a new conversation on purpose (API-only; no web UI
  * action sends it). A Resume that finds no transcript is refused with `no_transcript` and the row stays exited.
  * Errors: `session_not_found`, `not_exited`, `no_transcript`, `tmux_missing`, `claude_missing`, `cwd_not_allowed`,
  * `tmux_failed` (see the tui.restart comment). */
-export type TuiRestartResult = { session: SessionInfo & { mode: "tui"; terminalId?: string }; resumed: boolean };
-/** tui.close: the closed session (the same shape as TuiCreateResult; the same Session ID; the wire row is the exited one:
- * `state` idle, `tuiState` "exited"). Errors: `session_not_found`, `not_running`, `tmux_failed` (see the tui.close comment). */
-export type TuiCloseResult = { session: SessionInfo & { mode: "tui"; terminalId?: string } };
+export type TuiRestartResult = { session: SessionInfo; resumed: boolean };
+/** tui.close: the closed session (the same shape as TuiCreateResult; the same Session ID; its state is `exited`).
+ * Errors: `session_not_found`, `not_running`, `tmux_failed` (see the tui.close comment). */
+export type TuiCloseResult = { session: SessionInfo };
 /** tui.attach: `sessionId` as sent, `terminalId` for input/resize, `scrollback`: base64 RingBuffer snapshot (see the
  * tui.attach.result comment). Errors: `session_not_found`. */
 export type TuiAttachResult = { sessionId: string; terminalId: string; scrollback: string };
-/** tui.handoff: the Claude Session ID the conversation continues in (the SDK row's id). A terminal record is gone and
- *  the persisted Session kind is `sdk` when this replies; for an external conversation the id is the request's own
- *  Claude Session ID. Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy` (see the
- *  tui.handoff comment). */
-export type TuiHandoffResult = { sessionId: string };
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
  *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
 export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string };
+/** tui.image: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.image. */
+export type TuiImageResult = FsMediaResult;
 /** tui.transcript's default page size, and its clamp. */
 export const TUI_TRANSCRIPT_PARTS = 100;
 export const TUI_TRANSCRIPT_PARTS_MAX = 300;
@@ -1210,8 +876,7 @@ export type GitRemote = { output: string; refs: string | null };
 export type GitCommitted = { hash: string; output: string; refs: string | null; /** `push` was asked: `git.branch` data of HEAD's branch (the push dialog). */ push?: GitBranchInfo };
 /** `committed` is null outside a git work tree. */
 /** `truncated`: the diff in the prompt was cut (the file list was complete). */
-/** `engine`: the Engine that wrote the message. `fellBack`: Claude failed on its login and OpenCode wrote it (GH-984). */
-export type GitCommitMessageResult = { message: string; truncated?: true; engine?: Engine; fellBack?: true };
+export type GitCommitMessageResult = { message: string; truncated?: true };
 export type GitCommitFilesResult = { committed: GitCommitted | null };
 /** A file a rollback acts on: `A` added or untracked, `D` deleted, `R` renamed (`path` the new name), `M` the rest. */
 export type GitRollbackFile = { path: string; kind: "M" | "D" | "R" | "A"; oldPath?: string };
@@ -1277,14 +942,7 @@ export const GIT_LOG_MAX_LIMIT = 500;
 
 /** Where an MCP server (or plugin setting) is saved; Claude Code's term. local: this project, private; user: all projects; project: `.mcp.json`. */
 export type ConfigScope = "local" | "user" | "project";
-/** App-wide settings (settings.json in the daemon config dir). A later setting is one more field here, in the daemon's `DEFAULTS` and `CHECKS`. */
-/** `orchestration.workerMode`: the permission mode of a new worker when the coordinator names none; `coordinator` = the coordinator's own mode. */
-export const WORKER_MODES = ["coordinator", "default", "acceptEdits", "plan", "auto"] as const;
-export type WorkerModeSetting = (typeof WORKER_MODES)[number];
-/** `sessions.defaultMode` values: the mode of a new session when Claude settings set no `permissions.defaultMode`. */
-export const SESSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
-/** `sessions.coldCacheCompact` values: what a prompt to a session with a cold prompt cache does (any context size) (docs/spec.md "Quick compact" › "Cold cache"). */
-export const COLD_CACHE_COMPACT_MODES = ["ask", "always", "never"] as const;
+/** App-wide settings (settings.json in the daemon config dir). A later setting is one more field here, in the daemon's `DEFAULTS` and `CHECKS`. TUI-only (ADR-0011): SDK sessions, engines, orchestration, usage, back marks and discussions are gone; old fields are ignored on read and dropped on the next save. */
 /** `git.autoRepositoryDetection` values (VS Code's git extension). */
 export const AUTO_REPOSITORY_DETECTION = [true, false, "subFolders", "openEditors"] as const;
 /** Custom name and icon of a project or a side (GH-515). `icon`: emoji text, or a png/webp/jpeg data URL (no svg). */
@@ -1308,128 +966,33 @@ export const APP_ICON_PX = 512;
 export const APP_ICON_MAX = 300_000;
 /** The app name when `Settings.app.name` is "". */
 export const APP_NAME_DEFAULT = "Claude UI";
-/** GH-622: a user mark on one assistant reply (docs/spec.md "I'll be back"). Times are the daemon's clock, in ms. */
-export type BackMark = {
-  /** The marked `assistant_text` part id (`<message id>:<index>`). */
-  partId: string;
-  at: number;
-  /** First line of the reply, sent by the client. */
-  title: string;
-  /** Last line of the reply and first line of the turn's user prompt (client-sent), for the brief written without the model. */
-  lastLine?: string;
-  prompt?: string;
-  note?: string;
-  /** The interval the user typed (Snooze reuses it) and the moment it ends. */
-  remindMs?: number;
-  remindAt?: number;
-  /** The reminder fired at this time. */
-  remindedAt?: number;
-  /** The answer of the last brief turn. */
-  brief?: { text: string; at: number };
-  briefState?: "queued" | "running" | "failed";
-  briefError?: string;
-};
-export const BACK_TEXT_MAX = 200;
-export const BACK_NOTE_MAX = 280;
-export const BACK_BRIEF_MAX = 4000;
-export const BACK_MARKS_MAX = 200;
-export const BACK_REMIND_MIN_MS = 60_000;
-export const BACK_REMIND_MAX_MS = 7 * 86_400_000;
-/** First line of the brief turn's prompt; the web app folds a user_text that starts with it. */
-export const BACK_TAG = /^<claude-ui-brief part="([^"]+)"\/>$/;
-/** GH-1117: where a Point's excerpt sits in the reply text (a W3C text-quote selector over the reply's `textContent`). */
-export type DiscussionAnchor = { quote: string; prefix: string; suffix: string };
-export type DiscussionPoint = {
-  id: string;
-  at: number;
-  /** Absent: the whole reply. */
-  anchor?: DiscussionAnchor;
-  /** The Point's Aside session. */
-  sessionId: string;
-  /** The id of the Point's first `user_text` (its timeline starts there; the popup shows only the Point's own messages). */
-  from?: string;
-  /** The first line of the user's question, for lists. */
-  title: string;
-  status: "open" | "summarizing" | "done" | "skipped" | "failed";
-  outcome?: string;
-  outcomeAt?: number;
-  error?: string;
-  /** The outcome text of the last sent turn; `outcome !== sentOutcome` = edited since sent. */
-  sentOutcome?: string;
-};
-export type Discussion = {
-  id: string;
-  /** The `assistant_text` part id of the reply. */
-  partId: string;
-  at: number;
-  /** First line of the reply, like `BackMark.title`. */
-  title: string;
-  state: "active" | "ending" | "sent";
-  points: DiscussionPoint[];
-  /** The message the user typed while ending (a normal message ends the Discussion). */
-  carry?: string;
-  sentAt?: number;
-  updates?: number;
-  notice?: string;
-};
-export const DISCUSSION_QUOTE_MAX = 300;
-export const DISCUSSION_REPLY_MAX = 4000;
-export const DISCUSSION_CONTEXT_MAX = 32;
-export const DISCUSSION_OUTCOME_MAX = 1000;
-export const DISCUSSION_CARRY_MAX = 20_000;
-export const DISCUSSION_POINTS_MAX = 20;
-export const DISCUSSION_MAX = 100;
-/** First line of the announce turn's prompt (owner session); the web app folds a user_text that starts with it. `update`: the number of this update turn. */
-export const DISCUSSION_TAG = /^<claude-ui-discussion id="([^"]+)" points="(\d+)"(?: update="(\d+)")?\/>$/;
-/** First line of an outcome turn's prompt (Point session). */
-export const OUTCOME_TAG = /^<claude-ui-outcome point="([^"]+)"\/>$/;
-/** First line of a Point's first prompt (Point session). */
-export const POINT_TAG = /^<claude-ui-point id="([^"]+)"\/>$/;
 
-/** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. Applied by the daemon that owns the Project's Sessions (docs/spec.md "Project settings"). */
+/** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
 export type ProjectOverrides = {
-  engine?: Engine;
-  /** A model of the Project's effective Engine (`ModelInfo.value`). */
-  model?: string;
-  effort?: Effort;
-  /** New-Session Permission mode; wins over the Claude settings files. Never above what the daemon offers (`bypassPermissions` needs its flag). */
-  mode?: (typeof SESSION_MODES)[number];
   /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
   account?: string;
-  inlineTask?: { model?: string; openCodeModel?: string };
-  /** Commit message generator of the Project (GH-984); a field not set inherits `git.commitMessage*`. */
-  commitMessage?: { engine?: Engine; model?: string; openCodeModel?: string };
+  /** Commit message generator of the Project; a field not set inherits `git.commitMessageModel`. */
+  commitMessage?: { model?: string };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
 };
 /** A Project as `projects.overrides` keys it: its Side id and its own folder (never a Worktree path). */
 export type ProjectRef = { side: string; cwd: string };
-/** The Engine, model and effort of the last session created in a Project (Settings `projects.lastUsed`); an absent `model`/`effort` is Default. */
-export type LastUsed = { engine: Engine; model?: string; effort?: Effort };
-/** Most Side ids in `projects.overrides` (and in `projects.lastUsed`). */
+/** Most Side ids in `projects.overrides`. */
 export const PROJECT_OVERRIDES_SIDES_MAX = 20;
-export type Settings = { orchestration: { enabled: boolean; /** Live workers of one root coordinator's tree, every depth, plus its worker_start calls in flight. */ workerCap: number; workerMode: WorkerModeSetting; /** Off: a worker's finished and error notify nobody but its coordinator; a worker's permission request or question still notifies the user. */ workerNotifications: boolean; /** GH-574: a worker whose turn ends settled loses its CLI (worker_send resumes it). */ closeFinished: boolean }; /** New session mode when Claude settings set none; `auto` on a model without auto support runs in `default`. */ sessions: { defaultMode: (typeof SESSION_MODES)[number]; /** The Engine of the last session created: the new-session tab starts with it. */ engine: Engine; /** A prompt to a session whose cache has expired: Ask (offer Quick compact), Always (compact, then send, the default), Never. Any context size. */ coldCacheCompact: (typeof COLD_CACHE_COMPACT_MODES)[number] }; /** OpenCode engine (docs/spec.md "OpenCode engine"): `path` of its binary, "" = look it up on PATH. */ opencode: { path: string }; usageLimit: { autoContinue: boolean }; focus: { /** Claude predicts the next prompt after a turn (SDK promptSuggestions); applies to sessions started or resumed after the change. */ nextForYou: boolean }; notifications: { desktop: boolean };
+export type Settings = {
+  notifications: { desktop: boolean };
   /** Keep computer awake (GH-523): the Hub holds an OS sleep inhibitor while a session runs. */
   power: { keepAwake: boolean };
   /** Performance monitor (GH-272): measures the daemon; off stops every observer and the sampling. */
   performance: { monitor: boolean };
-  /** Claude in Chrome (GH-514): new non-worker sessions run the CLI with --chrome; applies when a session's query (re)starts. */
-  chrome: { enabled: boolean };
-  /** Inline visualizations (GH-690): the visualize skill is loaded into the CLI and ```visualize fences render in a sandboxed frame; applies when a session's query (re)starts. */
-  chat: { visualize: boolean };
-  /** Agent terminal access (GH-709): the session's agent may list, read and run commands in the open terminals of its project (the claude-ui MCP server's terminal tools). Read at each query start. */
-  terminalAccess: { enabled: boolean };
-  /** Inline tasks (GH-734): the claude-ui MCP server's `inline_task` tool runs a mid-size task on a small model with minimized context. `model`: Claude model (alias or id); `openCodeModel`: `provider/model`, "" = OpenCode's small model, else the session's model. A run has no turn limit unless the call sets `maxTurns`. Enabled is read at each query start. */
-  inlineTask: { enabled: boolean; model: string; openCodeModel: string };
-  /** Fork subagents (GH-718), Claude sessions only: the agent may start a subagent as a fork (it inherits the conversation, only its result returns). On sets the CLI's fork gate and the fork guidance (the claude-ui MCP server's `fork` group); off turns both off. Read at each query start. */
-  fork: { enabled: boolean };
-  /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. */
+  /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. Injected into the environment of a newly started TUI Session. */
   claude: { account: string };
   /** Local history (GH-565): `exclude` globs (matched on the absolute path with / separators) are never stored. */
   history: { enabled: boolean; exclude: string[] };
   /** Ticket tab of the Create worktree modal (GH-447): one Jira connection; `email` for Cloud only; the token is in secrets.json, never here. */
   jira: { url: string; email: string; template: string; /** Ticket filter: the JQL of the Ticket tab's list and text search; "" = my open tickets. */ jql: string };
-  /** Settings › Files & Git (VS Code's git extension settings, same names and values). The scan depth (1), the submodule limit (10) and opening a repository in parent folders (always) are constants (GH-1078). */
+  /** Settings › Files & Git (VS Code's git extension settings, same names and values). */
   git: {
     autoRepositoryDetection: boolean | "subFolders" | "openEditors";
     repositoryScanIgnoredFolders: string[];
@@ -1443,14 +1006,8 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
     commitMessageInstruction: string;
     /** Per project (key: project cwd) instruction; wins over `commitMessageInstruction`. Value 1..COMMIT_INSTRUCTION_MAX chars. A patch replaces the whole map. */
     commitMessageInstructions: Record<string, string>;
-    /** GH-668: the daemon keeps one Haiku process ready for Generate (faster start, one idle process). Default off. */
-    commitMessageWarm: boolean;
-    /** GH-984: the Engine that writes the commit message. Default `claude`. */
-    commitMessageEngine: Engine;
-    /** Claude alias or id for Generate. 1..200 chars. Default `haiku`. */
+    /** Claude alias or id for Generate (one-shot `claude -p`). 1..200 chars. Default `haiku`. */
     commitMessageModel: string;
-    /** `provider/model` for Generate on OpenCode, also the fallback when Claude is not logged in; `""` = not set. */
-    commitMessageOpenCodeModel: string;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
@@ -1462,22 +1019,15 @@ export type Settings = { orchestration: { enabled: boolean; /** Live workers of 
     roots: string[];
     tailscale: boolean;
     lan: boolean;
-    allowBypass: boolean;
     updateCheck: boolean;
     osNotify: boolean;
     /** Open the browser at start. */
     open: boolean;
   };
-  /** The app icon and name shared by every browser (tab and installed app); served at /app-icon and in /manifest.webmanifest. */
-  /** GH-622 "I'll be back": Back marks per session ID. Written only by back.set, back.done and back.brief (settings.set refuses it). */
-  back: { marks: Record<string, BackMark[]> };
-  /** GH-1117 Discussion mode: Discussions per owner session ID. Written only by discussion.* (settings.set refuses it). */
-  discussion: { byOwner: Record<string, Discussion[]> };
   /** GH-646: the user's own editor for "Open in <name>". `command`: one line, program then arguments, `"..."` groups; `{path}` and `{root}` are replaced, else the paths are appended. `name`: menu label, "" = the program name. Only a browser on the daemon machine may change it. */
   editor: { command: string; name: string };
   /** Overrides per Project, keyed by Side id (`local` = the daemon that stores it, `wsl:<distro>`, `ssh:<alias>`, `docker:<name>`), then Project cwd. A Side receives only its own entries as `local`, without `account`. `settings.set` replaces the whole map, `settings.project` sets one Project's entry. */
-  /** `lastUsed`: the last choice per Project, keyed like `overrides` (a local Worktree's session counts for its Project); written by the daemon at session.create only (settings.set refuses it), never sent to a Side; the new-session tab's fallback under the overrides. Absent from an older daemon. */
-  projects: { overrides: Record<string, Record<string, ProjectOverrides>>; lastUsed?: Record<string, Record<string, LastUsed>> };
+  projects: { overrides: Record<string, Record<string, ProjectOverrides>> };
   app: { /** "" = the built-in icon; else an emoji (≤ LABEL_EMOJI_MAX) or a data:image/(png|webp|jpeg);base64 URL of a square APP_ICON_PX image (≤ APP_ICON_MAX). */ icon: string; /** "" = "Claude UI"; else 1..LABEL_NAME_MAX chars, no control characters, not only whitespace. */ name: string };
 };
 export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
@@ -1526,7 +1076,7 @@ export type PerfDaemon = {
   cost: { ownMs: number; wallMs: number };
 };
 export type PerfReport = { daemon: PerfDaemon };
-export type ConfigKind = "mcp" | "plugins" | "skills" | "addons" | "models";
+export type ConfigKind = "mcp" | "plugins" | "skills" | "addons";
 /** `McpServerStatus.status` of the SDK. */
 export type McpStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled";
 /**
@@ -1543,17 +1093,16 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-/** `applied` false: saved, but the Engine loads it when the sessions of the folder are idle (OpenCode). Absent = applied. */
-export type McpListResult = { servers: McpServerInfo[]; applied?: boolean };
+export type McpListResult = { servers: McpServerInfo[] };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
-export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean; /** OpenCode on a browser from the daemon machine: OpenCode opened the sign-in tab itself (no `authUrl`, nothing to paste). */ opened?: boolean };
+export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
 export type McpAddConfig =
   | { transport: "stdio"; command: string; args: string[]; env: string[] }
   | { transport: "http" | "sse"; url: string; headers: string[] };
 
 /** Claude Code's `skillOverrides` values; the dialog labels them On / Name only / User only / Off. OpenCode's `permission.skill` actions: `allow` = On, `ask` = Ask, `deny` = Off. */
-export type SkillState = "on" | "name-only" | "user-invocable-only" | "off" | "ask";
+export type SkillState = "on" | "name-only" | "user-invocable-only" | "off";
 /** `get_skills_dialog` `handles` as the CLI sends it (snake_case), passed back unchanged to `edit-skill-overrides`. */
 export type SkillHandles = { unqualified_name?: string; aliases?: string[]; bare_name_reserved?: boolean };
 /**
@@ -1592,8 +1141,7 @@ export type PluginsListResult = { installed: InstalledPlugin[]; available: Avail
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };
-/** `applied: false` (OpenCode): saved, but the folder was busy so it is not loaded yet. */
-export type PluginWriteResult = { reload: ReloadResult; applied?: boolean };
+export type PluginWriteResult = { reload: ReloadResult };
 export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_consent" | "not_installed" | "not_found" | "network" | "other";
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };

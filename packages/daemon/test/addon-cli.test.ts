@@ -9,14 +9,13 @@ import { parseCli, type Cli } from "../src/cli.ts";
 import { request } from "../src/ctl/connect.ts";
 import { runClient } from "../src/ctl/commands.ts";
 import { createDaemon } from "../src/server.ts";
-import { fakeQuery } from "./fake-query.ts";
 
 const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
 const token = "t0ken-for-addon-cli-tests_abcdefghijklmnopqrstuvwxyz";
 const dir = tmp("cu-acfg-");
 writeFileSync(join(dir, "token"), token + "\n", { mode: 0o600 });
 const webRoot = tmp("cu-aweb-");
-const daemon = createDaemon({ webRoot, roots: [webRoot], query: fakeQuery as never, token, uploadDir: join(tmp("cu-aup-"), "u"), addonsDir: join(tmp("cu-aadd-"), "addons") });
+const daemon = createDaemon({ webRoot, roots: [webRoot], token, uploadDir: join(tmp("cu-aup-"), "u"), addonsDir: join(tmp("cu-aadd-"), "addons") });
 await new Promise<void>((r) => daemon.listen(0, "127.0.0.1", r));
 const port = (daemon.address() as AddressInfo).port;
 afterAll(() => void daemon.close());

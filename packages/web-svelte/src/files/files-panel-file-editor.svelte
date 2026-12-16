@@ -1,13 +1,12 @@
 <script lang="ts">
   // The editor body of one file tab: conflict bar, error, notice, media, header (breadcrumb, markdown view, Save, `place`), CodeEditor, markdown preview. Files panel, file dialog and the file tab show it.
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
-  import TextQuoteIcon from "@lucide/svelte/icons/text-quote";
   import type { EditorView } from "codemirror";
   import { untrack, type Snippet } from "svelte";
-  import type { FsMediaResult, GitBlameResult, GitRepo } from "@claude-ui/protocol";
+  import type { FsMediaResult, GitBlameResult, GitRepo, HtmlPreviewResult } from "@claude-ui/protocol";
   import { blameEntries, type BlameEntry } from "@web/blame.ts";
   import type { RequestError } from "@web/client.ts";
-  import { selectionMention, selectionQuote } from "@web/editor-doc.ts";
+  import { selectionMention } from "@web/editor-doc.ts";
   import type { EditorStore } from "@web/editor-store.ts";
   import { repoOfPath } from "@web/file-tree-model.ts";
   import { fileSize, isDirty, isHtml, isMarkdown, loadMdView, mediaKind, pin, saveMdView, type MdView } from "@web/files.ts";
@@ -23,7 +22,6 @@
   import { narrow as narrowRune } from "@/lib/runes/narrow.svelte";
   import { panelAsk } from "@/lib/runes/panel-ask.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import FilePageFrame from "@/transcript/artifact-preview-file-page-frame.svelte";
   import SelectionMenu from "@/transcript/selection-menu.svelte";
   import { menuGate } from "@/transcript/selection-menu.svelte.ts";
   import Breadcrumb from "./files-panel-breadcrumb.svelte";
@@ -42,7 +40,7 @@
     onOpenCommit?: (repo: GitRepo, hash: string) => void;
     /** The mounted CodeEditor's view (the selection menu and Alt+K read it); one ref per mounted editor. */
     viewRef: { current: EditorView | undefined };
-    /** Without it (a standalone file tab, GH-1112) there is no "Add to chat", no Quote and no Alt+K. */
+    /** Without it (a standalone file tab, GH-1112) there is no "Add to chat" and no Alt+K. */
     onSend?: (mention: string) => void;
     /** A breadcrumb folder was clicked; without it the path is plain text. */
     onFolder?: (dir: string) => void;
@@ -61,7 +59,7 @@
   const draftsNotKept = $derived(snap.current.draftsNotKept);
   const active = $derived(tabs[path]);
 
-  // The selection menu (Add to chat, Quote): shown 150 ms after the selection stops changing; the head is where the drag ended.
+  // The selection menu (Add to chat): shown 150 ms after the selection stops changing; the head is where the drag ended.
   let sel = $state<EditorSel>();
   $effect(() => {
     void path;
@@ -84,6 +82,31 @@
   /** GH-1020: an HTML file tab shows its source or, per tab, the rendered page. */
   const html = $derived(!!active && !active.media && isHtml(path));
   const htmlPreview = $derived(html && active?.htmlView === "preview");
+  let htmlUrl = $state<{ url: string; outside?: true }>();
+  let htmlLoading = $state(false);
+  let htmlError = $state("");
+  $effect(() => {
+    if (!htmlPreview) return;
+    const p = path;
+    const dir = cwd;
+    let live = true;
+    htmlLoading = true;
+    htmlError = "";
+    htmlUrl = undefined;
+    client.request<HtmlPreviewResult>({ type: "fs.htmlPreview", path: p, cwd: dir }).then(
+      (r) => {
+        if (!live) return;
+        htmlLoading = false;
+        htmlUrl = { url: r.url, ...(r.outside && { outside: true as const }) };
+      },
+      (e: Error) => {
+        if (!live) return;
+        htmlLoading = false;
+        htmlError = e.message;
+      },
+    );
+    return () => void (live = false);
+  });
 
   // The markdown preview resolves its file links against this file's folder; the values follow the file shown.
   FileBaseContext.set({
@@ -161,14 +184,9 @@
   });
 
   const send = () => viewRef.current && onSend?.(selectionMention(viewRef.current.state, path, cwd));
-  const quote = () => {
-    const q = viewRef.current && selectionQuote(viewRef.current.state);
-    if (q) onSend?.(q);
-  };
 </script>
 
 {#snippet addIcon()}<MessageSquarePlusIcon />{/snippet}
-{#snippet quoteIcon()}<TextQuoteIcon />{/snippet}
 
 {#snippet placeHeader()}
   {#if place}
@@ -196,8 +214,21 @@
 {/snippet}
 
 {#snippet htmlFrame()}
-  <div class="flex min-h-0 min-w-0 flex-1 flex-col p-2" data-testid="html-preview">
-    <FilePageFrame {path} {cwd} {client} title={baseName(path)} dirty={!!active && isDirty(active)} />
+  <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2" data-testid="html-preview">
+    {#if htmlUrl?.outside}<p class="text-muted-foreground text-xs">{t("files.html.outside")}</p>{/if}
+    {#if htmlUrl && active && isDirty(active)}<p class="text-muted-foreground text-xs">{t("files.html.savedOnly")}</p>{/if}
+    {#if htmlLoading}<p aria-live="polite" class="text-muted-foreground text-xs">{t("files.artifact.loading")}</p>{/if}
+    {#if htmlError}<p role="alert" class="text-destructive text-xs">{htmlError}</p>{/if}
+    {#if htmlUrl}
+      <iframe
+        data-testid="artifact-preview"
+        title={t("files.artifact.frameTitle", { title: baseName(path) })}
+        src={htmlUrl.url}
+        sandbox="allow-scripts"
+        referrerpolicy="no-referrer"
+        class="block min-h-0 w-full flex-1 rounded-md border bg-white"
+      ></iframe>
+    {/if}
   </div>
 {/snippet}
 
@@ -328,7 +359,6 @@
             onDismiss={gate.dismiss}
             actions={[
               { id: "add", label: t("common.selection.addToChat"), icon: addIcon, title: t("files.panel.sendSelectionTitle"), onSelect: send },
-              { id: "quote", label: t("session.quote.button"), icon: quoteIcon, onSelect: quote },
             ]}
           />
         {/if}

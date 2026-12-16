@@ -44,11 +44,11 @@ describe("settings_changed gives the same view as settings.get", () => {
     const from = get(patch({ editor: { command: "subl {path}", name: "Sub" } }), { claudeAccounts: [{ id: "x", name: "X" }] });
     expect(applySettingsChanged(fromSettingsGet(from), msg(next, accs))).toEqual(fromSettingsGet(get(next, { claudeAccounts: accs })));
   });
-  it("older daemon: no power, daemon, editors or workerNotifications", () => {
+  it("older daemon: no power, daemon or editors", () => {
     const old = patch({ power: undefined, orchestration: {} });
     const r: SettingsResult = { settings: old };
     expect(applySettingsChanged(fromSettingsGet(r), msg(old))).toEqual(fromSettingsGet(r));
-    expect(fromSettingsGet(r)).toMatchObject({ workerNotices: true, computerAwake: undefined, appEditors: undefined, claudeAccounts: [], lastEngine: "claude" });
+    expect(fromSettingsGet(r)).toMatchObject({ computerAwake: undefined, appEditors: undefined, claudeAccounts: [] });
   });
 });
 

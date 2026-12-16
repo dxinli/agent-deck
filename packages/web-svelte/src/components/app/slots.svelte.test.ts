@@ -2,15 +2,13 @@
 // Ported from packages/web/src/slots.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 // Theme slots (GH-870): the loader, done icon and send icon of an addon theme replace the built-in marks while the asset file exists; Thinking phrases replace the label.
 import { WithContext, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
-import { type ComponentProps } from "svelte";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { ALL_CAPABILITIES, type AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@claude-ui/protocol";
 import { AddonsContext } from "@/lib/context.ts";
 import { setLocalePref } from "@web/i18n.ts";
 import SlotsTestHost from "./slots-test-host.svelte";
 import { applyAddonThemes, applyColorTheme } from "@web/theme.ts";
 import { addonThemes } from "@web/themes.ts";
-import PromptToolbar from "@/composer/toolbar.svelte";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class {
@@ -39,12 +37,9 @@ const addon = (present: Record<string, boolean>, slots: object = SLOTS): AddonIn
 
 let host: HTMLDivElement;
 let r: Root;
-const toolbar = (over: Partial<ComponentProps<typeof PromptToolbar>> = {}): ComponentProps<typeof PromptToolbar> => (
-  { models: [{ value: "default", displayName: "Default", description: "" }], caps: ALL_CAPABILITIES, model: "default", onModel: () => {}, effort: "default", onEffort: () => {}, mode: "default", modes: ["default"], onMode: () => {}, onAttach: () => {}, state: "idle", hasInput: true, onSend: () => {}, onStop: () => {}, onFocusLost: () => {}, ...over }
-);
 // A context value is set once: the changing addon list is a reactive Ref.
 const shown = $state<{ addon?: AddonInfo }>({});
-const show = async (a: AddonInfo, ui?: ComponentProps<typeof PromptToolbar>) => {
+const show = async (a: AddonInfo) => {
   applyAddonThemes(addonThemes([a]));
   shown.addon = a;
   r.render(WithContext, {
@@ -54,7 +49,7 @@ const show = async (a: AddonInfo, ui?: ComponentProps<typeof PromptToolbar>) => 
           return { addons: shown.addon ? [shown.addon] : [], picks: {} };
         },
       }),
-    child: h(SlotsTestHost, { toolbar: ui }),
+    child: h(SlotsTestHost, {}),
   });
   await settle();
 };
@@ -95,16 +90,6 @@ it("a slot whose file is missing keeps the built-in mark, the theme still applie
   await show({ ...addon({ ring: true, tick: true, arrow: true }), manifest: { ...addon({}).manifest!, themes: [{ id: "void", name: "Void", dark: palette }] } } as AddonInfo);
   expect(imgs("loader")).toHaveLength(0);
   expect(html.hasAttribute("data-slot-done-icon")).toBe(false);
-});
-
-it("the send icon replaces the arrow and the button keeps its accessible name", async () => {
-  await show(addon({ ring: true, tick: true, arrow: true }), toolbar());
-  const send = host.querySelector<HTMLElement>('[data-testid="send"]')!;
-  expect(send.querySelector("img")!.getAttribute("src")).toBe(`${BASE}art/arrow.webp`);
-  expect(send.getAttribute("aria-label")).toBe("Send");
-  await show(addon({ ring: true, tick: true, arrow: false }), toolbar());
-  expect(host.querySelector('[data-testid="send"] img')).toBeNull();
-  expect(host.querySelector('[data-testid="send"] svg')).not.toBeNull();
 });
 
 it("Thinking phrases: the UI language picks the list, a turn keeps its phrase, another language without a list keeps the built-in label", async () => {

@@ -24,7 +24,6 @@
       opener: viewer?.opener,
       client,
       cwd: vcwd,
-      view: viewer ? app.conn.views[viewer.sessionId] : undefined,
       sessionId: viewer?.sessionId,
       repos: vcwd === pn.panelCwd ? pn.repoList : undefined,
       ignoreSubmodules: app.conn.ignoreSubmodules,

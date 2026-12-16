@@ -8,7 +8,7 @@ import { renderApp, replies, resetFakeDaemon, sent, settle, tuiState } from "./a
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
-const item = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/demo", state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: ["default"], title, lastActivity: 0, archived: false, transcript: true });
+const item = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
 
 let page: ReturnType<typeof renderApp>;
 
@@ -58,7 +58,7 @@ describe("a TUI row's state comes from its hook channel", () => {
   it("seeds needs_input/idle from the list before the first tui.state frame", async () => {
     page.unmount();
     resetFakeDaemon();
-    const tui = { ...item(ID, "Demo"), mode: "tui", live: true, terminalId: `tui:${ID}`, state: "idle", tuiState: "needs_input" } as unknown as SessionListItem;
+    const tui = { ...item(ID, "Demo"), terminalId: `tui:${ID}`, state: "needs_input" } as SessionListItem;
     localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
     Object.assign(replies, { "session.list": { sessions: [tui], projects: ["/p/demo"] } });
     page = renderApp();
@@ -69,7 +69,7 @@ describe("a TUI row's state comes from its hook channel", () => {
   it("overlays running/needs_input/idle from tui.state, maps exited to closed, and never turns attached into a state", async () => {
     page.unmount();
     resetFakeDaemon();
-    const tui = { ...item(ID, "Demo"), mode: "tui", live: true, terminalId: `tui:${ID}`, tuiState: "running" } as unknown as SessionListItem;
+    const tui = { ...item(ID, "Demo"), terminalId: `tui:${ID}`, state: "running" } as SessionListItem;
     localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
     Object.assign(replies, { "session.list": { sessions: [tui], projects: ["/p/demo"] } });
     page = renderApp();
@@ -84,6 +84,6 @@ describe("a TUI row's state comes from its hook channel", () => {
     expect(row()?.dataset.state).toBe("idle"); // attached is an overlay badge, never the base state
     tuiState({ type: "tui.state", sessionId: ID, state: "exited" });
     await settle();
-    expect(row()?.dataset.state).toBe("closed"); // the row's exited state
+    expect(row()?.dataset.state).toBe("exited");
   });
 });

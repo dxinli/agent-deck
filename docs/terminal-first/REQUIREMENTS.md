@@ -1,16 +1,18 @@
 # 需求（REQUIREMENTS）
 
-> 状态：draft · 2026-12-10 · 基线：upstream `main` @ `8687905`
-> 关联：[CONSTRAINTS.md](CONSTRAINTS.md)、[DESIGN.md](DESIGN.md)、[ACCEPTANCE.md](ACCEPTANCE.md)
+> 状态：draft · 2026-12-16 · 基线：upstream `main` @ `8687905`（硬分叉，ADR-0011）
+> 关联：[CONSTRAINTS.md](CONSTRAINTS.md)、[DESIGN.md](DESIGN.md)、[SESSION-KINDS.md](SESSION-KINDS.md)、[ACCEPTANCE.md](ACCEPTANCE.md)
 
 ## 1. 目标
 
-让一名操作者通过 Windows/手机浏览器、经 Tailscale，在 WSL/Linux 主机上使用**真正的 Claude Code TUI**，包括 `/ship`、`/steward` 这类 TUI 内置交互命令；同时保留上游 `claude-code-ui` 的会话管理、面板和视觉壳。
+让一名操作者通过 Windows/手机浏览器、经 Tailscale，在 WSL/Linux 主机上使用**真正的 Claude Code TUI**，包括 `/ship`、`/steward` 这类 TUI 内置交互命令；同时保留上游 `claude-code-ui` 的壳（files / git / worktree / settings / addons / 通知等）。
+
+本 fork 只保留 **TUI Session** 一种会话形态：上游 SDK 会话、OpenCode 1/2 引擎及其依赖功能已删除（ADR-0011）。
 
 ## 2. 非目标
 
 - 不把终端屏幕解析成聊天消息、工具卡片或权限卡。
-- 不以 SDK 聊天作为主会话区；SDK 模式只作为上游兼容保留。
+- 不恢复 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等已删除能力（ADR-0011）。
 - 不做云托管、多用户、多主机、其他 CLI。
 - 不新增上游之外的文件编辑、搜索、通知能力。
 - MVP 不覆盖 Windows 原生（无 tmux）。
@@ -18,14 +20,14 @@
 ## 3. 用户与环境
 
 - 一名操作者；单机。
-- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code 已登录。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
+- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
 - 客户端：Windows 浏览器、手机浏览器；经 Tailscale 访问。
-- 服务：本 fork 的 daemon（沿用上游 Node/TS），单进程。
+- 服务：本 fork 的 daemon（Node/TS，TUI-only），单进程。
 
 ## 4. 术语
 
-见 [GLOSSARY.md](GLOSSARY.md) 与上游 `CONTEXT.md`。关键术语：
-TUI Session、SDK Session、Attach PTY、Live Output、Replay、Terminal Size、Transcript、Hook Event、Activity、Semantic Side Channel、Permission Card。
+见 [GLOSSARY.md](GLOSSARY.md) 与上游 `CONTEXT.md`（fork 口径）。关键术语：
+Session、TUI Session、外部终端对话、Claude Code CLI、Attach PTY、Live Output、Replay、Terminal Size、Transcript、Hook Event、Activity、Semantic Side Channel、Permission Card。
 
 ## 5. 功能需求
 
@@ -53,9 +55,9 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 - 验收：A1、A3。
 - 约束：C8。
 
-### R5 语义旁路
+### R5 语义旁路与只读 Transcript
 
-- **Transcript**：只读读取消息、工具调用、结果、图片；提供时间线/图片条 API。
+- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。
 - **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
@@ -66,7 +68,7 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 Session 由 tmux 保活；服务重启后能重新 Attach。启动时对账：
 - tmux 存活 → 重连 + `capture-pane` 回填 Replay；
 - tmux 已死 → `exited`；
-- 无元数据的 `cms_*` 会话 → 收养；
+- 无元数据的 `ccui_*` 会话 → 收养；
 - 超过 7 天的 `exited` → 清理。
 - 验收：A1、A6。
 - 约束：C3。
@@ -79,8 +81,8 @@ Session 由 tmux 保活；服务重启后能重新 Attach。启动时对账：
 
 ### R8 UI 壳一致
 
-除会话区外，沿用上游 `packages/web-svelte` 的壳：sidebar、tabs、panels、settings、palette、context menus、responsive。
-- **P0**：布局/视觉一致（截图 diff）。
+除会话区外，沿用上游 `packages/web-svelte` 的壳：sidebar、tabs、panels、settings、palette、context menus、responsive；按 ADR-0011 删除 SDK 相关入口与设置后，其余布局与交互保持一致。
+- **P0**：布局/视觉一致（截图 diff，已删除的 SDK UI 不在对比范围）。
 - **P1**：交互一致（手工清单）。
 - **P2**：会话区为终端，明确例外。
 - 验收：A4。
@@ -92,16 +94,19 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 - 验收：A5。
 - 约束：C9。
 
-### R10 运维
+### R10 运维与 Claude CLI
 
-端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新（沿用上游）。
+端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新。
+- `claude` 从 `PATH` 解析（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
 - 验收：A5、A6。
+- 约束：C12。
 
-### R11 模式共存
+### R11 TUI 唯一会话形态（SDK 已删除）
 
-保留上游 SDK Session 的行为；新增 TUI Session 模式；列表/标签显示模式徽标；两种模式不共享运行时状态。
-- 验收：A1、A4。
-- 约束：C10、C13。
+daemon 只含 TUI 会话路径：删除 Claude Agent SDK 会话引擎、OpenCode 1/2 引擎、composer/timeline、prompt queue、auto-continue、quick compact/cold cache、orchestration/worker、inline task、aside、discussion、back marks、fork 子代理、终端访问 MCP、daemon MCP server、handoff、归档/标签、SDK 模型/命令/config 查询、plan usage/usage ring 及其协议消息/设置/前端组件/测试。
+- 协议与数据模型按 TUI-only 清理：删除 `mode`、`engine`、`model`/`permissionMode`/`effort`/`permissionModes`/`agent`/`capabilities`/`linkedSessionId`/`coordinator*`/`archived`；`tuiState` 并入统一状态 `running/needs_input/idle/exited`；`externalTui` 改名为 `external`。
+- 验收：A4、A8。
+- 约束：C1、C13。
 
 ### R12 多 Session / 标签
 
@@ -111,28 +116,41 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 
 ### R13 标题、状态与注意力
 
-Session 标题来自 Transcript（首条人类 prompt 或上游规则）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`，与上游语义一致；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
+Session 标题来自 Transcript（首条人类 prompt 或上游规则）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
 - 验收：A2、A7。
 - 约束：C2、C5、C6。
 
 ### R14 图片与附件
 
-TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中的图片；上传接口沿用上游。
+TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中的图片；图片预览/hover 缩略图/点击放大沿用现有实现；上传接口沿用上游。
 - 验收：A2。
 - 约束：C5、C9。
 
-### R15 统一会话列表与模式操作
+### R15 唯一会话列表与外部终端对话
 
-TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出口进行，上游 `listSessions()` 保持纯 SDK 语义。TUI 行不适用 idle close。Rewind、模型芯片、分享在 TUI 行隐藏；rename/close/restart 可用；删除 = 杀 tmux + 清 metadata，不动 Transcript（C5）。TUI 的 cwd allowlist 限 Hub 本机；Side 上的目录在 UI 中禁用并说明。
-- 验收：A4、A7。
+侧栏只有一份会话列表：TUI Session 行 + 外部终端对话行。
+- 没有 `TUI | SDK` 分段控件、归档视图/归档操作、EngineTag、kind 徽标、handoff 入口；命令面板的 Ask aside / Rewind / 切换列表等 SDK 命令删除。
+- TUI 行：rename/close/restart/delete 可用；delete = 杀 tmux + 清 metadata，不动 Transcript（C5）。TUI 的 cwd allowlist 限 Hub 本机；Side 上的目录在 UI 中禁用并说明。
+- 外部终端对话行（无 TUI 记录的 transcript，含旧 SDK transcript）：只读——可查看 transcript/图片；未被活跃 CLI 持有时可 Continue in TUI 接管；**不能 rename、delete、restart、close**；被终端 CLI 持有时不可接管。
+- 验收：A4、A7、A8。
 - 约束：C5、C10、C12。
 
-### R16 默认模式
+### R16 旧数据与迁移
 
-新建 Session 默认 TUI 模式；SDK 模式在新建对话框中显式选择；不做按目录记忆上次模式。
-- 验收：A1、A4。
-- 约束：C1、C13。
-- 已被 `SESSION-KINDS.md` §8 取代（2026-12-14）：新建形态与侧栏列表是同一个 kind 状态，唯一的 TUI / SDK 开关在列表上方（新建面板内不再有开关），全新浏览器默认 SDK；TUI 侧不再用 composer 做启动器。
+- 启动时删除废弃的 `transcript-kinds.json` 与 `sessions.json`；旧 `settings.json` 中已删字段读取忽略、保存丢弃。
+- 所有没有 TUI 记录的已有 transcript（含以前 SDK 产生的）作为外部终端对话行出现在唯一列表，不删除任何 transcript（C5）。
+- 旧 SDK tab / URL hash / 通知：若按 Claude Session ID 找到对应 transcript → 重映射到外部终端对话行；找不到则静默移除；旧侧栏 kind 存储忽略；IndexedDB 中 SDK 会话 view cache 条目丢弃。
+- 验收：A8。
+- 约束：C5。
+
+### R17 外围功能
+
+- **Git commit message 生成**：保留按钮与设置，改为一次性 `claude -p` 调用；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku）；删除 Engine 选择器、OpenCode model、`commitMessageWarm` 开关/warm 进程；取消时 abort 子进程。
+- **Claude 账号切换**：保留全局与项目账号设置；TUI 启动时向 tmux 注入对应凭据环境变量。
+- **配置对话框**：MCP / plugins / skills / marketplace 保留，改用自写最小 CLI control 通道（或 CLI 子命令）替代 SDK `openQuery`。
+- **删除**：plan usage / usage ring（设置行与标题栏环）、模型列表、slash 命令补全、SDK config 查询。
+- 验收：A8。
+- 约束：C13。
 
 ## 6. 质量属性
 
@@ -146,7 +164,7 @@ TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出�
 
 ### Q2 吞吐与内存
 
-24×80、30 fps 重绘持续 10 分钟：无丢帧、无持续内存增长（>10%）；单 Session RSS 上限待 M0 实测后填入；服务整体上限待定。
+24×80、30 fps 重绘持续 10 分钟：无丢帧、无持续内存增长（>10%）；单 Session RSS 上限待 M0 实测后填入；服务整体上限在 SDK 删除后重新测量基线。
 
 ### Q3 保真
 
@@ -158,7 +176,7 @@ TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出�
 
 ### Q5 可靠性
 
-服务重启后 tmux 中的 Session 仍可 Attach；慢客户端不阻塞会话；FIFO/Attach 丢失可恢复；端口冲突有明确错误。
+服务重启后 tmux 中的 Session 仍可 Attach；慢客户端不阻塞会话；FIFO/Attach 丢失可恢复；端口冲突有明确错误；`claude` 缺失有明确错误。
 
 ### Q6 安全
 
@@ -166,7 +184,7 @@ TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出�
 
 ### Q7 可维护性
 
-新代码隔离在 `tui-session`/`tui-hooks` 模块与新 protocol 消息；上游文件最小改动；每月 rebase 一次；`main` 始终等于上游。
+正式硬分叉：不再要求 `main == upstream` 或每月 rebase；上游代码与文档作为参考，按需 cherry-pick。TUI 是唯一会话形态；新代码仍尽量隔离在 `tui-session`/`tui-hooks` 与新协议消息，但允许清理上游 SDK 代码。
 
 ### Q8 可观测性
 
@@ -179,10 +197,11 @@ TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出�
 | A1 | 端到端：创建 → Attach → `/shi` → `/ship` → 刷新 → 重启 → 手机 | 录屏/截图 + 手工清单 |
 | A2 | 语义旁路：Transcript 时间线/图片、Hooks 权限/活动，无抓屏 | 截图 + 代码评审 |
 | A3 | 性能：Q1/Q2 指标 | 测量脚本 + 3 次中位数 |
-| A4 | UI 一致与 rebase：P0/P1 + 上游测试 + rebase 演练 | 截图 diff + CI |
+| A4 | UI 一致与硬分叉：P0/P1（删减后的 UI）+ 上游测试 | 截图 diff + CI |
 | A5 | 安全：伪造 Origin/hook、路径穿越、命令注入 | 测试输出 + 评审 |
-| A6 | 失败模式与回归：tmux 缺失、FIFO 丢失、端口冲突、Shell Terminal | 故障注入记录 |
-| A7 | 多客户端与状态：双 tab 输入不串、手机不抢尺寸、idle 基态、/clear 后重启 resume 目标 | 录屏 + 手工清单 |
+| A6 | 失败模式与回归：tmux/CLI 缺失、FIFO 丢失、端口冲突、Shell Terminal | 故障注入记录 |
+| A7 | 多客户端与状态：双 tab 输入不串、手机不抢尺寸、idle 基态、`/clear` 后重启 resume 目标 | 录屏 + 手工清单 |
+| A8 | SDK 删除与迁移：旧 transcript、旧 tab、设置清理、commit message/账号/配置对话框、依赖检查 | 自动化/手工记录 |
 
 详见 [ACCEPTANCE.md](ACCEPTANCE.md)。
 
@@ -194,18 +213,18 @@ TUI Session 与 SDK Session 合并在同一列表展示；合并只在协议出�
 | M1 | tmux 持久化、重连、服务重启对账 | Q5 |
 | M2 | Transcript 时间线/图片、Hooks 权限/活动；TUI 内 `/clear` 后重启的 resume 目标对账 | A2、A7 |
 | M3 | 多 Session/tabs、手机按键栏、Shell Terminal 回归 | R12、Q4 |
-| M4 | 上游壳对齐（P0/P1） | A4 |
+| M4 | 上游壳对齐（P0/P1，删减后） | A4 |
 | M5 | 性能/安全/运维硬化 | Q1/Q2/Q6 |
-
-**顺序不可倒置**：M0 先证明 TUI 路径；M4 的 UI 壳最后做。
+| M6 | 删除 SDK 会话/OpenCode、自写 transcript 读取层、单一列表、旧数据迁移 | ADR-0011、R11/R15/R16/R17、A8 |
 
 ## 9. 开放问题
 
-已结算（2026-12-11 盘问）：1 → 默认 TUI、SDK 显式选择（R16）；2 → focused tab 输入与 Resize，last-writer-wins + 50ms 节流（R15、A7）；4 → 服务重启不自动 resume，对账后列在列表、手动 Attach；5 → Permission Card MVP 只读、超时 5s，网页审批待实测再议（DESIGN §10）；8 → Hub-only，Side 与 Windows 原生留 M5 后评估；9 → Replay 定 1 MiB 可配置（ADR-0007）。
+已结算（2026-12-11 盘问）：1 → 默认 TUI（SDK 显式选择已随 SDK 删除而失效）；2 → focused tab 输入与 Resize，last-writer-wins + 50ms 节流（R15、A7）；4 → 服务重启不自动 resume，对账后列在列表、手动 Attach；5 → Permission Card 只读、超时 5s（DESIGN §10）；8 → Hub-only，Side 与 Windows 原生留 M5 后评估；9 → Replay 定 1 MiB 可配置（ADR-0007）。
+
+已结算（2026-12-16 盘问，ADR-0011）：SDK 会话/OpenCode 等删除范围、硬分叉、旧数据归属、外部行只读、CLI 来源、配置 UI 保留方式、commit message 设置、transcript 读取层、单一列表与旧 tab 迁移。Model/Effort/Mode 芯片随 SDK 删除，TUI 由 CLI 自己管理。
 
 仍开放：
 
-1. Session 标题来源：首条 prompt、Transcript 标题，还是上游规则？
-6. Model/Effort/Mode 芯片 TUI 行已隐藏（R15）；是否转发 `/model` 等 TUI 命令留待实测。
+1. Session 标题来源：首条 prompt、Transcript 标题，还是目录名兜底（沿用上游规则）？
 10. Permission Card 网页审批的触发条件：TUI 弹窗在手机端难操作时再议。
 11. PermissionRequest 网页审批（若启用）时多个浏览器同时审批的生效规则。

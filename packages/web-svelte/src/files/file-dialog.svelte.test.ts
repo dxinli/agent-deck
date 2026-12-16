@@ -236,7 +236,7 @@ it("the editor has no Send selection button; a selection shows Add to chat and Q
   expect(q("[data-testid=send-selection]")).toBeNull();
   expect(menuBtn("add")).toBeNull();
   await selectLines23(dlg()!);
-  expect(squash(q("[data-testid=selection-menu]")!.textContent)).toBe("Add to chatQuote".replace(/\s+/g, ""));
+  expect(squash(q("[data-testid=selection-menu]")!.textContent)).toBe("Add to chat".replace(/\s+/g, ""));
   await cmView(dlg()!).dispatch({ selection: { anchor: 3 } }); await settle();
   expect(menuBtn("add")).toBeNull();
 });
@@ -261,15 +261,6 @@ it("a file in the dialog: Add to chat hands @path#lines to onSend and closes the
   expect(onSend).toHaveBeenCalledWith("@a.ts#L2-3");
   await vi.waitFor(() => expect(dlg()).toBeNull());
   expect(store.get().tabs["/p/a.ts"]).toBeDefined();
-});
-
-it("Quote hands the selected text as a fenced blockquote to onSend", async () => {
-  const onSend = vi.fn();
-  const { store } = await setup({ startOpen: true, onSend });
-  await openTab(store, "/p/a.ts");
-  await selectLines23(dlg()!);
-  await click(menuBtn("quote")!);
-  expect(onSend).toHaveBeenCalledWith("> ```\n> l2\n> l3\n> ```\n\n");
 });
 
 it("Alt+K with an empty selection hands the file mention to onSend", async () => {

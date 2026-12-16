@@ -14,16 +14,16 @@ export { ICON_BUTTON } from "@web/icon-button.ts";
 
 /** Only running and needs input get a label next to the title. */
 export const stateLabel = (st: SessionState) => (st === "running" || st === "needs_input" ? stateName(st) : undefined);
-/** Left padding by depth: project group, worktree row or workers of a group, workers of a worktree row. */
-export const PAD = ["pl-7", "pl-12", "pl-17"] as const;
-export type Depth = 0 | 1 | 2;
+/** Left padding by depth: project group, worktree row. */
+export const PAD = ["pl-7", "pl-12"] as const;
+export type Depth = 0 | 1;
 
 /** The empty-list text for a search: names the project of a single `project` tag. */
-export function emptySearch(query: ParsedQuery, archived: boolean, projects: string[]) {
+export function emptySearch(query: ParsedQuery, projects: string[]) {
   const { tags, text } = query;
   const project = tags.length === 1 && tags[0]!.key === "project" ? tags[0]!.value : undefined;
-  if (tags.length && !project) return t(archived ? "sidebar.noFilterMatchArchived" : "sidebar.noFilterMatch");
-  if (!project) return t(archived ? "sidebar.noMatchArchived" : "sidebar.noMatchSession", { text });
+  if (tags.length && !project) return t("sidebar.noFilterMatch");
+  if (!project) return t("sidebar.noMatchSession", { text });
   if (!projects.some((p) => projectIs(p, project))) return t("sidebar.noProjectNamed", { project });
-  return text ? t(archived ? "sidebar.noInProjectMatchArchived" : "sidebar.noInProjectMatch", { project, text }) : t(archived ? "sidebar.noInProjectArchived" : "sidebar.noInProject", { project });
+  return text ? t("sidebar.noInProjectMatch", { project, text }) : t("sidebar.noInProject", { project });
 }

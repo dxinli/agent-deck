@@ -1,5 +1,5 @@
 // Pure tab status, drag state and chip constants (no React); tabs-bar.tsx re-exports them.
-import type { Engine, SessionState } from "@claude-ui/protocol";
+import type { SessionState } from "@claude-ui/protocol";
 import { cn } from "cn";
 import { POPUP } from "./session-action.ts";
 import { t as tt } from "./i18n.ts";
@@ -16,15 +16,10 @@ export type TabInfo = {
   groupLabel?: string; groupSub?: string; groupColor?: string;
   /** The group is a merged project that spans several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
   groupSides?: boolean;
-  /** The session's Engine: named in the tooltip and label of a tab that shows its Side badge. */
-  engine?: Engine;
-  /** A TUI Session's mode badge (R11) and its base state (an exited tab offers Restart; a running one Close session). */
-  mode?: "sdk" | "tui";
-  tuiState?: "running" | "needs_input" | "idle" | "exited";
   /** A terminal CLI outside claude-ui runs this TUI conversation: read-only, no lifecycle actions. */
-  externalTui?: true;
+  external?: true;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
-  worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean; archived?: boolean;
+  worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean;
   transcript?: boolean;
   /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
   titleLoading?: boolean;
@@ -38,9 +33,8 @@ export type TabInfo = {
 
 export type TabStatus = "new" | "running" | "needs_input" | "unread" | "idle";
 
-/** A TUI Session's state for its tab and sidebar row: the live hook state mapped to SessionState (exited → closed). */
-export const tuiSessionState = (state: "running" | "needs_input" | "idle" | "exited" | undefined): SessionState | undefined =>
-  state === undefined ? undefined : state === "exited" ? "closed" : state;
+/** A TUI Session's state for its tab and sidebar row. */
+export const tuiSessionState = (state: SessionState | undefined): SessionState | undefined => state;
 
 export const status = (id: string, t: TabInfo): TabStatus =>
   id === NEW_TAB ? "new" : t.state === "running" ? "running" : t.state === "needs_input" ? "needs_input" : t.unread ? "unread" : "idle";

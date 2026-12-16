@@ -29,7 +29,8 @@
   };
   let { scope, list, worktrees, state: sessionState, request, onClose, onDone, onRemoving }: Props = $props();
 
-  const describe = (s: CleanupScope) => (s.kind === "all" ? t("sidebar.cl.allProjects") : s.kind === "project" ? projectName(s.cwd) : s.kind === "repository" ? s.name : t("sidebar.cl.workersOf", { title: s.title }));
+  type WorktreeRow = Extract<Row, { kind: "worktree" }>;
+  const describe = (s: CleanupScope) => (s.kind === "all" ? t("sidebar.cl.allProjects") : s.kind === "project" ? projectName(s.cwd) : s.name);
 
   const id = $props.id();
   // Frozen while open.
@@ -102,24 +103,23 @@
     return () => clearInterval(timer);
   });
 
-  const rows: Row[] = $derived([
-    ...cands.worktrees.map((w): Row => {
+  const rows: WorktreeRow[] = $derived(
+    cands.worktrees.map((w): WorktreeRow => {
       const s = status[w.key];
       return { kind: "worktree", ...w, ...(cached[w.key] && { cached: cached[w.key] }), ...(s && ("error" in s ? { error: s.error } : { status: s })) };
     }),
-    ...cands.workers.map((w): Row => ({ kind: "worker", ...w })),
-  ]);
+  );
   const defaults = $derived(defaultSelection(rows));
-  const safetyOf = (r: Row) => rowSafety(r).safety;
-  const isOn = (r: Row) => {
+  const safetyOf = (r: WorktreeRow) => rowSafety(r).safety;
+  const isOn = (r: WorktreeRow) => {
     const s = safetyOf(r);
     if (s === "blocked" || s === "checking") return false;
     return r.key in override ? override[r.key]! : defaults.has(r.key);
   };
-  const visible = $derived(filterRows(rows, filter, now));
+  const visible = $derived(filterRows(rows, filter, now) as WorktreeRow[]);
   const ticked = $derived(visible.filter(isOn));
   const n = $derived(ticked.length);
-  const m = $derived(ticked.filter((r) => r.kind === "worktree" && safetyOf(r) === "has_work").length);
+  const m = $derived(ticked.filter((r) => safetyOf(r) === "has_work").length);
   const acked = $derived(m === 0 || ack === m);
   const busy = $derived(phase === "run");
   const set = (key: string, on: boolean) => (override = { ...override, [key]: on });
@@ -133,24 +133,16 @@
     progress = 0;
     const picked = ticked;
     // Every queued worktree shows Removing… in the sidebar from the start; each row clears when its own request ends.
-    for (const r of picked) if (r.kind === "worktree") onRemoving(r.path, true);
+    for (const r of picked) onRemoving(r.path, true);
     const marked = (msg: Parameters<typeof request>[0]) => (msg.type === "worktree.remove" ? request(msg).finally(() => onRemoving(msg.path, false)) : request(msg));
     const items = cleanupItems(picked, new Set(picked.map((r) => r.key)), { deleteBranch: new Set(deleteBranch) }, marked as never);
     const r = await runCleanup(items, (done) => (progress = done));
-    // A worktree ticked (by "Also remove its worktree" or by default) that the filter hides is not removed: say so.
-    for (const w of picked) {
-      const wt = w.kind === "worker" && w.worktree ? rows.find((x) => x.kind === "worktree" && x.path === w.worktree) : undefined;
-      if (wt && isOn(wt) && !visible.includes(wt)) r.notes.push(t("sidebar.cl.hiddenKept", { name: rowLabel(wt) }));
-    }
     result = r;
     phase = "done";
     onDone(r);
   }
 
-  const sections = $derived([
-    { id: "worktrees", title: t("sidebar.cl.worktrees"), rows: visible.filter((r) => r.kind === "worktree") },
-    { id: "workers", title: t("sidebar.cl.workers"), rows: visible.filter((r) => r.kind === "worker") },
-  ]);
+  const sections = $derived([{ id: "worktrees", title: t("sidebar.cl.worktrees"), rows: visible }]);
   const total = $derived(rows.length);
 </script>
 
@@ -239,10 +231,6 @@
                     {now}
                     on={isOn(r)}
                     {busy}
-                    {rows}
-                    {safetyOf}
-                    isOn={(x) => isOn(x) && visible.includes(x)}
-                    shown={(x) => visible.includes(x)}
                     {set}
                     deleteBranch={deleteBranch.has(r.key)}
                     setDeleteBranch={(on) => (on ? deleteBranch.add(r.key) : deleteBranch.delete(r.key))}

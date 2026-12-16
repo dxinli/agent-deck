@@ -59,11 +59,11 @@ describe("target", () => {
     expect(installMethodOf({ arch: "arm64", ...mac, node: true }, true, "host")).toEqual({ method: "bundle", target: "darwin-arm64", node: "found" });
   });
 
-  it("darwin parts: the darwin Node.js tarball and Claude Code package", () => {
-    const p = partsFor("darwin-arm64", { sdkVersion: "0.3.1" });
+  it("darwin parts: the darwin Node.js tarball and node-pty", () => {
+    const p = partsFor("darwin-arm64", {});
     expect(p.find((x) => x.file === "node.tar.gz")).toMatchObject({ url: expect.stringMatching(/node-v[\d.]+-darwin-arm64\.tar\.gz$/), sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    expect(p.find((x) => x.file === "claude.tgz")?.registryPackage).toEqual({ name: "@anthropic-ai/claude-agent-sdk-darwin-arm64", version: "0.3.1" });
-    expect(partsFor("darwin-x64", { sdkVersion: "0.3.1", node: "found" }).map((x) => x.file)).toEqual(["node-pty.tgz", "sdk.tgz", "claude.tgz"]);
+    expect(p.map((x) => x.file)).toEqual(["node.tar.gz", "node-pty.tgz"]);
+    expect(partsFor("darwin-x64", { node: "found" }).map((x) => x.file)).toEqual(["node-pty.tgz"]);
   });
 
   it("parses foundnode; installMethodOf picks found or pinned Node.js on the bundle path", () => {
@@ -151,16 +151,12 @@ describe("cache dir", () => {
 });
 
 describe("parts", () => {
-  it("node from nodejs.org (pinned sha256), node-pty and the Claude binary from the registry", () => {
-    const p = partsFor("linux-arm64", { sdkVersion: "0.3.285" });
-    expect(p.map((x) => x.file)).toEqual(["node.tar.gz", "node-pty.tgz", "sdk.tgz", "claude.tgz"]);
+  it("node from nodejs.org (pinned sha256) and node-pty from the registry", () => {
+    const p = partsFor("linux-arm64", {});
+    expect(p.map((x) => x.file)).toEqual(["node.tar.gz", "node-pty.tgz"]);
     expect(p[0]!.url).toMatch(/^https:\/\/nodejs\.org\/dist\/v\d+\.\d+\.\d+\/node-v\d+\.\d+\.\d+-linux-arm64\.tar\.gz$/);
     expect(p[0]!.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(p[1]!.integrity).toMatch(/^sha512-/);
-    expect(p[2]!.registryPackage).toEqual({ name: "@anthropic-ai/claude-agent-sdk", version: "0.3.285" });
-    expect(p[3]!.registryPackage).toEqual({ name: "@anthropic-ai/claude-agent-sdk-linux-arm64", version: "0.3.285" });
-    // Anthropic's packages: integrity from the registry, never pinned or re-hosted here.
-    expect(p[2]!.integrity ?? p[3]!.integrity).toBeUndefined();
   });
 
   const fakeFetch = (files: Record<string, Buffer | string>, log: string[] = []) =>
@@ -438,10 +434,10 @@ describe.skipIf(!hasTar)("tar", () => {
     for (const f of ["cli.js", "chunk-1.js", "THIRD_PARTY_LICENSES.txt"]) writeFileSync(join(side, f), f);
     writeFileSync(join(side, "side.json"), "{}");
     for (const f of ["skills/visualize/SKILL.md", ".claude-plugin/plugin.json"]) (mkdirSync(join(side, "plugins/visualize", f, ".."), { recursive: true }), writeFileSync(join(side, "plugins/visualize", f), f));
-    const partFiles = Object.fromEntries(["node.tar.gz", "node-pty.tgz", "claude.tgz"].map((f) => (writeFileSync(join(d, f), f), [f, join(d, f)])));
+    const partFiles = Object.fromEntries(["node.tar.gz", "node-pty.tgz"].map((f) => (writeFileSync(join(d, f), f), [f, join(d, f)])));
     const out = await assembleBundle({ partFiles, sideDir: side, version: "1.2.3", outDir: d });
     const names = execFileSync("tar", ["-tf", out], { encoding: "utf8" }).trim().split("\n").sort();
-    expect(names).toEqual(["app/dist/THIRD_PARTY_LICENSES.txt", "app/dist/chunk-1.js", "app/dist/cli.js", "app/dist/plugins/visualize/.claude-plugin/plugin.json", "app/dist/plugins/visualize/skills/visualize/SKILL.md", "app/package.json", "claude.tgz", "node-pty.tgz", "node.tar.gz"]);
+    expect(names).toEqual(["app/dist/THIRD_PARTY_LICENSES.txt", "app/dist/chunk-1.js", "app/dist/cli.js", "app/dist/plugins/visualize/.claude-plugin/plugin.json", "app/dist/plugins/visualize/skills/visualize/SKILL.md", "app/package.json", "node-pty.tgz", "node.tar.gz"]);
     const x = join(d, "x");
     mkdirSync(x);
     execFileSync("tar", ["-xf", out, "-C", x]);
@@ -452,7 +448,7 @@ describe.skipIf(!hasTar)("tar", () => {
 
 describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", () => {
   const KEY = "1.2.3-1";
-  const B = { target: "linux-x64" as const, nodeDir: "node-v9.9.9-linux-x64", claudePackage: "claude-agent-sdk-linux-x64" };
+  const B = { target: "linux-x64" as const, nodeDir: "node-v9.9.9-linux-x64" };
   function makeBundle(home: string, o: { nodeFails?: boolean; noNode?: boolean; silent?: boolean } = {}) {
     const w = mkdtempSync(join(tmpdir(), "bw-"));
     const nd = join(w, "n", B.nodeDir);
@@ -464,8 +460,6 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     execFileSync("tar", ["-czf", join(w, "node.tar.gz"), "-C", join(w, "n"), B.nodeDir]);
     for (const [pkg, files] of [
       ["pty", { "package.json": "{}", "prebuilds/linux-x64/pty.node": "x", "prebuilds/win32-x64/conpty.node": "x" }],
-      ["claude", { "package.json": "{}", claude: "bin" }],
-      ["sdk", { "package.json": "{}", "sdk.mjs": "" }],
     ] as const) {
       for (const [f, c] of Object.entries(files)) (mkdirSync(join(w, pkg, "package", f, ".."), { recursive: true }), writeFileSync(join(w, pkg, "package", f), c));
       execFileSync("tar", ["-czf", join(w, pkg === "pty" ? "node-pty.tgz" : `${pkg}.tgz`), "-C", join(w, pkg), "package"]);
@@ -473,7 +467,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     const side = join(w, "side");
     mkdirSync(side);
     writeFileSync(join(side, "cli.js"), "side");
-    return assembleBundle({ partFiles: { ...(!o.noNode && { "node.tar.gz": join(w, "node.tar.gz") }), "node-pty.tgz": join(w, "node-pty.tgz"), "sdk.tgz": join(w, "sdk.tgz"), "claude.tgz": join(w, "claude.tgz") }, sideDir: side, version: "1.2.3", outDir: home });
+    return assembleBundle({ partFiles: { ...(!o.noNode && { "node.tar.gz": join(w, "node.tar.gz") }), "node-pty.tgz": join(w, "node-pty.tgz") }, sideDir: side, version: "1.2.3", outDir: home });
   }
   const run = (home: string, script: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: SYS(), HOME: home, ANTHROPIC_API_KEY: "x" } });
 
@@ -488,8 +482,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     expect(existsSync(join(dir, "node/bin/node"))).toBe(true);
     expect(existsSync(join(dir, "node/bin/npm"))).toBe(false);
     expect(readdirSync(join(dir, "node_modules/node-pty/prebuilds"))).toEqual(["linux-x64"]);
-    expect(existsSync(join(dir, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"))).toBe(true);
-    expect(existsSync(join(dir, "node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs"))).toBe(true);
+    expect(existsSync(join(dir, "node_modules/@anthropic-ai"))).toBe(false);
     expect(readFileSync(join(dir, "node_modules/claude-code-ui/dist/cli.js"), "utf8")).toBe("side");
     expect(existsSync(tar)).toBe(false);
     // needed again: installed, nothing unpacked; never (no Node.js in PATH needed): runs the bundled one.
@@ -501,7 +494,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
   });
 
   describe("found Node.js", () => {
-    const F = { target: "linux-x64" as const, claudePackage: "claude-agent-sdk-linux-x64" };
+    const F = { target: "linux-x64" as const };
     /** A node on PATH that passes the usable_node rule and answers the side's --version and --side. */
     const nodeIn = () => {
       const bin = tmp("fn-");

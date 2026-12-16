@@ -1,6 +1,6 @@
 # ADR-0004：保留上游壳与 Node/TS daemon，改动隔离、持续 rebase
 
-- 状态：draft
+- 状态：superseded by [ADR-0011](0011-tui-only-remove-sdk.md)（2026-12-16；保留上游 Svelte 壳的决策仍有效，不再跟踪上游/rebase 的承诺已取代）
 - 日期：2026-12-10
 - 关联：C10、R8、R11
 

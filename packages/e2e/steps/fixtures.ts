@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, createBdd } from "playwright-bdd";
-import { forgetEngine, startDaemon, type Daemon } from "../support/daemon.ts";
+import { startDaemon, type Daemon } from "../support/daemon.ts";
 import { startSshHost, type SshHost } from "../support/ssh-host.ts";
 import { projectsRoot, runDir, slug, testSlugs } from "../support/paths.ts";
 
@@ -25,7 +25,7 @@ export const test = base.extend<{ project: Project; evidence: Evidence; memo: Me
     },
     { scope: "worker", timeout: 300_000 },
   ],
-  // One daemon per worker: free port, own config dir, API key variables unset, Haiku. Stopped by PID tree.
+  // One daemon per worker: free port, own config dir, API key variables unset. Stopped by PID tree.
   daemon: [
     async ({}, use, workerInfo) => {
       const daemon = await startDaemon(runDir(), workerInfo.workerIndex);
@@ -34,7 +34,7 @@ export const test = base.extend<{ project: Project; evidence: Evidence; memo: Me
     },
     { scope: "worker", timeout: 120_000 },
   ],
-  // A scratch project per scenario (and per retry) whose settings make new sessions ask before a write.
+  // A scratch project per scenario (and per retry) whose settings make the CLI ask before a write.
   // Nothing here touches the page: a --debug=cli pause lands on the first page call with the daemon up.
   project: async ({ daemon }, use, testInfo) => {
     const { feature, scenario } = testSlugs(testInfo);
@@ -57,6 +57,3 @@ export const test = base.extend<{ project: Project; evidence: Evidence; memo: Me
 });
 
 export const { Given, When, Then, Before, After } = createBdd(test);
-
-// The run's settings are shared by its scenarios: an OpenCode scenario's engine would otherwise become the next scenario's new-session engine.
-Before({ name: "reset the remembered engine" }, async () => forgetEngine(runDir()));

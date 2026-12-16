@@ -3,17 +3,14 @@ import type { SessionState } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
 import { NEW_TAB } from "./tabs.ts";
 
-export type CleanupRule = "idle" | "finished" | "archived" | "unused1h" | "unused1d" | "unused7d" | "workers";
-export const CLEANUP_RULES: CleanupRule[] = ["idle", "finished", "archived", "unused1h", "unused1d", "unused7d", "workers"];
+export type CleanupRule = "idle" | "finished" | "unused1h" | "unused1d" | "unused7d";
+export const CLEANUP_RULES: CleanupRule[] = ["idle", "finished", "unused1h", "unused1d", "unused7d"];
 export const RULE_LABEL: Record<CleanupRule, string> = {
   get idle() {
     return t("app.cleanup.rule.idle");
   },
   get finished() {
     return t("app.cleanup.rule.finished");
-  },
-  get archived() {
-    return t("app.cleanup.rule.archived");
   },
   get unused1h() {
     return t("app.cleanup.rule.unused1h");
@@ -23,9 +20,6 @@ export const RULE_LABEL: Record<CleanupRule, string> = {
   },
   get unused7d() {
     return t("app.cleanup.rule.unused7d");
-  },
-  get workers() {
-    return t("app.cleanup.rule.workers");
   },
 };
 export const UNUSED_MS = { unused1h: 3_600_000, unused1d: 86_400_000, unused7d: 604_800_000 } as const;
@@ -46,8 +40,8 @@ export type TabFacts = {
   draft: boolean;
   /** Listed in session.list (true for NEW_TAB). */
   listed: boolean;
-  archived: boolean;
-  worker: boolean;
+  archived?: boolean;
+  worker?: boolean;
   transcript: boolean;
   /** Queued prompts or a scheduled continue: counts as running. */
   busy: boolean;
@@ -73,13 +67,9 @@ export function matchesRule(rule: CleanupRule, f: TabFacts, c: CleanupContext): 
   const isNew = f.id === NEW_TAB;
   switch (rule) {
     case "idle":
-      return isNew || f.state === "idle" || f.state === "closed";
+      return isNew || f.state === "idle" || f.state === "exited";
     case "finished":
       return !isNew && f.state === "idle" && f.transcript && !f.unread && !f.busy;
-    case "archived":
-      return !isNew && (f.archived || (c.listLoaded && !f.listed));
-    case "workers":
-      return !isNew && f.worker;
     default:
       return f.lastUsed !== undefined && c.now - f.lastUsed >= UNUSED_MS[rule];
   }

@@ -2,7 +2,6 @@
 // One card per session. Events become signals (only live events do), the hook turns signals into cards, and what a card shows is read
 // from the live session view each render, so a settled request, a late tier or a second request changes the card in place.
 import { isAttention, type Event, type SessionListItem, type SessionState } from "@claude-ui/protocol";
-import { requestSummary } from "./focus.ts";
 import { pendingPermission, pendingQuestion, type PermissionRequest, type QuestionRequest, type SessionView } from "./store.ts";
 import { t as tr } from "./i18n.ts";
 
@@ -57,7 +56,7 @@ export function createTracker() {
         if (!live) return [];
         if (part.state === "running") return [{ type: "resume", sessionId }];
         if (prev && isAttention(prev, part) && part.state !== "needs_input")
-          return [part.state === "error" ? { type: "finish", sessionId, kind: "error", text: t.error ?? tr("notify.turnError") } : { type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished") }];
+          return [{ type: "finish", sessionId, kind: "finished", text: lastLine(t.text) ?? tr("notify.finished") }];
       }
       return [];
     },
@@ -74,7 +73,7 @@ const unsettled = (view: SessionView | undefined): Request[] =>
 
 /**
  * The cards that still apply: a request card follows its session's next waiting request when its own settled (anywhere: here, Focus, the
- * session, another browser, a coordinator) and goes when none waits; every card goes when its session is shown, archived or not listed,
+ * session, another browser, a coordinator) and goes when none waits; every card goes when its session is shown or not listed,
  * on the Focus page (it lists every waiting request) and with in-app notifications off. Returns `cards` itself when nothing changed.
  */
 export function reconcile(
@@ -91,7 +90,7 @@ export function reconcile(
       continue;
     }
     const s = c.list.find((x) => x.id === card.sessionId);
-    if (!s || s.archived || c.shown(card.sessionId)) {
+    if (!s || c.shown(card.sessionId)) {
       changed = true;
       continue;
     }
@@ -127,6 +126,13 @@ export type Described = {
   extra: number;
   requestId?: string;
 };
+
+/** One line summary of a permission request part: tool and its command or path when present. */
+function requestSummary(part: PermissionRequest, _cwd: string): string {
+  const input = (part.input ?? {}) as Record<string, unknown>;
+  const detail = [input.command, input.file_path, input.path, input.url].find((v): v is string => typeof v === "string");
+  return detail ? `${part.tool} · ${detail}` : part.tool;
+}
 
 /** What a card shows now, read from the session's view. */
 export function describeCard(card: Card, view: SessionView | undefined, cwd: string): Described {

@@ -4,11 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { transcriptFile } from "../../src/claude-catalogue.ts";
-import { sdkAccessRefusal } from "../../src/tui-session/access-guard.ts";
+import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
-import { createTranscriptKinds } from "../../src/tui-session/transcript-kind.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 
@@ -96,6 +94,26 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
 const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
 
 describe("start() reconcile", () => {
+  it("closing while the startup reconcile is still probing leaves the registry intact", { tags: ["regression"] }, async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const s = setup({
+      run: async (argv) => {
+        if (argv[1] === "-V") {
+          await gate;
+          return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+        }
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+    s.seed([meta()]);
+    const started = s.manager.start();
+    s.manager.close();
+    release();
+    await started;
+    expect(s.rows()).toEqual([meta()]);
+  });
+
   it("tmux missing: nothing runs and the registry is untouched", async () => {
     const t = tmux();
     const s = setup({ run: async (argv) => (argv[1] === "-V" ? { status: 127, stdout: "", stderr: "not found" } : t.run(argv)) });
@@ -129,8 +147,8 @@ describe("start() reconcile", () => {
     // addProject: the row's project surfaces in the sidebar.
     expect(s.projects).toEqual([ROOT]);
     // The backfilled screen is the first attach's replay.
-    const attached = s.manager.attach(ID, {}, { onOutput: () => {} });
-    expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toBe(`BACKFILL:${tmuxNameOf(ID)}`);
+    const attached = await s.manager.attach(ID, {}, { onOutput: () => {} });
+    expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain(`BACKFILL:${tmuxNameOf(ID)}`);
   });
 
   it("a dead pane tombstone: its exit code is recorded and it is cleaned (killed)", async () => {
@@ -145,8 +163,8 @@ describe("start() reconcile", () => {
     expect(t.calls.some((c) => c.includes("kill-session") && c.includes(tmuxNameOf(ID)))).toBe(true);
     expect(existsSync(join(s.dir, "tui", `${ID}.fifo`))).toBe(false);
     expect(s.rows()).toEqual([meta({ state: "exited", exitCode: 3, exitedAt: 100 * SEVEN_DAYS })]);
-    expect(s.manager.list()[0]!.state).toBe("idle"); // exited maps to the idle row state
-    expect(s.manager.attach(ID, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" }); // no runtime
+    expect(s.manager.list()[0]!.state).toBe("exited"); // exited maps to the idle row state
+    expect(await s.manager.attach(ID, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" }); // no runtime
   });
 
   it("a gone tmux name is exited (no exitCode known); no tmux server at all is the same for every row", async () => {
@@ -378,24 +396,6 @@ describe("start() reconcile", () => {
     expect(s.manager.list()).toEqual([]);
     expect(s.rows()).toEqual([]);
     expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
-  });
-
-  it("an old exited record of unknown kind is remembered as a terminal conversation at start", { tags: ["regression"] }, async () => {
-    const kindsFile = join(mkdtempSync(join(tmpdir(), "tui-kinds-")), "transcript-kinds.json");
-    const kinds = createTranscriptKinds(kindsFile);
-    const s = setup({ run: tmux({ sessions: [] }).run, kinds });
-    s.transcript(ROOT, CLAUDE);
-    s.seed([meta({ state: "exited", exitedAt: 100 * SEVEN_DAYS, exitCode: 1 })]);
-
-    await s.manager.start();
-
-    // The kind is persisted before a client can ask: an upgrade row keeps its terminal ownership.
-    expect(kinds.kind(CLAUDE)).toBe("tui");
-    expect(createTranscriptKinds(kindsFile).kind(CLAUDE)).toBe("tui");
-    // Restore, subscribe and prompt all go through this one predicate (server.ts's sdkRefusal).
-    expect(sdkAccessRefusal(CLAUDE, { kind: kinds.kind, holder: () => undefined })).toMatchObject({ code: "terminal_owned" });
-    // Remembering the kind does not make the terminal record unusable: Resume still starts it.
-    expect(await s.manager.restart(ID)).toMatchObject({ resumed: true, session: { id: ID, claudeSessionId: CLAUDE } });
   });
 
   it("nothing to reconcile: no registry save and no sessions.changed", async () => {

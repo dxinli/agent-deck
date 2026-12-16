@@ -6,7 +6,7 @@ Feature: Open a single file as a tab (GH-399)
 
   Scenario: A file in its own tab: from the tree, never twice, an edit closes with accept
     Given the viewport is 1440x900
-    And a Haiku session with one finished reply
+    And a TUI session
     When I open the Files tab of the side panel
     And I expand the tree folder "src"
     And I choose "Open in tab" in the tree menu of "src/a.ts"
@@ -25,7 +25,7 @@ Feature: Open a single file as a tab (GH-399)
 
   Scenario: On a phone the file tab is a row of the tab switcher
     Given the viewport is 390x844
-    And a Haiku session with one finished reply
+    And a TUI session
     When I Quick open "src/a.ts" with Alt+Enter
     Then the file tab "a.ts" shows the text "export const a = 1;"
     And the page is exactly 390px wide

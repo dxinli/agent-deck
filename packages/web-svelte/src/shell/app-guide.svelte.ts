@@ -1,7 +1,6 @@
 // Guide slice: the first-use tour (docs/spec.md "First-use guide"): the per-browser state, the automatic start, the run (App.tsx 499-504, 898-906, 3730-3795).
 import { autoChapter, decideFirstUse, finishRun, GUIDE_KEY, isVisible, loadGuide, parseGuide, restartGuide, saveGuide, settled, skipGuide, wasFreshBrowser, withStep, type ChapterId, type GuideHost, type GuideState } from "@web/guide.ts";
 import { chaptersOf, stepById, stepsFor } from "@web/guide-steps.ts";
-import { shownState } from "@web/store.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { shownPrompt } from "@/components/app/config-dialog.svelte";
 import { keymap } from "@/lib/runes/keymap.svelte";
@@ -76,7 +75,7 @@ export function createGuide(app: App): GuideSlice {
       return () => clearTimeout(timer);
     },
   );
-  const sessionIdle = $derived(!!app.ws.shown && shownState(app.ws.view) === "idle");
+  const sessionIdle = $derived(!!app.ws.shown);
   const settledNow = $derived(app.ws.shown ? app.panels.gitChecked === app.ws.shown.cwd : !app.ws.activeId || app.ws.activeId === NEW_TAB || waited);
   watch(
     () => [ready, run, sessionIdle, settledNow],

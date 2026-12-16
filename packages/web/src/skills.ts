@@ -9,24 +9,16 @@ export const STATE_LABEL: Record<SkillState, string> = {
   get "name-only"() { return t("session.skills.state.nameOnly"); },
   get "user-invocable-only"() { return t("session.skills.state.userOnly"); },
   get off() { return t("session.skills.state.off"); },
-  get ask() { return t("session.skills.state.ask"); },
 };
 export const STATE_HINT: Record<SkillState, string> = {
   get on() { return t("session.skills.hint.on"); },
   get "name-only"() { return t("session.skills.hint.nameOnly"); },
   get "user-invocable-only"() { return t("session.skills.hint.userOnly"); },
   get off() { return t("session.skills.hint.off"); },
-  get ask() { return t("session.skills.hint.ask"); },
-};
-/** Hints for an Engine that sets its own skill states (`ConfigCapabilities.skillStates`): they say what the Engine does, not what Claude sees. */
-const STATE_HINT_ENGINE: Partial<Record<SkillState, () => string>> = {
-  on: () => t("session.skills.hintEngine.on"),
-  ask: () => t("session.skills.hintEngine.ask"),
-  off: () => t("session.skills.hintEngine.off"),
 };
 /** An unknown state (newer CLI) shows as sent and cycles to On. */
 export const stateLabel = (s: string) => STATE_LABEL[s as SkillState] ?? s;
-export const stateHint = (s: string, engineStates = false) => (engineStates ? STATE_HINT_ENGINE[s as SkillState]?.() : undefined) ?? STATE_HINT[s as SkillState] ?? s;
+export const stateHint = (s: string) => STATE_HINT[s as SkillState] ?? s;
 /** The state after `s` in `states` (the Engine's `skillStates`; Claude's four by default). */
 export const nextState = (s: string, states: SkillState[] = STATES): SkillState => states[(states.indexOf(s as SkillState) + 1) % states.length]!;
 

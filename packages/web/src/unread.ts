@@ -1,13 +1,8 @@
-// Unread markers (docs/spec.md "Layout", "Session view UX"): a session needed input or finished since this browser last showed it.
+// Unread markers (docs/spec.md "Layout"): a TUI Session changed since this browser last showed it.
 import { APP_NAME_DEFAULT } from "@claude-ui/protocol";
-import type { SessionView } from "./store.ts";
 
-/** Where this browser last showed a session in a focused, visible tab. Seqs are per daemon run, hence the epoch. */
-export type Seen = { epoch?: string; seq: number };
-
-export const isUnread = (v: SessionView, seen: Seen | undefined) => v.attentionSeq > (seen && seen.epoch === v.logEpoch ? seen.seq : 0);
-
-export const seenNow = (v: SessionView): Seen => ({ epoch: v.logEpoch, seq: v.lastSeq });
+/** Where this browser last showed a session in a focused, visible tab. Kept by session id. */
+export type Seen = { epoch?: string; seq?: number; at?: number };
 
 export const tabTitle = (unread: number, name = APP_NAME_DEFAULT) => (unread ? `(${unread}) ${name}` : name);
 
@@ -30,9 +25,8 @@ export function saveSeen(seen: Record<string, Seen>) {
 }
 
 /**
- * Clean up tabs (GH-378): per session, the list's `lastActivity` (timestamp of the last user or assistant transcript entry, else the
- * transcript file's mtime) when this browser last showed it. Where the attention seq cannot tell (no view, or a view of another daemon
- * run than this browser's seen mark), the unread state is lastActivity against this record.
+ * Per session, the list's `lastActivity` (timestamp of the last user or assistant transcript entry, else the
+ * transcript file's mtime) when this browser last showed it.
  */
 export type ShownActivity = Record<string, number>;
 const SHOWN_KEY = "claude-ui.shown-activity";
@@ -80,13 +74,6 @@ export function pruneShownActivity(a: ShownActivity, keep: ReadonlySet<string>):
 /** Unread state of a session without a view from its list lastActivity; undefined = unknown (this browser has no record of showing it). */
 export const closedUnread = (lastActivity: number, shown: number | undefined): boolean | undefined => (shown === undefined ? undefined : lastActivity > shown);
 
-/**
- * Unread state of an open tab (GH-378); undefined = unknown. The view's attention seq covers only its daemon run (log epoch): it decides
- * alone when this browser's seen mark is of that run. Otherwise (daemon restarted, session loaded by another client, no view) unseen
- * attention of this run is unread, and earlier output is judged by `lastActivity` against the shown record.
- */
-export function tabUnread(v: SessionView | undefined, seen: Seen | undefined, lastActivity: number | undefined, shown: number | undefined): boolean | undefined {
-  if (v && seen?.epoch !== undefined && seen.epoch === v.logEpoch) return isUnread(v, seen);
-  if (v && isUnread(v, seen)) return true;
-  return lastActivity === undefined ? undefined : closedUnread(lastActivity, shown);
-}
+/** Unread state of a session from its list lastActivity and this browser's shown record. */
+export const tabUnread = (lastActivity: number | undefined, shown: number | undefined): boolean | undefined =>
+  lastActivity === undefined ? undefined : closedUnread(lastActivity, shown);

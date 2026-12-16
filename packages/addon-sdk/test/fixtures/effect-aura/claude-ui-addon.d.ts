@@ -2,7 +2,7 @@
 // claude-ui's own host code imports these types: a request, event or part shape the host sends that this file does not accept fails its typecheck.
 
 export type ToolStatus = "pending" | "running" | "done" | "error" | "denied" | "stopped";
-export type SessionState = "idle" | "running" | "needs_input" | "error" | "closed";
+export type SessionState = "running" | "needs_input" | "idle" | "exited";
 export type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
 export type Question = { question: string; header: string; options: { label: string; description: string; preview?: string }[]; multiSelect: boolean };
 

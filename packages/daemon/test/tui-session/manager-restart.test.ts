@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { projectFolder } from "../../src/claude-catalogue.ts";
+import { projectFolder } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
@@ -165,7 +165,7 @@ describe("restart()", () => {
     s.transcript(A, 2_000); // the old conversation
     s.transcript(B); // /clear's new conversation (newest)
     const result = await s.manager.restart(ID);
-    expect(result).toMatchObject({ session: { id: ID, mode: "tui", state: "idle", cwd: ROOT }, resumed: true });
+    expect(result).toMatchObject({ session: { id: ID, state: "idle", cwd: ROOT }, resumed: true });
     const newSession = t.calls.find((c) => c.includes("new-session"))!;
     expect(newSession[newSession.indexOf("-s") + 1]).toBe(tmuxNameOf(ID));
     expect(newSession[newSession.length - 1]).toContain(`--resume`);
@@ -182,7 +182,7 @@ describe("restart()", () => {
     const tail = s.broadcasts.slice(-2).map((m) => m.type);
     expect(tail).toEqual(["tui.state", "sessions.changed"]);
     // The xterm pane can attach to the restarted runtime.
-    expect(s.manager.attach(ID, {}, { onOutput: () => {} })).toHaveProperty("scrollback");
+    expect(await s.manager.attach(ID, {}, { onOutput: () => {} })).toHaveProperty("scrollback");
   });
 
   it("a Resume that follows the newest transcript to another conversation does not keep its title", async () => {
@@ -274,7 +274,7 @@ describe("restart()", () => {
     s.seed([meta()]);
     await s.manager.start();
     expect(await s.manager.restart(ID)).toMatchObject({ code: "tmux_failed" });
-    expect(s.manager.list()[0]!.state).toBe("idle");
+    expect(s.manager.list()[0]!.state).toBe("exited");
     expect(s.rows()[0]!.state).toBe("exited");
   });
 });

@@ -2,9 +2,7 @@
   import type { SessionListItem, SessionState } from "@claude-ui/protocol";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { cn } from "@web/lib/utils";
-  import type { QuickCompactGate } from "@web/store.ts";
   import { displayTitle, stateName } from "@web/sessions.ts";
-  import EngineTag from "@/components/app/engine-tag.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
   import SessionContextMenu from "@/components/app/session-actions-session-context-menu.svelte";
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
@@ -25,7 +23,6 @@
     /** Relative time of the last activity ("5m"). */
     ago: string;
     st: SessionState;
-    compactGate?: QuickCompactGate;
     unread: boolean;
     active: boolean;
     renaming: boolean;
@@ -37,15 +34,6 @@
     branch?: string;
     /** Classic, merged group: the project cwd of a session not on this machine; the row shows its Side badge. */
     sideCwd?: string;
-    /** A worker under its coordinator: the row shows its name, place and state as text. */
-    workerName?: string;
-    place?: string;
-    /** A coordinator with listed workers: how many Close finished / Remove closed would act on. */
-    coordinator: boolean;
-    finished: number;
-    closedN: number;
-    /** The Clean up dialog is available: the coordinator menu offers Clean up workers…. */
-    cleanable?: boolean;
     /** The language in use: texts of the pure helpers (state names, "Untitled") follow it. */
     lang?: string;
     onOpen: (id: string) => void;
@@ -53,53 +41,45 @@
     onRenamed: (id: string, title: string | undefined) => void;
   }
 
-  let { s, ago, st, compactGate, loading, resuming = false, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, workerName, place, coordinator, finished, closedN, cleanable, lang, onOpen, onAction, onRenamed }: Props = $props();
+  let { s, ago, st, loading, resuming = false, unread, active, renaming, menuRename, depth, classic, branch, sideCwd, lang, onOpen, onAction, onRenamed }: Props = $props();
   const sideBadge = SideLabel.get();
   const sideName = $derived(sideCwd ? sideBadge(sideCwd)?.label : undefined);
   const label = $derived.by(() => (void lang, resuming ? t("sidebar.resuming") : stateLabel(st)));
-  const stateText = $derived.by(() => (void lang, classic && !workerName ? (resuming ? t("sidebar.resuming") : stateName(st)) : undefined));
+  const stateText = $derived.by(() => (void lang, classic ? (resuming ? t("sidebar.resuming") : stateName(st)) : undefined));
   const title = $derived.by(() => (void lang, displayTitle(s.title)));
-  // TUI rows: an external terminal conversation shows the pane header's Terminal badge; an exited/closed row a muted Closed marker.
-  const externalTui = $derived(s.mode === "tui" && s.externalTui === true);
-  const closedTui = $derived(s.mode === "tui" && st === "closed");
-  const tuiLabels = $derived([externalTui && t("tui.external"), closedTui && t("tui.state.exited")].filter(Boolean));
-  const statePart = $derived(closedTui ? undefined : (stateText ?? label));
+  // An external terminal conversation shows the pane header's Terminal badge; an exited row a muted Closed marker.
+  const external = $derived(s.external === true);
+  const exited = $derived(st === "exited");
+  const rowLabels = $derived([external && t("tui.external"), exited && t("tui.state.exited")].filter(Boolean));
+  const statePart = $derived(exited ? undefined : (stateText ?? label));
   const target = $derived<ActionTarget>({
     title: s.title,
-    archived: s.archived,
-    busy: st === "running" || st === "needs_input",
-    transcript: s.transcript,
-    compactGate,
+    exited,
+    external,
     copyId: true,
-    // R15: a TUI row hides the SDK-only menu items and offers Resume once the session exited (the row state maps exited→closed).
-    tui: s.mode === "tui" ? { exited: st === "closed", external: s.externalTui } : undefined,
-    worker: workerName ? { closed: st === "closed" } : undefined,
-    coordinator: coordinator ? { finished, closed: closedN, cleanUp: cleanable } : undefined,
   });
   const act = (a: SessionAction) => onAction(s.id, a);
   const ariaLabel = $derived(
-    (workerName ? [workerName, t("sidebar.worker"), stateName(st), place, unread && t("sidebar.unread")] : [title, ...tuiLabels, statePart, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")]).filter(Boolean).join(", "),
+    [title, ...rowLabels, statePart, branch && t("sidebar.branchNamed", { branch }), sideName, unread && t("sidebar.unread")].filter(Boolean).join(", "),
   );
   const tip = $derived(
-    workerName
-      ? `${title}\n${s.cwd}`
-      : tuiLabels.length
-        ? `${title} (${[...tuiLabels, statePart, branch, sideName].filter(Boolean).join(", ")})`
-        : stateText
-          ? `${title} (${[stateText, branch, sideName].filter(Boolean).join(", ")})`
-          : label
-            ? `${title} (${label})`
-            : title,
+    rowLabels.length
+      ? `${title} (${[...rowLabels, statePart, branch, sideName].filter(Boolean).join(", ")})`
+      : stateText
+        ? `${title} (${[stateText, branch, sideName].filter(Boolean).join(", ")})`
+        : label
+          ? `${title} (${label})`
+          : title,
   );
 </script>
 
-{#snippet tuiBadges()}
-  {#if tuiLabels.length}
+{#snippet badges()}
+  {#if rowLabels.length}
     <span class="flex shrink-0 items-center gap-1 self-center">
-      {#if externalTui}
+      {#if external}
         <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-external-badge">{t("tui.external")}</span>
       {/if}
-      {#if closedTui}
+      {#if exited}
         <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-closed-badge">{t("tui.state.exited")}</span>
       {/if}
     </span>
@@ -126,37 +106,30 @@
           )}
           aria-current={active ? "page" : undefined}
           aria-busy={resuming || undefined}
-          data-worker={workerName}
           data-resuming={resuming || undefined}
           aria-label={ariaLabel}
           onclick={() => !resuming && onOpen(s.id)}
           title={tip}
         >
-          {#if s.mode !== "tui"}<EngineTag engine={s.engine} />{/if}
-          {#if workerName}
-            <span class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate font-medium text-foreground">{workerName}</span>
-              <span class="truncate text-muted-foreground text-xs">{`${place} · ${stateName(st)}`}</span>
-            </span>
-          {:else if stateText}
+          {#if stateText}
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="flex min-w-0 items-baseline gap-1.5">
                 {#if loading}<TitleSkeleton title={s.title} class="h-3.5 w-28" />{:else}<span class="min-w-0 truncate font-medium text-foreground">{title}</span>{/if}
                 {#if branch}<span class="min-w-0 shrink-[2] truncate text-muted-foreground text-xs" data-testid="session-branch">{branch}</span>{/if}
                 {#if sideCwd && sideName}<span class="self-center"><SideBadge cwd={sideCwd} short /></span>{/if}
-                {@render tuiBadges()}
+                {@render badges()}
               </span>
               <span class="truncate text-muted-foreground text-xs" data-testid="session-state">{stateText}</span>
             </span>
           {:else if loading}
             <span class="flex min-w-0 flex-1 items-center gap-1.5">
               <TitleSkeleton title={s.title} class="h-3.5 w-28" />
-              {@render tuiBadges()}
+              {@render badges()}
             </span>
           {:else}
             <span class="flex min-w-0 flex-1 items-center gap-1.5">
               <span class="min-w-0 truncate font-medium text-foreground">{title}</span>
-              {@render tuiBadges()}
+              {@render badges()}
             </span>
           {/if}
           {#if unread}<span class="size-1.5 shrink-0 rounded-full bg-info" data-testid="unread-marker" aria-hidden="true"></span>{/if}

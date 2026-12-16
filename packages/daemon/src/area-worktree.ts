@@ -9,17 +9,18 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { answer, gitFailure } from "./git-request.ts";
 import { cachedStatuses, classify, listBranches, lowPriority, pullRequestBranches, worktreeStatus } from "./git.ts";
 
-export type WorktreeAreaContext = Pick<DaemonContext, "allowed" | "inside" | "refused" | "gitOutside" | "claudeDir" | "createIn" | "removeIn" | "isRemoving" | "inDir" | "sessions" | "workerHold">;
+export type WorktreeAreaContext = Pick<DaemonContext, "allowed" | "inside" | "refused" | "gitOutside" | "claudeDir" | "createIn" | "removeIn" | "isRemoving" | "inDir" | "tui">;
 
 export function createWorktreeArea(ctx: WorktreeAreaContext): Area<WorktreeTypes> {
-  const { allowed, inside, refused, gitOutside, claudeDir, createIn, removeIn, isRemoving, inDir, sessions, workerHold } = ctx;
-  /** Block and holder of worktree `p`: removing, running sessions, or (GH-663) a busy worker tree using it. */
-  const blockOf = (p: string, running: number, stBlocked: WorktreeStatusResult["blocked"]): Pick<WorktreeStatusResult, "blocked" | "heldBy"> => {
+  const { allowed, inside, refused, gitOutside, claudeDir, createIn, removeIn, isRemoving, inDir, tui } = ctx;
+  /** Running TUI Sessions whose folder is inside `p` (an external row never holds a worktree). */
+  const runningIn = (p: string) => tui.list().filter((s) => !s.external && ["running", "needs_input"].includes(s.state) && inDir(s.cwd, p)).length;
+  /** Block of worktree `p`: removing or with running sessions. */
+  const blockOf = (p: string, running: number, stBlocked: WorktreeStatusResult["blocked"]): Pick<WorktreeStatusResult, "blocked"> => {
     if (stBlocked) return { blocked: stBlocked };
     if (isRemoving(p)) return { blocked: "removing" as const };
     if (running) return { blocked: "sessions_running" as const };
-    const h = workerHold(p);
-    return h ? { blocked: "workers_running" as const, ...(h.name && { heldBy: h.name }) } : {};
+    return {};
   };
   /** Clean up scans (`worktree.status` with `scan`) of this connection: aborted by `worktree.cancel` and when it closes. */
   const scans = new Map<string, AbortController>();
@@ -60,7 +61,7 @@ export function createWorktreeArea(ctx: WorktreeAreaContext): Area<WorktreeTypes
     const paths = msg.paths.filter((p): p is string => typeof p === "string" && !!allowed(p));
     const statuses = await cachedStatuses(paths);
     for (const [p, st] of Object.entries(statuses)) {
-      const running = [...sessions.values()].filter((s) => inDir(s.cwd, p) && ["running", "needs_input"].includes(s.info().state)).length;
+      const running = runningIn(p);
       statuses[p] = classify({ ...st, running, ...blockOf(p, running, st.blocked) });
     }
     return r.reply({ statuses });
@@ -97,7 +98,7 @@ export function createWorktreeArea(ctx: WorktreeAreaContext): Area<WorktreeTypes
           st = await lowPriority(ac.signal, check);
           if (ac.signal.aborted) return r.fail("cancelled", "cancelled");
         }
-        const running = [...sessions.values()].filter((s) => inDir(s.cwd, path!) && ["running", "needs_input"].includes(s.info().state)).length;
+        const running = runningIn(path!);
         return r.reply(classify({ ...st, running, ...blockOf(path!, running, st.blocked) }));
       }
       return r.reply(await removeIn(cwd, msg.path, { expectSafe: msg.expectSafe === true, expect: msg.expect, deleteBranch: msg.deleteBranch === true }));

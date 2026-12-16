@@ -1,5 +1,6 @@
 <script lang="ts">
   // Card body by tool type; tools without a purpose-built body get the generic JSON view.
+  import Check from "@lucide/svelte/icons/check";
   import { isPromptImage } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
   import type { ToolCall } from "@web/store.ts";
@@ -9,8 +10,6 @@
   import { ToolInput, ToolOutput } from "@/components/ai-elements/tool";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import Mark from "./todo-dock-mark.svelte";
-  import ArtifactBody from "./tool-card-artifact-body.svelte";
   import EditDiff from "./tool-card-edit-diff.svelte";
   import Lines from "./tool-card-lines.svelte";
   import ReadImage from "./tool-card-read-image.svelte";
@@ -55,10 +54,6 @@
         return "edit";
       case "TodoWrite":
         return items.length ? "todo" : "generic";
-      case "Artifact":
-      case "ArtifactComments":
-      case "ArtifactData":
-        return "artifact";
       case "ExitPlanMode":
         return plan ? "plan" : "generic";
     }
@@ -122,15 +117,21 @@
           item.status === "in_progress" && "font-medium",
         )}
       >
-        <Mark status={item.status} />
+        <span
+          aria-hidden="true"
+          class={cn("mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-sm border bg-card text-muted-foreground", item.status !== "pending" && "bg-secondary")}
+        >
+          {#if item.status === "completed"}<Check class="size-2.5" strokeWidth={3} />{/if}
+          {#if item.status === "in_progress"}
+            <span class="size-1.5 rounded-full bg-muted-foreground animate-[pulse-scale_1.2s_ease-in-out_infinite] motion-reduce:animate-none"></span>
+          {/if}
+        </span>
         <span class="min-w-0">
           <span class="sr-only">{statusText[item.status]}{": "}</span>{item.content}
         </span>
       </li>
     {/each}
   </ul>
-{:else if kind === "artifact"}
-  <ArtifactBody {call} {result} />
 {:else if kind === "plan"}
   <!-- The plan as the approval panel shows it; the JSON view until the input has streamed in. -->
   <div class="space-y-2">

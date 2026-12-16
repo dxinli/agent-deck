@@ -2,9 +2,9 @@
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, writeSync, closeSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getSessionMessages, getSubagentMessages } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { cliTurnRunning, JsonlTail, parseJsonl, transcriptEnd, tuiHolders } from "../src/transcript.ts";
+import { readMainChain, readSubagentChain } from "../src/transcript-reader.ts";
 
 const line = (o: object) => JSON.stringify(o) + "\n";
 
@@ -134,7 +134,7 @@ describe("JsonlTail", () => {
     expect(tail.retainedBytes()).toBe(Buffer.byteLength(text) - tail.windowStart);
   });
 
-  it("as an SDK session store, gives getSessionMessages() the main chain the CLI's file holds", async () => {
+  it("the main chain the CLI's file holds is built from the retained entries", async () => {
     const id = "6f1d2c3b-4a5e-4f60-8a7b-9c8d7e6f5a4b";
     const at = "2026-10-04T10:00:00.000Z";
     const base = { sessionId: id, isSidechain: false, timestamp: at, cwd: "/p", userType: "external" };
@@ -146,11 +146,10 @@ describe("JsonlTail", () => {
     );
     const tail = new JsonlTail();
     await tail.read(file);
-    const chain = await getSessionMessages(id, { dir: "/p", sessionStore: tail.store() });
-    expect(chain.map((m) => m.uuid)).toEqual(["u1", "a1"]);
+    expect(readMainChain(tail.entries).map((m) => m.uuid)).toEqual(["u1", "a1"]);
   });
 
-  it("as a subagent run store, gives getSubagentMessages() the run's chain from the retained window", { tags: ["contract"] }, async () => {
+  it("a subagent run's chain comes from the retained window", { tags: ["contract"] }, async () => {
     const id = "6f1d2c3b-4a5e-4f60-8a7b-9c8d7e6f5a4b";
     const base = { sessionId: id, isSidechain: true, timestamp: "2026-10-04T10:00:00.000Z", cwd: "/p" };
     const file = join(mkdtempSync(join(tmpdir(), "tail-")), "agent-ab12.jsonl");
@@ -164,7 +163,7 @@ describe("JsonlTail", () => {
     await tail.read(file);
     tail.trim();
     // The window keeps the newest two lines (the reply and the metadata): the chain it yields starts there.
-    const chain = await getSubagentMessages(id, "ab12", { sessionStore: tail.store() });
+    const chain = readSubagentChain(tail.entries);
     expect(chain.map((m) => m.uuid)).toEqual(["sa1"]);
   });
 });

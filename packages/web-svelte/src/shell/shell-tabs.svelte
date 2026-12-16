@@ -44,7 +44,6 @@
   onNew={() => app.send.newSession()}
   home={app.ui.sidebar}
   onHome={() => (app.ui.sidebar = !app.ui.sidebar)}
-  focus={{ count: app.alerts.waitingN }}
   onDragTab={app.ws.lg ? (id) => (app.docks.stripDrag = id ? { tab: id } : undefined) : undefined}
   drop={app.ws.lg
     ? {

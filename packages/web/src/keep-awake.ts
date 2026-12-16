@@ -138,4 +138,4 @@ export function createKeepAwake({ wakeLock, doc, onStatus }: { wakeLock: Pick<Wa
 }
 
 /** "Running" for "Only while a session is running": a listed, unarchived session that works or waits for the user (permission or question). */
-export const anySessionRunning = (list: SessionListItem[], views: Record<string, SessionView>): boolean => list.some((s) => !s.archived && ["running", "needs_input"].includes(shownState(views[s.id]) ?? s.state));
+export const anySessionRunning = (list: SessionListItem[], views: Record<string, SessionView>): boolean => list.some((s) => ["running", "needs_input"].includes(shownState(views[s.id]) ?? s.state));

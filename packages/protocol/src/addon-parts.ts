@@ -65,14 +65,27 @@ export type AddonPart = {
 
 const SESSION_STATE = "data-state=running|needs_input|idle|error|closed";
 /** What differs from the default (`since` 1.5, no states). A key that is not a part name does not compile. */
+const REMOVED = { deprecated: "2.1.0" } as const;
 const META: { [K in PartName]?: Omit<AddonPart, "name" | "since"> } = {
+  // Parts of the removed SDK session view: no longer rendered (TUI-only, ADR-0011), kept listed as deprecated.
+  "session-header": REMOVED,
+  "focus-tab": REMOVED,
+  "permission-panel": REMOVED,
+  "question-panel": REMOVED,
+  "prompt-toolbar": REMOVED,
+  "markdown-toolbar": REMOVED,
+  "context-meter": REMOVED,
+  "context-bar": REMOVED,
+  "status-bar": REMOVED,
+  "focus-row": REMOVED,
+  "focus-queue": REMOVED,
   "session-item": { states: [SESSION_STATE] },
   "session-area": { states: ["data-phase=thinking|waiting|idle", "data-just-finished (1200 ms after thinking -> idle)"] },
-  "focus-page": { states: ["data-focus-opened (1200 ms after it opens)"] },
+  "focus-page": { ...REMOVED, states: ["data-focus-opened (1200 ms after it opens)"] },
   tab: { states: ["data-state=new|running|needs_input|unread|idle", "data-active"] },
   "tool-card": { states: ["data-status=pending|running|done|error|denied|stopped"] },
-  "plan-window": { states: ["data-level=ok|warning|limit"] },
-  send: { states: ["data-state=idle|running|needs_input|disconnected"] },
+  "plan-window": { ...REMOVED, states: ["data-level=ok|warning|limit"] },
+  send: { ...REMOVED, states: ["data-state=idle|running|needs_input|disconnected"] },
 };
 
 export const PARTS: readonly AddonPart[] = PART_NAMES.map((name) => ({ name, since: "1.5", ...META[name] }));

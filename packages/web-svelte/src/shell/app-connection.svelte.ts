@@ -1,57 +1,40 @@
-// Connection slice: the socket, the session list, the settings projection, the follows (App.tsx 359-410, 432-436, 448-449, 459, 536-569, 587-610, 625-645, 862-998, 1053-1071, 1146-1161, 1557, 1618-1740, 2091-2101, 2231-2242).
-import { ALL_CAPABILITIES, DEFAULT_ENGINE, LOCAL_SIDE, engineCapabilities, type ListResult, type ModelsResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type SubscribeResult, type UpdateCheckResult, type FsReadResult, type FsMediaResult, type PlanUsage, type RecentProject, type Worktree, type Engine, type PermissionMode } from "@claude-ui/protocol";
+// Connection slice: the socket, the session list, the settings projection, the TUI Session broadcasts and the view cache (TUI-only, ADR-0011).
+import { LOCAL_SIDE, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
-import { forgetArtifactSelection } from "@web/artifact-selection.ts";
 import { hashId, without } from "@web/app-shell.ts";
 import { connect, type ConnectionStatus, type RequestError } from "@web/client.ts";
 import { applyListReply } from "@web/list-delta.ts";
-import { createModelCatalogue, type ModelSource } from "@web/model-catalogue.ts";
-import { NEW_SESSION_MODES } from "@web/new-session.ts";
 import { nextReloadFailed } from "@web/plugins.ts";
 import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
-import { staleTabs } from "@web/tabs.ts";
 import { ownerOf } from "@web/pane-ref.ts";
-import { agentLinks, sameLinks, type AgentLinks } from "@web/workers.ts";
 import { projectCwd } from "@web/sessions.ts";
-import { createSessionFollow, type Effect } from "@web/session-follow.ts";
+import { NEW_TAB } from "@web/tabs.ts";
+import { isStandalone } from "@web/pane-ref.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
-import { t } from "@/lib/runes/i18n.svelte";
-import { terminalOwnedMessage } from "@/lib/request-error";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
-import type { ModelInfo } from "@claude-ui/protocol";
-import type { ModelFooterProps } from "@/composer/toolbar.types.ts";
-import type { SessionView } from "@web/store.ts";
 
 /** Live state changes ask for the session list through this trailing window: a burst in a turn makes one request and one render. */
 export const LIST_REFRESH_COALESCE_MS = 300;
 
-/** The record by sorted key: the daemon fills these records in Promise.all order, so the same set can serialize differently. */
 const byKey = <T,>(r: Record<string, T>) => Object.keys(r).sort().map((k) => [k, r[k]!]);
-/** What can change the repositories a panel asks for (`git.repos`): the Projects, their Worktrees, and their origins (the Repository each Project belongs to). */
 const reposKey = (projects: string[], worktrees: Record<string, Worktree[]>, origins: Record<string, string>) => JSON.stringify([projects, byKey(worktrees), byKey(origins)]);
 
 export function createConn(app: App): ConnSlice {
   let client = $state.raw<Client>();
   let status = $state.raw<ConnectionStatus>("reconnecting");
   let error = $state.raw<string>();
-  let views = $state.raw<Record<string, SessionView>>({});
-  let olderLoading = $state.raw<Record<string, boolean>>({});
-  let synced = $state.raw(false);
-  /** Sessions whose reconnect catch-up is on its way (the "Syncing" indicator, GH-1192). */
-  let syncing = $state.raw<Record<string, boolean>>({});
   let infos = $state.raw<Record<string, SessionInfo>>({});
   let titles = $state.raw<Record<string, string>>({});
-  let failedTabs = $state.raw<ReadonlySet<string>>(new Set());
   let list = $state.raw<SessionListItem[]>([]);
   let listLoaded = $state.raw(false);
   let listCached = $state.raw(false);
@@ -60,43 +43,30 @@ export function createConn(app: App): ConnSlice {
   let sides = $state.raw<ListResult["sides"]>();
   let docker = $state.raw<ListResult["docker"]>();
   let ssh = $state.raw<ListResult["ssh"]>();
-  /** TUI Session state per session id (fed by the tui.state broadcasts; SDK sessions never appear here).
-   * Not $state.raw: the onTui handler writes this map in place, so it must be a deep proxy (M0 reads it). */
+  /** TUI Session state per session id (fed by the tui.state broadcasts). Deep proxy: the handler writes in place. */
   let tuiStates = $state<Record<string, { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" }>>({});
-  /** The one display-only permission card per TUI Session (M2): never answered from the web. */
   let tuiCards = $state<Record<string, PermissionCard>>({});
-  /** A bump per transcript.changed frame: the TUI transcript panel refetches on it (the file is the store). */
   let transcriptTicks = $state<Record<string, number>>({});
   let cwdSides = $state.raw<Record<string, string>>({});
   let origins = $state.raw<Record<string, string>>({});
   let worktrees = $state.raw<Record<string, Worktree[]>>({});
-  let newModes = $state.raw<PermissionMode[]>(NEW_SESSION_MODES);
-  let engines = $state.raw<NonNullable<ListResult["engines"]>>([]);
-  let sideEngines = $state.raw<NonNullable<ListResult["sideEngines"]>>({});
   let settingsView = $state.raw<SettingsView>();
   let settingsChanged = $state.raw(0);
   let configChanged = $state.raw<Record<string, number>>({});
   let reloadFailed = $state.raw<Set<string>>(new Set());
   let reposSeq = $state.raw(0);
-  let plan = $state.raw<PlanUsage | null>(null);
-  let accountUsage = $state.raw<Record<string, PlanUsage | null>>({});
   let update = $state.raw<UpdateInfo>();
   let updateShown = $state.raw(0);
   let stale = $state.raw<string>();
   let staleDismissed: string | undefined;
-  let catTick = $state.raw(0);
-  // Tabs restored from storage, checked against the first session list: a stale one would show "Untitled".
   let restored: string[] | undefined;
-  /** The `version` and the session rows of the last applied list: the next request sends the version and gets only the changed rows (GH-767). Not cleared on a reconnect: the daemon holds versions. */
   let listVersion: string | undefined;
   let listRows: ListResult["sessions"] | undefined;
   let listFull: ListResult | undefined;
-  /** One list request in flight, at most one more queued behind it: concurrent triggers share it, so replies cannot arrive out of order. */
   let listFlight: Promise<void> | undefined;
   let listQueued: Promise<void> | undefined;
-  /** Pending incidental refresh (a live state change or a title refresh), trailing `LIST_REFRESH_COALESCE_MS`. */
   let refreshSoon: ReturnType<typeof setTimeout> | undefined;
-  const linksCache = new Map<string, AgentLinks>();
+  let gen = 0;
 
   const lbl = labels();
   const sideOf = $derived(sideLookup(sides, cwdSides, lbl.current.sides));
@@ -105,77 +75,20 @@ export function createConn(app: App): ConnSlice {
     of: (cwd: string) => sides?.find((x) => x.id === sideOf.sideOf(cwd)),
     act: (side: string, setup?: "needed" | "updateRemote") => void client?.request(setup === "updateRemote" ? { type: "side.updateRemote", side } : { type: "side.start", side, ...(setup && { setup }) }).catch(() => {}),
   };
-  // Model lists per Engine (ADR 0012): see model-catalogue.ts. A list of a folder on a side is per side (that side's OpenCode has its own providers).
-  const catalogue = createModelCatalogue({ fetch: (engine, cwd) => client!.request<ModelsResult>({ type: "models.list", engine, ...(cwd && { cwd }) }).then((r) => r.models) });
-  $effect(() => catalogue.subscribe(() => (catTick += 1)));
 
-  const enginesOf = (cwd?: string) => (cwd && sideEngines[cwdSides[cwd] ?? ""]) || engines;
-  const sourceOf = (engine: Engine, cwd?: string): ModelSource => ({ engine, capabilities: engineCapabilities({ engine, capabilities: enginesOf(cwd).find((e) => e.engine === engine)?.capabilities ?? ALL_CAPABILITIES }), side: cwd ? cwdSides[cwd] : undefined, cwd });
-  const modelsOf = (engine: Engine, cwd?: string): ModelInfo[] => (void catTick, catalogue.list(sourceOf(engine, cwd)));
-  const modelFooterOf = (engine: Engine, cwd?: string): ModelFooterProps | undefined => {
-    const src = sourceOf(engine, cwd);
-    if (!src.capabilities.providers) return undefined;
-    return { error: (void catTick, catalogue.error(src)), onRetry: () => catalogue.retry(src), onConnect: () => app.cmds.openSettingsGroup("engines") };
-  };
-
-  /** The mode of a known session (the list row, or the created session's info): one derivation shared by the connection,
-   *  the workspace and the follows. A TUI Session has no SessionView (C1). */
-  const modeOf = (id: string | undefined): "sdk" | "tui" | undefined => (id ? infos[id]?.mode ?? list.find((s) => s.id === id)?.mode : undefined);
-  /** The row an open shows: the SDK catalogue's row of a TUI Session's transcript links to the TUI row that owns the
-   *  conversation, so a notification, a link or an old hash naming the transcript lands on the TUI Session. */
+  /** The row an open shows: an old SDK-era id (a Claude Session ID) is the listed row that owns that conversation. */
   const resolveId = (id: string | undefined): string | undefined => {
     if (!id) return id;
-    const owner = list.find((s) => s.id === id)?.linkedSessionId;
-    return owner && list.some((s) => s.id === owner) ? owner : id;
+    if (list.some((s) => s.id === id)) return id;
+    return list.find((s) => s.claudeSessionId === id)?.id ?? id;
   };
 
-  // Which sessions this page follows and how (hold, background, resync, paging); `views` mirrors its views. The shell performs the effects of its events.
-  const follows = createSessionFollow({
-    client: () => client,
-    listed: (id) => list.find((s) => s.id === id),
-    // The mode known before the list answers (the row a tab was opened with, the created session's info): a TUI
-    // Session is never an SDK subscribe.
-    knownMode: modeOf,
-    isLocal: (id) => (sideOf.sideOf(list.find((x) => x.id === id)?.cwd ?? infos[id]?.cwd ?? "") ?? LOCAL_SIDE) === LOCAL_SIDE,
-    shownAs: (id) => (hashId() === id ? "hash" : app.asides.asides.some((a) => a.id === id) ? "aside" : app.ws.store.get().tabs.includes(id) ? "tab" : undefined),
-    hashId: () => hashId(),
-    unread: (id) => app.tabs.unread.has(id),
-    pageVisible: () => document.visibilityState === "visible",
-    onScreen: (id) => app.split.visibleIds.includes(id),
-    // View cache (S10): a follow of a session without a view reads its cached view first; absent without a cache.
-    get readCached() {
-      return app.cache.readCached;
-    },
-    refreshList: () => refreshList(),
-    replied: (id, r) => followReplied(id, r),
-    dropped: (id) => followDropped(id),
-    // A hash page load of a TUI Session can subscribe before the list names it: never forget a row the fresh list
-    // still shows as TUI (it has no SDK session, the unknown_session is expected).
-    gone: (id) => {
-      if (modeOf(id) === "tui") return;
-      void refreshList().then(() => {
-        if (modeOf(id) !== "tui") forget(id);
-      });
-    },
-    failed: (ids, message) => followFailed(ids, message),
-    terminalOwned: (id) => followTerminalOwned(id),
-    error: (message) => (error = message),
-  });
-  const offFollows = follows.onChange(() => {
-    views = follows.views();
-    olderLoading = follows.olderLoadingMap();
-    synced = follows.synced();
-    syncing = follows.syncingMap();
-  });
-  $effect(() => offFollows);
-
-  // Unpaired: the drafts of this browser go with its token (drafts.ts).
+  // Unpaired: the drafts of this browser go with its token.
   watch(
     () => status,
     () => {
       if (status !== "unauthorized") return;
       listVersion = listRows = undefined;
-      // The cache goes with the token (a wrong or revoked token must not leave a session's text on this device).
       app.cache.destroy();
       clearDrafts();
       app.panels.editors.forget();
@@ -184,13 +97,11 @@ export function createConn(app: App): ConnSlice {
   );
 
   function refreshList(): Promise<void> {
-    // An immediate request (sessions.changed, a settings change, a resync, focus) subsumes a pending incidental one.
     if (refreshSoon !== undefined) (clearTimeout(refreshSoon), (refreshSoon = undefined));
     if (!listFlight) return (listFlight = loadList().finally(() => (listFlight = undefined)));
     return (listQueued ??= listFlight.then(() => ((listQueued = undefined), refreshList())));
   }
 
-  /** A live state change's list is incidental: one trailing request per window, so a burst of state events lists once. */
   function refreshListSoon() {
     if (refreshSoon !== undefined) return;
     refreshSoon = setTimeout(() => {
@@ -199,29 +110,20 @@ export function createConn(app: App): ConnSlice {
     }, LIST_REFRESH_COALESCE_MS);
   }
 
-  /** Sets everything a list reply (or the cached list, `gen` undefined) shows. A real reply (`gen`) also closes the tabs of a removed project and decides the guide. */
-  function applyList(reply: ListResult, sessions: ListResult["sessions"], gen?: number) {
-    const { projects: listedProjects, recentProjects: listedRecent = [], permissionModes, engines: listedEngines, sideEngines: listedSideEngines, sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
-    // Before the assignments below: a real reply whose Projects, Worktrees or origins differ asks git.repos again.
+  function applyList(reply: ListResult, sessions: ListResult["sessions"], g?: number) {
+    const { projects: listedProjects, recentProjects: listedRecent = [], sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
     const reposBefore = listShown ? reposKey(projects, worktrees, origins) : undefined;
-    if (gen !== undefined) {
+    if (g !== undefined) {
       app.cache.newer();
-      // A project removed here or by another client: its session tabs close (they would show a session no longer listed).
-      // The page-load hash session is kept on the first list: its own subscribe forgets it when unknown, and addProject may add its project.
       const listed = new Set(sessions.map((s) => s.id));
       const first = restored !== undefined;
       app.ws.closeTabs(new Set(list.filter((s) => !listed.has(s.id) && !listedProjects.includes(projectCwd(s.cwd)) && !(first && s.id === hashId())).map((s) => s.id)));
     }
     list = sessions.map((s) => ({ ...s, title: cleanTitle(s.title) }));
-    // The list row carries a TUI Session's base state: a page load or a daemon restart seeds the header from it, so an
-    // exited row shows Restart without waiting for a tui.state frame (reconcile broadcasts none per record). A later
-    // broadcast still wins; the attached/activity overlay is kept.
-    for (const s of sessions) {
-      if (s.mode !== "tui" || s.tuiState === undefined) continue;
-      tuiStates[s.id] = { ...tuiStates[s.id], state: s.tuiState };
-    }
+    // The list row carries the base state: a page load or a daemon restart seeds the header from it; a later broadcast still wins.
+    for (const s of sessions) tuiStates[s.id] = { ...tuiStates[s.id], state: s.state };
     projects = listedProjects;
-    if (gen !== undefined) app.guide.decide(listedProjects.length);
+    if (g !== undefined) app.guide.decide(listedProjects.length);
     recentProjects = listedRecent;
     sides = listedSides;
     docker = listedDocker;
@@ -229,19 +131,14 @@ export function createConn(app: App): ConnSlice {
     cwdSides = listedCwdSides;
     origins = listedOrigins;
     worktrees = listedWorktrees;
-    if (gen !== undefined) {
-      // The repository choice follows the Projects, their Worktrees and their repositories (GH-25); a bare sessions.changed asks nothing.
+    if (g !== undefined) {
       if (reposBefore !== undefined && reposBefore !== reposKey(listedProjects, listedWorktrees, listedOrigins)) reposSeq += 1;
       listLoaded = true;
     } else listCached = true;
-    if (permissionModes) newModes = permissionModes;
-    if (listedEngines) engines = listedEngines;
-    sideEngines = listedSideEngines ?? {};
   }
 
-  /** `whole`: ask without `since` (a delta that could not be applied). */
   async function loadList(whole = false): Promise<void> {
-    const gen = follows.connection();
+    const listGen = gen;
     try {
       const since = whole ? undefined : listVersion;
       const reply = await client!.request<ListResult>({ type: "session.list", since: since ?? "" });
@@ -253,138 +150,70 @@ export function createConn(app: App): ConnSlice {
       listRows = rows;
       listVersion = reply.version;
       const sessions = rows;
-      applyList(reply, sessions, gen);
+      applyList(reply, sessions, listGen);
       {
         const { delta: _d, ids: _i, ...plain } = reply;
         listFull = { ...plain, sessions };
         app.cache.markList();
       }
       if (restored) {
-        // The page-load hash session is left out: its project may be removed (not listed); its own subscribe forgets it when unknown.
-        for (const id of new Set(staleTabs(restored.filter((id) => id !== hashId()), new Set(sessions.map((s) => s.id))).map(ownerOf))) forget(id);
+        const known = new Set(sessions.map((s) => s.id));
+        const old = restored.filter((id) => id !== NEW_TAB && !isStandalone(id));
         restored = undefined;
+        for (const id of new Set(old)) {
+          const owner = ownerOf(id);
+          if (known.has(owner)) continue;
+          const mapped = resolveId(owner);
+          if (mapped && known.has(mapped)) {
+            if (mapped !== owner) app.ws.follow(owner, mapped);
+          } else forget(owner);
+        }
       }
-      // A side that became ready asks its failed follows again; live sessions are followed so their unread markers update (background: no hold on the CLI).
-      follows.listReplied(gen, sessions, (reply.sides ?? []).filter((x) => x.state === "ready").map((x) => x.id));
     } catch (e) {
       if ((e as Error).message !== "disconnected") error = (e as Error).message;
     }
   }
 
-  /** A subscribe reply: what the shell keeps of it besides the view. */
-  function followReplied(id: string, r: SubscribeResult) {
-    app.cache.newer();
-    infos = { ...infos, [id]: r.session };
-    if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
-    app.ws.store.dispatch({ type: "heirReplied", id });
-    if (r.title) titles = { ...titles, [id]: cleanTitle(r.title) };
-  }
-  /** One toast and one state update for a burst of failed subscribes (a stopped side fails every one of its sessions at once). */
-  function followFailed(ids: string[], message: string) {
-    error = message;
-    if (!ids.every((x) => failedTabs.has(x))) failedTabs = new Set([...failedTabs, ...ids]);
-  }
-  /** The SDK refused a history a terminal owns: follow the terminal row the fresh list links to it, so the tab shows a
-   *  surface the user can use; a row that is the terminal's own already renders read-only. With neither, say why. */
-  function followTerminalOwned(id: string) {
-    void refreshList()
-      .catch(() => {})
-      .then(() => {
-        const owner = resolveId(id);
-        if (owner && owner !== id) return app.ws.follow(id, owner);
-        if (modeOf(id) === "tui") return;
-        error = terminalOwnedMessage();
-      });
-  }
-  /** The session has no view any more. */
-  function followDropped(id: string) {
-    infos = without(infos, id);
-    if (failedTabs.has(id)) failedTabs = new Set([...failedTabs].filter((x) => x !== id));
-  }
-
-  /** `deleted`: removed on purpose (this or another tab), so no "no longer exists" error. */
   function forget(sessionId: string, deleted = false) {
-    // A TUI Session's state follows its row: a forgotten one leaves no stale tui.state entry. The display-only card and
-    // the transcript refetch ticks go with it too.
     const drop = <T>(r: Record<string, T>): Record<string, T> => (sessionId in r ? without(r, sessionId) : r);
     tuiStates = drop(tuiStates);
     tuiCards = drop(tuiCards);
     transcriptTicks = drop(transcriptTicks);
-    // Gone from the daemon: nothing of it stays in the view cache.
     app.cache.remove(sessionId);
-    // An Aside deleted elsewhere (another tab closed it): its popup goes.
-    if (app.asides.asides.some((x) => x.id === sessionId)) app.asides.asides = app.asides.asides.filter((x) => x.id !== sessionId);
-    follows.drop(sessionId, { unsubscribe: false });
-    app.send.optimistic = without(app.send.optimistic, sessionId);
     list = list.filter((s) => s.id !== sessionId);
-    forgetArtifactSelection(sessionId);
-    delete app.send.clearQueue[sessionId];
-    // Its pane tabs go with it (its file tabs go back to Files through the effect on `tabs`); the shown session's neighbour becomes active when it was deleted.
     const before = app.ws.store.get().active;
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });
     if (deleted && app.ws.store.get().active && app.ws.store.get().active !== before) app.ws.afterOpen(before);
   }
 
-  /** Performs what the follow module's event rules decided for a batch. */
-  function perform(effects: Effect[]) {
-    for (const f of effects) {
-      if (f.type === "clearMoved") app.ws.follow(f.from, f.to);
-      else if (f.type === "notify" || f.type === "offerPush" || f.type === "offerContextBreakdown") app.alerts.effect(f);
-      else if (f.type === "refreshList") refreshListSoon();
-    }
-  }
-
   const globalKey = () => accountScopeOf({ overrides: undefined, cwdSides, worktrees, account: settingsView?.claudeAccount ?? "", accounts: settingsView?.claudeAccounts ?? [] }, undefined).key;
 
-  /** The connection and everything hanging off it; returns the teardown. */
   function connectApp(): () => void {
     const c = connect({
-      // One task applies every event received since the last one: one render for the batch, the side rules per event in arrival order.
-      onEvents: (es) => perform(follows.apply(es)),
       onSessionsChanged: (m) => {
-        // The repository list is asked for by the reply that changes a Project or Worktree (applyList), not here (GH-25).
         if (m.deleted) forget(m.deleted, true);
-        // GH-17: a handoff re-keys open tabs and the hash before the list refreshes; every client runs the same move.
-        if (m.handoff) app.ws.handoff(m.handoff.from, m.handoff.to);
         void refreshList();
       },
-      onPlanUsage: (u) => (app.cmds.noteStatus(globalKey(), u), (plan = u)),
-      onAccountUsage: (key, u) => (app.cmds.noteStatus(key, u), (accountUsage = { ...accountUsage, [key]: u })),
-      onProvidersChanged: catalogue.providersChanged,
       onSettingsChanged: (m) => (publishSettings(m.settings, "changed"), (settingsView = applySettingsChanged(settingsView, m)), (settingsChanged += 1), (reposSeq += 1)),
       onUpdate: (m) => (update = nextUpdate(update, m)),
       onStale: (note) => {
         if (staleDismissed !== note) stale = note;
       },
-      // Not on the page's first connection: the offer comes from a reconnect or the next time the page shows.
       onSlept: () => app.alerts.noteSlept(),
       onConfigChanged: (m) => {
         if (m.kind === "addons") return void (app.addons.addonsRev += 1);
-        // The Claude login or account changed: the daemon dropped its model list.
-        if (m.kind === "models") return void c.request<ModelsResult>({ type: "models.list" }).then((r) => catalogue.setDaemonList(r.models), () => {});
         configChanged = { ...configChanged, [m.cwd]: (configChanged[m.cwd] ?? 0) + 1 };
         reloadFailed = nextReloadFailed(reloadFailed, m.reloadFailed);
       },
       onOpen: (hello) => {
-        // Clean up tabs (GH-378): every session tab is "loading" until this connection's first list reply. Per-connection resets and the cache-independent
-        // requests run now, before the daemon's burst after the hello is handled.
-        const gen = follows.opened(hello);
-        // The daemon sends its update state right after the connect; a restarted one has none.
+        const g = ++gen;
         update = undefined;
         stale = undefined;
-        catalogue.reconnected();
-        // Models first: the subscribe replays come before later replies, and the toolbar needs the model names and effort levels.
-        c.request<ModelsResult>({ type: "models.list" }).then(
-          (r) => catalogue.setDaemonList(r.models),
-          (e: Error) => void (e.message !== "disconnected" && (error = `models: ${e.message}`)),
-        );
         c.request<SettingsResult>({ type: "settings.get" }).then((r) => (publishSettings(r.settings, "get"), (settingsView = fromSettingsGet(r)))).catch(() => {});
-        // View cache (GH-771): it checks the daemon of the cache and calls `resume` once the check is done. Without a hello (older daemon) nothing is known: keep.
-        if (hello && app.cache.onHello(hello, gen, resume)) return;
+        if (hello && app.cache.onHello(hello, g, resume)) return;
         resume();
         function resume() {
-          // The resync of a reconnect: the list and the shown sessions first; the background views and the repos follow once they settled (GH-760).
-          void follows.resync();
+          void refreshList();
           void pushSubscription().then((sub) => {
             app.alerts.pushOn = !!sub;
             if (sub) sendSubscription(c, sub).catch(() => {});
@@ -392,18 +221,10 @@ export function createConn(app: App): ConnSlice {
         }
       },
       onStatus: (s) => (status = s),
-      // TUI Session broadcasts (ticket #4 wire surface): state, the display-only card, transcript changes.
       onTui: (m) => {
         if (m.type === "tui.state") {
-          // Merge: an older daemon's hook frames may omit `attached`; the badge must not disappear when they do.
           const prev = tuiStates[m.sessionId];
-          tuiStates[m.sessionId] = {
-            state: m.state,
-            attached: m.attached ?? prev?.attached,
-            activity: m.activity,
-            hooks: m.hooks,
-          };
-          // needs_input -> exited closes the card even if its resolved frame raced or was lost.
+          tuiStates[m.sessionId] = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks };
           if (m.state === "exited" && tuiCards[m.sessionId]) {
             const { [m.sessionId]: _closed, ...rest } = tuiCards;
             tuiCards = rest;
@@ -418,15 +239,12 @@ export function createConn(app: App): ConnSlice {
       },
     });
     client = c;
-    // Picks up sessions started in the terminal CLI meanwhile.
     const onFocus = () => void refreshList();
     window.addEventListener("focus", onFocus);
-    // Notification click (sw.js): open the session at the bottom. A TUI Session's transcript id opens its TUI row.
     const onWorkerMessage = (e: MessageEvent) => {
       if (e.data?.type !== "open" || typeof e.data.sessionId !== "string") return;
       const id = resolveId(e.data.sessionId) ?? e.data.sessionId;
       app.ws.open(id);
-      if (typeof e.data.backPart === "string") return void (app.asides.revealBack = { sessionId: id, partId: e.data.backPart });
       app.ws.bumpScroll(id);
     };
     navigator.serviceWorker?.addEventListener("message", onWorkerMessage);
@@ -454,19 +272,6 @@ export function createConn(app: App): ConnSlice {
     set error(v) {
       error = v;
     },
-    follows,
-    get views() {
-      return views;
-    },
-    get olderLoading() {
-      return olderLoading;
-    },
-    get syncing() {
-      return syncing;
-    },
-    get synced() {
-      return synced;
-    },
     get tuiStates() {
       return tuiStates;
     },
@@ -487,12 +292,6 @@ export function createConn(app: App): ConnSlice {
     },
     set titles(v) {
       titles = v;
-    },
-    get failedTabs() {
-      return failedTabs;
-    },
-    set failedTabs(v) {
-      failedTabs = v;
     },
     get list() {
       return list;
@@ -536,41 +335,17 @@ export function createConn(app: App): ConnSlice {
     get worktrees() {
       return worktrees;
     },
-    get engines() {
-      return engines;
-    },
-    get sideEngines() {
-      return sideEngines;
-    },
-    get newModes() {
-      return newModes;
-    },
     get settingsView() {
       return settingsView;
     },
     set settingsView(v) {
       settingsView = v;
     },
-    get lastEngine() {
-      return settingsView?.lastEngine ?? DEFAULT_ENGINE;
-    },
-    get sessionsMode() {
-      return settingsView?.sessionsMode;
-    },
-    get workerNotices() {
-      return settingsView?.workerNotices ?? true;
-    },
     get ignoreSubmodules() {
       return settingsView?.ignoreSubmodules ?? false;
     },
     get computerAwake() {
       return settingsView?.computerAwake;
-    },
-    get chromeOn() {
-      return settingsView?.chromeOn;
-    },
-    get visualizeOn() {
-      return settingsView?.visualizeOn ?? false;
     },
     get claudeAccount() {
       return settingsView?.claudeAccount ?? "";
@@ -602,12 +377,6 @@ export function createConn(app: App): ConnSlice {
     set reposSeq(v) {
       reposSeq = v;
     },
-    get plan() {
-      return plan;
-    },
-    get accountUsage() {
-      return accountUsage;
-    },
     get update() {
       return update;
     },
@@ -631,21 +400,7 @@ export function createConn(app: App): ConnSlice {
       return sideOf;
     },
     sideState,
-    /** `{side}` of a session cwd for a path-routed request; nothing when the cwd's side is unknown (the path picks it). */
     sideArg: (cwd) => (Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}),
-    catalogue,
-    sourceOf,
-    modelsOf,
-    modelFooterOf,
-    /** The model picker's footer of an Engine with providers: a link to its settings, and the load error with Retry. */
-    modelFooterProps(engine, cwd) {
-      const f = modelFooterOf(engine, cwd);
-      return { modelsError: f?.error, onModelsRetry: f?.onRetry, onModelsConnect: f?.onConnect };
-    },
-    enginesOf,
-    get models() {
-      return modelsOf(DEFAULT_ENGINE);
-    },
     request: ((m, o) => client!.request(m, o)) as ConnSlice["request"],
     refreshList,
     applyList,
@@ -658,9 +413,7 @@ export function createConn(app: App): ConnSlice {
       return listFull;
     },
     forget,
-    modeOf,
     resolveId,
-    perform,
     globalKey,
     async checkUpdate() {
       const r = await client!.request<UpdateCheckResult>({ type: "update.check" });
@@ -672,17 +425,7 @@ export function createConn(app: App): ConnSlice {
       }
       return r;
     },
-    // The session's side reads the file: an uploads path is no project cwd, so the path alone picks a side only when one side runs.
-    visualizeRead: (path, cwd) => (client?.request<FsReadResult>({ type: "fs.read", path, ...(Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}) }) ?? Promise.reject(new Error("not connected"))).then((r) => r.content),
-    // `sessionId`: the daemon also serves a file of that session's uploads folder or Claude scratchpad (outside the roots).
     fileImage: (path, cwd, sessionId) => client!.request<FsMediaResult>({ type: "fs.media", path, ...(sessionId && { sessionId }), ...(Object.hasOwn(cwdSides, cwd) ? { side: cwdSides[cwd]! } : {}) }).then((m) => m.url),
-    /** Orchestration links per session, the previous object while equal: panes do not re-render on every event. */
-    linksOf(id) {
-      const l = sameLinks(linksCache.get(id), agentLinks(list, views, id));
-      linksCache.set(id, l);
-      return l;
-    },
-    /** The page reads the view cache first (at most 300 ms), then connects; the cached state is committed before any socket event. Without a cache: at once. */
     start() {
       restored = untrack(() => app.ws.tabs);
       if (!app.cache.enabled) return connectApp();
@@ -691,8 +434,6 @@ export function createConn(app: App): ConnSlice {
       const go = (h?: Hydrated) => {
         if (off) return;
         stop = connectApp();
-        // Committed in this same task, right after connect() (the client exists for what the cached render mounts): no socket event can run before it, so the cached view
-        // is in the DOM before "connected"; a plain state write would let a fast socket open batch "connected" into the first cached render.
         if (h) flushSync(() => app.cache.applyHydrated(h));
       };
       app.cache.hydrate().then(go, () => go());

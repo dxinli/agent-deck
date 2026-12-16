@@ -8,7 +8,6 @@ import { type Drag, type DropCtx, type MainDrop, dockDrop, mainDrop } from "@web
 import { isItem, isPaneRef, kindOf } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import type { DropZone, SplitRefusal } from "@web/split.ts";
-import { tabState } from "@web/store.ts";
 import { TAB_DRAG_TYPE, tuiSessionState } from "@web/tab-status.ts";
 import { flushDrafts } from "@web/use-draft.ts";
 import { canSplit, dockedHere as dockedOf, placeRefused } from "@web/workspace-layout.ts";
@@ -109,12 +108,7 @@ export function createDocks(app: App): DocksSlice {
     focusMoved();
   };
 
-  const focusDockedPrompt = (id: string) =>
-    raf(() => {
-      const el = document.querySelector<HTMLElement>(`[data-docked-session="${id}"] textarea[data-prompt]`);
-      if (el?.offsetParent) return void el.focus();
-      return false;
-    }, 60);
+  const focusDockedPrompt = (_id: string) => {};
 
   /** Docks session `id` (the strip tab menu, the palette, the other dock): the main area shows its strip neighbour, a split holding it ends. */
   function dockSession(id: string, area: DockArea) {
@@ -128,7 +122,6 @@ export function createDocks(app: App): DocksSlice {
   /** Back in the main area: a normal strip tab, shown. */
   function undockSession(id: string) {
     flushDrafts();
-    app.send.dockInsert = without(app.send.dockInsert, id);
     ctls.delete(id);
     app.ws.openUi(id);
     app.ws.store.dispatch({ type: "undock", id });
@@ -137,8 +130,8 @@ export function createDocks(app: App): DocksSlice {
   const dockedProps = (a: DockArea) => ({
     sessions: dockedHere(a).map((id): DockedSession => {
       const item = app.conn.list.find((l) => l.id === id);
-      const tuiState = app.conn.tuiStates[id]?.state ?? item?.tuiState;
-      return { id, title: displayTitle(item?.title || app.conn.titles[id] || "Untitled"), cwd: app.ws.sessionOf(id)?.cwd, state: tabState(app.conn.views[id]) ?? tuiSessionState(tuiState) ?? app.ws.sessionOf(id)?.state, unread: app.tabs.unread.has(id), tuiState } as DockedSession;
+      const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
+      return { id, title: displayTitle(item?.title || app.conn.titles[id] || "Untitled"), cwd: app.ws.sessionOf(id)?.cwd, state: tuiSessionState(tuiState) ?? item?.state, unread: app.tabs.unread.has(id) } as DockedSession;
     }),
     activeSession: dockSelOf(a),
     onSelectSession: (id: string) => (app.ws.store.dispatch({ type: "pickDocked", area: a, id }), focusDockedPrompt(id)),
@@ -146,7 +139,7 @@ export function createDocks(app: App): DocksSlice {
   });
 
   /** GH-503: the contexts of a docked session's pane, stable per id. They act for the docked session, not the shown one. */
-  const ctls = new Map<string, { viewer: OpenViewer; plan: () => void; link: (path: string, line?: number) => void; quote: (q: string) => void }>();
+  const ctls = new Map<string, { viewer: OpenViewer; link: (path: string, line?: number) => void; quote: (q: string) => void }>();
   const dockCtl = (id: string) => {
     let c = ctls.get(id);
     if (!c) {
@@ -159,12 +152,11 @@ export function createDocks(app: App): DocksSlice {
           if (isFileTarget(target)) pn().popFile(target.path, target.line, from, { id, cwd: o.cwd });
           else pn().viewer = { target, sessionId: id, cwd: o.cwd, opener: from };
         },
-        plan: () => pn().showPlan(id),
         link: (path, line) => {
           const o = here();
           if (o.cwd) pn().openFileLink(path, line, { id, cwd: o.cwd });
         },
-        quote: (q) => (app.send.dockInsert = { ...app.send.dockInsert, [id]: q }),
+        quote: () => {},
       };
       ctls.set(id, c);
     }
@@ -202,8 +194,7 @@ export function createDocks(app: App): DocksSlice {
     if (!r) return;
     if (r.do === "movePane") move(r.p, a, r.before);
     else if (r.do === "toFiles") app.paneTab.moveToFiles(r.ref);
-    else if (r.do === "toArtifacts") app.paneTab.moveToArtifacts(r.ref);
-    else dockSession(r.id, a);
+    else if (r.do === "dock") dockSession(r.id, a);
   };
   // "before": only a pane move honours the tab it is dropped on; everything else lands in the area.
   const tabDrop = (a: DockArea) => ({

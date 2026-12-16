@@ -6,15 +6,12 @@
   import type { GitBranchInfo, GitBranchResult, GitCommitMessageResult, GitCommitResult, GitLogResult } from "@claude-ui/protocol";
   import type { connect } from "@web/client.ts";
   import { COMMIT_ASK_EVENT, takeCommitAsk } from "@web/commit-ask.ts";
-  import { commitGeneratorOf } from "@web/commit-generator.ts";
   import { commitPaths } from "@web/git-changes.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { cn } from "@web/lib/utils";
-  import { askSettings } from "@web/settings-group.ts";
   import { IS_MAC } from "@web/shortcuts.ts";
   import { Button } from "@/components/ui/button";
-  import { commitGeneratorState } from "@/lib/runes/commit-generator.svelte";
   import { remoteOp } from "@/lib/runes/git-remote-ops.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import BranchDialog from "./git-branch-menu-branch-dialog.svelte";
@@ -59,17 +56,6 @@
   let writing = $state(false);
   let writeError = $state("");
   let write = 0;
-  // GH-984: the engine of this Project and whether OpenCode has no model (the daemon says so too: settings here may be stale).
-  const generator = commitGeneratorState();
-  const eff = $derived(commitGeneratorOf(generator.current, project ?? cwd));
-  let refused = $state(false);
-  const noModel = $derived((eff.engine === "opencode" && !eff.openCodeModel) || refused);
-  // A reply that came from the OpenCode fallback.
-  let fellBack = $state(false);
-  $effect(() => {
-    void [eff.engine, eff.openCodeModel, cwd];
-    refused = false;
-  });
   /** The cwd of the running generation: a cancel goes to the Side that runs it, and `cwd` may have changed since. */
   let writingNow: string | undefined;
   const paths = $derived(commitPaths(rows, checked));
@@ -93,7 +79,6 @@
       amend = false;
       push = undefined;
       writeError = "";
-      fellBack = false;
       gen++;
       stopWriting();
     });
@@ -131,21 +116,18 @@
     writingNow = cwd;
     writing = true;
     writeError = "";
-    fellBack = false;
     client.request<GitCommitMessageResult>({ type: "git.commitMessage", cwd, ...(exact && { exact: true as const }), paths, ...(project && { project }) }).then(
       (r) => {
         if (id !== write) return;
         writingNow = undefined;
         writing = false;
         message = r.message;
-        fellBack = r.fellBack === true;
       },
       (e: Error & { code?: string }) => {
         if (id !== write) return;
         writingNow = undefined;
         writing = false;
-        if (e.code === "commit_model_missing") refused = true;
-        else if (e.code !== "cancelled") writeError = e.message;
+        if (e.code !== "cancelled") writeError = e.message;
       },
     );
   };
@@ -186,7 +168,7 @@
       },
     );
   };
-  const generateLabel = $derived(t("files.changes.generateWith", { engine: eff.engine === "opencode" ? "OpenCode" : "Claude" }));
+  const generateLabel = $derived(t("files.changes.generateWith", { engine: "Claude" }));
   const all = $derived(rows.length > 0 && rows.every((r) => checked.has(r.path)));
   const some = $derived(rows.some((r) => checked.has(r.path)));
   const box = "size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring";
@@ -223,7 +205,7 @@
       size="icon"
       variant="ghost"
       class="absolute top-0.5 right-0.5 size-11 md:size-7"
-      disabled={writing ? false : paths.length === 0 || busy || noModel}
+      disabled={writing ? false : paths.length === 0 || busy}
       onclick={writing ? stopWriting : generate}
       aria-label={writing ? t("files.changes.generateStop") : generateLabel}
       title={writing ? t("files.changes.generateStop") : generateLabel}
@@ -232,19 +214,6 @@
       {#if writing}<SquareIcon class="size-3.5 animate-pulse" />{:else}<SparklesIcon class="size-4" />{/if}
     </Button>
   </div>
-  {#if noModel}
-    <p class="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs" data-testid="commit-generate-nomodel">
-      <span class="text-warning">{t("files.changes.generateNoModel")}</span>
-      <button type="button" onclick={() => askSettings("files")} class="flex h-6 items-center rounded-md px-1 underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-11" data-testid="commit-generate-settings">
-        {t("files.changes.generateOpenSettings")}
-      </button>
-    </p>
-  {/if}
-  {#if fellBack && !writeError}
-    <p role="status" class="text-muted-foreground text-xs" data-testid="commit-generated-with">
-      {t("files.changes.generatedWithOpenCode")}
-    </p>
-  {/if}
   {#if writeError}
     <p role="alert" class="text-destructive text-xs" data-testid="commit-generate-error">
       {writeError}

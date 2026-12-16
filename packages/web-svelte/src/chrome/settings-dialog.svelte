@@ -6,10 +6,10 @@
   // Settings dialog (docs/spec.md "Settings"): two panes on the ConfigDialog shell, a list of groups under category headings on the left
   // and the sections of the selected group on the right (below md: the list first, a group drills in with a Back button). App-wide,
   // daemon-side settings come from SECTIONS (a section may hold rows of several settings sections); per-browser choices (General, Layout)
-  // never reach the daemon. Eleven groups under four headings; rarely changed rows sit in a collapsed Advanced block.
+  // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type DockerState, type Engine, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
@@ -33,7 +33,6 @@
   import JiraSection from "./jira-settings.svelte";
   import ListSetting from "./list-setting.svelte";
   import OpenAppSection from "./open-app-settings.svelte";
-  import OpenCodeSection from "./opencode-settings.svelte";
   import PerformanceSection from "./perf-settings.svelte";
   import AdvancedBlock from "./settings-advanced.svelte";
   import AddonsSection from "./settings-dialog-addons-section.svelte";
@@ -45,12 +44,9 @@
   import OverriddenMarker from "./settings-dialog-overridden-marker.svelte";
   import RecommendationsSection from "./settings-dialog-recommendations-section.svelte";
   import ScreenSection from "./settings-dialog-screen-section.svelte";
-  import SendingSection from "./settings-dialog-sending-section.svelte";
   import SidebarSection from "./settings-dialog-sidebar-section.svelte";
   import SidesSection from "./settings-dialog-sides-section.svelte";
   import TabsSection from "./settings-dialog-tabs-section.svelte";
-  import TimelineSection from "./settings-dialog-timeline-section.svelte";
-  import UsageRingRow from "./settings-dialog-usage-ring-row.svelte";
   import { overriddenRows, SECTIONS, type Daemon, type DaemonSection, type Group, type PushUi, type Row } from "./settings-dialog.ts";
   import type { UpdateInfo } from "./update.types.ts";
 
@@ -68,8 +64,6 @@
     onTabAutoClose?: (v: AutoClose) => void;
     onShortcuts?: () => void;
     onAddons?: () => void;
-    /** An Engine's login or logout happened: its model lists are stale. */
-    onProvidersChanged?: (engine: Engine) => void;
     onRestartGuide?: () => void;
     /** Opens the Project settings dialog of `project` (the Settings dialog closes). */
     onProjectSettings?: () => void;
@@ -77,13 +71,12 @@
     onLogin?: () => void;
     push?: PushUi;
     sides?: SideInfo[];
-    docker?: DockerState;
     update?: UpdateInfo;
     onCheckUpdate?: () => Promise<UpdateCheckResult>;
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onProvidersChanged, onLogin, onRestartGuide, onProjectSettings, push, sides, docker: _docker, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -162,9 +155,7 @@
     { id: "appearance", title: t("settings.group.appearance"), category: "App" },
     { id: "general", title: t("settings.group.general"), category: "App" },
     { id: "layout", title: t("settings.group.layout"), category: "App" },
-    { id: "sessions", title: t("settings.group.sessions"), category: "Sessions" },
-    { id: "orchestration", title: t("settings.section.orchestration"), category: "Sessions" },
-    { id: "engines", title: t("settings.group.engines"), category: "Integrations" },
+    { id: "engines", title: t("settings.account.title"), category: "Integrations" },
     // An older daemon has no `jira` settings: no group.
     ...(settings?.jira ? [{ id: "jira", title: "Jira", category: "Integrations" as const }] : []),
     { id: "files", title: t("settings.group.files"), category: "Integrations" },
@@ -210,9 +201,7 @@
   {#if settings}
     {@const id = `settings-${r.sec}-${r.key}`}
     {@const label = rk(r.sec, r.key, "label")}
-    <!-- The warm process is Claude only. -->
-    {@const warmOff = r.sec === "git" && r.key === "commitMessageWarm" && settings.git.commitMessageEngine === "opencode"}
-    {@const hint = warmOff ? t("settings.git.warmOpenCode") : rk(r.sec, r.key, "hint")}
+    {@const hint = rk(r.sec, r.key, "hint")}
     {@const value = (settings[r.sec] as Record<string, unknown>)[r.key]}
     {@const patch = (v: unknown) => ({ [r.sec]: { [r.key]: v } }) as SettingsPatch}
     {@const marked = overriddenIn.has(`${r.sec}.${r.key}`)}
@@ -226,13 +215,10 @@
         <div class="min-w-0 flex-1">
           <label for={id} class="block text-sm">{label}</label>
           <span id="{id}-hint" class="block text-muted-foreground text-xs">{hint}</span>
-          {#if r.sec === "git" && r.key === "commitMessageOpenCodeModel" && settings.git.commitMessageEngine === "opencode" && !settings.git.commitMessageOpenCodeModel}
-            <span class="block text-warning text-xs" data-testid="settings-git-modelMissing">{t("settings.git.modelMissing")}</span>
-          {/if}
           {#if marked}<OverriddenMarker id="{id}-overridden" onOpen={openProject} />{/if}
         </div>
         {#if r.kind === "switch"}
-          <Switch on={value === true} {label} held={saving || warmOff} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
+          <Switch on={value === true} {label} held={saving} onToggle={(on) => void save(patch(on))} title={label} describedBy={described} testId={id} />
         {:else if r.kind === "select"}
           <Select value={String(value)} items={r.options.map((o) => ({ value: o.value, label: optionLabel(o) ?? o.value }))} onValueChange={(v) => v && void save(patch(r.parse ? r.parse(v) : v))}>
             <SelectTrigger {id} aria-describedby={described} aria-label={label} data-testid={id} class="w-44 max-md:data-[size=default]:h-11">
@@ -328,7 +314,6 @@
   {/if}
 {/snippet}
 
-{#snippet usageExtra()}<UsageRingRow />{/snippet}
 {#snippet performanceExtra()}<PerformanceSection {request} />{/snippet}
 {#snippet launcherExtra()}
   {#if settings?.launcher}
@@ -383,8 +368,6 @@
       {#if selected.id === "appearance"}
         <AppearanceSection app={settings?.app} {request} />
       {:else if selected.id === "general"}
-        <SendingSection />
-        <TimelineSection />
         <ScreenSection {settings} {daemon} {saving} {save} />
         <NotificationsSection {push} {settings} {daemon} {saving} {save} />
         {#if onShortcuts}<KeyboardSection {onShortcuts} />{/if}
@@ -394,21 +377,10 @@
         <SidebarSection />
         {#if onTabGrouping}<TabsSection grouping={tabGrouping ?? "project"} onGrouping={onTabGrouping} compact={tabCompact} onCompact={onTabCompact} autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />{/if}
         <ChangesSection />
-      {:else if selected.id === "sessions"}
-        {@render loading()}
-        {@render daemonSection(SECTIONS.sessions)}
-        {@render daemonSection(SECTIONS.features)}
-        {@render daemonSection(SECTIONS.usage, usageExtra)}
-      {:else if selected.id === "orchestration"}
-        {@render loading()}
-        {@render daemonSection(SECTIONS.orchestration)}
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}
           <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
-          {@render daemonSection(SECTIONS.chrome)}
-          <!-- An older daemon has no `opencode` settings: no section. -->
-          {#if settings.opencode}<OpenCodeSection opencode={settings.opencode} {saving} {save} {request} onProviders={() => onProvidersChanged?.("opencode")} />{/if}
         {:else}
           {@render loading()}
         {/if}

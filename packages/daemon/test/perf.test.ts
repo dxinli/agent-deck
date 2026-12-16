@@ -63,7 +63,7 @@ describe("privacy", () => {
   it("report holds no path, title or id", () => {
     const { p } = make();
     p.setEnabled(true);
-    const end = p.request("session.prompt", "/home/u/secret-project");
+    const end = p.request("git.status", "/home/u/secret-project");
     const sp = p.span("session.open");
     const done = p.child({ cmd: "/home/u/secret-project/secret-tool", args: ["log", "secret.txt", "feature/secret-branch", "0a1b2c3d-1111-2222-3333-444455556666"], cwd: "/home/u/secret-project", thread: "main" });
     clock += 400;
@@ -81,7 +81,7 @@ describe("privacy", () => {
     expect(json).not.toContain("secret");
     expect(json).not.toContain("/home/");
     expect(json).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
-    expect(json).toContain("session.prompt");
+    expect(json).toContain("git.status");
   });
 });
 

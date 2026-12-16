@@ -27,7 +27,6 @@ const clearSearchCache = () => {
   dropShares();
 };
 import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
-import { visualizeReadable } from "./visualize-write.ts";
 
 // ponytail: stat polling, robust to atomic rename-writes and WSL; fs.watch per directory if many tabs make polling costly.
 export const WATCH_INTERVAL_MS = 1000;
@@ -241,8 +240,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
 
   const read = async (msg: Msg<"fs.read">, r: Respond) => {
-    // GH-807: a visualize file of a session's upload folder is readable without a root covering that folder.
-    const file = allowed(msg.path) ?? (conn.sameBrowser ? outsideGrants.readable(msg.path) : undefined) ?? visualizeReadable(msg.path, uploads.parent);
+    const file = allowed(msg.path) ?? (conn.sameBrowser ? outsideGrants.readable(msg.path) : undefined);
     // A missing file whose nearest existing ancestor is allowed (deleted after an Edit, also with its directory): the changes tab shows it deleted.
     if (!file && missingInRoots(msg.path)) return r.fail("not_found", `no such file: ${msg.path}`);
     if (!file) return r.fail("path_not_allowed", `outside the allowlisted roots: ${msg.path}`);

@@ -4,8 +4,6 @@
   // Tabs form groups by project or by worktree (Settings > Layout > Tabs) behind a chip (project icon in place of the chevron when set, name, count; click collapses; Alt+Shift+Left/Right on the chip moves the group); None or a single group: no chip. Compact tabs: every group is its chip (also one) and the chip opens a menu of its tabs.
   // Below md the strip collapses into a switcher (a Select showing the active tab).
   // Pinned tabs: icon only, first in their group. Tab context menu: Close others / to the right / all, Reopen closed tab, Copy session ID / cwd path, Reveal in sidebar, Clean up tabs submenu; Shift+F10 or the ContextMenu key opens it.
-  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import CrosshairIcon from "@lucide/svelte/icons/crosshair";
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { untrack } from "svelte";
@@ -15,7 +13,7 @@
   import type { SessionAction } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import type { TabCommand } from "@web/tab-menu.ts";
-  import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, closeTargets, groupTabs, loadCollapsed, projectName, saveCollapsed } from "@web/tabs.ts";
+  import { NEW_TAB, closeMany, closeTab, closeTargets, groupTabs, loadCollapsed, projectName, saveCollapsed } from "@web/tabs.ts";
   import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import { TooltipProvider } from "@/components/ui/tooltip";
@@ -23,7 +21,6 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { shakeToLocate } from "@/lib/runes/locate.svelte";
   import { phone as phoneRune } from "@/lib/runes/narrow.svelte";
-  import FocusTab from "./tabs-bar-focus-tab.svelte";
   import GroupChip from "./tabs-bar-group-chip.svelte";
   import IconButton from "./tabs-bar-icon-button.svelte";
   import PhoneClose from "./tabs-bar-phone-close.svelte";
@@ -31,15 +28,13 @@
   import TabIcon from "./tabs-bar-tab-icon.svelte";
   import Tab from "./tabs-bar-tab.svelte";
   import { createTriggerSwipe } from "./tabs-bar-trigger-swipe";
-  import { GHOST, NO_PINS, QUIET_PRESSED, ROW, STATUS_LABEL, TAB_DRAG_TYPE, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
+  import { GHOST, NO_PINS, QUIET_PRESSED, STATUS_LABEL, TAB_DRAG_TYPE, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
 
   interface Props {
     /** GH-402: a strip tab starts (id) or ends (undefined) a drag; App shows what the tab can be dropped on. */
     onDragTab?: (id?: string) => void;
     /** GH-402: the whole strip takes drags that are no strip tab (a dock pane tab, a docked session tab): `active` outlines it while one that fits is dragged, `over` fills it. Native listeners (as `useAreaDrop`). */
     drop?: { active: boolean; over: boolean; accept: (e: { dataTransfer: DataTransfer | null }) => boolean; onOver: () => void; onLeave: () => void; onDrop: (e: globalThis.DragEvent) => void };
-    /** The pinned Focus tab (docs/spec.md "Focus"), first in the strip and never closable; `count`: sessions waiting for the user. Absent: no Focus tab. */
-    focus?: { count: number };
     tabs: string[];
     /** Selects the collapsed-state storage; group keys come from `info().group`. */
     grouping?: "project" | "worktree" | "none";
@@ -88,10 +83,10 @@
   }
 
 
-  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onMoveGroup, onMoveGroupTo, onCloseGroup, onCloseOtherGroups, onTabCommand, cleanupMenu, onCleanup, canReopen, pinned, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, grouping = "project", focus, compact = false, onDragTab, drop }: Props = $props();
+  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onMoveGroup, onMoveGroupTo, onCloseGroup, onCloseOtherGroups, onTabCommand, cleanupMenu, onCleanup, canReopen, pinned, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, grouping = "project", compact = false, onDragTab, drop }: Props = $props();
 
   // The states only the session header showed: error and closed, noted in the switcher below md where the header row is gone.
-  const stateNote = (x: TabInfo) => (x.state === "error" ? t("app.tabs.state.error") : x.state === "closed" ? t("app.tabs.state.closed") : "");
+  const stateNote = (x: TabInfo) => (x.state === "exited" ? t("tui.state.exited") : "");
   const keyOf = (id: string) => {
     const x = info(id);
     return x.group ?? x.cwd ?? "";
@@ -207,7 +202,7 @@
   };
   // A cleanup never closes the active tab: focus stays there (the clicked tab may be gone).
   const cleanUp = (rule: CleanupRule, scope?: string[]) => {
-    if (activeId && activeId !== FOCUS_TAB) refocus = { id: activeId };
+    if (activeId) refocus = { id: activeId };
     onCleanup?.(rule, scope);
   };
   const moveBy = (id: string, by: -1 | 1) => {
@@ -242,10 +237,10 @@
   });
   // When the last swipe on a switcher row ended: the click that follows it must not select the row (the select commits a selection on click).
   const swiped = { at: -Infinity };
-  // Vertical swipe on the switcher button: previous / next tab in the list's order (Focus first), no wrap.
-  const order = $derived(focus ? [FOCUS_TAB, ...given] : given);
+  // Vertical swipe on the switcher button: previous / next tab in the list's order, no wrap.
+  const order = $derived(given);
   const trigger = createTriggerSwipe({ order: () => order, activeId: () => activeId, onSelect: (id) => onSelect(id), swiped });
-  const showSwitcher = $derived(given.length > 0 || !!focus);
+  const showSwitcher = $derived(given.length > 0);
   $effect(() => {
     if (!showSwitcher) return;
     const el = switcher?.querySelector<HTMLElement>('[data-testid="tab-switcher"]');
@@ -258,14 +253,13 @@
     const b = order.indexOf(v);
     if (phone.current && a >= 0 && b >= 0 && Math.abs(a - b) === 1) offer("phoneSwipe", { phone: phone.current, n: count("adjacentPick") });
   };
-  const active = $derived(activeId && activeId !== FOCUS_TAB ? info(activeId) : undefined);
+  const active = $derived(activeId ? info(activeId) : undefined);
   const sideOf = SideLabel.get();
   // Below sm the session header row is gone: the switcher says where the session is, "<project or project · branch> · <side>".
   const place = (x: TabInfo) => [x.worktree ?? (x.cwd ? projectName(x.cwd) : ""), x.cwd ? sideOf(x.cwd)?.label : ""].filter(Boolean).join(" · ");
   // Only one tab is in the Tab order; arrows, Home and End move between tabs (WAI-ARIA tabs, automatic activation). Delete closes.
-  const focusable = $derived(activeId === FOCUS_TAB ? undefined : activeId && visible.includes(activeId) ? activeId : visible[0]);
-  // The arrow keys also reach the pinned Focus tab, which comes first.
-  const ring = $derived(focus ? [FOCUS_TAB, ...visible] : visible);
+  const focusable = $derived(activeId && visible.includes(activeId) ? activeId : visible[0]);
+  const ring = $derived(visible);
   const onKeyDown = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
     const chip = target.closest<HTMLElement>("[data-group-chip]")?.dataset.groupChip;
@@ -283,8 +277,6 @@
     const id = target.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId;
     const at = id ? ring.indexOf(id) : -1;
     if (at < 0 || target.getAttribute("role") !== "tab") return;
-    // Focus is pinned: it neither closes nor moves.
-    if (id === FOCUS_TAB && (e.key === "Delete" || e.altKey || e.ctrlKey)) return;
     if (e.key === "Delete") return closeKeepFocus(id!);
     const by = e.altKey && e.shiftKey ? { ArrowLeft: -1, ArrowRight: 1 }[e.key] : e.ctrlKey && e.shiftKey ? { PageUp: -1, PageDown: 1 }[e.key] : undefined;
     if (by) {
@@ -333,8 +325,7 @@
   >
     <!-- One provider for the chips: same (default) delay as the message action tooltips; moving to a neighbouring chip opens at once. -->
     <TooltipProvider>
-      {#if focus}<FocusTab active={activeId === FOCUS_TAB} count={focus.count} focusable={activeId === FOCUS_TAB || !focusable} onSelect={() => onSelect(FOCUS_TAB)} />{/if}
-      {#each groups as [cwd, ids] (cwd)}
+          {#each groups as [cwd, ids] (cwd)}
         <!-- `contents`: groups are no boxes, tabs shrink in the strip as before. The chip is a button inside the tablist (a11y trade-off, no group role). -->
         <div role="none" class="contents" data-testid="tab-group">
           {#if chips && cwd}
@@ -417,24 +408,16 @@
           class={`${GHOST} max-md:h-11! min-w-0 flex-1 touch-none overflow-hidden bg-secondary! px-1.5 font-medium text-foreground`}
           {...trigger.props}
         >
-          {#if activeId === FOCUS_TAB}<CrosshairIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />{:else if active && activeId}<TabIcon s={status(activeId, active)} cwd={active.cwd} kind={active.kind} />{/if}
+          {#if active && activeId}<TabIcon s={status(activeId, active)} cwd={active.cwd} kind={active.kind} />{/if}
           <span {@attach (el) => (trigger.setTitle(el), () => trigger.setTitle(null))} class="flex min-w-0 flex-col text-left">
             <span class="truncate" data-slot="tab-switcher-title">
-              {#if activeId === FOCUS_TAB}{t("app.tabs.focus")}{:else if active?.titleLoading}<TitleSkeleton title={active.title} />{:else}{active?.title ?? t("app.tabs.openTabs")}{/if}
+              {#if active?.titleLoading}<TitleSkeleton title={active.title} />{:else}{active?.title ?? t("app.tabs.openTabs")}{/if}
             </span>
             {#if active && place(active)}<span class="truncate font-normal text-muted-foreground text-xs leading-4" data-slot="tab-switcher-place">{place(active)}</span>{/if}
           </span>
-          {#if focus && focus.count > 0}<span class="ml-auto flex items-center gap-1 rounded-full bg-warning px-1.5 text-background text-xs tabular-nums" data-testid="focus-badge"><CircleAlertIcon class="size-3" aria-hidden="true" />{focus.count}</span>{/if}
-          <span class={cn("text-muted-foreground tabular-nums", !(focus && focus.count > 0) && "ml-auto")}>{given.length}</span>
+          <span class="ml-auto text-muted-foreground tabular-nums">{given.length}</span>
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-56 max-w-[calc(100vw-2rem)] overscroll-contain p-0.5">
-          {#if focus}
-            <SelectItem value={FOCUS_TAB} class={ROW}>
-              <CrosshairIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
-              <span class="flex min-w-0 flex-1 flex-col"><span class="truncate">{t("app.tabs.focus")}</span></span>
-              {#if focus.count > 0}<span class="text-muted-foreground text-xs leading-none">{t("app.tabs.waiting", { count: focus.count })}</span>{/if}
-            </SelectItem>
-          {/if}
           {#each given as id (id)}
             {@const x = info(id)}
             {@const s = status(id, x)}
@@ -453,7 +436,7 @@
       </Select>
     </div>
   {/if}
-  {#if activeId && activeId !== FOCUS_TAB}
+  {#if activeId}
     <PhoneClose label={t("app.tabs.closeTab", { title: active?.title ?? t("app.tabs.closeTabFallback") })} onClose={() => onClose(activeId)} cleanup={cleanupMenu && onCleanup ? () => cleanupMenu() : undefined} onCleanup={cleanUp} />
   {/if}
   <IconButton label={t("app.tabs.newSession")} onClick={onNew} testId="tab-new" command="session.new" bind:ref={newButton}>

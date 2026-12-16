@@ -1,37 +1,26 @@
-// Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files, config dialogs, plan meter (App.tsx App(): 368-395, 528, 640, 720-727, 1591-1599, 2037-2042, 2955-2990, 3379-3392, 3428-3430, 3482-3520, 3585-3776, 3805-3860).
-import { LOCAL_SIDE, capabilitiesOf, engineOf, quickCompactOf, type FsGrepResult, type FsReplaceResult, type McpListResult, type PermissionMode, type PlanUsage, type SlashCommand } from "@claude-ui/protocol";
+// Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files and config dialogs (TUI-only, ADR-0011).
+import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
-import { choose, dialogArg, dialogOf, withDialogCommands, type DialogName } from "@web/commands.ts";
-import { fileMention } from "@web/files.ts";
-import { selectionQuery } from "@web/find-in-files.ts";
+import { choose, dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
 import { isImeKey } from "@web/ime.ts";
 import { flipSide, areaOf, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
-import { noticeMarker } from "@web/notice-marker.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
 import { isPaneRef } from "@web/pane-ref.ts";
-import { summarizePasted } from "@web/pasted-text.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
-import { GLOBAL_ROW } from "@web/plan-meter-logic.ts";
-import { accountScopeOf, overridesOf, overridesRequest } from "@web/project-settings.ts";
-import { offer } from "@web/recommendations.ts";
 import { foregroundShells } from "@web/status-totals.ts";
-import { loadSidebarView, resumeSearchText, projectOf, saveSidebarView } from "@web/sessions.ts";
+import { resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
-import { loadSignalOnly, saveSignalOnly } from "@web/signal.ts";
 import { isSession, nextSplit } from "@web/split.ts";
-import { shownState, timeline } from "@web/store.ts";
 import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
-import { modesOf } from "@web/toolbar-logic.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
 import type { FindQuery, FindReplace } from "@/files/find-in-files.types.ts";
-import type { PlanAccounts, PlanProject } from "@/composer/plan-meter.types.ts";
 import { changesFocus } from "@/lib/runes/changes-focus.svelte";
 import { editorStore } from "@/lib/runes/editor-store.svelte";
 import { locale, t } from "@/lib/runes/i18n.svelte";
@@ -59,10 +48,6 @@ export function createCmds(app: App): CmdsSlice {
   let settingsOpen = $state.raw(false);
   let addonsOpen = $state.raw(false);
   let resumeSearch = $state.raw<{ text: string; seq: number }>();
-  /** Last plan status per account key: a turn to `rejected` is offered once. */
-  const planStatus: Record<string, string | undefined> = {};
-  /** Shell ids whose move to the background is pending (a second press would only get unknown_shell). */
-  const movingShells = new Set<string>();
 
   const specOf = keymap();
   const loc = locale();
@@ -73,81 +58,27 @@ export function createCmds(app: App): CmdsSlice {
   const client = () => app.conn.client!;
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = (m: Parameters<App["ui"]["setToast"]>[0]) => app.ui.setToast(m);
-  const openInPanel = (p: string, line?: number) => app.panels.openInPanel(p, line);
 
   const canQuickOpen = $derived(!!app.ws.shown && status() !== "unauthorized");
 
-  // ---- account scope of the shown session / draft project (GH-900): the plan meter, the account switcher.
-  const acctView = $derived({ overrides: app.conn.settingsView?.projectOverrides, cwdSides: app.conn.cwdSides, worktrees: app.conn.worktrees, account: app.conn.claudeAccount, accounts: app.conn.claudeAccounts });
-  const acct = $derived(accountScopeOf(acctView, app.send.shownCwd));
-  const projectScope = $derived(!!acct.project && Object.keys(app.conn.accountUsage).length > 0);
-  const acctShownKey = $derived(projectScope ? acct.key : app.conn.globalKey());
-  const accountName = (key: string) => (key === "" ? t("app.plan.accountDefaultShort") : key === "cli" ? t("app.plan.accountCli") : (app.conn.claudeAccounts.find((a) => a.id === key)?.name ?? key));
-  const setProjectAccount = (cwd: string, account: string | undefined) =>
-    void client()
-      .request(overridesRequest(app.conn.settingsView?.projectOverrides, LOCAL_SIDE, cwd, { account }, app.conn.settingsView?.projectPatch))
-      .catch((e: Error) => setError(e.message));
-  const setGlobalAccount = (id: string) => void client().request({ type: "settings.set", patch: { claude: { account: id } } }).catch((e: Error) => setError(e.message));
-  const planProject = $derived<PlanProject | undefined>(
-    projectScope
-      ? { name: projectName(acct.project!), account: accountName(acct.key), globalName: accountName(app.conn.globalKey()), onGlobal: () => setProjectAccount(acct.project!, undefined), onSettings: () => (app.actions.projectSettings = { open: true, cwd: acct.project! }) }
-      : undefined,
-  );
-  const meterUsage = $derived<PlanUsage | null>(projectScope ? (app.conn.accountUsage[acct.key] ?? null) : app.conn.plan);
-  // The Project's account as the radio list checks it: Default without an env token is the CLI login.
-  const projectAccount = $derived(overridesOf(app.conn.settingsView?.projectOverrides, app.conn.cwdSides, app.send.shownCwd, app.conn.worktrees).account);
-  const switcherActive = $derived(projectAccount === "" && !app.conn.claudeEnvToken ? "cli" : projectAccount);
-  const meterSwitcher = $derived<PlanAccounts | undefined>(
-    !app.send.shownCaps.account
-      ? undefined
-      : {
-          accounts: app.conn.claudeAccounts,
-          active: planProject ? switcherActive! : app.conn.claudeAccount,
-          envToken: app.conn.claudeEnvToken,
-          onSwitch: (id) => (planProject ? setProjectAccount(acct.project!, id) : setGlobalAccount(id)),
-          onManage: () => openSettingsGroup("engines"),
-        },
-  );
-  const accountChoices = $derived([
-    ...(planProject ? [{ id: GLOBAL_ROW, title: t("app.plan.accountGlobal", { name: planProject.globalName }) }] : []),
-    ...(app.conn.claudeEnvToken ? [{ id: "", title: t("app.plan.accountDefault") }] : []),
-    { id: "cli", title: t("app.plan.accountCli") },
-    ...app.conn.claudeAccounts.map((a) => ({ id: a.id, title: a.name })),
-  ]);
-
-  /** GH-722: the usage of an account turns to a hit limit (the previous status is read from the same stream); offered while a Session of that account shows. */
-  function noteStatus(key: string, u: PlanUsage | null) {
-    if (u?.status === "rejected" && planStatus[key] !== "rejected" && key === acctShownKey)
-      offer("switchAccount", { accounts: (app.conn.claudeEnvToken ? 1 : 0) + 1 + app.conn.claudeAccounts.length }, () => {
-        // The plan meter's popover holds the switcher; without a meter, Settings opens on the Claude account group.
-        const meter = document.querySelector<HTMLElement>('[data-testid="plan-meter"]');
-        if (meter) meter.click();
-        else openSettingsGroup("engines");
-      });
-    planStatus[key] = u?.status;
-  }
-
-  /** Settings opened at one group (the Create worktree modal's "Open Settings > Jira"). */
   function openSettingsGroup(id: string) {
     saveSettingsGroup(id);
     settingsOpen = true;
   }
-  // The commit box asks for Settings > Git when Generate has no OpenCode model.
   $effect(() => {
     const open: EventListener = (e) => openSettingsGroup(String((e as unknown as { detail?: string }).detail));
     window.addEventListener(OPEN_SETTINGS_EVENT, open);
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
   });
 
-  // ---- find in files, quick open (their shortcut runs in the keydown, so focus is still on the editor or field whose selection becomes the query).
-  const connectedOr = <T>(run: () => Promise<T>) => (status() === "connected" ? run() : Promise.reject(new Error(`the daemon is ${status()}`)));
+  const connectedOr = <T,>(run: () => Promise<T>) => (status() === "connected" ? run() : Promise.reject(new Error(`the daemon is ${status()}`)));
   const grep = (cwd: string) => (q: FindQuery) => connectedOr(() => client().request<FsGrepResult>({ type: "fs.grep", cwd, ...q }, { timeoutMs: 15_000 }));
   const replaceFiles = (cwd: string) => (r: FindReplace) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replace", cwd, ...r }, { timeoutMs: 30_000 }));
   const undoReplace = (cwd: string) => (id: string, unsaved: string[]) => connectedOr(() => client().request<FsReplaceResult>({ type: "fs.replaceUndo", cwd, id, unsaved }, { timeoutMs: 30_000 }));
   function showFind(withReplace = false) {
     if (!findOpen) {
       findOpener = document.activeElement;
-      findQuery = selectionQuery();
+      findQuery = undefined;
       findReplace = withReplace;
     }
     findOpen = true;
@@ -167,15 +98,11 @@ export function createCmds(app: App): CmdsSlice {
     if (restoreFocus && quickOpener instanceof HTMLElement) quickOpener.focus();
   }
 
-  // ---- config dialogs: on the project (and session) shown when they open.
   const project = () => app.send.project;
-  const projectSession = () => app.send.projectSession;
-  const openMcp = (server?: string) => void (project() && (mcp = { open: true, cwd: project()!, sessionId: projectSession(), server }));
-  const openPlugins = () => void (project() && (plugins = { open: true, cwd: project()!, sessionId: projectSession() }));
-  const openSkills = () => void (project() && (skillsDialog = { open: true, cwd: project()!, sessionId: projectSession() }));
-  /** Shells list (GH-442) of session `sessionId`. */
-  const openShells = (sessionId = projectSession()) => void (sessionId && (shellsDialog = { open: true, sessionId }));
-  /** `/resume` (GH-100): shows the sidebar (the drawer below md) with the session search on this project's repository, then the typed text. */
+  const openMcp = (_server?: string) => void (project() && (mcp = { open: true, cwd: project()! }));
+  const openPlugins = () => void (project() && (plugins = { open: true, cwd: project()! }));
+  const openSkills = () => void (project() && (skillsDialog = { open: true, cwd: project()! }));
+  const openShells = (_sessionId?: string) => {};
   function openResume(arg?: string) {
     const p = project();
     if (!p) return;
@@ -186,23 +113,14 @@ export function createCmds(app: App): CmdsSlice {
   }
   const openAddons = () => (addonsOpen = true);
   const openDialog = (d: DialogName, arg?: string) => (d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : openSkills());
-  // The dialog lists the commands of its session (none on the new-session tab), plus the ones the web app handles itself.
-  const dialogSession = $derived(skillsDialog?.sessionId ? app.conn.views[skillsDialog.sessionId] : undefined);
-  const skillsCommands = $derived<SlashCommand[]>(dialogSession?.commands.length ? withDialogCommands(dialogSession.commands) : []);
-  /** A command row was clicked: `/name ` goes into the prompt box, a command without arguments is sent (a dialog command opens its dialog). */
+  const skillsCommands = $derived<SlashCommand[]>([]);
   function runCommand(r: ReturnType<typeof choose>) {
     if ("text" in r) return void (app.send.insert = r.text.trimEnd());
-    const dialog = dialogOf(r.send, dialogSession?.commands);
-    if (dialog) return openDialog(dialog, dialogArg(r.send));
-    if (!skillsDialog?.sessionId) return;
-    client()
-      .request({ type: "session.prompt", sessionId: skillsDialog.sessionId, text: r.send, images: [] })
-      .catch((e: Error) => setError(e.message));
   }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
     if (!cwd) return [];
-    const r = await client().request<McpListResult>({ type: "mcp.list", cwd, ...(projectSession() && { sessionId: projectSession() }) });
+    const r = await client().request<McpListResult>({ type: "mcp.list", cwd });
     return paletteOrder(r.servers).map((x) => ({
       id: `mcp:${x.name}`,
       groupId: "mcp",
@@ -214,13 +132,10 @@ export function createCmds(app: App): CmdsSlice {
       run: () => openMcp(x.name),
     })) as PaletteItem[];
   };
-  // Palette "New worktree...": the shown project's repository, when its main checkout is inside the roots.
   const gitProject = $derived(project() ? projectOf(project()!, app.conn.worktrees) : undefined);
   const canWorktree = $derived(!!gitProject && !!app.conn.worktrees[gitProject]?.some((w) => w.main && !w.outsideRoots));
 
-  // ---- the command list (the palette rows and the shortcuts).
   const ownerOnScreen = $derived(!app.ws.paneRef || (app.split.splitShown && app.ws.split!.ids.includes(app.ws.currentId!)));
-  // The file the Files editor shows (not a file tab), inside the owner's folder: the palette's "Open in tab".
   const filesTab = $derived(ed.current.tabs[ed.current.activePath ?? ""]);
   const activeFilesPath = $derived.by(() => {
     const pn = app.panels;
@@ -229,23 +144,15 @@ export function createCmds(app: App): CmdsSlice {
   });
   const changesShown = $derived(app.panels.inSight("changes"));
   const selectedChange = $derived(changesShown && changesNow.current.selected ? changesNow.current.selected : undefined);
-  const revealCwd = $derived(app.panels.panelTarget?.cwd ?? app.send.shownCwd);
+  const revealCwd = $derived(app.panels.panelTarget?.cwd ?? app.send.project ?? app.ws.shown?.cwd);
   const revealPath = $derived(activeFilesPath ?? selectedChange?.path ?? revealCwd);
-
   const gitAsk = (pane: "changes" | "graph", ask: Parameters<typeof askPanel>[0]) => () => (app.panels.reveal(pane), askPanel(ask));
-  const nextWaiting = () => {
-    const id = app.alerts.nextWaitingId();
-    app.ws.open(FOCUS_TAB);
-    app.alerts.focusSel = id;
-  };
 
   const commands = $derived.by(() => {
-    // The keymap and the language are read by `appCommands` through globals: follow both.
     void specOf("palette.open");
     void loc.locale;
-    const { ui, conn, ws, send, tabs: tb, panels: pn, term, docks, split, actions, alerts, paneTab } = app;
+    const { ui, conn, ws, send, tabs: tb, panels: pn, term, docks, split, actions, paneTab, alerts } = app;
     const shown = ws.shown;
-    const view = ws.view;
     const draftShown = send.draftShown;
     const paneRef = ws.paneRef;
     const activeId = ws.activeId;
@@ -259,8 +166,7 @@ export function createCmds(app: App): CmdsSlice {
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
     return appCommands({
       newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
-      askAside: shown && !paneRef && !draftShown ? () => (send.insert = "/btw ") : undefined,
-      cleanUp: Object.values(conn.worktrees).some((l) => l.some((w) => !w.main)) || conn.list.some((x) => x.coordinatorId) ? () => (actions.cleanup = { kind: "all" }) : undefined,
+      cleanUp: Object.values(conn.worktrees).some((l) => l.some((w) => !w.main)) ? () => (actions.cleanup = { kind: "all" }) : undefined,
       tabs: strip,
       openIds: ws.tabs,
       activeId,
@@ -282,46 +188,13 @@ export function createCmds(app: App): CmdsSlice {
             focusSplitContent(t);
           }
         : undefined,
-      splitPrompt: splitShown && isPaneRef(activeId) && sp!.ids.some(isSession),
       joinSplits: sp ? () => split.joinSplits() : undefined,
       sessions: conn.list,
-      // The palette switches the same TUI | SDK list the sidebar shows (SESSION-KINDS §8); it never filters the sessions it lists.
-      sidebarKind: loadSidebarView().kind,
-      setSidebarKind: (kind) => saveSidebarView({ ...loadSidebarView(), kind }),
-      session: draftShown
-        ? { model: send.draft.model, effort: send.draft.effort, mode: send.draft.mode, modes: send.draftModes, capabilities: send.engineEntry?.capabilities, running: false, prompts: [], draft: true }
-        : shown && ownerOnScreen
-          ? {
-              model: view?.model ?? shown.model,
-              effort: view?.effort ?? shown.effort,
-              mode: view?.permissionMode ?? shown.permissionMode,
-              modes: modesOf(shown.permissionModes, view?.model ?? shown.model, conn.modelsOf(engineOf(shown), shown.cwd), capabilitiesOf(shown)),
-              capabilities: capabilitiesOf(shown),
-              running: view?.state === "running" || view?.state === "needs_input" || (view?.state === "idle" && !!view.working && !view.externalTurn && engineOf(shown) === "opencode"),
-              prompts: timeline(view!).flatMap((i) => (i.kind === "part" && i.part.type === "user_text" && !(ws.isCoordinator(shown.id) && noticeMarker(i.part.text)) && !quickCompactOf(i.part.text) ? [{ id: i.part.id, text: summarizePasted(i.part.text) }] : [])),
-            }
-          : undefined,
-      runInBackground:
-        shown && ownerOnScreen && !draftShown && view && foregroundShells(view, engineOf(shown) === "claude").length
-          ? () => {
-              // A second press while a move is pending would only get unknown_shell: the id stays until a failure.
-              for (const c of foregroundShells(view, engineOf(shown) === "claude")) {
-                if (movingShells.has(c.toolUseId)) continue;
-                movingShells.add(c.toolUseId);
-                client()
-                  .request({ type: "session.backgroundShell", sessionId: shown.id, toolUseId: c.toolUseId })
-                  .catch((e: Error) => (movingShells.delete(c.toolUseId), setError(e.message)));
-              }
-            }
-          : undefined,
-      models: send.shownEngine ? conn.modelsOf(send.shownEngine, send.shownCwd) : conn.models,
       canQuickOpen,
       newSession: () => send.newSession(),
       selectTab: (id) => ws.open(id),
       closeTab: (id) => void ws.close(id),
-      // Only while a chip shows for the group (2 or more groups, or compact tabs), like the chip menu.
       closeGroup: tb.grouping !== "none" && activeId && tb.groupOfTab(activeId) && (tb.compact || new Set(strip.map(tb.groupOfTab).filter(Boolean)).size > 1) ? () => tb.requestCloseGroup(tb.groupOfTab(activeId), strip.filter((id) => tb.groupOfTab(id) === tb.groupOfTab(activeId))) : undefined,
-      // Like the tab menu's items: only while something would close (not pinned ones).
       closeOthers: activeId && closeTargets(strip, ws.pinnedSet, activeId, "others").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeOthers") : undefined,
       closeRight: activeId && closeTargets(strip, ws.pinnedSet, activeId, "right").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeRight") : undefined,
       closeAll: closeTargets(strip, ws.pinnedSet, activeId ?? "", "all").length ? () => tb.tabCommand(activeId ?? strip[0]!, "closeAll") : undefined,
@@ -333,9 +206,7 @@ export function createCmds(app: App): CmdsSlice {
       openPath: () => (paneTab.pathDialog = { value: "" }),
       findInFiles: () => showFind(),
       replaceInFiles: () => showFind(true),
-      // md: the sidebar breakpoint; below it the sidebar is a drawer.
       toggleSidebar: () => (ui.wide(768) ? (ui.sidebar = !ui.sidebar) : (ui.drawer = !ui.drawer)),
-      // lg: the side panel breakpoint; below it the session and the files share one pane.
       toggleFileTree: () => pn.toggleFileTree(),
       toggleSidePanel: () => {
         if (pn.sideEmpty) return;
@@ -344,7 +215,6 @@ export function createCmds(app: App): CmdsSlice {
         else pn.setPane(pn.pane === "session" ? "files" : "session");
       },
       toggleTerminal: () => term.toggleTerminal(),
-      // The pane that shows already: focus goes back to the prompt (VS Code's Explorer key does the same).
       showPane: (p) => {
         if (areaOf(layout, p) === "main") return pn.reveal(p);
         if (pn.inSight(p)) return ws.focusShownPrompt();
@@ -354,12 +224,10 @@ export function createCmds(app: App): CmdsSlice {
         if (term.termHome === "main") return term.showTerminal(true);
         if (pn.inSight("terminal")) return void (term.terminalTick += 1);
         term.askTerminal();
-        // It may be the shown pane already, behind a maximized bottom panel: the shell takes the focus once it is in sight.
         if (pn.shows("terminal")) term.termFocusReq += 1;
         pn.reveal("terminal");
       },
       commitBox: (what) => (pn.reveal("changes"), askCommitBox(what)),
-      // GH-722: the panel that owns the action takes the ask (panel-ask.ts). They show only in a git repository with panels (appCommands).
       rollback: gitAsk("changes", { kind: "rollback" }),
       newBranch: gitAsk("graph", { kind: "branch", action: "new" }),
       checkout: gitAsk("graph", { kind: "branch", action: "checkout" }),
@@ -369,13 +237,6 @@ export function createCmds(app: App): CmdsSlice {
       rebase: gitAsk("graph", { kind: "branch", action: "rebase" }),
       annotate: activeFilesPath ? () => askPanel({ kind: "annotate", path: activeFilesPath }) : undefined,
       revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
-      addToPrompt: selectedChange && !selectedChange.deleted ? () => ((send.insert = fileMention(selectedChange.path, selectedChange.cwd)), pn.setPane("session")) : undefined,
-      sendSelection: changesShown && changesNow.current.hasDiffSelection ? () => askPanel({ kind: "sendSelection" }) : undefined,
-      accounts: send.shownCaps.account
-        ? planProject
-          ? { choices: accountChoices, active: switcherActive, project: true, switchTo: (id: string) => (id === GLOBAL_ROW ? planProject.onGlobal() : setProjectAccount(acct.project!, id)) }
-          : { choices: accountChoices, active: conn.claudeAccount === "" && !conn.claudeEnvToken ? "cli" : conn.claudeAccount, switchTo: setGlobalAccount }
-        : undefined,
       resetLayout: () => docks.resetPanes(),
       flipSide: () => saveLayout(flipSide(layout)),
       side: layout.side,
@@ -383,37 +244,22 @@ export function createCmds(app: App): CmdsSlice {
       reopenTab: () => tb.reopenClosed(),
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
-      viewChanges: shown && !draftShown ? () => pn.openViewer({ kind: "changes" }) : undefined,
-      viewPlan: shown && !draftShown && pn.latest ? () => pn.openViewer({ kind: "plan", plan: pn.latest! }) : undefined,
-      showPlan: shown && !draftShown && pn.latest ? () => pn.showPlan() : undefined,
-      showArtifacts: shown && !draftShown && pn.panelHasArtifacts ? () => pn.showArtifacts() : undefined,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      homes: { artifacts: pn.panelHasArtifacts ? areaOf(layout, "artifacts") : undefined, plan: areaOf(layout, "plan"), files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome },
+      homes: { files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome },
       moveKind: (p, to) => void docks.move(p, to),
       focusPrompt: (id?: string) => {
         const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;
         if (s) split.focusSplit(s);
         ws.focusShownPrompt(id ?? s);
       },
-      setModel: (model) => (draftShown ? send.changeDraft({ ...send.draft, model }) : void send.configure({ type: "session.setModel", sessionId: shown!.id, model })),
-      setEffort: (effort) => (draftShown ? (send.pick = { ...send.pick, effort, engine: send.draftEngine }) : void send.configure({ type: "session.setEffort", sessionId: shown!.id, effort })),
-      setMode: (mode) => (draftShown ? (send.pick = { ...send.pick, mode }) : void send.configure({ type: "session.setPermissionMode", sessionId: shown!.id, mode: mode as PermissionMode })),
-      rewind: (id) => ((send.rewindTo = id), pn.showSession()),
-      stop: () => void client().request({ type: "session.interrupt", sessionId: shown!.id }).catch((e: Error) => setError(e.message)),
-      openFocus: () => ws.open(FOCUS_TAB),
-      focusNotifications: alerts.cards.length ? () => (alerts.cardFocus += 1) : undefined,
-      nextWaiting: alerts.waiting.length ? nextWaiting : undefined,
-      toggleSignalOnly: () => saveSignalOnly(!loadSignalOnly()),
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,
-      toggleChrome: conn.chromeOn === undefined ? undefined : () => void client().request({ type: "settings.set", patch: { chrome: { enabled: !conn.chromeOn } } }).catch((e: Error) => setError(e.message)),
       openSettings: () => (settingsOpen = true),
       checkUpdate: () => void conn.checkUpdate().then((r) => !r.latest && setToast(t("app.update.upToDate", { version: r.current })), (e) => setToast(checkError(e))),
       startGuide: () => app.guide.startGuide("palette"),
       resetKeyTips: () => (resetAllKeyTips(), setToast(t("app.main.tipsReset"))),
       openMcp: project() ? () => openMcp() : undefined,
       openSkills: project() ? openSkills : undefined,
-      openShells: shown && !draftShown ? () => openShells(shown.id) : undefined,
       openPlugins: project() ? openPlugins : undefined,
       openAddons,
       newProject: () => ((ui.drawer = false), (actions.openingProject = "new")),
@@ -421,8 +267,6 @@ export function createCmds(app: App): CmdsSlice {
     });
   });
 
-  // App shortcuts. Each has Ctrl, Cmd or Alt, so it also fires in the prompt box; an open dialog (quick open, palette) owns the keyboard.
-  // A shortcut whose command does not apply now is left to the browser (e.g. Ctrl+P prints without a session).
   $effect(() => {
     if (status() === "unauthorized") return;
     const onKey = (e: KeyboardEvent) => {
@@ -433,7 +277,6 @@ export function createCmds(app: App): CmdsSlice {
       e.preventDefault();
       if (c) markKeyUsed(c.id);
       if (c && "run" in c) return c.run();
-      // Focus goes back there when the palette closes, like quick open.
       paletteOpener = document.activeElement;
       palette = { start: c?.id };
     };
@@ -441,7 +284,6 @@ export function createCmds(app: App): CmdsSlice {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // Prefix key (tmux): runs in the capture phase, so the key after the prefix reaches no prompt box, terminal or other handler.
   $effect(() => {
     if (status() === "unauthorized") return;
     let armed: number | undefined;
@@ -589,28 +431,11 @@ export function createCmds(app: App): CmdsSlice {
     openSkills,
     openShells,
     openResume,
-    get skillsCommands() {
-      return skillsCommands;
-    },
     runCommand,
     mcpRows,
     get resumeSearch() {
       return resumeSearch;
     },
-    get planProject() {
-      return planProject;
-    },
-    get meterUsage() {
-      return meterUsage;
-    },
-    get meterSwitcher() {
-      return meterSwitcher;
-    },
-    get switcherActive() {
-      return switcherActive;
-    },
-    setProjectAccount,
-    noteStatus,
     get gitProject() {
       return gitProject;
     },

@@ -150,7 +150,6 @@ describe("prepareSshSide", () => {
     writeFileSync(join(d, "dist", "cli.js"), "");
     writeFileSync(join(d, "dist", "web", "index.html"), "");
     writeFileSync(join(d, "dist", "side", "cli.js"), "side");
-    writeFileSync(join(d, "dist", "side", "side.json"), JSON.stringify({ sdk: "0.3.1" }));
     return d;
   };
   const sha = (b: string) => createHash("sha256").update(b).digest("hex");
@@ -238,14 +237,14 @@ describe("prepareSshSide", () => {
     {
       const r = run({ arch: "arm64", libc: "unknown", os: "Darwin" });
       const out = await r.result;
-      expect(out.bundle).toMatchObject({ target: "darwin-arm64", claudePackage: "claude-agent-sdk-darwin-arm64" });
+      expect(out.bundle).toMatchObject({ target: "darwin-arm64" });
       expect(r.installs).toEqual([{ bundle: true }]);
       expect(r.calls[1]!.stdin).toMatch(/bundle-.*\.tar$/);
     }
     {
       const os = "Darwin\nCLAUDE_UI_CHECK foundnode=1";
-      expect((await run({ arch: "arm64", libc: "unknown", os }).result).bundle).toEqual({ target: "darwin-arm64", claudePackage: "claude-agent-sdk-darwin-arm64" });
-      expect((await run({ arch: "arm64", libc: "unknown", os, pinned: true }).result).bundle).toEqual({ target: "darwin-arm64", nodeDir: expect.stringMatching(/^node-v[\d.]+-darwin-arm64$/), claudePackage: "claude-agent-sdk-darwin-arm64" });
+      expect((await run({ arch: "arm64", libc: "unknown", os }).result).bundle).toEqual({ target: "darwin-arm64" });
+      expect((await run({ arch: "arm64", libc: "unknown", os, pinned: true }).result).bundle).toEqual({ target: "darwin-arm64", nodeDir: expect.stringMatching(/^node-v[\d.]+-darwin-arm64$/) });
     }
   });
   it("an automatic update (bundleOnly) never uses npm; this build already installed: nothing is packed or sent; setup never runs nothing over ssh", async () => {
@@ -300,7 +299,7 @@ describe("prepareSshSide: ssh failing during the copy", () => {
     const d = dir("pkg-");
     mkdirSync(join(d, "dist", "side"), { recursive: true });
     mkdirSync(join(d, "dist", "web"));
-    for (const [f, c] of [["cli.js", ""], ["web/index.html", ""], ["side/cli.js", "side"], ["side/side.json", '{"sdk":"0.3.1"}']] as const) writeFileSync(join(d, "dist", f), c);
+    for (const [f, c] of [["cli.js", ""], ["web/index.html", ""], ["side/cli.js", "side"], ] as const) writeFileSync(join(d, "dist", f), c);
     let copies = 0;
     const exec: Exec = async (_c, args) => {
       const script = decode(args.at(-1)!);
@@ -452,7 +451,7 @@ describe("checkSshSide: hosts the bundle does not cover", () => {
     const d = dir("pkg-");
     mkdirSync(join(d, "dist", "web"), { recursive: true });
     mkdirSync(join(d, "dist", "side"));
-    for (const [f, c] of [["cli.js", ""], ["web/index.html", ""], ["side/cli.js", "x"], ["side/side.json", '{"sdk":"0.3.1"}']] as const) writeFileSync(join(d, "dist", f), c);
+    for (const [f, c] of [["cli.js", ""], ["web/index.html", ""], ["side/cli.js", "x"], ] as const) writeFileSync(join(d, "dist", f), c);
     return d;
   };
   const check = (o: Record<string, string>, raw?: { code: number; stdout: string; stderr: string }) => checkSshSide({ alias: "box", pkgDir: pkg(), key: "k", exec: async () => raw ?? { code: 0, stdout: out(o), stderr: "" } });
@@ -516,7 +515,6 @@ describe.skipIf(process.platform === "win32")("remote install root: sweep and ru
     const live = join(root, "old-key");
     mkdirSync(join(live, "node/bin"), { recursive: true });
     mkdirSync(join(live, "node_modules/claude-code-ui/dist"), { recursive: true });
-    mkdirSync(join(live, "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64"), { recursive: true });
     writeFileSync(join(live, "node_modules/claude-code-ui/dist/cli.js"), "");
     writeFileSync(join(live, "node/bin/node"), '#!/bin/sh\necho "NODE $*"\n', { mode: 0o755 });
     writeFileSync(join(root, ".live"), live);

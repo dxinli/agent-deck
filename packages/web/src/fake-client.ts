@@ -39,15 +39,11 @@ export function connect(opts: Opts): Client {
   const tui = new Set<(m: Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>) => void>();
 
   const dispatch = (m: ServerMessage) => {
-    if (m.type === "event") return opts.onEvents ? opts.onEvents([m]) : opts.onEvent?.(m);
     if (m.type === "fs.changed") return fs.forEach((l) => l(m));
     if (m.type === "terminal.output" || m.type === "terminal.exit") return terminal.forEach((l) => l(m));
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tui.forEach((l) => l(m));
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
-    if (m.type === "plan_usage") return opts.onPlanUsage?.(m.usage);
-    if (m.type === "account_usage") return opts.onAccountUsage?.(m.key, m.usage);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);
-    if (m.type === "opencode.providersChanged") return opts.onProvidersChanged?.("opencode");
     if (m.type === "config.changed") return opts.onConfigChanged?.(m);
     if (m.type === "update_available" || m.type === "update_state") return opts.onUpdate?.(m);
     if (m.type === "daemon_stale") return opts.onStale?.(m.note);

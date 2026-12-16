@@ -2,7 +2,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import type { SessionMessage, SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
+import type { TranscriptMessage } from "@claude-ui/protocol";
+
+/** One parsed JSONL transcript row (raw; the reader normalizes the message chain). */
+export type TranscriptEntry = { type?: string; uuid?: string; parentUuid?: string | null; [key: string]: any };
 
 /**
  * The restore order of a session's history: each subagent run's messages (they name the Agent call that started it with
@@ -15,8 +18,9 @@ import type { SessionMessage, SessionStore, SessionStoreEntry } from "@anthropic
  * run whose call the session already knows (also an orphan still writing after the restore; its messages render nowhere). A run with no
  * `parent_tool_use_id` at all (not seen from the SDK) counts as an orphan.
  */
-export function interleaveRuns(main: SessionMessage[], runs: SessionMessage[][], opts: { pruneOrphans?: boolean } = {}): SessionMessage[] {
-  const blocks = (m: SessionMessage) => ((m.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string }[];
+type AnyMessage = { type?: any; uuid?: any; message?: any; parent_tool_use_id?: any };
+export function interleaveRuns<T extends AnyMessage>(main: T[], runs: T[][], opts: { pruneOrphans?: boolean } = {}): T[] {
+  const blocks = (m: T) => ((m.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string }[];
   const anchor = new Map<string, string>();
   for (const m of [...main, ...runs.flat()]) {
     const content = blocks(m);
@@ -27,8 +31,8 @@ export function interleaveRuns(main: SessionMessage[], runs: SessionMessage[][],
       else if (b.type === "tool_result" && b.tool_use_id) anchor.set(b.tool_use_id, m.uuid);
     }
   }
-  const placedAt = new Map<string, SessionMessage[][]>();
-  let lost: SessionMessage[][] = [];
+  const placedAt = new Map<string, T[][]>();
+  let lost: T[][] = [];
   for (const run of runs) {
     const call = run.find((m) => m.parent_tool_use_id)?.parent_tool_use_id;
     const at = call ? anchor.get(call) : undefined;
@@ -44,8 +48,8 @@ export function interleaveRuns(main: SessionMessage[], runs: SessionMessage[][],
       }
     lost = lost.map(editsOf).filter((run) => run.length);
   }
-  const out: SessionMessage[] = [];
-  const emit = (list: SessionMessage[]) => {
+  const out: T[] = [];
+  const emit = (list: T[]) => {
     for (const m of list) {
       out.push(m);
       const here = placedAt.get(m.uuid);
@@ -62,7 +66,7 @@ export function interleaveRuns(main: SessionMessage[], runs: SessionMessage[][],
 const EDIT_TOOLS = new Set(["Edit", "Write"]);
 
 /** The Edit/Write calls of a run and their results, each message cut to those blocks. */
-function editsOf(run: SessionMessage[]): SessionMessage[] {
+function editsOf<T extends AnyMessage>(run: T[]): T[] {
   const calls = new Set<string>();
   return run.flatMap((m) => {
     const message = m.message as { content?: unknown } | undefined;
@@ -128,7 +132,7 @@ export type JsonlTailOptions = {
 };
 
 export class JsonlTail {
-  entries: SessionStoreEntry[] = [];
+  entries: TranscriptEntry[] = [];
   /** The file offset each entry of `entries` starts at, parallel to it. */
   private starts: number[] = [];
   private offset = 0;
@@ -213,20 +217,16 @@ export class JsonlTail {
     }
     const parsed = await parseJsonlAt(buf, end + 1, PARSE_SLICE_MS, this.offset);
     for (const e of parsed) {
-      this.entries.push(e.entry as SessionStoreEntry);
+      this.entries.push(e.entry as TranscriptEntry);
       this.starts.push(e.start);
     }
     this.offset += end + 1;
   }
 
-  /** A read-only SDK session store over the entries: getSessionMessages() builds the chain without reading the file again. */
-  store(): SessionStore {
-    return { load: async () => this.entries, append: async () => {} };
-  }
 }
 
 /** What the stale-turn check reads of a transcript: its size and its last main-chain user or assistant record. */
-export type TranscriptEnd = { size: number; last?: SessionMessage };
+export type TranscriptEnd = { size: number; last?: TranscriptMessage };
 
 /**
  * The end of a JSONL transcript without parsing all of it (GH-239): the file size and the last record of type user or assistant
@@ -243,7 +243,7 @@ export async function transcriptEnd(file: string, tailBytes = 256 * 1024): Promi
     for (let i = lines.length - 1; i >= (from ? 1 : 0); i--) {
       try {
         const r = JSON.parse(lines[i]!) as { type?: string; isSidechain?: boolean; uuid?: string; message?: unknown };
-        if ((r.type === "user" || r.type === "assistant") && !r.isSidechain) return { size, last: { ...r, parent_tool_use_id: null } as unknown as SessionMessage };
+        if ((r.type === "user" || r.type === "assistant") && !r.isSidechain) return { size, last: { ...r, parent_tool_use_id: null } as unknown as TranscriptMessage };
       } catch {
         // A cut last line (a write in progress), or not JSON.
       }
@@ -337,11 +337,11 @@ function alive(pid: unknown) {
  * a second subagent part with the parent's id and re-anchor the call at the run's own result. Detected by content, so a run without the
  * prefix (another SDK version, a normal subagent) comes back as it is.
  */
-export function withoutForkPrefix(run: SessionMessage[]): SessionMessage[] {
+export function withoutForkPrefix<T extends AnyMessage>(run: T[]): T[] {
   const first = run[0];
   const call = first?.parent_tool_use_id;
   if (!call || first!.type !== "assistant") return run;
-  const blocks = (m: SessionMessage) => ((m.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; tool_use_id?: string }[];
+  const blocks = (m: T) => ((m.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; tool_use_id?: string }[];
   if (!Array.isArray(blocks(first!)) || !blocks(first!).some((b) => b.type === "tool_use" && b.id === call)) return run;
   const at = run.findIndex((m, i) => i > 0 && m.type === "user" && Array.isArray(blocks(m)) && blocks(m).some((b) => b.type === "tool_result" && b.tool_use_id === call));
   return at < 0 ? run : run.slice(at + 1);

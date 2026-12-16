@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { projectFolder, transcriptFile } from "../../src/claude-catalogue.ts";
+import { projectFolder, transcriptFile } from "../../src/transcript-reader.ts";
 import { createHookEndpoint } from "../../src/tui-hooks/endpoint.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
@@ -214,11 +214,11 @@ describe("hook-driven state", () => {
     const open = s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string; tool: string; summary: string; input: unknown } };
     expect(open.card).toMatchObject({ tool: "Bash", summary: "Bash: touch /tmp/x", input: { command: "touch /tmp/x" } });
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", state: "needs_input" }));
-    expect(s.mgr.list()[0]!.tuiState).toBe("needs_input");
+    expect(s.mgr.list()[0]!.state).toBe("needs_input");
 
     s.mgr.hook(id, token, payload("PostToolUse", { tool_name: "Bash", tool_input: { command: "touch /tmp/x" }, tool_use_id: "t1" }));
     expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: open.card.cardId, decision: "allow" });
-    expect(s.mgr.list()[0]!.tuiState).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("running");
   });
 
   it("a real SessionEnd exits and closes an open card; Stop is idle and a late PreToolUse is ignored", async () => {
@@ -232,7 +232,7 @@ describe("hook-driven state", () => {
     s.mgr.hook(id, token, payload("SessionEnd", { reason: "other" }));
     expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: card.cardId, decision: "timeout" });
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", state: "exited" }));
-    expect(s.mgr.list()[0]!.tuiState).toBe("exited");
+    expect(s.mgr.list()[0]!.state).toBe("exited");
 
     const t = setup();
     const c = await created(t);
@@ -240,7 +240,7 @@ describe("hook-driven state", () => {
     t.broadcasts.length = 0;
     t.mgr.hook(c.id, c.token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash", tool_input: { command: "late" } }));
     expect(t.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
-    expect(t.mgr.list()[0]!.tuiState).toBe("idle");
+    expect(t.mgr.list()[0]!.state).toBe("idle");
   });
 
   it("a turn the CLI ended without a Stop (Esc) settles to idle from the CLI's own status, past a short grace", async () => {
@@ -249,29 +249,29 @@ describe("hook-driven state", () => {
     const s = setup({ run: aliveTmux().run, now: () => clock, cliIdleGraceMs: 100, transcript: probeOf(() => OLD, [], () => status) });
     const { id, token } = await created(s);
     expect(s.mgr.hook(id, token, payload("UserPromptSubmit"))).toBe("ok");
-    expect(s.mgr.list()[0]!.tuiState).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("running");
 
     // An idle read right after the prompt is the holder's own `busy` write still in flight: the grace holds it.
     status = "idle";
     await new Promise((r) => setTimeout(r, 1_100));
-    expect(s.mgr.list()[0]!.tuiState).toBe("running");
+    expect(s.mgr.list()[0]!.state).toBe("running");
 
     // A dialog is not the prompt, and no status at all (an older CLI) is no signal either: both stay running.
     clock += 100;
     for (const next of ["waiting", undefined] as const) {
       status = next;
       await new Promise((r) => setTimeout(r, 1_100));
-      expect(s.mgr.list()[0]!.tuiState, String(next)).toBe("running");
+      expect(s.mgr.list()[0]!.state, String(next)).toBe("running");
     }
 
     // Esc: the CLI is back at its prompt and never sends a Stop. The next poll ends the turn.
     status = "idle";
     s.broadcasts.length = 0;
-    await vi.waitFor(() => expect(s.mgr.list()[0]!.tuiState).toBe("idle"), { timeout: 2_500 });
+    await vi.waitFor(() => expect(s.mgr.list()[0]!.state).toBe("idle"), { timeout: 2_500 });
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", state: "idle" }));
     // The late async PreToolUse of the settled turn cannot spin the tab again.
     s.mgr.hook(id, token, payload("PreToolUse", { prompt_id: "p1", tool_name: "Bash" }));
-    expect(s.mgr.list()[0]!.tuiState).toBe("idle");
+    expect(s.mgr.list()[0]!.state).toBe("idle");
   });
 
   it("/clear does not exit: SessionStart source=clear adopts the new id, resets the title and signals the transcript", async () => {
@@ -408,7 +408,7 @@ describe("M2 review findings", () => {
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash", tool_input: { command: "touch /tmp/x" } }));
     await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "permission.resolved", decision: "timeout" })), { timeout: 1_000 });
-    expect(s.mgr.list()[0]!.tuiState).toBe("needs_input");
+    expect(s.mgr.list()[0]!.state).toBe("needs_input");
   });
 
   it("a persisted hookToken survives a restart and the settings reuse it", async () => {
@@ -427,7 +427,7 @@ describe("M2 review findings", () => {
     const s = setup();
     const { id, token } = await created(s);
     const owner = {};
-    s.mgr.attach(id, owner, { onOutput: () => {} });
+    await s.mgr.attach(id, owner, { onOutput: () => {} });
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("UserPromptSubmit"));
     const frames = s.broadcasts.filter((m) => m.type === "tui.state") as { attached?: boolean }[];
@@ -536,7 +536,7 @@ describe("delete", () => {
     expect(existsSync(s.settingsPath(id))).toBe(true);
     // The manager stores the runtime's `detach` callback (the fixture's live source), not the listener's own.
     let frames = 0;
-    expect(s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
+    expect(await s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
     expect(await s.mgr.delete(id)).toBeUndefined();
     const kill = r.calls.find((c) => c.includes("kill-session"));
     expect(kill?.[kill.indexOf("-t") + 1]).toBe(tmuxNameOf(id));
@@ -552,7 +552,7 @@ describe("delete", () => {
     expect(frames).toBe(0);
     expect(pty.kill).toHaveBeenCalled();
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
-    expect(s.mgr.attach(id, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" });
+    expect(await s.mgr.attach(id, {}, { onOutput: () => {} })).toMatchObject({ code: "session_not_found" });
   });
 
   it("deletes a running session too (no stop-first rule) and refuses an unknown one", async () => {
@@ -576,7 +576,7 @@ describe("delete", () => {
     // A real conversation: the poll's later exit keeps the row (an empty one would be dropped).
     writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     let frames = 0;
-    expect(s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
+    expect(await s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
     expect(await s.mgr.delete(id)).toMatchObject({ code: "delete_failed" });
     expect(s.mgr.list()[0]!.id).toBe(id);
     expect(s.mgr.list()[0]!.state).toBe("idle");
@@ -584,10 +584,10 @@ describe("delete", () => {
     // The runtime was never dropped: the Attach PTY streams and a new tab can still attach (no zombie row).
     s.mgr.onFifoChunk(id, Buffer.from("live\n"));
     expect(frames).toBe(1);
-    expect(s.mgr.attach(id, {}, { onOutput: () => {} })).toHaveProperty("scrollback");
+    expect(await s.mgr.attach(id, {}, { onOutput: () => {} })).toHaveProperty("scrollback");
     // Its poll still observes the pane: a dead pane marks it exited (the row is not left running forever).
     dead = true;
-    await vi.waitFor(() => expect(s.mgr.list()[0]!.tuiState).toBe("exited"), { timeout: 5_000, interval: 100 });
+    await vi.waitFor(() => expect(s.mgr.list()[0]!.state).toBe("exited"), { timeout: 5_000, interval: 100 });
   });
 
   it("a cleanup failure after the kill does not fail or half-apply the delete: record, settings and FIFO go (review SHOULD-FIX 3)", async () => {
@@ -632,7 +632,6 @@ describe("delete", () => {
     await new Promise((r) => setTimeout(r, 20));
     // The one in-flight marker serializes every lifecycle action on the record.
     expect(await s.mgr.delete(ID)).toMatchObject({ code: "busy" });
-    expect(await s.mgr.handoff(ID)).toMatchObject({ code: "busy" });
     release();
     const outcome = await restart;
     expect(outcome).toMatchObject({ session: { id: ID, state: "idle" } });

@@ -142,6 +142,12 @@ export function scratchpadOf(cwd: string, sessionId: string, base: string): stri
   return resolve(base, slug, sessionId, "scratchpad");
 }
 
+/** The folder the Claude CLI saves a session's pasted images in: `<base>/<cwd slug>/<session id>/images`, the sibling of its scratchpad. Same slug/session checks as scratchpadOf. Pure: the caller checks that the folder exists. */
+export function claudeImagesOf(cwd: string, sessionId: string, base: string): string | undefined {
+  const scratch = scratchpadOf(cwd, sessionId, base);
+  return scratch && resolve(scratch, "..", "images");
+}
+
 /** The page CSP of a multi-file publish: `assetBase` (http://<host>/artifact/<nonce>/, never 'self') joins the sources of the resource types a page links, plus connect-src for fetch of named files. Without it: ARTIFACT_CSP. */
 export function artifactCsp(assetBase?: string): string {
   if (!assetBase) return ARTIFACT_CSP;

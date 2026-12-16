@@ -6,7 +6,7 @@ Feature: The Git graph branch menu pushes, force pushes with a lease and pulls (
     And the origin's main has the commit "remote work" and the project fetched it
     And the app is open
     And I open the scratch project
-    And I start a new Haiku session
+    And I start a new TUI session
     When I open the Graph tab of the side panel
     And I open the branch menu on the chip "refs/heads/main"
     And I pick "Pull" in the branch menu

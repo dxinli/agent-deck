@@ -4,7 +4,7 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import LoaderMark from "@/components/app/slots-loader-mark.svelte";
 
-  /** Only states that need attention get an indicator; idle, error and closed rows stay plain. */
+  /** Only states that need attention get an indicator; idle and exited rows stay plain. */
   let { state }: { state: SessionState } = $props();
 </script>
 

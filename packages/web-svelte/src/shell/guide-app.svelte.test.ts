@@ -20,7 +20,7 @@ window.matchMedia = ((query: string) => ({
 })) as never;
 
 const ID = "11111111-2222-3333-4444-555555555555";
-const session: SessionListItem = { id: ID, cwd: "/p/demo", state: "idle", model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: ["default"], title: "Demo", lastActivity: 0, archived: false, transcript: true };
+const session: SessionListItem = { id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true };
 const replies: Record<string, unknown> = {};
 let emit: (e: unknown) => void = () => {};
 const reset = () => {
@@ -245,15 +245,6 @@ describe("chapter Your session", () => {
     [...tour()!.querySelectorAll("button")].find((b) => b.textContent === "Done")!.click(); await settle();
     expect(tour()).toBeNull();
     expect(saved()).toMatchObject({ basics: "done", session: "done" });
-  });
-  it("does not start while the turn runs, and starts once it is idle", async () => {
-    inSession(true);
-    const head = { type: "event", sessionId: ID, seq: 1, part: { type: "session_state", id: "st", state: "running" } };
-    replies["session.subscribe"] = { logEpoch: "e1", seq: 1, session: { ...session, state: "running" }, title: "Demo", snapshot: { heads: [head], attentionSeq: 0, page: { parts: [] }, aux: [] } };
-    await mount();
-    expect(tour()).toBeNull();
-    await emit({ ...head, seq: 2, part: { ...head.part, state: "idle" } }); await settle();
-    expect(tour()!.dataset.step).toBe("tabs");
   });
   it("a state that was offered or skipped never starts it", async () => {
     inSession(true, { v: 1, origin: "existing", basics: "offered", session: "offered" });

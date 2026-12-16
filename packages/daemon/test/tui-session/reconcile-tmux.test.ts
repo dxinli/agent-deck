@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { transcriptFile } from "../../src/claude-catalogue.ts";
+import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 
@@ -94,7 +94,7 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
       const second = createTuiManager(options(dir, conf));
       managers.push(second);
       await second.start();
-      expect(second.list().every((r) => r.state === "idle")).toBe(true);
+      expect(second.list().every((r) => r.state === "exited")).toBe(true);
       expect(second.list()).toHaveLength(2);
     } finally {
       spawnSync("tmux", [...sock, "kill-server"], { encoding: "utf8" });

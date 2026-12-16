@@ -210,5 +210,5 @@ export async function checkSshSide(o: { alias: string; config?: string; pkgDir: 
   if (!checked) return blockedCheck(o.key, label, "check_failed", { noun, detail: lastLines(r.stderr).replace(/\.$/, "") || `exit code ${r.code}` });
   const build = sideBuild(o.pkgDir);
   const m = installMethodOf(checked.target, !!build, noun);
-  return verdictOf({ key: o.key, label, kind: "ssh", noun, build: hasBuild(o.pkgDir, true), checked, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m, build!.sdkVersion) }) } : m });
+  return verdictOf({ key: o.key, label, kind: "ssh", noun, build: hasBuild(o.pkgDir, true), checked, install: m.method === "bundle" ? { method: "bundle", ...(o.bundle && { parts: bundleParts(o.bundle, m) }) } : m });
 }

@@ -2,7 +2,6 @@
 // `areas.ts` builds the areas of one connection; `createDispatch` merges their handlers into one lookup table.
 import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
 import type { Conn } from "./server.ts";
-import { EngineError } from "./engine-catalogue.ts";
 
 export type ClientType = ClientMessage["type"];
 /** The message of one type. */
@@ -60,13 +59,7 @@ export function createDispatch(areas: readonly AnyArea[]) {
         fail: (code, message, size) => ((answered = true), out({ type: "error", reqId: msg.reqId, code, message, size })),
       };
       if (!h) return r.fail("unknown_type", `unknown message type ${(msg as { type?: string }).type}`);
-      try {
-        await h(msg as never, r);
-      } catch (err) {
-        // An Engine's failure the user must see (OpenCode down, a refused path) keeps its code and message; any other throw is the caller's internal error.
-        if (err instanceof EngineError && !answered) return r.fail(err.code, err.message);
-        throw err;
-      }
+      await h(msg as never, r);
     },
     close() {
       for (const a of areas) a.close?.();

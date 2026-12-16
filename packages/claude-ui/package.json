@@ -1,6 +1,6 @@
 {
   "name": "claude-code-ui",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
   "type": "module",
   "bin": {
@@ -19,7 +19,6 @@
   "keywords": [
     "claude",
     "claude-code",
-    "claude-agent-sdk",
     "web-ui",
     "daemon",
     "ai-agents",
@@ -44,7 +43,6 @@
     "pack-check": "node scripts/pack-check.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.285",
     "fuzzysort": "^3.1.0",
     "ignore": "^5.3.2",
     "node-pty": "^1.1.0",

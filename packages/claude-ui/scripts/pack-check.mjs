@@ -58,8 +58,7 @@ try {
 
   const appRequire = createRequire(join(app, "x.js"));
   assert(typeof appRequire("node-pty").spawn === "function", "node-pty loads (prebuild or compiled)");
-  const sdkBin = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
-  assert([sdkBin, `${sdkBin}-musl`].some((n) => { try { return appRequire.resolve(`${n}/package.json`); } catch { return false; } }), "the Agent SDK's Claude Code binary package is installed");
+  assert(["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/sdk", "@opencode/client"].every((n) => { try { return !appRequire.resolve(`${n}/package.json`); } catch { return true; } }), "no Agent SDK, MCP SDK or OpenCode client is installed");
 
   step("start, GET /, WebSocket with token");
   const port = await freePort();

@@ -17,6 +17,7 @@
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
   import { inputParts } from "@web/terminal-panel-model.ts";
+  import { imageLinkAt, imageLinksOnLine } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -65,11 +66,10 @@
     onCtrlConsumed?: () => void;
     /** Shift+Enter sends ESC CR (the CLI's newline sequence) instead of a plain Enter (Enter submits). */
     shiftEnterNewline?: boolean;
-    /** True: text selection stays xterm's own even when the app enables mouse tracking (drag selects, Ctrl+C copies,
-     *  Ctrl+V pastes); false: the app's mouse reporting works (vim, tmux). */
-    textSelection?: boolean;
+    /** `[Image #N]` preview: resolves the paste number to a viewable image URL (undefined: no preview); absent: plain text. */
+    imageSrc?: (n: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, textSelection = false }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
@@ -91,6 +91,147 @@
   );
   let sentFromMenu = false;
   const canPaste = typeof navigator.clipboard?.readText === "function";
+
+  // TUI `[Image #N]` previews: an underline over each visible placeholder, a hover thumbnail after 150 ms and a click lightbox.
+  type ImageBox = { key: string; n: number; left: number; top: number; width: number; height: number };
+  let imageBoxes = $state.raw<ImageBox[]>([]);
+  let hoveredImage = $state.raw<{ n: number; box: ImageBox }>();
+  let thumb = $state.raw<{ n: number; url: string; left: number; top: number; above: boolean }>();
+  let lightbox = $state.raw<{ n: number; url: string }>();
+  const imageUrls = new Map<number, Promise<string | undefined>>();
+  let imageTimer: ReturnType<typeof setTimeout> | undefined;
+  let imageSeq = 0;
+  let imageFrame = 0;
+  let pointerDown: { x: number; y: number; hadSel: boolean } | undefined;
+  const IMAGE_HOVER_MS = 150;
+  const IMAGE_CARD_W = 208;
+  const resolveImage = (n: number): Promise<string | undefined> => {
+    const fn = imageSrc;
+    if (!fn) return Promise.resolve(undefined);
+    let p = imageUrls.get(n);
+    if (!p) {
+      p = fn(n).then(
+        (url) => {
+          if (!url) imageUrls.delete(n);
+          return url || undefined;
+        },
+        () => {
+          imageUrls.delete(n);
+          return undefined;
+        },
+      );
+      imageUrls.set(n, p);
+    }
+    return p;
+  };
+  const lineText = (tm: Terminal, y: number): string => {
+    const line = tm.buffer.active.getLine(y);
+    if (!line) return "";
+    const t = line as unknown as { translateToString?: (trim?: boolean) => string };
+    if (typeof t.translateToString === "function") return t.translateToString(true);
+    let s = "";
+    for (let x = 0; x < tm.cols; x++) s += line.getCell(x)?.getChars() ?? "";
+    return s.trimEnd();
+  };
+  const refreshImageBoxes = () => {
+    const tm = term?.t;
+    if (!imageSrc) {
+      if (imageBoxes.length) imageBoxes = [];
+      return;
+    }
+    const screen = box?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    const host = wrap?.getBoundingClientRect();
+    if (!tm || !screen || !host || !screen.width || !screen.height || !tm.cols || !tm.rows) {
+      if (imageBoxes.length) imageBoxes = [];
+      return;
+    }
+    const cw = screen.width / tm.cols;
+    const ch = screen.height / tm.rows;
+    const viewportY = tm.buffer.active.viewportY;
+    const out: ImageBox[] = [];
+    for (let row = 0; row < tm.rows; row++) {
+      const y = viewportY + row;
+      for (const l of imageLinksOnLine(lineText(tm, y))) {
+        out.push({ key: `${y}:${l.start}:${l.n}`, n: l.n, left: screen.left - host.left + l.start * cw, top: screen.top - host.top + row * ch, width: (l.end - l.start) * cw, height: ch });
+      }
+    }
+    imageBoxes = out;
+  };
+  const scheduleImageBoxes = () => {
+    if (!imageSrc || imageFrame) return;
+    imageFrame = requestAnimationFrame(() => {
+      imageFrame = 0;
+      refreshImageBoxes();
+    });
+  };
+  const imageAtPoint = (clientX: number, clientY: number): { n: number; box: ImageBox } | undefined => {
+    const tm = term?.t;
+    const screen = box?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    const host = wrap?.getBoundingClientRect();
+    if (!tm || !imageSrc || !screen || !host || !screen.width || !screen.height || !tm.cols || !tm.rows) return undefined;
+    const col = Math.floor(((clientX - screen.left) / screen.width) * tm.cols);
+    const row = Math.floor(((clientY - screen.top) / screen.height) * tm.rows);
+    if (col < 0 || col >= tm.cols || row < 0 || row >= tm.rows) return undefined;
+    const y = tm.buffer.active.viewportY + row;
+    const link = imageLinkAt(lineText(tm, y), col);
+    if (!link) return undefined;
+    const cw = screen.width / tm.cols;
+    const ch = screen.height / tm.rows;
+    const linkBox: ImageBox = { key: `${y}:${link.start}:${link.n}`, n: link.n, left: screen.left - host.left + link.start * cw, top: screen.top - host.top + row * ch, width: (link.end - link.start) * cw, height: ch };
+    return { n: link.n, box: linkBox };
+  };
+  const clearThumb = () => {
+    clearTimeout(imageTimer);
+    imageTimer = undefined;
+    imageSeq++;
+    thumb = undefined;
+  };
+  const onImageMove = (e: PointerEvent) => {
+    if (!imageSrc || e.pointerType === "touch") return;
+    const hit = imageAtPoint(e.clientX, e.clientY);
+    if (!hit) {
+      if (hoveredImage) hoveredImage = undefined;
+      if (thumb || imageTimer) clearThumb();
+      return;
+    }
+    if (hoveredImage?.n === hit.n && hoveredImage.box.key === hit.box.key) return;
+    hoveredImage = hit;
+    clearTimeout(imageTimer);
+    const seq = ++imageSeq;
+    imageTimer = setTimeout(async () => {
+      const url = await resolveImage(hit.n);
+      if (seq !== imageSeq || !url) return;
+      const hostRect = wrap?.getBoundingClientRect();
+      if (!hostRect) return;
+      const clientLeft = hostRect.left + hit.box.left;
+      const clientTop = hostRect.top + hit.box.top;
+      const left = Math.max(8, Math.min(window.innerWidth - IMAGE_CARD_W - 8, clientLeft + hit.box.width / 2 - IMAGE_CARD_W / 2));
+      const above = clientTop > 240;
+      thumb = { n: hit.n, url, left, top: above ? clientTop - 8 : clientTop + hit.box.height + 8, above };
+    }, IMAGE_HOVER_MS);
+  };
+  const onImageLeave = () => {
+    hoveredImage = undefined;
+    clearThumb();
+  };
+  const openImage = async (n: number) => {
+    const url = await resolveImage(n);
+    if (url) lightbox = { n, url };
+  };
+  const onImagePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !imageSrc) return;
+    pointerDown = { x: e.clientX, y: e.clientY, hadSel: !!term?.t.hasSelection() };
+  };
+  const onImageClick = (e: MouseEvent) => {
+    const down = pointerDown;
+    pointerDown = undefined;
+    if (!imageSrc || !down || e.button !== 0) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+    // A drag that selected text is not a click on the placeholder.
+    if (!down.hadSel && term?.t.hasSelection()) return;
+    const hit = imageAtPoint(e.clientX, e.clientY);
+    if (hit) void openImage(hit.n);
+  };
 
   /** Rect of the cell `pos` (buffer coordinates) in the screen, undefined when its row is not visible. */
   const cellAt = (tm: Terminal, pos: { x: number; y: number }) => {
@@ -184,21 +325,12 @@
         resize(cols, rows);
       });
       tm.onSelectionChange(() => ((selSeq += 1), (hasSel = tm.hasSelection())));
-      tm.onScroll(() => (tick += 1));
+      tm.onScroll(() => ((tick += 1), scheduleImageBoxes()));
+      const renderSub = tm.onRender?.(scheduleImageBoxes);
       // OSC 52 (clipboard): xterm.js ignores it, so a TUI that copies with its own mouse selection (Claude Code) never
       // reaches the browser clipboard. `data` is `[selection];base64` (or bare base64); decode UTF-8 and copy it.
-      // A TUI (Claude Code) turns mouse tracking on for its own drag-select/auto-copy, which disables xterm's
-      // selection and makes Ctrl+C reach the app instead of copying. In the TUI pane the terminal keeps text
-      // selection: drop the app's mouse-mode changes so dragging selects, Ctrl+C copies and Ctrl+V pastes.
-      let mouseModeGuard: { dispose(): void } | undefined;
-      if (textSelection && tm.parser) {
-        const MOUSE_MODES = new Set([9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]);
-        const ignoreMouseMode = (params: (number | number[])[]) => {
-          const flat = params.flatMap((p) => (Array.isArray(p) ? p : [p]));
-          return flat.length > 0 && flat.every((n) => MOUSE_MODES.has(n));
-        };
-        mouseModeGuard = tm.parser.registerCsiHandler({ prefix: "?", final: "h" }, ignoreMouseMode);
-      }
+      // The app's mouse tracking stays on: wheel and clicks reach the TUI (its own scrolling and selection); holding
+      // Shift while dragging keeps xterm's text selection (Ctrl+C copies it).
       const osc52 = tm.parser?.registerOscHandler(52, (data: string) => {
         const payload = data.includes(";") ? data.slice(data.indexOf(";") + 1) : data;
         if (!payload || payload === "?") return true;
@@ -363,8 +495,15 @@
         disposed = true;
         ro.disconnect();
         off();
-        mouseModeGuard?.dispose();
+        renderSub?.dispose();
         osc52?.dispose();
+        clearTimeout(imageTimer);
+        cancelAnimationFrame(imageFrame);
+        imageFrame = 0;
+        imageBoxes = [];
+        hoveredImage = undefined;
+        thumb = undefined;
+        imageUrls.clear();
         detach();
         tm.dispose();
         term = undefined;
@@ -389,11 +528,12 @@
         ({ scrollback }) => {
           const v = term;
           if (!v || seq !== attachSeq) return;
+          // Fit before the replay: the snapshot's rows were captured at the pane's size, so they are written at this
+          // view's size (a mismatch is corrected by the resize below, which makes the pane repaint).
+          v.show();
           v.t.reset();
           if (scrollback) v.t.write(replay(scrollback));
           // The daemon's size may be another browser's: send this view's.
-          v.show();
-          // Not opened (a 0-size box): xterm's default size is nobody's; the first fit sends the size.
           // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
           if (v.t.element && !(focusedOnly && !active)) resize(v.t.cols, v.t.rows);
         },
@@ -440,8 +580,44 @@
        Chromium), which pushed a 51-column row 3px past its clip and cut the last glyph; the glyphs' own advance is the cell width. -->
   <ContextMenuTrigger>
     {#snippet child({ props })}
-      <div {...props} class="min-h-0 flex-1 px-3.5 py-2 {shown ? '' : 'hidden'}" data-testid="terminal-view" bind:this={wrap} oncontextmenucapture={(e) => keepRightClick(e) && e.stopPropagation()}>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div
+        {...props}
+        class="relative min-h-0 flex-1 px-3.5 py-2 {shown ? '' : 'hidden'}"
+        data-testid="terminal-view"
+        bind:this={wrap}
+        oncontextmenucapture={(e) => keepRightClick(e) && e.stopPropagation()}
+        onpointermovecapture={onImageMove}
+        onpointerleave={onImageLeave}
+        onpointerdowncapture={onImagePointerDown}
+        onclickcapture={onImageClick}
+      >
         <div bind:this={box} class="size-full [&_.xterm-rows]:[letter-spacing:0]!"></div>
+        {#if imageSrc && imageBoxes.length}
+          <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true" data-testid="terminal-image-links">
+            {#each imageBoxes as b (b.key)}
+              <div
+                class="absolute border-b border-dotted {hoveredImage?.box.key === b.key ? 'border-foreground/80' : 'border-muted-foreground/60'}"
+                style:left="{b.left}px"
+                style:top="{b.top + b.height - 1}px"
+                style:width="{b.width}px"
+                data-testid="terminal-image-link"
+                data-image-n={b.n}
+              ></div>
+            {/each}
+          </div>
+        {/if}
+        {#if thumb}
+          <div
+            class="pointer-events-none fixed z-50 rounded-md border bg-background p-1.5 shadow-md"
+            style:left="{thumb.left}px"
+            style:top="{thumb.top}px"
+            style:transform={thumb.above ? "translateY(-100%)" : undefined}
+            data-testid="terminal-image-thumb"
+          >
+            <img src={thumb.url} alt={t("files.image.n", { n: thumb.n })} class="block max-h-48 max-w-48 object-contain" />
+          </div>
+        {/if}
       </div>
     {/snippet}
   </ContextMenuTrigger>
@@ -456,6 +632,12 @@
     {/if}
   </ContextMenuContent>
 </ContextMenu>
+{#if lightbox}
+  {@const lb = lightbox}
+  {#await import("@/tui-session/terminal-image-lightbox.svelte") then m}
+    <m.default n={lb.n} url={lb.url} onClose={() => (lightbox = undefined)} />
+  {/await}
+{/if}
 {#if gate.shown}
   <SelectionMenu
     testId="terminal-selection"

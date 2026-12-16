@@ -8,7 +8,7 @@ Feature: Changes tab commits the checked files and Claude writes the commit mess
     Given the viewport is 1440x900
     And the app is open
     And I open the scratch project
-    And I start a new Haiku session
+    And I start a new TUI session
     When I open the Changes tab of the side panel
     And I choose the "Uncommitted" diff mode
     And I check the file "a.txt" in the Changes tab
@@ -31,7 +31,7 @@ Feature: Changes tab commits the checked files and Claude writes the commit mess
 
   Scenario: The commit box and the Generate button are usable on a phone
     Given the viewport is 1440x900
-    And a Haiku session with one finished reply
+    And a TUI session
     And the viewport is 390x844
     When I open the Changes tab of the side panel
     And I choose the "Uncommitted" diff mode

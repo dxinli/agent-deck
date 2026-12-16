@@ -16,44 +16,7 @@ export type PushUi = { on: boolean; supported: boolean; busy: boolean; error?: s
 export type Save = (patch: SettingsPatch, field?: string, rethrow?: boolean, quiet?: boolean) => Promise<void>;
 export type Daemon = SettingsResult["daemon"];
 
-const SESSION_MODE_OPTIONS: { value: string; label: Key }[] = [
-  { value: "default", label: "settings.workerMode.default" },
-  { value: "acceptEdits", label: "settings.workerMode.acceptEdits" },
-  { value: "plan", label: "settings.workerMode.plan" },
-  { value: "auto", label: "settings.workerMode.auto" },
-];
-const COLD_CACHE_OPTIONS: { value: string; label: Key }[] = [
-  { value: "ask", label: "settings.coldCache.ask" },
-  { value: "always", label: "settings.coldCache.always" },
-  { value: "never", label: "settings.coldCache.never" },
-];
 export const SECTIONS = {
-  sessions: { id: "sessions", title: "settings.section.sessions", rows: [{ sec: "sessions", key: "defaultMode", kind: "select", options: SESSION_MODE_OPTIONS }, { sec: "sessions", key: "coldCacheCompact", kind: "select", options: COLD_CACHE_OPTIONS }] },
-  features: {
-    id: "features",
-    title: "settings.section.features",
-    rows: [
-      { sec: "chat", key: "visualize", kind: "switch" },
-      { sec: "focus", key: "nextForYou", kind: "switch" },
-      { sec: "fork", key: "enabled", kind: "switch" },
-      { sec: "terminalAccess", key: "enabled", kind: "switch" },
-      { sec: "inlineTask", key: "enabled", kind: "switch" },
-      { sec: "inlineTask", key: "model", kind: "line" },
-      { sec: "inlineTask", key: "openCodeModel", kind: "line" },
-    ],
-  },
-  usage: { id: "usageLimit", title: "settings.section.usageLimit", rows: [{ sec: "usageLimit", key: "autoContinue", kind: "switch" }] },
-  orchestration: {
-    id: "orchestration",
-    title: "settings.section.orchestration",
-    rows: [
-      { sec: "orchestration", key: "enabled", kind: "switch" },
-      { sec: "orchestration", key: "workerCap", kind: "number", min: 1, max: 20 },
-      { sec: "orchestration", key: "closeFinished", kind: "switch" },
-      { sec: "orchestration", key: "workerMode", kind: "select", options: [{ value: "coordinator", label: "settings.workerMode.coordinator" }, ...SESSION_MODE_OPTIONS] },
-      { sec: "orchestration", key: "workerNotifications", kind: "switch" },
-    ],
-  },
   launcher: {
     id: "launcher",
     title: "settings.section.launcher",
@@ -64,12 +27,10 @@ export const SECTIONS = {
       { sec: "launcher", key: "open", kind: "switch" },
       { sec: "launcher", key: "tailscale", kind: "switch" },
       { sec: "launcher", key: "lan", kind: "switch" },
-      { sec: "launcher", key: "allowBypass", kind: "switch" },
       { sec: "launcher", key: "updateCheck", kind: "switch" },
       { sec: "launcher", key: "osNotify", kind: "switch" },
     ],
   },
-  chrome: { id: "chrome", title: "settings.section.chrome", rows: [{ sec: "chrome", key: "enabled", kind: "switch" }] },
   repositories: {
     id: "git",
     title: "settings.section.git",
@@ -87,11 +48,8 @@ export const SECTIONS = {
     id: "commitMessage",
     title: "settings.section.commitMessage",
     rows: [
-      { sec: "git", key: "commitMessageEngine", kind: "select", options: [{ value: "claude", label: "settings.git.engine.claude" }, { value: "opencode", label: "settings.git.engine.opencode" }] },
       { sec: "git", key: "commitMessageModel", kind: "line", placeholder: "haiku" },
-      { sec: "git", key: "commitMessageOpenCodeModel", kind: "line", placeholder: "provider/model" },
       { sec: "git", key: "commitMessageInstruction", kind: "text" },
-      { sec: "git", key: "commitMessageWarm", kind: "switch" },
     ],
   },
   history: {
@@ -108,12 +66,7 @@ export const SECTIONS = {
 /** The global rows (`section.key`) the Project overrides; a string is overridden when it is not empty, as the daemon reads it. */
 export function overriddenRows(o: ProjectOverrides): Set<string> {
   const rows = new Set<string>();
-  if (o.mode !== undefined) rows.add("sessions.defaultMode");
-  if (o.inlineTask?.model) rows.add("inlineTask.model");
-  if (o.inlineTask?.openCodeModel) rows.add("inlineTask.openCodeModel");
   if (o.history?.enabled !== undefined) rows.add("history.enabled");
-  if (o.commitMessage?.engine) rows.add("git.commitMessageEngine");
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
-  if (o.commitMessage?.openCodeModel) rows.add("git.commitMessageOpenCodeModel");
   return rows;
 }

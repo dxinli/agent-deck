@@ -9,7 +9,6 @@
   import { EMPTY_VIEW } from "@web/app-shell.ts";
   import AddonFrame from "@/markdown/addon-frame.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
-  import PlanPane from "@/transcript/plan-pane.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
   import { portal } from "./runes.svelte.ts";
@@ -19,7 +18,6 @@
   const tgt = $derived(pn.panelTarget);
   const client = $derived(app.conn.client);
   const sid = $derived(tgt?.sessionId);
-  const sess = $derived(sid ? app.conn.views[sid] : undefined);
   const paneLabelOf = (p: PaneId) => paneLabel(p);
   const onSend = (m: string) => ((app.send.insert = m), pn.setPane("session"));
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
@@ -83,7 +81,7 @@
             onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
             onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
             {client}
-            view={sess ?? EMPTY_VIEW}
+            view={EMPTY_VIEW}
             cwd={tgt.cwd}
             onOpen={changesOpen}
             sessionId={sid}
@@ -140,41 +138,13 @@
     {/if}
   </div>
 
-  <!-- Plan -->
-  {#if areaOf(pn.layout, "plan") !== "main" && sid}
-    <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
-      <PlanPane view={pn.panelView} label={paneLabelOf("plan")} onGoToRequest={() => app.paneTab.goToRequest(sid)} />
-    </div>
-  {/if}
-
-  <!-- Artifacts -->
-  {#if areaOf(pn.layout, "artifacts") !== "main" && sid}
-    <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
-      {#await import("@/transcript/artifacts-pane.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const ArtifactsPane = m.default}
-        <ArtifactsPane
-          view={pn.panelView}
-          owner={sid}
-          label={paneLabelOf("artifacts")}
-          load={pn.artifactLoad(sid)}
-          connected={app.conn.status === "connected"}
-          onOpenTab={(partId: string) => app.paneTab.openArtifactTab(sid, partId)}
-          requestOlder={() => pn.requestArtifacts(sid)}
-          hidden={!pn.shows("artifacts")}
-        />
-      {/await}
-    </div>
-  {/if}
-
   <!-- Addon panes -->
   {#each pn.addonPanes as id (id)}
     {@const v = addonViewOf(enabledAddons(app.addons.addons.addons), id)}
     {#if v && sid && areaOf(pn.layout, id) !== "main"}
       <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts[id])}>
         {#key `${id}:${sid}`}
-          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} session={pn.panelView} />
+          <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} />
         {/key}
       </div>
     {/if}

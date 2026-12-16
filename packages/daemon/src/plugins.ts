@@ -262,9 +262,6 @@ export function createPlugins(opts: { cli: CliRunner; reload: () => Promise<Relo
         opts.onChanged(cwd, reload);
         return reload;
       }
-      case "plugins.restart":
-        opts.restart(arg(msg.sessionId, "sessionId"));
-        return {};
       case "marketplace.add":
         await write(["plugin", "marketplace", "add", "--", arg(msg.source, "source")], cwd, false, FETCH_TIMEOUT_MS);
         return {};

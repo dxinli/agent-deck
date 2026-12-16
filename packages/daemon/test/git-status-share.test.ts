@@ -18,14 +18,13 @@ const releaseDiff = () => pendingDiffs.splice(0).forEach((f) => f());
 const gitDiff = vi.fn(() => new Promise((r) => pendingDiffs.push(() => r({ prefix: "", files: [] }))));
 vi.mock("../src/git.ts", async (orig) => ({ ...(await orig<typeof import("../src/git.ts")>()), gitStatus, gitDiff }));
 const { createDaemon } = await import("../src/server.ts");
-const { fakeQuery } = await import("./fake-query.ts");
 
 const webRoot = mkdtempSync(join(tmpdir(), "web-"));
 writeFileSync(join(webRoot, "index.html"), "<h1>app</h1>");
 const repo = realpathSync(mkdtempSync(join(tmpdir(), "repo-")));
 execFileSync("git", ["init", "-q"], { cwd: repo });
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
-const http = createDaemon({ webRoot, roots: [webRoot, repo], query: fakeQuery as never, token, history: { listSessions: (async () => []) as never, getSessionInfo: (async () => undefined) as never, getSessionMessages: (async () => []) as never } });
+const http = createDaemon({ webRoot, roots: [webRoot, repo], token });
 await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
 const { port } = http.address() as AddressInfo;
 afterAll(() => void http.close());

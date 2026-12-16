@@ -2,7 +2,6 @@
 // restore path uses, paged by part id, with the first human prompt as the title. It only stats and reads: the injected
 // `mainOf` reads the transcript (the daemon's readTranscript), and this module never writes, moves or deletes it.
 import { statSync } from "node:fs";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   createAdapter,
   omitMedia,
@@ -12,6 +11,7 @@ import {
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
   type Part,
+  type TranscriptMessage,
   type TuiTranscriptResult,
 } from "@claude-ui/protocol";
 
@@ -128,7 +128,7 @@ export function createTimelineReader({ mainOf }: TimelineReaderOptions): Timelin
     const converted: Part[] = [];
     for (const message of main) {
       try {
-        converted.push(...adapter.convert(message as SDKMessage));
+        converted.push(...adapter.convert(message as TranscriptMessage));
       } catch {
         // One unparsable message does not lose the rest of the transcript.
       }

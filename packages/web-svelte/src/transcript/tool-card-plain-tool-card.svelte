@@ -5,7 +5,7 @@
   import { ARTIFACT_TOOLS, artifactSummary, diffStats, readRange, terminalSummary, terminalTool, todoItems, todoSummary, toolSummary } from "@web/tools.ts";
   import { field, label, openLabel, STATE } from "@web/tool-card-logic.ts";
   import { Tool, ToolContent, ToolHeader } from "@/components/ai-elements/tool";
-  import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, CwdContext, InlineStepContext, PlanTabContext, ViewerContext } from "@/lib/context";
+  import { AllowDeniedContext, AlwaysAllowDeniedContext, BackgroundShellContext, CwdContext, InlineStepContext, ViewerContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import AllowAndRetryButton from "./tool-card-allow-and-retry-button.svelte";
   import AlwaysAllowButton from "./tool-card-always-allow-button.svelte";
@@ -14,7 +14,6 @@
   import BackgroundButton from "./tool-card-background-button.svelte";
   import FileSummary from "./tool-card-file-summary.svelte";
   import OpenButton from "./tool-card-open-button.svelte";
-  import PlanTabButton from "./tool-card-plan-tab-button.svelte";
   import ToolBody from "./tool-card-tool-body.svelte";
   import { useExpanded } from "./tool-card.svelte.ts";
   import type { ToolResult } from "./tool-card.types.ts";
@@ -30,7 +29,6 @@
   const openViewer = ViewerContext.get();
   const cwd = CwdContext.get();
   const target = $derived(openViewer && cardTarget(call, plan));
-  const showPlan = PlanTabContext.get();
   const toBackground = BackgroundShellContext.get();
   const canBackground = $derived(!!toBackground && call.tool === "Bash" && call.status === "running" && call.shell === "foreground");
   let moving = $state<{ error?: string }>();
@@ -116,7 +114,6 @@
       {#if canBackground}
         <BackgroundButton pending={!!moving && !moving.error} onClick={toBg} />
       {/if}
-      {#if call.tool === "ExitPlanMode" && target && target.kind === "plan" && showPlan}<PlanTabButton onOpen={showPlan} />{/if}
       {#if target && openViewer}<OpenButton {target} onOpen={openViewer} label={openLabel(target, stats, cwd.current)} />{/if}
     </div>
   {:else}

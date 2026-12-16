@@ -11,7 +11,6 @@ import { EventEmitter } from "node:events";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import type { Launcher, OpenCommand } from "../src/open-external.ts";
-import { permissionQuery } from "./fake-query.ts";
 import { canSymlink, needsLinks } from "./symlink-support.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -25,7 +24,7 @@ if (canSymlink) symlinkSync(join(outside, "o.txt"), join(root, "link.txt"));
 
 const run = vi.fn<(c: OpenCommand) => Promise<void>>(async () => {});
 const editors = new Map<"code", Launcher>([["code", { cli: "/bin/code" }]]);
-const mk = (extra: object = {}) => createDaemon({ webRoot: dir, roots: [root], query: permissionQuery as never, token, appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }), openExternal: { run, editors: () => editors }, ...extra });
+const mk = (extra: object = {}) => createDaemon({ webRoot: dir, roots: [root], token, appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }), openExternal: { run, editors: () => editors }, ...extra });
 const d = mk();
 const tail = mk({ hostnames: ["box.tail1234.ts.net"] });
 let port = 0;

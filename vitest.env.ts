@@ -32,6 +32,14 @@ process.env.CLAUDE_CONFIG_DIR = claudeConfig;
 // A file run without vitest.global.ts (an IDE runner) has no run root that goes at the end.
 if (process.env.VITEST_REAL_TMPDIR === undefined) process.on("exit", () => rmSync(claudeConfig, { recursive: true, force: true }));
 
+// The daemon's config dir ($XDG_CONFIG_HOME/claude-ui) holds the tmux socket and the TUI session registry: a test daemon
+// without privateDir must never reach the user's real daemon (its reconcile would kill the live sessions there).
+if (process.env.VITEST_ISOLATED_XDG !== "1") {
+  const xdg = mkdtempSync(join(tmpdir(), "vitest-xdg-"));
+  process.env.XDG_CONFIG_HOME = xdg;
+  process.on("exit", () => rmSync(xdg, { recursive: true, force: true }));
+}
+
 // The read-only git checks behind the permission tiers fail closed after 5 s per git process (a failed check is "unsafe"/"high"). On Windows in a full suite one git call
 // stalled past that twice (tests that took 6.3 and 6.7 s and got the closed answer), so the tests give it 30 s there; the product default is untouched.
 if (process.platform === "win32") process.env.CLAUDE_UI_GIT_READONLY_TIMEOUT_MS ??= "30000";

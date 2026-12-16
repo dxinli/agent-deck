@@ -1,14 +1,13 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
-import type { Effort, EngineCapabilities, ModelInfo, PermissionMode, SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@claude-ui/protocol";
 import { grp, type PaletteItem } from "./palette-types.ts";
 import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
-import { displayTitle, SIDEBAR_KINDS, timeAgo, type SidebarKind } from "./sessions.ts";
+import { displayTitle, timeAgo } from "./sessions.ts";
 import { t } from "./i18n.ts";
 import { projectName } from "./tabs.ts";
-import { EFFORT_LABEL, MODE_KEYS, effortOptions } from "./toolbar-options.ts";
 
 export type CommandContext = {
   tabs: string[];
@@ -16,36 +15,14 @@ export type CommandContext = {
   openIds: string[];
   activeId?: string;
   sessions: SessionListItem[];
-  /** The sidebar list the switch shows, and its switch: the palette offers "Show TUI sessions" / "Show SDK sessions" (SESSION-KINDS §8). */
-  sidebarKind?: SidebarKind;
-  setSidebarKind?: (kind: SidebarKind) => void;
-  /** The shown session's settings; undefined on the new-session tab or with no tab. */
-  session?: {
-    model: string;
-    effort: Effort;
-    mode: PermissionMode;
-    modes: PermissionMode[];
-    /** The session's Engine flags. */
-    capabilities?: EngineCapabilities;
-    running: boolean;
-    /** User prompts, oldest first: the rewind targets. */
-    prompts: { id: string; text: string }[];
-    /** The new-session tab's draft: no session to view changes or a plan of yet. */
-    draft?: boolean;
-  };
   /** The side and bottom panel show for the current tab: a session, or the new-session tab on wide screens (GH-430). */
   panels: boolean;
-  models: ModelInfo[];
   canQuickOpen: boolean;
   newSession: () => void;
   /** Opens the New worktree name dialog for the shown project's repository; none outside git. */
   newWorktree?: () => void;
   /** Opens the Clean up dialog for all projects; none while there is no linked worktree or worker. */
   cleanUp?: () => void;
-  /** Moves the shown session's running foreground Bash calls to the background (GH-440); none while there is none. */
-  runInBackground?: () => void;
-  /** Opens the shells list of the shown session (GH-442). */
-  openShells?: () => void;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
   /** Closes the active tab's group (asks first for 2 or more tabs); none while the active tab is in no named group. */
@@ -64,8 +41,6 @@ export type CommandContext = {
   /** The active tab is pinned: the command reads "Unpin tab". */
   pinned?: boolean;
   /** Split view (GH-356): each is absent while it does not apply (narrow screen, fewer than two sessions, no split). */
-  /** A session split is on screen while a pane split is active: Focus prompt is offered (GH-398). */
-  splitPrompt?: boolean;
   splitRight?: () => void;
   splitDown?: () => void;
   splitNext?: () => void;
@@ -96,42 +71,19 @@ export type CommandContext = {
   canReopen: boolean;
   /** Opens the Keyboard shortcuts dialog. */
   openShortcuts: () => void;
-  /** Opens the shown session's changes in the popup viewer; none without a session. */
-  viewChanges?: () => void;
-  /** Opens the newest plan of the shown session in the popup viewer; none while it has no plan. */
-  viewPlan?: () => void;
-  /** GH-395: reveals the current session's plan (its tab in the main area, or the dock Plan pane). Absent without a plan. */
-  showPlan?: () => void;
-  /** GH-176: reveals the current session's Artifacts pane. Absent while it has no artifacts. */
-  showArtifacts?: () => void;
   /** GH-399: the file the Files editor shows becomes a main-area tab. Absent unless a Files editor shows a file inside the owner's folder. */
   openFileTab?: () => void;
-  /** Where the Plan, Files and Git graph panes live, and the move to another home; absent: no move rows. Changes never moves. */
-  homes?: Partial<Record<"plan" | "files" | "graph" | "terminal" | "artifacts", Area>>;
-  moveKind?: (p: "plan" | "files" | "graph" | "terminal" | "artifacts", to: Area) => void;
+  /** Where the Files, Git graph and terminal panes live, and the move to another home; absent: no move rows. Changes never moves. */
+  homes?: Partial<Record<"files" | "graph" | "terminal", Area>>;
+  moveKind?: (p: "files" | "graph" | "terminal", to: Area) => void;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
   focusPrompt: (id?: string) => void;
-  setModel: (model: string) => void;
-  setEffort: (effort: Effort) => void;
-  setMode: (mode: PermissionMode) => void;
-  rewind: (userMessageId: string) => void;
-  stop: () => void;
-  /** Opens the Focus page (GH-159). */
-  openFocus?: () => void;
-  /** Opens Focus on the next waiting request; none while nothing waits. */
-  nextWaiting?: () => void;
-  /** Moves focus to the newest in-app notification card; none while no card shows (GH-158). */
-  focusNotifications?: () => void;
-  /** Toggles Signal only, the browser-wide setting (GH-205). */
-  toggleSignalOnly: () => void;
   /** Set only where the Screen Wake Lock API works (HTTPS or localhost). */
   toggleKeepAwake?: () => void;
   /** GH-523: set only when the daemon can keep its computer awake. */
   toggleComputerAwake?: () => void;
-  /** GH-514: set only when the daemon sends the chrome setting. */
-  toggleChrome?: () => void;
   /** Opens the Settings dialog. */
   openSettings: () => void;
   /** Asks the daemon for a newer version now; it shows the update notice again, or a toast that this is the latest. */
@@ -140,8 +92,6 @@ export type CommandContext = {
   startGuide: () => void;
   /** Clears the key promoter's counters and turns tips on (GH-234). */
   resetKeyTips: () => void;
-  /** Ask aside (docs/spec.md "Aside"): puts `/btw ` in the shown session's prompt box; none without a session tab. */
-  askAside?: () => void;
   /** Opens the MCP servers dialog of the shown project; none without a project. */
   openMcp?: () => void;
   /** Opens the "Slash commands" dialog of the shown project; none without a project. */
@@ -164,12 +114,8 @@ export type CommandContext = {
   annotate?: () => void;
   /** Reveals the shown file, the selected Changes row or the session folder in the OS file manager; none where the browser's machine cannot open it. */
   revealFile?: () => void;
-  /** Puts the selected Changes row in the prompt as a file mention; none without a selected, not deleted row. */
-  addToPrompt?: () => void;
   /** Sends the selected diff lines of the Changes tab; none without a line selection. */
   sendSelection?: () => void;
-  /** Claude accounts: the choices the plan meter's switcher lists (Default, Claude Code login, the named accounts). The row shows with 2 or more. `project`: the shown Session's Project overrides the account, the pick is the Project's (GH-900). */
-  accounts?: { choices: { id: string; title: string }[]; active?: string; project?: boolean; switchTo: (id: string) => void };
 };
 
 const RECENT_SESSIONS = 5;
@@ -177,15 +123,10 @@ const RECENT_SESSIONS = 5;
 const firstLine = (text: string) => text.trim().split("\n")[0]!.slice(0, 80) || t("app.cmd.image");
 
 export function appCommands(c: CommandContext): PaletteItem[] {
-  const s = c.session;
   const at = c.activeId ? c.tabs.indexOf(c.activeId) : -1;
-  // A linked row is the SDK catalogue's copy of a TUI Session's transcript: the TUI row that owns it is the one row.
-  const listedIds = new Set(c.sessions.map((x) => x.id));
-  const sessions = c.sessions.filter((x) => !x.linkedSessionId || !listedIds.has(x.linkedSessionId));
+  const sessions = c.sessions;
   const step = (d: number) => c.tabs[(at + d + c.tabs.length) % c.tabs.length]!;
-  // The prompt box that had focus is hidden with its tab; focus goes to the shown tab's prompt.
   const go = (id: string) => (c.selectTab(id), c.focusPrompt(id));
-  const efforts = s ? effortOptions(c.models, s.model, s.capabilities) : [];
   // The shortcut's title and its current binding come from the registry (shortcuts.ts, keymap.ts).
   const cmd = (id: string, title: string, run: () => void, searchOnly?: boolean): PaletteItem => ({ id, ...grp("app.palette.groupCommands"), title, keys: specOf(id), run, searchOnly });
   const page = (id: string, title: string, placeholder: string, items: PaletteItem[], keys = specOf(id)): PaletteItem => ({ id, ...grp("app.palette.groupCommands"), title, keys, page: { placeholder, items } });
@@ -226,23 +167,11 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     ...Array.from({ length: Math.min(8, c.tabs.length) }, (_, i) => cmd(`tab.goto${i + 1}`, t("app.cmd.gotoTab", { n: i + 1 }), () => go(c.tabs[i]!), true)),
     c.tabs.length > 0 && cmd("tab.gotoLast", t("app.cmd.tabGotoLast"), () => go(c.tabs.at(-1)!), true),
     cmd("shortcuts.open", t("app.cmd.shortcutsOpen"), c.openShortcuts),
-    c.openFocus && cmd("focus.open", t("app.cmd.focusOpen"), c.openFocus),
-    c.nextWaiting && cmd("focus.next", t("app.cmd.focusNext"), c.nextWaiting),
-    c.focusNotifications && cmd("notifications.focus", t("app.cmd.notificationsFocus"), c.focusNotifications),
     cmd("settings.open", t("app.cmd.settingsOpen"), c.openSettings),
     c.checkUpdate && cmd("update.check", t("app.cmd.checkUpdate"), c.checkUpdate),
     cmd("guide.start", t("app.cmd.guideStart"), c.startGuide),
     cmd("tips.reset", t("app.cmd.tipsReset"), c.resetKeyTips),
     cmd("sidebar.toggle", t("app.cmd.sidebarToggle"), c.toggleSidebar),
-    ...(c.setSidebarKind
-      ? SIDEBAR_KINDS.map((k) => ({
-          id: `sidebar.kind.${k}`,
-          ...grp("app.palette.groupCommands"),
-          title: t(k === "tui" ? "app.cmd.sidebarKindTui" : "app.cmd.sidebarKindSdk"),
-          checked: c.sidebarKind === k,
-          run: () => c.setSidebarKind!(k),
-        }))
-      : []),
     c.panels && cmd("panel.toggle", t("app.cmd.panelToggle"), c.toggleSidePanel),
     c.panels && cmd("filetree.toggle", t("app.cmd.filetreeToggle"), c.toggleFileTree),
     c.panels && cmd("pane.files", t("app.cmd.paneFiles"), () => c.showPane("files")),
@@ -260,72 +189,15 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.panels && c.isGit && c.merge && cmd("git.merge", t("app.cmd.gitMerge"), c.merge),
     c.panels && c.isGit && c.rebase && cmd("git.rebase", t("app.cmd.gitRebase"), c.rebase),
     c.revealFile && cmd("file.reveal", t("app.cmd.fileReveal"), c.revealFile),
-    c.addToPrompt && cmd("changes.addToPrompt", t("app.cmd.changesAddToPrompt"), c.addToPrompt),
     c.sendSelection && cmd("changes.sendSelection", t("app.cmd.changesSendSelection"), c.sendSelection),
-    c.accounts &&
-      c.accounts.choices.length > 1 &&
-      page(
-        "account.switch",
-        c.accounts.project ? t("app.cmd.accountSwitchProject") : t("app.cmd.accountSwitch"),
-        t("app.cmd.accountChoose"),
-        c.accounts.choices.map((a) => ({ id: `account:${a.id || "default"}`, ...grp("app.cmd.groupAccounts"), title: a.title, checked: a.id === c.accounts!.active, run: () => c.accounts!.switchTo(a.id) })),
-      ),
-    s && !s.draft && c.viewChanges && cmd("viewer.changes", t("app.cmd.viewerChanges"), c.viewChanges),
-    s && !s.draft && c.viewPlan && cmd("viewer.plan", t("app.cmd.viewerPlan"), c.viewPlan),
-    c.showPlan && cmd("plan.show", t("app.cmd.planShow"), c.showPlan),
-    c.showArtifacts && cmd("artifacts.show", t("app.cmd.artifactsShow"), c.showArtifacts),
     c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
-    ...(c.moveKind && c.homes ? (["plan", "files", "graph", "terminal", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
+    ...(c.moveKind && c.homes ? (["files", "graph", "terminal"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
-    cmd("signal.toggle", t("app.cmd.signalToggle"), c.toggleSignalOnly),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),
     c.toggleComputerAwake && cmd("computerAwake.toggle", t("app.cmd.computerAwakeToggle"), c.toggleComputerAwake),
-    c.toggleChrome && cmd("chrome.toggle", t("app.cmd.chromeToggle"), c.toggleChrome),
     c.panels && cmd("terminal.new", t("app.cmd.terminalNew"), c.newTerminal),
     cmd("layout.reset", t("app.cmd.layoutReset"), c.resetLayout),
     c.panels && cmd("panel.flip", t(c.side === "left" ? "app.cmd.flipRight" : "app.cmd.flipLeft"), c.flipSide),
-    (s || c.splitPrompt) && cmd("prompt.focus", t("app.cmd.promptFocus"), () => c.focusPrompt()),
-    // A fork-less Engine has no Aside: the row stays, disabled, with the reason.
-    c.askAside && (s?.capabilities?.fork === false ? { ...cmd("aside.ask", t("app.cmd.asideAsk"), c.askAside), disabled: true, description: t("engine.unsupported") } : cmd("aside.ask", t("app.cmd.asideAsk"), c.askAside)),
-    s &&
-      c.models.length > 0 &&
-      page(
-        "model.choose",
-        t("app.cmd.changeModel"),
-        t("app.cmd.chooseModel"),
-        c.models.map((m) => ({ id: `model:${m.value}`, ...grp("app.cmd.groupModels"), title: m.displayName, description: m.group ?? m.description, checked: m.value === s.model, run: () => c.setModel(m.value) })),
-      ),
-    s &&
-      efforts.length > 0 &&
-      page(
-        "effort.choose",
-        t("app.cmd.changeEffort"),
-        t("app.cmd.chooseEffort"),
-        efforts.map((e) => ({ id: `effort:${e}`, ...grp("app.cmd.groupEffort"), title: t(EFFORT_LABEL[e]), checked: e === s.effort, run: () => c.setEffort(e) })),
-      ),
-    s &&
-      s.modes.length > 0 &&
-      page(
-        "mode.choose",
-        t("app.cmd.changeMode"),
-        t("app.cmd.chooseMode"),
-        s.modes.map((m) => ({ id: `mode:${m}`, ...grp("app.cmd.groupMode"), title: t(MODE_KEYS[m].label), checked: m === s.mode, run: () => c.setMode(m) })),
-        // Shown only: Shift+Tab in the prompt box cycles the mode (SessionPane).
-        "shift+tab",
-      ),
-    // The daemon rejects a rewind while a turn runs.
-    s &&
-      !s.running &&
-      s.prompts.length > 0 &&
-      page(
-        "rewind",
-        t("app.cmd.rewind"),
-        t("app.cmd.rewindWhich"),
-        [...s.prompts].reverse().map((p) => ({ id: `rewind:${p.id}`, ...grp("app.cmd.groupNewest"), title: firstLine(p.text), run: () => c.rewind(p.id) })),
-      ),
-    s?.running && { ...cmd("session.stop", t("app.cmd.sessionStop"), c.stop), keys: "escape" },
-    c.runInBackground && cmd("shell.background", t("app.cmd.shellBackground"), c.runInBackground),
-    c.openShells && { id: "shells.open", ...grp("app.cmd.groupSession"), keys: specOf("shells.open"), title: t("app.cmd.shells"), description: t("app.cmd.shellsDesc"), run: c.openShells },
     // The extension's command menu section "Customize".
     c.openMcp && { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp },
     c.openSkills && { id: "skills.open", ...grp("app.cmd.groupCustomize"), keys: specOf("skills.open"), title: t("app.cmd.skills"), description: t("app.cmd.skillsDesc"), run: c.openSkills },
@@ -343,8 +215,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         description: projectName(x.cwd),
         cwd: x.cwd,
         open: c.openIds.includes(x.id),
-        // The palette is global: a row says which sidebar list it belongs to.
-        kind: x.mode === "tui" ? ("tui" as const) : ("sdk" as const),
         // OpenCode's palette: "Just now", "2m ago".
         meta: ((ago) => (ago === t("common.time.now") ? t("app.cmd.justNow") : t("app.cmd.ago", { time: ago })))(timeAgo(x.lastActivity)),
         searchOnly: i >= RECENT_SESSIONS,

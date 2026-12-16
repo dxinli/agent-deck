@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { projectFolder } from "../../src/claude-catalogue.ts";
+import { projectFolder } from "../../src/transcript-reader.ts";
 import { createTranscriptProbe, newestFor, resumeTarget } from "../../src/tui-session/transcript-probe.ts";
 
 // Transcript reality for the resume target (plan Q5): the newest transcript of a cwd, which live CLI holds it, and

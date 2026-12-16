@@ -41,6 +41,8 @@ type FakeTerm = {
   osc: Map<number, (data: string) => boolean | Promise<boolean>>;
   csi: Map<string, (params: (number | number[])[]) => boolean>;
   cellAt?: (x: number, y: number) => { width: number; chars: string } | undefined;
+  lineText?: (y: number) => string;
+  onRender?: () => void;
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -76,6 +78,10 @@ vi.mock("@xterm/xterm", () => ({
             y >= 0 && y < lines
               ? {
                   isWrapped: false,
+                  translateToString: (trim?: boolean) => {
+                    const s = this.t.lineText?.(y) ?? "";
+                    return trim ? s.trimEnd() : s;
+                  },
                   getCell: (x: number) => {
                     const c = this.t.cellAt?.(x, y) ?? { width: 1, chars: "" };
                     return { getWidth: () => c.width, getChars: () => c.chars };
@@ -113,6 +119,7 @@ vi.mock("@xterm/xterm", () => ({
     scrollToLine(line: number) { this.t.scrolled.push(line); }
     onSelectionChange(f: () => void) { this.t.onSel = f; }
     onScroll(f: () => void) { this.t.onScroll = f; }
+    onRender(f: () => void) { this.t.onRender = f; return { dispose: () => { if (this.t.onRender === f) this.t.onRender = undefined; } }; }
     paste(s: string) { this.t.pasted.push(s); }
     getSelection() { return this.t.selection; }
     hasSelection() { return this.t.selection !== ""; }
@@ -157,22 +164,18 @@ const session: SessionInfo = {
   id: "tui-s1",
   cwd: "/repo",
   state: "running",
-  model: "default",
-  permissionMode: "default",
-  effort: "default",
-  mode: "tui",
   terminalId: "tui:tui-s1",
-  permissionModes: [],
 };
 
 /** Fake client: records requests, answers tui.attach and tui.transcript, drives the terminal.output listener. */
 const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string } = { parts: [] }) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
-  const request = vi.fn(async (m: { type: string; sessionId?: string }) => {
+  const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number }) => {
     if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64") };
     if (m.type === "tui.transcript") return transcript;
     sent.push(m);
+    if (m.type === "tui.image") return { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
     return {};
   });
   const onTerminal = (l: (m: ServerMessage) => void) => (listeners.add(l), () => void listeners.delete(l));
@@ -358,18 +361,14 @@ it("Backspace/Delete deletes every selected character (CJK wide chars included),
   expect(c.sent().slice(before).filter((m) => m.type === "terminal.input")).toEqual([]);
 });
 
-it("the TUI pane ignores app mouse-mode enables so drag selects and Ctrl+C copies", async () => {
+it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach the TUI", async () => {
   const c = fakeClient();
   await render(c);
   await flush();
   const t = xterm.all[0]!;
-  const mouse = t.csi.get("?h")!;
-  expect(mouse).toBeTypeOf("function");
-  // Mouse tracking encodings/modes are dropped; any other private mode passes through to xterm.
-  for (const mode of [9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]) expect(mouse([mode])).toBe(true);
-  expect(mouse([1000, 1006])).toBe(true);
-  expect(mouse([1])).toBe(false);
-  expect(mouse([])).toBe(false);
+  // No private-mode filter: xterm's own parser handles the app's mouse-mode enables (Claude Code scrolls and selects
+  // with the mouse), and Shift+drag still forces xterm text selection.
+  expect(t.csi.get("?h")).toBeUndefined();
 });
 
 it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without one it reaches the TUI; Ctrl+V stays the browser's paste", async () => {
@@ -549,32 +548,6 @@ describe("the header's session menu (lifecycle only)", () => {
     expect(c.sent().some((m) => m.type === "tui.restart")).toBe(false);
   });
 
-  it("a running session's Continue in SDK is disabled with the reason (GH-17)", async () => {
-    const onAction = vi.fn();
-    await render(fakeClient(), "connected", true, { state: "running" }, { onHeaderAction: onAction });
-    await flush();
-    await headerMenu();
-    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
-    expect(item).toBeTruthy();
-    expect(item.hasAttribute("data-disabled") || item.getAttribute("aria-disabled") === "true").toBe(true);
-    expect(document.querySelector('[data-testid="handoff-sdk-reason"]')?.textContent).toContain("Close the session first");
-    item.click();
-    await settle();
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it("an exited session's Continue in SDK is the shell's handoff action (GH-17)", async () => {
-    const onAction = vi.fn();
-    await render(fakeClient(), "connected", true, { state: "exited" }, { onHeaderAction: onAction });
-    await flush();
-    await headerMenu();
-    const item = document.querySelector<HTMLElement>('[data-testid="action-handoff-sdk"]')!;
-    expect(item).toBeTruthy();
-    item.click();
-    await settle();
-    expect(onAction).toHaveBeenCalledWith("handoff-sdk");
-  });
-
   it("another tab's restart re-attaches this pane (exited → idle), with no request of its own", async () => {
     const c = fakeClient();
     await render(c, "connected", true, { state: "exited" });
@@ -587,7 +560,7 @@ describe("the header's session menu (lifecycle only)", () => {
   });
 
   it("an external TUI has no session menu (the terminal owns the conversation)", async () => {
-    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, externalTui: true } });
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true } });
     await flush();
     expect(el.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
     // GH-22: no lifecycle menu at all, so no Continue in SDK here either.
@@ -779,7 +752,7 @@ describe("A5 exited sessions never attach", () => {
     await render(fakeClient(), "connected", true, { state: "running" });
     await flush();
     expect(el.querySelector('[data-testid="tui-closed-bar"]')).toBeFalsy();
-    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, externalTui: true } });
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true } });
     await flush();
     // An external row has no record to restart: its exited state offers the adoption action, not Resume.
     expect(el.querySelector('[data-testid="tui-closed-bar"]')).toBeFalsy();
@@ -789,7 +762,7 @@ describe("A5 exited sessions never attach", () => {
   it("an external conversation whose terminal exited offers Continue in TUI instead of the running notice", async () => {
     const onAction = vi.fn();
     const c = fakeClient();
-    await render(c, "connected", true, { state: "exited" }, { s: { ...session, externalTui: true }, onHeaderAction: onAction });
+    await render(c, "connected", true, { state: "exited" }, { s: { ...session, external: true }, onHeaderAction: onAction });
     await flush();
     expect(el.querySelector('[data-testid="tui-external-notice"]')).toBeFalsy();
     const bar = el.querySelector<HTMLElement>('[data-testid="tui-external-exited"]')!;
@@ -849,7 +822,7 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
 
 it("an external TUI row shows the read-only transcript and never attaches (the terminal owns the PTY)", async () => {
   const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] });
-  await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", externalTui: true } });
+  await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", external: true } });
   await flush();
   expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy();
   const calls = (c.request as unknown as { mock: { calls: [{ type: string; cwd?: string }][] } }).mock.calls.map((x) => x[0]);
@@ -860,4 +833,44 @@ it("an external TUI row shows the read-only transcript and never attaches (the t
   // transcript, so the panel did not scroll and the newest messages were out of reach.
   const log = document.querySelector('[data-testid="tui-transcript-panel"] [role="log"]');
   expect(log?.parentElement?.parentElement?.className).toContain("flex");
+});
+
+
+describe("terminal [Image #N] previews", () => {
+  const rect = (w: number, h: number) => ({ left: 0, top: 0, width: w, height: h, right: w, bottom: h, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  const frame = () => act(async () => void (await new Promise<void>((r) => requestAnimationFrame(() => r()))));
+
+  it("underlines the placeholder, shows a thumbnail after hover and opens the lightbox on click", async () => {
+    const c = fakeClient();
+    await render(c);
+    await flush();
+    const t = xterm.all[0]!;
+    t.lineText = (y) => (y === 0 ? "x [Image #1] y" : "");
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240); // 80 cols × 24 rows = 10 px cells
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    expect(el.querySelectorAll('[data-testid="terminal-image-link"]')).toHaveLength(1);
+    expect(el.querySelector<HTMLElement>('[data-testid="terminal-image-link"]')?.dataset.imageN).toBe("1");
+
+    // Column 4 is inside `[Image #1]` ("x " is columns 0-1, the placeholder is 2-11).
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 5, pointerType: "mouse" })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1 });
+    const thumb = el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"]');
+    expect(thumb).not.toBeNull();
+    expect(thumb!.querySelector("img")?.getAttribute("src")).toBe("/media/x/1.png");
+
+    await act(async () => {
+      pane.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 45, clientY: 5 }));
+      pane.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0, clientX: 45, clientY: 5 }));
+    });
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="image-lightbox"] img')?.getAttribute("src")).toBe("/media/x/1.png"));
+
+    // Leaving hides the thumbnail.
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointerleave")));
+    expect(el.querySelector('[data-testid="terminal-image-thumb"]')).toBeNull();
+  });
 });

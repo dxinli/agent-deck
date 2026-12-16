@@ -1,6 +1,6 @@
 // Sample data of the addon preview page (addon-preview.tsx): fixtures only, nothing here talks to a daemon.
 // The views are built with the store's own `applyEvent`, so the real components read them like a live session.
-import type { ContextUsage, ModelInfo, Part, PlanWindow, SessionInfo, SessionListItem, SessionState } from "@claude-ui/protocol";
+import type { ContextUsage, Part, PlanWindow, SessionInfo, SessionListItem, SessionState } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { NEW_TAB } from "./tabs.ts";
 
@@ -9,9 +9,8 @@ const CWD = "/home/dev/acme-web";
 /** A view made of `parts` in order, as the daemon's events would build it. */
 export const viewOf = (parts: Part[], sessionId = "preview"): SessionView => parts.reduce((s, part, i) => applyEvent(s, { type: "event", sessionId, seq: i + 1, part }), emptySession());
 
-export const sessionInfo = (id: string, state: SessionState): SessionInfo => ({ id, cwd: CWD, state, model: "default", permissionMode: "default", effort: "default", mode: "sdk", permissionModes: ["default", "acceptEdits", "plan"] });
+export const sessionInfo = (id: string, state: SessionState): SessionInfo => ({ id, cwd: CWD, state });
 
-export const MODELS: ModelInfo[] = [{ value: "default", displayName: "Default", description: "Sample model" }];
 
 const user = (id: string, text: string): Part => ({ type: "user_text", id, text, images: [] });
 const say = (id: string, text: string, streaming = false): Part => ({ type: "assistant_text", id, text, streaming });
@@ -71,21 +70,20 @@ export const question = (): SessionView =>
   ]);
 
 /** The session ended in an error. */
-export const failed = (): SessionView => viewOf([user("u1", ASK), { type: "notice", id: "n1", level: "warning", text: "The session ended with an error." }, state("error")]);
+export const failed = (): SessionView => viewOf([user("u1", ASK), { type: "notice", id: "n1", level: "warning", text: "The session ended with an error." }, state("exited")]);
 
 /** The turn of `idle()` still running: the page flips to `idle()` to show `data-just-finished`. */
 export const finishing = (): SessionView => viewOf([user("u1", ASK), call("t1", "Bash", { command: "npm test" }, "running"), say("a1", "Running the tests.", true), context(), state("running")]);
 
 const NOW = Date.now();
-const item = (id: string, title: string, s: SessionState, minutesAgo: number, cwd = CWD): SessionListItem => ({ ...sessionInfo(id, s), cwd, title, lastActivity: NOW - minutesAgo * 60_000, archived: false, transcript: true });
+const item = (id: string, title: string, s: SessionState, minutesAgo: number, cwd = CWD): SessionListItem => ({ ...sessionInfo(id, s), cwd, title, lastActivity: NOW - minutesAgo * 60_000, transcript: true });
 
 /** One session per state, in two days so the day headers show. */
 export const LIST: SessionListItem[] = [
   item("s-run", "Rename the login helper", "running", 1),
   item("s-need", "Add a sign-out button", "needs_input", 4),
   item("s-idle", "Fix the date format", "idle", 40),
-  item("s-error", "Migrate the build script", "error", 90),
-  item("s-closed", "Old idea", "closed", 60 * 30),
+  item("s-old", "Migrate the build script", "exited", 90),
 ];
 
 export const PLAN_WINDOWS: PlanWindow[] = [

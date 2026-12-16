@@ -11,7 +11,7 @@ const posix = process.platform !== "win32";
 
 let seq = 0;
 const ev = (part: Part, sessionId = "s1"): Event => ({ type: "event", sessionId, seq: ++seq, part });
-const state = (s: "idle" | "running" | "needs_input" | "error", sessionId = "s1", working = false) =>
+const state = (s: "idle" | "running" | "needs_input", sessionId = "s1", working = false) =>
   ev({ type: "session_state", id: "session_state", state: s, ...(working ? { working: true as const } : {}) }, sessionId);
 const text = (t: string) => ev({ type: "assistant_text", id: "a1", text: t, streaming: false });
 const permission = (input: unknown) =>
@@ -152,13 +152,6 @@ describe("notifier (same rules as Orca)", () => {
     expect(pushed).toEqual([{ sessionId: "s1", body: "All green." }]);
   });
 
-  it("an error while background work runs still counts as finished", () => {
-    n.observe(state("running"));
-    n.observe(state("error"));
-    vi.advanceTimersByTime(1500);
-    expect(pushed).toHaveLength(1);
-  });
-
   it("finished is cancelled when work resumes within 1.5 s", () => {
     n.observe(state("running"));
     n.observe(state("idle"));
@@ -166,14 +159,6 @@ describe("notifier (same rules as Orca)", () => {
     n.observe(state("running"));
     vi.advanceTimersByTime(5000);
     expect(pushed).toEqual([]);
-  });
-
-  it("an error counts as finished", () => {
-    n.observe(state("running"));
-    n.observe(ev({ type: "raw", id: "x", message: { error: "Error: boom" } }));
-    n.observe(state("error"));
-    vi.advanceTimersByTime(1500);
-    expect(pushed).toEqual([{ sessionId: "s1", body: "Error · Error: boom" }]);
   });
 
   it("idle without a running turn before it is not a finish", () => {
@@ -539,24 +524,6 @@ describe("notifier: worker notifications off (GH-387)", () => {
     vi.advanceTimersByTime(6000);
     finish("c", "really done");
     expect(pushed.map((p) => p.body)).toEqual(["really done"]);
-  });
-
-  it("a quiet worker: no push for needs input, finished or error", () => {
-    n.observe(state("running", "w"));
-    n.observe(ev(bash("r1"), "w"));
-    n.observe(state("needs_input", "w"));
-    expect(pushed).toEqual([]);
-    n.observe(ev(bash("r1", { settled: true, decision: "allow" }), "w"));
-    n.observe(state("running", "w"));
-    n.observe(state("idle", "w"));
-    vi.advanceTimersByTime(FINISH_DELAY_MS);
-    expect(pushed).toEqual([]);
-    vi.advanceTimersByTime(6000);
-    n.observe(state("running", "w"));
-    n.observe(ev({ type: "raw", id: "e", message: { error: "boom" } } as Part, "w"));
-    n.observe(state("error", "w"));
-    vi.advanceTimersByTime(FINISH_DELAY_MS);
-    expect(pushed).toEqual([]);
   });
 
   it("one quiet worker and one escalated worker on the same request: the escalation pushes with sound, the settle replaces only that, nothing for the quiet one", () => {

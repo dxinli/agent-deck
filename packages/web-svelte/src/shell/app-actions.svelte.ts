@@ -1,23 +1,16 @@
-// Actions slice: rename, archive, delete, projects (open, create, clone, remove), worktrees, workers, Clean up, labels, project settings, sidebar row state
-// (App.tsx 411-412, 422-423, 525-526, 796-846, 1913-1966 (projects), 1968-1989, 1996-2082, 2102-2109, 2143-2230, 3896-3906).
-import { type ProjectOpenResult, type SessionListItem, type SessionState, type WorktreeCreateResult, type WorktreeRemoveResult, type WorktreeStatusResult } from "@claude-ui/protocol";
+// Actions slice: rename, delete, projects (open, create, clone, remove), worktrees, Clean up, labels, project settings, sidebar row state (TUI-only, ADR-0011).
+import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
-import { BLOCK_TEXT, ignoredText, type CleanupScope } from "@web/cleanup.ts";
-import { titleLoading } from "@web/optimistic.ts";
-import { inProject, keepsBranch, patchSession, removableWorktree, removeWorktreeText, repoOf } from "@web/sessions.ts";
+import { ignoredText, type CleanupScope } from "@web/cleanup.ts";
+import { inProject, patchSession, repoOf } from "@web/sessions.ts";
 import type { SessionAction } from "@web/session-action.ts";
-import { sameRecord, sameSet } from "@web/stable.ts";
+import { sameRecord } from "@web/stable.ts";
 import { NEW_TAB } from "@web/tabs.ts";
-import { tabState } from "@web/store.ts";
-import { tuiSessionState } from "@web/tab-status.ts";
-import { workerState } from "@web/workers.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { ActionsSlice, App } from "./app-types.ts";
 import { stable, sticky } from "./runes.svelte.ts";
-
-type RemovingWorker = NonNullable<ActionsSlice["removingWorker"]>;
 
 export function createActions(app: App): ActionsSlice {
   let renaming = $state.raw<ActionsSlice["renaming"]>();
@@ -28,33 +21,19 @@ export function createActions(app: App): ActionsSlice {
   let worktreeJob = $state.raw<ActionsSlice["worktreeJob"]>();
   let creatingWt = $state.raw<string>();
   let removingWt = $state.raw<RemovingWt>();
-  /** Worktrees this page removes now (the dialog's Remove and a running Clean up): their rows show Removing…. */
   let removingPaths = $state.raw<ReadonlySet<string>>(new Set());
-  let removingWorker = $state.raw<RemovingWorker>();
-  let alsoWorktree = $state.raw(false);
-  let removingWorkers = $state.raw<ActionsSlice["removingWorkers"]>();
-  let archiving = $state.raw<ActionsSlice["archiving"]>();
   let cleanup = $state.raw<CleanupScope>();
   let labeling = $state.raw<string>();
   let projectSettings = $state.raw<ActionsSlice["projectSettings"]>();
-  /** Sidebar rows whose Resume or external-terminal adoption is in flight: the row shows busy and ignores clicks. */
   let resuming = $state.raw<ReadonlySet<string>>(new Set());
 
-  // The dialogs keep their text while they close (a render-phase `last` ref in React).
   const lastRemoving = sticky(() => removing);
   const lastRemovingAll = sticky(() => removingAll);
   const lastRemovingWt = sticky(() => removingWt);
-  const lastRemovingWorker = sticky(() => removingWorker);
-  const lastRemovingWorkers = sticky(() => removingWorkers);
-  const lastArchiving = sticky(() => archiving);
 
-  /** Set on Remove project confirm: the row that takes the focus when the dialog closes. */
   let removed: { next?: string } | undefined;
-  /** Set on Remove worktree confirm: the project whose group toggle takes the focus. */
   let removedWt: string | undefined;
-  /** A newer ask replaces an older one still checking: its late reply is dropped. */
   let askToken: object | undefined;
-  /** The last status of each worktree (warming, remove dialog), and the warm in flight: one at a time, once per 10 s per path. */
   const wtStatus = new Map<string, WorktreeStatusResult>();
   let warmed = { project: "", path: "", at: 0, scan: "" };
 
@@ -62,18 +41,17 @@ export function createActions(app: App): ActionsSlice {
   const setError = (m: string | undefined) => (app.conn.error = m);
   const setToast = app.ui.setToast;
 
-  // Open project and its siblings list the projects again (a folder may have been added meanwhile).
   $effect(() => {
     if (openingProject) void app.conn.refreshList();
   });
-  /** Creates a worktree of `project`'s repository and opens the new-session tab in it (prompt held until git is done). */
-  async function newWorktree(project: string) {
+
+  async function newWorktree(project: string, name?: string) {
     if (worktreeJob && !worktreeJob.error) return;
     setError(undefined);
     worktreeJob = { project };
     app.send.newSession(project);
     try {
-      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project });
+      const { path } = await client().request<WorktreeCreateResult>({ type: "worktree.create", cwd: project, ...(name && { name }) });
       await app.conn.refreshList();
       if (app.send.draftCwd === project) app.send.draftCwd = path;
       worktreeJob = undefined;
@@ -82,7 +60,6 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  /** Create worktree modal done: a new-session tab in the new worktree. */
   async function openInWorktree(project: string, path: string) {
     creatingWt = undefined;
     setError(undefined);
@@ -92,7 +69,6 @@ export function createActions(app: App): ActionsSlice {
   }
 
   const cleanupRequest = <T>(m: Request) => client().request<T>(m);
-
   const setResuming = (id: string, on: boolean) => {
     const next = new Set(resuming);
     if (on) next.add(id);
@@ -100,34 +76,28 @@ export function createActions(app: App): ActionsSlice {
     resuming = next;
   };
 
-  /** Continue in TUI refusal -> the readable copy shown in the app error area. */
   const resumeInTuiError = (e: RequestError): string =>
     e.code === "session_running"
       ? t("tui.resumeBusy")
       : e.code === "no_transcript"
         ? t("tui.resumeMissing")
-        : e.code === "busy"
-          ? t("sidebar.action.handoffBusy")
-          : e.message;
+        : e.code === "session_owned"
+          ? t("tui.resumeBusy")
+          : e.code === "busy"
+            ? t("sidebar.action.handoffBusy")
+            : e.message;
 
-  /** Continue in TUI: resume this transcript into a new TUI Session. An SDK row's tab moves through the daemon's handoff
-   *  broadcast; an external terminal row has no record, so adopting its conversation replaces that row with the new TUI
-   *  Session and closes its read-only tab. The adopting row stays busy meanwhile and repeated clicks are ignored; a
-   *  failure maps the error and refreshes the list without opening a tab. */
+  /** Continue in TUI: adopt this external conversation into a TUI Session, then open it and close its read-only tab. */
   async function continueInTui(sessionId: string): Promise<void> {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((x) => x.id === sessionId);
     if (!row) return;
-    const adopted = row.mode === "tui" && row.externalTui === true;
     setError(undefined);
     setResuming(sessionId, true);
     try {
-      // GH-20: the row's title is the title the user sees, so the terminal record keeps it as user-set. For an SDK
-      // source the daemon treats this create as the reverse handoff and broadcasts the identity change; the tab/hash
-      // move comes from that broadcast, and `open` only handles the case where the source tab was not open.
-      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: sessionId, userTitle: true });
+      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: row.claudeSessionId ?? sessionId, userTitle: true });
+      if (app.ws.tabs.includes(sessionId)) app.ws.close(sessionId);
       app.ws.open(r.session.id);
-      if (adopted) app.ws.close(sessionId);
     } catch (e) {
       const err = e as RequestError;
       if (err.message === "disconnected") return;
@@ -152,7 +122,6 @@ export function createActions(app: App): ActionsSlice {
 
   async function askRemoveWorktree(project: string, path: string) {
     setError(undefined);
-    // The dialog opens at once; the status (the cached one meanwhile) fills it in.
     const branch = app.conn.worktrees[project]?.find((w) => w.path === path)?.branch ?? lastSegment(path);
     const tok = {};
     askToken = tok;
@@ -177,11 +146,9 @@ export function createActions(app: App): ActionsSlice {
     removingPaths = n;
   }
 
-  /** Removes in the background: the row shows Removing… until the list refresh drops it; a failure restores it and says why. */
   async function removeWorktree(w: { project: string; path: string; branch?: string; status?: WorktreeStatusResult }) {
     markRemoving(w.path, true);
     try {
-      // The counts the user saw: the daemon checks again and refuses (`stale`) when there is more work now.
       const st = w.status;
       const r = await client().request<WorktreeRemoveResult>({ type: "worktree.remove", cwd: w.project, path: w.path, ...(st && { expectSafe: st.safety === "safe", expect: { uncommitted: st.uncommitted, ahead: st.ahead } }) });
       if (r?.ignoredDeleted) setToast(t("app.main.removedIgnored", { name: w.branch ?? lastSegment(w.path), ignored: ignoredText(r.ignoredDeleted) }));
@@ -194,7 +161,6 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  /** Readable text for a failed TUI resume/restart. No transcript never starts a new conversation. */
   const restartErrorText = (e: RequestError): string =>
     e.code === "no_transcript"
       ? t("tui.resumeMissing")
@@ -206,7 +172,6 @@ export function createActions(app: App): ActionsSlice {
             ? t("tui.resumeBusy")
             : e.message;
 
-  /** Resume an exited TUI Session, then open/focus its tab. A failure shows the mapped error and refreshes the list. */
   function restartTui(sessionId: string): Promise<void> {
     if (resuming.has(sessionId)) return Promise.resolve();
     setError(undefined);
@@ -224,34 +189,37 @@ export function createActions(app: App): ActionsSlice {
       .finally(() => setResuming(sessionId, false));
   }
 
-  /** Sidebar row click: an exited owned TUI Session resumes directly, an exited external terminal row adopts its
-   *  conversation into a TUI Session; every other row opens/focuses its tab as before. Only row clicks do this;
-   *  notifications, links, the URL hash and tab reopen keep their open-tab path. */
+  const stateOf = (s: SessionListItem) => app.conn.tuiStates[s.id]?.state ?? s.state;
+
+  /** Sidebar row click: an exited owned TUI Session resumes; an exited external row adopts its conversation into a TUI Session; others open. */
   function openSessionRow(sessionId: string) {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((s) => s.id === sessionId);
     if (!row) return app.ws.open(sessionId);
-    if (row.mode === "tui" && row.externalTui === true) {
-      if ((app.conn.tuiStates[row.id]?.state ?? row.tuiState) === "exited") return void continueInTui(sessionId);
+    if (row.external) {
+      if (stateOf(row) === "exited") return void continueInTui(sessionId);
       return app.ws.open(sessionId);
     }
-    if (row.mode === "tui" && listState(row) === "closed") return void restartTui(sessionId);
+    if (stateOf(row) === "exited") return void restartTui(sessionId);
     return app.ws.open(sessionId);
   }
 
-  /** Rename, archive and delete; the daemon's `sessions.changed` then updates every tab, this one too. */
   function sessionAction(where: "list" | "tab") {
     return (sessionId: string, a: string) => {
       const act = a as SessionAction;
+      const row = app.conn.list.find((s) => s.id === sessionId);
       setError(undefined);
-      if (act === "rename" || act === "rename-inline") return void (renaming = { id: sessionId, in: where, menu: act === "rename" });
-      if (act === "delete") return void (deleting = sessionId);
-      // A TUI Session's Resume is tui.restart; the first live frame (idle at the CLI prompt) re-attaches. A missing
-      // transcript is an error: Resume never starts a new conversation on its own (the removed New conversation action).
-      // The resumed Session opens in a tab like Continue in TUI's: a lifecycle action shows what it acted on, so the user
-      // does not close the menu and hunt for the row again.
+      if (act === "rename" || act === "rename-inline") {
+        if (row?.external) return;
+        renaming = { id: sessionId, in: where, menu: act === "rename" };
+        return;
+      }
+      if (act === "delete") {
+        if (row?.external) return;
+        deleting = sessionId;
+        return;
+      }
       if (act === "restart") return void restartTui(sessionId);
-      // A1: Close session stops the TUI but keeps the record (exited, restartable); Delete removes the record.
       if (act === "close")
         return void client()
           .request({ type: "tui.close", sessionId })
@@ -259,137 +227,30 @@ export function createActions(app: App): ActionsSlice {
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
-      // GH-17: Continue in SDK. The daemon flips the kind, removes the terminal row and broadcasts the new identity; the
-      // broadcast re-keys an open source tab in place. The session it handed off to also opens here, like Continue in
-      // TUI's: a client that had no tab on the source would otherwise see nothing happen. `openExact`, because the list
-      // still links that transcript to the TUI row the handoff removed until the refresh lands.
-      if (act === "handoff-sdk")
-        return void client()
-          .request<{ sessionId: string }>({ type: "tui.handoff", sessionId })
-          .then(
-            (r) => {
-              setError(undefined);
-              if (r.sessionId) app.ws.openExact(r.sessionId);
-            },
-            (e: RequestError) => {
-              if (e.message === "disconnected") return;
-              const key =
-                e.code === "busy"
-                  ? ("sidebar.action.handoffBusy" as const)
-                  : e.code === "not_exited"
-                    ? ("sidebar.action.handoffNotExited" as const)
-                    : e.code === "terminal_running"
-                      ? ("sidebar.action.handoffTerminalRunning" as const)
-                      : e.code === "no_transcript"
-                        ? ("sidebar.action.handoffNoTranscript" as const)
-                        : undefined;
-              setError(key ? t(key) : e.message);
-            },
-          );
-      if (act === "quick-compact") return void app.asides.requestQuickCompact(sessionId).catch((e: Error) => setError(t("app.prompt.quickCompactFailed", { message: e.message })));
-      // Continue in TUI: resume this SDK session's transcript into a new TUI Session (the daemon refuses while another CLI
-      // holds the conversation: the user must exit that terminal first).
       if (act === "open-tui") return void continueInTui(sessionId);
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
-      if (act === "close-worker") return void runWorkers([sessionId], "close");
-      if (act === "remove-worker") return void askRemoveWorker(sessionId);
-      // The sidebar resolves the bulk actions to worker ids (onWorkers).
-      if (act === "close-finished" || act === "remove-closed" || act === "cleanup-workers") return;
-      // Shown at once like a rename; a failed archive restores the list.
-      app.conn.list = patchSession(app.conn.list, sessionId, { archived: act === "archive" });
-      client()
-        .request({ type: "session.archive", sessionId, archived: act === "archive" })
-        .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
     };
   }
 
   function renamed(sessionId: string, title: string | undefined) {
     renaming = undefined;
-    // The new-session tab has no session yet: the name is the draft's, applied to the session it creates.
     if (sessionId === NEW_TAB) {
       if (title) app.send.draftTitle = title;
       return;
     }
     if (!title) return;
-    // Shown at once; a failed rename restores the list title.
-    app.conn.list = patchSession(app.conn.list, sessionId, { title });
-    // R15: a TUI Session's title lives in the TUI registry (tui.rename), with a user-title flag so the Transcript never overrides it.
-    // An external TUI row (a terminal outside claude-ui) has no registry record: its transcript is renamed with the SDK.
     const row = app.conn.list.find((s) => s.id === sessionId);
-    const request = row?.mode === "tui" && !row.externalTui ? { type: "tui.rename" as const, sessionId, name: title } : { type: "session.rename" as const, sessionId, title };
+    if (row?.external) return;
+    app.conn.list = patchSession(app.conn.list, sessionId, { title });
     client()
-      .request(request)
+      .request({ type: "tui.rename", sessionId, name: title })
       .catch((e: Error) => (setError(e.message), void app.conn.refreshList()));
-  }
-
-  /** worker.close / worker.remove per worker (GH-358): a toast when all went through, else the first error and a list refresh. */
-  async function runWorkers(ids: string[], a: "close" | "remove") {
-    if (!ids.length) return;
-    setError(undefined);
-    const results = await Promise.allSettled(ids.map((sessionId) => client().request({ type: a === "close" ? "worker.close" : "worker.remove", sessionId })));
-    const bad = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-    if (bad.length) {
-      setError(t(a === "close" ? "app.main.workersCloseFailed" : "app.main.workersRemoveFailed", { done: ids.length - bad.length, count: ids.length, message: (bad[0]!.reason as Error).message }));
-      void app.conn.refreshList();
-    } else setToast(t(a === "close" ? "app.main.workersClosed" : "app.main.workersRemoved", { count: ids.length }));
-  }
-
-  /** Remove worker: asks first; offers the worker's own worktree too when the app may remove it. */
-  async function askRemoveWorker(id: string) {
-    const w = app.conn.list.find((s) => s.id === id);
-    if (!w) return;
-    setError(undefined);
-    alsoWorktree = false;
-    const worktrees = app.conn.worktrees;
-    const hit = Object.entries(worktrees).flatMap(([project, rows]) => rows.filter((r) => r.path === w.cwd && rows.find((x) => x.main)?.path === project && removableWorktree(rows, r)).map((r) => ({ project, path: r.path })))[0];
-    const others = hit ? app.conn.list.filter((s) => s.id !== id && s.cwd === hit.path).length : 0;
-    removingWorker = { id, name: w.workerName ?? w.title, ...hit, others, loading: !!hit };
-    if (!hit) return;
-    const patch = (p: Partial<RemovingWorker>) => {
-      const c = removingWorker;
-      if (c?.id === id) removingWorker = { ...c, ...p };
-    };
-    try {
-      const st = await client().request<WorktreeStatusResult>({ type: "worktree.status", cwd: hit.project, path: hit.path });
-      if (st.safety === "blocked") patch({ loading: false, error: t("app.main.worktreeBlocked", { branch: st.branch, reason: BLOCK_TEXT[st.blocked!] }) });
-      else patch({ loading: false, branch: st.branch, status: st, text: removeWorktreeText(st, { keepsBranch: keepsBranch(app.conn.worktrees[hit.project], hit.path) }) });
-    } catch (e) {
-      patch({ loading: false, error: (e as Error).message });
-    }
-  }
-
-  async function removeWorker(w: RemovingWorker, withWorktree: boolean) {
-    setError(undefined);
-    try {
-      await client().request({ type: "worker.remove", sessionId: w.id });
-    } catch (e) {
-      return setError((e as Error).message);
-    }
-    setToast(t("app.main.workerRemoved", { name: w.name }));
-    if (withWorktree && w.project && w.path) await removeWorktree({ project: w.project, path: w.path, status: w.status });
-  }
-
-  /** Archive idle sessions older than N days: shown at once; a failed request restores the list. At most 8 requests at a time. */
-  async function archiveIdle(ids: string[]) {
-    setError(undefined);
-    app.conn.list = ids.reduce((x, id) => patchSession(x, id, { archived: true }), app.conn.list);
-    const failed: Error[] = [];
-    for (let i = 0; i < ids.length; i += 8) {
-      const rs = await Promise.allSettled(ids.slice(i, i + 8).map((sessionId) => client().request({ type: "session.archive", sessionId, archived: true })));
-      for (const r of rs) if (r.status === "rejected") failed.push(r.reason as Error);
-    }
-    if (failed.length) {
-      setError(t("app.main.archiveFailed", { done: ids.length - failed.length, count: ids.length, message: failed[0]!.message }));
-      void app.conn.refreshList();
-    } else setToast(t("app.main.archived", { count: ids.length }));
   }
 
   function deleteSession(sessionId: string) {
     deleting = undefined;
-    // R15: a TUI Session's delete kills tmux and clears its record, settings and FIFO; its Transcript stays (C5).
-    const tui = app.conn.list.find((s) => s.id === sessionId)?.mode === "tui";
     client()
-      .request({ type: tui ? "tui.delete" : "session.delete", sessionId })
+      .request({ type: "tui.delete", sessionId })
       .catch((e: Error) => setError(e.message));
   }
 
@@ -400,7 +261,6 @@ export function createActions(app: App): ActionsSlice {
     app.send.newSession(cwd);
   }
 
-  /** New project / Clone repository: the folder is a project now; the dialog closes and a new session starts in it, as after Open project. */
   async function projectAdded(cwd: string) {
     openingProject = false;
     await app.conn.refreshList();
@@ -415,7 +275,6 @@ export function createActions(app: App): ActionsSlice {
     await projectAdded(cwd);
   }
 
-  /** Removes the project from the list (files and transcripts stay) and closes its session tabs; with it the other added projects of its repository (one sidebar group). */
   async function removeProject(cwd: string, all?: string[]) {
     setError(undefined);
     const roots = all?.length ? all : [cwd];
@@ -423,7 +282,6 @@ export function createActions(app: App): ActionsSlice {
     const gone = app.conn.projects.filter((p) => roots.some((r) => repoOf(p, worktrees) === repoOf(r, worktrees)));
     try {
       for (const p of gone.length ? gone : roots) await client().request({ type: "project.remove", cwd: p });
-      // Gone at once; the list refresh below scans every transcript and can take seconds.
       app.conn.projects = app.conn.projects.filter((x) => !gone.includes(x) && !roots.includes(x));
       app.ws.closeTabs(new Set(app.conn.list.filter((s) => roots.some((r) => inProject(r)(s))).map((s) => s.id)));
       if (app.send.draftCwd && roots.includes(app.send.draftCwd)) app.send.draftCwd = undefined;
@@ -433,17 +291,8 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  // Sidebar rows read content-stable maps: a row re-renders when its own state changes, not on every event.
-  // A TUI row's base state comes from its hook channel (the list seeds it after a page load); `exited` maps to the
-  // row's "closed" state, and `attached` stays an overlay that never changes it.
-  const tuiRowState = (s: SessionListItem): SessionState | undefined => (s.mode === "tui" ? tuiSessionState(app.conn.tuiStates[s.id]?.state ?? s.tuiState) : undefined);
-  const listState = (s: SessionListItem) => tuiRowState(s) ?? (s.coordinatorId ? workerState(s, app.conn.views[s.id]) : (tabState(app.conn.views[s.id]) ?? s.state));
-  // The Engine decides whether a background task disables the compact or only asks.
-  // `follows.views()` is not reactive: reading `conn.views` makes the gate follow the live view.
-  const gateOf = (s: SessionListItem) => (void app.conn.views[s.id], app.asides.compactGateFor(s.id, s.state));
+  const listState = (s: SessionListItem): SessionState => stateOf(s);
   const rowStates = stable(() => Object.fromEntries(app.conn.list.map((s) => [s.id, listState(s)])), sameRecord);
-  const rowLoading = stable(() => new Set(app.conn.list.filter((s) => titleLoading(s.title, app.send.prompted.has(s.id))).map((s) => s.id)), sameSet);
-  const rowGates = stable(() => Object.fromEntries(app.conn.list.map((s) => [s.id, gateOf(s)])), sameRecord);
 
   const slice = {
     get renaming() {
@@ -494,30 +343,6 @@ export function createActions(app: App): ActionsSlice {
     set removingWt(v) {
       removingWt = v;
     },
-    get removingWorker() {
-      return removingWorker;
-    },
-    set removingWorker(v) {
-      removingWorker = v;
-    },
-    get alsoWorktree() {
-      return alsoWorktree;
-    },
-    set alsoWorktree(v) {
-      alsoWorktree = v;
-    },
-    get removingWorkers() {
-      return removingWorkers;
-    },
-    set removingWorkers(v) {
-      removingWorkers = v;
-    },
-    get archiving() {
-      return archiving;
-    },
-    set archiving(v) {
-      archiving = v;
-    },
     get cleanup() {
       return cleanup;
     },
@@ -551,17 +376,12 @@ export function createActions(app: App): ActionsSlice {
     warmWorktree,
     removingPath: (path) => removingPaths.has(path),
     markRemoving,
-    askRemoveWorker,
-    runWorkers,
-    archiveIdle,
     cleanupRequest,
     rowStateOf: (s) => rowStates.current[s.id] ?? s.state,
-    rowLoadingOf: (s) => rowLoading.current.has(s.id),
-    rowGateOf: (s) => rowGates.current[s.id],
+    rowLoadingOf: () => false,
     rowResumingOf: (s) => resuming.has(s.id),
     listState,
-  } as Omit<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt" | "confirmRemoveWorker">;
-  // Dialog support: the `last` values, the focus targets and the confirm steps (read by shell-confirm-dialogs).
+  } as Omit<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt">;
   return Object.assign(slice, {
     last: {
       get removing() {
@@ -573,17 +393,7 @@ export function createActions(app: App): ActionsSlice {
       get removingWt() {
         return lastRemovingWt.current;
       },
-      get removingWorker() {
-        return lastRemovingWorker.current;
-      },
-      get removingWorkers() {
-        return lastRemovingWorkers.current;
-      },
-      get archiving() {
-        return lastArchiving.current;
-      },
     },
-    /** Remove project confirm: the row below (else above) is taken now: once project.remove answers, the removed row may be gone. */
     confirmRemoveProject() {
       const cwd = removing!;
       const cwds = [...document.querySelectorAll<HTMLElement>('[data-testid="session-group"]')].map((r) => r.dataset.cwd);
@@ -615,10 +425,5 @@ export function createActions(app: App): ActionsSlice {
       removedWt = undefined;
       return p;
     },
-    confirmRemoveWorker() {
-      const w = removingWorker!;
-      removingWorker = undefined;
-      void removeWorker(w, alsoWorktree && !w.loading && !w.error);
-    },
-  } satisfies Pick<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt" | "confirmRemoveWorker">);
+  } satisfies Pick<ActionsSlice, "last" | "confirmRemoveProject" | "takeRemovedRow" | "confirmRemoveWorktree" | "cancelRemoveWorktree" | "takeRemovedWt">);
 }

@@ -9,7 +9,6 @@
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
-  import PlanMeter from "@/composer/plan-meter.svelte";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { keymap } from "@/lib/runes/keymap.svelte";
@@ -22,9 +21,6 @@
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
 </script>
 
-{#if app.cmds.meterUsage && app.conn.status !== "unauthorized" && app.send.shownCaps.planMeter}
-  <PlanMeter usage={app.cmds.meterUsage} project={app.cmds.planProject} switcher={app.cmds.meterSwitcher} />
-{/if}
 <!-- Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. -->
 {#if app.cmds.canQuickOpen}
   <IconButton class="max-sm:hidden" label={quickOpenLabel()} onClick={() => app.cmds.showQuickOpen()} testId="quick-open-button" command="file.open">

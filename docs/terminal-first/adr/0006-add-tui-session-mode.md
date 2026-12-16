@@ -1,6 +1,6 @@
 # ADR-0006：新增 TUI Session mode，保留 SDK Session
 
-- 状态：draft
+- 状态：superseded by [ADR-0011](0011-tui-only-remove-sdk.md)（2026-12-16；SDK 兼容模式已删除）
 - 日期：2026-12-10
 - 关联：C13、R11、DESIGN §4
 

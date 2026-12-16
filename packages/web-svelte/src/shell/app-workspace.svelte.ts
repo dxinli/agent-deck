@@ -1,31 +1,22 @@
-// Workspace slice: tabs, the active tab and its derivations, open and close (App.tsx 464-493, 523, 574, 688-691, 750, 1074-1098, 1299-1330, 1357-1392, 1990-1995, 2240-2342, 2387-2392, 3576-3587).
+// Workspace slice: tabs, the active tab and its derivations, open and close (TUI-only, ADR-0011).
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
-import { tuiTerminalId, type SessionInfo } from "@claude-ui/protocol";
-import { EMPTY_VIEW, hashId, hashTab } from "@web/app-shell.ts";
-import { clearing, heirView } from "@web/clear.ts";
-import { cancelFlight } from "@web/flight.ts";
+import type { SessionInfo } from "@claude-ui/protocol";
+import { hashId, hashTab } from "@web/app-shell.ts";
 import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { pendingKey } from "@web/optimistic.ts";
-import { isItem, isStandalone, kindOf, ownerOf, parseRef, pathOf } from "@web/pane-ref.ts";
-import { showsSkeleton } from "@web/session-loading.ts";
+import { isItem, isStandalone, kindOf, ownerOf, parseRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
-import { partOf } from "@web/store.ts";
-import { FOCUS_TAB, NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
+import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
 import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
-import { shownPrompt } from "@/components/app/config-dialog.svelte";
-import { justFinished as justFinishedRune, rootLifecycle } from "@/lib/runes/lifecycle.svelte";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, WsSlice } from "./app-types.ts";
-import { raf, watch } from "./runes.svelte.ts";
+import { watch } from "./runes.svelte.ts";
 
 export function createWs(app: App): WsSlice {
   const lgRune = minWidth(() => 1024);
-  // Tabs, pins, split, Docked sessions, closed stack and the active tab with their rules live in the workspace layout store; the shell dispatches intents and performs the effects.
-  // `lay` mirrors the store state for rendering (subscribed at init: no first-frame lag), `store.get()` is always the latest (event handlers, timers).
   const store = createWorkspaceLayout(
     {
       splitFits: (s) => app.split.fits(s),
@@ -33,10 +24,10 @@ export function createWs(app: App): WsSlice {
       exists: (id) => existsTab(id),
       live: (o) => {
         const state = app.conn.list.find((x) => x.id === o)?.state;
-        return !!state && state !== "closed" && state !== "error";
+        return !!state && state !== "exited";
       },
       grouped: () => app.tabs.keysFinal,
-      newKey: pendingKey,
+      newKey: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
       perform: (e) => performLayout(e),
     },
     loadWorkspace(location.hash, lgRune.current),
@@ -44,7 +35,6 @@ export function createWs(app: App): WsSlice {
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
   $effect(() => off);
-  // A change of the width re-runs the invariants (a narrow window widened over a docked active tab), before paint.
   pre(() => {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
@@ -60,152 +50,64 @@ export function createWs(app: App): WsSlice {
   const activeId = $derived(lay.active);
   const strip = $derived(stripOf(lay));
   const openTabIds = $derived(new Set(tabs));
-  // GH-395 R8: a pane tab (`plan:<session>`) makes its owner the current session: docks, per-session pane history and the sidebar follow it.
   const paneRef = $derived(parseRef(activeId));
   const currentId = $derived(paneRef ? paneRef.owner : activeId);
-  const phase = $derived(phaseOf(currentId ? app.conn.views[currentId] : undefined));
-  const justFinished = justFinishedRune(() => currentId, () => phase);
-  rootLifecycle(() => phase);
+  const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state : undefined);
+  const phase = $derived(phaseOf(stateOf(currentId)));
+  const justFinished = false;
 
   const sessionOf = (id: string): SessionInfo | undefined => app.conn.infos[id] ?? app.conn.list.find((s) => s.id === id);
   const active = $derived(currentId && currentId !== NEW_TAB ? sessionOf(currentId) : undefined);
-  // GH-133: a just-created session shows (with its pending prompt) before its subscribe reply.
-  // A tab that followed a /clear shows the new session at once too: an empty timeline carrying the old one's settings.
-  const heirViews = $derived(Object.fromEntries(Object.entries(lay.heirOf).map(([to, from]) => [to, heirView(app.conn.views[from])])));
-  const viewOf = (id: string) => app.conn.views[id] ?? heirViews[id] ?? (app.send.optimistic[id]?.length ? EMPTY_VIEW : undefined);
-  const view = $derived(currentId ? viewOf(currentId) : undefined);
-  /** The session's mode (the list row, or the created session's info): a TUI Session has no SessionView (C1). */
-  const modeOf = (id: string | undefined): "sdk" | "tui" | undefined => app.conn.modeOf(id);
-  const isTuiSession = (id: string | undefined) => modeOf(id) === "tui";
-  /** A shown session: its SDK view arrived, or it is a TUI Session (its terminal pane needs no view). */
-  const shown = $derived(active && (view || isTuiSession(currentId)) ? active : undefined);
-  /** GH-774: a session tab whose view is on its way shows the skeleton in its place; a TUI Session never does. */
-  const loadingTab = (id: string) => isSession(id) && !isTuiSession(id) && showsSkeleton({ view: !!viewOf(id), listed: !!sessionOf(id), failed: app.conn.failedTabs.has(id), listLoaded: app.conn.listLoaded });
-  const loadingMain = $derived(!paneRef && !!currentId && loadingTab(currentId));
-  /** The shown session, or the one loading in the main area (its list item is known): the panels and the phone pane tabs hang off it. */
-  const hosted = $derived(shown ?? (loadingMain ? active : undefined));
-  /** Something fills the main area: a session (or its skeleton), or a pane tab (even while its owner loads). */
-  const mainShown = $derived(!!shown || !!paneRef || loadingMain);
+  const viewOf = (_id: string) => undefined;
+  const view = $derived(undefined);
+  const shown = $derived(active);
+  const loadingTab = (_id: string) => false;
+  const loadingMain = false;
+  const hosted = $derived(shown);
+  const mainShown = $derived(!!shown || !!paneRef);
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
-  /** A closed or Undo-restored tab can come back: its session is listed, and a pane tab's kind still has the main area as its home. */
   const existsTab = (id: string) => id === NEW_TAB || isStandalone(id) || (app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main"));
 
-  /** Performs an effect of the workspace layout (the store commits its state first, so this reads the new one through `store.get()`). */
   function performLayout(e: WorkspaceEffect) {
-    const follows = app.conn.follows;
-    // A TUI Session has no SDK subscribe: follows (session.subscribe, holds, views) never apply to it (C13).
-    // The list row's mode is checked too: after a refresh `infos` may be empty while the row stays.
-    const tui = "id" in e && e.id !== NEW_TAB && app.conn.modeOf(e.id) === "tui";
-    if (e.type === "show" && !tui) void follows.show(e.id, e.explicit ? { addProject: !follows.views()[e.id] || !app.conn.list.some((x) => x.id === e.id) } : undefined);
-    else if (e.type === "ensure" && !tui) follows.ensure(e.id);
-    else if (e.type === "background" && !tui) void follows.background(e.id);
-    else if (e.type === "drop" && !tui) follows.drop(e.id);
-    else if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
+    if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
     else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
     else if (e.type === "revealDock") (e.area === "side" && (app.panels.bottomMax = false), app.panels.openArea(e.area));
-    // Only an effect this module does not know is an error. A TUI Session's show/ensure/background/drop take no SDK
-    // follow, so they reach this point too: they must not report the session as gone (every TUI open did).
-    else if (e.type !== "show" && e.type !== "ensure" && e.type !== "background" && e.type !== "drop") app.conn.error = t("app.main.sessionGone");
+    else if (e.type === "sessionGone") app.conn.error = t("app.main.sessionGone");
   }
 
-  /** The UI part of an open: the error line clears and the phone drawer closes (the Focus page starts without a selected request). */
   function openUi(id: string | undefined) {
     app.conn.error = undefined;
     app.ui.drawer = false;
-    if (id === FOCUS_TAB && store.get().active !== FOCUS_TAB) app.alerts.focusSel = undefined;
+    void id;
   }
-  /** After a layout step that may have opened another tab (a close, an Undo, a dock): the same UI part as an open. */
   function afterOpen(before: string | undefined) {
     if (store.get().active !== before) {
       app.conn.error = undefined;
       app.ui.drawer = false;
     }
   }
-  /** Opens or focuses a tab; `undefined` shows no tab. Only a session tab goes into the URL hash. The layout rules (docks, split, hash, subscribe) are the workspace layout's. */
   function open(id: string | undefined, keepHash = false) {
-    // A TUI Session's transcript (a notification's or a link's id) opens the TUI row that owns the conversation.
     id = app.conn.resolveId(id);
     openUi(id);
     store.dispatch({ type: "open", id, fromUrl: keepHash });
   }
 
-  /** Opens or focuses the tab of exactly `id`, with no link resolution: a handoff's target is already the owner the daemon
-   *  assigned. The list can still link its transcript back to the row the handoff just removed (the refresh is in flight),
-   *  and resolving would open that dead tab instead of the new SDK session. */
-  function openExact(id: string, keepHash = false) {
-    openUi(id);
-    store.dispatch({ type: "open", id, fromUrl: keepHash });
-  }
-
-  /** The tab of session `from` shows session `to` instead, in its place; the active one opens it, its prompt box keeps the focus. */
+  /** An old SDK tab or /clear heir re-keyed to the row that owns the conversation. */
   function follow(from: string, to: string) {
     if (store.get().tabs.includes(from)) {
-      const old = app.conn.infos[from] ?? app.conn.list.find((x) => x.id === from);
-      if (!app.conn.infos[to] && old) {
-        const { cwd, state, model, permissionMode, effort, agent, permissionModes, capabilities, mode } = old;
-        app.conn.infos = { ...app.conn.infos, [to]: { id: to, cwd, state, model, permissionMode, effort, mode: mode ?? "sdk", ...(agent !== undefined && { agent }), permissionModes, capabilities } };
+      const row = app.conn.list.find((x) => x.id === to) ?? app.conn.infos[to];
+      if (!app.conn.infos[to] && row) {
+        const { title: _title, lastActivity: _last, transcript: _transcript, ...info } = row as SessionInfo & { title?: string; lastActivity?: number; transcript?: boolean };
+        app.conn.infos = { ...app.conn.infos, [to]: info };
       }
-      // The daemon titles an unprompted heir "New session" (the tab shows that, not "Untitled", until the list or the reply).
-      if (!app.conn.titles[to]) app.conn.titles = { ...app.conn.titles, [to]: "New session" };
-    }
-    app.send.flushClearQueue(from, to);
-    const isShown = hashId() === from;
-    if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
-    // The layout moves the tab key, pin, place, dock and split slot to `to`; the shown tab opens it.
-    if (isShown) openUi(to);
-    store.dispatch({ type: "heir", from, to });
-  }
-
-  /** GH-17/GH-20: the conversation changed its owning driver (a handoff, either direction). Every client re-keys an
-   *  open tab in place: the same layout path as a /clear heir (pin, place, split, dock kept), the hash when it named
-   *  `from`, and no stale unread or follow state on either identity. The new owner follows through the layout's show
-   *  effect (an SDK session subscribes; a TUI session attaches). */
-  function handoff(from: string, to: string) {
-    app.conn.follows.drop(from);
-    app.tabs.resetMarks([from, to]);
-    // The tab shows at once in the old row's place. The new mode is the driver the conversation moved to: the opposite
-    // of the row it left (`from` is a TUI row in Continue in SDK, an SDK row in Continue in TUI). This matters for the
-    // reverse direction: a hardcoded `sdk` would make the workspace subscribe the new terminal id as a composer, but a
-    // TUI Session has no SDK view (C1/C13).
-    const fromMode = app.conn.infos[from]?.mode ?? app.conn.list.find((x) => x.id === from)?.mode;
-    const toMode = fromMode === "tui" ? "sdk" : "tui";
-    if (!app.conn.infos[to]) {
-      const old = app.conn.infos[from] ?? app.conn.list.find((x) => x.id === from);
-      if (old)
-        app.conn.infos = {
-          ...app.conn.infos,
-          [to]: {
-            id: to,
-            cwd: old.cwd,
-            state: "idle",
-            model: "default",
-            permissionMode: "default",
-            effort: "default",
-            mode: toMode,
-            permissionModes: old.permissionModes ?? [],
-            // A terminal owner attaches by `tui:<Session ID>`; the list row carries it later, this covers the first render.
-            ...(toMode === "tui" && { terminalId: tuiTerminalId(to) }),
-          },
-        };
-      const title = app.conn.list.find((x) => x.id === from)?.title;
-      if (title && !app.conn.titles[to]) app.conn.titles = { ...app.conn.titles, [to]: title };
+      if (!app.conn.titles[to]) app.conn.titles = { ...app.conn.titles, [to]: (row as { title?: string } | undefined)?.title ?? "New session" };
     }
     const isShown = hashId() === from;
-    if (isShown && document.activeElement && document.activeElement === shownPrompt()) refocus = to;
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
-    // The hash named a session whose tab was not open (a page load in flight): heir emits no URL effect then.
     if (hashId() === from) history.replaceState(null, "", tabHash(to));
-  }
-
-  /** Opens the subagent view of `id` in the active session tab, or its session view; a history entry each, so browser Back returns. */
-  async function openRun(sessionId: string, id?: string) {
-    // A run that is only known from the agent map (its turn is not loaded): load back to its turn first, so its children are there.
-    const v = app.conn.follows.views()[sessionId];
-    if (id && v && !v.parts.has(id) && partOf(v, id)) await app.conn.follows.loadOlder(sessionId, { until: id });
-    store.dispatch({ type: "showRun", session: sessionId, run: id });
   }
 
   function closeTabs(gone: Set<string>) {
@@ -214,8 +116,6 @@ export function createWs(app: App): WsSlice {
     store.dispatch({ type: "dropOwners", owners: [...gone] });
   }
 
-  /** Closes the tab; the session stays in the sidebar. A live session is followed in the background only (its CLI closes after the idle time), any other is unsubscribed. */
-  // The layout reads its own latest state: a close can run from a timer of an earlier render (a swipe's slide-out), after another close.
   function close(id: string): boolean | void {
     app.docks.forgetCtl(id);
     if (kindOf(id) === "file") {
@@ -226,41 +126,19 @@ export function createWs(app: App): WsSlice {
     store.dispatch({ type: "close", id });
     afterOpen(before);
   }
+  const pathOf = (id: string) => parseRef(id)?.path;
 
   function focusShownPrompt(id = activeId) {
     if (id !== NEW_TAB) app.panels.showSession();
     else app.panels.bottomMax = false;
-    // After the render: only the shown tab's prompt box has a layout box; in a split only the active split's (never the other one's).
-    // A session that just opened (Reopen closed tab, Go to tab N after a reload) has its prompt box once its view loaded: wait for it, up to 1 s.
-    raf(() => {
-      const el = id === NEW_TAB ? app.send.newPrompt : shownPrompt();
-      if (el) return void el.focus();
-      return false;
-    }, 60);
   }
 
-  // A tab switch or route change mid-flight: the ghost must not fly over another view. Not the first prompt's own hand-off (its session already holds the pending prompt).
-  watch(
-    () => activeId,
-    () => {
-      if (!app.send.optimistic[activeId ?? ""]?.length) cancelFlight();
-    },
-  );
-  // A subagent view opened by URL or Back/Forward whose run is only known from aux: load back to its turn once.
-  watch(
-    () => [lay.run, activeId, app.conn.views, app.conn.olderLoading],
-    () => {
-      if (!lay.run || !activeId || app.conn.olderLoading[activeId]) return;
-      app.conn.follows.revealRun(activeId, lay.run);
-    },
-  );
   // Browser Back / Forward between session and subagent views.
   $effect(() => {
     const onPop = () => {
       const tab = app.conn.resolveId(hashTab());
       if (tab) {
         openUi(tab);
-        // A link to a session: it opens at the bottom, also when its tab is open and scrolled up (like a notification click).
         bumpScroll(tab);
       }
       store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
@@ -268,8 +146,7 @@ export function createWs(app: App): WsSlice {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   });
-  // A hash written before this page's list knew the link (a push click with no tab open names the transcript): replace that
-  // tab with the TUI row that owns the conversation, once the list has the link.
+  // A hash written before this page's list knew the link: replace that tab with the row that owns the conversation, once the list has it.
   watch(
     () => app.conn.listLoaded,
     () => {
@@ -277,17 +154,7 @@ export function createWs(app: App): WsSlice {
       const id = store.get().active;
       const owner = id ? app.conn.resolveId(id) : id;
       if (!id || !owner || owner === id) return;
-      close(id);
-      open(owner);
-    },
-  );
-  // A tab that followed a /clear typed in the prompt box: the box gets the focus once the session shows (after its subscribe).
-  watch(
-    () => shown?.id,
-    () => {
-      if (!shown || refocus !== shown.id) return;
-      refocus = undefined;
-      raf(() => void shownPrompt()?.focus());
+      follow(id, owner);
     },
   );
 
@@ -356,7 +223,7 @@ export function createWs(app: App): WsSlice {
       return phase;
     },
     get justFinished() {
-      return justFinished.current;
+      return justFinished;
     },
     get active() {
       return active;
@@ -376,9 +243,6 @@ export function createWs(app: App): WsSlice {
     get mainShown() {
       return mainShown;
     },
-    get heirViews() {
-      return heirViews;
-    },
     get scrollKeys() {
       return scrollKeys;
     },
@@ -393,18 +257,14 @@ export function createWs(app: App): WsSlice {
       refocus = v;
     },
     open,
-    openExact,
     openUi,
     afterOpen,
     close,
     closeTabs,
     follow,
-    handoff,
-    openRun,
     sessionOf,
     cwdOfOwner,
     ownerTitle,
-    isCoordinator: (id) => !!app.conn.list.find((s) => s.id === id)?.coordinator,
     viewOf,
     loadingTab,
     existsTab,

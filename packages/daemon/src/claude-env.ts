@@ -18,3 +18,9 @@ export function claudeEnv(env: NodeJS.ProcessEnv = process.env, ...account: [acc
   else if (t) e.CLAUDE_CODE_OAUTH_TOKEN = t;
   return e;
 }
+
+/** Whether the env's Claude login is CLAUDE_CODE_OAUTH_TOKEN (not Bedrock/Vertex/Foundry). */
+export function usesOauthToken(env: NodeJS.ProcessEnv = process.env): boolean {
+  const on = (v: string | undefined) => !!v && !/^(0|false)$/i.test(v);
+  return !!env.CLAUDE_CODE_OAUTH_TOKEN && !["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].some((k) => on(env[k]));
+}

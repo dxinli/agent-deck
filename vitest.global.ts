@@ -47,6 +47,12 @@ export default function setup() {
   const real = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
   const root = mkdtempSync(join(tmpdir(), "vitest-run-"));
   mkdirSync(root, { recursive: true });
+  // A daemon without an explicit config dir (privateDir) reads $XDG_CONFIG_HOME/claude-ui: token, tmux.sock, tui-sessions.json.
+  // Point every test's daemon at the run root, never the user's real config dir: a test daemon sharing the real tmux socket
+  // reconciles and kills the live TUI sessions there, and a quick close could overwrite their registry.
+  const prevXdg = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(root, "xdg");
+  process.env.VITEST_ISOLATED_XDG = "1";
   // The git config the tests run with (see vitest.env.ts): one file for the run.
   const gitConfig = join(root, "gitconfig");
   writeFileSync(gitConfig, TEST_GITCONFIG);
@@ -57,6 +63,9 @@ export default function setup() {
   process.env.VITEST_REAL_TMPDIR = real.TEMP ?? real.TMP ?? real.TMPDIR ?? tmpdir();
   return () => {
     Object.assign(process.env, Object.fromEntries(Object.entries(real).filter(([, v]) => v !== undefined)));
+    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = prevXdg;
+    delete process.env.VITEST_ISOLATED_XDG;
     removeRoot(root);
   };
 }

@@ -1,12 +1,11 @@
 // The suggestion side of the sidebar search (docs/spec.md "Sidebar search"): which filter names and values the `@` list offers. Loaded on the first `@`.
-import { ENGINES, LOCAL_SIDE } from "@claude-ui/protocol";
-import { ENGINE_NAME } from "./engine-name.ts";
+import { LOCAL_SIDE } from "@claude-ui/protocol";
 import { t, type Key } from "./i18n.ts";
 import { baseName } from "./paths.ts";
-import { FILTER_KEYS, MODE_VALUES, STATUS_VALUES, isKey, modeLabel, same, statusLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
+import { FILTER_KEYS, STATUS_VALUES, isKey, same, statusLabel, type FilterKey, type FilterTag } from "./session-filters.ts";
 import { projectName } from "./tabs.ts";
 
-const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter.desc.side", branch: "sidebar.filter.desc.branch", engine: "sidebar.filter.desc.engine", status: "sidebar.filter.desc.status", mode: "sidebar.filter.desc.mode" } as const satisfies Record<FilterKey, Key>;
+const DESC_KEY = { project: "sidebar.filter.desc.project", side: "sidebar.filter.desc.side", branch: "sidebar.filter.desc.branch", status: "sidebar.filter.desc.status" } as const satisfies Record<FilterKey, Key>;
 /** The one-line description of a filter name in the suggestion list. */
 export const filterDesc = (k: FilterKey) => t(DESC_KEY[k]);
 
@@ -35,8 +34,7 @@ function narrow<T>(items: readonly T[], query: string, text: (x: T) => string[])
   return [...items.filter((x) => at(x) === 0), ...items.filter((x) => at(x) > 0 && at(x) !== Infinity)];
 }
 
-/** The filter names the `@` list offers. `mode` is not among them: the TUI | SDK switch replaces it (SESSION-KINDS §8), and a typed `@mode` still parses. */
-const SUGGEST_KEYS = FILTER_KEYS.filter((k) => k !== "mode");
+const SUGGEST_KEYS = FILTER_KEYS;
 /** The filter names matching the typed `@query`: prefix first, then substring. */
 export const filterNames = (query: string): FilterKey[] => narrow(SUGGEST_KEYS, query, (k) => [k]);
 
@@ -64,8 +62,6 @@ export function filterValues(key: FilterKey, query: string, ctx: ValueContext, t
     key === "project" ? ctx.projects.map((v) => ({ value: v, label: v }))
     : key === "side" ? ctx.sides.map((v) => ({ value: v, label: v }))
     : key === "branch" ? ctx.branches.map((v) => ({ value: v, label: v }))
-    : key === "engine" ? ENGINES.map((e) => ({ value: e, label: ENGINE_NAME[e] }))
-    : key === "mode" ? MODE_VALUES.map((m) => ({ value: m, label: modeLabel(m) }))
     : STATUS_VALUES.map((s) => ({ value: s, label: statusLabel(s) }));
   const free = all.filter((v) => !tags.some((x) => x.key === key && same(x.value, v.value)));
   return narrow(free, query, (v) => [v.label, v.value]);

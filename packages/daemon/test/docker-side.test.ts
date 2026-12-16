@@ -333,7 +333,6 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     if (withSide) {
       mkdirSync(join(d, "dist", "side"));
       writeFileSync(join(d, "dist", "side", "cli.js"), "side");
-      writeFileSync(join(d, "dist", "side", "side.json"), JSON.stringify({ sdk: "0.3.1" }));
     }
     return d;
   };
@@ -368,7 +367,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     const a = go({});
     const r = await a.result;
     expect(r.path).toBe("/tmp/claude-ui-side-1.0.0-1.tar");
-    expect(r.bundle).toEqual({ target: "linux-x64", nodeDir: expect.stringMatching(/^node-v[\d.]+-linux-x64$/), claudePackage: "claude-agent-sdk-linux-x64" });
+    expect(r.bundle).toEqual({ target: "linux-x64", nodeDir: expect.stringMatching(/^node-v[\d.]+-linux-x64$/) });
     expect(a.phases).toEqual(["downloading", "packing", "copying"]);
     expect(a.installs).toEqual([{ bundle: true }]);
     expect(existsSync(join(a.cacheRoot, "1.0.0", "linux-x64", "node.tar.gz"))).toBe(true);
@@ -394,7 +393,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     const r = await prepareDockerSide({ name: "dev", pkgDir: sideBuildPkg(), key: "1.0.0-1", cacheDir: dir("cache-"), exec, npm: fakeNpm().npm, bundle: { cacheRoot: sideRoot(), version: "1.0.0", fetch: fetched, parts: (_t, o) => (seen.push(o.node), []) } });
     expect(scripts[0]).toMatch(/^nvm=/);
     expect(seen).toEqual(["found"]);
-    expect(r.bundle).toEqual({ target: "linux-x64", claudePackage: "claude-agent-sdk-linux-x64" });
+    expect(r.bundle).toEqual({ target: "linux-x64" });
     expect(listed).not.toContain("node.tar.gz");
     expect(urls.filter((u) => u.includes("nodejs.org"))).toEqual([]);
   });
@@ -549,7 +548,6 @@ describe("checkDockerSide: the bundle's parts fact", () => {
     if (side) {
       mkdirSync(join(d, "dist", "side"));
       writeFileSync(join(d, "dist", "side", "cli.js"), "side");
-      writeFileSync(join(d, "dist", "side", "side.json"), JSON.stringify({ sdk: "0.3.1" }));
     }
     return d;
   };

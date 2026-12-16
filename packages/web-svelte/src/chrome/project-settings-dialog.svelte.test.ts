@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ModelInfo, ProjectOverrides, Settings } from "@claude-ui/protocol";
+import type { ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
@@ -10,16 +10,11 @@ import { openSelect, pickItem, q, render, settle, typeInto } from "./settings-te
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-const MODELS: ModelInfo[] = [
-  { value: "default", displayName: "Default (recommended)", description: "" },
-  { value: "opus", displayName: "Opus", description: "" },
-];
-
 async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, sessions: { defaultMode: "plan", engine: "claude" }, inlineTask: { model: "haiku", openCodeModel: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" } }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -45,14 +40,13 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
     if (msg.type === "jira.test") return { user: "Dana Center" };
     return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false }, claudeAccounts: [{ id: "a1", name: "Work" }], ...(saved && { jiraTokens: saved }) };
   });
-  const loadModels = vi.fn();
   view?.unmount();
-  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, engines: ["claude", "opencode"], modelsOf: () => MODELS, loadModels, request, onClose: () => {} });
+  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, request, onClose: () => {} });
   await settle();
   const requests = (type: string) => calls.filter((c) => c.type === type);
   const patches = () => calls.filter((c) => c.type === "settings.set" && (c as { patch: { projects?: unknown } }).patch.projects).map((c) => (c as { patch: { projects: Settings["projects"] } }).patch.projects.overrides);
   const sets = () => calls.filter((c) => c.type === "settings.set").map((c) => (c as { patch: unknown }).patch);
-  return { sets, q, patches, loadModels, requests, release: async () => (release(), await settle()) };
+  return { sets, q, patches, requests, release: async () => (release(), await settle()) };
 }
 const click = async (el: HTMLElement | null | undefined) => {
   el!.click();
@@ -71,90 +65,62 @@ const GLOBAL_ORIGIN = "https://acme.atlassian.net";
 
 it("an unset field shows Global (<value>) and no reset", async () => {
   const { q } = await setup();
-  expect(q("project-mode-select")!.textContent).toContain("Global (Plan mode)");
-  expect(q("project-engine-select")!.textContent).toContain("Global (Claude)");
+  expect(q("project-account-select")!.textContent).toContain("Global");
   expect(q("project-history-select")!.textContent).toContain("Global (On)");
-  expect(q("project-model-select")!.textContent).toContain("Global (Default)");
-  expect(q("project-mode-status")!.textContent).toBe("Global");
-  expect((q("project-mode-reset") as HTMLButtonElement).disabled).toBe(true);
+  expect(q<HTMLInputElement>("project-commit-model-input")!.placeholder).toBe("Global (haiku)");
+  expect(q("project-history-status")!.textContent).toBe("Global");
+  expect((q("project-history-reset") as HTMLButtonElement).disabled).toBe(true);
 });
 
 it("setting a field saves the whole map, shows Project and a reset that unsets it", async () => {
   const { q, patches } = await setup();
-  await choose("project-effort", "high");
-  expect(patches()).toEqual([{ local: { "/p": { effort: "high", engine: "claude" } } }]);
-  expect(q("project-effort-status")!.textContent).toBe("Project");
-  expect(q("project-effort-select")!.textContent).toContain("High");
-  await click(q("project-effort-reset"));
-  expect(patches()[1]).toEqual({ local: { "/p": { engine: "claude" } } });
-  expect(q("project-effort-status")!.textContent).toBe("Global");
+  await choose("project-history", "off");
+  expect(patches()).toEqual([{ local: { "/p": { history: { enabled: false } } } }]);
+  expect(q("project-history-status")!.textContent).toBe("Project");
+  expect(q("project-history-select")!.textContent).toContain("Off");
+  await click(q("project-history-reset"));
+  expect(patches().at(-1)).toEqual({});
+  expect(q("project-history-status")!.textContent).toBe("Global");
 });
 
 it("a daemon with the per-Project patch gets only this Project's entry (null when it empties) and never the whole map", async () => {
-  const { requests, sets } = await setup({ projectPatch: true, overrides: { local: { "/other": { mode: "auto" } }, "ssh:x": { "/p": { effort: "low" } } } });
-  await choose("project-effort", "high");
-  expect(requests("settings.project")[0]).toMatchObject({ side: "local", cwd: "/p", overrides: { effort: "high", engine: "claude" } });
-  await click(q("project-effort-reset"));
-  await click(q("project-engine-reset"));
+  const { requests, sets } = await setup({ projectPatch: true, overrides: { local: { "/other": { account: "cli" } }, "ssh:x": { "/p": { history: { enabled: false } } } } });
+  await choose("project-history", "off");
+  expect(requests("settings.project")[0]).toMatchObject({ side: "local", cwd: "/p", overrides: { history: { enabled: false } } });
+  await click(q("project-history-reset"));
   expect(requests("settings.project").at(-1)).toMatchObject({ side: "local", cwd: "/p", overrides: null });
   expect(sets()).toEqual([]);
 });
 
-it("each select field can be set: mode, model, history off, account", async () => {
+it("each remaining select field can be set: history off, account", async () => {
   const { patches } = await setup();
-  await choose("project-mode", "acceptEdits");
-  await choose("project-model", "opus");
   await choose("project-history", "off");
   await choose("project-account", "a1");
-  expect(patches().at(-1)).toEqual({ local: { "/p": { mode: "acceptEdits", model: "opus", engine: "claude", history: { enabled: false }, account: "a1" } } });
+  expect(patches().at(-1)).toEqual({ local: { "/p": { history: { enabled: false }, account: "a1" } } });
 });
 
-it("changing the Engine clears the model and effort of the Project", async () => {
-  const { patches } = await setup({ overrides: { local: { "/p": { model: "opus", effort: "high", mode: "plan" } } } });
-  await choose("project-engine", "opencode");
-  expect(patches()).toEqual([{ local: { "/p": { engine: "opencode", mode: "plan" } } }]);
-});
-
-it("commit message generator rows save under commitMessage and keep the other fields", async () => {
+it("the commit message model field saves under commitMessage and keeps the other fields", async () => {
   const { patches } = await setup();
-  await choose("project-commit-engine", "opencode");
-  expect(patches()).toEqual([{ local: { "/p": { commitMessage: { engine: "opencode" } } } }]);
-  typeInto(q<HTMLInputElement>("project-commit-opencode-input")!, "deepseek/flash-1");
-  await enter("project-commit-opencode-input");
-  expect(patches()[1]).toEqual({ local: { "/p": { commitMessage: { engine: "opencode", openCodeModel: "deepseek/flash-1" } } } });
-});
-
-it("a text field saves on Enter, empty unsets it, the placeholder is the global value", async () => {
-  const { patches } = await setup();
-  const input = q<HTMLInputElement>("project-inline-model-input")!;
+  const input = q<HTMLInputElement>("project-commit-model-input")!;
   expect(input.placeholder).toBe("Global (haiku)");
-  typeInto(input, "sonnet");
-  await enter("project-inline-model-input");
-  expect(patches()).toEqual([{ local: { "/p": { inlineTask: { model: "sonnet" } } } }]);
-  expect(q("project-inline-model-status")!.textContent).toBe("Project");
-  typeInto(input, "");
-  await enter("project-inline-model-input");
-  expect(patches()[1]).toEqual({});
+  typeInto(input, "opus");
+  await enter("project-commit-model-input");
+  expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "opus" } } } }]);
 });
 
 it("a Project on another Side keys its entry by the Side and has no account row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
   expect(q("project-account-side")).not.toBeNull();
-  await choose("project-effort", "low");
-  expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { effort: "low", engine: "claude" } } }]);
+  await choose("project-history", "off");
+  expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { history: { enabled: false } } } }]);
 });
 
 it("the daemon's refusal shows under the field", async () => {
   await setup({ refuse: "Jira URL must be https" });
-  await choose("project-mode", "plan");
-  expect(q("project-mode-error")!.textContent).toBe("Jira URL must be https");
-  expect(q("project-mode-status")!.textContent).toBe("Global");
-});
-
-it("asks for the model list of the Project's Engine", async () => {
-  const { loadModels } = await setup({ overrides: { local: { "/p": { engine: "opencode" } } } });
-  expect(loadModels).toHaveBeenCalledWith("opencode");
+  await choose("project-history", "off");
+  expect(q("project-history-error")!.textContent).toBe("Jira URL must be https");
+  expect(q("project-history-status")!.textContent).toBe("Global");
 });
 
 it("Jira: a daemon without Jira per Project (no jiraTokens) shows no Jira group", async () => {
@@ -235,7 +201,7 @@ it("Jira: a refused URL does not stay in the input once another field's save too
   typeInto(q<HTMLInputElement>("project-jira-url-input")!, "http://jira.example.com");
   await enter("project-jira-url-input");
   expect(q("project-jira-url-error")).not.toBeNull();
-  await choose("project-mode", "plan");
+  await choose("project-history", "off");
   expect(q("project-jira-url-error")).toBeNull();
   expect(q<HTMLInputElement>("project-jira-url-input")!.value).toBe("");
 });
