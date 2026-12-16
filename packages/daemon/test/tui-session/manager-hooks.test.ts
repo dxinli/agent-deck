@@ -302,6 +302,20 @@ describe("hook-driven state", () => {
     s.mgr.hook(id, token, payload("Stop"));
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "ok")).toBe(true);
   });
+
+  it("a running session restored from the registry does not degrade while idle after a daemon restart", async () => {
+    const token = "a".repeat(64);
+    const s = setup({ run: aliveTmux().run, hookHealthMs: 20 });
+    s.seed([meta({ hookToken: token })]);
+    await s.mgr.start();
+    s.mgr.hooksReady();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded")).toBe(false);
+    // The hook channel still works: the next event marks it healthy.
+    const id = String(s.row()["sessionId"]);
+    s.mgr.hook(id, token, payload("UserPromptSubmit"));
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "ok" }));
+  });
 });
 
 describe("transcript request and title", () => {

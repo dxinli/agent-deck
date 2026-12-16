@@ -106,6 +106,9 @@ export type TuiRecord = {
   live: HookLiveState;
   /** M2 hook channel health for this pane (not the persisted session state). */
   hooks: "ok" | "degraded" | "unknown";
+  /** A running CLI restored from the registry at daemon startup: its hooks were configured when the CLI started, so an
+   *  idle pane must not be marked degraded just because no hook arrives within the startup health window. */
+  restored?: boolean;
   /** M2: the timer that marks the channel degraded when no hook arrives while the runtime starts. */
   hookHealthTimer?: NodeJS.Timeout;
   /** The one-shot that drops a freshly started session to idle when its CLI announced no prompt (fallback for an older
@@ -669,8 +672,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (screen) runtime.seedRing(Buffer.from(screen));
     runtime.start();
     // M2: the transcript baseline, and the no-hook health window (a hookless/orphan pane degrades, never blocks).
+    // A restored CLI already loaded its hooks before this daemon started: while it is idle no hook is due (the startup
+    // window would report a healthy conversation as stale until the next prompt).
     baselineTranscript(rec);
-    if (rec.hooks !== "degraded") armHealth(rec);
+    if (rec.hooks !== "degraded" && !rec.restored) armHealth(rec);
     armIdle(rec);
     // The exit poll (DESIGN section 6.3): pane_dead is the signal; unref'd, cleared on exit and close.
     clearInterval(rec.poll);
@@ -900,14 +905,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const runtime = rec.runtime;
     if (!runtime) return undefined;
     const name = tmuxNameOf(rec.sessionId);
-    let screen: string;
-    try {
-      screen = await adapter.capturePane(name);
-    } catch {
-      return undefined;
-    }
-    if (!screen) return undefined;
-    const cursor = await adapter.paneCursor(name).catch(() => undefined);
+    // Both tmux queries in one round trip: the attach reply is what fills an empty terminal, so its latency is visible.
+    const [captured, cursor] = await Promise.all([
+      adapter.capturePane(name).then(
+        (text) => text,
+        () => undefined,
+      ),
+      adapter.paneCursor(name).catch(() => undefined),
+    ]);
+    if (!captured) return undefined;
+    const screen = captured;
     const modes = new Set(runtime.modes());
     if (cursor?.alternate) modes.add(1049);
     // A runtime that attached to an already-running pane saw no startup mode setup: tmux's mouse flag restores the
@@ -1205,7 +1212,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           continue;
         }
         if (cur.runtime) continue;
-        Object.assign(cur, { claudeSessionId: m.claudeSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, exited: m.state === "exited", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
+        Object.assign(cur, { claudeSessionId: m.claudeSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, exited: m.state === "exited", restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
         if (m.state === "exited") cur.live = { live: "idle" };
         if (m.exitCode !== undefined) cur.exitCode = m.exitCode;
         if (m.exitedAt !== undefined) cur.exitedAt = m.exitedAt;
@@ -1266,6 +1273,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       setExited: () => {},
       live: m.state === "exited" ? { live: "idle" } : initialHookState(),
       hooks: "unknown",
+      ...(m.state === "running" && { restored: true }),
       ...(m.hookToken !== undefined && { hookToken: m.hookToken }),
       ...(m.userTitle === true && { userTitle: true }),
       ...(m.exitCode !== undefined && { exitCode: m.exitCode }),
@@ -1484,6 +1492,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         rec.panePid = undefined;
         rec.turnStartedAt = undefined;
         rec.hookExited = false;
+        rec.restored = false;
         rec.hooks = injected ? "unknown" : "degraded";
         if (goneNow(sessionId)) {
           dropRuntime(rec);
@@ -1587,11 +1596,17 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     for (const rec of records.values()) {
       if (ensureToken(rec)) changed = true;
       // Every record keeps its settings (a restart reuses token/path); only a running one arms the health window.
+      // Restored running CLIs already loaded their hooks: no startup timer while they may simply be idle.
       const injected = injectSettings(rec);
       if (rec.state !== "running" || rec.exited) continue;
-      rec.hooks = injected ? "unknown" : "degraded";
-      if (injected) armHealth(rec);
-      else broadcastState(rec);
+      if (!injected) {
+        rec.hooks = "degraded";
+        broadcastState(rec);
+        continue;
+      }
+      if (rec.restored || rec.hooks === "ok") continue;
+      rec.hooks = "unknown";
+      armHealth(rec);
     }
     if (changed) commit();
     sweepSettings();
