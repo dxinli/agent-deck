@@ -24,7 +24,7 @@
     worktrees?: Record<string, Worktree[]>;
     cwd?: string;
     onCwd: (cwd: string) => void;
-    onNewWorktree?: (project: string, name?: string) => void;
+    onNewWorktree?: (project: string, branch?: string) => Promise<string | undefined> | void;
     draftTitle?: string;
     worktreeJob?: { error?: string };
     onOpenProject: () => void;
@@ -71,7 +71,7 @@
     wtName = "";
     wtError = undefined;
   }
-  function createNamedWorktree() {
+  async function createNamedWorktree() {
     if (creating) return;
     const branch = wtBranch;
     if (branch) {
@@ -90,7 +90,9 @@
     wtSubmitted = true;
     namingWt = false;
     wtError = undefined;
-    onNewWorktree?.(project, branch || undefined);
+    const path = await onNewWorktree?.(project, branch || undefined);
+    // The new-session tab's inline Create starts the TUI Session in the new worktree, not in the old cwd.
+    if (path) await startTuiAt(path);
   }
   $effect(() => {
     const err = worktreeJob?.error;
@@ -115,17 +117,21 @@
   let tuiStarting = $state(false);
   let startButton = $state<HTMLButtonElement | null>(null);
   const canStartTui = $derived(!!cwd && connected && !creating && !tuiStarting && (!projectAllow || !cwd || projectAllow(cwd).ok));
-  async function startTui() {
-    if (!canStartTui || !cwd) return;
+  async function startTuiAt(at: string | undefined) {
+    if (!at || tuiStarting || !connected || (projectAllow && !projectAllow(at).ok)) return;
     tuiError = undefined;
     tuiStarting = true;
     try {
-      await onStart(cwd);
+      await onStart(at);
     } catch (e) {
       tuiError = (e as Error).message;
     } finally {
       tuiStarting = false;
     }
+  }
+  async function startTui() {
+    if (!canStartTui) return;
+    await startTuiAt(cwd);
   }
   $effect(() => {
     void cwd;

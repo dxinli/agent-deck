@@ -33,7 +33,7 @@
       app.send.draftCwd = c;
       if (app.actions.worktreeJob?.error) app.actions.worktreeJob = undefined;
     }}
-    onNewWorktree={(p, branch) => void app.actions.newWorktree(p, branch)}
+    onNewWorktree={(p, branch) => app.actions.newWorktree(p, branch)}
     draftTitle={app.send.draftTitle}
     worktreeJob={job?.project === projectOf(app.send.draftProject ?? "", app.conn.worktrees) ? job : undefined}
     onOpenProject={() => (app.actions.openingProject = "open")}

@@ -131,6 +131,48 @@ describe("project and worktree pickers", () => {
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature/login-form");
   });
 
+  it("Create starts the TUI session in the new worktree once creation succeeds", async () => {
+    const onStart = vi.fn(async () => {});
+    const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feat-x");
+    const { byTestId } = await render({
+      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
+      onNewWorktree,
+      onStart,
+    });
+    await act(async () => openSelect(byTestId("worktree-chip")!));
+    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    const input = byTestId("new-worktree-name") as HTMLInputElement;
+    await act(async () => {
+      input.value = "feat/x";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => byTestId("new-worktree-name-create")!.click());
+    await settle();
+    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
+    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x");
+  });
+
+  it("a failed worktree create does not start a TUI session", async () => {
+    const onStart = vi.fn(async () => {});
+    const onNewWorktree = vi.fn(async () => undefined);
+    const { byTestId } = await render({
+      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
+      onNewWorktree,
+      onStart,
+    });
+    await act(async () => openSelect(byTestId("worktree-chip")!));
+    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    const input = byTestId("new-worktree-name") as HTMLInputElement;
+    await act(async () => {
+      input.value = "feat/x";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => byTestId("new-worktree-name-create")!.click());
+    await settle();
+    expect(onNewWorktree).toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it("the name field pre-fills from the new-session tab title", async () => {
     const { byTestId } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,

@@ -46,7 +46,7 @@ export function createActions(app: App): ActionsSlice {
     if (openingProject) void app.conn.refreshList();
   });
 
-  async function newWorktree(project: string, branch?: string) {
+  async function newWorktree(project: string, branch?: string): Promise<string | undefined> {
     if (worktreeJob && !worktreeJob.error) return;
     setError(undefined);
     worktreeJob = { project };
@@ -57,6 +57,7 @@ export function createActions(app: App): ActionsSlice {
       await app.conn.refreshList();
       if (app.send.draftCwd === project) app.send.draftCwd = path;
       worktreeJob = undefined;
+      return path;
     } catch (e) {
       worktreeJob = { project, error: (e as Error).message };
     }
