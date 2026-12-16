@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { SessionListItem, SessionState } from "@claude-ui/protocol";
+  import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import { cn } from "@web/lib/utils";
   import { displayTitle, stateName } from "@web/sessions.ts";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
@@ -75,12 +77,18 @@
 
 {#snippet badges()}
   {#if rowLabels.length}
-    <span class="ml-auto flex shrink-0 items-center gap-1 self-center">
+    <span class="ml-auto flex shrink-0 items-center gap-0.5 self-center">
       {#if external}
-        <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-external-badge">{t("tui.external")}</span>
+        <span class="grid size-4 shrink-0 place-items-center rounded bg-muted text-muted-foreground" title={t("tui.external")} data-testid="session-external-badge">
+          <SquareTerminalIcon class="size-3" aria-hidden="true" />
+          <span class="sr-only">{t("tui.external")}</span>
+        </span>
       {/if}
       {#if exited}
-        <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-closed-badge">{t("tui.state.exited")}</span>
+        <span class="grid size-4 shrink-0 place-items-center rounded bg-muted text-muted-foreground" title={t("tui.state.exited")} data-testid="session-closed-badge">
+          <CircleXIcon class="size-3" aria-hidden="true" />
+          <span class="sr-only">{t("tui.state.exited")}</span>
+        </span>
       {/if}
     </span>
   {/if}

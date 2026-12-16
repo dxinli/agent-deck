@@ -310,8 +310,12 @@ describe("header actions and badges", () => {
     expect(row(extId).getAttribute("aria-label")).toContain("Terminal");
     expect(row("o").textContent).toContain("Closed");
     expect(row("o").textContent).not.toContain("Terminal");
-    // The badges stay right-aligned after the title instead of sitting in the middle of the row.
-    expect(row(extId).querySelector('[data-testid="session-external-badge"]')!.parentElement!.className).toContain("ml-auto");
+    // Compact icon badges, right-aligned after the title (the label stays for screen readers and tooltips).
+    const extBadge = row(extId).querySelector('[data-testid="session-external-badge"]')!;
+    expect(extBadge.parentElement!.className).toContain("ml-auto");
+    expect(extBadge.className).toContain("size-4");
+    expect(extBadge.querySelector("svg")).not.toBeNull();
+    expect(extBadge.querySelector(".sr-only")!.textContent).toBe("Terminal");
     expect(row("o").querySelector('[data-testid="session-closed-badge"]')!.parentElement!.className).toContain("ml-auto");
   });
 
