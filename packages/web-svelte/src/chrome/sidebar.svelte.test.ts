@@ -299,24 +299,32 @@ describe("header actions and badges", () => {
     expect(input.selectionStart).toBe(4);
   });
 
-  it("external and exited rows carry the Terminal and Closed badges; accessible names include them", () => {
+  it("exited rows show no closed icon; open rows show a right-aligned green dot; external rows keep the Terminal icon", () => {
     const extId = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
     const ext = item(extId, "/home/u/web", "External one", 1, "exited", { external: true, claudeSessionId: extId, terminalId: undefined });
     const owned = item("o", "/home/u/web", "Owned closed", 2, "exited");
-    const { rows } = render({ list: [ext, owned], projects: ["/home/u/web"] });
+    const open = item("open", "/home/u/web", "Open one", 3, "idle");
+    const { rows } = render({ list: [ext, owned, open], projects: ["/home/u/web"] });
     const row = (id: string) => rows().find((x) => x.dataset.sessionId === id)!;
-    expect(row(extId).textContent).toContain("Terminal");
-    expect(row(extId).textContent).toContain("Closed");
+    // The closed marker is gone (the state stays in the accessible name and tooltip).
+    expect(row(extId).querySelector('[data-testid="session-closed-badge"]')).toBeNull();
+    expect(row("o").querySelector('[data-testid="session-closed-badge"]')).toBeNull();
     expect(row(extId).getAttribute("aria-label")).toContain("Terminal");
-    expect(row("o").textContent).toContain("Closed");
-    expect(row("o").textContent).not.toContain("Terminal");
-    // Compact icon badges, right-aligned after the title (the label stays for screen readers and tooltips).
+    expect(row(extId).getAttribute("aria-label")).toContain("Closed");
+    expect(row("o").getAttribute("aria-label")).toContain("Closed");
+    expect(row("o").querySelector('[data-testid="session-open-dot"]')).toBeNull();
+    expect(row(extId).querySelector('[data-testid="session-open-dot"]')).toBeNull();
+    // Open rows get a compact green dot, right-aligned after the title.
+    const dot = row("open").querySelector('[data-testid="session-open-dot"]')!;
+    expect(dot.className).toContain("size-2");
+    expect(dot.className).toContain("bg-success");
+    expect(dot.parentElement!.className).toContain("ml-auto");
+    // External rows keep their compact Terminal icon; the label stays for screen readers and tooltips.
     const extBadge = row(extId).querySelector('[data-testid="session-external-badge"]')!;
     expect(extBadge.parentElement!.className).toContain("ml-auto");
     expect(extBadge.className).toContain("size-4");
     expect(extBadge.querySelector("svg")).not.toBeNull();
     expect(extBadge.querySelector(".sr-only")!.textContent).toBe("Terminal");
-    expect(row("o").querySelector('[data-testid="session-closed-badge"]')!.parentElement!.className).toContain("ml-auto");
   });
 
   it("the options menu sorts projects by name", async () => {

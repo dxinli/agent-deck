@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { SessionListItem, SessionState } from "@claude-ui/protocol";
-  import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import { cn } from "@web/lib/utils";
@@ -49,7 +48,7 @@
   const label = $derived.by(() => (void lang, resuming ? t("sidebar.resuming") : stateLabel(st)));
   const stateText = $derived.by(() => (void lang, classic ? (resuming ? t("sidebar.resuming") : stateName(st)) : undefined));
   const title = $derived.by(() => (void lang, displayTitle(s.title)));
-  // An external terminal conversation shows the pane header's Terminal badge; an exited row a muted Closed marker.
+  // An external terminal conversation shows a compact Terminal icon; open (not exited) sessions a small green dot.
   const external = $derived(s.external === true);
   const exited = $derived(st === "exited");
   const rowLabels = $derived([external && t("tui.external"), exited && t("tui.state.exited")].filter(Boolean));
@@ -76,19 +75,16 @@
 </script>
 
 {#snippet badges()}
-  {#if rowLabels.length}
-    <span class="ml-auto flex shrink-0 items-center gap-0.5 self-center">
+  {#if external || !exited}
+    <span class="ml-auto flex shrink-0 items-center gap-1 self-center">
       {#if external}
         <span class="grid size-4 shrink-0 place-items-center rounded bg-muted text-muted-foreground" title={t("tui.external")} data-testid="session-external-badge">
           <SquareTerminalIcon class="size-3" aria-hidden="true" />
           <span class="sr-only">{t("tui.external")}</span>
         </span>
       {/if}
-      {#if exited}
-        <span class="grid size-4 shrink-0 place-items-center rounded bg-muted text-muted-foreground" title={t("tui.state.exited")} data-testid="session-closed-badge">
-          <CircleXIcon class="size-3" aria-hidden="true" />
-          <span class="sr-only">{t("tui.state.exited")}</span>
-        </span>
+      {#if !exited}
+        <span class="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" data-testid="session-open-dot"></span>
       {/if}
     </span>
   {/if}
