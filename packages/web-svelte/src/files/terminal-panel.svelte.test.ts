@@ -35,7 +35,30 @@ type FakeTerm = {
   /** Every fontFamily set after construction, in order. */
   fontSets: string[];
   fits: number;
+  /** Renderer addons passed to loadAddon. */
+  loadedAddons?: unknown[];
 };
+const webgl = vi.hoisted(() => ({ instances: [] as { loss?: () => void; disposed: number; dispose(): void }[], failConstruct: false, failLoad: false }));
+vi.mock("@xterm/addon-webgl", () => ({
+  WebglAddon: class {
+    isWebgl = true;
+    loss?: () => void;
+    disposed = 0;
+    constructor() {
+      if (webgl.failConstruct) throw new Error("WebGL2 not supported");
+      webgl.instances.push(this);
+    }
+    onContextLoss(f: () => void) {
+      this.loss = f;
+      return { dispose() {} };
+    }
+    dispose() {
+      this.disposed++;
+    }
+  },
+}));
+// jsdom has no WebGL; the mocked addon is what the view is expected to load when the browser advertises WebGL2.
+Object.defineProperty(globalThis, "WebGL2RenderingContext", { value: class {}, configurable: true });
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], fits: 0 };
@@ -55,7 +78,10 @@ vi.mock("@xterm/xterm", () => ({
     get element() {
       return this.t.parent;
     }
-    loadAddon() {}
+    loadAddon(addon: unknown) {
+      if (webgl.failLoad && (addon as { isWebgl?: boolean }).isWebgl) throw new Error("webgl load failed");
+      (this.t.loadedAddons ??= []).push(addon);
+    }
     open(parent: HTMLElement) {
       this.t.parent = parent;
       // The element xterm draws in; the menu anchors to its rect.
@@ -128,6 +154,9 @@ afterEach(async () => {
   root.render(null); await settle();
   xterm.all = [];
   fitted.n = 0;
+  webgl.instances = [];
+  webgl.failConstruct = false;
+  webgl.failLoad = false;
   size.w = 100;
   Reflect.deleteProperty(document, "fonts");
   resetTerminalFont();
@@ -180,6 +209,42 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: "ls\r" });
   await xterm.all[0]!.resize!({ cols: 100, rows: 30 }); await settle();
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
+});
+
+it("renders through xterm's WebGL addon when WebGL2 is available and reverts to the DOM renderer on context loss", async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  await render(client);
+  await flush();
+  await vi.waitFor(() => expect(webgl.instances).toHaveLength(1));
+  const addon = webgl.instances[0]!;
+  expect(xterm.all[0]!.loadedAddons).toContain(addon);
+  await act(async () => addon.loss!());
+  expect(addon.disposed).toBe(1);
+  await client.emit({ type: "terminal.output", terminalId: "t1", data: "still here" }); await settle();
+  expect(xterm.all[0]!.written).toEqual(["still here"]);
+  expect(xterm.all[0]!.disposed).toBe(false);
+});
+
+it("keeps the DOM renderer when the WebGL renderer cannot be created", async () => {
+  webgl.failConstruct = true;
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  await render(client);
+  await flush();
+  await client.emit({ type: "terminal.output", terminalId: "t1", data: "dom" }); await settle();
+  expect(xterm.all[0]!.written).toEqual(["dom"]);
+  expect(webgl.instances).toHaveLength(0);
+});
+
+it("disposes a WebGL addon that xterm refuses to load and keeps the terminal usable", async () => {
+  webgl.failLoad = true;
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  await render(client);
+  await flush();
+  await vi.waitFor(() => expect(webgl.instances).toHaveLength(1));
+  expect(webgl.instances[0]!.disposed).toBe(1);
+  await client.emit({ type: "terminal.output", terminalId: "t1", data: "dom" }); await settle();
+  expect(xterm.all[0]!.written).toEqual(["dom"]);
+  expect(xterm.all[0]!.disposed).toBe(false);
 });
 
 it("shows the terminals already running, a + opens another, closing the last one calls onEmpty", async () => {

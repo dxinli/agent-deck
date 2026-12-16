@@ -17,7 +17,7 @@
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
   import { inputParts } from "@web/terminal-panel-model.ts";
-  import { imageLinkAt, imageLinksOnLine } from "@web/terminal-image-links.ts";
+  import { imageLinkAt, imageLinksOnLine, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -135,27 +135,44 @@
   };
   const refreshImageBoxes = () => {
     const tm = term?.t;
-    if (!imageSrc) {
+    if (!imageSrc || !tm) {
+      if (imageBoxes.length) imageBoxes = [];
+      return;
+    }
+    // Scan the buffer before touching layout: the common TUI frame has no placeholder, and reading rects after xterm's
+    // DOM write would force a reflow every animation frame (it made streaming visibly slower).
+    const found: { row: number; y: number; link: TerminalImageLink }[] = [];
+    const viewportY = tm.buffer.active.viewportY;
+    for (let row = 0; row < tm.rows; row++) {
+      const y = viewportY + row;
+      for (const link of imageLinksOnLine(lineText(tm, y))) found.push({ row, y, link });
+    }
+    if (!found.length) {
       if (imageBoxes.length) imageBoxes = [];
       return;
     }
     const screen = box?.querySelector(".xterm-screen")?.getBoundingClientRect();
     const host = wrap?.getBoundingClientRect();
-    if (!tm || !screen || !host || !screen.width || !screen.height || !tm.cols || !tm.rows) {
+    if (!screen || !host || !screen.width || !screen.height || !tm.cols || !tm.rows) {
       if (imageBoxes.length) imageBoxes = [];
       return;
     }
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
-    const viewportY = tm.buffer.active.viewportY;
-    const out: ImageBox[] = [];
-    for (let row = 0; row < tm.rows; row++) {
-      const y = viewportY + row;
-      for (const l of imageLinksOnLine(lineText(tm, y))) {
-        out.push({ key: `${y}:${l.start}:${l.n}`, n: l.n, left: screen.left - host.left + l.start * cw, top: screen.top - host.top + row * ch, width: (l.end - l.start) * cw, height: ch });
-      }
-    }
-    imageBoxes = out;
+    const out: ImageBox[] = found.map(({ row, y, link }) => ({
+      key: `${y}:${link.start}:${link.n}`,
+      n: link.n,
+      left: screen.left - host.left + link.start * cw,
+      top: screen.top - host.top + row * ch,
+      width: (link.end - link.start) * cw,
+      height: ch,
+    }));
+    // Keep the previous array when nothing moved: assigning an equal array re-renders the overlay on every frame.
+    const same = out.length === imageBoxes.length && out.every((b, i) => {
+      const p = imageBoxes[i]!;
+      return b.key === p.key && b.n === p.n && b.left === p.left && b.top === p.top && b.width === p.width && b.height === p.height;
+    });
+    if (!same) imageBoxes = out;
   };
   const scheduleImageBoxes = () => {
     if (!imageSrc || imageFrame) return;
@@ -285,11 +302,52 @@
       // Also not before the icon font is loaded (or 3 s passed): xterm caches the cell and glyph widths it measures at open.
       let fontReady = false;
       let disposed = false;
+      // xterm's DOM renderer rewrites the visible rows as spans on every frame, which is slow for a full-screen TUI
+      // (Claude Code streams whole-screen redraws). Upgrade to the WebGL renderer once open; if WebGL2 is unavailable
+      // or the context is lost, disposing the addon restores the DOM renderer (never a blank canvas).
+      let webgl: { dispose(): void } | undefined;
+      let webglLoading = false;
+      const enableWebgl = async () => {
+        if (webgl || webglLoading || typeof WebGL2RenderingContext === "undefined") return;
+        webglLoading = true;
+        try {
+          const { WebglAddon } = await import("@xterm/addon-webgl");
+          if (disposed || !tm.element) return;
+          const addon = new WebglAddon();
+          addon.onContextLoss(() => {
+            addon.dispose();
+            if (webgl === addon) webgl = undefined;
+          });
+          try {
+            tm.loadAddon(addon);
+            webgl = addon;
+          } catch {
+            addon.dispose();
+          }
+        } catch {
+          // No WebGL2 (or the lazy chunk failed): keep xterm's DOM renderer.
+        } finally {
+          webglLoading = false;
+        }
+      };
+      let opened = false;
+      // A hidden box (an inactive tab) is display:none; when it returns, the WebGL canvas may present an empty buffer.
+      let wasHidden = true;
       const show = () => {
         // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
-        if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) return;
-        if (!tm.element) tm.open(el);
+        if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
+          wasHidden = true;
+          return;
+        }
+        if (!tm.element) {
+          tm.open(el);
+          opened = true;
+        }
         fit.fit();
+        // Repaint a view that was hidden: fit only renders when the size changed, and a re-shown canvas may be blank.
+        if (wasHidden && !opened) tm.refresh?.(0, tm.rows - 1);
+        wasHidden = false;
+        if (opened) void enableWebgl();
       };
       term = { t: tm, show };
       // The key bar's selection access, live for this xterm (a reconnect replaces the terminal and this with it).
@@ -497,6 +555,8 @@
         off();
         renderSub?.dispose();
         osc52?.dispose();
+        webgl?.dispose();
+        webgl = undefined;
         clearTimeout(imageTimer);
         cancelAnimationFrame(imageFrame);
         imageFrame = 0;
