@@ -12,12 +12,15 @@
   /** One image in its own aspect ratio (never cropped), a real button that opens it whole in a modal; Esc, the backdrop or Close returns the focus to it. */
   interface Props {
     src: string;
+    /** Position in the strip (labels "Image N"). */
     index: number;
+    /** Position in the source part, when the strip collects images of several parts; defaults to `index`. */
+    sourceIndex?: number;
     compact: boolean;
     partId?: string;
   }
 
-  let { src: given, index, compact, partId }: Props = $props();
+  let { src: given, index, sourceIndex, compact, partId }: Props = $props();
   const loader = MediaContext.get();
   const n = $derived(index + 1);
   // A large image a snapshot or page left out loads when shown (GH-274).
@@ -25,7 +28,7 @@
   const media = mediaSrc(
     () => loader,
     () => partId ?? "",
-    () => index,
+    () => sourceIndex ?? index,
     () => omitted && !!partId,
     () => (omitted ? undefined : given),
   );

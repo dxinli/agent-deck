@@ -7,7 +7,7 @@ import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { tuiTerminalId } from "@claude-ui/protocol";
+import { isPromptImage, tuiTerminalId } from "@claude-ui/protocol";
 import { mediaType } from "./media.ts";
 
 export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;
@@ -90,6 +90,27 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       } catch {
         return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
       }
+    },
+    /** A transcript image a page omitted: the full payload from the transcript file, served through `/media` like fs.media. */
+    "tui.transcriptMedia": async (msg, r) => {
+      const found = await tui.transcriptMedia(msg.sessionId, msg.partId, msg.index, msg.cwd);
+      if ("code" in found) return r.fail(found.code, found.message);
+      if (!isPromptImage(found.mime)) return r.fail("not_found", `image ${msg.partId}#${msg.index} is not a prompt image`);
+      const buf = Buffer.from(found.base64, "base64");
+      const ext = found.mime.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
+      const name = `${msg.index}.${ext}`;
+      const nonce = conn.nonceFor(`transcript\0${msg.sessionId}\0${msg.partId}\0${msg.index}`);
+      media.set(nonce, {
+        src: {
+          kind: "bytes",
+          read: async (offset, length) => ({ data: buf.subarray(offset, offset + length).toString("base64"), size: buf.length, mtime: 0, mime: found.mime }),
+          mime: found.mime,
+          name,
+        },
+        ws: conn.ws,
+        used: Date.now(),
+      });
+      return r.reply({ url: `/media/${nonce}/${encodeURIComponent(name)}?v=0`, mime: found.mime, size: buf.length, mtime: 0 });
     },
     "tui.detach": async (msg, r) => {
       tui.detach(msg.sessionId, conn.ws);

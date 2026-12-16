@@ -75,7 +75,7 @@
 
 {#snippet badges()}
   {#if rowLabels.length}
-    <span class="flex shrink-0 items-center gap-1 self-center">
+    <span class="ml-auto flex shrink-0 items-center gap-1 self-center">
       {#if external}
         <span class="shrink-0 whitespace-nowrap rounded bg-muted px-2 py-0.5 text-muted-foreground text-xs" data-testid="session-external-badge">{t("tui.external")}</span>
       {/if}

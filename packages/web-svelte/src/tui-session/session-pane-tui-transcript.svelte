@@ -1,5 +1,7 @@
 <script lang="ts">
+  import type { TuiTranscriptMediaResult } from "@claude-ui/protocol";
   import type { Client } from "@/files/terminal-panel.types.ts";
+  import { MediaContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import ImageStrip from "@/transcript/images.svelte";
   import ContextGroup from "@/transcript/tool-card-context-group.svelte";
@@ -25,6 +27,13 @@
   let { client, sessionId, tick, cwd }: Props = $props();
   const store = new TuiTranscript();
   const view = $derived(store.view);
+  const imageItems = $derived(store.imageItems);
+  // Images a transcript page left out (large prompt images, Read screenshots) load on demand from the transcript file.
+  MediaContext.set((partId, index) =>
+    client
+      .request<TuiTranscriptMediaResult>({ type: "tui.transcriptMedia", sessionId, partId, index, ...(cwd !== undefined && { cwd }) })
+      .then((r) => r.url),
+  );
   // Load on mount and on every transcript.changed; a tick after the first merges (the user may have scrolled up).
   let loadedKey = "";
   $effect(() => {
@@ -68,9 +77,9 @@
         {store.loading ? t("tui.transcript.loading") : t("tui.transcript.unavailable")}
       </p>
     {:else}
-      {#if store.images.length}
+      {#if imageItems.length}
         <div class="shrink-0 border-b px-3 py-2" data-testid="tui-transcript-images">
-          <ImageStrip images={store.images} />
+          <ImageStrip images={imageItems.map((i) => i.src)} sources={imageItems.map(({ partId, index }) => ({ partId, index }))} />
         </div>
       {/if}
       {#if store.error}

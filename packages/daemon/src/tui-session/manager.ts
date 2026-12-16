@@ -159,6 +159,8 @@ export type TuiManager = {
   hook(sessionId: string, token: string, payload: unknown): "ok" | "not_found" | "unauthorized";
   /** M2: the read-only transcript page; fails `session_not_found` / `bad_request` like the wire. */
   transcript(sessionId: string, o?: { before?: string; limit?: number }, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure>;
+  /** One transcript image a page omitted (partId + payload index); errors: `session_not_found`, `bad_request`, `not_found`. */
+  transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure>;
   /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<claudeSessionId>/images/<N>.<ext>`,
    *  its canonical path and its images folder. Errors: `session_not_found`, `bad_request` (n), `not_found`. */
   image(sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure;
@@ -1551,6 +1553,30 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
   };
 
+  /** One image of a transcript part that `transcriptOf` left out (`omittedImage` / `omitMedia`): the full payload from the
+   *  transcript file. An external TUI row answers for its `cwd` like `transcriptOf`; nothing is written (C5). */
+  const transcriptMediaOf = async (sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure> => {
+    if (typeof partId !== "string" || !partId || partId.length > 200) return { code: "bad_request", message: "partId must be a non-empty string" };
+    if (!Number.isInteger(index) || index < 0 || index > 1_000_000) return { code: "bad_request", message: "index must be a non-negative integer" };
+    const rec = record(sessionId);
+    if (!rec) {
+      if (!cwd || !reader || !o.projectsDir) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const file = transcriptFile(o.projectsDir, cwd, sessionId);
+      if (!existsSync(file)) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      const found = await reader.media({ file, id: sessionId, cwd }, partId, index);
+      return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    }
+    if (!reader) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    const file = resolveTranscriptPath(rec);
+    if (!file) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    try {
+      const found = await reader.media({ file, id: rec.claudeSessionId, cwd: rec.cwd }, partId, index);
+      return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    } catch {
+      return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+    }
+  };
+
   /** After `listen` (and after the startup reconcile restored the records): the real port exists, so every record's
    *  settings are (re)written with the current URL. A live pane that started on another port keeps its old URL until it
    *  is restarted; the health timer then degrades it. Deferred until `start()` applies: the listening event can fire
@@ -1653,6 +1679,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     list: () => [...records.values()].map(row),
     hook,
     transcript: transcriptOf,
+    transcriptMedia: transcriptMediaOf,
     image: imageOf,
     hooksReady,
     sessionCwd: (sessionId) => record(sessionId)?.cwd,

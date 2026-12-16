@@ -47,7 +47,12 @@ export class TuiTranscript {
 
   /** Prompt images collected from every loaded user message (inline or omitted markers). */
   get images(): string[] {
-    return this.parts.flatMap((p) => (p.type === "user_text" ? p.images : []));
+    return this.imageItems.map((i) => i.src);
+  }
+
+  /** The prompt images with the part and payload index an omitted one is loaded by. */
+  get imageItems(): { src: string; partId: string; index: number }[] {
+    return this.parts.flatMap((p) => (p.type === "user_text" ? p.images.map((src, index) => ({ src, partId: p.id, index })) : []));
   }
 
   /** The Claude Session ID of the loaded file (`TuiTranscriptResult.transcriptId`); a `/clear` changes it. */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clampTerminalHeight, terminalHeightAt, terminalKeyDelta } from "@web/app-layout.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { startResizeDrag } from "@/lib/resizer";
 
   /** Drag handle (or arrow keys) between the work area and the bottom panel on wide screens (OpenCode: 100px to 60% of the window). */
   interface Props {
@@ -19,7 +20,7 @@
   aria-valuenow={height}
   tabindex="0"
   class="hidden h-2 shrink-0 cursor-row-resize touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 lg:block"
-  onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+  onpointerdown={startResizeDrag}
   onpointermove={(e) =>
     e.currentTarget.hasPointerCapture(e.pointerId) &&
     onResize(terminalHeightAt(e.clientY, { viewport: window.innerHeight, areaBottom: e.currentTarget.parentElement!.getBoundingClientRect().bottom }))}

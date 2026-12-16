@@ -9,16 +9,18 @@
     images: string[];
     onRemove?: (index: number) => void;
     partId?: string;
+    /** Per-image source (part id and index in that part) for a strip that collects images of several parts. */
+    sources?: { partId: string; index: number }[];
   }
 
-  let { images, onRemove, partId }: Props = $props();
+  let { images, onRemove, partId, sources }: Props = $props();
 </script>
 
 {#if images.length}
   <div class="flex flex-wrap items-start gap-2" data-testid="image-strip">
     {#each images as src, i (i)}
       <div class="relative max-w-full">
-        <ImageThumb {src} index={i} compact={!!onRemove} {partId} />
+        <ImageThumb {src} index={i} compact={!!onRemove} partId={sources?.[i]?.partId ?? partId} sourceIndex={sources?.[i]?.index} />
         {#if onRemove}
           <button type="button" aria-label={t("files.image.remove", { n: i + 1 })} class="absolute -top-1.5 -right-1.5 rounded-full border bg-background p-0.5 hover:bg-muted" onclick={() => onRemove(i)}>
             <X class="size-3" />

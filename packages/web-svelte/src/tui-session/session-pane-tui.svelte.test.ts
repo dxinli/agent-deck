@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { ServerMessage, SessionInfo } from "@claude-ui/protocol";
+import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -171,11 +171,12 @@ const session: SessionInfo = {
 const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string } = { parts: [] }) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
-  const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number }) => {
+  const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number; partId?: string; index?: number }) => {
     if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64") };
     if (m.type === "tui.transcript") return transcript;
     sent.push(m);
     if (m.type === "tui.image") return { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
+    if (m.type === "tui.transcriptMedia") return { url: `/media/t/${m.partId}/${m.index}.png`, mime: "image/png", size: 1, mtime: 1 };
     return {};
   });
   const onTerminal = (l: (m: ServerMessage) => void) => (listeners.add(l), () => void listeners.delete(l));
@@ -627,6 +628,32 @@ describe("M2 semantic side channel in the pane", () => {
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
+  });
+
+  it("loads a transcript image a page left out from the transcript file (prompt strip and Read card)", async () => {
+    const c = fakeClient({
+      parts: [
+        { type: "user_text", id: "u1", text: "look", images: [omittedImage("image/png", 1024)] },
+        { type: "tool_call", id: "t1", toolUseId: "t1", tool: "Read", input: { file_path: "/repo/a.png" }, status: "done" },
+        { type: "tool_result", id: "t1:result", toolUseId: "t1", isError: false, output: [{ type: "image", source: { type: "omitted", media_type: "image/png", bytes: 1024 } }] },
+      ],
+    });
+    await render(c);
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    // The Read card is collapsed until opened.
+    el.querySelector<HTMLElement>('[data-testid="tool-card"] button')!.click();
+    await settle();
+    await flush();
+    await vi.waitFor(() => {
+      expect(c.sent()).toContainEqual({ type: "tui.transcriptMedia", sessionId: "tui-s1", partId: "u1", index: 0, cwd: "/repo" });
+      expect(c.sent()).toContainEqual({ type: "tui.transcriptMedia", sessionId: "tui-s1", partId: "t1:result", index: 0, cwd: "/repo" });
+      const srcs = [...el.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+      expect(srcs).toContain("/media/t/u1/0.png");
+      expect(srcs).toContain("/media/t/t1:result/0.png");
+    });
   });
 
   it("refetches the transcript on a transcript.changed tick", async () => {

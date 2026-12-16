@@ -106,6 +106,21 @@ describe("timeline parts and title", () => {
     const block = (result.output as { source?: { type?: string } }[])[0]!;
     expect(block.source?.type).toBe("omitted");
   });
+
+  it("serves the original image payload of an omitted transcript part, and undefined for absent parts or indices", async () => {
+    const big = "A".repeat(1024 * 1024 + 8);
+    const toolData = "C".repeat(20_000);
+    const file = write("media.jsonl", [
+      userText("u1", "look", [big]),
+      toolResult("u2", "t1", [{ type: "text", text: "x" }, { type: "image", source: { type: "base64", media_type: "image/png", data: toolData } }]),
+    ]);
+    const reader = createTimelineReader({ mainOf });
+    expect(await reader.media(ref(file), "u1", 0)).toEqual({ mime: "image/png", base64: big });
+    expect(await reader.media(ref(file), "t1:result", 1)).toEqual({ mime: "image/png", base64: toolData });
+    expect(await reader.media(ref(file), "u1", 1)).toBeUndefined();
+    expect(await reader.media(ref(file), "t1:result", 0)).toBeUndefined();
+    expect(await reader.media(ref(file), "nope", 0)).toBeUndefined();
+  });
 });
 
 describe("pagination", () => {

@@ -23,9 +23,14 @@ export type TimelineReaderOptions = {
   mainOf: (ref: TimelineRef) => Promise<readonly unknown[]>;
 };
 
+/** One base64 image payload of a transcript part, as the file holds it (before `trimPage` omits large ones). */
+export type TranscriptMedia = { mime: string; base64: string };
+
 export type TimelineReader = {
   /** The newest page, or the page before `before` (the oldest part id the client holds). Throws `bad_request`. */
   page(ref: TimelineRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** One image payload of a part: `index` in `user_text.images`, or in a `tool_result`'s output blocks; undefined when absent. */
+  media(ref: TimelineRef, partId: string, index: number): Promise<TranscriptMedia | undefined>;
   /** The derived title (first human prompt), or undefined. */
   title(ref: TimelineRef): Promise<string | undefined>;
   /** Drops the cache of one transcript (a /clear adopted a new path) or all of it (close). */
@@ -70,10 +75,10 @@ function titleOf(parts: Part[]): string | undefined {
   return undefined;
 }
 
-/** A data URL's media type and decoded byte count, or undefined when it is not one. */
+/** A data URL's media type, base64 payload and decoded byte count, or undefined when it is not one. */
 const dataUrl = (src: string) => {
-  const m = /^data:([^;,]+);base64,/.exec(src);
-  return m ? { mediaType: m[1]!, bytes: Math.floor(((src.length - m[0].length) * 3) / 4) } : undefined;
+  const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(src);
+  return m ? { mediaType: m[1]!, base64: m[2]!, bytes: Math.floor((m[2]!.length * 3) / 4) } : undefined;
 };
 
 /** One page's media trim: user_text images beyond the inline/budget caps become omitted markers; tool results go through
@@ -160,8 +165,28 @@ export function createTimelineReader({ mainOf }: TimelineReaderOptions): Timelin
     return { parts: trimPage(sliced), transcriptId: ref.id, ...(older !== undefined && { older }), ...(title !== undefined ? { title } : {}) };
   };
 
+  const media = async (ref: TimelineRef, partId: string, index: number): Promise<TranscriptMedia | undefined> => {
+    if (typeof partId !== "string" || !partId || typeof index !== "number" || !Number.isInteger(index) || index < 0) return undefined;
+    const { parts } = await load(ref);
+    const part = parts.find((p) => p.id === partId);
+    if (!part) return undefined;
+    if (part.type === "user_text") {
+      const src = part.images[index];
+      const data = src && dataUrl(src);
+      return data ? { mime: data.mediaType, base64: data.base64 } : undefined;
+    }
+    if (part.type === "tool_result" && Array.isArray(part.output)) {
+      const block = part.output[index] as { type?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } } | undefined;
+      if ((block?.type !== "image" && block?.type !== "document") || block.source?.type !== "base64") return undefined;
+      if (typeof block.source.media_type !== "string" || typeof block.source.data !== "string") return undefined;
+      return { mime: block.source.media_type, base64: block.source.data };
+    }
+    return undefined;
+  };
+
   return {
     page,
+    media,
     title: async (ref) => (await load(ref)).title,
     drop: (file) => (file === undefined ? cache.clear() : void cache.delete(file)),
   };

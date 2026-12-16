@@ -43,6 +43,22 @@ it("dragging the side panel resizer sets the width from the window edge, within 
   expect(onResize).toHaveBeenLastCalledWith(512);
 });
 
+it("a resizer pointerdown blocks text selection and native drags, and releases the guard on pointerup", () => {
+  const onResize = vi.fn();
+  const el = render(PanelResizer, { width: 480, side: "right", onResize }).querySelector<HTMLElement>('[role="separator"]')!;
+  capture(el);
+  const down = Object.assign(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 700 }), { pointerId: 1 });
+  el.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  const drag = new Event("dragstart", { cancelable: true });
+  window.dispatchEvent(drag);
+  expect(drag.defaultPrevented).toBe(true);
+  window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  const later = new Event("dragstart", { cancelable: true });
+  window.dispatchEvent(later);
+  expect(later.defaultPrevented).toBe(false);
+});
+
 it("split resizer keys move the ratio and Enter resets it", () => {
   const onResize = vi.fn();
   const el = render(SplitResizer, { split: { dir: "row", ids: ["a", "b"], at: 0, ratio: 0.3 }, onResize }).querySelector<HTMLElement>('[data-testid="split-resizer"]')!;

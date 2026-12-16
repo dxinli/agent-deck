@@ -1,6 +1,7 @@
 <script lang="ts">
   import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH, sidebarKeyDelta } from "@web/app-layout.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { startResizeDrag } from "@/lib/resizer";
 
   /** Drag handle (or arrow keys) on the sessions sidebar's right edge on md and up; it sits in the gap beside the sidebar. */
   interface Props {
@@ -20,7 +21,7 @@
   tabindex="0"
   class="-mx-2 hidden w-2 shrink-0 cursor-col-resize touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 md:block"
   data-testid="sidebar-resizer"
-  onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+  onpointerdown={startResizeDrag}
   onpointermove={(e) =>
     e.currentTarget.hasPointerCapture(e.pointerId) && onResize(clampSidebarWidth(e.clientX - e.currentTarget.previousElementSibling!.getBoundingClientRect().left, window.innerWidth))}
   ondblclick={() => onResize(SIDEBAR_DEFAULT_WIDTH)}

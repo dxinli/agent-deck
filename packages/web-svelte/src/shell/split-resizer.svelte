@@ -2,6 +2,7 @@
   import type { Split } from "@web/split.ts";
   import { splitRatioAt, splitRatioKey, splitTotal } from "@web/app-layout.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { startResizeDrag } from "@/lib/resizer";
 
   /** Drag handle (or arrow keys) between the two splits; it takes the gap between them. */
   interface Props {
@@ -27,7 +28,7 @@
   class={`shrink-0 touch-none rounded-full hover:bg-primary/30 focus-visible:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring ${row ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize"}`}
   style="order: 1"
   data-testid="split-resizer"
-  onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+  onpointerdown={startResizeDrag}
   onpointermove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onResize(splitRatioAt(split.dir, e, box(e.currentTarget)))}
   ondblclick={() => onResize(0.5)}
   onkeydown={(e) => {

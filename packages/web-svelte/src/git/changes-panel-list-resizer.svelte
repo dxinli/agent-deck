@@ -2,6 +2,7 @@
   // Drag handle (or arrow keys) between the file sidebar and the diff; double click restores the default width.
   import { clampListWidth } from "@web/changes-panel-prefs.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { startResizeDrag } from "@/lib/resizer";
 
   interface Props {
     /** The file sidebar element: `bind:list={el}`. */
@@ -28,7 +29,7 @@
   tabindex="0"
   class="-ml-1 w-1 shrink-0 cursor-col-resize touch-none hover:bg-primary/30 focus-visible:bg-primary/30"
   data-testid={testId}
-  onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+  onpointerdown={startResizeDrag}
   onpointermove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && list && onResize(clamp(e.clientX - list.getBoundingClientRect().left))}
   ondblclick={() => onResize(undefined)}
   onkeydown={(e) => {

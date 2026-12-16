@@ -1,8 +1,8 @@
-// Base64 payloads a snapshot or page left out (GH-274): loaded with session.media when shown, cached per session part.
+// Base64 payloads a transcript page left out (GH-274): loaded through the MediaContext loader when shown (tui.transcriptMedia), cached per part.
 import { parseOmitted } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
 
-/** Loads the data URL of payload `index` of a part (session.media). */
+/** Loads the URL of payload `index` of a part (tui.transcriptMedia). */
 export type MediaLoader = (partId: string, index: number) => Promise<string>;
 
 /** The cache holds at most this many characters of data URLs (about as many bytes); the least recently used go first. */

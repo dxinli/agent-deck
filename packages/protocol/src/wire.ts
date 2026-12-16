@@ -231,6 +231,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  for images still in the input line and those already sent (no transcript read). Reply TuiImageResult. Errors:
    *  `session_not_found`, `not_found`, `bad_request` (n not a positive integer). */
   | { type: "tui.image"; sessionId: string; n: number }
+  /** One image payload a `tui.transcript` page left out (`omittedImage` / `omitMedia`): `partId` is the part, `index` the
+   *  image's index in `user_text.images` or in a `tool_result`'s output blocks; `cwd` for an external terminal
+   *  conversation. The daemon reads the transcript file (never writes it) and serves the bytes through `/media`.
+   *  Reply TuiTranscriptMediaResult. Errors: `session_not_found`, `bad_request`, `not_found` (no such image, or not an image). */
+  | { type: "tui.transcriptMedia"; sessionId: string; partId: string; index: number; cwd?: string }
   /**
    * Status bar: branch and diff size of `cwd` (a session's cwd, inside the roots).
    * `exact` (every git.* message below and `fs.media` / `media.read` with `hash`): refused with `not_git` "Not a repository top" unless `cwd` is its repository's top (an uninitialised submodule folder would answer for the superproject).
@@ -759,6 +764,8 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
 export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string };
 /** tui.image: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.image. */
 export type TuiImageResult = FsMediaResult;
+/** tui.transcriptMedia: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.transcriptMedia. */
+export type TuiTranscriptMediaResult = FsMediaResult;
 /** tui.transcript's default page size, and its clamp. */
 export const TUI_TRANSCRIPT_PARTS = 100;
 export const TUI_TRANSCRIPT_PARTS_MAX = 300;

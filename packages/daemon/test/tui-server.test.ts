@@ -60,6 +60,7 @@ const fake = () => {
     list: () => [row as unknown as TuiSessionRow, exitedRow() as unknown as TuiSessionRow],
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
+    transcriptMedia: async () => ({ code: "not_found", message: "no image" }),
     image: () => ({ code: "not_found", message: "no image" }),
     hooksReady: () => {},
     sessionCwd: (sessionId) => (sessionId === "tui-session-1" ? webRoot : undefined),

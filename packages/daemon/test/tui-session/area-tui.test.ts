@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createTuiArea, type TuiAreaContext } from "../../src/area-tui.ts";
 import { createTerminalArea } from "../../src/area-terminal.ts";
 import type { Respond } from "../../src/dispatch.ts";
-import { createTuiManager, type TuiManager } from "../../src/tui-session/manager.ts";
+import { transcriptFile } from "../../src/transcript-reader.ts";
+import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
 
 // The tui area's real path over the manager's seams (no real tmux/claude, C11): the allowlisted-cwd gate of tui.create,
@@ -24,7 +25,7 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
-const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[]) => {
+const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: Partial<TuiManagerOptions> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
   const tui: TuiManager = createTuiManager({
     socket: join(dir, "tmux.sock"),
@@ -37,13 +38,14 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
     writeMaster: () => 0,
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
     ...(imageBases && { imageBases }),
+    ...extra,
   });
   const sent: ServerMessage[] = [];
   const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: (key: string) => `n${Buffer.from(key).toString("hex").length}` };
   const media = new Map();
   const projects: string[] = [];
   const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd), media: media as never }, conn);
-  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
+  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.transcriptMedia" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
     sent.length = 0;
     const r: Respond = {
       reply: (result) => (sent.push({ type: "reply", reqId: "1", result })),
@@ -227,6 +229,34 @@ describe("the tui: terminal wire codes (A2, DESIGN section 4.2)", () => {
   });
 });
 
+
+describe("tui.transcriptMedia through the area", () => {
+  it("serves an omitted transcript image through /media, and refuses bad indices, absent parts and unknown sessions", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-"));
+    const big = "A".repeat(1024 * 1024 + 8);
+    const mainOf = async () => [
+      { type: "user", uuid: "u1", message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: big } }, { type: "text", text: "look" }] } },
+    ];
+    const { tui, call, media } = setup(recording().run, undefined, undefined, undefined, { projectsDir, mainOf });
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string; claudeSessionId: string } }).session.id;
+    const claudeId = (created as { session: { claudeSessionId: string } }).session.claudeSessionId;
+    const file = transcriptFile(projectsDir, REAL, claudeId);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "{}\n");
+    const out = await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: 0 });
+    expect(out[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/0\.png\?v=0$/), mime: "image/png", size: Buffer.from(big, "base64").length } });
+    expect(media.size).toBe(1);
+    const entry = [...media.values()][0] as { src: { kind: string; read: (o: number, l: number) => Promise<{ data: string; size: number; mime: string }> } };
+    expect(entry.src.kind).toBe("bytes");
+    await expect(entry.src.read(0, 0)).resolves.toMatchObject({ data: "", size: Buffer.from(big, "base64").length });
+    const piece = await entry.src.read(1, 4);
+    expect(piece.data).toBe(Buffer.from(big, "base64").subarray(1, 5).toString("base64"));
+    expect(await call("tui.transcriptMedia", { sessionId: id, partId: "u1", index: -1 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(await call("tui.transcriptMedia", { sessionId: id, partId: "nope", index: 0 })).toMatchObject([{ type: "error", code: "not_found" }]);
+    expect(await call("tui.transcriptMedia", { sessionId: "nope", partId: "u1", index: 0 })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+  });
+});
 
 describe("tui.image through the area", () => {
   it("replies a media URL for the session's pasted image; missing images, unknown sessions and bad n are refused", async () => {

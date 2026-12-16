@@ -2,6 +2,7 @@
   import type { DockSide } from "@web/layout.ts";
   import { clampPanelWidth, panelKeyDelta, panelWidthAt } from "@web/app-layout.ts";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { startResizeDrag } from "@/lib/resizer";
 
   /** Drag handle (or arrow keys) between the session and the side panel on wide screens. */
   interface Props {
@@ -22,7 +23,7 @@
   aria-valuenow={width}
   tabindex="0"
   class={`hidden w-1.5 shrink-0 cursor-col-resize touch-none ${side === "left" ? "border-r" : "border-l"} bg-border/40 hover:bg-primary/30 focus-visible:bg-primary/30 lg:block`}
-  onpointerdown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+  onpointerdown={startResizeDrag}
   onpointermove={(e) =>
     e.currentTarget.hasPointerCapture(e.pointerId) &&
     onResize(panelWidthAt(side, e.clientX, { viewport: window.innerWidth, panelLeft: side === "left" ? e.currentTarget.previousElementSibling!.getBoundingClientRect().left : 0 }))}

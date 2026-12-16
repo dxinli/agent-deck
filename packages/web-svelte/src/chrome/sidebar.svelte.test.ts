@@ -310,6 +310,9 @@ describe("header actions and badges", () => {
     expect(row(extId).getAttribute("aria-label")).toContain("Terminal");
     expect(row("o").textContent).toContain("Closed");
     expect(row("o").textContent).not.toContain("Terminal");
+    // The badges stay right-aligned after the title instead of sitting in the middle of the row.
+    expect(row(extId).querySelector('[data-testid="session-external-badge"]')!.parentElement!.className).toContain("ml-auto");
+    expect(row("o").querySelector('[data-testid="session-closed-badge"]')!.parentElement!.className).toContain("ml-auto");
   });
 
   it("the options menu sorts projects by name", async () => {
