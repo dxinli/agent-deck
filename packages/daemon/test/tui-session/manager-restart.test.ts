@@ -140,6 +140,48 @@ describe("restart()", () => {
     expect(s.rows()[0]!.claudeSessionId).toBe(B);
   });
 
+  it("a live pane whose holder names a continued-in source follows the fork to the new transcript", { tags: ["regression"] }, async () => {
+    const t = tmux([tmuxNameOf(ID)]);
+    // Like the real background fork: the pane's CLI still holds the finalized source A, and A continues into B.
+    const s = setup({
+      run: async (argv) => {
+        if (argv.includes("display-message") && argv[argv.length - 1] === "#{pane_pid}") return { status: 0, stdout: "4242\n", stderr: "" };
+        if (argv.includes("display-message")) return { status: 0, stdout: `0  ${ROOT} claude\n`, stderr: "" };
+        return t.run(argv);
+      },
+      transcript: {
+        newestFor: async () => B,
+        newestHeldFor: async () => B,
+        heldBy: async () => true,
+        heldByAny: async () => false,
+        holderOfPid: (pid) => (pid === 4242 ? { claudeSessionId: A, sdk: false } : undefined),
+        continuedIn: async (_cwd, id) => (id === A ? B : undefined),
+      },
+    });
+    s.transcript(A);
+    s.transcript(B);
+    s.seed([meta({ state: "running", exitedAt: undefined, exitCode: undefined })]);
+    await s.manager.start();
+    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+  });
+
+  it("an exited restored row follows a continued-in fork to the new transcript", { tags: ["regression"] }, async () => {
+    const s = setup({
+      transcript: {
+        newestFor: async () => B,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => false,
+        heldByAny: async () => false,
+        continuedIn: async (_cwd, id) => (id === A ? B : undefined),
+      },
+    });
+    s.transcript(A);
+    s.transcript(B);
+    s.seed([meta()]);
+    await s.manager.start();
+    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+  });
+
   it("an exited row whose conversation a live CLI holds releases the claim at startup", async () => {
     const s = setup({
       transcript: {

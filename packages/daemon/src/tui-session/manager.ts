@@ -401,6 +401,48 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return undefined;
   };
 
+  /** Switches a record to another conversation of its own (a `/clear`, or a `continued-in` fork): the old file path/stamp
+   *  is dropped and a title taken from the old conversation goes back to the folder name until the new one names it. */
+  const adoptConversation = (rec: TuiRecord, claudeSessionId: string, event: string) => {
+    const old = rec.claudeSessionId;
+    rec.claudeSessionId = claudeSessionId;
+    rec.transcriptPath = undefined;
+    rec.transcriptStamp = undefined;
+    const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
+    rec.titleAdopted = false;
+    if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
+    commit();
+    broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
+    if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
+    tuiLog(event, { session: rec.sessionId, from: old, to: claudeSessionId });
+  };
+
+  /** The current Claude Session ID when `id` was continued into another transcript (`continued-in`, the CLI's background
+   *  fork): a TUI Session follows its conversation to the new Claude Session ID instead of leaving it to show as an
+   *  External conversation. Undefined when it did not continue, or another record already owns the target. */
+  const continuedFrom = async (rec: TuiRecord, id: string): Promise<string | undefined> => {
+    if (!transcript?.continuedIn) return undefined;
+    let next: string | undefined;
+    try {
+      next = await transcript.continuedIn(rec.cwd, id);
+    } catch {
+      return undefined;
+    }
+    return next && next !== id && !otherOwner(next, rec) ? next : undefined;
+  };
+
+  /** Follows a `continued-in` fork for every restored record (a running pane or a stored exited row): the record and the
+   *  session list name the continuation, never the finalized source beside it. */
+  const followContinuations = async () => {
+    if (!transcript?.continuedIn) return;
+    for (const rec of records.values()) {
+      if (closed) return;
+      const next = await continuedFrom(rec, rec.claudeSessionId);
+      if (!next) continue;
+      adoptConversation(rec, next, "continued.reconciled");
+    }
+  };
+
   /** The resume target both restart and handoff resolve (plan Q5): the newest transcript within the creation floor, the
    *  stored id only when its file exists, else `fresh` (restart only) or no transcript. Another live CLI's transcript
    *  and a sibling record's conversation are never the target. */
@@ -1099,19 +1141,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const holderOfPid = transcript?.holderOfPid;
     if (!holderOfPid || pid === undefined) return;
     const holder = holderOfPid(pid);
-    if (!holder || holder.sdk || holder.claudeSessionId === rec.claudeSessionId) return;
-    const old = rec.claudeSessionId;
-    rec.claudeSessionId = holder.claudeSessionId;
-    // The repaired id invalidates the old file path/stamp; a title taken from it goes back to the folder name.
-    rec.transcriptPath = undefined;
-    rec.transcriptStamp = undefined;
-    const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
-    rec.titleAdopted = false;
-    if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
-    commit();
-    broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
-    if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
-    tuiLog("reconcile.conversation", { session: rec.sessionId, from: old, to: holder.claudeSessionId });
+    if (!holder || holder.sdk) return;
+    // The holder may name a transcript finalized by a `continued-in` fork (the CLI's background job): the same
+    // conversation now lives under a new Claude Session ID, which the record follows instead of naming the source.
+    const next = (await continuedFrom(rec, holder.claudeSessionId)) ?? holder.claudeSessionId;
+    if (next === rec.claudeSessionId) return;
+    adoptConversation(rec, next, "reconcile.conversation");
   };
 
   /** Row 1 / row 5: a live pane reconnects: unpipe, re-pipe once (risk 4: the old daemon's `cat` survives), backfill, runtime. */
@@ -1184,6 +1219,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           }
           records.set(m.sessionId, rec);
         }
+        await followContinuations();
+        if (closed) return;
         let changed = false;
         for (const m of entries) {
           if (closed) return;
@@ -1217,6 +1254,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         if (m.exitCode !== undefined) cur.exitCode = m.exitCode;
         if (m.exitedAt !== undefined) cur.exitedAt = m.exitedAt;
       }
+      if (closed) return;
+      await followContinuations();
       if (closed) return;
       let live = new Map<string, PaneInfo>();
       try {
@@ -1296,6 +1335,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // instant, and a sibling SDK session's newer file is not this pane's conversation). None held: nothing this tick.
     // The floor is the record's own creation (Q5) — a long-running session's transcript is minutes old, not seconds.
     for (const rec of running) {
+      // A `continued-in` fork (the CLI's background job) moves the same conversation to a new transcript; follow it even
+      // while the old CLI still holds the finalized source, so no External row shows the continuation beside this row.
+      const continued = await continuedFrom(rec, rec.claudeSessionId);
+      if (closed) return;
+      if (continued) {
+        adoptConversation(rec, continued, "drift.reconciled");
+        continue;
+      }
       let id: string | undefined;
       try {
         id = await transcript.newestHeldFor(rec.cwd, rec.createdAt - 60_000);
@@ -1312,19 +1359,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
       if (closed) return;
       if (held) continue;
-      const old = rec.claudeSessionId;
-      rec.claudeSessionId = id;
-      // The adopted id invalidates the old file path/stamp (a stale path would keep serving the old conversation); a
-      // title taken from it goes back to the folder until the new conversation's first prompt names it.
-      rec.transcriptPath = undefined;
-      rec.transcriptStamp = undefined;
-      const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
-      rec.titleAdopted = false;
-      if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
-      commit();
-      broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
-      if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
-      tuiLog("drift.reconciled", { session: rec.sessionId, from: old, to: id });
+      adoptConversation(rec, id, "drift.reconciled");
     }
   };
   const startDrift = () => {

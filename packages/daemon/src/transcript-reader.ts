@@ -213,6 +213,13 @@ async function infoOfFile(file: string, sessionId: string, cwdFallback?: string)
   return { ...got, version };
 }
 
+/** The Claude Session ID `sessionId`'s transcript continues into (`continued-in` row), if any; undefined when none or unreadable. */
+export async function continuedInOf(projectsDir: string, cwd: string, sessionId: string): Promise<string | undefined> {
+  if (!UUID.test(sessionId)) return undefined;
+  const got = await infoOfFile(transcriptFile(projectsDir, cwd, sessionId), sessionId, cwd);
+  return got.continuedIn;
+}
+
 /** Every `<uuid>.jsonl` transcript file under the projects folder, in stable path order. */
 async function transcriptFiles(projectsDir: string): Promise<{ id: string; file: string }[]> {
   let dirs;
