@@ -53,13 +53,38 @@
   const waitMermaid = $derived(needs.mermaid && !loaded.mermaid);
   const waitMath = $derived(needs.math && !loaded.math);
   const addonRenderers = $derived(addonFenceRenderers(addons));
-  const renderers = $derived<FenceRenderer[]>([
-    ...(visualizeOn.current ? [{ language: ["visualize"], component: VisualizeFence as Component<FenceProps> }] : []),
-    ...addonRenderers,
-    { language: SHELL_LANGUAGES, component: ShellFence as Component<FenceProps> },
-    ...(waitMermaid ? [{ language: ["mermaid"], component: MarkdownPlaceholders as Component<FenceProps> }] : []),
-  ]);
-  const used = $derived(plugins ?? (renderers.length ? { ...loaded, renderers } : loaded));
+  // Stable arrays and plugin objects: they key the parsed-markdown cache in pipeline.ts, so a remounted row (virtual
+  // timeline scroll, Transcript panel reopened) reuses its hast instead of parsing it again.
+  const renderersByAddon = new WeakMap<FenceRenderer[], { key: string; list: FenceRenderer[] }>();
+  const renderersFor = (addon: FenceRenderer[], visualize: boolean, mermaid: boolean): FenceRenderer[] => {
+    const key = `${+visualize}${+mermaid}`;
+    let entry = renderersByAddon.get(addon);
+    if (!entry || entry.key !== key) {
+      entry = {
+        key,
+        list: [
+          ...(visualize ? [{ language: ["visualize"], component: VisualizeFence as Component<FenceProps> }] : []),
+          ...addon,
+          { language: SHELL_LANGUAGES, component: ShellFence as Component<FenceProps> },
+          ...(mermaid ? [{ language: ["mermaid"], component: MarkdownPlaceholders as Component<FenceProps> }] : []),
+        ],
+      };
+      renderersByAddon.set(addon, entry);
+    }
+    return entry.list;
+  };
+  const renderers = $derived<FenceRenderer[]>(renderersFor(addonRenderers, visualizeOn.current, waitMermaid));
+  type Used = Partial<MarkdownPlugins> & { renderers?: FenceRenderer[] };
+  const usedByLoaded = new WeakMap<MarkdownPlugins, WeakMap<FenceRenderer[], Used>>();
+  const used = $derived.by<Used>(() => {
+    if (plugins) return plugins;
+    if (!renderers.length) return loaded;
+    let byRenderers = usedByLoaded.get(loaded);
+    if (!byRenderers) usedByLoaded.set(loaded, (byRenderers = new WeakMap()));
+    let value = byRenderers.get(renderers);
+    if (!value) byRenderers.set(renderers, (value = { ...loaded, renderers }));
+    return value;
+  });
   const comps = $derived<Components>({ ...DETAILS_COMPONENTS, ...(waitMath && { p: MathPlaceholderParagraph as Component<NodeProps> }), ...components });
   const unclosedDetails = $derived(isAnimating && hasUnclosedDetails(text));
   DetailsStreamingContext.set({

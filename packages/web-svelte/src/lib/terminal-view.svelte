@@ -20,6 +20,7 @@
   import { imageLinkAt, imageLinksOnLine, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { terminalTheme } from "@web/themes.ts";
+  import { isSoftwareWebgl } from "@web/webgl.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { t } from "@/lib/runes/i18n.svelte";
   import { colorTheme, dark } from "@/lib/runes/theme.svelte";
@@ -318,13 +319,14 @@
       // Also not before the icon font is loaded (or 3 s passed): xterm caches the cell and glyph widths it measures at open.
       let fontReady = false;
       let disposed = false;
-      // xterm's DOM renderer rewrites the visible rows as spans on every frame, which is slow for a full-screen TUI
-      // (Claude Code streams whole-screen redraws). Upgrade to the WebGL renderer once open; if WebGL2 is unavailable
-      // or the context is lost, disposing the addon restores the DOM renderer (never a blank canvas).
+      // xterm's DOM renderer rewrites the visible rows as spans on every frame. On a GPU the WebGL renderer draws the
+      // same screen much faster; on a software rasterizer (SwiftShader, llvmpipe, the basic display driver) it is
+      // several times slower than the DOM renderer and blocks the main thread, so keep the DOM renderer there. Upgrade
+      // once open; if WebGL2 is unavailable or the context is lost, disposing the addon restores the DOM renderer.
       let webgl: { dispose(): void } | undefined;
       let webglLoading = false;
       const enableWebgl = async () => {
-        if (webgl || webglLoading || typeof WebGL2RenderingContext === "undefined") return;
+        if (webgl || webglLoading || typeof WebGL2RenderingContext === "undefined" || isSoftwareWebgl()) return;
         webglLoading = true;
         try {
           const { WebglAddon } = await import("@xterm/addon-webgl");
