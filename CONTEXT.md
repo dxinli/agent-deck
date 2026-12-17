@@ -165,6 +165,14 @@ _Avoid_: revert (a commit that undoes another commit), discard, reset
 **Smart checkout**:
 Checkout of a branch when local changes conflict with it: stash the tracked changes, check out, re-apply them (staged state is not kept). IntelliJ's term.
 
+**Branch switcher**:
+The Git graph's branch popup. Its All branches and HEAD rows set the graph's display range; clicking a Local or Remote branch checks it out (a remote branch with an existing local branch of the same name checks out that local branch; otherwise a new local branch tracking it). Switching keeps the display range. IntelliJ's branch widget.
+_Avoid_: branch filter, branch list
+
+**Pull request entry**:
+The Git graph action "Create pull request…" (GitLab: "Create merge request…"): it opens the hosted repository's create page for a local branch in a new browser tab and never creates the request itself. Offered for a local branch pushed to its remote that is not that remote's default branch and in the same repository; otherwise disabled with the reason. Shown in the Fetch dropdown for the current branch and in a local branch's context menu, for GitHub, GitLab, Bitbucket Cloud and Bitbucket Server/Data Center remotes.
+_Avoid_: PR dialog, forge integration
+
 **Local history**:
 Snapshots of a file's content kept by claude-ui outside git (ADR 0010): on a Files-tab save, on an agent Edit/Write, and before a claude-ui git write that loses content. Restorable from the Timeline. VS Code's term.
 

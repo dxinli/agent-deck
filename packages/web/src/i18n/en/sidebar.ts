@@ -301,6 +301,8 @@ export default {
   "sidebar.git.rebaseRunning": "Rebasing onto {target}…",
   "sidebar.git.checkout": "Checkout",
   "sidebar.git.checkoutRemote": "Checkout as new local branch",
+  "sidebar.git.createPullRequest": "Create pull request…",
+  "sidebar.git.createMergeRequest": "Create merge request…",
   "sidebar.git.checkedOut": "Checked out {target}",
   "sidebar.git.checkedOutStopped": "Checked out {target}; applying your changes stopped on conflicts",
   "sidebar.git.checkingOut": "Checking out {target}…",

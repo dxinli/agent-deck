@@ -96,6 +96,42 @@ describe("gitBranch", () => {
     const { a } = repos();
     await expect(gitBranch(a, MAIN, { allowed: () => false })).rejects.toMatchObject({ code: "cwd_not_allowed" });
   });
+
+  it("pull request entry: the host's create page for a pushed branch; the remote's default branch is blocked", async () => {
+    const { a, inside } = repos();
+    run(a, "checkout", "-q", "-b", "feat");
+    commit(a, "f1");
+    run(a, "push", "-q", "-u", "origin", "feat");
+    run(a, "remote", "set-url", "origin", "https://github.com/acme/web.git");
+    const main = (await gitBranch(a, MAIN, { allowed: inside }))!;
+    expect(main.pullRequest).toEqual({ kind: "pull", why: "This is the default branch" });
+    const feat = (await gitBranch(a, "refs/heads/feat", { allowed: inside }))!;
+    expect(feat.pullRequest).toEqual({ kind: "pull", url: "https://github.com/acme/web/compare/main...feat?expand=1" });
+    run(a, "remote", "set-url", "origin", "git@gitlab.com:grp/app.git");
+    expect((await gitBranch(a, "refs/heads/feat", { allowed: inside }))!.pullRequest).toEqual({
+      kind: "merge",
+      url: "https://gitlab.com/grp/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat&merge_request%5Btarget_branch%5D=main",
+    });
+  });
+
+  it("pull request entry: Push first without a tracking branch, the count when ahead, and unsupported or missing remotes", async () => {
+    const { a, bare, inside } = repos();
+    const hosted = "https://github.com/acme/web.git";
+    run(a, "remote", "set-url", "origin", hosted);
+    expect((await gitBranch(a, MAIN, { allowed: inside }))!.pullRequest).toEqual({ kind: "pull", why: "This is the default branch" });
+    run(a, "checkout", "-q", "-b", "topic");
+    commit(a, "t1");
+    expect((await gitBranch(a, "refs/heads/topic", { allowed: inside }))!.pullRequest).toEqual({ kind: "pull", why: "Push first" });
+    run(a, "remote", "set-url", "origin", bare);
+    run(a, "push", "-q", "-u", "origin", "topic");
+    run(a, "remote", "set-url", "origin", hosted);
+    commit(a, "t2");
+    expect((await gitBranch(a, "refs/heads/topic", { allowed: inside }))!.pullRequest).toEqual({ kind: "pull", why: "1 commit not pushed" });
+    const local = repos();
+    expect((await gitBranch(local.a, MAIN, { allowed: local.inside }))!.pullRequest).toEqual({ kind: "pull", why: "Unsupported host" });
+    run(local.a, "remote", "remove", "origin");
+    expect((await gitBranch(local.a, MAIN, { allowed: local.inside }))!.pullRequest).toEqual({ kind: "pull", why: "No remote" });
+  });
 });
 
 describe("gitPush", () => {

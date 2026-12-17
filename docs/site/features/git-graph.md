@@ -8,7 +8,7 @@ The **Graph** pane shows the project's commit history as a graph, like `git log 
 
 1. Open the side panel and pick **graph** (or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>).
 2. In a folder with several repositories, pick the repository first (see [Changes](changes#repositories)). The choice is shared with Changes.
-3. Pick which branch to show: **HEAD** (the default) or **All branches**, or one branch.
+3. Pick the graph's display range: **HEAD** (the default) or **All branches**. In the same popup, click a Local or Remote branch to switch to it.
 4. Search with **Text or hash**, or filter by **Author**.
 5. Click a commit to see its details and the diff of each file. A diff over 1,000 changed lines shows a **Large diff** notice with **Load anyway**.
 
@@ -18,15 +18,16 @@ The **Graph** pane shows the project's commit history as a graph, like `git log 
 - It loads 200 commits at a time. Older ones load as you scroll down.
 - **Refresh** reloads the graph.
 - **Fetch** and the branch menu act on the selected repository. Fetching a submodule fetches only its own remotes.
-- **Fetch** is a split button: **Fetch** fetches all remotes; its chevron opens the branch actions dropdown.
+- **Fetch** is a split button: **Fetch** fetches all remotes; its chevron opens the actions of the current branch.
 - A commit that moved a submodule shows "Submodule *path* → *commit*" instead of a diff, with **Show graph of** *path*.
 
 ## Branch menu
 
-Click the chevron next to **Fetch** and pick the branch at the top of the dropdown (the current branch by default), or right-click a branch label, to open the actions of that branch. The branch picker lists local and remote branches with a search box; your choice stays selected while the panel is open. What can never work is absent (the current branch has no Checkout, Merge or Rebase). A temporary block is disabled and says why. Each action asks in a dialog that shows the exact git command; Cancel runs nothing.
+Click the chevron next to **Fetch** to open the actions of the current branch, or right-click a branch label to open the actions of that branch. The branch switcher on the left sets the display range (**All branches** or **HEAD**) and switches branches: click a Local or Remote branch to check it out right away (a remote branch with an existing local branch of the same name switches to that local branch; otherwise it creates a new local branch that tracks it). With local changes in the way, **Smart checkout** offers to carry them. What can never work is absent (the current branch has no Checkout, Merge or Rebase). A temporary block is disabled and says why. Each action asks in a dialog that shows the exact git command; Cancel runs nothing.
 
-- **Checkout**, or **Checkout as new local branch** for a remote branch. With local changes in the way, **Smart checkout** offers to carry them.
+- **Checkout**, or **Checkout as new local branch** for a remote branch.
 - **Push**, **Force push…** (red, names the commits it replaces) and **Pull** (fast-forward only).
+- **Create pull request…** (GitLab: **Create merge request…**): opens the hosted repository's create page in a new browser tab, with the remote's default branch as base. Available for a local branch pushed to its remote; disabled with the reason when there is no remote, the host is unsupported, the branch is the remote's default branch, it is not pushed yet or it has commits not pushed. GitHub, GitLab, Bitbucket Cloud and Bitbucket Server/Data Center remotes are supported.
 - **Merge into** *current*… and **Rebase** *current* **onto** *branch*….
 - **New branch from** *branch*….
 

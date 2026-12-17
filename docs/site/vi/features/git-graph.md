@@ -8,7 +8,7 @@ Khung **Đồ thị** hiển thị lịch sử commit của dự án dưới d�
 
 1. Mở bảng bên và chọn **đồ thị** (hoặc nhấn <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>).
 2. Trong thư mục có nhiều kho mã, chọn kho mã trước (xem [Thay đổi](changes#repositories)). Lựa chọn được dùng chung với Thay đổi.
-3. Chọn nhánh cần hiển thị: **HEAD** (mặc định) hoặc **Mọi nhánh**, hoặc một nhánh.
+3. Chọn phạm vi hiển thị của đồ thị: **HEAD** (mặc định) hoặc **Mọi nhánh**. Trong cùng menu đó, bấm một nhánh cục bộ hoặc từ xa để chuyển sang nhánh đó.
 4. Tìm kiếm bằng **Văn bản hoặc hash**, hoặc lọc theo **Tác giả**.
 5. Bấm một commit để xem chi tiết và diff của từng tệp. Diff trên 1.000 dòng thay đổi hiện thông báo **Diff lớn** với **Vẫn tải**.
 
@@ -18,15 +18,16 @@ Khung **Đồ thị** hiển thị lịch sử commit của dự án dưới d�
 - Mỗi lần tải 200 commit. Các commit cũ hơn tải khi bạn cuộn xuống.
 - **Làm mới** tải lại đồ thị.
 - **Fetch** và menu nhánh tác động lên kho mã đang chọn. Fetch một submodule chỉ fetch các remote riêng của nó.
-- **Fetch** là nút tách: **Fetch** fetch mọi remote; mũi tên bên cạnh mở menu thao tác nhánh.
+- **Fetch** là nút tách: **Fetch** fetch mọi remote; mũi tên bên cạnh mở các thao tác của nhánh hiện tại.
 - Commit đã di chuyển một submodule hiển thị "Submodule *đường dẫn* → *commit*" thay cho diff, kèm **Xem đồ thị của** *đường dẫn*.
 
 ## Menu nhánh {#branch-menu}
 
-Bấm mũi tên cạnh **Fetch** và chọn nhánh ở đầu menu (mặc định là nhánh hiện tại), hoặc bấm chuột phải một nhãn nhánh, để mở các thao tác của nhánh đó. Bộ chọn nhánh liệt kê nhánh local và từ xa kèm ô tìm kiếm; lựa chọn được giữ trong lúc khung mở. Thao tác không bao giờ dùng được thì không có (nhánh hiện tại không có Checkout, Merge hay Rebase). Một chặn tạm thời bị vô hiệu hóa và nói lý do. Mỗi thao tác hỏi trong một hộp thoại hiển thị đúng lệnh git; Hủy thì không chạy gì.
+Bấm mũi tên cạnh **Fetch** để mở các thao tác của nhánh hiện tại, hoặc bấm chuột phải một nhãn nhánh để mở thao tác của nhánh đó. Bộ chuyển nhánh ở bên trái đặt phạm vi hiển thị (**Mọi nhánh** hoặc **HEAD**) và chuyển nhánh: bấm một nhánh cục bộ hoặc từ xa để checkout ngay (nhánh từ xa trùng tên với một nhánh local thì chuyển sang nhánh local đó; nếu không thì tạo nhánh local mới theo dõi nó). Khi thay đổi local vướng, **Smart checkout** đề nghị mang chúng theo. Thao tác không bao giờ dùng được thì không có (nhánh hiện tại không có Checkout, Merge hay Rebase). Một chặn tạm thời bị vô hiệu hóa và nói lý do. Mỗi thao tác hỏi trong một hộp thoại hiển thị đúng lệnh git; Hủy thì không chạy gì.
 
-- **Checkout**, hoặc **Checkout thành nhánh local mới** cho nhánh từ xa. Khi thay đổi local vướng, **Smart checkout** đề nghị mang chúng theo.
+- **Checkout**, hoặc **Checkout thành nhánh local mới** cho nhánh từ xa.
 - **Push**, **Force push…** (màu đỏ, nêu các commit bị thay thế) và **Pull** (chỉ fast-forward).
+- **Tạo pull request…** (GitLab: **Tạo merge request…**): mở trang tạo của kho mã trên nền tảng trong tab trình duyệt mới, với nhánh mặc định của remote làm base. Dùng được cho nhánh local đã push lên remote; bị vô hiệu hóa kèm lý do khi không có remote, nền tảng không được hỗ trợ, nhánh là nhánh mặc định của remote, chưa push hoặc còn commit chưa push. Hỗ trợ remote GitHub, GitLab, Bitbucket Cloud và Bitbucket Server/Data Center.
 - **Merge vào** *hiện tại*… và **Rebase** *hiện tại* **lên** *nhánh*….
 - **Nhánh mới từ** *nhánh*….
 
