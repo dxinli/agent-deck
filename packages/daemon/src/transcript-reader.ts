@@ -79,16 +79,37 @@ async function readEnds(file: string): Promise<Ends | undefined> {
     const st = await fh.stat();
     const size = st.size;
     const len = Math.min(size, END_BYTES);
-    const headBuf = Buffer.alloc(len);
-    if (len) await fh.read(headBuf, 0, len, 0);
-    const tailBuf = size > len ? Buffer.alloc(len) : headBuf;
-    if (size > len) await fh.read(tailBuf, 0, len, size - len);
-    return { size, mtimeMs: st.mtimeMs, head: headBuf.toString("utf8"), tail: tailBuf.toString("utf8") };
+    // One buffer: a file no larger than the window is read once and its head is also its tail (no second parse).
+    const buf = Buffer.allocUnsafe(len);
+    let n = 0;
+    if (len) n = (await fh.read(buf, 0, len, 0)).bytesRead;
+    const head = buf.toString("utf8", 0, n);
+    let tail = head;
+    if (size > len) {
+      const m = (await fh.read(buf, 0, len, size - len)).bytesRead;
+      tail = buf.toString("utf8", 0, m);
+    }
+    return { size, mtimeMs: st.mtimeMs, head, tail };
   } catch {
     return undefined;
   } finally {
     await fh?.close().catch(() => {});
   }
+}
+
+/** `fn` over `items`, at most `limit` at a time (bounded buffers while scanning many transcripts). */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]!);
+      }
+    }),
+  );
+  return out;
 }
 
 /** Same-time metadata cache keyed by file version within one scan pass. */
@@ -151,7 +172,7 @@ function duration(value: unknown): number | undefined {
 export function metadataFromEnds(sessionId: string, file: string, ends: Ends, cwdFallback?: string): { info: TranscriptInfo | null; continuedIn?: string } {
   if (sidechainFirstLine(ends.head)) return { info: null };
   const head = parseWindow(ends.head);
-  const tail = parseWindow(ends.tail);
+  const tail = ends.tail === ends.head ? head : parseWindow(ends.tail);
   const last = (rows: readonly Row[], pred: (r: Row) => boolean): Row | undefined => {
     for (let i = rows.length - 1; i >= 0; i--) if (pred(rows[i]!)) return rows[i];
     return undefined;
@@ -287,14 +308,12 @@ export async function listTranscripts(projectsDir: string, opts: { limit?: numbe
     if (!prev || f.mtimeMs > prev.mtimeMs) newest.set(f.id, f);
   }
   const infos = (
-    await Promise.all(
-      [...newest.values()].map(async (f) => {
-        const got = await infoOfFile(f.file, f.id);
-        if (!got.info) return undefined;
-        if (got.continuedIn && allIds.has(got.continuedIn)) return undefined;
-        return { ...got.info, lastModified: f.mtimeMs };
-      }),
-    )
+    await mapLimit([...newest.values()], 32, async (f) => {
+      const got = await infoOfFile(f.file, f.id);
+      if (!got.info) return undefined;
+      if (got.continuedIn && allIds.has(got.continuedIn)) return undefined;
+      return { ...got.info, lastModified: f.mtimeMs };
+    })
   ).filter((x): x is TranscriptInfo => !!x);
   infos.sort((a, b) => b.lastModified - a.lastModified || (b.sessionId < a.sessionId ? -1 : b.sessionId > a.sessionId ? 1 : 0));
   const offset = opts.offset ?? 0;

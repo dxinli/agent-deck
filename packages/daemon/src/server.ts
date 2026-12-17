@@ -44,7 +44,7 @@ import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { liveHolders } from "./transcript.ts";
-import { findTranscriptFile, getTranscriptInfo, listTranscripts, readMainChainOfFile, transcriptFile, type TranscriptInfo } from "./transcript-reader.ts";
+import { findTranscriptFile, getTranscriptInfo, listTranscripts, transcriptFile, type TranscriptInfo } from "./transcript-reader.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
@@ -1010,7 +1010,7 @@ export function createDaemon(opts: {
         const a = http.address();
         return a && typeof a === "object" ? `http://127.0.0.1:${a.port}` : undefined;
       },
-      mainOf: (ref) => readMainChainOfFile(ref.file),
+      incrementalTranscripts: true,
     });
   // The M2 loopback hook endpoint (ADR-0008): per-session token, in-memory state update, no await on the CLI's path.
   handleHook = createHookEndpoint({

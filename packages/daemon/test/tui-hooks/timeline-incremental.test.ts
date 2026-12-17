@@ -1,0 +1,170 @@
+// @module-tag contract
+// The incremental (file-streaming) timeline reader: it must match the whole-chain conversion for every transcript shape,
+// follow appends without re-reading the history, reload after rewrites/branches, keep a bounded part window, and still
+// serve older pages and omitted media payloads from the file.
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAdapter, omitMedia, omittedImage, TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@claude-ui/protocol";
+import { describe, expect, it } from "vitest";
+import { readMainChainOfFile } from "../../src/transcript-reader.ts";
+import { createTimelineReader } from "../../src/tui-hooks/timeline.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "tui-timeline-incr-"));
+const ref = (file: string) => ({ file, id: "id", cwd: "/repo" });
+const line = (o: unknown) => JSON.stringify(o) + "\n";
+const user = (uuid: string, parentUuid: string | null, text: unknown, extra: Record<string, unknown> = {}) => ({
+  type: "user",
+  uuid,
+  parentUuid,
+  message: { role: "user", content: text },
+  ...extra,
+});
+const assistant = (uuid: string, parentUuid: string | null, text: string, extra: Record<string, unknown> = {}) => ({
+  type: "assistant",
+  uuid,
+  parentUuid,
+  message: { id: `m_${uuid}`, role: "assistant", content: [{ type: "text", text }] },
+  ...extra,
+});
+let seq = 0;
+const write = (lines: unknown[]) => {
+  const file = join(dir, `t${++seq}.jsonl`);
+  writeFileSync(file, lines.map(line).join(""));
+  return file;
+};
+
+/** The whole-chain conversion the timeline reader used before streaming: adapter parts, dedupe, large media omitted. */
+async function expectedParts(file: string): Promise<Part[]> {
+  const adapter = createAdapter();
+  const converted: Part[] = [];
+  for (const message of await readMainChainOfFile(file)) {
+    try {
+      converted.push(...adapter.convert(message));
+    } catch {}
+  }
+  const at = new Map<string, number>();
+  const parts: Part[] = [];
+  for (const part of converted) {
+    const i = at.get(part.id);
+    if (i === undefined) {
+      at.set(part.id, parts.length);
+      parts.push(part);
+    } else parts[i] = part;
+  }
+  return parts.map((part) => {
+    if (part.type === "tool_result") return omitMedia(part);
+    if (part.type !== "user_text" || !part.images.length) return part;
+    let changed = false;
+    const images = part.images.map((src) => {
+      if (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return src;
+      const m = /^data:([^;,]+);base64,/.exec(src);
+      if (!m) return src;
+      changed = true;
+      return omittedImage(m[1]!, Math.floor((src.slice(m[0].length).length * 3) / 4));
+    });
+    return changed ? { ...part, images } : part;
+  });
+}
+
+describe("incremental transcript timeline", () => {
+  it("matches the whole-chain conversion for a linear transcript with attachment, meta, sidechain and team rows", async () => {
+    const file = write([
+      user("u0", null, "meta", { isMeta: true }),
+      user("u1", null, "hello"),
+      { type: "attachment", uuid: "att1", parentUuid: "u1" },
+      assistant("a1", "att1", "hi"),
+      user("u2", "a1", "again"),
+      user("side", "u2", "side", { isSidechain: true }),
+      assistant("a2", "u2", "team", { teamName: "t" }),
+      { type: "summary", summary: "x" },
+      assistant("a3", "u2", "after meta"),
+    ]);
+    const reader = createTimelineReader({ incremental: true });
+    const page = await reader.page(ref(file), { limit: 300 });
+    expect(page.parts).toEqual((await expectedParts(file)).slice(-300));
+    expect(page.title).toBe("hello");
+  });
+
+  it("follows branched and disconnected transcripts with the exact parentUuid walk", async () => {
+    const branch = write([
+      user("u1", null, "start"),
+      assistant("a1", "u1", "reply"),
+      user("u2a", "a1", "branch A"),
+      assistant("a2a", "u2a", "answer A"),
+      user("u2b", "a1", "branch B"),
+      assistant("a2b", "u2b", "answer B"),
+    ]);
+    const segments = write([
+      user("f1", "missing0", "first"),
+      user("f2", "f1", "first2"),
+      user("f3", "missing1", "seg3"),
+      user("f4", "missing2", "seg4"),
+      user("f5", "f4", "seg5"),
+    ]);
+    const reader = createTimelineReader({ incremental: true });
+    for (const file of [branch, segments]) {
+      const page = await reader.page(ref(file), { limit: 300 });
+      expect(page.parts).toEqual((await expectedParts(file)).slice(-300));
+    }
+  });
+
+  it("parses only appended rows but still matches a fresh reader after an append, a branch append and a rewrite", async () => {
+    const file = write([user("u1", null, "one"), assistant("a1", "u1", "two")]);
+    const reader = createTimelineReader({ incremental: true });
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+    appendFileSync(file, line(user("u2", "a1", "three")) + line(assistant("a2", "u2", "four")));
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+    // A row whose parent points at an older node: the incremental pass gives up and reloads exactly.
+    appendFileSync(file, line(assistant("b1", "u1", "branch")));
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+    // A rewrite (same file, new content): must not be mistaken for an append.
+    writeFileSync(file, [user("x1", null, "rewritten"), assistant("x2", "x1", "yes"), user("x3", "x2", "more")].map(line).join(""));
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+    writeFileSync(file, line(user("y1", null, "short")));
+    expect((await reader.page(ref(file), { limit: 300 })).parts).toEqual((await expectedParts(file)).slice(-300));
+  });
+
+  it("keeps a bounded tail window and serves older pages from the file", async () => {
+    const rows: string[] = [];
+    let parent: string | null = null;
+    for (let i = 0; i < 1200; i++) {
+      const uuid = `u${i}`;
+      rows.push(i % 2 ? line(assistant(uuid, parent, "x".repeat(2500) + i)) : line(user(uuid, parent, `prompt ${i}`)));
+      parent = uuid;
+    }
+    const file = join(dir, "window.jsonl");
+    writeFileSync(file, rows.join(""));
+    const all = await expectedParts(file);
+    expect(all.length).toBe(1200);
+    const reader = createTimelineReader({ incremental: true });
+    const newest = await reader.page(ref(file), { limit: 100 });
+    expect(newest.parts).toEqual(all.slice(-100));
+    expect(newest.older).toBe(all[all.length - 100]!.id);
+    // The second page needs parts older than the retained window: rebuilt from the file.
+    const second = await reader.page(ref(file), { before: newest.older, limit: 100 });
+    expect(second.parts).toEqual(all.slice(-200, -100));
+    expect(second.older).toBe(all[all.length - 200]!.id);
+    // A much older page also matches, and an unknown id is still bad_request.
+    const middle = await reader.page(ref(file), { before: all[500]!.id, limit: 20 });
+    expect(middle.parts).toEqual(all.slice(480, 500));
+    await expect(reader.page(ref(file), { before: "nope" })).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("serves an omitted large image payload from the file after the page omitted it", async () => {
+    const big = "A".repeat(1024 * 1024 + 8);
+    const tool = "C".repeat(20_000);
+    const file = write([
+      { type: "user", uuid: "m1", parentUuid: null, message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: big } }, { type: "text", text: "look" }] } },
+      user("u2", "m1", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "x" }, { type: "image", source: { type: "base64", media_type: "image/png", data: tool } }] }]),
+    ]);
+    const reader = createTimelineReader({ incremental: true });
+    const page = await reader.page(ref(file), { limit: 300 });
+    const text = page.parts.find((p) => p.id === "m1") as Extract<Part, { type: "user_text" }>;
+    expect(text.images[0]).toMatch(/^omitted:image\/png;\d+$/);
+    const result = page.parts.find((p) => p.id === "t1:result") as Extract<Part, { type: "tool_result" }>;
+    expect((result.output as { source?: { type?: string } }[])[1]!.source?.type).toBe("omitted");
+    expect(await reader.media(ref(file), "m1", 0)).toEqual({ mime: "image/png", base64: big });
+    expect(await reader.media(ref(file), "t1:result", 1)).toEqual({ mime: "image/png", base64: tool });
+  });
+});

@@ -9,6 +9,7 @@ import { TERMINAL_FONT, resetTerminalFont } from "@web/terminal-font.ts";
 import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
 import { bind, resetAll } from "@web/keymap.ts";
 import { terminalTheme } from "@web/themes.ts";
+import { resetSoftwareWebglProbe } from "@web/webgl.ts";
 
 // xterm draws on a canvas jsdom lacks; the stub records what the panel does with it.
 const xterm = vi.hoisted(() => ({ all: [] as FakeTerm[] }));
@@ -233,6 +234,28 @@ it("keeps the DOM renderer when the WebGL renderer cannot be created", async () 
   await client.emit({ type: "terminal.output", terminalId: "t1", data: "dom" }); await settle();
   expect(xterm.all[0]!.written).toEqual(["dom"]);
   expect(webgl.instances).toHaveLength(0);
+});
+
+it("keeps the DOM renderer when WebGL runs on a software rasterizer (it is slower than the DOM renderer there)", async () => {
+  const info = { UNMASKED_RENDERER_WEBGL: 0x9246 };
+  const fakeGl = {
+    RENDERER: 0x1f01,
+    getExtension: (name: string) => (name === "WEBGL_debug_renderer_info" ? info : null),
+    getParameter: (p: number) => (p === info.UNMASKED_RENDERER_WEBGL ? "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)" : "WebKit WebGL"),
+  };
+  resetSoftwareWebglProbe();
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(fakeGl as never);
+  try {
+    const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+    await render(client);
+    await flush();
+    await client.emit({ type: "terminal.output", terminalId: "t1", data: "dom" }); await settle();
+    expect(xterm.all[0]!.written).toEqual(["dom"]);
+    expect(webgl.instances).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+    resetSoftwareWebglProbe();
+  }
 });
 
 it("disposes a WebGL addon that xterm refuses to load and keeps the terminal usable", async () => {

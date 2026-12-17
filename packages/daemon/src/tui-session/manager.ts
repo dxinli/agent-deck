@@ -67,8 +67,11 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   hookBase?: () => string | undefined;
   /** M2: the per-session settings folder (default `<stateDir>/settings`). */
   hooksDir?: string;
-  /** M2: the transcript read seam (the daemon's readTranscript main chain); absent: `tui.transcript` stays empty. */
+  /** M2: the transcript read seam (the daemon's readTranscript main chain); absent: `tui.transcript` stays empty
+   *  unless `incrementalTranscripts` is set. */
   mainOf?: (ref: TimelineRef) => Promise<readonly unknown[]>;
+  /** Read transcripts directly from the file (streaming, incremental appends, bounded cache); the daemon's production path. */
+  incrementalTranscripts?: boolean;
   /** M2: the no-accepted-hook health window (default 20 s; tests shorten it). */
   hookHealthMs?: number;
   /** M2: the display-only permission card's TTL (default 5 s, matching the CLI's PermissionRequest HTTP timeout). */
@@ -216,7 +219,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const idleAfterMs = o.idleAfterMs ?? 10_000;
   const cardTtlMs = o.cardTtlMs ?? 5_000;
   const cliIdleGraceMs = o.cliIdleGraceMs ?? 2_000;
-  const reader = o.mainOf ? createTimelineReader({ mainOf: o.mainOf }) : undefined;
+  const reader = o.mainOf ? createTimelineReader({ mainOf: o.mainOf }) : o.incrementalTranscripts ? createTimelineReader({ incremental: true }) : undefined;
   const settingsFileOf = (sessionId: string) => join(hooksDir, `${sessionId}.json`);
   const digest = (t: string) => createHash("sha256").update(t).digest();
   /** Timing-safe token compare (the server's auth pattern): a malformed token is just a mismatch. */

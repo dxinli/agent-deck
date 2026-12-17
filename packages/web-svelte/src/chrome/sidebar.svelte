@@ -17,10 +17,10 @@
   import XIcon from "@lucide/svelte/icons/x";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { cn } from "@web/lib/utils";
+  import { POPUP, type SessionAction } from "@web/session-action.ts";
   import type { CleanupScope } from "@web/cleanup.ts";
   import { ringLocate } from "@web/locate.ts";
   import { count, offer, scrolledFar } from "@web/recommendations.ts";
-  import type { SessionAction } from "@web/session-action.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
   import { attentionOnly, byDay, classicGroup, collapseKeys, groupByCwd, groupKey, limitSessions, loadCollapsed, loadSidebarView, MORE, needsAttention, removableWorktree, revealKeys, rowKey, saveCollapsed, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
   import { groupEntries, groupSessions } from "@web/sidebar-menus.ts";
@@ -28,8 +28,11 @@
   import SideIcon from "@/components/app/sides-side-icon.svelte";
   import SideStatusLine from "@/components/app/sides-side-status-line.svelte";
   import SideBadge from "@/components/app/sides.svelte";
+  import SessionMenuItems from "@/components/app/session-actions.svelte";
   import type { Attrs } from "@/components/ui/_attrs";
   import { Button } from "@/components/ui/button";
+  import { Menu, MenuContent } from "@/components/ui/menu";
+  import type { RowMenuRequest } from "@/lib/session-row-menu";
   import { SideLabel, SideState } from "@/lib/context";
   import { labels } from "@/lib/runes/labels.svelte";
   import { locale, t } from "@/lib/runes/i18n.svelte";
@@ -230,6 +233,72 @@
     return { branches, rowSides, groups };
   });
   const groups = $derived(arranged.groups);
+  // Search can match hundreds of sessions: building every row in one task held the next keypress for hundreds of
+  // milliseconds. A large search renders the first SEARCH_FIRST matches at once (enough to fill the viewport; and every
+  // small search renders everything, so tests and short lists are unchanged), and keeps the rest as fixed-height
+  // placeholders that mount their real row only as they scroll near the viewport (content-visibility still keeps
+  // off-screen paint cheap). Scrolling mounts a row once; a mounted row stays mounted while the list lives.
+  const SEARCH_FIRST = 20;
+  const totalSearchRows = $derived.by(() => {
+    let n = 0;
+    for (const g of groups) {
+      n += g.sessions.length;
+      for (const r of g.worktrees) n += r.sessions.length;
+    }
+    return n;
+  });
+  const lazySearch = $derived(searching && totalSearchRows > SEARCH_FIRST);
+  const eagerIds = $derived.by(() => {
+    const ids = new Set<string>();
+    if (!searching) return ids;
+    for (const g of groups) {
+      for (const s of g.sessions) {
+        ids.add(s.id);
+        if (ids.size >= SEARCH_FIRST) return ids;
+      }
+      for (const r of g.worktrees) {
+        for (const s of r.sessions) {
+          ids.add(s.id);
+          if (ids.size >= SEARCH_FIRST) return ids;
+        }
+      }
+    }
+    return ids;
+  });
+  let mountedIds = $state.raw<ReadonlySet<string>>(new Set());
+  let rowObserver: IntersectionObserver | undefined;
+  $effect(() => {
+    const root = listEl;
+    if (!root || typeof IntersectionObserver === "undefined") {
+      rowObserver = undefined;
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let next: Set<string> | undefined;
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          const id = (e.target as HTMLElement).dataset.lazyRow;
+          observer.unobserve(e.target);
+          if (!id) continue;
+          next ??= new Set(mountedIds);
+          next.add(id);
+        }
+        if (next && next.size !== mountedIds.size) mountedIds = next;
+      },
+      { root, rootMargin: "600px 0px" },
+    );
+    rowObserver = observer;
+    for (const el of root.querySelectorAll<HTMLElement>("[data-lazy-row]")) observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (rowObserver === observer) rowObserver = undefined;
+    };
+  });
+  const observeRow = (el: HTMLElement) => {
+    rowObserver?.observe(el);
+    return () => rowObserver?.unobserve(el);
+  };
   // One side status line per side: under its first listed project; in a merged group under the first row of that Side (in the flat
   // layout under the header: it has no rows).
   const status = $derived.by(() => {
@@ -330,9 +399,22 @@
     });
   };
   const activeSession = $derived(list.find((s) => s.id === activeId));
+  // One shared menu for every session row: mounting a bits-ui menu tree per row made a search over hundreds of
+  // sessions rebuild hundreds of menu roots before the next frame could paint.
+  let sessionMenu = $state.raw<RowMenuRequest>();
+  let sessionMenuOpen = $state(false);
+  const openSessionMenu = (req: RowMenuRequest) => {
+    // The `...` button toggles its own menu (pointerdown opens, a second pointerdown closes); another row's replaces it.
+    if (sessionMenuOpen && sessionMenu?.rowId === req.rowId && sessionMenu.kind === req.kind && sessionMenu.anchor === req.anchor) {
+      sessionMenuOpen = false;
+      return;
+    }
+    sessionMenu = req;
+    sessionMenuOpen = true;
+  };
   // Select active session: open what hides the row (clearing a search first), then scroll to it; `focus`: move the focus to it; `ring`: ring it (shake to locate, never moves the focus).
   let pendingReveal = $state<{ id: string; focus: boolean; ring: boolean }>();
-  const activeKeys = $derived(activeSession ? revealKeys(activeSession.id, groupByCwd(list, "", projects, worktrees, merge)) : undefined);
+  const activeKeys = $derived(activeSession ? revealKeys(activeSession.id, unfiltered) : undefined);
   const revealActive = (focus: boolean, ring = false) => {
     const keys = activeKeys;
     if (!activeSession || !keys) return;
@@ -471,6 +553,8 @@
     branch={arranged.branches.get(x.id)}
     sideCwd={arranged.rowSides.get(x.id)}
     lang={loc.locale}
+    menuOpen={sessionMenuOpen && sessionMenu?.rowId === x.id}
+    onMenu={openSessionMenu}
     {onOpen}
     {onAction}
     {onRenamed}
@@ -492,7 +576,11 @@
       {/if}
       <ul class="flex flex-col gap-0.5">
         {#each day.sessions as s (s.id)}
-          {@render row(s, depth)}
+          {#if lazySearch && !eagerIds.has(s.id) && !mountedIds.has(s.id) && pendingReveal?.id !== s.id}
+            <li class="h-10 max-md:h-11" data-lazy-row={s.id} aria-hidden="true" {@attach observeRow}></li>
+          {:else}
+            {@render row(s, depth)}
+          {/if}
         {/each}
       </ul>
     </div>
@@ -600,7 +688,7 @@
           {#each [...(status.statusAt.get(groupKey(g)) ?? []), ...(open ? [] : g.worktrees.filter((r) => status.statusRows.has(r.path)).map((r) => r.project ?? r.path))] as cwd (cwd)}
             <SideStatusLine {cwd} />
           {/each}
-          {#if open && !g.sessions.length && !g.worktrees.length}<p class="py-1 pl-7 text-muted-foreground text-sm">{emptyText}</p>{/if}
+          {#if !searching && open && !g.sessions.length && !g.worktrees.length}<p class="py-1 pl-7 text-muted-foreground text-sm">{emptyText}</p>{/if}
           {#if open}{@render days(g.sessions, 0, g.cwd, pname(g.cwd))}{/if}
           {#if open}
             {#each g.worktrees as r (r.path)}
@@ -690,5 +778,23 @@
         </section>
       {/each}
     </nav>
+    <!-- One menu for every session row (opened by a row's `...` button or its context menu). -->
+    <Menu bind:open={sessionMenuOpen}>
+      {#if sessionMenu}
+        <MenuContent
+          anchor={sessionMenu.anchor}
+          side="bottom"
+          align={sessionMenu.kind === "menu" ? "end" : "start"}
+          sideOffset={sessionMenu.kind === "menu" ? 4 : -5}
+          alignOffset={sessionMenu.kind === "menu" ? 0 : 2}
+          collisionPadding={5}
+          positionerClass="z-50"
+          class={cn(POPUP, "max-w-[calc(100vw-2rem)]")}
+          finalFocus={() => (sessionMenu!.anchor instanceof HTMLElement ? sessionMenu!.anchor : true)}
+        >
+          <SessionMenuItems kind={sessionMenu.kind === "menu" ? "menu" : "context"} target={sessionMenu.target} onAction={sessionMenu.onAction} />
+        </MenuContent>
+      {/if}
+    </Menu>
   </div>
 {/if}

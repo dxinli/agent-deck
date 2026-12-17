@@ -12,8 +12,8 @@
     sideOffset?: number;
     alignOffset?: number;
     collisionPadding?: number;
-    /** Anchor element instead of the trigger (Base UI Positioner `anchor`). */
-    anchor?: HTMLElement | null;
+    /** Anchor element (or a getBoundingClientRect measurable, e.g. a pointer point) instead of the trigger. */
+    anchor?: HTMLElement | { getBoundingClientRect(): DOMRect } | null;
     finalFocus?: FocusTarget;
     ref?: HTMLElement | null;
     children?: Snippet;

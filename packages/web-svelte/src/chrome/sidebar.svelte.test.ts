@@ -198,6 +198,18 @@ describe("session menus", () => {
     expect(onAction).toHaveBeenCalledWith("e", "restart");
   });
 
+  it("a session row's right-click opens the session menu at the pointer instead of the browser menu", async () => {
+    const { q, onAction } = render();
+    const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 });
+    q('[data-testid="session-item"][data-session-id="a"]').dispatchEvent(ev);
+    flushSync();
+    expect(ev.defaultPrevented).toBe(true);
+    await wait();
+    expect(menuItem("action-close-session")).toBeTruthy();
+    menuItem("action-close-session").click();
+    expect(onAction).toHaveBeenCalledWith("a", "close");
+  });
+
   it("an external terminal conversation is read-only: no Rename or Delete; Continue in TUI only once exited", async () => {
     const extId = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
     const ext = item(extId, "/home/u/web", "External", 1, "exited", { external: true, claudeSessionId: extId, terminalId: undefined });
@@ -268,6 +280,39 @@ describe("session limit", () => {
     search("job");
     expect(rows()).toHaveLength(12);
     expect(more()).toHaveLength(0);
+  });
+
+  it("a large search renders the first matches at once and mounts the rest as they scroll into view", () => {
+    type Entry = { target: Element; isIntersecting: boolean };
+    const observed: Element[] = [];
+    let notify: (entries: Entry[]) => void = () => {};
+    const FakeObserver = class {
+      constructor(cb: (entries: Entry[]) => void) {
+        notify = cb;
+      }
+      observe(el: Element) {
+        observed.push(el);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    try {
+      const { rows, search } = render({ ...only, list: many(120) });
+      search("job");
+      // The first screenful is in the DOM; every other match is a placeholder until it comes near the viewport.
+      expect(rows()).toHaveLength(20);
+      const placeholders = [...document.querySelectorAll<HTMLElement>("[data-lazy-row]")];
+      expect(placeholders).toHaveLength(100);
+      expect(observed.length).toBeGreaterThanOrEqual(100);
+      notify(placeholders.map((target) => ({ target, isIntersecting: true })));
+      flushSync();
+      expect(rows()).toHaveLength(120);
+      expect(document.querySelectorAll("[data-lazy-row]")).toHaveLength(0);
+      expect(more()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
