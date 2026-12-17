@@ -337,6 +337,26 @@ describe("transcript request and title", () => {
     expect(await s.mgr.transcript(id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.mgr.transcript("nope")).toMatchObject({ code: "session_not_found" });
   });
+
+  it("reads the transcript with the incremental file reader when configured for production", async () => {
+    const s = setup({ incrementalTranscripts: true });
+    const { id } = await created(s);
+    const own = String(s.row()["claudeSessionId"]);
+    const file = transcriptFile(join(s.dir, "projects"), REAL, own);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "Incremental title" } }),
+        JSON.stringify({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] } }),
+      ].join("\n") + "\n",
+      { mode: 0o600 },
+    );
+    const page = await s.mgr.transcript(id);
+    expect(page).toMatchObject({ parts: [expect.objectContaining({ type: "user_text" }), expect.objectContaining({ type: "assistant_text" })] });
+    expect((page as { title?: string }).title).toBe("Incremental title");
+    expect(s.mgr.list()[0]!.title).toBe("Incremental title");
+  });
 });
 
 // Review findings (M2 review): a fresh session must never adopt an older conversation/title; hookless drift must
