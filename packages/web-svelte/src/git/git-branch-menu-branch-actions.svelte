@@ -19,6 +19,10 @@
   const here = $derived(info?.checkedOut === "here");
   const noteText = $derived(info ? note(info, t) : undefined);
   const ROW = "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11";
+  const openPr = (url: string) => {
+    host.close?.();
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
 </script>
 
 {#snippet row(kind: Kind, label: string, argv: string[] | undefined, why: string | undefined, id: string, danger = false)}
@@ -54,6 +58,21 @@
     {@render row("push", t("sidebar.git.push"), info.push, info.why?.push, "branch-push")}
     {@render row("force", t("sidebar.git.forcePushMenu"), info.forcePush, info.why?.forcePush, "branch-force-push", true)}
     {@render row("pull", t("sidebar.git.pull"), info.pull, info.why?.pull, "branch-pull")}
+    {#if info.pullRequest}
+      {@const pr = info.pullRequest}
+      <Item
+        class={cn(ROW)}
+        disabled={busy || !!pr.why || !pr.url}
+        onclick={() => pr.url && openPr(pr.url)}
+        title={pr.why}
+        data-testid="branch-pull-request"
+      >
+        {#snippet children()}
+          <span>{t(pr.kind === "merge" ? "sidebar.git.createMergeRequest" : "sidebar.git.createPullRequest")}</span>
+          {#if pr.why}<span class="text-muted-foreground text-xs">{pr.why}</span>{/if}
+        {/snippet}
+      </Item>
+    {/if}
     {#if !here}
       <Sep />
       {@render row("merge", t("sidebar.git.mergeMenu", { current: cur }), info.merge, info.why?.merge, "branch-merge")}

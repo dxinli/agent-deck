@@ -48,7 +48,7 @@ Nếu bước tiếp theo lại dừng, banner vẫn còn và hiển thị "Dừ
 
 ## Merge và rebase {#merge-and-rebase}
 
-Mở menu nhánh của Đồ thị Git (menu Fetch, hoặc bấm chuột phải một nhãn nhánh): **Merge vào** *hiện tại*… và **Rebase** *hiện tại* **lên** *nhánh*…. Một hộp thoại cho biết điều sẽ xảy ra. Hủy thì không chạy gì. Xung đột làm thao tác dừng: xử lý ở Thay đổi (xem trên). Rebase ghi lại các commit của nhánh hiện tại.
+Mở menu nhánh của Đồ thị Git (bấm chuột phải một nhãn nhánh): **Merge vào** *hiện tại*… và **Rebase** *hiện tại* **lên** *nhánh*…. Một hộp thoại cho biết điều sẽ xảy ra. Hủy thì không chạy gì. Xung đột làm thao tác dừng: xử lý ở Thay đổi (xem trên). Rebase ghi lại các commit của nhánh hiện tại.
 
 Nhánh hiện tại không có mục Checkout, Merge hay Rebase. Một chặn tạm thời (ví dụ merge chưa xong) vô hiệu hóa mục đó và nói lý do.
 
@@ -58,9 +58,15 @@ Nhánh hiện tại không có mục Checkout, Merge hay Rebase. Một chặn t�
 
 ## Checkout và Smart checkout {#checkout-and-smart-checkout}
 
-**Checkout** trong menu nhánh chuyển nhánh ngay. Nhánh từ xa có mục **Checkout thành nhánh local mới**.
+**Checkout** trong menu nhánh chuyển nhánh ngay. Nhánh từ xa có mục **Checkout thành nhánh local mới**. Trong bộ chuyển nhánh của Đồ thị Git, bấm một nhánh cục bộ hoặc từ xa cũng chuyển ngay; nhánh từ xa trùng tên với một nhánh local thì chuyển sang nhánh local đó.
 
 Khi thay đổi local sẽ bị ghi đè, git từ chối và một hộp thoại đề nghị **Smart checkout**: nó stash thay đổi của bạn, checkout nhánh rồi áp lại chúng. Trạng thái staged không được giữ. File chưa theo dõi nằm vướng chỉ bị từ chối. Nếu việc áp lại dừng vì xung đột, nhánh vẫn đã được checkout và xung đột hiển thị trong Thay đổi. **Git: Smart checkout…** trong bảng lệnh làm đúng việc này ngay từ đầu.
+
+## Pull request {#pull-request}
+
+**Tạo pull request…** (GitLab: **Tạo merge request…**) trong menu Fetch của Đồ thị Git (nhánh hiện tại) hoặc trong menu chuột phải của một nhánh local mở trang tạo của kho mã trên nền tảng trong tab trình duyệt mới, với nhánh mặc định của remote làm base. Pull request được tạo trên trang của nền tảng.
+
+Mục này dùng được cho nhánh local đã push lên remote và không phải nhánh mặc định của remote. Nếu không, mục bị vô hiệu hóa kèm lý do: "No remote", "Unsupported host", "This is the default branch", "Push first" hoặc *N* commit chưa push. Hỗ trợ remote GitHub, GitLab, Bitbucket Cloud và Bitbucket Server/Data Center; chỉ pull request trong cùng kho mã.
 
 ## Stash {#stashes}
 

@@ -18,6 +18,8 @@ export type MenuSep = Component<Record<string, never>>;
 /** What BranchActions needs of a branch host (the popup passes a wrapper whose actions also close the popup). */
 export type BranchActionsHost = {
   readonly busy: boolean;
+  /** Closes the popup or menu that holds the actions, when there is one. */
+  close?: () => void;
   checkout: (ref: string, smart?: boolean) => void;
   pick: (kind: import("@web/git-branch-model.ts").Kind, info: import("@claude-ui/protocol").GitBranchInfo) => void;
   newBranch: (at?: string, label?: string) => void;

@@ -917,6 +917,8 @@ export type GitBranchInfo = {
   headHash?: string;
   merge?: string[];
   rebase?: string[];
+  /** The PR entry: opens the host's create page (`url`) for this branch; `why` when unavailable; `kind` picks the label (merge request on GitLab). */
+  pullRequest?: { kind: "pull" | "merge"; url?: string; why?: string };
   why?: { push?: string; forcePush?: string; pull?: string; merge?: string; rebase?: string };
 };
 /** `branch` null outside a git work tree. */

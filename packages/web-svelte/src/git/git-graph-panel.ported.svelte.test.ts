@@ -1052,6 +1052,29 @@ it("a local_changes refusal opens the Smart checkout dialog with git's text; Con
   expect(el.querySelector("[data-testid=graph-remote-result] [role=status]")!.textContent).toContain("applying your changes stopped on conflicts");
 });
 
+it("Create pull request in the branch menu opens the host page in a new tab; a blocked one is disabled with its reason", async () => {
+  const c = fake(withRefs());
+  const open = vi.spyOn(window, "open").mockImplementation(() => null);
+  try {
+    await mount(c);
+    branchInfo = () => infoMain({ checkedOut: undefined, pullRequest: { kind: "pull", url: "https://github.com/acme/web/compare/main...main?expand=1" } });
+    await menuAt(chip("refs/heads/main"));
+    const item = byId("branch-pull-request");
+    expect(collapse(item.textContent)).toBe("Create pull request…");
+    await act(async () => item.click());
+    expect(open).toHaveBeenCalledWith("https://github.com/acme/web/compare/main...main?expand=1", "_blank", "noopener,noreferrer");
+    await closeMenu();
+    branchInfo = () => infoMain({ checkedOut: undefined, pullRequest: { kind: "pull", why: "2 commits not pushed" } });
+    await menuAt(chip("refs/heads/main"));
+    expect(byId("branch-pull-request").hasAttribute("data-disabled")).toBe(true);
+    expect(collapse(byId("branch-pull-request").textContent)).toBe("Create pull request… 2 commits not pushed");
+    await act(async () => byId("branch-pull-request").click());
+    expect(open).toHaveBeenCalledTimes(1);
+  } finally {
+    open.mockRestore();
+  }
+});
+
 it("a remote chip offers only Checkout as new local branch, with no git.branch request", async () => {
   const c = fake(withRefs());
   await mount(c);
@@ -1236,16 +1259,27 @@ it("the branch popup focuses its search box, groups All branches, HEAD, Local, a
   expect(popupRows()).toEqual(["All branches", "HEAD (main)", "main", "Remote", "origin/main"]);
 });
 
-it("typing filters by substring (a search expands Remote) and highlights the match; Enter filters the graph", async () => {
+it("typing filters by substring (a search expands Remote) and highlights the match", async () => {
   const c = fake(history(3));
   await mount(c);
   await openPopup();
   await typeQuery("RIG");
   expect(popupRows()).toEqual(["origin/main"]);
   expect(byId("branch-popup-match").textContent).toBe("rig");
+});
+
+it("Enter on a filtered local branch checks it out and keeps the graph's display range", async () => {
+  branchCount = 3;
+  const c = fake(history(3));
+  await mount(c);
+  writeReply = async () => ({ written: { output: "", refs: "s2" } });
+  await openPopup();
+  await typeQuery("B1");
+  expect(popupRows()).toEqual(["b1"]);
   await press("Enter");
   await flush();
-  expect(c.sent.filter((m) => m.type === "git.log").at(-1)).toMatchObject({ ref: "refs/remotes/origin/main", skip: 0 });
+  expect(c.sent.filter((m) => m.type === "git.checkout")).toEqual([{ type: "git.checkout", cwd: "/p", ref: "refs/heads/b1" }]);
+  expect(c.sent.filter((m) => m.type === "git.log").at(-1)).toMatchObject({ ref: "HEAD" });
   await exited();
   expect(document.querySelector("[data-testid=branch-popup]")).toBeNull();
 });

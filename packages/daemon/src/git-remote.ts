@@ -2,7 +2,7 @@
 // started by a click, so the repository's hooks run like in a terminal; they never prompt for credentials.
 import { isAbsolute, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HARDEN, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@claude-ui/protocol";
+import { HARDEN, pullRequestPageOf, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@claude-ui/protocol";
 import type { GitBranchInfo, GitBranchResult } from "@claude-ui/protocol";
 import { ceilingEnv, gitDirsOf, gitOperation, gitRefs, isHash, real, topIn, WorktreeError } from "./git.ts";
 import { BATCH_SSH, runGit } from "./git-runner.ts";
@@ -131,23 +131,29 @@ async function remoteOp(top: string, verb: string, args: string[], env: NodeJS.P
 
 export type RemoteResult = { output: string; refs: string | null };
 
-/** Remote names and the user's own ssh command of the repository (`core.sshCommand`). */
-export async function remoteConfigOf(top: string): Promise<{ names: Set<string>; sshCommand: string; defaultRemote?: string }> {
+/** Remote names, their configured fetch URLs and the user's own ssh command of the repository (`core.sshCommand`). */
+export async function remoteConfigOf(top: string): Promise<{ names: Set<string>; urls: Map<string, string>; sshCommand: string; defaultRemote?: string }> {
   const base = { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" };
   const cfg = await local(top, ["config", "--get-regexp", "^(remote\\..+\\.url|core\\.sshcommand|branch\\.(main|master)\\.remote)$"], base);
   const names = new Set<string>();
+  const urls = new Map<string, string>();
   let sshCommand = "";
   const tracked: Record<string, string> = {};
   for (const line of cfg.out.split("\n").filter(Boolean)) {
     const sp = line.indexOf(" ");
     const key = sp < 0 ? line : line.slice(0, sp);
-    if (key.toLowerCase() === "core.sshcommand") sshCommand = line.slice(sp + 1);
-    else if (/^branch\.(main|master)\.remote$/i.test(key)) tracked[key.toLowerCase()] = line.slice(sp + 1);
-    else names.add(key.slice(7, -4));
+    const value = sp < 0 ? "" : line.slice(sp + 1);
+    if (key.toLowerCase() === "core.sshcommand") sshCommand = value;
+    else if (/^branch\.(main|master)\.remote$/i.test(key)) tracked[key.toLowerCase()] = value;
+    else {
+      const name = key.slice(7, -4);
+      names.add(name);
+      if (!urls.has(name)) urls.set(name, value);
+    }
   }
   // The remote of the default branch: its tracking remote, else origin.
   const defaultRemote = tracked["branch.main.remote"] ?? tracked["branch.master.remote"] ?? (names.has("origin") ? "origin" : undefined);
-  return { names, sshCommand, ...(defaultRemote && { defaultRemote }) };
+  return { names, urls, sshCommand, ...(defaultRemote && { defaultRemote }) };
 }
 
 export type RemoteOptions = { allowed: (p: string) => boolean; platform?: string };
@@ -191,7 +197,7 @@ export function checkedOutOf(worktree: string, top: string): string | undefined 
 }
 
 /** Everything the menu shows and the exact argv of each action, re-read from git. */
-export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEnv, remotes: Set<string>): Promise<GitBranchInfo> {
+export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEnv, remotes: Set<string>, urls?: Map<string, string>): Promise<GitBranchInfo> {
   const f = (...fields: string[]) => `--format=${fields.join(`%1f`)}%1e`;
   const rows = (out: string) => out.split(RS).map((r) => r.replace(/^\n/, "")).filter(Boolean).map((r) => r.split(US));
   const own = rows((await local(top, ["for-each-ref", f("%(refname)", "%(objectname)", "%(upstream)", "%(upstream:remotename)", "%(upstream:remoteref)", "%(push:remotename)", "%(worktreepath)"), "--", ref], env)).out).find((r) => r[0] === ref);
@@ -212,11 +218,18 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   const only = remotes.size === 1 ? [...remotes][0] : undefined;
   const remote = [pushRemote, upRemote !== "." ? upRemote : "", only, remotes.has("origin") ? "origin" : undefined].find((r) => r && remotes.has(r));
   const why: NonNullable<GitBranchInfo["why"]> = {};
+  let headBranch = ref.replace(/^refs\/heads\//, "");
+  let defaultBranch: string | undefined;
   if (!remote) {
     why.push = "No remote";
     why.forcePush = "No remote";
   } else {
     const remoteRef = upRemote === remote && upRef ? upRef : ref;
+    headBranch = remoteRef.replace(/^refs\/heads\//, "");
+    const defaultRef = symrefs.get(`refs/remotes/${remote}/HEAD`);
+    if (defaultRef?.startsWith(`refs/remotes/${remote}/`)) defaultBranch = defaultRef.slice(`refs/remotes/${remote}/`.length);
+    else if (remoteRefs.has(`refs/remotes/${remote}/main`)) defaultBranch = "main";
+    else if (remoteRefs.has(`refs/remotes/${remote}/master`)) defaultBranch = "master";
     const tracking = `refs/remotes/${remote}/${remoteRef.replace(/^refs\/heads\//, "")}`;
     info.remote = remote;
     info.remoteRef = remoteRef;
@@ -242,6 +255,16 @@ export async function branchInfo(top: string, ref: string, env: NodeJS.ProcessEn
   else if (info.checkedOut === "here") info.pull = [...HARDEN, "pull", "--no-recurse-submodules", "--no-rebase", "--ff-only", upRemote, upRef];
   else if (info.checkedOut) why.pull = `Checked out in ${info.checkedOut}: pull there`;
   else info.pull = [...HARDEN, "fetch", "--no-recurse-submodules", upRemote, `${upRef}:${ref}`];
+  // Pull request entry: browser page of the host, for a local branch pushed to its remote and not the remote's default branch.
+  const remoteUrl = info.remote ? urls?.get(info.remote) : undefined;
+  const page = remoteUrl ? pullRequestPageOf(remoteUrl, headBranch, defaultBranch) : undefined;
+  let prWhy: string | undefined;
+  if (!info.remote) prWhy = "No remote";
+  else if (!page) prWhy = "Unsupported host";
+  else if (defaultBranch && headBranch === defaultBranch) prWhy = "This is the default branch";
+  else if (!info.trackingHash) prWhy = "Push first";
+  else if ((info.ahead ?? 0) > 0) prWhy = `${info.ahead} ${info.ahead === 1 ? "commit" : "commits"} not pushed`;
+  info.pullRequest = page && !prWhy ? { kind: page.kind, url: page.url } : { kind: page?.kind ?? "pull", why: prWhy ?? "Unsupported host" };
   // Merge and rebase act on HEAD: what the menu showed of it (`headRef`, `headHash`) is checked again before the run.
   const head = (await local(top, ["rev-parse", "--verify", "-q", "HEAD"], env)).out;
   const headRef = (await local(top, ["symbolic-ref", "-q", "HEAD"], env)).out;
@@ -268,8 +291,8 @@ export async function gitBranch(cwd: string, ref: string, o: RemoteOptions): Pro
   const r = branchRef(ref);
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
-  const { names } = await remoteConfigOf(top);
-  return branchInfo(top, r, { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" }, names);
+  const { names, urls } = await remoteConfigOf(top);
+  return branchInfo(top, r, { ...process.env, ...(await ceilingEnv(top)), GIT_TERMINAL_PROMPT: "0" }, names, urls);
 }
 
 /** `argv`: the command the dialog showed; the daemon runs only what it computes again to the same words. */
@@ -283,9 +306,9 @@ async function writeOp(cwd: string, o: Write, verb: "push" | "pull"): Promise<Re
   const top = await topIn(cwd, o.allowed);
   if (!top) return null;
   return exclusive(top, async () => {
-    const { names, sshCommand } = await remoteConfigOf(top);
+    const { names, urls, sshCommand } = await remoteConfigOf(top);
     const env = await remoteEnv(top, sshCommand);
-    const info = await branchInfo(top, ref, env, names);
+    const info = await branchInfo(top, ref, env, names, urls);
     const x = ref.slice(11);
     if (o.local !== info.local) throw new WorktreeError("stale", `${x} moved since the menu opened: reopen it`);
     const shown = verb === "push" ? info.trackingHash : info.upstreamHash;

@@ -330,9 +330,7 @@ export default {
   "files.graph.fetchAll": "Fetch mọi remote",
   "files.graph.fetch": "Fetch",
   "files.graph.fetchMenu": "Thao tác nhánh",
-  "files.graph.fetchBranch": "Nhánh: {branch}",
-  "files.graph.chooseBranch": "Chọn một nhánh",
-  "files.graph.noBranchSelected": "Chưa chọn nhánh. Chọn một nhánh để xem thao tác.",
+  "files.graph.fetchDetached": "HEAD đang detached — hãy checkout một nhánh trước",
   // git-stash.tsx
   "files.graph.stashes": "Stash",
   "files.graph.stashPush": "Stash thay đổi…",

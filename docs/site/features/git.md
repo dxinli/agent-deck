@@ -48,7 +48,7 @@ If the next step stops again, the banner stays and says "Stopped on conflicts".
 
 ## Merge and rebase
 
-Open the branch menu of the Git graph (the Fetch dropdown, or a right click on a branch label): **Merge into** *current*… and **Rebase** *current* **onto** *branch*…. A dialog shows what will happen. Cancel runs nothing. A conflict stops the operation: resolve it in Changes (see above). A rebase rewrites the commits of the current branch.
+Open the branch menu of the Git graph (right-click a branch label): **Merge into** *current*… and **Rebase** *current* **onto** *branch*…. A dialog shows what will happen. Cancel runs nothing. A conflict stops the operation: resolve it in Changes (see above). A rebase rewrites the commits of the current branch.
 
 The current branch has no Checkout, Merge or Rebase item. A temporary block (for example an unfinished merge) disables the item and says why.
 
@@ -58,9 +58,15 @@ The current branch has no Checkout, Merge or Rebase item. A temporary block (for
 
 ## Checkout and Smart checkout
 
-**Checkout** in the branch menu switches at once. A remote branch offers **Checkout as new local branch**.
+**Checkout** in the branch menu switches at once. A remote branch offers **Checkout as new local branch**. In the Git graph's branch switcher, clicking a Local or Remote branch switches at once too; a remote branch with an existing local branch of the same name switches to that local branch.
 
 When local changes would be overwritten, git refuses and a dialog offers **Smart checkout**: it stashes your changes, checks out the branch and applies them again. The staged state is not kept. Untracked files in the way are only refused. If applying them stops on conflicts, the branch is still checked out and the conflicts show in Changes. **Git: Smart checkout…** in the command palette does the same from the start.
+
+## Pull request
+
+**Create pull request…** (GitLab: **Create merge request…**) in the Fetch dropdown of the Git graph (current branch) or in a local branch's context menu opens the hosted repository's create page in a new browser tab, with the remote's default branch as base. The request itself is created on the host page.
+
+It is available for a local branch that is pushed to its remote and is not that remote's default branch. Otherwise the item is disabled with the reason: "No remote", "Unsupported host", "This is the default branch", "Push first" or *N* commits not pushed. GitHub, GitLab, Bitbucket Cloud and Bitbucket Server/Data Center remotes are supported; same-repository pull requests only.
 
 ## Stashes
 

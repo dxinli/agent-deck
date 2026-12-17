@@ -1,13 +1,16 @@
 <script lang="ts">
-  // Branch popup of the Graph tab (docs/spec.md "Layout", Graph tab; IntelliJ parity): speed search over All branches, HEAD, Local and Remote;
-  // click or Enter filters the graph. Branch actions live in the Fetch split button's dropdown (git-fetch-menu.svelte) and the chip's context menu.
-  // `value`: "all", "HEAD" or a full ref (the Graph's branch filter); `branches`: full ref names, `head`: the current branch's full ref.
+  // Branch switcher of the Graph tab (docs/spec.md "Layout", Graph tab; IntelliJ parity): speed search over All branches, HEAD, Local and Remote;
+  // All branches and HEAD set the graph's display range; clicking a Local or Remote branch checks it out (a remote branch with an existing
+  // local branch of the same name switches to that local branch). Branch actions live in the Fetch split button's dropdown
+  // (git-fetch-menu.svelte) and the chip's context menu.
+  // `value`: "all" or "HEAD" (the Graph's display range); `branches`: full ref names, `head`: the current branch's full ref.
   // `headLabel`: the HEAD row's text ("HEAD (main)"); `label`: the trigger's text.
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import type { GitBranchResult } from "@claude-ui/protocol";
   import type { RequestError } from "@web/client.ts";
+  import { ALL, HEAD } from "@web/git-graph-panel-model.ts";
   import { cn } from "@web/lib/utils";
   import type { BranchAskAction } from "@web/panel-ask.ts";
   import { POPUP } from "@web/session-action.ts";
@@ -111,9 +114,27 @@
       open = true;
     },
   );
+  /** The local branch of the same name as a remote branch (`refs/remotes/origin/x/y` → `refs/heads/x/y`). */
+  const localOf = (ref: string) => {
+    const rest = ref.slice("refs/remotes/".length);
+    const slash = rest.indexOf("/");
+    return slash < 0 ? undefined : `refs/heads/${rest.slice(slash + 1)}`;
+  };
+  // Checkout keeps the graph's display range: All branches stays All branches; HEAD shows the new current branch.
+  const checkoutBranch = (r: Row) => {
+    if (host.busy) return;
+    const same = r.kind === "remote" ? localOf(r.value) : undefined;
+    const ref = same && branches.includes(same) ? same : r.value;
+    if (ref === head) return close();
+    const keep = value === ALL ? ALL : HEAD;
+    close();
+    if (keep !== value) onChange(keep);
+    host.checkout(ref);
+  };
   const choose = (r: Row) => {
     if (pick && (r.kind === "local" || r.kind === "remote")) return pickBranch(r.value);
     if (r.kind === "remotes") return void (remotesOpen = !remotesOpen);
+    if (r.kind === "local" || r.kind === "remote") return checkoutBranch(r);
     onChange(r.value);
     close();
   };

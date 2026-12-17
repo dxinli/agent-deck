@@ -303,6 +303,8 @@ export default {
   "sidebar.git.rebaseRunning": "Đang rebase lên {target}…",
   "sidebar.git.checkout": "Checkout",
   "sidebar.git.checkoutRemote": "Checkout thành nhánh local mới",
+  "sidebar.git.createPullRequest": "Tạo pull request…",
+  "sidebar.git.createMergeRequest": "Tạo merge request…",
   "sidebar.git.checkedOut": "Đã checkout {target}",
   "sidebar.git.checkedOutStopped": "Đã checkout {target}; áp lại thay đổi của bạn dừng vì xung đột",
   "sidebar.git.checkingOut": "Đang checkout {target}…",

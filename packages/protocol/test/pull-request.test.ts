@@ -1,6 +1,6 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
-import { isRemoteOf, jiraKeyInBranch, pullRequestOf, remoteRepoOf } from "../src/pull-request.ts";
+import { isRemoteOf, jiraKeyInBranch, pullRequestOf, pullRequestPageOf, remoteRepoOf } from "../src/pull-request.ts";
 
 describe("pullRequestOf", () => {
   it("Bitbucket Server: overview, commits and diff pages, any context path, personal repos", () => {
@@ -36,6 +36,40 @@ describe("remoteRepoOf / isRemoteOf", () => {
     expect(isRemoteOf(pr, "https://bitbucket.example.com/scm/TEAM/core-lib.git")).toBe(true);
     expect(isRemoteOf(pr, "ssh://git@bitbucket.example.com:7999/team/other-repo.git")).toBe(false);
     expect(isRemoteOf(pr, "https://other.example/scm/team/core-lib.git")).toBe(false);
+  });
+});
+
+describe("pullRequestPageOf", () => {
+  it("GitHub: compare page prefilled with base...head; without a base the head only; https, ssh and scp-like remotes", () => {
+    expect(pullRequestPageOf("https://github.com/acme/web.git", "feature/x", "main")).toEqual({ kind: "pull", url: "https://github.com/acme/web/compare/main...feature/x?expand=1" });
+    expect(pullRequestPageOf("git@github.com:acme/web.git", "feature", "main")).toEqual({ kind: "pull", url: "https://github.com/acme/web/compare/main...feature?expand=1" });
+    expect(pullRequestPageOf("ssh://git@github.com/acme/web.git", "feature")).toEqual({ kind: "pull", url: "https://github.com/acme/web/compare/feature?expand=1" });
+    // Userinfo never reaches the page URL.
+    expect(pullRequestPageOf("https://ann:xyz@github.com/acme/web.git", "feature", "main")?.url).toBe("https://github.com/acme/web/compare/main...feature?expand=1");
+  });
+  it("GitLab: merge request page with source and target branch; subgroups kept", () => {
+    expect(pullRequestPageOf("git@gitlab.com:grp/sub/app.git", "feat/x", "main")).toEqual({
+      kind: "merge",
+      url: "https://gitlab.com/grp/sub/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat%2Fx&merge_request%5Btarget_branch%5D=main",
+    });
+    expect(pullRequestPageOf("https://gitlab.com/grp/app", "feat")?.url).toBe("https://gitlab.com/grp/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat");
+  });
+  it("Bitbucket Cloud: new pull request with source and dest", () => {
+    expect(pullRequestPageOf("git@bitbucket.org:ws/app.git", "feat", "main")).toEqual({ kind: "pull", url: "https://bitbucket.org/ws/app/pull-requests/new?source=feat&dest=main" });
+    expect(pullRequestPageOf("https://bitbucket.org/ws/app.git", "feat")?.url).toBe("https://bitbucket.org/ws/app/pull-requests/new?source=feat");
+  });
+  it("Bitbucket Server: create page with refs, context path and personal repos; ssh remotes on port 7999", () => {
+    expect(pullRequestPageOf("https://ann@bitbucket.example.com/scm/TEAM/core-lib.git", "feat/x", "main")).toEqual({
+      kind: "pull",
+      url: "https://bitbucket.example.com/projects/TEAM/repos/core-lib/pull-requests?create&sourceBranch=refs%2Fheads%2Ffeat%2Fx&targetBranch=refs%2Fheads%2Fmain",
+    });
+    expect(pullRequestPageOf("https://host.example/bitbucket/scm/~ann/dots.git", "topic", "main")?.url).toBe(
+      "https://host.example/bitbucket/users/ann/repos/dots/pull-requests?create&sourceBranch=refs%2Fheads%2Ftopic&targetBranch=refs%2Fheads%2Fmain",
+    );
+    expect(pullRequestPageOf("ssh://git@bitbucket.example.com:7999/proj/web-app.git", "topic")?.url).toBe("https://bitbucket.example.com/projects/proj/repos/web-app/pull-requests?create&sourceBranch=refs%2Fheads%2Ftopic");
+  });
+  it("unsupported hosts, local remotes and missing repository parts are undefined", () => {
+    for (const remote of ["/srv/git/o.git", "https://git.example.com/o/r.git", "https://github.com/onlyone", "file:///tmp/r.git"]) expect(pullRequestPageOf(remote, "feat", "main")).toBeUndefined();
   });
 });
 
