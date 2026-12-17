@@ -92,6 +92,26 @@ describe("TUI actions in the shell", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.rename", sessionId: row.id, name: "Sprint notes" }));
   });
 
+  it("a name typed in the launch block names the TUI session", async () => {
+    page = renderApp();
+    await settle();
+    await newSessionIn("/p/demo");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-name-toggle"]')!.click();
+    flushSync();
+    await settle(0);
+    const input = document.querySelector<HTMLInputElement>('[data-testid="tui-launch-name"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Launch notes");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle(0);
+    expect(document.querySelector('[data-testid="tui-launch-title"]')?.textContent).toBe("Launch notes");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Launch notes" }));
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.rename", sessionId: row.id, name: "Launch notes" }));
+  });
+
   it("Rename sends tui.rename with the title as `name`", async () => {
     page = renderApp();
     await settle();

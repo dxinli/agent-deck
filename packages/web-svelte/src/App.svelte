@@ -263,15 +263,15 @@
               {/if}
             </div>
             {@render mainExtra?.()}
+            {#if empty}
+              <div class={`${CARD} flex-1`} data-testid="empty-main">
+                <div class="m-auto text-muted-foreground">{t("app.main.openOrCreate")}</div>
+              </div>
+            {/if}
             {#if !left}
               {@render resizer()}
               {@render sideCol()}
               {@render sideDropStrip?.()}
-            {/if}
-            {#if empty}
-              <div class={`${CARD} flex-1`}>
-                <div class="m-auto text-muted-foreground">{t("app.main.openOrCreate")}</div>
-              </div>
             {/if}
           {/if}
         </main>

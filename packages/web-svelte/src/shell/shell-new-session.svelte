@@ -35,12 +35,13 @@
     }}
     onNewWorktree={(p, branch) => app.actions.newWorktree(p, branch)}
     draftTitle={app.send.draftTitle}
+    onDraftTitle={(title) => (app.send.draftTitle = title)}
     worktreeJob={job?.project === projectOf(app.send.draftProject ?? "", app.conn.worktrees) ? job : undefined}
     onOpenProject={() => (app.actions.openingProject = "open")}
     onNewProject={() => (app.actions.openingProject = "new")}
     onCloneRepo={() => (app.actions.openingProject = "clone")}
     onOpenPath={() => (app.paneTab.pathDialog = { value: "" })}
-    onStart={(cwd) => app.send.createSession(cwd, { name: app.send.draftTitle })}
+    onStart={(cwd, opts) => app.send.createSession(cwd, opts ?? {})}
     bind:inputRef={app.send.newPrompt}
     connected={app.conn.connected}
     {projectAllow}

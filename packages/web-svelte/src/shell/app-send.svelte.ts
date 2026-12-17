@@ -34,7 +34,7 @@ export function createSend(app: App): SendSlice {
   async function createSession(cwd: string, opts: { name?: string } = {}) {
     setError(undefined);
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
-    const title = opts.name ?? draftTitle;
+    const title = (opts.name ?? draftTitle)?.trim() || undefined;
     const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: title || baseName(cwd), cwd });
     if (title) {
       draftTitle = undefined;
