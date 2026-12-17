@@ -416,6 +416,32 @@ describe("M2 review findings", () => {
     expect(s.mgr.list()[0]!.title).toBe("NEW TITLE");
   });
 
+  it("a continued-in fork moves the row to the new transcript even while its old CLI still holds the source", { tags: ["regression"] }, async () => {
+    let continued = false;
+    const s = setup({
+      transcript: {
+        newestFor: async () => OLD,
+        newestHeldFor: async () => NEW,
+        // The pane's CLI still holds the finalized source after the background job forked it.
+        heldBy: async () => true,
+        heldByAny: async () => false,
+        continuedIn: async (_cwd, id) => (continued && id === OLD ? NEW : undefined),
+      },
+      driftMs: 25,
+      mainOf: readJsonl,
+    });
+    const { id, token } = await created(s);
+    const oldFile = writeTranscript(s.dir, OLD, [userText("u1", "OLD TITLE")]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, transcript_path: oldFile, source: "startup" }));
+    expect(s.row()["claudeSessionId"]).toBe(OLD);
+    writeTranscript(s.dir, NEW, [userText("u2", "NEW TITLE")]);
+    continued = true;
+    await vi.waitFor(() => expect(s.row()["claudeSessionId"]).toBe(NEW), { timeout: 2_000 });
+    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    // The panel now reads the continuation's file, not the finalized source.
+    expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("NEW TITLE");
+  });
+
   it("the display-only card expires after its TTL as timeout and keeps needs_input (the TUI dialog may still be open)", async () => {
     const s = setup({ cardTtlMs: 30 });
     const { id, token } = await created(s);

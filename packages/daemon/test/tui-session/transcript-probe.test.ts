@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -172,6 +172,29 @@ describe("the probe's heldBy (drift detection)", () => {
   it("newestFor is the probe's folder read", async () => {
     const probe = createTranscriptProbe({ projectsDir: projects([[A, 1000], [B, 2000]]), claudeDir: claudeDirWith([]) });
     expect(await probe.newestFor(CWD)).toBe(B);
+  });
+});
+
+describe("continuedIn (the CLI's background fork)", () => {
+  it("follows the chain to the last existing transcript; a missing target leaves the source as the conversation", { tags: ["regression"] }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tui-continued-"));
+    const folder = join(dir, projectFolder(CWD));
+    mkdirSync(folder, { recursive: true });
+    const write = (id: string, continuedIn?: string) => {
+      const user = JSON.stringify({ type: "user", sessionId: id, uuid: "u1", message: { role: "user", content: "hi" } });
+      const link = continuedIn ? "\n" + JSON.stringify({ type: "continued-in", continuedInSessionId: continuedIn }) : "";
+      writeFileSync(join(folder, `${id}.jsonl`), `${user}${link}\n`);
+    };
+    write(A, B);
+    write(B, C);
+    write(C);
+    const probe = createTranscriptProbe({ projectsDir: dir, claudeDir: claudeDirWith([]) });
+    expect(await probe.continuedIn!(CWD, A)).toBe(C);
+    expect(await probe.continuedIn!(CWD, C)).toBeUndefined();
+    rmSync(join(folder, `${C}.jsonl`));
+    expect(await probe.continuedIn!(CWD, A)).toBe(B);
+    rmSync(join(folder, `${B}.jsonl`));
+    expect(await probe.continuedIn!(CWD, A)).toBeUndefined();
   });
 });
 

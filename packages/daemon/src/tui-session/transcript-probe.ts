@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
+import { continuedInOf, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
 import { cliHolders } from "../transcript.ts";
 
 /** One transcript file's ordering keys: its id, mtime, size and creation time (the CLI rewrites one file per session). */
@@ -122,6 +122,12 @@ export type TranscriptProbe = {
    * used. Undefined when no holder reports one (no holder, a CLI older than the field).
    */
   holderStatus?(claudeSessionId: string, pid?: number): "busy" | "waiting" | "idle" | undefined;
+  /**
+   * The Claude Session ID this conversation continues into (`continued-in` rows, followed to the last existing transcript).
+   * The CLI writes one when a background job forks the conversation into a new session ID: the same conversation, now in
+   * that file. Undefined when it never continued or the target file is missing.
+   */
+  continuedIn?(cwd: string, claudeSessionId: string): Promise<string | undefined>;
 };
 
 /** The default probe: `~/.claude/projects` for the transcripts, `~/.claude/sessions/<pid>.json` for the live CLI holders. */
@@ -151,6 +157,17 @@ export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir:
       if (statuses.includes("busy")) return "busy";
       if (statuses.includes("waiting")) return "waiting";
       return "idle";
+    },
+    continuedIn: async (cwd, id) => {
+      let at = id;
+      const seen = new Set([id]);
+      for (;;) {
+        const next = await continuedInOf(projectsDir, cwd, at);
+        if (!next || seen.has(next) || !existsSync(transcriptFile(projectsDir, cwd, next))) break;
+        seen.add(next);
+        at = next;
+      }
+      return at === id ? undefined : at;
     },
   };
 }
