@@ -12,7 +12,9 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
   import LockIcon from "@lucide/svelte/icons/lock";
+  import SearchIcon from "@lucide/svelte/icons/search";
   import SquarePenIcon from "@lucide/svelte/icons/square-pen";
+  import XIcon from "@lucide/svelte/icons/x";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { cn } from "@web/lib/utils";
   import type { CleanupScope } from "@web/cleanup.ts";
@@ -120,7 +122,22 @@
   let tags = $state.raw<FilterTag[]>([]);
   let text = $state("");
   const query = $derived<ParsedQuery>({ tags, text: text.trim() });
+  let searchOpen = $state(false);
   let searchEl = $state<HTMLInputElement | null>(null);
+  let searchButton = $state<HTMLButtonElement | null>(null);
+  async function openSearch() {
+    searchOpen = true;
+    await tick();
+    searchEl?.focus();
+  }
+  async function closeSearch(restoreFocus = true) {
+    searchOpen = false;
+    tags = [];
+    text = "";
+    if (!restoreFocus) return;
+    await tick();
+    searchButton?.focus();
+  }
   // A long scroll through the list, then 200 ms of stillness, suggests the search box.
   let scrolls: { t: number; top: number }[] = [];
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,15 +146,17 @@
     const at = Date.now();
     scrolls = [...scrolls.filter((x) => at - x.t <= 10_000), { t: at, top: el.scrollTop }];
     clearTimeout(stopTimer);
-    stopTimer = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls, Date.now(), el.clientHeight), empty: !text && !tags.length }, () => searchEl?.focus()), 200);
+    stopTimer = setTimeout(() => offer("searchSessions", { far: scrolledFar(scrolls, Date.now(), el.clientHeight), empty: !text && !tags.length }, () => void openSearch()), 200);
   };
   $effect(() => () => clearTimeout(stopTimer));
-  const applySearch = () => {
+  const applySearch = async () => {
     if (!search) return;
     const p = parseSessionQuery(search.text);
     const next = p.text ? `${p.text} ` : "";
     tags = p.tags.reduce(addTag, [] as FilterTag[]);
     text = next;
+    searchOpen = true;
+    await tick();
     const input = searchEl;
     input?.focus();
     input?.setSelectionRange(next.length, next.length);
@@ -147,7 +166,7 @@
   const searchSeq = $derived(search?.seq);
   $effect(() => {
     void searchSeq;
-    untrack(applySearch);
+    untrack(() => void applySearch());
   });
   let view = $state.raw<SidebarView>(loadSidebarView());
   const setView = (patch: Partial<SidebarView>) => {
@@ -387,27 +406,52 @@
 </script>
 
 {#snippet header()}
-  <div class="flex h-7 items-center gap-1 pl-1.5 max-md:h-11">
+  <div class="flex min-h-7 items-center gap-1 pl-1.5 max-md:min-h-11">
     <!-- The folder icon is the header's title action, in place of the "Projects" label; the list controls stay right. -->
     <IconButton label={t("sidebar.openProject")} onClick={onOpenProject} testId="open-project">
       <FolderPlusIcon />
     </IconButton>
-    <div class="min-w-0 flex-1"></div>
-    <div class="flex shrink-0 items-center gap-0.5">
-      {#if projects.length}
-        {#if !view.alwaysSelect}
-          <IconButton label={t(known ? "sidebar.selectActive" : "sidebar.selectActiveNone")} disabled={!known} onClick={() => revealActive(true)} testId="sidebar-select-active">
-            <LocateFixedIcon />
-          </IconButton>
-        {/if}
-        {#if !isNarrow.current}
-          <IconButton label={`${t(allExpanded ? "sidebar.collapseAll" : "sidebar.expandAll")}${treeHint}`} disabled={searching} onClick={toggleAll} testId="sidebar-toggle-all">
-            {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if}
-          </IconButton>
-        {/if}
-        <SidebarOptions {view} onView={setView} {canMerge} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} />
+    {#if projects.length}
+      {#if searchOpen}
+        <SessionSearch
+          {tags}
+          {text}
+          {values}
+          bind:inputRef={searchEl}
+          onChange={(next, to) => {
+            tags = next;
+            text = to;
+          }}
+          onClose={() => void closeSearch()}
+          onDismiss={() => void closeSearch(false)}
+        />
+        <IconButton label={t("sidebar.closeSearch")} onClick={() => void closeSearch()} testId="sidebar-search-close">
+          <XIcon />
+        </IconButton>
+      {:else}
+        <IconButton bind:ref={searchButton} label={t("sidebar.searchSessions")} onClick={openSearch} testId="sidebar-search-toggle">
+          <SearchIcon />
+        </IconButton>
       {/if}
-    </div>
+    {/if}
+    <div class="min-w-0 flex-1"></div>
+    {#if !searchOpen}
+      <div class="flex shrink-0 items-center gap-0.5">
+        {#if projects.length}
+          {#if !view.alwaysSelect}
+            <IconButton label={t(known ? "sidebar.selectActive" : "sidebar.selectActiveNone")} disabled={!known} onClick={() => revealActive(true)} testId="sidebar-select-active">
+              <LocateFixedIcon />
+            </IconButton>
+          {/if}
+          {#if !isNarrow.current}
+            <IconButton label={`${t(allExpanded ? "sidebar.collapseAll" : "sidebar.expandAll")}${treeHint}`} disabled={searching} onClick={toggleAll} testId="sidebar-toggle-all">
+              {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if}
+            </IconButton>
+          {/if}
+          <SidebarOptions {view} onView={setView} {canMerge} onExpand={expandAll} onCollapse={collapseAll} {treeHint} narrow={isNarrow.current} />
+        {/if}
+      </div>
+    {/if}
   </div>
 {/snippet}
 
@@ -480,18 +524,6 @@
 {:else}
   <div class="flex min-h-0 flex-col gap-2">
     {@render header()}
-    <div class="flex items-center gap-1 max-md:gap-2">
-      <SessionSearch
-        {tags}
-        {text}
-        {values}
-        bind:inputRef={searchEl}
-        onChange={(next, to) => {
-          tags = next;
-          text = to;
-        }}
-      />
-    </div>
     {#if filtering}
       <p class="flex items-center gap-2 px-1.5 text-muted-foreground text-xs max-md:min-h-11" data-testid="needs-attention-chip">
         <span>{t("sidebar.needsAttentionChip", { count: filtered!.hiddenTotal })}</span>

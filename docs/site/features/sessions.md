@@ -16,7 +16,7 @@ On a wide screen (1024px and up), the New session tab already shows the project'
 
 ## How to find a session
 
-- Type in **Search sessions** at the top of the sidebar. It matches title, project and branch.
+- Click the search icon at the top of the sidebar (right of Open project) to show the search box. It matches title, project and branch.
 - Type `@` to filter: project, side, branch, engine, status. Pick a filter, then a value; it becomes a chip. Different filters combine with AND, values of one filter with OR. Typing `@project=my-app` works too.
 - To search inside messages, open the [command palette](palette) (<kbd>Ctrl</kbd>+<kbd>K</kbd>) and type.
 - Type `/resume` in the prompt box to search the sessions of the current project; it fills a project chip.

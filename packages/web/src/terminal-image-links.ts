@@ -4,6 +4,21 @@
 /** One placeholder on a terminal line: the paste number N and the cell columns [start, end) it covers (ASCII, so string indexes equal columns). */
 export type TerminalImageLink = { n: number; start: number; end: number };
 
+/** One xterm buffer cell: the characters it shows and its column width (2 for a wide character, 0 for its trailing half). */
+export type TerminalCell = { chars: string; width: number };
+
+/**
+ * A line's cells as text one character per cell column: single-column printable ASCII stays, wide and other characters
+ * become a filler. Scanning this line with `imageLinksOnLine` gives cell columns even after CJK/emoji text.
+ */
+export function imageLineFromCells(cells: readonly TerminalCell[]): string {
+  const out = Array<string>(cells.length).fill("\0");
+  cells.forEach((cell, x) => {
+    if (cell.width === 1 && cell.chars.length === 1 && cell.chars.charCodeAt(0) < 0x80) out[x] = cell.chars;
+  });
+  return out.join("");
+}
+
 const PLACEHOLDER = /\[Image #(\d+)\]/g;
 
 /** Every `[Image #N]` placeholder on one terminal line, left to right. N is a positive integer. */

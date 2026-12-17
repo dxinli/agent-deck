@@ -89,6 +89,7 @@ export default {
   "sidebar.noProjects": "Chưa có dự án. Thêm thư mục dự án để bắt đầu phiên.",
   "sidebar.addProject": "Thêm dự án",
   "sidebar.searchSessions": "Tìm phiên",
+  "sidebar.closeSearch": "Đóng tìm kiếm",
   "sidebar.searchSessionsAria": "Tìm phiên theo tiêu đề, dự án hoặc nhánh; gõ @ để lọc",
   "sidebar.filter.thisMachine": "Máy này",
   "sidebar.filter.status.running": "đang chạy",

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { imageLinkAt, imageLinksOnLine } from "./terminal-image-links.ts";
+import { imageLineFromCells, imageLinkAt, imageLinksOnLine } from "./terminal-image-links.ts";
 
 describe("terminal image placeholders", () => {
   it("finds every [Image #N] on a line, with its cell columns", () => {
@@ -16,6 +16,20 @@ describe("terminal image placeholders", () => {
     expect(imageLinksOnLine("[Image #0]")).toEqual([]);
     expect(imageLinksOnLine("[image #1] [Image 1] Image #1")).toEqual([]);
     expect(imageLinksOnLine("")).toEqual([]);
+  });
+
+  it("maps wide characters before the placeholder to their two cell columns", () => {
+    const cells = [
+      { chars: "功", width: 2 },
+      { chars: "", width: 0 },
+      { chars: "能", width: 2 },
+      { chars: "", width: 0 },
+      { chars: " ", width: 1 },
+      ...[..."[Image #1]"].map((chars) => ({ chars, width: 1 })),
+    ];
+    expect(imageLinksOnLine(imageLineFromCells(cells))).toEqual([{ n: 1, start: 5, end: 15 }]);
+    expect(imageLinkAt(imageLineFromCells(cells), 5)).toMatchObject({ n: 1 });
+    expect(imageLinkAt(imageLineFromCells(cells), 4)).toBeUndefined();
   });
 
   it("hits only the cells of the placeholder", () => {

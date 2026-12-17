@@ -4,6 +4,7 @@
   import type { Worktree } from "@claude-ui/protocol";
   import { branchFolder, branchNameError, normalizeBranchName } from "@claude-ui/protocol";
   import { lastSegment } from "@web/app-shell.ts";
+  import { isImeKey } from "@web/ime.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -26,24 +27,46 @@
     onCwd: (cwd: string) => void;
     onNewWorktree?: (project: string, branch?: string) => Promise<string | undefined> | void;
     draftTitle?: string;
+    onDraftTitle?: (title: string | undefined) => void;
     worktreeJob?: { error?: string };
     onOpenProject: () => void;
     onNewProject: () => void;
     onCloneRepo: () => void;
     onOpenPath?: () => void;
-    onStart: (cwd: string) => Promise<void>;
+    onStart: (cwd: string, opts?: { name?: string }) => Promise<void>;
     inputRef?: HTMLElement | null;
     connected?: boolean;
     projectAllow?: (cwd: string) => { ok: true; reason?: undefined } | { ok: false; reason: string };
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, onDraftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
 
   const project = $derived(cwd ? projectOf(cwd, worktrees) : "");
   const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
   const NEW_WT = "\0worktree";
   const creating = $derived(worktreeJob && !worktreeJob.error);
+
+  let namingSession = $state(false);
+  let nameInput = $state<HTMLInputElement | null>(null);
+  let nameBefore = "";
+  let nameDone = false;
+  const sessionTitle = $derived(draftTitle?.trim() || t("tui.launchTitle"));
+  async function openNameSession() {
+    nameBefore = draftTitle ?? "";
+    nameDone = false;
+    namingSession = true;
+    await tick();
+    nameInput?.focus();
+    nameInput?.select();
+  }
+  function finishNameSession(raw: string, cancel = false) {
+    if (nameDone) return;
+    nameDone = true;
+    namingSession = false;
+    const next = cancel ? nameBefore.trim() : raw.trim();
+    if ((next || undefined) !== (draftTitle?.trim() || undefined)) onDraftTitle?.(next || undefined);
+  }
 
   let namingWt = $state(false);
   let wtName = $state("");
@@ -122,7 +145,10 @@
     tuiError = undefined;
     tuiStarting = true;
     try {
-      await onStart(at);
+      const name = draftTitle?.trim() || undefined;
+      if (name) await onStart(at, { name });
+      else await onStart(at);
+      namingSession = false;
     } catch (e) {
       tuiError = (e as Error).message;
     } finally {
@@ -154,8 +180,43 @@
       }}
     >
       <div class="flex items-center gap-2">
-        <TerminalIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
-        <h2 class="select-none font-medium text-sm">{t("tui.launchTitle")}</h2>
+        <button
+          type="button"
+          class="-m-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={t("sidebar.sessionTitle")}
+          title={t("sidebar.sessionTitle")}
+          onclick={openNameSession}
+          data-testid="tui-launch-name-toggle"
+        >
+          <TerminalIcon aria-hidden="true" class="size-4 shrink-0" />
+        </button>
+        {#if namingSession}
+          <input
+            bind:this={nameInput}
+            value={draftTitle ?? ""}
+            oninput={(e) => onDraftTitle?.(e.currentTarget.value || undefined)}
+            onblur={(e) => finishNameSession(e.currentTarget.value)}
+            onkeydown={(e) => {
+              if (isImeKey(e)) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                finishNameSession(e.currentTarget.value);
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                finishNameSession(e.currentTarget.value, true);
+              }
+            }}
+            placeholder={t("tui.launchTitle")}
+            aria-label={t("sidebar.sessionTitle")}
+            maxlength={200}
+            class="h-7 min-w-0 flex-1 rounded-sm bg-background px-1 font-medium text-sm outline-none ring-2 ring-ring"
+            data-testid="tui-launch-name"
+          />
+        {:else}
+          <h2 class="min-w-0 truncate select-none font-medium text-sm" data-testid="tui-launch-title">{sessionTitle}</h2>
+        {/if}
       </div>
       <p class="select-none text-muted-foreground text-sm" data-testid="tui-launch-hint">
         {cwd ? t("tui.launchHint", { place: worktreeName(cwd, worktrees) ?? projectName(cwd) }) : t("app.main.openProjectToStart")}
