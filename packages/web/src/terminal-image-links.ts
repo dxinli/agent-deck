@@ -8,13 +8,17 @@ export type TerminalImageLink = { n: number; start: number; end: number };
 export type TerminalCell = { chars: string; width: number };
 
 /**
- * A line's cells as text one character per cell column: single-column printable ASCII stays, wide and other characters
- * become a filler. Scanning this line with `imageLinksOnLine` gives cell columns even after CJK/emoji text.
+ * A line's cells as text one character per cell column: single-column printable ASCII stays, an empty cell is a blank
+ * (xterm paints it as one; the CLI writes `[Image`, skips a cell and writes `#N]`, so that gap is empty, not a space),
+ * and wide or other characters become a filler. Scanning this line with `imageLinksOnLine` gives cell columns even after
+ * CJK/emoji text.
  */
 export function imageLineFromCells(cells: readonly TerminalCell[]): string {
   const out = Array<string>(cells.length).fill("\0");
   cells.forEach((cell, x) => {
-    if (cell.width === 1 && cell.chars.length === 1 && cell.chars.charCodeAt(0) < 0x80) out[x] = cell.chars;
+    if (cell.width !== 1) return;
+    if (cell.chars === "") out[x] = " ";
+    else if (cell.chars.length === 1 && cell.chars.charCodeAt(0) < 0x80) out[x] = cell.chars;
   });
   return out.join("");
 }

@@ -140,6 +140,23 @@ describe("session list", () => {
     expect(onOpenProject).toHaveBeenCalled();
   });
 
+  it("right-clicking another row closes the context menu that was open", async () => {
+    const { q, click, onRemove } = render();
+    const openMenu = (cwd: string) => {
+      q(`[data-cwd="${cwd}"] h3`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      flushSync();
+    };
+    openMenu("/home/u/web");
+    openMenu("/home/u/api");
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+    const menus = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu"]')];
+    expect(menus).toHaveLength(1);
+    // The one left is the second row's: its Remove removes the api project.
+    click(menus[0]!.querySelector<HTMLElement>('[data-testid="group-menu-remove"]')!);
+    expect(onRemove).toHaveBeenCalledWith("/home/u/api");
+  });
+
   it("with no projects it offers Open project", () => {
     const { q, click, onOpenProject } = render({ projects: [] });
     expect(document.body.textContent).toContain("No projects yet");

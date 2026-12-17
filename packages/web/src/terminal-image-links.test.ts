@@ -32,6 +32,18 @@ describe("terminal image placeholders", () => {
     expect(imageLinkAt(imageLineFromCells(cells), 4)).toBeUndefined();
   });
 
+  it("reads a skipped empty cell inside the placeholder as the space between Image and #N", () => {
+    // The CLI jumps over one cell between `[Image` and `#10]`: the cell holds no characters, and xterm paints it blank.
+    const cells = [
+      ...[..."x "].map((chars) => ({ chars, width: 1 })),
+      ...[..."[Image"].map((chars) => ({ chars, width: 1 })),
+      { chars: "", width: 1 },
+      ...[..."#10]"].map((chars) => ({ chars, width: 1 })),
+    ];
+    expect(imageLinksOnLine(imageLineFromCells(cells))).toEqual([{ n: 10, start: 2, end: 13 }]);
+    expect(imageLinkAt(imageLineFromCells(cells), 8)).toMatchObject({ n: 10 });
+  });
+
   it("hits only the cells of the placeholder", () => {
     const line = "x [Image #4] y";
     expect(imageLinkAt(line, 0)).toBeUndefined();
