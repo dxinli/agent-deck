@@ -17,7 +17,7 @@
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
   import { TERMINAL_FONT, loadTerminalFont, terminalFontSettled } from "@web/terminal-font.ts";
   import { inputParts } from "@web/terminal-panel-model.ts";
-  import { imageLinkAt, imageLinksOnLine, type TerminalImageLink } from "@web/terminal-image-links.ts";
+  import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { isSoftwareWebgl } from "@web/webgl.ts";
@@ -134,6 +134,20 @@
     for (let x = 0; x < tm.cols; x++) s += line.getCell(x)?.getChars() ?? "";
     return s.trimEnd();
   };
+  /** The line as cell columns (`imageLineFromCells`): a wide character before `[Image #N]` must not shift its box left. */
+  const imageLine = (tm: Terminal, y: number): string => {
+    const line = tm.buffer.active.getLine(y);
+    if (!line) return "";
+    const cells: TerminalCell[] = [];
+    let hasChars = false;
+    for (let x = 0; x < tm.cols; x++) {
+      const cell = line.getCell(x);
+      const chars = cell?.getChars() ?? "";
+      if (chars) hasChars = true;
+      cells.push({ chars, width: cell?.getWidth() ?? 1 });
+    }
+    return hasChars ? imageLineFromCells(cells) : lineText(tm, y);
+  };
   const refreshImageBoxes = () => {
     const tm = term?.t;
     if (!imageSrc || !tm) {
@@ -146,7 +160,7 @@
     const viewportY = tm.buffer.active.viewportY;
     for (let row = 0; row < tm.rows; row++) {
       const y = viewportY + row;
-      for (const link of imageLinksOnLine(lineText(tm, y))) found.push({ row, y, link });
+      for (const link of imageLinksOnLine(imageLine(tm, y))) found.push({ row, y, link });
     }
     if (!found.length) {
       if (imageBoxes.length) imageBoxes = [];
@@ -191,7 +205,7 @@
     const row = Math.floor(((clientY - screen.top) / screen.height) * tm.rows);
     if (col < 0 || col >= tm.cols || row < 0 || row >= tm.rows) return undefined;
     const y = tm.buffer.active.viewportY + row;
-    const link = imageLinkAt(lineText(tm, y), col);
+    const link = imageLinkAt(imageLine(tm, y), col);
     if (!link) return undefined;
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;

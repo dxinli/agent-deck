@@ -58,6 +58,44 @@ describe("the TUI launch block", () => {
     expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/b");
   });
 
+  it("the terminal icon turns the title into a name field, and Start sends the typed session name", async () => {
+    const onStart = vi.fn(async () => {});
+    const onDraftTitle = vi.fn();
+    const { byTestId, rerender } = await render({ onStart, onDraftTitle });
+    await act(async () => byTestId("tui-launch-name-toggle")!.click());
+    const input = byTestId("tui-launch-name") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    await act(async () => {
+      input.value = "Sprint notes";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onDraftTitle).toHaveBeenLastCalledWith("Sprint notes");
+    await rerender({ draftTitle: "Sprint notes" });
+    await key(input, { key: "Enter" });
+    expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { name: "Sprint notes" });
+  });
+
+  it("Escape closes the name field and restores the previous draft title", async () => {
+    const onDraftTitle = vi.fn();
+    const { byTestId, rerender } = await render({ draftTitle: "Old name", onDraftTitle });
+    await act(async () => byTestId("tui-launch-name-toggle")!.click());
+    const input = byTestId("tui-launch-name") as HTMLInputElement;
+    await act(async () => {
+      input.value = "Draft";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await rerender({ draftTitle: "Draft" });
+    await key(input, { key: "Escape" });
+    expect(onDraftTitle).toHaveBeenLastCalledWith("Old name");
+    expect(byTestId("tui-launch-name")).toBeNull();
+    await rerender({ draftTitle: "Old name" });
+    expect(byTestId("tui-launch-title")?.textContent).toBe("Old name");
+  });
+
   it("a failed start shows the daemon's message under the block; changing project clears it", async () => {
     const { byTestId, rerender } = await render({ onStart: () => Promise.reject(new Error("claude_missing: Claude Code CLI is not installed")) });
     await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
@@ -131,11 +169,12 @@ describe("project and worktree pickers", () => {
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature/login-form");
   });
 
-  it("Create starts the TUI session in the new worktree once creation succeeds", async () => {
+  it("Create starts the TUI session in the new worktree once creation succeeds, keeping the session name", async () => {
     const onStart = vi.fn(async () => {});
     const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feat-x");
     const { byTestId } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
+      draftTitle: "Sprint notes",
       onNewWorktree,
       onStart,
     });
@@ -149,7 +188,7 @@ describe("project and worktree pickers", () => {
     await act(async () => byTestId("new-worktree-name-create")!.click());
     await settle();
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
-    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x");
+    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes" });
   });
 
   it("a failed worktree create does not start a TUI session", async () => {

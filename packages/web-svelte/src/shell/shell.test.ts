@@ -80,6 +80,14 @@ it.each<[ConnectionStatus, string]>([
   expect(badge.textContent?.trim().toLowerCase()).toContain(text.toLowerCase().split(" ")[0]);
 });
 
+it("with no session open the empty card sits left of the right side panel", () => {
+  const el = render(App, { empty: true, mainShown: false, panelHost: true, panelTarget: true });
+  const empty = el.querySelector('[data-testid="empty-main"]')!;
+  const side = el.querySelector('[data-testid="side-panel"]')!;
+  expect(empty.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(empty.parentElement).toBe(side.closest("main"));
+});
+
 it("the app shell mounts without props and keeps the test ids", () => {
   const el = render(App, {});
   for (const id of ["titlebar", "sidebar", "work-area", "session-area", "side-panel", "toast-region", "attention-status", "connection-status"]) expect(el.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();

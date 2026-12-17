@@ -929,4 +929,32 @@ describe("terminal [Image #N] previews", () => {
     await act(async () => void pane.dispatchEvent(new PointerEvent("pointerleave")));
     expect(el.querySelector('[data-testid="terminal-image-thumb"]')).toBeNull();
   });
+
+  it("puts the underline on the placeholder's cell columns after wide (CJK) text", async () => {
+    const c = fakeClient();
+    await render(c);
+    await flush();
+    const t = xterm.all[0]!;
+    const text = "功能 [Image #1]";
+    const cells = [
+      { width: 2, chars: "功" },
+      { width: 0, chars: "" },
+      { width: 2, chars: "能" },
+      { width: 0, chars: "" },
+      { width: 1, chars: " " },
+      ...[..."[Image #1]"].map((chars) => ({ width: 1, chars })),
+    ];
+    t.lineText = (y) => (y === 0 ? text : "");
+    t.cellAt = (x, y) => (y === 0 ? cells[x] : { width: 1, chars: "" });
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240); // 80 cols × 24 rows = 10 px cells
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    const link = el.querySelector<HTMLElement>('[data-testid="terminal-image-link"]')!;
+    expect(link.dataset.imageN).toBe("1");
+    expect(link.style.left).toBe("50px"); // 2 wide cells + 1 space = 5 columns
+    expect(link.style.width).toBe("100px"); // 10 columns
+  });
 });

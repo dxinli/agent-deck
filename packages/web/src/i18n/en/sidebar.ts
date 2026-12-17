@@ -87,6 +87,7 @@ export default {
   "sidebar.noProjects": "No projects yet. Add a project folder to start a session in it.",
   "sidebar.addProject": "Add project",
   "sidebar.searchSessions": "Search sessions",
+  "sidebar.closeSearch": "Close search",
   "sidebar.searchSessionsAria": "Search sessions by title, project or branch; type @ for filters",
   "sidebar.filter.thisMachine": "This machine",
   "sidebar.filter.status.running": "running",
