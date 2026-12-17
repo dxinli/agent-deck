@@ -43,10 +43,13 @@ type FakeTerm = {
   cellAt?: (x: number, y: number) => { width: number; chars: string } | undefined;
   lineText?: (y: number) => string;
   onRender?: () => void;
+  paused: boolean;
+  resumed: number;
+  refreshed: number;
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map() };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map(), paused: false, resumed: 0, refreshed: 0 };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
@@ -92,6 +95,20 @@ vi.mock("@xterm/xterm", () => ({
       };
     }
     get modes() { return { mouseTrackingMode: this.t.mouse }; }
+    get _core() {
+      const t = this.t;
+      return {
+        _renderService: {
+          get _isPaused() { return t.paused; },
+          _handleIntersectionChange(e: { isIntersecting?: boolean }) {
+            if (e.isIntersecting === false) return;
+            t.paused = false;
+            t.resumed++;
+          },
+        },
+      };
+    }
+    refresh() { this.t.refreshed++; }
     getSelectionPosition() {
       if (!this.t.selection) return undefined;
       if (this.t.selStart) {
@@ -360,6 +377,18 @@ it("Backspace/Delete deletes every selected character (CJK wide chars included),
   expect(t.key!(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", cancelable: true }))).toBe(true);
   await settle();
   expect(c.sent().slice(before).filter((m) => m.type === "terminal.input")).toEqual([]);
+});
+
+it("window focus resumes the terminal's paused renderer after the browser window was occluded", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  t.paused = true;
+  await act(async () => void window.dispatchEvent(new Event("focus")));
+  expect(t.paused).toBe(false);
+  expect(t.resumed).toBe(1);
+  expect(t.refreshed).toBeGreaterThan(0);
 });
 
 it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach the TUI", async () => {

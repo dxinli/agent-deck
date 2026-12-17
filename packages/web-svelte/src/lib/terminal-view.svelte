@@ -284,6 +284,22 @@
   /** xterm's own scrollbar: dragging it scrolls, the selection stays, so the menu stays (GH-762). */
   const onScrollbar = (el: Element) => !!el.closest(".xterm .scrollbar");
 
+  // xterm 6 pauses its renderer while its IntersectionObserver reports the terminal off screen. On Windows, Chrome's
+  // window-occlusion tracking reports a browser window covered by another app as not intersecting; the terminal then
+  // stops repainting after returning (input still reaches the TUI, wheel scrolling seems dead), until a real show/hide
+  // or a reload. xterm exposes no public resume, so its observer callback is called defensively when the window or the
+  // tab is visible again (the fields are read through optional chains: a future xterm that renames them is a no-op).
+  type PausableRenderService = {
+    readonly _isPaused?: boolean;
+    _handleIntersectionChange?: (entry: { isIntersecting: boolean; intersectionRatio: number }) => void;
+  };
+  const resumePausedRenderer = (tm: Terminal) => {
+    const rs = (tm as unknown as { _core?: { _renderService?: PausableRenderService } })._core?._renderService;
+    if (!rs?._isPaused || typeof rs._handleIntersectionChange !== "function") return false;
+    rs._handleIntersectionChange({ isIntersecting: true, intersectionRatio: 1 });
+    return true;
+  };
+
   // Values of their own: `viewKey` is the pane's identity and `title` the keyed row's field: a reconnect (a status change) must not open a new xterm.
   const titleKey = $derived(title);
   const viewKeyR = $derived(viewKey);
@@ -333,6 +349,12 @@
       let opened = false;
       // A hidden box (an inactive tab) is display:none; when it returns, the WebGL canvas may present an empty buffer.
       let wasHidden = true;
+      /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
+      const repaint = () => {
+        if (disposed || !tm.element || !el.offsetParent || !el.clientWidth || !el.clientHeight) return;
+        resumePausedRenderer(tm);
+        tm.refresh?.(0, tm.rows - 1);
+      };
       const show = () => {
         // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
         if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
@@ -344,11 +366,17 @@
           opened = true;
         }
         fit.fit();
+        // A hidden tab or an occluded window can leave xterm's renderer paused: resume before repainting.
+        resumePausedRenderer(tm);
         // Repaint a view that was hidden: fit only renders when the size changed, and a re-shown canvas may be blank.
         if (wasHidden && !opened) tm.refresh?.(0, tm.rows - 1);
         wasHidden = false;
         if (opened) void enableWebgl();
       };
+      const onWindowFocus = () => repaint();
+      const onVisibilityChange = () => document.visibilityState === "visible" && repaint();
+      window.addEventListener("focus", onWindowFocus);
+      document.addEventListener("visibilitychange", onVisibilityChange);
       term = { t: tm, show };
       // The key bar's selection access, live for this xterm (a reconnect replaces the terminal and this with it).
       controller = { hasSelection: () => tm.hasSelection(), copySelection: copy };
@@ -552,6 +580,8 @@
       return () => {
         disposed = true;
         ro.disconnect();
+        window.removeEventListener("focus", onWindowFocus);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         off();
         renderSub?.dispose();
         osc52?.dispose();
