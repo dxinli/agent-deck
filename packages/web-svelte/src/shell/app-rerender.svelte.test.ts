@@ -71,11 +71,17 @@ it("a language change reaches the compiled session list and file tree", async ()
   const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const dayHeaders = () => [...el.querySelectorAll('[data-testid="day-header"]')].map((h) => h.textContent);
   const sessionDays = dayHeaders();
+  q("sidebar-search-toggle")!.click();
+  await settleDom();
+  await settle(50);
   expect(q("session-search")).toBeInstanceOf(HTMLInputElement);
   expect((q("session-search") as HTMLInputElement).placeholder).toBe("Search sessions");
   expect((q("tree-filter") as HTMLInputElement).placeholder).toBe("Filter files");
   await setLocalePref("vi"); await settleDom();
   await settle(100);
+  q("sidebar-search-toggle")!.click();
+  await settleDom();
+  await settle(50);
   expect((q("session-search") as HTMLInputElement).placeholder).toBe("Tìm phiên");
   expect((q("tree-filter") as HTMLInputElement).placeholder).not.toBe("Filter files");
   if (sessionDays.length) expect(dayHeaders()).not.toEqual(sessionDays);

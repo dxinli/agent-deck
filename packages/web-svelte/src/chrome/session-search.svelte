@@ -14,9 +14,13 @@
     onChange: (tags: FilterTag[], text: string) => void;
     inputRef?: HTMLInputElement | null /* bindable: ref -> $bindable element */;
     values: () => ValueInputs;
+    /** Escape when no suggestion list is open: close the search. */
+    onClose?: () => void;
+    /** The field lost focus while empty: return it to the compact search icon. */
+    onDismiss?: () => void;
   }
 
-  let { tags, text, onChange, inputRef = $bindable(null), values }: Props = $props();
+  let { tags, text, onChange, inputRef = $bindable(null), values, onClose, onDismiss }: Props = $props();
 
   /** The tags found in `raw` (complete tokens only unless `complete`) added to `tags`; the text without them. Undefined when there is none. */
   function absorb(current: FilterTag[], raw: string, complete: boolean): { tags: FilterTag[]; text: string } | undefined {
@@ -103,6 +107,12 @@
         return;
       }
     }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose?.();
+      return;
+    }
     if (e.key === "Enter" && complete()) e.preventDefault();
     if (e.key === "Backspace" && !text && tags.length && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
       e.preventDefault();
@@ -167,10 +177,11 @@
       onkeyup={(e) => (caret = e.currentTarget.selectionStart ?? 0)}
       onclick={(e) => (caret = e.currentTarget.selectionStart ?? 0)}
       onfocus={() => (focused = true)}
-      onblur={() => {
+      onblur={(e) => {
         focused = false;
         closed = undefined;
         complete();
+        if (!tags.length && !(inputRef?.value ?? e.currentTarget.value).trim()) onDismiss?.();
       }}
       onkeydown={onKeyDown}
       placeholder={tags.length ? undefined : t("sidebar.searchSessions")}

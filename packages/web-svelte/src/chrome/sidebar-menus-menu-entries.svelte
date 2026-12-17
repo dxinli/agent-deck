@@ -40,8 +40,8 @@
     <Separator class="-mx-1 my-1 h-px bg-border" />
   {:else if e.kind === "check"}
     <CheckItem class={CHECK_ITEM} checked={e.checked} onCheckedChange={e.onChange} data-testid={e.id}>
-      <Tick on={e.checked} />
       {e.label}
+      <span class="ml-auto"><Tick on={e.checked} /></span>
     </CheckItem>
   {:else if e.kind === "item"}
     <Item class={cn(ITEM, !!e.icon && "gap-2", e.destructive && "text-destructive")} disabled={e.disabled} onclick={e.onSelect} data-testid={e.id}>

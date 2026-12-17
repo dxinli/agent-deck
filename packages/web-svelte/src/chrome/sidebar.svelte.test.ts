@@ -58,6 +58,7 @@ function render(over: Over = {}) {
   const toggle = (cwd: string) => q(`[data-cwd="${cwd}"] [data-testid="group-toggle"]`);
   const click = (el: HTMLElement) => (el.click(), flushSync());
   const search = (text: string) => {
+    if (!document.querySelector('[data-testid="session-search"]')) click(q('[data-testid="sidebar-search-toggle"]'));
     const input = q('[data-testid="session-search"]') as HTMLInputElement;
     input.value = text;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -129,6 +130,11 @@ describe("session list", () => {
     openMenu("/home/u/api");
     click(menuItem("group-menu-remove"));
     expect(onRemove).toHaveBeenCalledWith("/home/u/api");
+    // The check item's mark sits at the right edge so its label starts at the same left inset as the other items.
+    openMenu("/home/u/api");
+    const check = menuItem("group-menu-needs-attention");
+    expect(check.textContent).toContain("Needs attention only");
+    expect(check.firstElementChild?.className).toContain("ml-auto");
     expect(q('[data-cwd="/home/u/api"] [data-testid="group-toggle"]').getAttribute("aria-expanded")).toBe("true");
     click(q('[data-testid="open-project"]'));
     expect(onOpenProject).toHaveBeenCalled();
@@ -288,15 +294,62 @@ describe("header actions and badges", () => {
     expect(rows()).toHaveLength(4);
   });
 
-  it("a search request (/resume) fills the box and focuses it with the caret at the end", () => {
+  it("a search request (/resume) opens the box, fills it and focuses it with the caret at the end", async () => {
     const { q, p } = render();
+    expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
     p.search = { text: "@project=web old", seq: 1 };
+    flushSync();
+    await new Promise((r) => setTimeout(r, 0));
     flushSync();
     expect(document.querySelector('[data-testid="search-tag"]')!.textContent).toContain("web");
     const input = q('[data-testid="session-search"]') as HTMLInputElement;
     expect(input.value).toBe("old ");
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(4);
+  });
+
+  it("search starts as an icon right of Open project; clicking it shows the box, and closing clears the filter", async () => {
+    const { q, click, rows } = render();
+    expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
+    const toggle = q('[data-testid="sidebar-search-toggle"]');
+    expect(toggle.previousElementSibling).toBe(q('[data-testid="open-project"]'));
+    click(toggle);
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const input = q('[data-testid="session-search"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    input.value = "refac";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    expect(rows().map(txt)).toEqual(["Refactor 2d"]);
+    click(q('[data-testid="sidebar-search-close"]'));
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
+    expect(rows()).toHaveLength(4);
+    expect(document.activeElement).toBe(q('[data-testid="sidebar-search-toggle"]'));
+  });
+
+  it("Escape or an empty blur returns the search to its icon", async () => {
+    const { q, click } = render();
+    click(q('[data-testid="sidebar-search-toggle"]'));
+    const input = q('[data-testid="session-search"]') as HTMLInputElement;
+    input.value = "old";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
+    expect(q('[data-testid="sidebar-search-toggle"]')).toBeTruthy();
+
+    click(q('[data-testid="sidebar-search-toggle"]'));
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    (q('[data-testid="session-search"]') as HTMLInputElement).blur();
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    expect(document.querySelector('[data-testid="session-search"]')).toBeNull();
   });
 
   it("exited rows show no closed icon; open rows show a right-aligned green dot; external rows keep the Terminal icon", () => {
