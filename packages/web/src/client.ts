@@ -12,7 +12,7 @@ type SearchResultMessage = Extract<ServerMessage, { type: "sessions.search.resul
 /** The server messages that stream before the reply of their request, tagged with its `reqId`. */
 type StreamMessage = Extract<ServerMessage, { type: "sessions.search.result" | "project.clone.progress" }>;
 export type CloneProgressMessage = Extract<ServerMessage, { type: "project.clone.progress" }>;
-export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>;
+export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>;
 /** The TUI Session broadcasts (ticket #4 wire surface): not `Event`s (SDK parts), so they need their own route. */
 export type TuiMessage = Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>;
 
@@ -153,7 +153,7 @@ export function connect(opts: {
   function dispatch(m: ServerMessage): boolean {
     if (m.type === "daemon_hello") return announce?.({ daemonId: m.daemonId, logEpoch: m.logEpoch }), false;
     if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
-    if (m.type === "terminal.output" || m.type === "terminal.exit") return terminalListeners.forEach((l) => l(m)), false;
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
@@ -167,7 +167,7 @@ export function connect(opts: {
       const p = pending.get(m.reqId);
       if (!p) return sockDown || console.error("daemon error", m), false;
       pending.delete(m.reqId);
-      p.resolve({ sessionId: m.sessionId, terminalId: m.terminalId, scrollback: m.scrollback });
+      p.resolve({ sessionId: m.sessionId, terminalId: m.terminalId, scrollback: m.scrollback, cols: m.cols, rows: m.rows });
       return true;
     }
     const p = m.reqId ? pending.get(m.reqId) : undefined;

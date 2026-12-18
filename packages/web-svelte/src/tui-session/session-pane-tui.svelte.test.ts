@@ -46,10 +46,12 @@ type FakeTerm = {
   paused: boolean;
   resumed: number;
   refreshed: number;
+  resized: { cols: number; rows: number }[];
+  ops: string[];
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map(), paused: false, resumed: 0, refreshed: 0 };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map(), paused: false, resumed: 0, refreshed: 0, resized: [], ops: [] };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
@@ -63,11 +65,19 @@ vi.mock("@xterm/xterm", () => ({
     loadAddon() {}
     open(parent: HTMLElement) {
       this.t.parent = parent;
+      this.t.ops.push("open");
       if (!parent.querySelector(".xterm-screen")) parent.append(Object.assign(document.createElement("div"), { className: "xterm-screen" }));
     }
+    resize(cols: number, rows: number) {
+      this.t.ops.push(`resize:${cols}x${rows}`);
+      this.t.cols = cols;
+      this.t.rows = rows;
+      this.t.resized.push({ cols, rows });
+      this.t.resize?.({ cols, rows });
+    }
     focus() { if (this.t.parent) this.t.focused++; }
-    write(d: string) { this.t.written.push(d); }
-    reset() { this.t.resets++; this.t.written = []; }
+    write(d: string) { this.t.ops.push("write"); this.t.written.push(d); }
+    reset() { this.t.resets++; this.t.ops.push("reset"); this.t.written = []; }
     get buffer() {
       const lines = this.t.lines;
       return {
@@ -185,11 +195,11 @@ const session: SessionInfo = {
 };
 
 /** Fake client: records requests, answers tui.attach and tui.transcript, drives the terminal.output listener. */
-const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string } = { parts: [] }) => {
+const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string } = { parts: [] }, attachDims?: { cols: number; rows: number }) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
   const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number; partId?: string; index?: number }) => {
-    if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64") };
+    if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64"), ...(attachDims ?? {}) };
     if (m.type === "tui.transcript") return transcript;
     sent.push(m);
     if (m.type === "tui.image") return { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
@@ -495,6 +505,34 @@ it("a resize storm sends one size: the last one (C4, 50 ms throttle)", async () 
   await resizeWindow();
   expect(resizes().length - before).toBe(1);
   expect(resizes().at(-1)).toMatchObject({ type: "terminal.resize", terminalId: "tui:tui-s1", cols: 130, rows: 40 });
+});
+
+it("sizes the terminal to the snapshot's own grid before replaying it (a hidden tab is not clipped)", { tags: ["regression"] }, async () => {
+  const c = fakeClient({ parts: [] }, { cols: 120, rows: 40 });
+  await render(c, "connected", false);
+  await flush();
+  const t = xterm.all[0]!;
+  // The snapshot is laid out at 120x40: the grid is resized to it before reset/write, even while hidden/unopened.
+  expect([t.cols, t.rows]).toEqual([120, 40]);
+  expect(t.resized).toEqual([{ cols: 120, rows: 40 }]);
+  expect(t.ops.indexOf("resize:120x40")).toBeLessThan(t.ops.indexOf("write"));
+  // An inactive view sends no size: it never drives the shared tmux pane.
+  await resizeWindow();
+  expect(c.sent().filter((m) => m.type === "terminal.resize")).toEqual([]);
+});
+
+it("follows terminal.geometry for another view's resize without echoing terminal.resize", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c, "connected", true);
+  await flush();
+  await resizeWindow(); // drain the attach size
+  const before = c.sent().filter((m) => m.type === "terminal.resize").length;
+  const t = xterm.all[0]!;
+  await act(async () => c.emit({ type: "terminal.geometry", terminalId: "tui:tui-s1", cols: 100, rows: 30 }));
+  await flush();
+  expect([t.cols, t.rows]).toEqual([100, 30]);
+  await resizeWindow();
+  expect(c.sent().filter((m) => m.type === "terminal.resize").length).toBe(before);
 });
 
 it("a size queued before the tab was hidden is never sent (A7 step 2)", async () => {

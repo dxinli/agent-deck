@@ -37,7 +37,7 @@ const fake = () => {
     attach: async (sessionId, owner, l) => {
       calls.push(`attach:${sessionId}`);
       listeners.set(sessionId, new Map([[owner, l]]));
-      return { scrollback: Buffer.from("older\n").toString("base64") };
+      return { scrollback: Buffer.from("older\n").toString("base64"), cols: 120, rows: 36, flush: () => {} };
     },
     detach: (sessionId, owner) => {
       calls.push(`detach:${sessionId}`);

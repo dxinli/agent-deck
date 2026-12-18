@@ -51,9 +51,14 @@
     reattachTick?: number;
     focusedOnly?: boolean;
     onSend?: (text: string) => void;
-    attach(): Promise<{ scrollback: string }>;
+    /** `cols`/`rows`: the grid the snapshot and live frames are laid out for (a TUI attach result). The view resizes its
+     *  xterm to that grid before writing the snapshot, so a snapshot of a wider/taller pane is never clipped. */
+    attach(): Promise<{ scrollback: string; cols?: number; rows?: number }>;
     /** Registers the live-frame listener (UTF-8 text for the shell, bytes for the TUI); the view writes them into its own xterm. */
     subscribeOutput(listener: (data: string | Uint8Array) => void): () => void;
+    /** Registers the pane-geometry listener (a TUI session resized by another view): its live frames are laid out for the
+     *  new `cols` x `rows`, so the terminal grid follows without sending a resize. */
+    subscribeGeometry?(listener: (cols: number, rows: number) => void): () => void;
     /** The snapshot's wire form (UTF-8 for the shell, base64 for the TUI) back into what xterm writes. */
     replay(scrollback: string): string | Uint8Array;
     input(data: string): void;
@@ -70,13 +75,13 @@
     /** `[Image #N]` preview: resolves the paste number to a viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
   let box = $state.raw<HTMLDivElement>();
   let wrap = $state.raw<HTMLDivElement>();
-  let term = $state.raw<{ t: Terminal; show: () => void }>();
+  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void }>();
   const isDark = dark();
   const theme = colorTheme();
   // Selection (GH-710): `selSeq` restarts the floating menu's delay on every change, `hasSel` mirrors xterm's, `tick` makes the menu read its anchor again after a scroll.
@@ -365,6 +370,18 @@
       let opened = false;
       // A hidden box (an inactive tab) is display:none; when it returns, the WebGL canvas may present an empty buffer.
       let wasHidden = true;
+      // Adopting the daemon's pane geometry (snapshot or another view's resize) must not echo a terminal.resize back.
+      let syncingGeometry = false;
+      const applyGeometry = (cols: number, rows: number) => {
+        if (disposed || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || cols > 1000 || rows > 1000) return;
+        if (tm.cols === cols && tm.rows === rows) return;
+        syncingGeometry = true;
+        try {
+          tm.resize(cols, rows);
+        } finally {
+          syncingGeometry = false;
+        }
+      };
       /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
       const repaint = () => {
         if (disposed || !tm.element || !el.offsetParent || !el.clientWidth || !el.clientHeight) return;
@@ -385,7 +402,7 @@
         // A hidden tab or an occluded window can leave xterm's renderer paused: resume before repainting.
         resumePausedRenderer(tm);
         // Repaint a view that was hidden: fit only renders when the size changed, and a re-shown canvas may be blank.
-        if (wasHidden && !opened) tm.refresh?.(0, tm.rows - 1);
+        if (wasHidden) tm.refresh?.(0, tm.rows - 1);
         wasHidden = false;
         if (opened) void enableWebgl();
       };
@@ -393,7 +410,8 @@
       const onVisibilityChange = () => document.visibilityState === "visible" && repaint();
       window.addEventListener("focus", onWindowFocus);
       document.addEventListener("visibilitychange", onVisibilityChange);
-      term = { t: tm, show };
+      const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
+      term = { t: tm, show, setGrid: applyGeometry };
       // The key bar's selection access, live for this xterm (a reconnect replaces the terminal and this with it).
       controller = { hasSelection: () => tm.hasSelection(), copySelection: copy };
       let settled = false;
@@ -423,6 +441,7 @@
         for (const part of inputParts(data)) input(part);
       });
       tm.onResize(({ cols, rows }) => {
+        if (syncingGeometry) return;
         if (status !== "connected" || !enabled || (focusedOnly && !active)) return;
         resize(cols, rows);
       });
@@ -596,6 +615,7 @@
       return () => {
         disposed = true;
         ro.disconnect();
+        offGeometry?.();
         window.removeEventListener("focus", onWindowFocus);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         off();
@@ -631,14 +651,16 @@
     const seq = ++attachSeq;
     untrack(() =>
       attach().then(
-        ({ scrollback }) => {
+        ({ scrollback, cols, rows }) => {
           const v = term;
           if (!v || seq !== attachSeq) return;
-          // Fit before the replay: the snapshot's rows were captured at the pane's size, so they are written at this
-          // view's size (a mismatch is corrected by the resize below, which makes the pane repaint).
-          v.show();
+          // The snapshot is laid out at the pane's own geometry with autowrap off: size the grid to it before writing,
+          // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
+          // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
+          if (cols !== undefined && rows !== undefined) v.setGrid(cols, rows);
           v.t.reset();
           if (scrollback) v.t.write(replay(scrollback));
+          v.show();
           // The daemon's size may be another browser's: send this view's.
           // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
           if (v.t.element && !(focusedOnly && !active)) resize(v.t.cols, v.t.rows);

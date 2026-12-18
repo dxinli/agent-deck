@@ -156,6 +156,13 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
         cwd: (hasStatus ? rest.slice(1) : rest).join(" "),
       };
     },
+    /** The pane's current columns and rows (`capture-pane` text is laid out at this size); a malformed answer fails. */
+    async paneSize(name: string): Promise<{ cols: number; rows: number }> {
+      const out = await exec(["display-message", "-t", name, "-p", "#{pane_width} #{pane_height}"]);
+      const [c, r] = out.trim().split(/\s+/).map(Number);
+      if (!Number.isInteger(c) || !Number.isInteger(r) || c! < 1 || r! < 1) throw { code: "tmux_failed", message: `unexpected tmux output: ${out.trim()}` } as TmuxError;
+      return { cols: c!, rows: r! };
+    },
     /** The registry's session names (startup reconcile, ADR-0002): one per line. */
     async listSessions(): Promise<string[]> {
       return (await exec(["list-sessions", "-F", "#{session_name}"])).split("\n").map((l) => l.trim()).filter(Boolean);

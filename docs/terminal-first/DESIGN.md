@@ -90,7 +90,8 @@ type SessionInfo = {
 // 复用 terminal.input / terminal.resize / terminal.close
 
 // daemon → client
-{ type: "tui.attach.result"; sessionId, terminalId, scrollback: string }
+{ type: "tui.attach.result"; sessionId, terminalId, scrollback: string, cols, rows }
+{ type: "terminal.geometry"; terminalId, cols, rows }           // 任一视图 resize 后广播给所有订阅者
 { type: "tui.state"; sessionId, state, attached?, activity? }
 { type: "permission"; sessionId, card: PermissionCard }        // 只读
 { type: "permission.resolved"; sessionId, cardId, decision }
@@ -100,7 +101,7 @@ type SessionInfo = {
 
 规则：
 
-- `tui.attach` 原子订阅：在同一把锁下注册 listener 并快照 RingBuffer；先发 `scrollback`，再流式 `terminal.output`。
+- `tui.attach` 先注册 listener（期间输出暂存），再取屏幕快照；先发 `tui.attach.result`（含快照的 `cols`/`rows`），再释放并流式发送 `terminal.output` / `terminal.geometry`，不丢帧也不乱序。
 - 输出用 base64；单帧 ≤ 256 KiB；输入帧 ≤ 64 KiB；每 30s ping。
 - 错误码：`tmux_missing`、`claude_missing`、`port_in_use`、`cwd_not_allowed`、`session_not_found`、`resize_invalid`、`pty_write_failed`、`input_backlog`。
   `already_attached` 保留但**不再发送**：R2 允许多个 Attach，同一连接再次 Attach 只替换它自己的 listener（不制造重连失败）。
@@ -147,9 +148,9 @@ create → running ⇄ needs_input → idle
 ### 6.2 Attach
 
 1. 客户端发 `tui.attach`。
-2. daemon 在 tmux 上取当前可见屏幕（`capture-pane -p -e` + 光标 + 应用已启用的 DEC 私有模式），渲染成一份自包含的 xterm 写入作为 `scrollback`（取不到时回退到 RingBuffer 快照）；随后同步注册 listener，保证快照先于实时帧。
-3. 后续 `terminal.output` 流式发送；客户端 xterm 先 fit，再 `reset()` 写入快照。全屏 TUI 用绝对光标定位增量重绘，原始 RingBuffer 历史跨尺寸不可回放，因此快照以 tmux 当前屏幕为准。
-4. 客户端发 `terminal.input` / `terminal.resize`；daemon 串行写 Attach PTY / `Setsize`。
+2. daemon 先注册 listener（期间输出暂存），再在 tmux 上取当前可见屏幕（`capture-pane -p -e` + 光标 + 应用已启用的 DEC 私有模式）与 pane 尺寸，渲染成一份自包含的 xterm 写入作为 `scrollback`（取不到时回退到 RingBuffer 快照），并在 `tui.attach.result` 里带上快照的 `cols`/`rows`。全屏 TUI 用绝对光标定位增量重绘且快照写入时关闭自动换行，只有与快照同尺寸的 xterm 网格才不会截断内容。
+3. 客户端先把 xterm 网格调整到 `cols` x `rows`，再 `reset()` 写入快照；随后才 fit 到自己的容器（尺寸不同则发 `terminal.resize` 让 TUI 重绘，相同则快照已完整）。未激活/隐藏的标签页同样拥有与当前 pane 同尺寸的网格，不需要依赖重新获得焦点时补画。
+4. 后续 `terminal.output` 流式发送；客户端发 `terminal.input` / `terminal.resize`，daemon 串行写 Attach PTY / `Setsize`，并把新尺寸作为 `terminal.geometry` 广播给所有已订阅视图，使隐藏标签页与其它窗口的 xterm 网格始终与实时帧一致。
 5. `tui.detach` 或 WS 关闭 → 注销 listener；Session 保持运行。
 
 ### 6.3 退出与重连

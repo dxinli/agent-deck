@@ -186,12 +186,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
   | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
-  /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener and snapshots the
-   * RingBuffer in one synchronous step, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
-   * live `terminal.output` frames (base64) follow on the same socket. Multiple attachments are allowed (R2); attaching again
-   * from the same connection replaces that connection's listener. `already_attached` is reserved and never sent: it must not
-   * become a reattach failure. Input and size arrive as `terminal.input` / `terminal.resize` for the `tui:` terminal id.
-   * Errors: `session_not_found`. */
+  /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
+   * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
+   * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on
+   * the same socket. Multiple attachments are allowed (R2); attaching again from the same connection replaces that
+   * connection's listener. `already_attached` is reserved and never sent: it must not become a reattach failure. Input and
+   * size arrive as `terminal.input` / `terminal.resize` for the `tui:` terminal id; every size change is fanned out to all
+   * attached views as `terminal.geometry`. Errors: `session_not_found`. */
   | { type: "tui.attach"; sessionId: string }
   /** Stops streaming that TUI session to this connection; the session keeps running in tmux (DESIGN §6.2, C3). Reply `{}`
    * (idempotent: no `session_not_found` for a session this connection was not attached to). */
@@ -484,8 +485,14 @@ export type ServerMessage =
   | { type: "terminal.output"; terminalId: string; data: string }
   /** The terminal's shell exited (or it was closed); sent to every attached connection. The terminal is gone. */
   | { type: "terminal.exit"; terminalId: string; exitCode: number }
-  /** The reply of tui.attach: `scrollback` is the newest RingBuffer snapshot as base64 followed by this connection's live terminal.output frames. */
-  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string }
+  /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are
+   *  laid out at `cols` x `rows`, so every attached view resizes its terminal grid to match before writing them. */
+  | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number }
+  /** The reply of tui.attach: `scrollback` is a screen snapshot (or RingBuffer snapshot as base64) laid out at `cols` x
+   *  `rows`, followed by this connection's live terminal.output frames (also laid out at `cols` x `rows`). The client
+   *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
+   *  autowrap off and is truncated in any other grid. */
+  | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
   /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health. */
   | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
@@ -754,9 +761,9 @@ export type TuiRestartResult = { session: SessionInfo; resumed: boolean };
 /** tui.close: the closed session (the same shape as TuiCreateResult; the same Session ID; its state is `exited`).
  * Errors: `session_not_found`, `not_running`, `tmux_failed` (see the tui.close comment). */
 export type TuiCloseResult = { session: SessionInfo };
-/** tui.attach: `sessionId` as sent, `terminalId` for input/resize, `scrollback`: base64 RingBuffer snapshot (see the
- * tui.attach.result comment). Errors: `session_not_found`. */
-export type TuiAttachResult = { sessionId: string; terminalId: string; scrollback: string };
+/** tui.attach: `sessionId` as sent, `terminalId` for input/resize, `scrollback`: base64 screen snapshot laid out at
+ * `cols` x `rows` (see the tui.attach.result comment). Errors: `session_not_found`. */
+export type TuiAttachResult = { sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number };
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of

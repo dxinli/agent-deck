@@ -1,7 +1,7 @@
 // Area: TUI Sessions (`tui.*`, DESIGN section 4, ADR-0006; the only Session kind, ADR-0011). Per connection: the attached sessions; `close`
 // detaches them (the tmux session keeps running, C3). tui.create is the allowlisted-cwd gate + the manager; tui.attach
-// registers the listener, snapshots the ring and answers tui.attach.result with the request's reqId directly (the reply
-// is its own message shape, not `{type:"reply"}`), then the live frames stream on the same socket.
+// registers the listener, captures the pane screen and its geometry and answers tui.attach.result with the request's
+// reqId directly (the reply is its own message shape, not `{type:"reply"}`), then the live frames stream on the same socket.
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
@@ -38,12 +38,15 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     const terminalId = tuiTerminalId(msg.sessionId);
     const attached = await tui.attach(msg.sessionId, conn.ws, {
       onOutput: (data) => conn.send({ type: "terminal.output", terminalId, data }),
+      onResize: (cols, rows) => conn.send({ type: "terminal.geometry", terminalId, cols, rows }),
       backlog: () => conn.ws.bufferedAmount,
     });
     if (!attached || "code" in attached) return r.fail(attached.code, attached.message);
     // The reply of tui.attach is its own message shape: sent directly with the request's reqId, then the live
-    // terminal.output frames stream on this socket (the snapshot precedes them on the wire).
-    conn.send({ type: "tui.attach.result", reqId: msg.reqId, sessionId: msg.sessionId, terminalId, scrollback: attached.scrollback });
+    // terminal.output frames stream on this socket (the snapshot precedes them on the wire). `cols`/`rows` tell the
+    // client which grid the snapshot and live frames are laid out for.
+    conn.send({ type: "tui.attach.result", reqId: msg.reqId, sessionId: msg.sessionId, terminalId, scrollback: attached.scrollback, cols: attached.cols, rows: attached.rows });
+    attached.flush();
   };
 
   /** A restarted session's cwd is a project too; a worktree being removed is refused exactly like tui.create, and the

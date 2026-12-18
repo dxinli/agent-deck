@@ -92,11 +92,29 @@ describe("tui.attach through the area", () => {
     const sessionId = (created as { session: { id: string } }).session.id;
     const out = await call("tui.attach", { sessionId });
     // The reply is its own message shape on the socket, with the request's reqId.
-    expect(out).toContainEqual({ type: "tui.attach.result", reqId: "1", sessionId, terminalId: `tui:${sessionId}`, scrollback: "" });
+    expect(out).toContainEqual({ type: "tui.attach.result", reqId: "1", sessionId, terminalId: `tui:${sessionId}`, scrollback: "", cols: 120, rows: 36 });
     // A live FIFO chunk after the attach reaches only this connection, after the snapshot (no torn screen).
     sent.length = 0;
     tui.onFifoChunk(sessionId, Buffer.from("live\n"));
     expect(sent).toContainEqual({ type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("live\n").toString("base64") });
+  });
+
+  it("buffers output during the snapshot and flushes it after tui.attach.result; resize fans out terminal.geometry", async () => {
+    const r = recording();
+    const { tui, call, sent } = setup(r.run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    sent.length = 0;
+    const pending = call("tui.attach", { sessionId });
+    // Output and a resize that land while the snapshot is still being captured must not overtake the snapshot.
+    tui.onFifoChunk(sessionId, Buffer.from("during\n"));
+    tui.terminal(`tui:${sessionId}`)!.resize(100, 40);
+    const out = await pending;
+    expect(out[0]).toMatchObject({ type: "tui.attach.result", sessionId, scrollback: "", cols: 120, rows: 36 });
+    expect(out.slice(1)).toEqual([
+      { type: "terminal.output", terminalId: `tui:${sessionId}`, data: Buffer.from("during\n").toString("base64") },
+      { type: "terminal.geometry", terminalId: `tui:${sessionId}`, cols: 100, rows: 40 },
+    ]);
   });
 
   it("detach stops the stream; an unknown session is refused", async () => {
@@ -147,7 +165,7 @@ describe("tui.attach through the area", () => {
     area.close?.();
     // The session keeps running in tmux: attaching from another connection still replays.
     const attached = await tui.attach(sessionId, {}, { onOutput: () => {} });
-    expect(attached).toEqual({ scrollback: "" });
+    expect(attached).toMatchObject({ scrollback: "", cols: 120, rows: 36 });
   });
 });
 
