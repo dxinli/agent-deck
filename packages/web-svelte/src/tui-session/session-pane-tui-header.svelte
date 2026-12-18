@@ -3,6 +3,7 @@
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
+  import CliMarker from "@/components/app/cli-marker.svelte";
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
 
@@ -34,6 +35,7 @@
 
 <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4" data-testid="tui-session-header">
   <span class="min-w-0 truncate font-medium" title={session.cwd} data-testid="tui-session-name">{title || session.cwd.split("/").pop()}</span>
+  <CliMarker cli={session.cli} />
   <span class="hidden min-w-0 truncate text-muted-foreground sm:inline" title={session.cwd}>{session.cwd}</span>
   {#if state && state !== "idle"}
     <span class="flex shrink-0 items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs" data-testid="tui-session-state">

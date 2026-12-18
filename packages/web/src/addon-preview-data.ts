@@ -1,6 +1,6 @@
 // Sample data of the addon preview page (addon-preview.tsx): fixtures only, nothing here talks to a daemon.
 // The views are built with the store's own `applyEvent`, so the real components read them like a live session.
-import type { ContextUsage, Part, PlanWindow, SessionInfo, SessionListItem, SessionState } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS, type CliCapabilities, type ContextUsage, type Part, type PlanWindow, type SessionInfo, type SessionListItem, type SessionState } from "@claude-ui/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { NEW_TAB } from "./tabs.ts";
 
@@ -9,7 +9,9 @@ const CWD = "/home/dev/acme-web";
 /** A view made of `parts` in order, as the daemon's events would build it. */
 export const viewOf = (parts: Part[], sessionId = "preview"): SessionView => parts.reduce((s, part, i) => applyEvent(s, { type: "event", sessionId, seq: i + 1, part }), emptySession());
 
-export const sessionInfo = (id: string, state: SessionState): SessionInfo => ({ id, cwd: CWD, state });
+const PREVIEW_CAPABILITIES = Object.fromEntries(CLI_CAPABILITY_KEYS.map((k) => [k, { supported: true }])) as CliCapabilities;
+
+export const sessionInfo = (id: string, state: SessionState): SessionInfo => ({ id, cwd: CWD, state, cli: "claude", capabilities: PREVIEW_CAPABILITIES });
 
 
 const user = (id: string, text: string): Part => ({ type: "user_text", id, text, images: [] });

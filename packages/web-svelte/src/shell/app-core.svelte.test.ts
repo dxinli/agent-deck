@@ -2,6 +2,7 @@
 // The whole shell with a fake daemon: connect, session list, tabs, /clear, list versions (port of packages/web/src/app.test.tsx, tab-switch.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
@@ -10,7 +11,7 @@ vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/
 const ID = "11111111-2222-3333-4444-555555555555";
 const B = "66666666-7777-8888-9999-000000000000";
 const NEXT = "99999999-2222-3333-4444-555555555555";
-const item = (id: string, cwd: string, title: string): SessionListItem => ({ id, cwd, state: "idle", title, lastActivity: 0, transcript: true });
+const item = (id: string, cwd: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, state: "idle", title, lastActivity: 0, transcript: true });
 const session = item(ID, "/p/demo", "Demo");
 const second = item(B, "/p/other", "Beta");
 

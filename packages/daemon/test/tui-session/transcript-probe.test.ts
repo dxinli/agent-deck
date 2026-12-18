@@ -81,13 +81,13 @@ describe("resumeTarget (the restart's Claude Session ID)", () => {
   it("resumes the newest transcript within the floor — even when no CLI is alive (the /clear restart)", async () => {
     // /clear wrote B after A; the user then /exit-ed, so nothing is held at restart. The newest (B) must win.
     const dir = projects([[A, 990_000], [B, 1_010_000]]);
-    expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ claudeSessionId: B, resumed: true, reason: "newest" });
+    expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ cliSessionId: B, resumed: true, reason: "newest" });
   });
 
   it("falls back to the stored id, only when its transcript file exists, when nothing is within the floor", async () => {
     // Both transcripts predate the session (a sibling conversation in the same folder): never picked.
     const dir = projects([[C, 500_000], [A, 900_000]]);
-    expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ claudeSessionId: A, resumed: true, reason: "stored" });
+    expect(await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false })).toEqual({ cliSessionId: A, resumed: true, reason: "stored" });
   });
 
   it("never resumes another conversation created before the session, however recently it was written", async () => {
@@ -95,20 +95,20 @@ describe("resumeTarget (the restart's Claude Session ID)", () => {
     // terminal conversation in the same folder, not this Session's `/clear` (which writes a new file after it exists).
     const dir = projects([[A, 0], [B, 0]]);
     const r = await resumeTarget({ cwd: CWD, createdAt: Date.now() + 10_000, projectsDir: dir, stored: A, fresh: false, held: async () => false });
-    expect(r).toEqual({ claudeSessionId: A, resumed: true, reason: "stored" });
+    expect(r).toEqual({ cliSessionId: A, resumed: true, reason: "stored" });
   });
 
   it("a stored id with no transcript reports no-file: a fresh id, never --resume <unknown>", async () => {
     const dir = projects([[B, 500_000]]);
     const r = await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: false });
     expect(r).toMatchObject({ resumed: false, reason: "no-file" });
-    expect(r.claudeSessionId).not.toBe(A);
+    expect(r.cliSessionId).not.toBe(A);
   });
 
   it("fresh always gets a new id", async () => {
     const dir = projects([[A, 1_020_000]]);
     const r = await resumeTarget({ ...base, projectsDir: dir, stored: A, fresh: true, newId: () => D });
-    expect(r).toEqual({ claudeSessionId: D, resumed: false, reason: "fresh" });
+    expect(r).toEqual({ cliSessionId: D, resumed: false, reason: "fresh" });
   });
 });
 
@@ -217,6 +217,6 @@ describe("SDK-spawned CLIs are not the TUI pane's (M1 review #3)", () => {
   it("resumeTarget skips a transcript another live CLI (an SDK sibling) holds", async () => {
     const dir = projects([[A, 1_000_000], [B, 1_100_000]]);
     const r = await resumeTarget({ cwd: CWD, createdAt: 900_000, projectsDir: dir, stored: A, fresh: false, held: async (id) => id === B });
-    expect(r).toEqual({ claudeSessionId: A, resumed: true, reason: "newest" });
+    expect(r).toEqual({ cliSessionId: A, resumed: true, reason: "newest" });
   });
 });

@@ -2,20 +2,24 @@
 // a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
 import type { Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
+import type { CliCapabilities, CliName } from "./cli.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
  * no TUI record, read-only). `state` is the unified state: `running`, `needs_input`, `idle` or `exited`.
- * `terminalId` is the Attach PTY id of a TUI Session; `claudeSessionId` is the transcript it owns (or, on an external
- * row, the transcript's Claude Session ID).
+ * `terminalId` is the Attach PTY id of a TUI Session; `cli` is the CLI that runs it (fixed at creation); `cliSessionId`
+ * is the CLI conversation id of the transcript it owns (or, on an external row, the transcript's CLI Session ID).
+ * `capabilities` are the generic flags of that CLI's adapter support table (`reason` explains a gap).
  */
 export type SessionInfo = {
   id: string;
   cwd: string;
   state: SessionState;
+  cli: CliName;
+  capabilities: CliCapabilities;
   terminalId?: string;
   external?: true;
-  claudeSessionId?: string;
+  cliSessionId?: string;
 };
 /**
  * A `session.list` entry: a TUI row or an external terminal conversation, with its title, last activity (ms) and

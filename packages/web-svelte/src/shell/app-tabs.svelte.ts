@@ -164,7 +164,7 @@ export function createTabs(app: App): TabsSlice {
     const item = app.conn.list.find((l) => l.id === id);
     const raw = item?.title || app.conn.titles[id] || "Untitled";
     const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
-    return { title: displayTitle(raw), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, state: tuiSessionState(tuiState) ?? s?.state, unread: unread.current.has(id), external: item?.external, transcript: item?.transcript };
+    return { title: displayTitle(raw), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, state: tuiSessionState(tuiState) ?? s?.state, unread: unread.current.has(id), external: item?.external, cli: item?.cli, transcript: item?.transcript };
   }
 
   const dirtyFiles = (ids: string[]) =>

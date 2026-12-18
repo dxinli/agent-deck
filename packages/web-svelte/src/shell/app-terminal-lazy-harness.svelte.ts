@@ -3,9 +3,10 @@
 // are registered before the app is imported. A test file that gates the panel (vi.mock of @/files/terminal-panel.svelte) declares that mock itself.
 import { afterEach, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 
 export const ID = "11111111-2222-3333-4444-555555555555";
-const session: SessionListItem = { id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true, external: true, claudeSessionId: ID };
+const session: SessionListItem = { ...TEST_CLI_FIELDS, id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true, external: true, cliSessionId: ID };
 /** How often the fake xterm was focused. */
 export const term = { focused: 0 };
 vi.mock("@xterm/xterm", () => ({

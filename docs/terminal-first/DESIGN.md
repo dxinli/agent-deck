@@ -61,17 +61,19 @@ Daemon（Node/TS；TUI-only）
 
 ```ts
 type SessionInfo = {
-  id: string;              // TUI Session ID（外部行用 Claude Session ID 作 id）
+  id: string;              // TUI Session ID（外部行用 CLI Session ID 作 id）
   cwd: string;
   state: "running" | "needs_input" | "idle" | "exited";
+  cli: "claude" | "codex"; // 该 Session 的 CLI，创建时固定（GH-50）
+  capabilities: Record<CliCapabilityKey, { supported: boolean; reason?: string }>; // 由 adapter 支持表派生
   terminalId?: string;     // 可 Attach 的终端 id（tui:<sessionId>）
   external?: true;         // 外部终端对话：无 claude-ui 记录，只读
-  claudeSessionId?: string;// 拥有的 transcript（/clear 后可变）
+  cliSessionId?: string;   // 拥有的 transcript（/clear 后可变；旧记录的 claudeSessionId 加载时迁移）
 };
 // SessionListItem 另含 title、lastActivity、transcript 等
 ```
 
-- 删除字段：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator`/`coordinatorId`/`workerName`、`archived`；`tuiState` 并入 `state`（保留 `exited`）；`externalTui` 更名为 `external`。不再有 `kind` 字段或 `transcript-kinds.json`。
+- 删除字段：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator`/`coordinatorId`/`workerName`、`archived`；`tuiState` 并入 `state`（保留 `exited`）；`externalTui` 更名为 `external`。不再有 `kind` 字段或 `transcript-kinds.json`。GH-50 新增通用 `cli` 与 CLI 能力标记 `capabilities`（键只来自 adapter 支持表）。
 - 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
 
 ### 4.2 消息
@@ -128,8 +130,8 @@ create → running ⇄ needs_input → idle
   - 无元数据的 `ccui_*` → 收养（读 `pane_current_path`，生成名称；id 取 `ccui_<uuid>` 的 UUID）；
   - 超过 7 天的 `exited` → 清理；
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
-- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、名称、cwd、创建时间、状态、Claude Session ID，以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
-- **列表（一段对话一行）**：唯一列表由 `session.list` 提供，来自自写 transcript 读取层。TUI 记录行优先（按其 `claudeSessionId` 认领 transcript）；没有 TUI 记录的 transcript 作为**外部终端对话**行（`external: true`）出现。不再有 SDK catalogue 重复行、`linkedSessionId` 或 `transcript-kinds.json`。
+- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、CLI（`cli`）、名称、cwd、创建时间、状态、CLI Session ID（`cliSessionId`），以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
+- **列表（一段对话一行）**：唯一列表由 `session.list` 提供，来自自写 transcript 读取层。TUI 记录行优先（按其 `cliSessionId` 认领 transcript）；没有 TUI 记录的 transcript 作为**外部终端对话**行（`external: true`）出现。不再有 SDK catalogue 重复行、`linkedSessionId` 或 `transcript-kinds.json`。
 - **外部终端对话行**：没有 claude-ui TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（状态取 holder 的 `busy`/`waiting`/`idle`），终端退出后点击该行或 Continue in TUI 可直接接管为 claude-ui TUI（`external` + `state: "exited"` 的只读行）。
 - **Continue in TUI**：仅外部终端对话行（未被 live CLI 持有）可用，用 `tui.create { resumeSessionId }` 把已有 transcript 恢复成一个新的 TUI Session；另一个活 CLI（终端 `claude -r`）持有时拒绝（`session_running`），需先退出它。没有 Continue in SDK，也没有 handoff。
 
@@ -217,7 +219,7 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 
 ## 9. Transcript 旁路
 
-- 路径：`~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl`；只读（C5）。
+- 路径：`~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`；只读（C5）。
 - 自写只读读取层（替代 SDK `History`/`listSessions`/`session-scan`）：列表扫描（head/tail 元数据、增量 patch）、主链拼接、锚点分页、子代理 `subagents/agent-*.jsonl`、图片引用、`resumeTarget`/外部行探测；不做 rename/delete/fork/tag/archive 写操作。
 - 复用 `transcript.ts` 的 `JsonlTail`/`parseJsonl`/`interleaveRuns` 与 `claude-catalogue.ts` 的路径/摘要工具；不再通过 SDK 读取。
 - 提取：人类 prompt、assistant text、tool call/result、图片块。

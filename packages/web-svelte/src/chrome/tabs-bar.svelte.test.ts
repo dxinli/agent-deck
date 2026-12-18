@@ -67,6 +67,28 @@ describe("strip", () => {
     expect(tab("b").title).toContain("needs input");
   });
 
+  it("shows the CLI marker of a session tab generically from its cli field", () => {
+    const { tab } = render({ info: (id: string) => (id === "a" ? { ...INFO.a!, cli: "claude" } : id === "b" ? { ...INFO.b!, cli: "codex" } : INFO[id]!) });
+    const claude = tab("a").querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(claude.dataset.cli).toBe("claude");
+    expect(claude.textContent?.trim()).toBe("Claude");
+    const codex = tab("b").querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(codex.dataset.cli).toBe("codex");
+    expect(codex.textContent?.trim()).toBe("Codex");
+    expect(tab("c").querySelector('[data-testid="session-cli-marker"]')).toBeNull();
+  });
+
+  it("shows the CLI marker of a session tab generically from its cli field", () => {
+    const { tab } = render({ info: (id: string) => (id === "a" ? { ...INFO.a!, cli: "claude" } : id === "b" ? { ...INFO.b!, cli: "codex" } : INFO[id]!) });
+    const claude = tab("a").querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(claude.dataset.cli).toBe("claude");
+    expect(claude.textContent?.trim()).toBe("Claude");
+    const codex = tab("b").querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(codex.dataset.cli).toBe("codex");
+    expect(codex.textContent?.trim()).toBe("Codex");
+    expect(tab("c").querySelector('[data-testid="session-cli-marker"]')).toBeNull();
+  });
+
   it("a worktree session tab's tooltip names '<project> · <branch>' between title and path", () => {
     const { tab } = render({ info: (id: string) => (id === "a" ? { ...INFO.a!, cwd: "/home/u/web-wt", worktree: "web · feature-x" } : INFO[id]!) });
     expect(tab("a").title).toBe("Fix login (running)\nweb · feature-x\n/home/u/web-wt");

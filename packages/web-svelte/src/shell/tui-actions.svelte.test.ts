@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => {
@@ -13,6 +14,7 @@ vi.mock("@web/client.ts", async (orig) => {
 
 const NOW = 1_000_000_000_000;
 const base = (id: string, title: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({
+  ...TEST_CLI_FIELDS,
   id,
   cwd: "/p/demo",
   state: "idle",
@@ -188,7 +190,7 @@ describe("TUI actions in the shell", () => {
 describe("External terminal conversation rows", () => {
   const EXTERNAL = "44444444-4444-4444-4444-444444444444";
   const CREATED = "55555555-5555-5555-5555-555555555555";
-  const externalRow = (state: "exited" | "running"): SessionListItem => base(EXTERNAL, "Tailscale", { external: true, claudeSessionId: EXTERNAL, state, transcript: true, terminalId: undefined });
+  const externalRow = (state: "exited" | "running"): SessionListItem => base(EXTERNAL, "Tailscale", { external: true, cliSessionId: EXTERNAL, state, transcript: true, terminalId: undefined });
   const clickRow = (id: string) => {
     rowEl(id)!.click();
     flushSync();

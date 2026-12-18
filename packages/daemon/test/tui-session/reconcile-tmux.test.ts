@@ -75,7 +75,7 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
         join(dir, "tui-sessions.json"),
         JSON.stringify({
           version: 1,
-          sessions: [{ sessionId: sid, claudeSessionId: keptConv, name: "kept", cwd: dir, createdAt: 1, state: "running" }],
+          sessions: [{ sessionId: sid, cliSessionId: keptConv, name: "kept", cwd: dir, createdAt: 1, state: "running" }],
         }),
         { mode: 0o600 },
       );

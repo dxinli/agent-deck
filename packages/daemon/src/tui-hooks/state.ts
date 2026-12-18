@@ -33,7 +33,7 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
       const live: HookLive = closed.next.turn ? "running" : "idle";
       const next: HookLiveState = { ...closed.next, live, activity: cleared ? "cleared" : "started" };
       const effect: HookEffect = { ...closed.effect, state: live, activity: next.activity };
-      if (ev.sessionId) effect.adopt = { claudeSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) };
+      if (ev.sessionId) effect.adopt = { cliSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) };
       if (cleared) {
         const title = basename(ev.cwd);
         if (title) effect.titleReset = title;

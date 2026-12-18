@@ -6,7 +6,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { ServerMessage, SessionListItem, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { CliName, ServerMessage, SessionListItem, TuiTranscriptResult } from "@claude-ui/protocol";
 import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@claude-ui/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
@@ -62,12 +62,14 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
 };
 
 /** The registry row the protocol export merges into session.list: a TUI Session owns its conversation. */
-export type TuiSessionRow = SessionListItem & { claudeSessionId: string };
+export type TuiSessionRow = SessionListItem & { cliSessionId: string };
 
 /** The manager's view of one TUI Session: its persisted fields plus this run's runtime state. */
 export type TuiRecord = {
   sessionId: string;
-  claudeSessionId: string;
+  /** The CLI that owns this Session; fixed at creation. */
+  cli: CliName;
+  cliSessionId: string;
   name: string;
   cwd: string;
   createdAt: number;
@@ -147,7 +149,7 @@ export type TuiManager = {
   transcript(sessionId: string, o?: { before?: string; limit?: number }, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure>;
   /** One transcript image a page omitted (partId + payload index); errors: `session_not_found`, `bad_request`, `not_found`. */
   transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure>;
-  /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<claudeSessionId>/images/<N>.<ext>`,
+  /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<cliSessionId>/images/<N>.<ext>`,
    *  its canonical path and its images folder. Errors: `session_not_found`, `bad_request` (n), `not_found`. */
   image(sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure;
   /** M2: after `listen`, re-inject every record's settings with the real port and sweep orphan files. */
@@ -321,7 +323,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // The pane's own CLI is the precise holder (a resumed conversation may carry an id other records disagree on).
     if (r.panePid === undefined) r.panePid = await adapter.panePid(tmuxNameOf(r.sessionId));
     const live = r.live;
-    const status = transcript.holderStatus(r.claudeSessionId, r.panePid);
+    const status = transcript.holderStatus(r.cliSessionId, r.panePid);
     if (closed || r.exited || r.live !== live || !live.turn || live.live !== "running") return; // the await let the state move on
     if (status !== "idle") return;
     r.live = { ...live, live: "idle", turn: false, activity: undefined, ...(live.promptId !== undefined && { stoppedPromptId: live.promptId }) };
@@ -363,26 +365,26 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const resolveTranscriptPath = (r: TuiRecord): string | undefined => {
     if (r.transcriptPath) {
       // A `/clear` without hooks (drift) or an id adopted from SessionStart invalidates the old path.
-      if (cli.transcript.ownsPath(r.transcriptPath, r.cwd, r.claudeSessionId)) return r.transcriptPath;
+      if (cli.transcript.ownsPath(r.transcriptPath, r.cwd, r.cliSessionId)) return r.transcriptPath;
       r.transcriptPath = undefined;
       r.transcriptStamp = undefined;
     }
-    return cli.transcript.file(r.cwd, r.claudeSessionId);
+    return cli.transcript.file(r.cwd, r.cliSessionId);
   };
 
   /** Another record that already holds this Claude conversation, if any. A session's own transcript is its identity:
    *  adopting or resuming a sibling's id makes two rows show one history (and one title). An exited record still owns the
    *  conversation it would restart, so it counts too (deleting a session removes the record, which frees the id). */
-  const otherOwner = (claudeSessionId: string, self: TuiRecord): TuiRecord | undefined => {
-    for (const other of records.values()) if (other !== self && other.claudeSessionId === claudeSessionId) return other;
+  const otherOwner = (cliSessionId: string, self: TuiRecord): TuiRecord | undefined => {
+    for (const other of records.values()) if (other !== self && other.cliSessionId === cliSessionId) return other;
     return undefined;
   };
 
   /** Switches a record to another conversation of its own (a `/clear`, or a `continued-in` fork): the old file path/stamp
    *  is dropped and a title taken from the old conversation goes back to the folder name until the new one names it. */
-  const adoptConversation = (rec: TuiRecord, claudeSessionId: string, event: string) => {
-    const old = rec.claudeSessionId;
-    rec.claudeSessionId = claudeSessionId;
+  const adoptConversation = (rec: TuiRecord, cliSessionId: string, event: string) => {
+    const old = rec.cliSessionId;
+    rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
     const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
@@ -391,7 +393,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     commit();
     broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
     if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
-    tuiLog(event, { session: rec.sessionId, from: old, to: claudeSessionId });
+    tuiLog(event, { session: rec.sessionId, from: old, to: cliSessionId });
   };
 
   /** The current Claude Session ID when `id` was continued into another transcript (`continued-in`, the CLI's background
@@ -414,7 +416,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!transcript?.continuedIn) return;
     for (const rec of records.values()) {
       if (closed) return;
-      const next = await continuedFrom(rec, rec.claudeSessionId);
+      const next = await continuedFrom(rec, rec.cliSessionId);
       if (!next) continue;
       adoptConversation(rec, next, "continued.reconciled");
     }
@@ -427,7 +429,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (transcript && cli.transcript.available)
       return cli.transcript.resumeTarget({
         cwd: rec.cwd,
-        stored: rec.claudeSessionId,
+        stored: rec.cliSessionId,
         fresh,
         createdAt: rec.createdAt,
         held: (id) => transcript.heldByAny(rec.cwd, id),
@@ -435,8 +437,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       });
     return Promise.resolve(
       fresh
-        ? { claudeSessionId: cli.newSessionId(), resumed: false, reason: "fresh" }
-        : { claudeSessionId: rec.claudeSessionId, resumed: true, reason: "stored" },
+        ? { cliSessionId: cli.newSessionId(), resumed: false, reason: "fresh" }
+        : { cliSessionId: rec.cliSessionId, resumed: true, reason: "stored" },
     );
   };
 
@@ -472,9 +474,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // A title may only come from this record's OWN transcript, never from a stale/other conversation's file. It is
     // attempted even when the stamp did not change: a hookless /clear drift clears the stamp and the first prompt may
     // already be in the new file (the reader's stamp cache makes the repeat cheap).
-    if (reader && cli.transcript.ownsPath(file, r.cwd, r.claudeSessionId)) {
+    if (reader && cli.transcript.ownsPath(file, r.cwd, r.cliSessionId)) {
       try {
-        adoptTitle(r, await reader.title({ file, id: r.claudeSessionId, cwd: r.cwd }));
+        adoptTitle(r, await reader.title({ file, id: r.cliSessionId, cwd: r.cwd }));
       } catch {}
     }
   };
@@ -503,7 +505,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** A fresh runtime starts with the current stamp as its baseline: only writes from now on are "changed". */
   const baselineTranscript = (r: TuiRecord) => {
     r.transcriptStamp = undefined;
-    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.claudeSessionId);
+    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.cliSessionId);
     if (!file) return;
     try {
       const st = statSync(file);
@@ -525,14 +527,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // SessionStart is the authoritative id (including /clear's new one). A transcript_path is trusted only inside this
     // record's own project folder and named after that id.
     if (effect.adopt) {
-      const id = effect.adopt.claudeSessionId;
+      const id = effect.adopt.cliSessionId;
       const owner = cli.isSessionId(id) ? otherOwner(id, r) : undefined;
       if (owner) tuiWarn("adopt.refused", { session: r.sessionId, reason: "another session runs that conversation" });
-      if (cli.isSessionId(id) && !owner && id !== r.claudeSessionId) {
+      if (cli.isSessionId(id) && !owner && id !== r.cliSessionId) {
         // A title that came from the previous conversation must not stick: the row goes back to its folder name until
         // the new conversation's first prompt names it. A user title (M3) survives the /clear.
         const hadAdoptedTitle = !r.userTitle && (r.titleAdopted || r.name !== defaultName(r.cwd));
-        r.claudeSessionId = id;
+        r.cliSessionId = id;
         r.transcriptPath = undefined;
         r.transcriptStamp = undefined;
         r.titleAdopted = false;
@@ -611,13 +613,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** The wire row of one record (Q6 shape): an exited session is the idle row state (protocol list semantics), a running
    *  one carries its live hook state so a fresh page shows the right header before the first broadcast. */
   const row = (r: TuiRecord): TuiSessionRow => {
-    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.claudeSessionId);
+    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.cliSessionId);
     return {
       id: r.sessionId,
       cwd: r.cwd,
       state: r.state === "exited" ? "exited" : r.live.live,
+      cli: r.cli,
+      capabilities: cli.capabilities,
       terminalId: tuiTerminalId(r.sessionId),
-      claudeSessionId: r.claudeSessionId,
+      cliSessionId: r.cliSessionId,
       title: r.name,
       lastActivity: r.createdAt,
       transcript: !!file && existsSync(file),
@@ -744,7 +748,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     if (resumeSessionId !== undefined) {
       if (!cli.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a Claude Session ID" };
-      if ([...records.values()].some((r) => r.claudeSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
+      if ([...records.values()].some((r) => r.cliSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
       // Another CLI (a terminal `claude -r`, an SDK session) drives it: two CLIs on one transcript would corrupt it.
       let held = false;
       try {
@@ -767,14 +771,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
     }
     const sessionId = randomUUID();
-    const claudeSessionId = resumeSessionId ?? cli.newSessionId();
+    const cliSessionId = resumeSessionId ?? cli.newSessionId();
     let created = false; // new-session ran: a later failure kills it, never leaving an unmanaged tombstone
     // DESIGN section 7: the tmux name carries the whole Session ID (reconcile maps it back unambiguously).
     const tmuxName = tmuxNameOf(sessionId);
     // M2: the per-session token and settings are written BEFORE the CLI starts (`--settings` is read once at start).
     const rec: TuiRecord = {
       sessionId,
-      claudeSessionId,
+      cli: cli.id,
+      cliSessionId,
       name,
       cwd,
       createdAt: now(),
@@ -804,7 +809,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           cwd,
           bin,
           sessionId,
-          cliSessionId: claudeSessionId,
+          cliSessionId: cliSessionId,
           resume: resumeSessionId ? true : resume,
           ...(injected?.ok && { hooks: injected }),
         }),
@@ -855,7 +860,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       return "unknown";
     }
     if (!cli.transcript.available) return "unknown";
-    return cli.transcript.exists(rec.cwd, rec.claudeSessionId) ? "present" : "empty";
+    return cli.transcript.exists(rec.cwd, rec.cliSessionId) ? "present" : "empty";
   };
 
   /** An exited record with no conversation is not a Session: it leaves the registry with its settings and FIFO (best
@@ -1113,10 +1118,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // Row 5: a live ccui_* with no row: the name's id when it is ccui_<uuid> (a lost registry keeps the ids).
         // A create during the probe already owns this id and its runtime: not an orphan (guarded above).
         // A live CLI's transcript is the conversation it is really in; else the newest of the folder; else a fresh id.
-        const claudeSessionId = (await transcript?.newestHeldFor(p.cwd).catch(() => undefined)) ?? (await transcript?.newestFor(p.cwd).catch(() => undefined)) ?? cli.newSessionId();
+        const cliSessionId = (await transcript?.newestHeldFor(p.cwd).catch(() => undefined)) ?? (await transcript?.newestFor(p.cwd).catch(() => undefined)) ?? cli.newSessionId();
         const rec: TuiRecord = {
           sessionId: p.sessionId,
-          claudeSessionId,
+          cli: cli.id,
+          cliSessionId,
           name: p.cwd.split("/").filter(Boolean).pop() ?? p.cwd,
           cwd: p.cwd,
           createdAt: now(),
@@ -1165,8 +1171,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!holder || holder.sdk) return;
     // The holder may name a transcript finalized by a `continued-in` fork (the CLI's background job): the same
     // conversation now lives under a new Claude Session ID, which the record follows instead of naming the source.
-    const next = (await continuedFrom(rec, holder.claudeSessionId)) ?? holder.claudeSessionId;
-    if (next === rec.claudeSessionId) return;
+    const next = (await continuedFrom(rec, holder.cliSessionId)) ?? holder.cliSessionId;
+    if (next === rec.cliSessionId) return;
     adoptConversation(rec, next, "reconcile.conversation");
   };
 
@@ -1204,12 +1210,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (rec.state !== "exited" || rec.runtime) continue;
       let held = false;
       try {
-        held = await transcript.heldByAny(rec.cwd, rec.claudeSessionId);
+        held = await transcript.heldByAny(rec.cwd, rec.cliSessionId);
       } catch {}
       if (closed) return changed;
       if (!held) continue;
-      const from = rec.claudeSessionId;
-      rec.claudeSessionId = cli.newSessionId();
+      const from = rec.cliSessionId;
+      rec.cliSessionId = cli.newSessionId();
       rec.transcriptPath = undefined;
       rec.transcriptStamp = undefined;
       rec.titleAdopted = false;
@@ -1270,7 +1276,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           continue;
         }
         if (cur.runtime) continue;
-        Object.assign(cur, { claudeSessionId: m.claudeSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, exited: m.state === "exited", restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
+        Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, exited: m.state === "exited", restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
         if (m.state === "exited") cur.live = { live: "idle" };
         if (m.exitCode !== undefined) cur.exitCode = m.exitCode;
         if (m.exitedAt !== undefined) cur.exitedAt = m.exitedAt;
@@ -1321,10 +1327,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   /** The record of a persisted row: an exited one has no runtime, a running one is rebuilt by its plan. */
-  const restoreRecord = (m: { sessionId: string; claudeSessionId: string; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiRecord => {
+  const restoreRecord = (m: { sessionId: string; cli: CliName; cliSessionId: string; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiRecord => {
     const rec: TuiRecord = {
       sessionId: m.sessionId,
-      claudeSessionId: m.claudeSessionId,
+      cli: m.cli,
+      cliSessionId: m.cliSessionId,
       name: m.name,
       cwd: m.cwd,
       createdAt: m.createdAt,
@@ -1358,7 +1365,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     for (const rec of running) {
       // A `continued-in` fork (the CLI's background job) moves the same conversation to a new transcript; follow it even
       // while the old CLI still holds the finalized source, so no External row shows the continuation beside this row.
-      const continued = await continuedFrom(rec, rec.claudeSessionId);
+      const continued = await continuedFrom(rec, rec.cliSessionId);
       if (closed) return;
       if (continued) {
         adoptConversation(rec, continued, "drift.reconciled");
@@ -1369,14 +1376,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         id = await transcript.newestHeldFor(rec.cwd, rec.createdAt - 60_000);
       } catch {}
       if (closed) return; // close() saved the last-good rows: this in-flight tick must not save again
-      if (!id || id === rec.claudeSessionId) continue;
+      if (!id || id === rec.cliSessionId) continue;
       // A conversation another record already owns is never adopted: two rows would show one history (and one title).
       if (otherOwner(id, rec)) continue;
       // Drift follows a `/clear` inside this pane: only once the pane's own conversation is no longer the one its CLI holds.
       // A sibling TUI Session's newer transcript is not this pane's conversation, even while it runs in the same folder.
       let held = false;
       try {
-        held = await transcript.heldBy(rec.cwd, rec.claudeSessionId);
+        held = await transcript.heldBy(rec.cwd, rec.cliSessionId);
       } catch {}
       if (closed) return;
       if (held) continue;
@@ -1494,7 +1501,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // conversation on its own: only an explicit `fresh` request (API-only) does.
       // At restart no CLI is alive for this pane, but an SDK sibling in the same folder may hold the newest transcript:
       // such a conversation is never the resumed target (M1 review #3).
-      const stored = rec.claudeSessionId;
+      const stored = rec.cliSessionId;
       const target = await resumeTargetOf(rec, fresh);
       if (goneNow(sessionId)) return deletedUnder();
       // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
@@ -1520,8 +1527,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
             cwd: rec.cwd,
             bin,
             sessionId,
-            cliSessionId: target.claudeSessionId,
-            resume: target.resumed ? target.claudeSessionId : undefined,
+            cliSessionId: target.cliSessionId,
+            resume: target.resumed ? target.cliSessionId : undefined,
             ...(injected?.ok && { hooks: injected }),
           }),
         );
@@ -1537,7 +1544,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await ensureFifo(fifoPath(o.stateDir, sessionId));
         await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
         await adapter.setSessionOptions(tmuxName);
-        rec.claudeSessionId = target.claudeSessionId;
+        rec.cliSessionId = target.cliSessionId;
         rec.state = "running";
         rec.exited = false;
         rec.exitCode = undefined;
@@ -1546,7 +1553,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // but only while it resumes the same conversation: the newest transcript within the floor can be another one (a
         // sibling terminal conversation, not a `/clear`), and the row must not keep that conversation's title. A user
         // title survives either way, as it survives a /clear.
-        const switched = target.claudeSessionId !== stored;
+        const switched = target.cliSessionId !== stored;
         clearTimeout(rec.cardTimer);
         clearTimeout(rec.hookExitTimer);
         clearTimeout(rec.hookHealthTimer);
@@ -1615,9 +1622,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const file = resolveTranscriptPath(rec);
     if (!file) return { parts: [] };
     try {
-      const result = await reader.page({ file, id: rec.claudeSessionId, cwd: rec.cwd }, opts);
+      const result = await reader.page({ file, id: rec.cliSessionId, cwd: rec.cwd }, opts);
       // The title is only ever taken from this record's own conversation.
-      if (cli.transcript.ownsPath(file, rec.cwd, rec.claudeSessionId)) adoptTitle(rec, result.title);
+      if (cli.transcript.ownsPath(file, rec.cwd, rec.cliSessionId)) adoptTitle(rec, result.title);
       return result;
     } catch (e) {
       if ((e as { code?: string }).code === "bad_request") return { code: "bad_request", message: (e as Error).message };
@@ -1642,7 +1649,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const file = resolveTranscriptPath(rec);
     if (!file) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
     try {
-      const found = await reader.media({ file, id: rec.claudeSessionId, cwd: rec.cwd }, partId, index);
+      const found = await reader.media({ file, id: rec.cliSessionId, cwd: rec.cwd }, partId, index);
       return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
     } catch {
       return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
@@ -1718,7 +1725,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!Number.isInteger(n) || n < 1 || n > 1_000_000) return { code: "bad_request", message: "n must be a positive integer" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    const found = cli.findImage(rec.cwd, rec.claudeSessionId, n);
+    const found = cli.findImage(rec.cwd, rec.cliSessionId, n);
     return found ?? { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
   };
 

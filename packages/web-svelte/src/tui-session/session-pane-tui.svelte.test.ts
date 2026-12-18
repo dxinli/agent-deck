@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -188,6 +189,7 @@ afterEach(async () => {
 });
 
 const session: SessionInfo = {
+  ...TEST_CLI_FIELDS,
   id: "tui-s1",
   cwd: "/repo",
   state: "running",
@@ -637,6 +639,32 @@ describe("the header's session menu (lifecycle only)", () => {
 });
 
 describe("M2 semantic side channel in the pane", () => {
+  it("shows the CLI marker for the session's cli field generically", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "claude" } });
+    await flush();
+    const claude = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(claude.dataset.cli).toBe("claude");
+    expect(claude.textContent?.trim()).toBe("Claude");
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "codex" } });
+    await flush();
+    const codex = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(codex.dataset.cli).toBe("codex");
+    expect(codex.textContent?.trim()).toBe("Codex");
+  });
+
+  it("shows the CLI marker for the session's cli field generically", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "claude" } });
+    await flush();
+    const claude = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(claude.dataset.cli).toBe("claude");
+    expect(claude.textContent?.trim()).toBe("Claude");
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "codex" } });
+    await flush();
+    const codex = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(codex.dataset.cli).toBe("codex");
+    expect(codex.textContent?.trim()).toBe("Codex");
+  });
+
   it("shows the row title, the attention state and an icon-only stale-status warning", async () => {
     await render(fakeClient(), "connected", true, { state: "needs_input", hooks: "degraded" }, { title: "Fix the sidebar" });
     await flush();

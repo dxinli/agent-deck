@@ -13,7 +13,7 @@
 | **Live Output** | 从 `pipe-pane` FIFO 读到的 pane 原始字节流；追加到 RingBuffer 并广播给订阅者。 | C7、R2 |
 | **Replay** | 新 Attach 或重连时先发送的最近 Live Output / 屏幕快照；客户端清屏后写入。 | R2 |
 | **Terminal Size** | 终端列数/行数。只有一个来源：Attach PTY 的 size；多客户端时最新一次 Resize 生效。 | C4 |
-| **Transcript** | Claude Code 写在 `~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl` 的对话记录；只读，是消息/工具调用/图片的语义来源（由本 fork 的自写只读层解析）。 | C5、R5 |
+| **Transcript** | Claude Code 写在 `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl` 的对话记录；只读，是消息/工具调用/图片的语义来源（由本 fork 的自写只读层解析）。 | C5、R5 |
 | **Hook Event** | Claude Code 在生命周期中回调的事件：SessionStart、PreToolUse、PermissionRequest、UserPromptSubmit、PostToolUse、PostToolUseFailure、Stop、SubagentStop、SessionEnd 等。 | C6、R5 |
 | **Activity** | 由 Hook Event 推导的会话活动状态：running、needs_input、idle、error；驱动 sidebar/标签状态。 | R13 |
 | **Semantic Side Channel** | 用 Transcript + Hooks 提供结构化语义的旁路；不是终端屏幕解析。 | C2、R5 |

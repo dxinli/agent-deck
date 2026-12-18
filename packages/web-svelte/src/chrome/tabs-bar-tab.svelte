@@ -14,6 +14,7 @@
   import { NEW_TAB } from "@web/tabs.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
   import { TitleSkeleton } from "@/components/ui/skeleton";
+  import CliMarker from "@/components/app/cli-marker.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
   import { OpenExternalContext, SideLabel } from "@/lib/context";
   import { keyContextMenu } from "@/lib/runes/context-menu-key.svelte";
@@ -187,7 +188,7 @@
             {#if splitDir && !pinned}
               {#if splitDir === "row"}<Columns2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{:else}<Rows2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{/if}
             {/if}
-            {#if !pinned}{#if t.titleLoading}<TitleSkeleton title={t.title} />{:else}<span class="truncate leading-4">{t.title}</span>{/if}{/if}
+            {#if !pinned}{#if t.titleLoading}<TitleSkeleton title={t.title} />{:else}<span class="truncate leading-4">{t.title}</span>{/if}<CliMarker cli={t.cli} />{/if}
           </button>
         {/if}
         {#if !renaming && !pinned}

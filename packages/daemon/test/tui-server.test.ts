@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import type { ServerMessage, SessionListItem } from "@claude-ui/protocol";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createDaemon } from "../src/server.ts";
 import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/manager.ts";
 
@@ -19,6 +19,7 @@ import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/
 const fake = () => {
   const calls: string[] = [];
   const listeners = new Map<string, Map<object, TuiListener>>();
+  const capabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((k) => [k, { supported: true }])) as SessionListItem["capabilities"];
   const row: SessionListItem = {
     id: "tui-session-1",
     cwd: webRoot,
@@ -27,6 +28,9 @@ const fake = () => {
     title: "demo",
     lastActivity: 0,
     transcript: false,
+    cli: "claude",
+    cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    capabilities,
   };
   const mgr: TuiManager = {
     adapter: { missing: async () => false } as never,
@@ -138,7 +142,7 @@ describe("TUI frames over a real socket (fake manager)", () => {
     await ask(ws, { type: "project.open", cwd: webRoot });
     const listed = await ask(ws, { type: "session.list" });
     const sessions = ((listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions ?? []);
-    expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running" });
+    expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running", cli: "claude", cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", capabilities: expect.objectContaining({ create: { supported: true } }) });
     expect(f.calls.some((c) => c.startsWith("create:"))).toBe(true);
   });
 

@@ -9,7 +9,7 @@ import type { TuiMeta } from "../../src/tui-session/registry.ts";
 const ID = "11111111-2222-3333-4444-555555555555";
 const CLAUDE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
-const entry = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running", ...o });
+const entry = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running", ...o });
 const pane = (o: Partial<PaneInfo> = {}): PaneInfo => ({ dead: false, cwd: "/repo", command: "claude", ...o });
 const live = (...items: [string, PaneInfo][]) => new Map(items);
 const NOW = 100 * SEVEN_DAYS;

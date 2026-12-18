@@ -498,7 +498,7 @@ export function createDaemon(opts: {
     const ids = new Set<string>();
     for (const r of tui.list()) {
       ids.add(r.id);
-      if (r.claudeSessionId) ids.add(r.claudeSessionId);
+      if (r.cliSessionId) ids.add(r.cliSessionId);
     }
     for (const t of await transcripts()) ids.add(t.sessionId);
     return [...ids];
@@ -507,7 +507,7 @@ export function createDaemon(opts: {
     const tuiRows = tui.list();
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
-    const ownedByTui = new Set(tuiRows.flatMap((r) => [r.claudeSessionId, r.id]));
+    const ownedByTui = new Set(tuiRows.flatMap((r) => [r.cliSessionId, r.id]));
     const holders = cli.liveHolders();
     const allowedCwd = new Map<string, string | undefined>();
     const canon = (cwd: string) => (allowedCwd.has(cwd) ? allowedCwd.get(cwd) : (allowedCwd.set(cwd, allowed(cwd)), allowedCwd.get(cwd)));
@@ -521,8 +521,10 @@ export function createDaemon(opts: {
         id: t.sessionId,
         cwd: sessionCwd(t.cwd),
         state,
+        cli: cli.id,
+        capabilities: cli.capabilities,
         external: true,
-        claudeSessionId: t.sessionId,
+        cliSessionId: t.sessionId,
         title: t.summary || basename(cwd) || "New session",
         lastActivity: t.lastModified,
         transcript: true,
@@ -657,7 +659,7 @@ export function createDaemon(opts: {
     if (typeof path !== "string" || !isAbsolute(path) || typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId) || refused(path)) return undefined;
     const file = real(path);
     if (!file || !mediaType(file)) return undefined;
-    const cwd = tui.sessionCwd(sessionId) ?? tui.list().find((r) => r.claudeSessionId === sessionId)?.cwd;
+    const cwd = tui.sessionCwd(sessionId) ?? tui.list().find((r) => r.cliSessionId === sessionId)?.cwd;
     const up = real(join(uploads.parent, sessionId));
     const upBase = real(uploads.parent);
     const roots = [up && upBase && up !== upBase && within(up, upBase) ? up : undefined, cwd ? scratchpadRoot(cwd, sessionId) : undefined];
@@ -944,7 +946,7 @@ export function createDaemon(opts: {
   opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: a TUI record, or a transcript inside the roots. */
-  const isLocalSession = async (id: string) => tui.list().some((r) => r.id === id || r.claudeSessionId === id) || !!(await cli.transcript.find(id));
+  const isLocalSession = async (id: string) => tui.list().some((r) => r.id === id || r.cliSessionId === id) || !!(await cli.transcript.find(id));
   const drop = (ws: Conn) => {
     try {
       ws.terminate();

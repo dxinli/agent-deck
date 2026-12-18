@@ -1,6 +1,7 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { flushSync } from "svelte";
 import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
@@ -57,6 +58,7 @@ let terminalListener: ((m: { type: string; terminalId: string; data: string }) =
 
 const TUI = "aaaaaaaa-1111-2222-3333-444444444444"; // a session id (the hash and the tab key accept a UUID)
 const row: SessionListItem = {
+  ...TEST_CLI_FIELDS,
   id: TUI,
   cwd: "/p/demo",
   state: "running",
@@ -174,6 +176,28 @@ describe("a TUI Session in the shell", () => {
     expect(tab!.querySelector('[data-testid="mode-badge"]')).toBeNull();
   });
 
+  it("shows the CLI marker on the sidebar row, tab and session pane header", async () => {
+    location.hash = `#${TUI}`;
+    page = renderApp();
+    await frames();
+    const rowMarker = document.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${TUI}"] [data-testid="session-cli-marker"]`)!;
+    const tabMarker = document.querySelector<HTMLElement>(`[data-tab-id="${TUI}"] [data-testid="session-cli-marker"]`)!;
+    const headerMarker = document.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="session-cli-marker"]')!;
+    expect([rowMarker?.dataset.cli, tabMarker?.dataset.cli, headerMarker?.dataset.cli]).toEqual(["claude", "claude", "claude"]);
+    expect([rowMarker?.textContent?.trim(), tabMarker?.textContent?.trim(), headerMarker?.textContent?.trim()]).toEqual(["Claude", "Claude", "Claude"]);
+  });
+
+  it("shows the CLI marker on the sidebar row, tab and session pane header", async () => {
+    location.hash = `#${TUI}`;
+    page = renderApp();
+    await frames();
+    const rowMarker = document.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${TUI}"] [data-testid="session-cli-marker"]`)!;
+    const tabMarker = document.querySelector<HTMLElement>(`[data-tab-id="${TUI}"] [data-testid="session-cli-marker"]`)!;
+    const headerMarker = document.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="session-cli-marker"]')!;
+    expect([rowMarker?.dataset.cli, tabMarker?.dataset.cli, headerMarker?.dataset.cli]).toEqual(["claude", "claude", "claude"]);
+    expect([rowMarker?.textContent?.trim(), tabMarker?.textContent?.trim(), headerMarker?.textContent?.trim()]).toEqual(["Claude", "Claude", "Claude"]);
+  });
+
   it("clicking a running owned TUI row opens its tab and attaches without restarting it", async () => {
     page = renderApp();
     await frames();
@@ -271,7 +295,7 @@ describe("a TUI Session that exited", () => {
 describe("an old Claude Session ID hash", () => {
   const S = "bbbbbbbb-1111-2222-3333-444444444444";
   it("maps to the TUI row that owns that conversation", async () => {
-    replies["session.list"] = { sessions: [{ ...row, claudeSessionId: S, state: "idle" }], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [{ ...row, cliSessionId: S, state: "idle" }], projects: ["/p/demo"] };
     location.hash = `#${S}`;
     localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
     page = renderApp();

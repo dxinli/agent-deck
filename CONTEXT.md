@@ -65,7 +65,7 @@ The Claude Code CLI process that runs a Session at a given moment: inside tmux f
 _Avoid_: mode, renderer, view
 
 **Transcript**:
-The JSONL history Claude Code writes under `~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten.
+The JSONL history Claude Code writes under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten.
 _Avoid_: session store, chat log
 
 **Hook Event**:
