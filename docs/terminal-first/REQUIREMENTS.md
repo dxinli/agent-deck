@@ -57,7 +57,7 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 
 ### R5 语义旁路与只读 Transcript
 
-- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。
+- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求与图片，权限卡仅由实时 hook 生成）。
 - **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
@@ -117,7 +117,7 @@ daemon 只含 TUI 会话路径：删除 Claude Agent SDK 会话引擎、OpenCode
 
 ### R13 标题、状态与注意力
 
-Session 标题来自 Transcript（首条人类 prompt 或上游规则）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
+Session 标题来自 Transcript（Claude 取首条人类 prompt 或上游规则；Codex 先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，回退首条人类 prompt，再回退目录名）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
 - 验收：A2、A7。
 - 约束：C2、C5、C6。
 

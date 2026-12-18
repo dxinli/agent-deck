@@ -2,13 +2,15 @@
 // in docs/terminal-first/codex-cli-spike.md: plain `codex` starts the interactive TUI, `codex resume -C <cwd> <id>`
 // resumes with the recorded cwd, a new session has no id at launch (lock file first, rollout `session_meta` after the
 // first prompt), and rollouts live under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` alongside
-// subagent child rollouts that must be ignored. GH-51 never uses a non-TUI Codex driver (no `codex exec --json`,
-// app-server or ACP). Full hook injection is GH-52; the read-only rollout reader is GH-53.
+// subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
+// GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
+// the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
+import { createCodexTranscriptReader } from "../codex-transcript.ts";
 import { expireCard, initialHookState, reduce } from "../tui-hooks/state.ts";
 import { quote } from "../tui-session/quote.ts";
 import {
@@ -22,6 +24,7 @@ import {
   type CliResumeTarget,
   type CliTranscriptInfo,
   type CliTranscriptProbe,
+  type CliTranscriptStamp,
   type CliVersionRun,
 } from "./adapter.ts";
 
@@ -335,6 +338,20 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
 
   const fileInCwd = (cwd: string, id: string): Rollout | undefined => rollouts().find((r) => r.id === id && sameDir(r.cwd, cwd));
 
+  /** Any rollout by conversation id, child rollouts included (subagent child parts, GH-53). */
+  const rolloutFileById = (id: string): string | undefined => {
+    for (const file of rolloutFiles()) {
+      let st: import("node:fs").Stats;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      if (metaOf(file, st)?.id === id) return file;
+    }
+    return undefined;
+  };
+
   const indexTitles = (): Map<string, string> => {
     const map = new Map<string, string>();
     try {
@@ -343,12 +360,98 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         if (!line.trim()) continue;
         try {
           const row = JSON.parse(line) as { id?: unknown; thread_name?: unknown };
-          if (typeof row.id === "string" && typeof row.thread_name === "string" && row.thread_name.trim()) map.set(row.id, row.thread_name);
+          if (typeof row.id === "string" && typeof row.thread_name === "string" && row.thread_name.trim()) map.set(row.id, row.thread_name.trim());
         } catch {}
       }
     } catch {}
     return map;
   };
+
+  /** The change stamp of the Codex transcript store: main rollouts and `session_index.jsonl` (child rollouts are not rows). */
+  const transcriptStamp = async (): Promise<CliTranscriptStamp | undefined> => {
+    try {
+      const map = new Map<string, string>();
+      try {
+        const st = statSync(join(codexHome, "session_index.jsonl"));
+        map.set("session_index.jsonl", `${st.size}:${st.mtimeMs}`);
+      } catch {}
+      const base = resolve(codexHome);
+      for (const r of rollouts()) {
+        const key = relative(base, resolve(r.file)).replaceAll("\\", "/");
+        map.set(key, `${r.size}:${r.mtimeMs}`);
+      }
+      return map;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const infoOrder = (a: CliTranscriptInfo, b: CliTranscriptInfo) =>
+    b.lastModified - a.lastModified ||
+    (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+    (b.fileSize ?? 0) - (a.fileSize ?? 0) ||
+    (a.sessionId < b.sessionId ? 1 : a.sessionId > b.sessionId ? -1 : 0);
+
+  /** Incremental list refresh: only added/changed/removed main rollouts and index titles are re-read. */
+  const patchTranscripts = async (
+    last: { stamp: CliTranscriptStamp; result: CliTranscriptInfo[] },
+    stamp: CliTranscriptStamp,
+  ): Promise<CliTranscriptInfo[] | undefined> => {
+    let changed = false;
+    for (const [k, v] of stamp) {
+      if (last.stamp.get(k) !== v) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) {
+      for (const k of last.stamp.keys()) {
+        if (!stamp.has(k)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return last.result;
+    const titles = indexTitles();
+    const indexChanged = last.stamp.get("session_index.jsonl") !== stamp.get("session_index.jsonl");
+    if (indexChanged) {
+      // A title rename/removal can affect any row: refresh metadata for the current main rollouts.
+      const seen = new Set<string>();
+      const out: CliTranscriptInfo[] = [];
+      for (const r of rollouts()) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        out.push(infoOf(r, titles));
+      }
+      return out.sort(infoOrder);
+    }
+    const base = resolve(codexHome);
+    const keyOf = (file: string) => relative(base, resolve(file)).replaceAll("\\", "/");
+    const current = new Map(rollouts().map((r) => [resolve(r.file), r]));
+    const touched = new Set([...stamp.keys()].filter((k) => last.stamp.get(k) !== stamp.get(k)));
+    const removed = new Set([...last.stamp.keys()].filter((k) => !stamp.has(k)));
+    const out: CliTranscriptInfo[] = [];
+    for (const t of last.result) {
+      if (!t.filePath) {
+        out.push(t);
+        continue;
+      }
+      const key = keyOf(t.filePath);
+      if (removed.has(key) || touched.has(key)) continue;
+      const r = current.get(resolve(t.filePath));
+      if (!r) continue;
+      out.push(t);
+    }
+    for (const key of touched) {
+      if (key === "session_index.jsonl") continue;
+      const r = current.get(resolve(base, key));
+      if (r && !out.some((t) => t.sessionId === r.id)) out.push(infoOf(r, titles));
+    }
+    return out.sort(infoOrder);
+  };
+
+  const reader = codexHome ? createCodexTranscriptReader({ indexTitles, findRolloutFile: rolloutFileById }) : undefined;
 
   const infoOf = (r: Rollout, titles = indexTitles()): CliTranscriptInfo => {
     const first = firstUserMessage(r.file);
@@ -541,8 +644,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       },
       exists: (cwd, cliSessionId) => !!fileInCwd(cwd, cliSessionId),
       probe,
-      // GH-53 owns the read-only rollout timeline reader.
-      reader: undefined,
+      reader,
       info: async (cliSessionId, opts) => {
         const hit = locate(cliSessionId, opts?.cwd, opts?.file);
         return hit ? infoOf(hit) : undefined;
@@ -558,8 +660,8 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         }
         return out;
       },
-      stamp: async () => undefined,
-      patch: async () => undefined,
+      stamp: transcriptStamp,
+      patch: patchTranscripts,
       find: async (cliSessionId, cwd) => {
         const hit = locate(cliSessionId, cwd);
         return hit ? { file: hit.file, ...(hit.cwd && { cwd: hit.cwd }) } : undefined;

@@ -71,7 +71,7 @@ The implementation behind `CliAdapter` for one CLI (`claude`, `codex`): binary r
 The CLI a new TUI Session starts with when `tui.create` sends none: the Project's `cli` override, else global `sessions.defaultCli` (default `claude`), else `claude`. The launch block offers a CLI choice preselected with this value; Settings has a Default CLI row and Project settings has a Session CLI override. Existing rows and old records keep `claude`.
 
 **Transcript**:
-The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`; Codex under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten. Codex rollout discovery reads `session_meta` and excludes subagent child rollouts; `/clear` can change the CLI Session ID.
+The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`; Codex under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten. Codex rollout discovery reads `session_meta` and excludes subagent child rollouts; `/clear` can change the CLI Session ID. Codex titles come from `$CODEX_HOME/session_index.jsonl` (`thread_name`), falling back to the first human prompt; Codex rollouts carry no permission requests (live hooks only) and no images, and a truncated or partial rollout degrades to its complete lines.
 _Avoid_: session store, chat log
 
 **Hook Event**:
