@@ -40,14 +40,14 @@
 
 ## C5 Transcript 只读
 
-- **约束**：不得改写、删除、迁移或重新生成 Claude Code 的 JSONL Transcript；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。
-- **为什么**：Transcript 是 Claude Code CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。
+- **约束**：不得改写、删除、迁移或重新生成 CLI 的 JSONL Transcript（Claude 或 Codex rollout）；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。Codex 发现只读锁文件/rollout，不创建或改写 `~/.codex` 下的文件。
+- **为什么**：Transcript 是 CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。
 - **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture；删除后 transcript 文件仍在。
 - **例外**：无。
 
 ## C6 Hooks 不得阻塞 TUI
 
-- **约束**：Hook 回调必须有超时；失败、超时、未授权只降级侧栏状态，不得阻塞输入/输出或让 TUI 卡住。
+- **约束**：Hook 回调必须有超时；失败、超时、未授权只降级侧栏状态，不得阻塞输入/输出或让 TUI 卡住。Codex hooks 尚不可自动注入时，会话仍须创建并运行（降级状态），不得因 hooks 阻塞创建。
 - **为什么**：Web 侧故障不能影响真实 TUI 的交互。
 - **验证**：故障注入（超时、500、拒绝连接）；TUI 仍可输入；超时测试。
 - **例外**：无。

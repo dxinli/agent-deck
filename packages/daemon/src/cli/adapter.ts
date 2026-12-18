@@ -124,6 +124,8 @@ export type CliHooksAdapter = {
 /** One transcript's metadata, as the session list and title adoption need it. */
 export type CliTranscriptInfo = {
   sessionId: string;
+  /** The adapter id that produced this metadata (set by the server's multi-adapter scan; adapters leave it unset). */
+  cli?: CliName;
   summary: string;
   lastModified: number;
   fileSize?: number;
@@ -240,6 +242,28 @@ export type CliLaunchOptions = {
 
 export type CliVersionRun = { status: number; stdout: string; stderr: string };
 
+/** Discovery of a new interactive session's CLI Session ID (a CLI that assigns the id after launch). */
+export type CliDiscoveryOptions = {
+  cwd: string;
+  /** The Session's creation time: files created at/after this belong to it. */
+  since: number;
+  /** The adapter's launch-time snapshot (the files that already existed). */
+  snapshot: unknown;
+  /** The id the record currently holds (never re-adopted). */
+  current: string;
+  /** Whether another TUI Session already owns a conversation id. */
+  claimed: (cliSessionId: string) => boolean;
+};
+
+export type CliDiscoveryResult = { cliSessionId: string; transcriptPath?: string };
+
+export type CliDiscoveryAdapter = {
+  /** Captures the conversation-store state before launch (read-only). */
+  snapshot(cwd: string): unknown;
+  /** Finds the conversation this new session started, if it is knowable yet. Never throws for a missing store. */
+  find(o: CliDiscoveryOptions): Promise<CliDiscoveryResult | undefined>;
+};
+
 export type CliAdapter = {
   /** Stable adapter id persisted as the Session's `cli` and exposed on the wire. */
   readonly id: CliName;
@@ -249,6 +273,10 @@ export type CliAdapter = {
   resolveBinary(): { bin: string } | CliFailure;
   /** The installed CLI version, or undefined when it cannot be queried. */
   version(bin: string): Promise<string | undefined>;
+  /** Optional launch gate (version/feature baseline); a failure is answered directly and never starts tmux. */
+  preflight?(bin: string): Promise<CliFailure | undefined>;
+  /** Optional late CLI Session ID discovery (a CLI that assigns the id after launch). */
+  discover?: CliDiscoveryAdapter;
   /** Whether `id` is a valid conversation id for this CLI. */
   isSessionId(id: string): boolean;
   /** A fresh conversation id for a new session. */

@@ -189,7 +189,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
+  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on
@@ -989,6 +989,8 @@ export const APP_NAME_DEFAULT = "Claude UI";
 
 /** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
 export type ProjectOverrides = {
+  /** The CLI for new Sessions in this Project (`sessions.defaultCli` otherwise). */
+  cli?: CliName;
   /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
   account?: string;
   /** Commit message generator of the Project; a field not set inherits `git.commitMessageModel`. */
@@ -1031,6 +1033,8 @@ export type Settings = {
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
+  /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
+  sessions: { defaultCli: CliName };
   /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

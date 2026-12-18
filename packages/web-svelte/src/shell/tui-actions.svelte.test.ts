@@ -228,7 +228,7 @@ describe("External terminal conversation rows", () => {
     clickRow(ext.id);
     await settle(0);
     expect(asks().filter((m) => m.type === "tui.create")).toEqual([
-      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: EXTERNAL, userTitle: true }),
+      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", cli: "claude", resumeSessionId: EXTERNAL, userTitle: true }),
     ]);
     expect(location.hash).not.toBe(`#${ext.id}`);
     expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();

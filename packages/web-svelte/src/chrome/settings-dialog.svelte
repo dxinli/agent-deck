@@ -155,6 +155,8 @@
     { id: "appearance", title: t("settings.group.appearance"), category: "App" },
     { id: "general", title: t("settings.group.general"), category: "App" },
     { id: "layout", title: t("settings.group.layout"), category: "App" },
+    // An older daemon has no `sessions` settings: no group.
+    ...(settings?.sessions ? [{ id: "sessions", title: t("settings.group.sessions"), category: "App" as const }] : []),
     { id: "engines", title: t("settings.account.title"), category: "Integrations" },
     // An older daemon has no `jira` settings: no group.
     ...(settings?.jira ? [{ id: "jira", title: "Jira", category: "Integrations" as const }] : []),
@@ -377,6 +379,9 @@
         <SidebarSection />
         {#if onTabGrouping}<TabsSection grouping={tabGrouping ?? "project"} onGrouping={onTabGrouping} compact={tabCompact} onCompact={onTabCompact} autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />{/if}
         <ChangesSection />
+      {:else if selected.id === "sessions"}
+        {@render loading()}
+        {@render daemonSection(SECTIONS.sessions)}
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}

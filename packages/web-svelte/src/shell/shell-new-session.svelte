@@ -1,6 +1,7 @@
 <script lang="ts">
   // The new-session tab (TUI launch block, ADR-0011).
   import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { defaultCliOf } from "@web/project-settings.ts";
   import { projectOf } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -9,6 +10,7 @@
 
   const app = useApp();
   const job = $derived(app.actions.worktreeJob);
+  const defaultCli = $derived(defaultCliOf(app.conn.settingsView ?? {}, app.conn.cwdSides, app.send.draftProject, app.conn.worktrees));
   // R15/C9: a TUI Session runs only on the Hub's own machine (DESIGN §16): Side projects and Side worktrees are disabled.
   const sideReason = $derived(t("tui.hubOnlyProject"));
   const onHub = (cwd: string) => app.conn.sideOf.sideOf(cwd) === LOCAL_SIDE;
@@ -34,6 +36,7 @@
       if (app.actions.worktreeJob?.error) app.actions.worktreeJob = undefined;
     }}
     onNewWorktree={(p, branch) => app.actions.newWorktree(p, branch)}
+    {defaultCli}
     draftTitle={app.send.draftTitle}
     onDraftTitle={(title) => (app.send.draftTitle = title)}
     worktreeJob={job?.project === projectOf(app.send.draftProject ?? "", app.conn.worktrees) ? job : undefined}

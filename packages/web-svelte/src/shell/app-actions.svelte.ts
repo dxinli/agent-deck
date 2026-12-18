@@ -98,7 +98,7 @@ export function createActions(app: App): ActionsSlice {
     setError(undefined);
     setResuming(sessionId, true);
     try {
-      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, resumeSessionId: row.cliSessionId ?? sessionId, userTitle: true });
+      const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: row.title || lastSegment(row.cwd), cwd: row.cwd, cli: row.cli, resumeSessionId: row.cliSessionId ?? sessionId, userTitle: true });
       if (app.ws.tabs.includes(sessionId)) app.ws.close(sessionId);
       app.ws.open(r.session.id);
     } catch (e) {

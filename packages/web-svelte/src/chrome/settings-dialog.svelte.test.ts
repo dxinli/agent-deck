@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import SettingsDialog from "./settings-dialog.svelte";
+import { openSelect, pickItem } from "./settings-test-utils.svelte";
 
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => {
@@ -13,6 +14,7 @@ afterEach(() => {
 });
 
 const SETTINGS = {
+  sessions: { defaultCli: "claude" },
   notifications: { desktop: true },
   power: { keepAwake: false },
   performance: { monitor: true },
@@ -61,7 +63,7 @@ const sets = (calls: Request[]) => calls.filter((c) => c.type === "settings.set"
 describe("Settings dialog", () => {
   it("lists the TUI-only groups under category headings and shows one group at a time", async () => {
     const { q, pick } = await render();
-    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Claude account", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
+    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Claude account", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
     const heads = [...q("settings-groups")!.querySelectorAll('[data-testid^="settings-category-"]')];
     expect(heads.map((h) => h.textContent?.trim())).toEqual(["App", "Integrations", "System"]);
     expect(q("settings-category-integrations")!.nextElementSibling).toBe(q("settings-group-engines"));
@@ -86,6 +88,8 @@ describe("Settings dialog", () => {
     expect(document.activeElement).toBe(q("settings-group-general"));
     key("ArrowDown");
     expect(document.activeElement).toBe(q("settings-group-layout"));
+    key("ArrowDown");
+    expect(document.activeElement).toBe(q("settings-group-sessions"));
     key("ArrowDown");
     expect(document.activeElement).toBe(q("settings-group-engines"));
     expect(q("settings-group-appearance")!.getAttribute("tabindex")).toBe("-1");
@@ -140,13 +144,26 @@ describe("Settings dialog", () => {
     expect(q("settings-panel")!.className).not.toContain("max-md:hidden");
   });
 
+  it("the global default CLI select saves sessions.defaultCli and shows the chosen CLI", async () => {
+    const { q, pick, calls } = await render();
+    pick("sessions");
+    expect(q("settings-sessions-defaultCli")!.textContent).toContain("Claude Code");
+    await openSelect(q("settings-sessions-defaultCli")!);
+    await pickItem(q("settings-sessions-defaultCli-codex")!);
+    await vi.waitFor(() => expect(sets(calls)).toEqual([{ sessions: { defaultCli: "codex" } }]));
+    await vi.waitFor(() => expect(q("settings-sessions-defaultCli")!.textContent).toContain("Codex"));
+  });
+
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {
     const onProjectSettings = vi.fn();
-    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus" } } } } as never, onProjectSettings });
+    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus" }, cli: "codex" } } } as never, onProjectSettings });
     pick("files");
     expect(q("settings-history-enabled-overridden")?.textContent).toContain("Overridden in this project");
     expect(q("settings-history-enabled")!.getAttribute("aria-describedby")).toContain("settings-history-enabled-overridden-text");
     expect(q("settings-git-commitMessageModel-overridden")).not.toBeNull();
+    pick("sessions");
+    expect(q("settings-sessions-defaultCli-overridden")).not.toBeNull();
+    pick("files");
     q("settings-history-enabled-overridden-open")!.click();
     expect(onProjectSettings).toHaveBeenCalledTimes(1);
   });

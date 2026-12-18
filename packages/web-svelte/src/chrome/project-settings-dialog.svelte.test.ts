@@ -10,11 +10,11 @@ import { openSelect, pickItem, q, render, settle, typeInto } from "./settings-te
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
+async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, defaultCli = "claude" }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string; defaultCli?: string } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -92,11 +92,25 @@ it("a daemon with the per-Project patch gets only this Project's entry (null whe
   expect(sets()).toEqual([]);
 });
 
-it("each remaining select field can be set: history off, account", async () => {
+it("each remaining select field can be set: history off, account, cli", async () => {
   const { patches } = await setup();
   await choose("project-history", "off");
   await choose("project-account", "a1");
-  expect(patches().at(-1)).toEqual({ local: { "/p": { history: { enabled: false }, account: "a1" } } });
+  await choose("project-cli", "codex");
+  expect(patches().at(-1)).toEqual({ local: { "/p": { history: { enabled: false }, account: "a1", cli: "codex" } } });
+});
+
+it("CLI: shows Global (<global default>), saving sets cli and reset unsets it", async () => {
+  const { q, patches } = await setup({ defaultCli: "codex" });
+  expect(q("project-cli-select")!.textContent).toContain("Global (Codex)");
+  await choose("project-cli", "claude");
+  expect(patches()).toEqual([{ local: { "/p": { cli: "claude" } } }]);
+  expect(q("project-cli-status")!.textContent).toBe("Project");
+  expect(q("project-cli-select")!.textContent).toContain("Claude Code");
+  await click(q("project-cli-reset"));
+  expect(patches().at(-1)).toEqual({});
+  expect(q("project-cli-status")!.textContent).toBe("Global");
+  expect(q("project-cli-select")!.textContent).toContain("Global (Codex)");
 });
 
 it("the commit message model field saves under commitMessage and keeps the other fields", async () => {
@@ -108,10 +122,11 @@ it("the commit message model field saves under commitMessage and keeps the other
   expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "opus" } } } }]);
 });
 
-it("a Project on another Side keys its entry by the Side and has no account row", async () => {
+it("a Project on another Side keys its entry by the Side and has no account or CLI row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
   expect(q("project-account-side")).not.toBeNull();
+  expect(q("project-cli")).toBeNull();
   await choose("project-history", "off");
   expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { history: { enabled: false } } } }]);
 });

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
   import { baseName } from "@web/paths.ts";
@@ -9,6 +9,7 @@
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import LabelIcon from "@/components/app/label-icon.svelte";
   import { Button } from "@/components/ui/button";
+  import type { Key } from "@web/i18n.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
   import LabelDialog from "./label-dialog.svelte";
@@ -122,6 +123,8 @@
     save,
   };
 
+  const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
+  const cliOptions = $derived(CLI_NAMES.map((value) => ({ value, label: cliLabel(value) })));
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
   // Jira: the connection in effect, and who shares the token of its origin. Shown only when the daemon keeps a token per origin (`jiraTokens`).
@@ -159,6 +162,19 @@
     {/if}
     <Section id="sessions" title={t("projectSettings.group.sessions")}>
       {#if side === LOCAL_SIDE}
+        <Row {ui} id="project-cli" label={t("projectSettings.cli.label")} hint={t("projectSettings.cli.hint")} set={o.cli !== undefined} reset={{ cli: undefined }}>
+          {#snippet children(p)}
+            <Choice
+              {ui}
+              id="project-cli"
+              {p}
+              value={o.cli}
+              globalValue={cliLabel(s.sessions?.defaultCli ?? "claude")}
+              options={cliOptions}
+              onChange={(v) => ui.save("project-cli", { cli: isCliName(v) ? v : undefined })}
+            />
+          {/snippet}
+        </Row>
         <Row {ui} id="project-account" label={t("projectSettings.account.label")} hint={t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
           {#snippet children(p)}
             <Choice

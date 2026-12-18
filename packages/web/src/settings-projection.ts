@@ -1,5 +1,5 @@
 // One mapping of the daemon's settings to the app's derived settings, for both settings.get (connect, reconnect) and settings_changed.
-import type { ClaudeAccountInfo, Settings, SettingsResult } from "@claude-ui/protocol";
+import { isCliName, type ClaudeAccountInfo, type CliName, type Settings, type SettingsResult } from "@claude-ui/protocol";
 import { setApp } from "./app-icon.ts";
 import { setLabels } from "./labels.ts";
 import { setCommitGenerator } from "./commit-generator.ts";
@@ -10,6 +10,8 @@ export type SettingsChangedMessage = { settings: Settings; claudeAccounts?: Clau
 export type SettingsView = {
   /** Settings projects.overrides: Project overrides by Side id, then cwd. */
   projectOverrides?: Settings["projects"]["overrides"];
+  /** sessions.defaultCli: the CLI a new TUI Session starts with when its Project sets no `cli` override. */
+  defaultCli: CliName;
   ignoreSubmodules: boolean;
   perfMonitor: boolean;
   claudeAccount: string;
@@ -30,6 +32,7 @@ const NO_FACTS: Facts = { desktopForcedOff: false, claudeEnvToken: false, projec
 function project(s: Settings, accounts: ClaudeAccountInfo[] | undefined, f: Facts): SettingsView {
   return {
     projectOverrides: s.projects?.overrides,
+    defaultCli: isCliName(s.sessions?.defaultCli) ? s.sessions.defaultCli : "claude",
     ignoreSubmodules: s.git?.ignoreSubmodules === true,
     perfMonitor: s.performance?.monitor === true,
     claudeAccount: s.claude?.account ?? "",

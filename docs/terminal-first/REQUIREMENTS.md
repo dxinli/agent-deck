@@ -20,7 +20,7 @@
 ## 3. 用户与环境
 
 - 一名操作者；单机。
-- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
+- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
 - 客户端：Windows 浏览器、手机浏览器；经 Tailscale 访问。
 - 服务：本 fork 的 daemon（Node/TS，TUI-only），单进程。
 
@@ -98,6 +98,7 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 
 端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新。
 - `claude` 从 `PATH` 解析（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
+- `codex` 从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 覆盖）；找不到时报 `codex_missing`；启动前检查版本与 hooks baseline；适配器只启动交互式 TUI（无 `codex exec --json`/app-server/ACP）。
 - 验收：A5、A6。
 - 约束：C12。
 

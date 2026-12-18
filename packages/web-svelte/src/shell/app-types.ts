@@ -1,6 +1,6 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
-import type { GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
 import type { SessionView } from "@web/store.ts";
@@ -115,7 +115,7 @@ export interface SendSlice {
   /** The new-session tab's prompts for the terminal (a file mention): typed into the terminal input by the pane. */
   insert: string | undefined;
   newSession(cwd?: string): void;
-  createSession(cwd: string, opts: { name?: string }): Promise<void>;
+  createSession(cwd: string, opts: { name?: string; cli?: CliName }): Promise<void>;
   newPrompt: HTMLElement | null;
   draftCwd: string | undefined; draftTitle: string | undefined;
   readonly draftShown: boolean; readonly startable: string[]; readonly draftProject: string | undefined;
