@@ -21,10 +21,11 @@ import {
   type TuiTranscriptResult,
 } from "@claude-ui/protocol";
 import { readMainChainOfFile, toTranscriptMessage } from "../transcript-reader.ts";
+import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
 import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";
 
 /** One transcript to read: its path (cache key and stat), and the daemon reader's session id and cwd. */
-export type TimelineRef = { file: string; id: string; cwd: string };
+export type TimelineRef = CliTranscriptRef;
 
 export type TimelineReaderOptions = {
   /** The daemon's transcript read (main chain only); `readTranscript(ref.id, ref.cwd).then((t) => t.main)`. */
@@ -34,18 +35,9 @@ export type TimelineReaderOptions = {
 };
 
 /** One base64 image payload of a transcript part, as the file holds it (before `trimPage` omits large ones). */
-export type TranscriptMedia = { mime: string; base64: string };
+export type TranscriptMedia = CliTranscriptMedia;
 
-export type TimelineReader = {
-  /** The newest page, or the page before `before` (the oldest part id the client holds). Throws `bad_request`. */
-  page(ref: TimelineRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
-  /** One image payload of a part: `index` in `user_text.images`, or in a `tool_result`'s output blocks; undefined when absent. */
-  media(ref: TimelineRef, partId: string, index: number): Promise<TranscriptMedia | undefined>;
-  /** The derived title (first human prompt), or undefined. */
-  title(ref: TimelineRef): Promise<string | undefined>;
-  /** Drops the cache of one transcript (a /clear adopted a new path) or all of it (close). */
-  drop(file?: string): void;
-};
+export type TimelineReader = CliTranscriptReader;
 
 type EntrySink = {
   readonly window: PartWindow;

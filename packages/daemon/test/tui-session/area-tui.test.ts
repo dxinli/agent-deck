@@ -10,6 +10,7 @@ import type { Respond } from "../../src/dispatch.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // The tui area's real path over the manager's seams (no real tmux/claude, C11): the allowlisted-cwd gate of tui.create,
 // the tui.attach.result reply (its own message shape, the snapshot before the live frames), detach and close.
@@ -25,21 +26,23 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
-const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: Partial<TuiManagerOptions> = {}) => {
+const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
-  const tui: TuiManager = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    allowed: (p) => (p === REAL ? REAL : undefined),
-    claudeBin,
-    run,
-    spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
-    writeMaster: () => 0,
-    makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
-    ...(imageBases && { imageBases }),
-    ...extra,
-  });
+  const tui: TuiManager = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      allowed: (p) => (p === REAL ? REAL : undefined),
+      claudeBin,
+      run,
+      spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
+      writeMaster: () => 0,
+      makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+      ...(imageBases && { imageBases }),
+      ...extra,
+    }),
+  );
   const sent: ServerMessage[] = [];
   const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: (key: string) => `n${Buffer.from(key).toString("hex").length}` };
   const media = new Map();

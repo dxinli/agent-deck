@@ -3,28 +3,20 @@
 // input/resize → replay). M1: the registry is the source of truth for which sessions exist; `start()` reconciles tmux
 // reality once, never blocking `listen`, and never attaching or resuming (A1 step 4); `restart()` starts an exited
 // session again from transcript reality (Q4/Q5); a 30 s drift poll re-reconciles a `/clear` inside the TUI.
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync, rmSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import type { ServerMessage, SessionListItem, TuiTranscriptResult } from "@claude-ui/protocol";
 import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@claude-ui/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
-import { createTmuxAdapter, startCommand, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
+import { createTmuxAdapter, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
 import { ensureFifo, fifoPath, makeFifo, type FifoSource } from "./fifo.ts";
 import { TUI_RING_BUFFER_BYTES, TuiRingBuffer } from "./ring-buffer.ts";
 import { renderScreenSnapshot } from "./screen-snapshot.ts";
 import { createRegistry, metaOf, type TuiMeta } from "./registry.ts";
 import { decide, tmuxNameOf, type PaneInfo } from "./reconcile.ts";
-import { createTranscriptProbe, resumeTarget, type ResumeTarget, type TranscriptProbe } from "./transcript-probe.ts";
-import { getTranscriptInfo, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
-import { CLAUDE_MISSING_HINT } from "../claude-bin.ts";
-import { claudeImagesOf, scratchpadBases } from "../artifact-preview.ts";
-import { parseHook } from "../tui-hooks/events.ts";
-import { expireCard, initialHookState, reduce, type HookLiveState } from "../tui-hooks/state.ts";
-import { createTimelineReader, type TimelineRef } from "../tui-hooks/timeline.ts";
-import { HOOK_SCRIPT_NAME, hookToken, hookUrl, removeSettings, settingsJson, writeHookScript, writeSettings } from "../tui-hooks/settings.ts";
+import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, CliTranscriptProbe } from "../cli/adapter.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
 
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
@@ -39,20 +31,13 @@ export type TuiListener = { onOutput: (data: string) => void; backlog?: () => nu
 export type TuiManagerOptions = TmuxAdapterOptions & {
   /** The tmux socket's directory: also the FIFO's and the registry's (an isolated instance gets an isolated state, Q3). */
   stateDir: string;
-  /** The Claude projects folder (`~/.claude/projects`): transcript reality for the resume target and the /clear drift. */
-  projectsDir?: string;
-  /** The Claude config folder (`~/.claude`): `sessions/<pid>.json` tells whether a live CLI holds a Claude Session ID. */
-  claudeDir?: string;
+  /** The CLI adapter: binary/version resolution, launch/resume command, hooks, transcript reader, holders, capabilities. */
+  cli: CliAdapter;
   allowed?: (path: unknown) => string | undefined;
-  claudeBin?: () => string;
-  /** The env of the CLI started for `cwd`: its Project's Claude account (ADR-0011). */
-  envFor?: (cwd: string) => NodeJS.ProcessEnv;
   broadcast?: (m: ServerMessage) => void;
   /** Each running session's cwd is a project, so its row lists in session.list (R15). */
   addProject?: (cwd: string) => void;
   ringBytes?: number;
-  /** The transcript seam (tests); default: readdir/stat the projects folder and the CLI holder files. */
-  transcript?: TranscriptProbe;
   /** How long a freshly started pane may report `running` with no prompt of its own before it counts as waiting (default
    *  10 s; tests shorten it). Only the fallback for a CLI without the Notification hook. */
   idleAfterMs?: number;
@@ -67,11 +52,6 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   hookBase?: () => string | undefined;
   /** M2: the per-session settings folder (default `<stateDir>/settings`). */
   hooksDir?: string;
-  /** M2: the transcript read seam (the daemon's readTranscript main chain); absent: `tui.transcript` stays empty
-   *  unless `incrementalTranscripts` is set. */
-  mainOf?: (ref: TimelineRef) => Promise<readonly unknown[]>;
-  /** Read transcripts directly from the file (streaming, incremental appends, bounded cache); the daemon's production path. */
-  incrementalTranscripts?: boolean;
   /** M2: the no-accepted-hook health window (default 20 s; tests shorten it). */
   hookHealthMs?: number;
   /** M2: the display-only permission card's TTL (default 5 s, matching the CLI's PermissionRequest HTTP timeout). */
@@ -79,8 +59,6 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   /** How long a turn must run before its CLI's own `idle` status may end it (default 2 s; tests shorten it). The CLI
    *  writes `busy` a moment after the prompt, so an earlier read would race that write. */
   cliIdleGraceMs?: number;
-  /** Where the Claude CLI's temp folders live (scratchpad and pasted images); default scratchpadBases(platform, tmpdir). Tests point it at a temporary folder. */
-  imageBases?: string[];
 };
 
 /** The registry row the protocol export merges into session.list: a TUI Session owns its conversation. */
@@ -106,7 +84,7 @@ export type TuiRecord = {
   /** Consecutive polls that saw a dead pane whose exit status was not readable yet (a signal-killed pane never reports one). */
   deadNoCode?: number;
   /** M2 runtime base state (`running`/`needs_input`/`idle`) and its one display-only card; never persisted. */
-  live: HookLiveState;
+  live: CliHookState;
   /** M2 hook channel health for this pane (not the persisted session state). */
   hooks: "ok" | "degraded" | "unknown";
   /** A running CLI restored from the registry at daemon startup: its hooks were configured when the CLI started, so an
@@ -205,8 +183,9 @@ const DRIFT_MS = 30_000;
 
 export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const adapter = createTmuxAdapter(o);
+  const cli = o.cli;
   const registry = createRegistry({ file: `${o.stateDir}/tui-sessions.json`, now: o.now });
-  const transcript = o.transcript ?? (o.projectsDir ? createTranscriptProbe({ projectsDir: o.projectsDir, claudeDir: o.claudeDir ?? `${process.env.HOME ?? ""}/.claude` }) : undefined);
+  const transcript = cli.transcript.probe;
   const now = o.now ?? Date.now;
   const records = new Map<string, TuiRecord>();
   const broadcast = (m: ServerMessage) => o.broadcast?.(m);
@@ -221,12 +200,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const idleAfterMs = o.idleAfterMs ?? 10_000;
   const cardTtlMs = o.cardTtlMs ?? 5_000;
   const cliIdleGraceMs = o.cliIdleGraceMs ?? 2_000;
-  const reader = o.mainOf ? createTimelineReader({ mainOf: o.mainOf }) : o.incrementalTranscripts ? createTimelineReader({ incremental: true }) : undefined;
-  const settingsFileOf = (sessionId: string) => join(hooksDir, `${sessionId}.json`);
+  const reader = cli.transcript.reader;
   const digest = (t: string) => createHash("sha256").update(t).digest();
   /** Timing-safe token compare (the server's auth pattern): a malformed token is just a mismatch. */
   const tokenOk = (given: string, expected: string) => typeof given === "string" && timingSafeEqual(digest(given), digest(expected));
   const defaultName = (cwd: string) => basename(cwd) || cwd;
+  const newHookToken = () => randomBytes(32).toString("hex");
   let settingsWarned = false;
 
   /** The base state the wire sees: an exited row is `exited`, a running one its live hook state. */
@@ -246,24 +225,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** Fills a missing token (reconcile migration); true when the registry must be saved. */
   const ensureToken = (r: TuiRecord): boolean => {
     if (r.hookToken) return false;
-    r.hookToken = hookToken();
+    r.hookToken = newHookToken();
     return true;
   };
 
-  /** Writes the shared script and this session's settings (0600). False: no base yet or a write failed; never throws. */
-  const injectSettings = (r: TuiRecord): boolean => {
+  /** Installs this session's hook configuration through the CLI adapter. Undefined: no base yet or a write failed; never throws. */
+  const injectSettings = (r: TuiRecord): CliHookInstallation | undefined => {
     const base = o.hookBase?.();
-    if (!base || !r.hookToken) return false;
+    if (!base || !r.hookToken) return undefined;
     try {
-      const script = writeHookScript(hooksDir);
-      writeSettings(settingsFileOf(r.sessionId), settingsJson(hookUrl(base, r.sessionId, r.hookToken), { node: process.execPath, script }));
-      return true;
+      return cli.hooks.install({ sessionId: r.sessionId, token: r.hookToken, baseUrl: base, hooksDir });
     } catch (e) {
       if (!settingsWarned) {
         settingsWarned = true;
         console.warn(`tui: hook settings are unavailable; activity degrades (the terminal is unaffected): ${(e as Error).message}`);
       }
-      return false;
+      return undefined;
     }
   };
 
@@ -283,11 +260,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const sweepSettings = () => {
     if (!reconciled) return;
     try {
-      for (const name of readdirSync(hooksDir)) {
-        if (name === HOOK_SCRIPT_NAME) continue;
-        const m = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/i.exec(name);
-        if (m && !records.has(m[1]!) && !creating.has(m[1]!)) removeSettings(join(hooksDir, name));
-      }
+      cli.hooks.sweep(hooksDir, (sessionId) => records.has(sessionId) || creating.has(sessionId));
     } catch {}
   };
 
@@ -383,19 +356,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.hookExitTimer.unref?.();
   };
 
-  /** The transcript path of a record: an adopted hook path (only while it still names this record's Claude Session ID),
-   *  else `<projects>/<folder>/<claudeSessionId>.jsonl`. It NEVER adopts a probe candidate: a fresh session's own file
-   *  does not exist until its first prompt, and the newest file in the folder can be a previous conversation (and its
-   *  title). The hookless /clear safety net is the 30 s drift poll, which only adopts a transcript a live CLI holds. */
+  /** The transcript path of a record: an adopted hook path (only while it still names this record's conversation),
+   *  else the adapter's canonical path. It NEVER adopts a probe candidate: a fresh session's own file does not exist
+   *  until its first prompt, and the newest file in the folder can be a previous conversation (and its title). The
+   *  hookless /clear safety net is the 30 s drift poll, which only adopts a transcript a live CLI holds. */
   const resolveTranscriptPath = (r: TuiRecord): string | undefined => {
-    if (!o.projectsDir) return undefined;
     if (r.transcriptPath) {
       // A `/clear` without hooks (drift) or an id adopted from SessionStart invalidates the old path.
-      if (basename(r.transcriptPath) === `${r.claudeSessionId}.jsonl`) return r.transcriptPath;
+      if (cli.transcript.ownsPath(r.transcriptPath, r.cwd, r.claudeSessionId)) return r.transcriptPath;
       r.transcriptPath = undefined;
       r.transcriptStamp = undefined;
     }
-    return transcriptFile(o.projectsDir, r.cwd, r.claudeSessionId);
+    return cli.transcript.file(r.cwd, r.claudeSessionId);
   };
 
   /** Another record that already holds this Claude conversation, if any. A session's own transcript is its identity:
@@ -451,10 +423,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** The resume target both restart and handoff resolve (plan Q5): the newest transcript within the creation floor, the
    *  stored id only when its file exists, else `fresh` (restart only) or no transcript. Another live CLI's transcript
    *  and a sibling record's conversation are never the target. */
-  const resumeTargetOf = (rec: TuiRecord, fresh = false): Promise<ResumeTarget> => {
-    if (transcript && o.projectsDir)
-      return resumeTarget({
-        projectsDir: o.projectsDir,
+  const resumeTargetOf = (rec: TuiRecord, fresh = false): Promise<CliResumeTarget> => {
+    if (transcript && cli.transcript.available)
+      return cli.transcript.resumeTarget({
         cwd: rec.cwd,
         stored: rec.claudeSessionId,
         fresh,
@@ -462,7 +433,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         held: (id) => transcript.heldByAny(rec.cwd, id),
         claimed: (id) => !!otherOwner(id, rec),
       });
-    return Promise.resolve(fresh ? { claudeSessionId: randomUUID(), resumed: false, reason: "fresh" } : { claudeSessionId: rec.claudeSessionId, resumed: true, reason: "stored" });
+    return Promise.resolve(
+      fresh
+        ? { claudeSessionId: cli.newSessionId(), resumed: false, reason: "fresh" }
+        : { claudeSessionId: rec.claudeSessionId, resumed: true, reason: "stored" },
+    );
   };
 
   /** The first derived title wins over the default folder name only (a user-given name always stays, M3). */
@@ -477,7 +452,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The transcript stat: stamps the baseline, broadcasts a relevant change (at most once per 500 ms) and adopts a title. */
   const checkTranscript = async (r: TuiRecord) => {
-    if (closed || r.exited || r.state !== "running" || !o.projectsDir) return;
+    if (closed || r.exited || r.state !== "running") return;
     const file = resolveTranscriptPath(r);
     if (!file || closed) return;
     let stamp = "";
@@ -497,7 +472,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // A title may only come from this record's OWN transcript, never from a stale/other conversation's file. It is
     // attempted even when the stamp did not change: a hookless /clear drift clears the stamp and the first prompt may
     // already be in the new file (the reader's stamp cache makes the repeat cheap).
-    if (reader && basename(file) === `${r.claudeSessionId}.jsonl`) {
+    if (reader && cli.transcript.ownsPath(file, r.cwd, r.claudeSessionId)) {
       try {
         adoptTitle(r, await reader.title({ file, id: r.claudeSessionId, cwd: r.cwd }));
       } catch {}
@@ -514,7 +489,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  it the CLI-idle settle: both read per live session, one stat and one small file read. */
   let transcriptPoll: NodeJS.Timeout | undefined;
   const startTranscriptPoll = () => {
-    if (closed || transcriptPoll || (!o.projectsDir && !transcript?.holderStatus)) return;
+    if (closed || transcriptPoll || (!cli.transcript.available && !transcript?.holderStatus)) return;
     transcriptPoll = setInterval(() => {
       for (const rec of records.values()) {
         if (rec.state !== "running" || !rec.runtime || rec.exited) continue;
@@ -528,8 +503,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** A fresh runtime starts with the current stamp as its baseline: only writes from now on are "changed". */
   const baselineTranscript = (r: TuiRecord) => {
     r.transcriptStamp = undefined;
-    if (!o.projectsDir) return;
-    const file = r.transcriptPath ?? transcriptFile(o.projectsDir, r.cwd, r.claudeSessionId);
+    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.claudeSessionId);
+    if (!file) return;
     try {
       const st = statSync(file);
       r.transcriptStamp = `${st.size}:${st.mtimeMs}`;
@@ -541,19 +516,19 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** One accepted payload: token-checked by `hook`, applied synchronously; transcript/title work is scheduled. */
   const applyHook = (r: TuiRecord, payload: unknown) => {
     if (r.exited) return;
-    const ev = parseHook(payload);
+    const ev = cli.hooks.parse(payload);
     if (!ev) return;
     markHooksOk(r);
     const prev = r.live;
-    const { next, effect } = reduce(prev, ev, { now: now(), newId: () => randomUUID() });
+    const { next, effect } = cli.hooks.reduce(prev, ev, { now: now(), newId: () => randomUUID() });
 
     // SessionStart is the authoritative id (including /clear's new one). A transcript_path is trusted only inside this
     // record's own project folder and named after that id.
     if (effect.adopt) {
       const id = effect.adopt.claudeSessionId;
-      const owner = UUID.test(id) ? otherOwner(id, r) : undefined;
+      const owner = cli.isSessionId(id) ? otherOwner(id, r) : undefined;
       if (owner) tuiWarn("adopt.refused", { session: r.sessionId, reason: "another session runs that conversation" });
-      if (UUID.test(id) && !owner && id !== r.claudeSessionId) {
+      if (cli.isSessionId(id) && !owner && id !== r.claudeSessionId) {
         // A title that came from the previous conversation must not stick: the row goes back to its folder name until
         // the new conversation's first prompt names it. A user title (M3) survives the /clear.
         const hadAdoptedTitle = !r.userTitle && (r.titleAdopted || r.name !== defaultName(r.cwd));
@@ -568,11 +543,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         commit();
       }
     }
-    if (ev.transcriptPath && ev.sessionId && o.projectsDir) {
+    if (ev.transcriptPath && ev.sessionId && cli.transcript.available) {
       try {
         const file = resolve(ev.transcriptPath);
-        const folder = resolve(o.projectsDir, projectFolder(r.cwd));
-        if (dirname(file) === folder && basename(file) === `${ev.sessionId}.jsonl`) r.transcriptPath = file;
+        if (cli.transcript.ownsPath(file, r.cwd, ev.sessionId)) r.transcriptPath = file;
       } catch {}
     }
     r.live = next;
@@ -602,7 +576,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       clearTimeout(r.cardTimer);
       r.cardTimer = setTimeout(() => {
         if (closed) return;
-        const expired = expireCard(r.live);
+        const expired = cli.hooks.expireCard(r.live);
         if (expired.changed) {
           r.live = expired.next;
           broadcast({ type: "permission.resolved", sessionId: r.sessionId, cardId: expired.effect.resolveCard!.cardId, decision: "timeout" });
@@ -636,16 +610,19 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The wire row of one record (Q6 shape): an exited session is the idle row state (protocol list semantics), a running
    *  one carries its live hook state so a fresh page shows the right header before the first broadcast. */
-  const row = (r: TuiRecord): TuiSessionRow => ({
-    id: r.sessionId,
-    cwd: r.cwd,
-    state: r.state === "exited" ? "exited" : r.live.live,
-    terminalId: tuiTerminalId(r.sessionId),
-    claudeSessionId: r.claudeSessionId,
-    title: r.name,
-    lastActivity: r.createdAt,
-    transcript: !!o.projectsDir && existsSync(r.transcriptPath ?? transcriptFile(o.projectsDir, r.cwd, r.claudeSessionId)),
-  });
+  const row = (r: TuiRecord): TuiSessionRow => {
+    const file = r.transcriptPath ?? cli.transcript.file(r.cwd, r.claudeSessionId);
+    return {
+      id: r.sessionId,
+      cwd: r.cwd,
+      state: r.state === "exited" ? "exited" : r.live.live,
+      terminalId: tuiTerminalId(r.sessionId),
+      claudeSessionId: r.claudeSessionId,
+      title: r.name,
+      lastActivity: r.createdAt,
+      transcript: !!file && existsSync(file),
+    };
+  };
 
   const record = (sessionId: string): TuiRecord | undefined => records.get(sessionId);
 
@@ -752,19 +729,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.runtime = undefined;
   };
 
-  const resolveBin = (): { bin: string } | TuiManagerFailure => {
-    try {
-      const bin = o.claudeBin?.();
-      if (!bin || !existsSync(bin)) return { code: "claude_missing", message: `the Claude Code CLI${bin ? ` at ${bin}` : ""} is not installed. ${CLAUDE_MISSING_HINT}` };
-      return { bin };
-    } catch (e) {
-      return { code: "claude_missing", message: `${(e as Error).message}. ${CLAUDE_MISSING_HINT}` };
-    }
-  };
-
   const create = async ({ cwd, name, resume, resumeSessionId, userTitle }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
     if (o.allowed && !o.allowed(cwd)) return { code: "cwd_not_allowed", message: `not inside the allowlisted roots: ${cwd}` };
-    const resolved = resolveBin();
+    const resolved = cli.resolveBinary();
     if ("code" in resolved) return resolved;
     const bin = resolved.bin;
     if (await adapter.missing()) return { code: "tmux_missing", message: tmuxMissingMessage() };
@@ -776,7 +743,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${cwd}` };
     }
     if (resumeSessionId !== undefined) {
-      if (!UUID.test(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a Claude Session ID" };
+      if (!cli.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a Claude Session ID" };
       if ([...records.values()].some((r) => r.claudeSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
       // Another CLI (a terminal `claude -r`, an SDK session) drives it: two CLIs on one transcript would corrupt it.
       let held = false;
@@ -784,7 +751,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         held = !!transcript && (await transcript.heldByAny(cwd, resumeSessionId));
       } catch {}
       if (held) return { code: "session_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
-      if (o.projectsDir && !existsSync(transcriptFile(o.projectsDir, cwd, resumeSessionId))) return { code: "no_transcript", message: "no transcript of that conversation in this folder" };
+      if (cli.transcript.available && !cli.transcript.exists(cwd, resumeSessionId)) return { code: "no_transcript", message: "no transcript of that conversation in this folder" };
       // GH-20: the same per-record serialization as the forward handoff, keyed by the source conversation. A second
       // Continue in TUI on the same SDK conversation (or any overlapping lifecycle action keyed by it) is `busy`.
       if (inFlight.has(resumeSessionId)) return busyFailure(resumeSessionId);
@@ -792,15 +759,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     // The client marks the carried title user-set only when the transcript's title was user-set (a custom title).
     let markUserTitle = resumeSessionId !== undefined && userTitle === true;
-    if (markUserTitle && o.projectsDir) {
+    if (markUserTitle && cli.transcript.available) {
       try {
-        markUserTitle = !!(await getTranscriptInfo(o.projectsDir, resumeSessionId!, { cwd }))?.customTitle;
+        markUserTitle = !!(await cli.transcript.info(resumeSessionId!, { cwd }))?.customTitle;
       } catch {
         markUserTitle = false;
       }
     }
     const sessionId = randomUUID();
-    const claudeSessionId = resumeSessionId ?? randomUUID();
+    const claudeSessionId = resumeSessionId ?? cli.newSessionId();
     let created = false; // new-session ran: a later failure kills it, never leaving an unmanaged tombstone
     // DESIGN section 7: the tmux name carries the whole Session ID (reconcile maps it back unambiguously).
     const tmuxName = tmuxNameOf(sessionId);
@@ -814,8 +781,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       state: "running",
       listeners: new Map(),
       setExited: () => {},
-      hookToken: hookToken(),
-      live: initialHookState(),
+      hookToken: newHookToken(),
+      live: cli.hooks.initialState(),
       hooks: "unknown",
       // Continue in TUI carries a user-set title from the external conversation.
       ...(markUserTitle && { userTitle: true }),
@@ -825,10 +792,23 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     creating.add(sessionId);
     const injected = injectSettings(rec);
     // C6: a missing/unwritable settings folder never fails the session; the sidebars degrade instead.
-    if (!injected) rec.hooks = "degraded";
+    if (!injected?.ok) rec.hooks = "degraded";
     try {
       await adapter.ensureConfig();
-      await adapter.newSession(tmuxName, cwd, 120, 36, startCommand({ cwd, claudeBin: bin, sessionId: claudeSessionId, resume: resumeSessionId ? true : resume, ...(injected && { settingsFile: settingsFileOf(sessionId) }), ...(o.envFor && { env: o.envFor(cwd) }) }));
+      await adapter.newSession(
+        tmuxName,
+        cwd,
+        120,
+        36,
+        cli.launchCommand({
+          cwd,
+          bin,
+          sessionId,
+          cliSessionId: claudeSessionId,
+          resume: resumeSessionId ? true : resume,
+          ...(injected?.ok && { hooks: injected }),
+        }),
+      );
       created = true;
       await makeFifo(fifoPath(o.stateDir, sessionId));
       await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
@@ -853,7 +833,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           await adapter.killSession(tmuxName);
         } catch {}
       records.delete(sessionId);
-      removeSettings(settingsFileOf(sessionId));
+      try {
+        cli.hooks.remove(hooksDir, sessionId);
+      } catch {}
       commit();
       return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
     } finally {
@@ -872,8 +854,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     } catch {
       return "unknown";
     }
-    if (!o.projectsDir) return "unknown";
-    return existsSync(transcriptFile(o.projectsDir, rec.cwd, rec.claudeSessionId)) ? "present" : "empty";
+    if (!cli.transcript.available) return "unknown";
+    return cli.transcript.exists(rec.cwd, rec.claudeSessionId) ? "present" : "empty";
   };
 
   /** An exited record with no conversation is not a Session: it leaves the registry with its settings and FIFO (best
@@ -886,7 +868,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (closed || records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) return false;
     records.delete(rec.sessionId);
     try {
-      removeSettings(settingsFileOf(rec.sessionId));
+      cli.hooks.remove(hooksDir, rec.sessionId);
     } catch {
       // Best effort: a leftover settings file never keeps an empty row.
     }
@@ -1082,7 +1064,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           await adapter.killSessionQuiet(tmuxNameOf(p.sessionId));
         } catch {}
         rec && dropRuntime(rec);
-        removeSettings(settingsFileOf(p.sessionId));
+        try {
+          cli.hooks.remove(hooksDir, p.sessionId);
+        } catch {}
         sweepFifo(p.sessionId);
         records.delete(p.sessionId);
         changed = true;
@@ -1129,7 +1113,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // Row 5: a live ccui_* with no row: the name's id when it is ccui_<uuid> (a lost registry keeps the ids).
         // A create during the probe already owns this id and its runtime: not an orphan (guarded above).
         // A live CLI's transcript is the conversation it is really in; else the newest of the folder; else a fresh id.
-        const claudeSessionId = (await transcript?.newestHeldFor(p.cwd).catch(() => undefined)) ?? (await transcript?.newestFor(p.cwd).catch(() => undefined)) ?? randomUUID();
+        const claudeSessionId = (await transcript?.newestHeldFor(p.cwd).catch(() => undefined)) ?? (await transcript?.newestFor(p.cwd).catch(() => undefined)) ?? cli.newSessionId();
         const rec: TuiRecord = {
           sessionId: p.sessionId,
           claudeSessionId,
@@ -1139,9 +1123,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           state: "running",
           listeners: new Map(),
           setExited: () => {},
-          hookToken: hookToken(),
+          hookToken: newHookToken(),
           // An adopted pane was started without `--settings`: its hooks cannot work until it is restarted (R10).
-          live: initialHookState(),
+          live: cli.hooks.initialState(),
           hooks: "degraded",
         };
         rec.setExited = () => markExited(rec);
@@ -1225,7 +1209,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (closed) return changed;
       if (!held) continue;
       const from = rec.claudeSessionId;
-      rec.claudeSessionId = randomUUID();
+      rec.claudeSessionId = cli.newSessionId();
       rec.transcriptPath = undefined;
       rec.transcriptStamp = undefined;
       rec.titleAdopted = false;
@@ -1347,7 +1331,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       state: m.state,
       listeners: new Map(),
       setExited: () => {},
-      live: m.state === "exited" ? { live: "idle" } : initialHookState(),
+      live: m.state === "exited" ? { live: "idle" } : cli.hooks.initialState(),
       hooks: "unknown",
       ...(m.state === "running" && { restored: true }),
       ...(m.hookToken !== undefined && { hookToken: m.hookToken }),
@@ -1449,7 +1433,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // A locked FIFO (or a folder left there) never fails the delete: the record is already gone (best-effort cleanup).
       }
       try {
-        removeSettings(settingsFileOf(sessionId));
+        cli.hooks.remove(hooksDir, sessionId);
       } catch {
         // Same for the settings file (best-effort cleanup; the operator can remove a leftover by hand).
       }
@@ -1498,7 +1482,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     if (rec.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
     if (!cwdOk(rec.cwd)) return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${rec.cwd}` };
-    const resolved = resolveBin();
+    const resolved = cli.resolveBinary();
     if ("code" in resolved) return resolved;
     const bin = resolved.bin;
     inFlight.add(sessionId);
@@ -1532,7 +1516,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           rec.cwd,
           120,
           36,
-          startCommand({ cwd: rec.cwd, claudeBin: bin, sessionId: target.claudeSessionId, resume: target.resumed ? target.claudeSessionId : undefined, ...(injected && { settingsFile: settingsFileOf(sessionId) }), ...(o.envFor && { env: o.envFor(rec.cwd) }) }),
+          cli.launchCommand({
+            cwd: rec.cwd,
+            bin,
+            sessionId,
+            cliSessionId: target.claudeSessionId,
+            resume: target.resumed ? target.claudeSessionId : undefined,
+            ...(injected?.ok && { hooks: injected }),
+          }),
         );
         // A delete ran while the tmux session was being started: kill it, leave no record, runtime, FIFO or settings behind.
         if (goneNow(sessionId)) {
@@ -1560,12 +1551,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         clearTimeout(rec.hookExitTimer);
         clearTimeout(rec.hookHealthTimer);
         rec.cardTimer = rec.hookExitTimer = rec.hookHealthTimer = undefined;
-        rec.live = initialHookState();
+        rec.live = cli.hooks.initialState();
         rec.panePid = undefined;
         rec.turnStartedAt = undefined;
         rec.hookExited = false;
         rec.restored = false;
-        rec.hooks = injected ? "unknown" : "degraded";
+        rec.hooks = injected?.ok ? "unknown" : "degraded";
         if (goneNow(sessionId)) {
           dropRuntime(rec);
           await adapter.killSessionQuiet(tmuxName).catch(() => {});
@@ -1610,9 +1601,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!rec) {
       // An external TUI row: a terminal CLI runs the conversation, so no record exists. Read its transcript from the
       // row's cwd (the client sends it); nothing is adopted or written.
-      if (!cwd || !reader || !o.projectsDir) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      const file = transcriptFile(o.projectsDir, cwd, sessionId);
-      if (!existsSync(file)) return { parts: [] };
+      if (!cwd || !reader || !cli.transcript.available) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const file = cli.transcript.file(cwd, sessionId);
+      if (!file || !existsSync(file)) return { parts: [] };
       try {
         return await reader.page({ file, id: sessionId, cwd }, opts);
       } catch (e) {
@@ -1626,7 +1617,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     try {
       const result = await reader.page({ file, id: rec.claudeSessionId, cwd: rec.cwd }, opts);
       // The title is only ever taken from this record's own conversation.
-      if (basename(file) === `${rec.claudeSessionId}.jsonl`) adoptTitle(rec, result.title);
+      if (cli.transcript.ownsPath(file, rec.cwd, rec.claudeSessionId)) adoptTitle(rec, result.title);
       return result;
     } catch (e) {
       if ((e as { code?: string }).code === "bad_request") return { code: "bad_request", message: (e as Error).message };
@@ -1641,9 +1632,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!Number.isInteger(index) || index < 0 || index > 1_000_000) return { code: "bad_request", message: "index must be a non-negative integer" };
     const rec = record(sessionId);
     if (!rec) {
-      if (!cwd || !reader || !o.projectsDir) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      const file = transcriptFile(o.projectsDir, cwd, sessionId);
-      if (!existsSync(file)) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
+      if (!cwd || !reader || !cli.transcript.available) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const file = cli.transcript.file(cwd, sessionId);
+      if (!file || !existsSync(file)) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
       const found = await reader.media({ file, id: sessionId, cwd }, partId, index);
       return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
     }
@@ -1671,7 +1662,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // Restored running CLIs already loaded their hooks: no startup timer while they may simply be idle.
       const injected = injectSettings(rec);
       if (rec.state !== "running" || rec.exited) continue;
-      if (!injected) {
+      if (!injected?.ok) {
         rec.hooks = "degraded";
         broadcastState(rec);
         continue;
@@ -1721,39 +1712,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (reconciled) commit();
   };
 
-  /** The pasted image file of one record's Claude Session (the CLI saves `<N>.<ext>` beside `scratchpad`). Symlinks,
-   *  paths outside the images folder and unknown sessions are refused; the caller streams it through its media nonce. */
+  /** The pasted image file of one record's conversation: the adapter resolves and validates the CLI's private temp
+   *  folder; the caller streams it through its media nonce. */
   const imageOf = (sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure => {
     if (!Number.isInteger(n) || n < 1 || n > 1_000_000) return { code: "bad_request", message: "n must be a positive integer" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    const inside = (p: string, dir: string) => {
-      const rel = relative(dir, p);
-      return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-    };
-    const nameRe = new RegExp(`^${n}\\.(png|jpe?g|gif|webp|avif|bmp)$`, "i");
-    for (const base of o.imageBases ?? scratchpadBases(process.platform, tmpdir(), process.getuid?.())) {
-      const dir = claudeImagesOf(rec.cwd, rec.claudeSessionId, base);
-      if (!dir) continue;
-      try {
-        const l = lstatSync(dir);
-        if (l.isSymbolicLink() || !l.isDirectory()) continue;
-        const root = realpathSync(dir);
-        const baseReal = realpathSync(base);
-        if (!inside(root, baseReal)) continue;
-        const entry = readdirSync(root).find((f) => nameRe.test(f));
-        if (!entry) continue;
-        const candidate = join(root, entry);
-        const lf = lstatSync(candidate);
-        if (lf.isSymbolicLink() || !lf.isFile()) continue;
-        const file = realpathSync(candidate);
-        if (!inside(file, root)) continue;
-        return { path: file, root };
-      } catch {
-        continue;
-      }
-    }
-    return { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
+    const found = cli.findImage(rec.cwd, rec.claudeSessionId, n);
+    return found ?? { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
   };
 
   return {

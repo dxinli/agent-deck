@@ -1,0 +1,284 @@
+// The narrow CLI adapter seam (GH-49, spec GH-47): everything a TUI Session needs from its interactive CLI lives
+// behind this interface: binary/version resolution, new-session and resume launch command, per-session hook
+// installation and hook payload parsing into Session State/Permission Card, Transcript location and the read-only
+// reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
+// paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
+// The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
+import type { PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
+
+/** One adapter failure as the wire sees it (the manager answers it directly). */
+export type CliFailure = { code: string; message: string };
+
+// ---- Capability/support table ----------------------------------------------------------------------------------------
+
+/** The capability keys a CLI declares (internal for GH-49; GH-50 puts generic flags on the wire). */
+export const CLI_CAPABILITY_KEYS = [
+  "create",
+  "resume",
+  "hooks",
+  "permissionCard",
+  "transcript",
+  "titles",
+  "externalConversations",
+  "continueInTui",
+  "subagents",
+  "accountSwitch",
+  "configDialogs",
+  "commitMessage",
+  "interactiveCommands",
+  "imagePaste",
+  "contextMeter",
+] as const;
+
+export type CliCapability = (typeof CLI_CAPABILITY_KEYS)[number];
+
+/** One capability's support: a supported feature, or a gap with the reason shown in its place. */
+export type CliSupport = { supported: boolean; reason?: string };
+
+export type CliCapabilities = Readonly<Record<CliCapability, CliSupport>>;
+
+// ---- Hook event model, reducer state and effects ---------------------------------------------------------------------
+
+/** The normalized hook event kinds shared by the manager's state machine. */
+export const CLI_HOOK_EVENT_KINDS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PermissionRequest",
+  "PermissionDenied",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Stop",
+  "SubagentStop",
+  "SessionEnd",
+  "Notification",
+] as const;
+
+export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
+
+/** One parsed hook payload: the small, string-capped shape the state reducer and permission card use. */
+export type CliHookEvent = {
+  kind: CliHookEventKind;
+  sessionId?: string;
+  transcriptPath?: string;
+  cwd?: string;
+  toolName?: string;
+  toolUseId?: string;
+  promptId?: string;
+  /** SessionStart: startup | resume | clear | compact | fork (unknown new values pass through). */
+  source?: string;
+  /** SessionEnd: clear | resume | logout | prompt_input_exit | other. */
+  reason?: string;
+  /** One-line activity for a tool event ("Bash: echo hi"). */
+  summary?: string;
+  /** Notification: `idle_prompt`, `permission_prompt`, an unknown value. */
+  notificationType?: string;
+  /** The raw PermissionRequest tool_input (already visible in the TUI). */
+  toolInput?: unknown;
+};
+
+export type CliHookLive = "running" | "needs_input" | "idle";
+
+/** The runtime base state of one TUI session (never persisted; the registry keeps running/exited). */
+export type CliHookState = {
+  live: CliHookLive;
+  /** The latest activity line; undefined = none. */
+  activity?: string;
+  /** The one open display-only permission card. */
+  card?: PermissionCard;
+  /** The prompt id of the current turn (for the late-hook guard). */
+  promptId?: string;
+  /** The prompt id a Stop ended: a PreToolUse of that prompt arriving late is ignored. */
+  stoppedPromptId?: string;
+  /** A turn of this runtime is under way (UserPromptSubmit/PreToolUse sets it, Stop/idle_prompt clears it). */
+  turn?: boolean;
+};
+
+/** What the manager does after a reduction besides storing `next`. */
+export type CliHookEffect = {
+  /** The base state to broadcast (a real SessionEnd reports "exited"; the manager still finalizes). */
+  state?: CliHookLive | "exited";
+  /** The activity to broadcast; null clears it (undefined = not part of this event). */
+  activity?: string | null;
+  openCard?: PermissionCard;
+  resolveCard?: { cardId: string; decision: "allow" | "deny" | "timeout" };
+  /** Adopt the hook's authoritative conversation id / transcript path (immediate /clear drift). */
+  adopt?: { claudeSessionId: string; transcriptPath?: string };
+  /** Reset the title to the cwd's basename (SessionStart source=clear). */
+  titleReset?: string;
+  transcriptChanged?: boolean;
+  /** A SessionEnd with a real reason: the manager's exit path runs. */
+  exited?: boolean;
+};
+
+export type CliHookReduceResult = { next: CliHookState; effect: CliHookEffect; changed: boolean };
+
+export type CliHookReduceContext = { now: number; newId: () => string };
+
+/** What a per-session hook installation produced; the adapter's launch command reads its own fields. */
+export type CliHookInstallation = { ok: boolean; settingsFile?: string };
+
+export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
+
+export type CliHooksAdapter = {
+  /** Writes the per-session hook settings/configuration; throws when the folder cannot be written (manager degrades). */
+  install(o: CliHookInstallOptions): CliHookInstallation;
+  /** Removes one session's hook installation (never the shared helper files owned by the adapter). */
+  remove(hooksDir: string, sessionId: string): void;
+  /** Removes hook installations of sessions `keep` rejects (orphan sweep after the reconcile). */
+  sweep(hooksDir: string, keep: (sessionId: string) => boolean): void;
+  /** Parses an untrusted hook payload; undefined for anything that is not a known event. Never throws. */
+  parse(payload: unknown): CliHookEvent | undefined;
+  /** The fresh live state of a new runtime. */
+  initialState(): CliHookState;
+  /** Reduces one parsed event into the runtime state and the manager's effects. */
+  reduce(prev: CliHookState, ev: CliHookEvent, ctx: CliHookReduceContext): CliHookReduceResult;
+  /** Closes an open permission card after its display TTL. */
+  expireCard(prev: CliHookState): CliHookReduceResult;
+};
+
+// ---- Transcript location, reader, active holders and resume ----------------------------------------------------------
+
+/** One transcript's metadata, as the session list and title adoption need it. */
+export type CliTranscriptInfo = {
+  sessionId: string;
+  summary: string;
+  lastModified: number;
+  fileSize?: number;
+  customTitle?: string;
+  firstPrompt?: string;
+  gitBranch?: string;
+  cwd?: string;
+  tag?: string;
+  createdAt?: number;
+  /** Path of the file this metadata came from (the reader's own addition). */
+  filePath?: string;
+};
+
+/** One transcript to read: its path (cache key and stat), and the reader's conversation id and cwd. */
+export type CliTranscriptRef = { file: string; id: string; cwd: string };
+
+/** One base64 image payload of a transcript part, as the file holds it. */
+export type CliTranscriptMedia = { mime: string; base64: string };
+
+export type CliTranscriptReader = {
+  /** The newest page, or the page before `before` with the oldest part id the client holds. Throws `bad_request`. */
+  page(ref: CliTranscriptRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** One image payload of a part; undefined when absent. */
+  media(ref: CliTranscriptRef, partId: string, index: number): Promise<CliTranscriptMedia | undefined>;
+  /** The derived title, or undefined. */
+  title(ref: CliTranscriptRef): Promise<string | undefined>;
+  /** Drops the cache of one transcript or all of it. */
+  drop(file?: string): void;
+};
+
+/** One live holder of a conversation (for the external conversation rows). */
+export type CliHolder = { sdk: boolean; status?: string };
+
+/** The conversation one CLI process holds (`ofPid`). */
+export type CliPidHolder = { claudeSessionId: string; sdk: boolean; status?: string };
+
+/** The manager's seam over transcript reality (real files or a test fake). */
+export type CliTranscriptProbe = {
+  newestFor(cwd: string, floorMs?: number): Promise<string | undefined>;
+  newestHeldFor(cwd: string, floorMs?: number): Promise<string | undefined>;
+  /** A live TUI CLI holds it (drift). */
+  heldBy(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
+  heldByAny(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** The conversation the CLI process `pid` holds. Optional (tests, a hookless build). */
+  holderOfPid?(pid: number): CliPidHolder | undefined;
+  /** The CLI's own turn status (`busy` mid-turn, `waiting` at a dialog, `idle` at its prompt). */
+  holderStatus?(cliSessionId: string, pid?: number): "busy" | "waiting" | "idle" | undefined;
+  /** The conversation id this conversation continues into (a background fork), if any. */
+  continuedIn?(cwd: string, cliSessionId: string): Promise<string | undefined>;
+};
+
+/** A restart's resume target from transcript reality. */
+export type CliResumeTarget = { claudeSessionId: string; resumed: boolean; reason: "fresh" | "newest" | "stored" | "no-file" };
+
+export type CliResumeTargetOptions = {
+  cwd: string;
+  stored?: string;
+  fresh: boolean;
+  /** The session's creation time: the transcript floor is this minus 60 s. */
+  createdAt: number;
+  /** Whether another live CLI holds that conversation; such a transcript is not this pane's. */
+  held?: (cliSessionId: string) => Promise<boolean>;
+  /** Whether another TUI Session of this daemon already owns that conversation. */
+  claimed?: (cliSessionId: string) => boolean;
+  newId?: () => string;
+};
+
+/** The change stamp of the adapter's transcript store (for the incremental session list refresh). */
+export type CliTranscriptStamp = ReadonlyMap<string, string>;
+
+export type CliTranscriptAdapter = {
+  /** The adapter can locate transcripts (its transcript root is configured). */
+  readonly available: boolean;
+  /** The canonical transcript file path for a conversation in cwd; undefined when no file can be named. */
+  file(cwd: string, cliSessionId: string): string | undefined;
+  /** True when `file` is this conversation's transcript path in cwd (a hook-reported path worth trusting). */
+  ownsPath(file: string, cwd: string, cliSessionId: string): boolean;
+  /** Whether the conversation has a transcript file in cwd. */
+  exists(cwd: string, cliSessionId: string): boolean;
+  /** Transcript-reality probe for resume/restart/drift; undefined when no transcript root is configured. */
+  readonly probe: CliTranscriptProbe | undefined;
+  /** Read-only paged reader; undefined when not configured (tests/hookless build). */
+  readonly reader: CliTranscriptReader | undefined;
+  /** Metadata of one conversation (custom title, summary) for external rows and title adoption. */
+  info(cliSessionId: string, opts?: { cwd?: string; file?: string }): Promise<CliTranscriptInfo | undefined>;
+  /** All conversations, newest first (external conversation rows). */
+  list(): Promise<CliTranscriptInfo[]>;
+  /** Change stamp of the transcript store; undefined when unreadable/unsupported. */
+  stamp(): Promise<CliTranscriptStamp | undefined>;
+  /** Incremental refresh of `list` given a previous stamp; undefined when a full list is needed. */
+  patch(last: { stamp: CliTranscriptStamp; result: CliTranscriptInfo[] }, stamp: CliTranscriptStamp): Promise<CliTranscriptInfo[] | undefined>;
+  /** Locate a transcript by conversation id (cwd first, else any folder). */
+  find(cliSessionId: string, cwd?: string): Promise<{ file: string; cwd?: string } | undefined>;
+  /** The resume target both restart and handoff resolve from transcript reality. */
+  resumeTarget(o: CliResumeTargetOptions): Promise<CliResumeTarget>;
+};
+
+// ---- Launch and the adapter surface ----------------------------------------------------------------------------------
+
+export type CliLaunchOptions = {
+  cwd: string;
+  /** The resolved CLI binary path. */
+  bin: string;
+  /** The TUI Session ID (for per-session hook files/config). */
+  sessionId: string;
+  /** The CLI conversation id for this launch (new or resumed). */
+  cliSessionId: string;
+  /** `true` or a conversation id: resume that conversation; absent or "new": start with `cliSessionId`. */
+  resume?: string | boolean;
+  /** What `hooks.install` produced for this launch (adapter-specific). */
+  hooks?: CliHookInstallation;
+};
+
+export type CliVersionRun = { status: number; stdout: string; stderr: string };
+
+export type CliAdapter = {
+  /** Stable adapter id (e.g. "claude"). Internal for GH-49; GH-50 persists and exposes it. */
+  readonly id: string;
+  /** The capability/support table (internal for GH-49; no wire exposure yet). */
+  readonly capabilities: CliCapabilities;
+  /** Resolves the installed CLI binary or a typed failure (`*_missing` with an install hint). */
+  resolveBinary(): { bin: string } | CliFailure;
+  /** The installed CLI version, or undefined when it cannot be queried. */
+  version(bin: string): Promise<string | undefined>;
+  /** Whether `id` is a valid conversation id for this CLI. */
+  isSessionId(id: string): boolean;
+  /** A fresh conversation id for a new session. */
+  newSessionId(): string;
+  /** The login-shell command that runs the interactive CLI (new or resumed) in tmux. */
+  launchCommand(o: CliLaunchOptions): string;
+  /** Per-session hook installation and payload parsing/reduction. */
+  hooks: CliHooksAdapter;
+  /** Transcript location, read-only reader, metadata/listing and resume target. */
+  transcript: CliTranscriptAdapter;
+  /** Every conversation a live CLI process holds (for external conversation row states). */
+  liveHolders(): Map<string, CliHolder>;
+  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder). */
+  findImage(cwd: string, cliSessionId: string, n: number): { path: string; root: string } | undefined;
+};

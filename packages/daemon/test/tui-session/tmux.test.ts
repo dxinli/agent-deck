@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { quote } from "../../src/tui-session/quote.ts";
-import { createTmuxAdapter, startCommand, tmuxMissingMessage, TMUX_CONF, TMUX_SESSION_OPTS, type TmuxError, type TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { createTmuxAdapter, tmuxMissingMessage, TMUX_CONF, TMUX_SESSION_OPTS, type TmuxError, type TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { claudeStartCommand as startCommand } from "../../src/cli/claude.ts";
 
 
 

@@ -12,6 +12,7 @@ import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../..
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // M2 integration through the manager's seams (no real tmux/claude, C11): the settings/token lifecycle, hook-driven state,
 // the display-only card, /clear adoption, hook health, reconcile re-injection, pruning and the read-only transcript title.
@@ -50,29 +51,31 @@ afterEach(() => {
   for (const m of managers.splice(0)) m.close();
 });
 
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = (o.stateDir as string | undefined) ?? mkdtempSync(join(tmpdir(), "tui-hooks-mgr-"));
   const broadcasts: ServerMessage[] = [];
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: vi.fn() };
   const base = { url: BASE as string | undefined };
-  const mgr = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    projectsDir: join(dir, "projects"),
-    allowed: () => REAL,
-    claudeBin: () => process.execPath,
-    run: recording().run,
-    broadcast: (m) => broadcasts.push(m),
-    spawnPty: vi.fn(() => pty) as never,
-    writeMaster: () => 0,
-    makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
-    hookBase: () => base.url,
-    hooksDir: join(dir, "settings"),
-    hookHealthMs: 50,
-    now: () => 1_000_000,
-    ...o,
-  });
+  const mgr = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      projectsDir: join(dir, "projects"),
+      allowed: () => REAL,
+      claudeBin: () => process.execPath,
+      run: recording().run,
+      broadcast: (m) => broadcasts.push(m),
+      spawnPty: vi.fn(() => pty) as never,
+      writeMaster: () => 0,
+      makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+      hookBase: () => base.url,
+      hooksDir: join(dir, "settings"),
+      hookHealthMs: 50,
+      now: () => 1_000_000,
+      ...o,
+    }),
+  );
   managers.push(mgr);
   const registry = () => JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as Record<string, unknown>[];
   const row = () => registry()[0]!;

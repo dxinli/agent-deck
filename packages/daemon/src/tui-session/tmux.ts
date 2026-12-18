@@ -222,8 +222,8 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
       if (parts.length < 4 || !/^\d+$/.test(parts[0]!) || !/^\d+$/.test(parts[1]!)) throw { code: "tmux_failed", message: `unexpected tmux output: ${out.trim()}` } as TmuxError;
       return { x: Number(parts[0]), y: Number(parts[1]), visible: parts[2] === "1", alternate: parts[3] === "1", mouse: parts[4] === "1" };
     },
-    /** The pane's process id: its Claude CLI's holder file (`~/.claude/sessions/<pid>.json`) names the conversation it
-     *  is really in. Undefined when the pane is gone or tmux answers no pid. */
+    /** The pane's process id: the CLI adapter maps it to the conversation the pane's CLI really holds.
+     *  Undefined when the pane is gone or tmux answers no pid. */
     async panePid(name: string): Promise<number | undefined> {
       try {
         const out = (await exec(["display-message", "-t", name, "-p", "#{pane_pid}"])).trim();
@@ -237,40 +237,3 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     },
   };
 }
-
-/** DESIGN section 7 start command: the login shell in `cwd` running `claude` with a fresh or resumed Claude Session ID;
- * every interpolated value goes through quote() (C9). `resume: true` or a Claude Session ID resumes that conversation
- * (`--resume`); absent or "new" starts `--session-id <sessionId>`.
- * The inner script is built first and quoted exactly once as the `-c` argument: quote() of a value inside single quotes
- * cannot nest (a `'` closes the quoting), so the values are quoted inside the script and the script itself is quoted. */
-export const startCommand = ({
-  cwd,
-  claudeBin,
-  sessionId,
-  resume,
-  settingsFile,
-  env,
-}: {
-  cwd: string;
-  claudeBin: string;
-  sessionId: string;
-  /** `true` or a Claude Session ID: resume that conversation (`--resume`); absent or "new": start `--session-id <sessionId>`. */
-  resume?: string | boolean;
-  /** M2: the per-session hook settings file, merged by the CLI (`--settings`). */
-  settingsFile?: string;
-  /** The CLI's env (ADR-0011: the Project's Claude account): only the keys that differ from this daemon's environment are applied. */
-  env?: NodeJS.ProcessEnv;
-}): string => {
-  const resumed = resume === true || (typeof resume === "string" && resume !== "new");
-  const settings = settingsFile ? `--settings ${quote(settingsFile)} ` : "";
-  const script = `cd ${quote(cwd)} && exec ${quote(claudeBin)} ${settings}${resumed ? `--resume ${quote(sessionId)}` : `--session-id ${quote(sessionId)}`}`;
-  let envPart = "";
-  if (env) {
-    for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] as const) {
-      const value = env[key];
-      if (value === process.env[key]) continue;
-      envPart += value === undefined ? `unset ${key}; ` : `export ${key}=${quote(value)}; `;
-    }
-  }
-  return `unset PATH; ${envPart}exec "$SHELL" -lic ${quote(script)}`;
-};

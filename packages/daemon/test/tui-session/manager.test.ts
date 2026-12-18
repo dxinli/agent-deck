@@ -8,6 +8,7 @@ import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 /** A transcript file of `id` in `cwd`: what the resume probe looks for. */
 const writeTranscript = (projectsDir: string, cwd: string, id: string) => {
@@ -29,7 +30,7 @@ const recording = (stdout = "") => {
 };
 
 const REAL = mkdtempSync(join(tmpdir(), "tui-real-"));
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-mgr-"));
   const dir2 = mkdtempSync(join(tmpdir(), "tui-mgr2-"));
   const broadcasts: ServerMessage[] = [];
@@ -45,7 +46,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     kill: () => {},
   };
   const ptyDeaths = { x: [] as ((code: number) => void)[] };
-  const base: TuiManagerOptions = {
+  const base: ClaudeTestManagerOptions = {
     socket: join(dir, "tmux.sock"),
     configFile: join(dir, "tmux.conf"),
     stateDir: dir,
@@ -58,7 +59,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     writeMaster: (_fd, chunk) => ((pty.writes.push(chunk), chunk.length)),
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
   };
-  const mgr = createTuiManager({ ...base, ...o });
+  const mgr = createTuiManager(withClaudeCli({ ...base, ...o }));
   return { mgr, calls: recording().calls, broadcasts, pty, dir, ptyDeaths };
 };
 
