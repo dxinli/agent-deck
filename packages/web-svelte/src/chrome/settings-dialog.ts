@@ -1,5 +1,5 @@
 // Pure data of the Settings dialog: the daemon-side sections (SECTIONS) and the overridden-row set. Copied from settings-dialog.tsx (never import a .tsx).
-import type { ProjectOverrides, Settings, SettingsPatch, SettingsResult } from "@claude-ui/protocol";
+import { CLI_NAMES, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@claude-ui/protocol";
 import type { Key } from "@web/i18n.ts";
 
 export type Category = "App" | "Sessions" | "Integrations" | "System";
@@ -61,6 +61,12 @@ export const SECTIONS = {
     ],
   },
   performance: { id: "performance", title: "settings.section.performance", rows: [{ sec: "performance", key: "monitor", kind: "switch" }] },
+  sessions: {
+    id: "sessions",
+    title: "settings.section.sessions",
+    intro: "settings.sessions.intro",
+    rows: [{ sec: "sessions", key: "defaultCli", kind: "select", options: CLI_NAMES.map((value) => ({ value, label: `tui.cli.${value}` as Key })) }],
+  },
 } satisfies Record<string, DaemonSection>;
 
 /** The global rows (`section.key`) the Project overrides; a string is overridden when it is not empty, as the daemon reads it. */
@@ -68,5 +74,6 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   const rows = new Set<string>();
   if (o.history?.enabled !== undefined) rows.add("history.enabled");
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
+  if (o.cli !== undefined) rows.add("sessions.defaultCli");
   return rows;
 }

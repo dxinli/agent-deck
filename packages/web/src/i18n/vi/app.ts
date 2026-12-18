@@ -1004,6 +1004,9 @@ export default {
   "tui.startSession": "Bắt đầu phiên TUI",
   "tui.launchTitle": "Phiên TUI mới",
   "tui.launchHint": "Chỉ chạy trên máy này, trong {place}.",
+  "tui.cliLabel": "CLI",
+  "tui.cli.claude": "Claude Code",
+  "tui.cli.codex": "Codex",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Bản ghi",
   "tui.transcript.unavailable": "Không có bản ghi; terminal không bị ảnh hưởng.",

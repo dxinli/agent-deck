@@ -1,7 +1,7 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { CLI_CAPABILITY_KEYS, CLI_NAMES, type CliCapabilities } from "../src/cli.ts";
-import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ServerMessage, type SessionInfo, type SessionListItem } from "../src/wire.ts";
+import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings } from "../src/wire.ts";
 
 // The TUI wire surface (ticket #4, DESIGN section 4.2): the numbers below are the protocol constants the daemon and the web
 // must agree on; the message shapes themselves are pinned by the daemon typecheck (areas.ts satisfies Handlers<DispatchedType>).
@@ -72,6 +72,15 @@ describe("TUI CLI wire contract (GH-50)", () => {
       "imagePaste",
       "contextMeter",
     ]);
+  });
+
+  it("tui.create carries an optional cli; Settings.sessions.defaultCli and ProjectOverrides.cli are typed", () => {
+    const create: ClientMessage = { reqId: "8", type: "tui.create", name: "n", cwd: "/p", cli: "codex" };
+    expect(create).toMatchObject({ type: "tui.create", cli: "codex" });
+    const sessions: Settings["sessions"] = { defaultCli: "codex" };
+    const override: ProjectOverrides = { cli: "claude" };
+    expect(sessions.defaultCli).toBe("codex");
+    expect(override.cli).toBe("claude");
   });
 
   it("SessionInfo / SessionListItem carry cli, cliSessionId and generic capability flags with unsupported reasons", () => {

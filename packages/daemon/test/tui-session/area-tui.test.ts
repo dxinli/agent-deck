@@ -81,6 +81,16 @@ describe("tui.create through the area", () => {
     expect(rows).toMatchObject([{ cliSessionId: claude, name: "Resumed", userTitle: true }]);
   });
 
+  it("forwards an explicit cli to the manager and refuses an unknown CLI name before creating anything", async () => {
+    const { call, tui } = setup(recording().run);
+    const bad = await call("tui.create", { name: "bad", cwd: REAL, cli: "gemini" });
+    expect(bad).toMatchObject([{ type: "error", code: "bad_request", message: expect.stringContaining("cli must be one of") }]);
+    // Valid CLI names pass through; when no adapter is registered the manager answers bad_request.
+    const codex = await call("tui.create", { name: "codex", cwd: REAL, cli: "codex" });
+    expect(codex).toMatchObject([{ type: "error", code: "bad_request", message: expect.stringContaining("no CLI adapter for codex") }]);
+    expect(tui.list()).toEqual([]);
+  });
+
   it("refuses a cwd outside the roots and one being removed", async () => {
     const outside = setup(recording().run);
     expect(await outside.call("tui.create", { name: "n", cwd: "/etc/shadow" })).toMatchObject([{ type: "error", code: "cwd_not_allowed" }]);

@@ -1,6 +1,6 @@
 // Project overrides in the web app (docs/spec.md "Project settings"): lookup, whole-map writes and the draft defaults. The daemon applies the
 // Permission mode, Claude account, inline task model and local history itself; the new-session tab reads Engine, model and effort here.
-import { LOCAL_SIDE, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@claude-ui/protocol";
+import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@claude-ui/protocol";
 import type { Request } from "./client.ts";
 import { projectOf } from "./sessions.ts";
 
@@ -39,6 +39,16 @@ export function accountScopeOf(v: AccountView, cwd: string | undefined): { key: 
 }
 
 export const accountKeyOf = (v: AccountView, cwd: string | undefined) => accountScopeOf(v, cwd).key;
+
+/** What the default CLI of a new Session in `cwd` depends on: the global default and the Project overrides. */
+export type CliView = { projectOverrides?: OverrideMap; defaultCli?: CliName };
+
+/** The CLI a new TUI Session in `cwd` starts with, by the daemon's rule: its Project `cli` override on the local Side, else the global default, else Claude. */
+export function defaultCliOf(v: CliView, cwdSides: Record<string, string>, cwd: string | undefined, worktrees: Record<string, Worktree[]> = {}): CliName {
+  const entry = cwd && sideOfCwd(cwdSides, cwd) === LOCAL_SIDE ? entryOf(v.projectOverrides, cwdSides, cwd, worktrees) : undefined;
+  const own = entry?.overrides.cli;
+  return isCliName(own) ? own : isCliName(v.defaultCli) ? v.defaultCli : "claude";
+}
 
 /** The field value `undefined` unsets it. Returns the whole next map (a patch replaces the map), empty groups, Projects and Sides pruned. */
 export function setOverride(all: OverrideMap | undefined, side: string, cwd: string, change: { [K in keyof ProjectOverrides]?: ProjectOverrides[K] | undefined }): OverrideMap {

@@ -34,8 +34,8 @@ const fake = () => {
   };
   const mgr: TuiManager = {
     adapter: { missing: async () => false } as never,
-    create: async ({ cwd, name }) => {
-      calls.push(`create:${cwd}:${name}`);
+    create: async ({ cwd, name, cli }) => {
+      calls.push(`create:${cwd}:${name}:${cli ?? ""}`);
       return { session: row };
     },
     attach: async (sessionId, owner, l) => {
@@ -144,6 +144,16 @@ describe("TUI frames over a real socket (fake manager)", () => {
     const sessions = ((listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions ?? []);
     expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running", cli: "claude", cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", capabilities: expect.objectContaining({ create: { supported: true } }) });
     expect(f.calls.some((c) => c.startsWith("create:"))).toBe(true);
+  });
+
+  it("tui.create forwards cli to the manager and rejects an unknown CLI name", async () => {
+    const ws = await open();
+    const out = await ask(ws, { type: "tui.create", name: "codex", cwd: webRoot, cli: "codex" });
+    expect(out.find((m) => m.type === "reply")).toBeTruthy();
+    expect(f.calls).toContain(`create:${webRoot}:codex:codex`);
+    const bad = await ask(ws, { type: "tui.create", name: "bad", cwd: webRoot, cli: "gemini" });
+    expect(bad.find((m) => m.type === "error")).toMatchObject({ code: "bad_request", message: expect.stringContaining("cli must be one of") });
+    ws.close();
   });
 
   it("tui.attach.result is its own shape and precedes the live terminal.output frames", async () => {

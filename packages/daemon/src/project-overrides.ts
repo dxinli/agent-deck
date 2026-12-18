@@ -1,7 +1,7 @@
 // Project overrides of global settings (ADR 0013, docs/spec.md "Project settings"): the lookup the daemon's readers share.
 // Only `overrides.local` counts: it holds this daemon's own Projects (the Hub puts a Side's entries there when it syncs, `sideSettings`).
 import { basename, dirname } from "node:path";
-import { LOCAL_SIDE, type ProjectOverrides, type ProjectRef, type Settings } from "@claude-ui/protocol";
+import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type ProjectRef, type Settings } from "@claude-ui/protocol";
 import { gitDirsOf } from "./git.ts";
 
 const own = (settings: Settings): Record<string, ProjectOverrides> => {
@@ -80,4 +80,12 @@ export function jiraOriginsInUse(settings: Settings): string[] {
 /** The commit message model of the Project at `cwd`: its override, else the global `git.commitMessageModel`, else `haiku`. */
 export function commitMessageModelFor(settings: Settings, cwd: string): string {
   return projectOverrides(settings, cwd).commitMessage?.model || settings.git.commitMessageModel || "haiku";
+}
+
+/** The CLI for new Sessions in the Project at `cwd`: its `cli` override, else the global `sessions.defaultCli`, else `claude`. */
+export function defaultCliFor(settings: Settings, cwd: string): CliName {
+  const own = projectOverrides(settings, cwd).cli;
+  if (isCliName(own)) return own;
+  const global = settings.sessions?.defaultCli;
+  return isCliName(global) ? global : "claude";
 }

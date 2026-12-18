@@ -77,8 +77,36 @@ describe("shell with a TUI Session", () => {
     document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
     flushSync();
     await settle();
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo" }));
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" }));
     expect(location.hash).toBe("#99999999-9999-9999-9999-999999999999");
+  });
+
+  it("uses the global default CLI in the launch block and sends it with tui.create", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" } } };
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Codex");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "codex" }));
+  });
+
+  it("a Project cli override wins over the global default in the launch block", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" }, projects: { overrides: { local: { "/p/demo": { cli: "claude" } } } } } };
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Claude Code");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" }));
   });
 
   it("a tui.state frame updates the sidebar row state", async () => {
