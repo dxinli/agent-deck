@@ -36,15 +36,14 @@ import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
 import { historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createTerminals } from "./terminals.ts";
-import { claudeBin, findClaudeBin, CLAUDE_MISSING_HINT } from "./claude-bin.ts";
 import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
-import { liveHolders } from "./transcript.ts";
-import { findTranscriptFile, getTranscriptInfo, listTranscripts, transcriptFile, type TranscriptInfo } from "./transcript-reader.ts";
+import { createClaudeAdapter } from "./cli/claude.ts";
+import type { CliAdapter } from "./cli/adapter.ts";
 import type { KeepAwake } from "./keep-awake.ts";
 import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
@@ -54,7 +53,7 @@ import { createUpdater, type Updater } from "./update.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
-import { createTranscriptStampCache, patchScan, type Scanned } from "./session-scan.ts";
+import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -191,6 +190,8 @@ export function createDaemon(opts: {
   keepAwake?: KeepAwake;
   /** Test seam: the TUI Session manager (a fake stands in for tmux and the Attach PTY, C11). */
   tui?: TuiManager;
+  /** Test seam: the CLI adapter (default: the Claude Code adapter configured from projectsDir/claudeDir). */
+  cliAdapter?: CliAdapter;
   openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
   watchSleep?: { everyMs?: number; now?: () => number };
   onRunning?: (running: boolean) => void;
@@ -220,7 +221,6 @@ export function createDaemon(opts: {
   const appSettings = opts.appSettings ?? createSettings();
   const connections = new Set<Conn>();
   const terminals = createTerminals();
-  const transcriptStamps = opts.listCache === false ? undefined : createTranscriptStampCache(opts.listStamp);
   const reposCache = createReposCache();
   const lastOpen = new Map<string, string[]>();
   const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());
@@ -260,6 +260,17 @@ export function createDaemon(opts: {
     const a = projectOverrides(appSettings.get(), cwd).account;
     return a === undefined ? claudeEnv() : claudeEnv(process.env, a === "cli" ? null : a ? secrets.claudeToken(a) : undefined);
   };
+  /** The daemon's CLI adapter (GH-49): Claude Code by default; every session, hook and transcript path consumes it. */
+  const cli: CliAdapter =
+    opts.cliAdapter ??
+    createClaudeAdapter({
+      projectsDir,
+      claudeDir,
+      envFor: claudeEnvFor,
+      incrementalTranscripts: true,
+      ...(opts.claudeBin && { claudeBin: () => opts.claudeBin! }),
+    });
+  const transcriptStamps = opts.listCache === false ? undefined : createTranscriptStampCache({ ...opts.listStamp, walk: () => cli.transcript.stamp() });
   const accountKey = (a: string) => (a === "" || a === "cli" || secrets.claudeAccounts().some((x) => x.id === a) ? a : "");
   const globalAccount = () => accountKey(appSettings.get().claude.account);
   const accountKeyOf = (cwd: string) => accountKey(projectOverrides(appSettings.get(), cwd).account ?? appSettings.get().claude.account);
@@ -316,7 +327,7 @@ export function createDaemon(opts: {
   const pushTitleOf = async (sessionId: string) => {
     const row = tui.list().find((r) => r.id === sessionId);
     if (row) return row.title || basename(row.cwd) || "Claude";
-    const info = await getTranscriptInfo(projectsDir, sessionId).catch(() => undefined);
+    const info = await cli.transcript.info(sessionId).catch(() => undefined);
     return info?.summary || basename(info?.cwd ?? "") || "Claude";
   };
   let localWas = false;
@@ -455,20 +466,20 @@ export function createDaemon(opts: {
   /** The transcript list, scanning only changed files (a short change-stamp cache drops on daemon-made changes). */
   let scan: Promise<Scanned> | undefined;
   let nextScan: Promise<Scanned> | undefined;
-  let lastScan: { stamp: Map<string, string>; result: Scanned } | undefined;
+  let lastScan: { stamp: ReadonlyMap<string, string>; result: Scanned } | undefined;
   function transcripts(): Promise<Scanned> {
     if (!scan) {
       return (scan = (async () => {
-        const stamp = transcriptStamps ? await transcriptStamps.stamp(projectsDir) : undefined;
+        const stamp = transcriptStamps ? await transcriptStamps.stamp(cli.id) : undefined;
         const last = lastScan;
         if (stamp && last) {
           const sp = perfMon.span("session.scan");
-          const result = await patchScan(last, stamp, projectsDir, (id) => getTranscriptInfo(projectsDir, id));
+          const result = await cli.transcript.patch(last, stamp);
           sp.end();
           if (result) return (lastScan = { stamp, result }).result;
         }
         const sp = perfMon.span("session.scanAll");
-        const result = await listTranscripts(projectsDir);
+        const result = await cli.transcript.list();
         sp.end();
         lastScan = stamp === undefined ? undefined : { stamp, result };
         return result;
@@ -497,7 +508,7 @@ export function createDaemon(opts: {
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
     const ownedByTui = new Set(tuiRows.flatMap((r) => [r.claudeSessionId, r.id]));
-    const holders = liveHolders(claudeDir);
+    const holders = cli.liveHolders();
     const allowedCwd = new Map<string, string | undefined>();
     const canon = (cwd: string) => (allowedCwd.has(cwd) ? allowedCwd.get(cwd) : (allowedCwd.set(cwd, allowed(cwd)), allowedCwd.get(cwd)));
     for (const t of await transcripts()) {
@@ -933,7 +944,7 @@ export function createDaemon(opts: {
   opts.sides?.onChange(() => (broadcast({ type: "sessions.changed" }), syncRunning()));
   if (opts.warmUp) http.once("listening", () => void list().catch((e) => console.warn("warm-up list failed:", (e as Error).message)));
   /** This daemon has the session: a TUI record, or a transcript inside the roots. */
-  const isLocalSession = async (id: string) => tui.list().some((r) => r.id === id || r.claudeSessionId === id) || !!(await findTranscriptFile(projectsDir, id));
+  const isLocalSession = async (id: string) => tui.list().some((r) => r.id === id || r.claudeSessionId === id) || !!(await cli.transcript.find(id));
   const drop = (ws: Conn) => {
     try {
       ws.terminate();
@@ -999,18 +1010,14 @@ export function createDaemon(opts: {
       socket: join(dataDir, "tmux.sock"),
       configFile: join(configDir(), "tmux.conf"),
       stateDir: dataDir,
-      projectsDir,
-      claudeDir,
+      cli,
       allowed,
-      claudeBin: () => opts.claudeBin ?? findClaudeBin() ?? claudeBin(),
-      envFor: claudeEnvFor,
       broadcast,
       addProject,
       hookBase: () => {
         const a = http.address();
         return a && typeof a === "object" ? `http://127.0.0.1:${a.port}` : undefined;
       },
-      incrementalTranscripts: true,
     });
   // The M2 loopback hook endpoint (ADR-0008): per-session token, in-memory state update, no await on the CLI's path.
   handleHook = createHookEndpoint({
@@ -1081,7 +1088,7 @@ export function createDaemon(opts: {
     projects,
     sessionCwd,
     transcripts,
-    projectsDir,
+    cli,
     port: () => (http.address() as AddressInfo | null)?.port,
     checkArtifact,
     readArtifactPiece,
@@ -1213,7 +1220,7 @@ export function createDaemon(opts: {
   const sweepMs = opts.uploadSweepMs ?? UPLOAD_SWEEP_MS;
   const sweepUploads = () =>
     uploads
-      .sweep(async (id) => tui.list().some((r) => r.id === id) || uploads.hasDraftId(id) || (await findTranscriptFile(projectsDir, id)) !== undefined)
+      .sweep(async (id) => tui.list().some((r) => r.id === id) || uploads.hasDraftId(id) || (await cli.transcript.find(id)) !== undefined)
       .then((gone) => gone.length && console.log(`uploads: removed ${gone.length} orphaned folder(s)`))
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;

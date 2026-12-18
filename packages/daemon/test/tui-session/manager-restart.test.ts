@@ -9,6 +9,7 @@ import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // Restart of an exited TUI Session (DESIGN section 5, R1): a new tmux session under the same Session ID, its resume
 // target from transcript reality (never the stale metadata), a fresh id for "new conversation". Only an exited session
@@ -37,26 +38,28 @@ const tmux = (sessions: string[] = []) => {
   return { calls, run };
 };
 
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-restart-"));
   const broadcasts: ServerMessage[] = [];
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
-  const manager = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    projectsDir: join(dir, "projects"),
-    claudeDir: join(dir, "claude"),
-    allowed: () => ROOT,
-    claudeBin: () => process.execPath,
-    run: tmux().run,
-    broadcast: (m) => broadcasts.push(m),
-    spawnPty: vi.fn(() => pty) as never,
-    writeMaster: () => 0,
-    makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
-    now: () => NOW,
-    ...o,
-  });
+  const manager = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      projectsDir: join(dir, "projects"),
+      claudeDir: join(dir, "claude"),
+      allowed: () => ROOT,
+      claudeBin: () => process.execPath,
+      run: tmux().run,
+      broadcast: (m) => broadcasts.push(m),
+      spawnPty: vi.fn(() => pty) as never,
+      writeMaster: () => 0,
+      makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+      now: () => NOW,
+      ...o,
+    }),
+  );
   const registry = join(dir, "tui-sessions.json");
   // The M2 hookToken is covered by registry.test.ts / manager-hooks.test.ts; these M1 row assertions compare the metadata.
   const rows = (): TuiMeta[] =>

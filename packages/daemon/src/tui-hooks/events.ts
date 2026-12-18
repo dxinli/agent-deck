@@ -1,45 +1,17 @@
 // The hook payload boundary (GH-7 plan §2.3, §1.8): untrusted JSON from the loopback endpoint, parsed into the small,
 // string-capped shape the state reducer and the permission card use. It never throws: a non-object, a missing or an
 // unknown `hook_event_name` is undefined (the endpoint still answers 200). No field is required; versions differ.
-export type HookEventKind =
-  | "SessionStart"
-  | "UserPromptSubmit"
-  | "PreToolUse"
-  | "PermissionRequest"
-  | "PermissionDenied"
-  | "PostToolUse"
-  | "PostToolUseFailure"
-  | "Stop"
-  | "SubagentStop"
-  | "SessionEnd"
-  | "Notification";
+import { CLI_HOOK_EVENT_KINDS, type CliHookEvent, type CliHookEventKind } from "../cli/adapter.ts";
 
-const KINDS = new Set<string>(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd", "Notification"]);
+export type HookEventKind = CliHookEventKind;
+export type TuiHookEvent = CliHookEvent;
+
+const KINDS = new Set<string>(CLI_HOOK_EVENT_KINDS);
 
 /** The longest field kept: paths, ids and tool names are far shorter; a hostile payload must not grow the daemon's heap. */
 export const HOOK_FIELD_MAX = 512;
 /** The permission card's summary cap (one line). */
 export const HOOK_SUMMARY_MAX = 200;
-
-export type TuiHookEvent = {
-  kind: HookEventKind;
-  sessionId?: string;
-  transcriptPath?: string;
-  cwd?: string;
-  toolName?: string;
-  toolUseId?: string;
-  promptId?: string;
-  /** SessionStart: startup | resume | clear | compact | fork (unknown new values pass through). */
-  source?: string;
-  /** SessionEnd: clear | resume | logout | prompt_input_exit | other. */
-  reason?: string;
-  /** One-line activity for a tool event ("Bash: echo hi"). */
-  summary?: string;
-  /** Notification: `idle_prompt` (the CLI finished and waits for input), `permission_prompt`, an unknown value. */
-  notificationType?: string;
-  /** The raw PermissionRequest tool_input (already visible in the TUI). */
-  toolInput?: unknown;
-};
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? (v.length > HOOK_FIELD_MAX ? v.slice(0, HOOK_FIELD_MAX) : v) : undefined);
 

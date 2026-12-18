@@ -3,48 +3,16 @@
 // manager's overlay) and never publishes `exited` itself: a real SessionEnd is reported as an effect for the manager's one
 // exit path, so `SessionEnd reason=clear|resume` cannot exit the pane.
 import type { PermissionCard } from "@claude-ui/protocol";
+import type { CliHookEffect, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "../cli/adapter.ts";
 import { isExitReason, type TuiHookEvent } from "./events.ts";
 
-export type HookLive = "running" | "needs_input" | "idle";
-
-/** The runtime base state of one TUI session (never persisted; the registry keeps M1's running/exited). */
-export type HookLiveState = {
-  live: HookLive;
-  /** The latest activity line; undefined = none. */
-  activity?: string;
-  /** The one open display-only permission card. */
-  card?: PermissionCard;
-  /** The prompt id of the current turn (for the late-hook guard). */
-  promptId?: string;
-  /** The prompt id a Stop ended: a PreToolUse of that prompt arriving late is ignored. */
-  stoppedPromptId?: string;
-  /** A turn of this runtime is under way (UserPromptSubmit/PreToolUse sets it, Stop/idle_prompt clears it). A late, async
-   *  SessionStart uses it so it never hides a running turn. A fresh pane at its prompt has none: it is idle, not running. */
-  turn?: boolean;
-};
+export type HookLive = CliHookLive;
+export type HookLiveState = CliHookState;
+export type HookEffect = CliHookEffect;
+export type ReduceResult = CliHookReduceResult;
+export type ReduceContext = CliHookReduceContext;
 
 export const initialHookState = (): HookLiveState => ({ live: "idle" });
-
-/** What the manager does after a reduction besides storing `next`. */
-export type HookEffect = {
-  /** The base state to broadcast (a real SessionEnd reports "exited"; the manager still finalizes). */
-  state?: "running" | "needs_input" | "idle" | "exited";
-  /** The activity to broadcast; null clears it (undefined = not part of this event). */
-  activity?: string | null;
-  openCard?: PermissionCard;
-  resolveCard?: { cardId: string; decision: "allow" | "deny" | "timeout" };
-  /** Adopt the hook's authoritative Claude Session ID / transcript path (immediate /clear drift). */
-  adopt?: { claudeSessionId: string; transcriptPath?: string };
-  /** Reset the title to the cwd's basename (SessionStart source=clear). */
-  titleReset?: string;
-  transcriptChanged?: boolean;
-  /** A SessionEnd with a real reason: the manager's exit path runs. */
-  exited?: boolean;
-};
-
-export type ReduceResult = { next: HookLiveState; effect: HookEffect; changed: boolean };
-
-export type ReduceContext = { now: number; newId: () => string };
 
 const same = (a: HookLiveState, b: HookLiveState) => a.live === b.live && a.activity === b.activity && a.card?.cardId === b.card?.cardId && !!a.turn === !!b.turn;
 

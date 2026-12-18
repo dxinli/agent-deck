@@ -11,7 +11,8 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { APP_CSP } from "../src/static.ts";
 import { createDaemon } from "../src/server.ts";
 import { createTuiManager } from "../src/tui-session/manager.ts";
-import { createTmuxAdapter, startCommand } from "../src/tui-session/tmux.ts";
+import { createTmuxAdapter } from "../src/tui-session/tmux.ts";
+import { createClaudeAdapter, claudeStartCommand as startCommand } from "../src/cli/claude.ts";
 import type { TmuxRunner } from "../src/tui-session/tmux.ts";
 import { canSymlink } from "./symlink-support.ts";
 
@@ -188,8 +189,8 @@ describe("A5: TUI logs carry no token, hook body or typed input", () => {
         socket: join(dir, "tmux.sock"),
         configFile: join(dir, "tmux.conf"),
         stateDir: dir,
+        cli: createClaudeAdapter({ claudeBin: () => process.execPath }),
         allowed: () => real,
-        claudeBin: () => process.execPath,
         run: async (argv) => (argv[1] === "-V" ? { status: 0, stdout: "tmux 3.4\n", stderr: "" } : { status: 0, stdout: "", stderr: "" }),
         spawnPty: vi.fn(() => pty) as never,
         writeMaster: () => 0,

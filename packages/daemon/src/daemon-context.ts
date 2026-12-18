@@ -25,7 +25,7 @@ import type { createPlugins } from "./plugins.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { Projects } from "./projects.ts";
 import type { ListResult } from "@claude-ui/protocol";
-import type { TranscriptInfo } from "./transcript-reader.ts";
+import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
@@ -87,8 +87,8 @@ export type DaemonContext = {
   addProject(cwd: string): void;
   projects: Projects;
   sessionCwd(cwd: string): string;
-  transcripts(): Promise<TranscriptInfo[]>;
-  projectsDir: string;
+  transcripts(): Promise<CliTranscriptInfo[]>;
+  cli: CliAdapter;
   port(): number | undefined;
   checkArtifact(named: string, kind?: "page" | "asset", confine?: string[]): { path: string; size: number; mtime: number } | { code: string; message: string };
   readArtifactPiece(src: Extract<MediaEntry["src"], { kind: "page" }>, key: string, offset: number, length: number): MediaReadResult | { code: string; message: string };
