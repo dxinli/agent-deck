@@ -94,7 +94,7 @@ const setup = (o: ClaudeTestManagerOptions = {}) => {
   return { manager, dir, broadcasts, pty, projects, registry, rows, seed, transcript, spawnPty, makeSource };
 };
 
-const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
+const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
 
 describe("start() reconcile", () => {
   it("closing while the startup reconcile is still probing leaves the registry intact", { tags: ["regression"] }, async () => {

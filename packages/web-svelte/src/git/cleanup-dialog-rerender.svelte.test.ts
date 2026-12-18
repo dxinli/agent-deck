@@ -3,11 +3,12 @@
 // Ported from packages/web/src/cleanup-dialog-rerender.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
 import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { afterEach, expect, it } from "vitest";
 import CleanupDialog from "./cleanup-dialog.svelte";
 
 const NOW = Date.now();
-const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
+const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
 const st = (o: Partial<WorktreeStatusResult> = {}): WorktreeStatusResult => ({ checkedAt: 0, uncommitted: 0, untracked: 0, commits: 0, ahead: 0, ignored: 0, branch: "b", branchMerged: false, running: 0, safety: "safe", ...o });
 const M = "/r";
 const P = (n: string) => `/r/.claude/worktrees/${n}`;

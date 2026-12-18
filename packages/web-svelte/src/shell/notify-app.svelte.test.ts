@@ -2,6 +2,7 @@
 // In-app notifications in the whole shell (TUI cards from state changes), push focus and open session.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, settle, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -10,7 +11,7 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 const A = "11111111-2222-3333-4444-555555555555";
 const B = "22222222-2222-3333-4444-555555555555";
-const mk = (id: string, title: string, state: SessionListItem["state"] = "idle"): SessionListItem => ({ id, cwd: "/p/demo", state, title, lastActivity: 0, transcript: true, terminalId: `tui:${id}` });
+const mk = (id: string, title: string, state: SessionListItem["state"] = "idle"): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state, title, lastActivity: 0, transcript: true, terminalId: `tui:${id}` });
 const sessions = [mk(A, "Shown one"), mk(B, "Fix login redirect", "running")];
 let page: ReturnType<typeof renderApp>;
 const cards = () => [...document.querySelectorAll<HTMLElement>('[data-testid="notification"]')];

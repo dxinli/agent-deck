@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "sessionId": "11111111-2222-3333-4444-555555555555",
+      "claudeSessionId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "name": "Legacy work",
+      "cwd": "/repo/legacy",
+      "createdAt": 1700000000000,
+      "state": "exited",
+      "exitCode": 0,
+      "exitedAt": 1700000100000,
+      "userTitle": true
+    }
+  ]
+}

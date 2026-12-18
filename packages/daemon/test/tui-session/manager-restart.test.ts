@@ -84,7 +84,7 @@ const setup = (o: ClaudeTestManagerOptions = {}) => {
   return { manager, dir, broadcasts, pty, registry, rows, seed, projectsDir, transcript };
 };
 
-const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: A, name: "demo", cwd: ROOT, createdAt: RECENT, state: "exited", exitedAt: RECENT, exitCode: 1, ...o });
+const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: ROOT, createdAt: RECENT, state: "exited", exitedAt: RECENT, exitCode: 1, ...o });
 
 describe("restart()", () => {
   it("refuses a running session (not_exited) and an unknown one (session_not_found)", async () => {
@@ -95,6 +95,29 @@ describe("restart()", () => {
     expect(await s.manager.restart("nope")).toEqual({ code: "session_not_found", message: expect.any(String) });
   });
 
+  it("loads a legacy cliSessionId record as claude and resumes the same conversation", async () => {
+    const t = tmux();
+    const s = setup({ run: t.run });
+    s.transcript(A);
+    // Pre-GH-50 persisted shape: no cli tag and the old cliSessionId key.
+    writeFileSync(
+      s.registry,
+      JSON.stringify({ version: 1, sessions: [{ sessionId: ID, claudeSessionId: A, name: "legacy", cwd: ROOT, createdAt: RECENT, state: "exited", exitedAt: RECENT, exitCode: 1 }] }),
+      { mode: 0o600 },
+    );
+    await s.manager.start();
+    const row = s.manager.list().find((r) => r.id === ID)!;
+    expect(row).toMatchObject({ cli: "claude", cliSessionId: A, state: "exited" });
+    expect(row.capabilities.create).toEqual({ supported: true });
+    const restarted = await s.manager.restart(ID);
+    expect(restarted).toMatchObject({ session: { id: ID, cli: "claude", cliSessionId: A }, resumed: true });
+    const start = t.calls.find((c) => c.includes("new-session"))!;
+    expect(start[start.length - 1]).toContain("--resume");
+    expect(start[start.length - 1]).toContain(A);
+    expect(s.rows()[0]).toMatchObject({ cli: "claude", cliSessionId: A });
+    expect(s.rows()[0]).not.toHaveProperty("claudeSessionId");
+  });
+
   it("never resumes a conversation another TUI session already runs, even without a holder file", async () => {
     const t = tmux();
     const s = setup({ run: t.run });
@@ -102,15 +125,15 @@ describe("restart()", () => {
     // Two rows: this one owns A, the sibling owns B and is the newer transcript.
     s.transcript(A, 5_000);
     s.transcript(B); // newest, but the sibling session's own conversation
-    s.seed([meta(), meta({ sessionId: OTHER, claudeSessionId: B, name: "sibling", createdAt: RECENT - 1_000 })]);
+    s.seed([meta(), meta({ sessionId: OTHER, cliSessionId: B, name: "sibling", createdAt: RECENT - 1_000 })]);
     await s.manager.start();
     await s.manager.restart(ID);
     const start = t.calls.find((c) => c.includes("new-session"))!;
     const script = start[start.length - 1]!;
     expect(script).not.toContain(B);
-    expect(s.rows().find((r) => r.sessionId === ID)!.claudeSessionId).toBe(A);
+    expect(s.rows().find((r) => r.sessionId === ID)!.cliSessionId).toBe(A);
     // The sibling keeps its conversation.
-    expect(s.rows().find((r) => r.sessionId === OTHER)!.claudeSessionId).toBe(B);
+    expect(s.rows().find((r) => r.sessionId === OTHER)!.cliSessionId).toBe(B);
   });
 
   it("refuses a cwd that is gone or outside the roots", async () => {
@@ -135,12 +158,12 @@ describe("restart()", () => {
         newestHeldFor: async () => undefined,
         heldBy: async () => true,
         heldByAny: async () => false,
-        holderOfPid: (pid) => (pid === 4242 ? { claudeSessionId: B, sdk: false } : undefined),
+        holderOfPid: (pid) => (pid === 4242 ? { cliSessionId: B, sdk: false } : undefined),
       },
     });
     s.seed([meta({ state: "running", exitedAt: undefined, exitCode: undefined })]);
     await s.manager.start();
-    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+    expect(s.rows()[0]!.cliSessionId).toBe(B);
   });
 
   it("a live pane whose holder names a continued-in source follows the fork to the new transcript", { tags: ["regression"] }, async () => {
@@ -157,7 +180,7 @@ describe("restart()", () => {
         newestHeldFor: async () => B,
         heldBy: async () => true,
         heldByAny: async () => false,
-        holderOfPid: (pid) => (pid === 4242 ? { claudeSessionId: A, sdk: false } : undefined),
+        holderOfPid: (pid) => (pid === 4242 ? { cliSessionId: A, sdk: false } : undefined),
         continuedIn: async (_cwd, id) => (id === A ? B : undefined),
       },
     });
@@ -165,7 +188,7 @@ describe("restart()", () => {
     s.transcript(B);
     s.seed([meta({ state: "running", exitedAt: undefined, exitCode: undefined })]);
     await s.manager.start();
-    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+    expect(s.rows()[0]!.cliSessionId).toBe(B);
   });
 
   it("an exited restored row follows a continued-in fork to the new transcript", { tags: ["regression"] }, async () => {
@@ -182,7 +205,7 @@ describe("restart()", () => {
     s.transcript(B);
     s.seed([meta()]);
     await s.manager.start();
-    expect(s.rows()[0]!.claudeSessionId).toBe(B);
+    expect(s.rows()[0]!.cliSessionId).toBe(B);
   });
 
   it("an exited row whose conversation a live CLI holds releases the claim at startup", async () => {
@@ -198,7 +221,7 @@ describe("restart()", () => {
     s.seed([meta()]);
     await s.manager.start();
     // The row keeps its history record but no longer claims (and cannot resume) the conversation another live CLI holds.
-    expect(s.rows()[0]!.claudeSessionId).not.toBe(A);
+    expect(s.rows()[0]!.cliSessionId).not.toBe(A);
   });
 
   it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts idle at the prompt", async () => {
@@ -218,7 +241,7 @@ describe("restart()", () => {
     expect(newSession[newSession.length - 1]).not.toContain("--session-id");
     // The record: same Session ID, the reconciled Claude Session ID, running, no tombstone fields. The old title goes
     // back to the folder name: it named the conversation the row just left, not the one it now resumes.
-    expect(s.rows()).toEqual([{ sessionId: ID, claudeSessionId: B, name: basename(ROOT), cwd: ROOT, createdAt: RECENT, state: "running" }]);
+    expect(s.rows()).toEqual([{ sessionId: ID, cli: "claude", cliSessionId: B, name: basename(ROOT), cwd: ROOT, createdAt: RECENT, state: "running" }]);
     expect(s.rows()[0]!.state).toBe("running");
     expect(s.rows()[0]!.exitCode).toBeUndefined();
     expect(t.calls.some((c) => c.includes("pipe-pane") && c.includes("-o"))).toBe(true);
@@ -240,7 +263,7 @@ describe("restart()", () => {
     s.transcript(B); // another terminal conversation touched after this row was created
     await s.manager.restart(ID);
     // The title named the conversation the row left; the new one has not named the row yet.
-    expect(s.rows()[0]).toMatchObject({ claudeSessionId: B, name: basename(ROOT) });
+    expect(s.rows()[0]).toMatchObject({ cliSessionId: B, name: basename(ROOT) });
   });
 
   it("a user-set title survives a Resume onto another conversation", async () => {
@@ -252,7 +275,7 @@ describe("restart()", () => {
     s.transcript(A, 2_000);
     s.transcript(B);
     await s.manager.restart(ID);
-    expect(s.rows()[0]).toMatchObject({ claudeSessionId: B, name: "My session", userTitle: true });
+    expect(s.rows()[0]).toMatchObject({ cliSessionId: B, name: "My session", userTitle: true });
   });
 
   it("a Resume of the same conversation keeps its title", async () => {
@@ -262,7 +285,7 @@ describe("restart()", () => {
     s.seed([meta({ name: "demo" })]);
     await s.manager.start();
     expect(await s.manager.restart(ID)).toMatchObject({ resumed: true });
-    expect(s.rows()[0]).toMatchObject({ claudeSessionId: A, name: "demo" });
+    expect(s.rows()[0]).toMatchObject({ cliSessionId: A, name: "demo" });
   });
 
   it("fresh starts a new Claude conversation (--session-id), not a resume", async () => {
@@ -274,11 +297,11 @@ describe("restart()", () => {
     s.transcript(B);
     const result = await s.manager.restart(ID, { fresh: true });
     expect(result).toMatchObject({ resumed: false });
-    const claudeId = (result as { session: { claudeSessionId?: string } }).session;
+    const claudeId = (result as { session: { cliSessionId?: string } }).session;
     const newSession = t.calls.find((c) => c.includes("new-session"))!;
     expect(newSession[newSession.length - 1]).toContain("--session-id");
     expect(newSession[newSession.length - 1]).not.toContain("--resume");
-    expect(s.rows()[0]!.claudeSessionId).not.toBe(B);
+    expect(s.rows()[0]!.cliSessionId).not.toBe(B);
     expect(claudeId).toBeTruthy();
   });
 
@@ -346,6 +369,6 @@ describe("restart never resumes another live CLI's conversation", () => {
     expect(cmd[cmd.length - 1]).toContain("--resume");
     expect(cmd[cmd.length - 1]).toContain(A);
     expect(cmd[cmd.length - 1]).not.toContain(B);
-    expect(s.rows()[0]!.claudeSessionId).toBe(A);
+    expect(s.rows()[0]!.cliSessionId).toBe(A);
   });
 });

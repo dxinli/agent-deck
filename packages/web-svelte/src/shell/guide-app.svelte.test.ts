@@ -4,6 +4,7 @@
 import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { setFreshBrowser, GUIDE_KEY } from "@web/guide.ts";
 import { adapt, STEPS, type GuideStep } from "@web/guide-steps.ts";
 import { bind, resetAll } from "@web/keymap.ts";
@@ -20,7 +21,7 @@ window.matchMedia = ((query: string) => ({
 })) as never;
 
 const ID = "11111111-2222-3333-4444-555555555555";
-const session: SessionListItem = { id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true };
+const session: SessionListItem = { ...TEST_CLI_FIELDS, id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true };
 const replies: Record<string, unknown> = {};
 let emit: (e: unknown) => void = () => {};
 const reset = () => {

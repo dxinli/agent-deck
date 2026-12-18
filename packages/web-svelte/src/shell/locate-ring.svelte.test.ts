@@ -4,6 +4,7 @@
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import TabsBar from "@/chrome/tabs-bar.svelte";
 import { type TabInfo } from "@/chrome/tabs-bar.ts";
 import SessionList from "@/chrome/sidebar.svelte";
@@ -13,7 +14,7 @@ import { NEW_TAB } from "@web/tabs.ts";
 
 const T = (title: string, cwd: string): TabInfo => ({ title, cwd, group: cwd, state: "idle", unread: false });
 const INFO: Record<string, TabInfo> = { [NEW_TAB]: { title: "New session", unread: false }, a1: T("First", "/p/alpha"), a2: T("Second", "/p/alpha"), b1: T("Beta one", "/p/beta") };
-const row = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/alpha", title, state: "idle", lastActivity: Date.now(), transcript: true });
+const row = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/alpha", title, state: "idle", lastActivity: Date.now(), transcript: true });
 const LIST = [row("a", "Fix login"), row("b", "Docs")];
 const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
 

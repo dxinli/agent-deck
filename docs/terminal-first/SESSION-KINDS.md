@@ -32,15 +32,15 @@
 
 ## 3. 数据模型
 
-- **TUI 记录**：`tui-sessions.json`，带 Session ID、Claude Session ID、cwd、state、`userTitle`、hook token、退出码/退出时间。
+- **TUI 记录**：`tui-sessions.json`，带 Session ID、CLI（`cli: "claude" | "codex"`）、CLI Session ID（`cliSessionId`，旧记录的 `claudeSessionId` 加载时迁移）、cwd、state、`userTitle`、hook token、退出码/退出时间。
 - **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude` 与旧 SDK 时代产生的 transcript）；只读行。
 - **空会话**：exited 且探测不到 transcript，删除记录（沿用 `transcript-probe.ts` 的 `resumeTarget` 语义）。
 - **废弃文件**：`transcript-kinds.json` 与 `sessions.json` 删除（启动时清理）；旧 `settings.json` 中被删字段读取忽略、保存丢弃。
 - **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；不再通过 SDK 平台包内置。
 - **TUI 协议行**（字段按 TUI-only 清理）：
-  - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`terminalId?`、`external?: true`、`claudeSessionId?`；
+  - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`cli: "claude" | "codex"`、`capabilities`（通用 CLI 能力标记，来自 adapter 支持表）、`terminalId?`、`external?: true`、`cliSessionId?`；
   - `SessionListItem`：另含 `title`、`lastActivity`、`transcript`；
-  - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
+  - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
 
 ## 4. 状态与操作
 

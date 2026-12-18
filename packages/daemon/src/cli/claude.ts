@@ -212,8 +212,8 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
           ? claudeResumeTarget({ ...rt, projectsDir })
           : Promise.resolve(
               rt.fresh
-                ? { claudeSessionId: (rt.newId ?? randomUUID)(), resumed: false, reason: "fresh" }
-                : { claudeSessionId: rt.stored ?? (rt.newId ?? randomUUID)(), resumed: rt.stored !== undefined, reason: rt.stored ? "stored" : "fresh" },
+                ? { cliSessionId: (rt.newId ?? randomUUID)(), resumed: false, reason: "fresh" }
+                : { cliSessionId: rt.stored ?? (rt.newId ?? randomUUID)(), resumed: rt.stored !== undefined, reason: rt.stored ? "stored" : "fresh" },
             ),
     },
     liveHolders: () => liveHolders(claudeDir),

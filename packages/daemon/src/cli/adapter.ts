@@ -4,38 +4,20 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
-import type { PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS } from "@claude-ui/protocol";
 
 /** One adapter failure as the wire sees it (the manager answers it directly). */
 export type CliFailure = { code: string; message: string };
 
 // ---- Capability/support table ----------------------------------------------------------------------------------------
 
-/** The capability keys a CLI declares (internal for GH-49; GH-50 puts generic flags on the wire). */
-export const CLI_CAPABILITY_KEYS = [
-  "create",
-  "resume",
-  "hooks",
-  "permissionCard",
-  "transcript",
-  "titles",
-  "externalConversations",
-  "continueInTui",
-  "subagents",
-  "accountSwitch",
-  "configDialogs",
-  "commitMessage",
-  "interactiveCommands",
-  "imagePaste",
-  "contextMeter",
-] as const;
-
-export type CliCapability = (typeof CLI_CAPABILITY_KEYS)[number];
-
-/** One capability's support: a supported feature, or a gap with the reason shown in its place. */
-export type CliSupport = { supported: boolean; reason?: string };
-
-export type CliCapabilities = Readonly<Record<CliCapability, CliSupport>>;
+// The capability key list and support shapes live in the protocol so the daemon adapter table and the wire flags cannot
+// drift. These aliases keep the adapter vocabulary local.
+export { CLI_CAPABILITY_KEYS };
+export type CliCapability = CliCapabilityKey;
+export type CliSupport = CliCapabilitySupport;
+export type { CliCapabilities };
 
 // ---- Hook event model, reducer state and effects ---------------------------------------------------------------------
 
@@ -103,7 +85,7 @@ export type CliHookEffect = {
   openCard?: PermissionCard;
   resolveCard?: { cardId: string; decision: "allow" | "deny" | "timeout" };
   /** Adopt the hook's authoritative conversation id / transcript path (immediate /clear drift). */
-  adopt?: { claudeSessionId: string; transcriptPath?: string };
+  adopt?: { cliSessionId: string; transcriptPath?: string };
   /** Reset the title to the cwd's basename (SessionStart source=clear). */
   titleReset?: string;
   transcriptChanged?: boolean;
@@ -176,7 +158,7 @@ export type CliTranscriptReader = {
 export type CliHolder = { sdk: boolean; status?: string };
 
 /** The conversation one CLI process holds (`ofPid`). */
-export type CliPidHolder = { claudeSessionId: string; sdk: boolean; status?: string };
+export type CliPidHolder = { cliSessionId: string; sdk: boolean; status?: string };
 
 /** The manager's seam over transcript reality (real files or a test fake). */
 export type CliTranscriptProbe = {
@@ -195,7 +177,7 @@ export type CliTranscriptProbe = {
 };
 
 /** A restart's resume target from transcript reality. */
-export type CliResumeTarget = { claudeSessionId: string; resumed: boolean; reason: "fresh" | "newest" | "stored" | "no-file" };
+export type CliResumeTarget = { cliSessionId: string; resumed: boolean; reason: "fresh" | "newest" | "stored" | "no-file" };
 
 export type CliResumeTargetOptions = {
   cwd: string;
@@ -259,9 +241,9 @@ export type CliLaunchOptions = {
 export type CliVersionRun = { status: number; stdout: string; stderr: string };
 
 export type CliAdapter = {
-  /** Stable adapter id (e.g. "claude"). Internal for GH-49; GH-50 persists and exposes it. */
-  readonly id: string;
-  /** The capability/support table (internal for GH-49; no wire exposure yet). */
+  /** Stable adapter id persisted as the Session's `cli` and exposed on the wire. */
+  readonly id: CliName;
+  /** The capability/support table exposed as the Session's generic `capabilities` flags. */
   readonly capabilities: CliCapabilities;
   /** Resolves the installed CLI binary or a typed failure (`*_missing` with an install hint). */
   resolveBinary(): { bin: string } | CliFailure;

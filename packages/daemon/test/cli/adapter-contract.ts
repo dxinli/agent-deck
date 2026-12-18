@@ -117,13 +117,15 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "contract" });
       expect(created).not.toHaveProperty("code");
-      const session = (created as { session: { id: string; claudeSessionId?: string; state: string; terminalId?: string } }).session;
+      const session = (created as { session: { id: string; cli?: string; capabilities?: Record<string, unknown>; cliSessionId?: string; state: string; terminalId?: string } }).session;
       expect(session.state).toBe("idle");
       expect(session.terminalId).toMatch(/^tui:/);
-      expect(session.claudeSessionId).toBeTruthy();
-      expect(f.launchedNew(session.claudeSessionId!)).toBe(true);
+      expect(session.cli).toBe(f.adapter.id);
+      expect(session.capabilities).toEqual(f.adapter.capabilities);
+      expect(session.cliSessionId).toBeTruthy();
+      expect(f.launchedNew(session.cliSessionId!)).toBe(true);
       expect(f.hooksInstalled(session.id)).toBe(true);
-      expect(f.manager.list()).toContainEqual(expect.objectContaining({ id: session.id, state: "idle" }));
+      expect(f.manager.list()).toContainEqual(expect.objectContaining({ id: session.id, state: "idle", cli: f.adapter.id, capabilities: f.adapter.capabilities }));
 
       const attached = await f.manager.attach(session.id, {}, { onOutput: () => {} });
       expect(attached).toHaveProperty("scrollback");
@@ -137,9 +139,9 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
     it("drives Session State and the Permission Card from adapter hook payloads", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "hooks" });
-      const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
+      const session = (created as { session: { id: string; cliSessionId?: string } }).session;
       const token = hookTokenOf(f, session.id);
-      const cliId = session.claudeSessionId!;
+      const cliId = session.cliSessionId!;
 
       expect(f.manager.hook(session.id, token, f.hook({ kind: "prompt", cliSessionId: cliId }))).toBe("ok");
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("running");
@@ -162,8 +164,8 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
     it("reads the Transcript read-only through the manager and derives its title", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: basename(f.cwd) });
-      const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
-      const cliId = session.claudeSessionId!;
+      const session = (created as { session: { id: string; cliSessionId?: string } }).session;
+      const cliId = session.cliSessionId!;
       const { file, title } = await f.writeTranscript(cliId, "Contract transcript prompt");
       const before = statSync(file);
       const page = await f.manager.transcript(session.id);
@@ -182,8 +184,8 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
     it("resumes an exited session with the adapter's resume launch command", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "resume" });
-      const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
-      const cliId = session.claudeSessionId!;
+      const session = (created as { session: { id: string; cliSessionId?: string } }).session;
+      const cliId = session.cliSessionId!;
       await f.writeTranscript(cliId, "Keep this conversation");
       const closed = await f.manager.closeSession(session.id);
       expect(closed).toMatchObject({ session: { id: session.id, state: "exited" } });
@@ -197,8 +199,8 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
     it("enforces conversation ownership and active-holder detection", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "owned" });
-      const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
-      const ownedId = session.claudeSessionId!;
+      const session = (created as { session: { id: string; cliSessionId?: string } }).session;
+      const ownedId = session.cliSessionId!;
       if (f.adapter.capabilities.continueInTui.supported || f.adapter.capabilities.resume.supported) {
         const again = await f.manager.create({ cwd: f.cwd, name: "again", resumeSessionId: ownedId });
         expect(again).toMatchObject({ code: "session_owned" });
@@ -217,8 +219,8 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
     it("exits the session on SessionEnd and keeps its row while its transcript exists", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "exit" });
-      const session = (created as { session: { id: string; claudeSessionId?: string } }).session;
-      const cliId = session.claudeSessionId!;
+      const session = (created as { session: { id: string; cliSessionId?: string } }).session;
+      const cliId = session.cliSessionId!;
       await f.writeTranscript(cliId, "Exit me");
       const token = hookTokenOf(f, session.id);
       expect(f.manager.hook(session.id, token, f.hook({ kind: "session-end", cliSessionId: cliId }))).toBe("ok");

@@ -1,0 +1,35 @@
+// The CLI dimension of a TUI Session (spec GH-47, GH-50): which interactive CLI owns the Session (`claude` or
+// `codex`) and the generic capability flags derived from that CLI adapter's support table. The daemon, protocol and web
+// read these values and never branch on CLI names; a future CLI extends CLI_NAMES and its adapter's table.
+export const CLI_NAMES = ["claude", "codex"] as const;
+
+export type CliName = (typeof CLI_NAMES)[number];
+
+/** True when `value` is one of the persisted/supported CLI ids. */
+export const isCliName = (value: unknown): value is CliName => typeof value === "string" && (CLI_NAMES as readonly string[]).includes(value);
+
+/** The capability keys every CLI adapter declares in its support table. */
+export const CLI_CAPABILITY_KEYS = [
+  "create",
+  "resume",
+  "hooks",
+  "permissionCard",
+  "transcript",
+  "titles",
+  "externalConversations",
+  "continueInTui",
+  "subagents",
+  "accountSwitch",
+  "configDialogs",
+  "commitMessage",
+  "interactiveCommands",
+  "imagePaste",
+  "contextMeter",
+] as const;
+
+export type CliCapabilityKey = (typeof CLI_CAPABILITY_KEYS)[number];
+
+/** One capability's support: a supported feature, or a gap with the reason shown in its place. */
+export type CliCapabilitySupport = { supported: boolean; reason?: string };
+
+export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;

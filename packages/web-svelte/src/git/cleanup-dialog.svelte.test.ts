@@ -1,12 +1,13 @@
 // @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
 import CleanupDialog from "./cleanup-dialog.svelte";
 import { click, q, render, settle } from "./dialogs-test-utils.svelte";
 
 const NOW = Date.now();
-const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
+const item = (id: string, cwd: string, o: Partial<SessionListItem> = {}): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, title: id, lastActivity: NOW, transcript: true, state: "idle", ...o });
 const st = (o: Partial<WorktreeStatusResult> = {}): WorktreeStatusResult => ({ checkedAt: 0, uncommitted: 0, untracked: 0, commits: 0, ahead: 0, ignored: 0, branch: "b", branchMerged: false, running: 0, safety: "safe", ...o });
 const M = "/r";
 const P = (n: string) => `/r/.claude/worktrees/${n}`;

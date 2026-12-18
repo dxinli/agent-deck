@@ -76,14 +76,14 @@ export async function resumeTarget(o: {
   /** The session's creation time: the transcript floor is this minus 60 s (plan Q5). */
   createdAt: number;
   /** Whether another live CLI holds that conversation; such a transcript is not this pane's (a sibling SDK session). */
-  held?: (claudeSessionId: string) => Promise<boolean>;
+  held?: (cliSessionId: string) => Promise<boolean>;
   /** Whether another TUI Session of this daemon already runs that conversation. Its transcript is never this pane's, held
    *  or not: a CLI that keeps no holder file would otherwise hand one session's history to another (the title too). */
-  claimed?: (claudeSessionId: string) => boolean;
+  claimed?: (cliSessionId: string) => boolean;
   newId?: () => string;
 }): Promise<ResumeTarget> {
   const newId = o.newId ?? randomUUID;
-  if (o.fresh) return { claudeSessionId: newId(), resumed: false, reason: "fresh" };
+  if (o.fresh) return { cliSessionId: newId(), resumed: false, reason: "fresh" };
   // A transcript CREATED before this Session cannot be its `/clear` (that always writes a new file after the record
   // exists): another terminal conversation in the same folder, written later, is not ours and never wins the newest rule
   // (the row would silently resume someone else's history, and keep its title). A filesystem without a birth time
@@ -98,9 +98,9 @@ export async function resumeTarget(o: {
     newest = c.id;
     break;
   }
-  if (newest) return { claudeSessionId: newest, resumed: true, reason: "newest" };
-  if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { claudeSessionId: o.stored, resumed: true, reason: "stored" };
-  return { claudeSessionId: newId(), resumed: false, reason: o.stored ? "no-file" : "fresh" };
+  if (newest) return { cliSessionId: newest, resumed: true, reason: "newest" };
+  if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { cliSessionId: o.stored, resumed: true, reason: "stored" };
+  return { cliSessionId: newId(), resumed: false, reason: o.stored ? "no-file" : "fresh" };
 }
 
 /** The manager's seam over transcript reality (a fake in tests): the newest transcript, the newest a live CLI holds, and
@@ -110,11 +110,11 @@ export type TranscriptProbe = CliTranscriptProbe;
 /** The default probe: `~/.claude/projects` for the transcripts, `~/.claude/sessions/<pid>.json` for the live CLI holders. */
 export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir: string; claudeDir: string }): TranscriptProbe {
   /** One process's holder, or undefined (no file, not JSON, no Claude Session ID). */
-  const holderAt = (pid: number): { claudeSessionId: string; sdk: boolean; status?: string } | undefined => {
+  const holderAt = (pid: number): { cliSessionId: string; sdk: boolean; status?: string } | undefined => {
     try {
       const h = JSON.parse(readFileSync(join(claudeDir, "sessions", `${pid}.json`), "utf8")) as { sessionId?: unknown; entrypoint?: unknown; status?: unknown };
       if (typeof h.sessionId !== "string" || !UUID.test(h.sessionId)) return undefined;
-      return { claudeSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk"), ...(typeof h.status === "string" && { status: h.status }) };
+      return { cliSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk"), ...(typeof h.status === "string" && { status: h.status }) };
     } catch {
       return undefined;
     }

@@ -80,7 +80,7 @@ export function createConn(app: App): ConnSlice {
   const resolveId = (id: string | undefined): string | undefined => {
     if (!id) return id;
     if (list.some((s) => s.id === id)) return id;
-    return list.find((s) => s.claudeSessionId === id)?.id ?? id;
+    return list.find((s) => s.cliSessionId === id)?.id ?? id;
   };
 
   // Unpaired: the drafts of this browser go with its token.

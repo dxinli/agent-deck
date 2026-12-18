@@ -1,5 +1,5 @@
 // Pure tab status, drag state and chip constants (no React); tabs-bar.tsx re-exports them.
-import type { SessionState } from "@claude-ui/protocol";
+import type { CliName, SessionState } from "@claude-ui/protocol";
 import { cn } from "cn";
 import { POPUP } from "./session-action.ts";
 import { t as tt } from "./i18n.ts";
@@ -18,6 +18,8 @@ export type TabInfo = {
   groupSides?: boolean;
   /** A terminal CLI outside claude-ui runs this TUI conversation: read-only, no lifecycle actions. */
   external?: true;
+  /** The CLI that runs this session (data only; the tab marker derives its display label from it). */
+  cli?: CliName;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
   worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean;
   transcript?: boolean;

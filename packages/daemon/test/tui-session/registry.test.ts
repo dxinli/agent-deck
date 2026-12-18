@@ -2,6 +2,7 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createRegistry, metaOf, parseRegistry, type TuiMeta } from "../../src/tui-session/registry.ts";
 
@@ -13,7 +14,8 @@ const ID = "11111111-2222-3333-4444-555555555555";
 const CLAUDE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const OTHER = "99999999-8888-7777-6666-555555555555";
 
-const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running", ...o });
+const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running", ...o });
+const LEGACY_FIXTURE = fileURLToPath(new URL("../fixtures/tui/legacy-tui-sessions.json", import.meta.url));
 
 const dir = () => mkdtempSync(join(tmpdir(), "tui-registry-"));
 
@@ -29,16 +31,16 @@ describe("parseRegistry (version, normalise, drop-invalid)", () => {
       sessions: [
         { ...meta({ exitedAt: 5, state: "exited", exitCode: 3 }), future: true, tmuxName: "ccui_x", attached: true },
         { ...meta({ sessionId: "not-a-uuid", name: "bad" }) },
-        { ...meta({ claudeSessionId: "nope" }) },
+        { ...meta({ cliSessionId: "nope" }) },
         { ...meta(), cwd: 42 },
         { ...meta(), state: "idle" },
         { ...meta(), createdAt: "1" },
-        { sessionId: OTHER, claudeSessionId: OTHER, name: "two", cwd: "/two", createdAt: 2, state: "running", exitCode: 7, exitedAt: 8 },
+        { sessionId: OTHER, cli: "claude", cliSessionId: OTHER, name: "two", cwd: "/two", createdAt: 2, state: "running", exitCode: 7, exitedAt: 8 },
       ],
     };
     expect(parseRegistry(raw)).toEqual({
       version: 1,
-      sessions: [meta({ exitedAt: 5, state: "exited", exitCode: 3 }), meta({ sessionId: OTHER, claudeSessionId: OTHER, name: "two", cwd: "/two", createdAt: 2, state: "running" })],
+      sessions: [meta({ exitedAt: 5, state: "exited", exitCode: 3 }), meta({ sessionId: OTHER, cliSessionId: OTHER, name: "two", cwd: "/two", createdAt: 2, state: "running" })],
     });
   });
 
@@ -54,6 +56,40 @@ describe("parseRegistry (version, normalise, drop-invalid)", () => {
     for (const bad of ["A".repeat(64), "a".repeat(63), "g".repeat(64), 42, null]) {
       expect(parseRegistry({ version: 1, sessions: [{ ...meta(), hookToken: bad }] })).toEqual({ version: 1, sessions: [meta()] });
     }
+  });
+});
+
+describe("CLI tag and legacy cliSessionId migration (GH-50)", () => {
+  it("persists cli claude/codex and drops an unknown cli value whole", () => {
+    expect(parseRegistry({ version: 1, sessions: [meta(), meta({ sessionId: OTHER, cli: "codex", cliSessionId: OTHER })] })).toEqual({
+      version: 1,
+      sessions: [meta(), meta({ sessionId: OTHER, cli: "codex", cliSessionId: OTHER })],
+    });
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), cli: "gemini" }] })).toEqual({ version: 1, sessions: [] });
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), cli: 7 }] })).toEqual({ version: 1, sessions: [] });
+  });
+
+  it("loads records without cli as claude and migrates claudeSessionId to cliSessionId", () => {
+    const old = { sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running" };
+    expect(parseRegistry({ version: 1, sessions: [old] })).toEqual({ version: 1, sessions: [meta()] });
+    // A record already carrying cliSessionId but no cli backfills claude without touching its conversation id.
+    const half = { sessionId: ID, cliSessionId: CLAUDE, name: "demo", cwd: "/repo", createdAt: 1_000, state: "running" };
+    expect(parseRegistry({ version: 1, sessions: [half] })).toEqual({ version: 1, sessions: [meta()] });
+    // cliSessionId wins over a stale legacy key.
+    const both = { ...old, cli: "codex", cliSessionId: OTHER, claudeSessionId: CLAUDE };
+    expect(parseRegistry({ version: 1, sessions: [both] })).toEqual({ version: 1, sessions: [meta({ cli: "codex", cliSessionId: OTHER })] });
+  });
+
+  it("loads the legacy persisted-state fixture and rewrites it in the new shape on first read", () => {
+    const d = dir();
+    const file = join(d, "tui-sessions.json");
+    writeFileSync(file, readFileSync(LEGACY_FIXTURE), { mode: 0o600 });
+    const expected = meta({ cliSessionId: CLAUDE, name: "Legacy work", cwd: "/repo/legacy", createdAt: 1_700_000_000_000, state: "exited", exitCode: 0, exitedAt: 1_700_000_100_000, userTitle: true });
+    const reg = createRegistry({ file });
+    expect(reg.get().sessions).toEqual([expected]);
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { version: number; sessions: Record<string, unknown>[] };
+    expect(saved).toEqual({ version: 1, sessions: [expected] });
+    expect(saved.sessions[0]).not.toHaveProperty("claudeSessionId");
   });
 });
 
@@ -140,10 +176,11 @@ describe("the registry file", () => {
 });
 
 describe("metaOf", () => {
-  it("persists only the six fields plus the tombstone's code and time", () => {
+  it("persists the record fields plus the tombstone's code and time", () => {
     const record = {
       sessionId: ID,
-      claudeSessionId: CLAUDE,
+      cli: "claude" as const,
+      cliSessionId: CLAUDE,
       name: "demo",
       cwd: "/repo",
       createdAt: 1_000,
