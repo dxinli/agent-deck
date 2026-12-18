@@ -41,7 +41,7 @@ export type TuiRuntimeOptions = {
 };
 
 /** One subscriber of the session's Live Output (its connection is the drop/replay unit). */
-type Listener = { onOutput: (data: string) => void; backlog?: () => number };
+type Listener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void };
 
 /** The runtime of one TUI Session: Attach PTY, FIFO reader, ring, listeners. */
 export type TuiRuntime = {
@@ -49,11 +49,15 @@ export type TuiRuntime = {
   start(): void;
   /** Capture-pane backfill (create time): lands before the first attach's snapshot (Q6.7). */
   seedRing(chunk: Buffer): void;
-  /** Atomically subscribes `onOutput` and snapshots the ring (no await between register and snapshot, Q1). */
-  attach(onOutput: (data: string) => void, backlog?: () => number): { scrollback: string; detach: () => void };
+  /** Atomically subscribes `onOutput`/`onResize` and snapshots the ring (no await between register and snapshot, Q1).
+   *  `cols`/`rows` are the pane geometry the snapshot and every following output frame are laid out for. */
+  attach(onOutput: (data: string) => void, backlog?: () => number, onResize?: (cols: number, rows: number) => void): { scrollback: string; cols: number; rows: number; detach: () => void };
   /** Writes queued input to the Attach PTY; the error code when refused or dropped. */
   write(data: string): "unknown_terminal" | "input_backlog" | "write_failed" | undefined;
+  /** Resizes the Attach PTY (the tmux window follows it) and tells every subscriber the new geometry. */
   resize(cols: number, rows: number): void;
+  /** The last size the Attach PTY was set to (what tmux lays the pane out at). */
+  geometry(): { cols: number; rows: number };
   /** Test seam: one FIFO chunk, as the poller hands it over. */
   onFifoChunk(chunk: Buffer): void;
   /** The DEC private modes currently enabled by the pane's app (for a fresh attach screen snapshot). */
@@ -77,6 +81,9 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   let respawned = false;
   let closed = false;
   const listeners = new Set<Listener>();
+  // The pane size the live stream is laid out for: a respawn reuses it so tmux does not snap back to the initial size.
+  let cols = TUI_INITIAL_COLS;
+  let rows = TUI_INITIAL_ROWS;
 
   /** The staged FIFO bytes: emitted as frames of at most MAX_RAW_FRAME_BYTES once full (Q5). */
   let staging = Buffer.alloc(0);
@@ -128,15 +135,15 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   const startAttachPty = () => {
     pty = spawnPty(o.attachArgv[0]!, o.attachArgv.slice(1), {
       name: "xterm-256color",
-      cols: TUI_INITIAL_COLS,
-      rows: TUI_INITIAL_ROWS,
+      cols,
+      rows,
       cwd: o.cwd,
       env: { ...shellEnv(), TERM: "xterm-256color", COLORTERM: "truecolor" },
     });
     const { fd, _socket: socket } = pty as unknown as { fd: number; _socket: { destroyed: boolean } };
     master.fd = fd;
     master.socket = socket;
-    pty.resize(TUI_INITIAL_COLS, TUI_INITIAL_ROWS);
+    pty.resize(cols, rows);
     // a respawn after the session was closed already: kill it at once, the runtime is gone.
     // A tmux client must keep consuming its own redraw stream: drained, never forwarded (C2).
     pty.onData(() => {});
@@ -192,10 +199,10 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       startFifo();
     },
     seedRing,
-    attach(onOutput, backlog) {
-      const l: Listener = { onOutput, backlog };
+    attach(onOutput, backlog, onResize) {
+      const l: Listener = { onOutput, backlog, onResize };
       listeners.add(l);
-      return { scrollback: ring.snapshot().toString("base64"), detach: () => void listeners.delete(l) };
+      return { scrollback: ring.snapshot().toString("base64"), cols, rows, detach: () => void listeners.delete(l) };
     },
     write(data) {
       if (!open(master)) return "unknown_terminal";
@@ -204,8 +211,16 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       master.pending.push(chunk);
       if (master.pending.length === 1 && !flush()) return "write_failed";
     },
-    resize(cols, rows) {
-      if (open(master) && pty) pty.resize(cols, rows);
+    resize(nextCols, nextRows) {
+      if (!open(master) || !pty) return;
+      pty.resize(nextCols, nextRows);
+      if (nextCols === cols && nextRows === rows) return;
+      cols = nextCols;
+      rows = nextRows;
+      for (const l of listeners) l.onResize?.(cols, rows);
+    },
+    geometry() {
+      return { cols, rows };
     },
     onFifoChunk(chunk) {
       ring.append(chunk);

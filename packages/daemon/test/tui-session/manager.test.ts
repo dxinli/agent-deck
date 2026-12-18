@@ -198,6 +198,29 @@ describe("registry, attach and the tui: terminal routing", () => {
     expect(text).toContain("\x1b[3;5H\x1b[?25h");
   });
 
+  it("attach reports the pane size the snapshot was captured at; a resize notifies every attached listener", async () => {
+    const run: TmuxRunner = async (argv) => {
+      if (argv.includes("capture-pane")) return { status: 0, stdout: "hello\n", stderr: "" };
+      if (argv.some((w) => w.includes("#{pane_width}"))) return { status: 0, stdout: "132 43\n", stderr: "" };
+      if (argv.some((w) => w.includes("#{cursor_x}"))) return { status: 0, stdout: "0 0 1 1 0\n", stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const { mgr } = setup({ run });
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const id = (created as { session: { id: string } }).session.id;
+    const seen: string[] = [];
+    const sizes: string[] = [];
+    const attached = await mgr.attach(id, {}, { onOutput: () => {}, onResize: (c, r) => sizes.push(`${c}x${r}`) });
+    expect(attached).toMatchObject({ cols: 132, rows: 43 });
+    if (!("code" in attached)) attached.flush();
+    const second = await mgr.attach(id, {}, { onOutput: (d) => seen.push(d), onResize: (c, r) => sizes.push(`${c}x${r}`) });
+    if (!("code" in second)) second.flush();
+    mgr.onFifoChunk(id, Buffer.from("x"));
+    expect(seen).toEqual([Buffer.from("x").toString("base64")]);
+    expect(mgr.terminal(`tui:${id}`)!.resize(100, 40)).toBeUndefined();
+    expect(sizes).toEqual(["100x40", "100x40"]);
+  });
+
   it("list rows carry the state, the cwd, the terminal id and the transcript flag", async () => {
     const { mgr } = setup();
     await mgr.create({ cwd: REAL, name: "demo" });
@@ -365,7 +388,8 @@ describe("SHOULD-FIX regressions (manager)", () => {
     const first: string[] = [];
     const second: string[] = [];
     await mgr.attach(id, owner, { onOutput: (d) => first.push(d) });
-    await mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
+    const attached = await mgr.attach(id, owner, { onOutput: (d) => second.push(d) });
+    if (!("code" in attached)) attached.flush();
     mgr.onFifoChunk(id, Buffer.from("x"));
     expect(first).toEqual([]); // the old listener is gone
     expect(second).toEqual([Buffer.from("x").toString("base64")]);

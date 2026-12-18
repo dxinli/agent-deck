@@ -35,12 +35,12 @@ export function connect(opts: Opts): Client {
   const { replies, events = [], status } = data;
   const warned = new Set<string>();
   const fs = new Set<(m: Extract<ServerMessage, { type: "fs.changed" }>) => void>();
-  const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" }>) => void>();
+  const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>) => void>();
   const tui = new Set<(m: Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>) => void>();
 
   const dispatch = (m: ServerMessage) => {
     if (m.type === "fs.changed") return fs.forEach((l) => l(m));
-    if (m.type === "terminal.output" || m.type === "terminal.exit") return terminal.forEach((l) => l(m));
+    if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminal.forEach((l) => l(m));
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tui.forEach((l) => l(m));
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);

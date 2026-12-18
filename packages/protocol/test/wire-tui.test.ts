@@ -28,18 +28,22 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     const detach: ClientMessage = { reqId: "3", type: "tui.detach", sessionId: "s" };
     expect([attach.type, detach.type]).toEqual(["tui.attach", "tui.detach"]);
 
-    const result: ServerMessage = { type: "tui.attach.result", reqId: "2", sessionId: "s", terminalId: "t", scrollback: "" };
+    const result: ServerMessage = { type: "tui.attach.result", reqId: "2", sessionId: "s", terminalId: "t", scrollback: "", cols: 120, rows: 36 };
+    const geometry: ServerMessage = { type: "terminal.geometry", terminalId: "t", cols: 100, rows: 40 };
     const state: ServerMessage = { type: "tui.state", sessionId: "s", state: "running", attached: true, activity: "SessionStart" };
     const permission: ServerMessage = { type: "permission", sessionId: "s", card: { cardId: "c", tool: "Bash", summary: "ls" } };
     const resolved: ServerMessage = { type: "permission.resolved", sessionId: "s", cardId: "c", decision: "allow" };
     const changed: ServerMessage = { type: "transcript.changed", sessionId: "s" };
-    expect([result.type, state.type, permission.type, resolved.type, changed.type]).toEqual([
+    expect([result.type, state.type, permission.type, resolved.type, changed.type, geometry.type]).toEqual([
       "tui.attach.result",
       "tui.state",
       "permission",
       "permission.resolved",
       "transcript.changed",
+      "terminal.geometry",
     ]);
+    expect(result.cols).toBe(120);
+    expect(geometry).toMatchObject({ cols: 100, rows: 40 });
     expect(state.attached).toBe(true);
     expect(resolved.decision).toBe("allow");
   });

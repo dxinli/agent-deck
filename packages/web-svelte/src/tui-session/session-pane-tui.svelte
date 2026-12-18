@@ -88,6 +88,12 @@
       if (m.type !== "terminal.output" || m.terminalId !== termId) return;
       listener(decodeTuiOutput(m.data));
     });
+  /** Another view resized the pane: live frames are laid out for that grid, so this xterm follows it. */
+  const subscribeGeometry = (listener: (cols: number, rows: number) => void) =>
+    client.onTerminal((m) => {
+      if (m.type !== "terminal.geometry" || m.terminalId !== termId) return;
+      listener(m.cols, m.rows);
+    });
   /** `[Image #N]` hover preview: the daemon answers the Claude CLI's pasted image of this session; any failure: no preview. */
   const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
   const sendInput = (data: string) => {
@@ -215,6 +221,7 @@
       focusedOnly={true}
       attach={attach}
       subscribeOutput={subscribeOutput}
+      subscribeGeometry={subscribeGeometry}
       replay={replay}
       input={sendInput}
       resize={sendResize}

@@ -636,7 +636,9 @@ describe("delete", () => {
     // A real conversation: the poll's later exit keeps the row (an empty one would be dropped).
     writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
     let frames = 0;
-    expect(await s.mgr.attach(id, {}, { onOutput: () => (frames += 1) })).toHaveProperty("scrollback");
+    const attached = await s.mgr.attach(id, {}, { onOutput: () => (frames += 1) });
+    expect(attached).toHaveProperty("scrollback");
+    if (!("code" in attached)) attached.flush();
     expect(await s.mgr.delete(id)).toMatchObject({ code: "delete_failed" });
     expect(s.mgr.list()[0]!.id).toBe(id);
     expect(s.mgr.list()[0]!.state).toBe("idle");

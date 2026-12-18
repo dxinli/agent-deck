@@ -33,7 +33,7 @@ export type TuiManagerFailure = { code: string; message: string };
 export type CreateTuiSession = { cwd: string; name: string; resume?: "new" | "last"; /** Resume this Claude Session ID's transcript into the new TUI Session. */ resumeSessionId?: string; /** GH-20: the client's title is user-set (Continue in TUI), so transcript-derived titles never replace it. */ userTitle?: true };
 
 /** One subscriber of a session's Live Output (its connection is the drop/replay unit). */
-export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; detach?: () => void };
+export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void; detach?: () => void };
 
 /** One session's Live Output ring cap (ADR-0007): configurable per manager, 1 MiB default. */
 export type TuiManagerOptions = TmuxAdapterOptions & {
@@ -148,8 +148,10 @@ export type TuiManager = {
   /** Creates a TUI session in `cwd` (the area has already gated the path with `allowed`). */
   create(o: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure>;
   /** Subscribes `owner`'s listener and captures the pane's current screen for replay (falling back to the ring
-   *  snapshot); a gone session is session_not_found. The listener is registered synchronously before any live frame. */
-  attach(sessionId: string, owner: object, l: TuiListener): Promise<{ scrollback: string } | TuiManagerFailure>;
+   *  snapshot); a gone session is session_not_found. Output produced while the snapshot is captured is held and must be
+   *  released with `flush()` after the caller sent the snapshot. `cols`/`rows` are the pane geometry of the snapshot and
+   *  of the live frames that follow. */
+  attach(sessionId: string, owner: object, l: TuiListener): Promise<{ scrollback: string; cols: number; rows: number; flush: () => void } | TuiManagerFailure>;
   detach(sessionId: string, owner: object): void;
   detachAll(owner: object): void;
   /** The input/resize seam of a `tui:` terminal id (area-terminal routes into it, Q1). */
@@ -944,19 +946,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
   };
 
-  /** A fresh xterm write of the pane's current screen (tmux capture-pane + cursor + the app's enabled modes); undefined
-   *  when tmux has no answer (tests without a real pane fall back to the ring snapshot). */
-  const screenSnapshot = async (rec: TuiRecord): Promise<string | undefined> => {
+  /** A fresh xterm write of the pane's current screen (tmux capture-pane + cursor + the app's enabled modes) and the
+   *  pane geometry it was captured at; undefined when tmux has no answer (tests without a real pane fall back to the
+   *  ring snapshot). The screen is rendered with autowrap off at absolute rows, so it is only lossless in a terminal
+   *  grid of exactly `cols` x `rows`: the client resizes its xterm to that geometry before writing it. */
+  const screenSnapshot = async (rec: TuiRecord): Promise<{ scrollback: string; cols: number; rows: number } | undefined> => {
     const runtime = rec.runtime;
     if (!runtime) return undefined;
     const name = tmuxNameOf(rec.sessionId);
-    // Both tmux queries in one round trip: the attach reply is what fills an empty terminal, so its latency is visible.
-    const [captured, cursor] = await Promise.all([
+    // All tmux queries in one round trip: the attach reply is what fills an empty terminal, so its latency is visible.
+    const [captured, cursor, size] = await Promise.all([
       adapter.capturePane(name).then(
         (text) => text,
         () => undefined,
       ),
       adapter.paneCursor(name).catch(() => undefined),
+      adapter.paneSize(name).catch(() => undefined),
     ]);
     if (!captured) return undefined;
     const screen = captured;
@@ -972,25 +977,54 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       cursorVisible: cursor?.visible ?? true,
       modes,
     });
-    return Buffer.from(text, "utf8").toString("base64");
+    const fallback = runtime.geometry();
+    return {
+      scrollback: Buffer.from(text, "utf8").toString("base64"),
+      cols: size?.cols ?? fallback.cols,
+      rows: size?.rows ?? fallback.rows,
+    };
   };
 
-  const attach = async (sessionId: string, owner: object, l: TuiListener): Promise<{ scrollback: string } | TuiManagerFailure> => {
+  const attach = async (sessionId: string, owner: object, l: TuiListener): Promise<{ scrollback: string; cols: number; rows: number; flush: () => void } | TuiManagerFailure> => {
     const rec = record(sessionId);
     if (!rec?.runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    const snapshot = await screenSnapshot(rec);
-    // The runtime may have exited while tmux answered: never register onto a gone one.
-    const live = record(sessionId);
-    if (!live?.runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    // Atomic (Q1): register and snapshot in one synchronous step, no await between them. A re-attach of the same
-    // owner replaces its previous runtime listener: the old one would stream to a stale callback.
-    const previous = live.listeners.get(owner);
-    const { scrollback, detach } = live.runtime.attach(l.onOutput, l.backlog);
+    const runtime = rec.runtime;
+    // Subscribe before reading the pane: output that arrives while tmux answers the snapshot is held in `held` and
+    // released by flush() after the caller sends the snapshot, so no frame is lost and the snapshot is never torn.
+    let holding = true;
+    const held: ({ kind: "output"; data: string } | { kind: "resize"; cols: number; rows: number })[] = [];
+    const onOutput = (data: string) => (holding ? held.push({ kind: "output", data }) : l.onOutput(data));
+    const onResize = (cols: number, rows: number) => (holding ? held.push({ kind: "resize", cols, rows }) : l.onResize?.(cols, rows));
+    const previous = rec.listeners.get(owner);
+    const attached = runtime.attach(onOutput, l.backlog, onResize);
     previous?.detach?.();
-    live.listeners.set(owner, { ...l, detach });
+    let snapshot: Awaited<ReturnType<typeof screenSnapshot>>;
+    try {
+      snapshot = await screenSnapshot(rec);
+    } catch {
+      snapshot = undefined;
+    }
+    // The runtime may have exited or been restarted while tmux answered: never register onto a gone one.
+    const live = record(sessionId);
+    if (!live || live.runtime !== runtime) {
+      attached.detach();
+      return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    }
+    live.listeners.set(owner, { ...l, detach: attached.detach });
     broadcast(stateFrame(live, true));
     tuiLog("attach", { session: sessionId, state: stateOf(live), listeners: live.listeners.size });
-    return { scrollback: snapshot ?? scrollback };
+    return {
+      scrollback: snapshot?.scrollback ?? attached.scrollback,
+      cols: snapshot?.cols ?? attached.cols,
+      rows: snapshot?.rows ?? attached.rows,
+      flush: () => {
+        holding = false;
+        for (const item of held.splice(0)) {
+          if (item.kind === "output") l.onOutput(item.data);
+          else l.onResize?.(item.cols, item.rows);
+        }
+      },
+    };
   };
 
   const detach = (sessionId: string, owner: object) => {
