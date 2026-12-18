@@ -1,7 +1,7 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
@@ -268,5 +268,84 @@ describe("Codex Session lifecycle and discovery", () => {
     await s.manager.start();
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cli: "codex", cliSessionId: ID, state: "idle" });
     expect(s.newSessionCmds()).toEqual([]);
+  });
+});
+
+describe("Codex read-only transcript and titles (GH-53)", () => {
+  const rolloutLines = (id: string, cwd: string, prompt: string) => [
+    JSON.stringify({ timestamp: "2026-12-18T11:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id, session_id: id, cwd, source: "cli", thread_source: "user" } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 1, type: "response_item", payload: { type: "message", id: "msg_u1", role: "user", content: [{ type: "input_text", text: prompt }] } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 2, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item_u1", content: [{ type: "text", text: prompt }] } } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:02.000Z", ordinal: 3, type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "call_1", arguments: JSON.stringify({ cmd: "echo hi", workdir: cwd }) } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:02.000Z", ordinal: 4, type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", id: "call_1", command: ["/bin/bash", "-lc", "echo hi"], cwd, status: "completed", exit_code: 0, aggregated_output: "hi\n" } } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:03.000Z", ordinal: 5, type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", id: "msg_a1", content: [{ type: "Text", text: "done" }] } } }),
+    JSON.stringify({ timestamp: "2026-12-18T11:00:03.000Z", ordinal: 6, type: "response_item", payload: { type: "message", id: "msg_a1", role: "assistant", content: [{ type: "output_text", text: "done" }] } }),
+  ];
+  const writeRolloutAt = (codexHome: string, stamp: string, id: string, lines: string[], tail = "\n") => {
+    const day = join(codexHome, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-18T${stamp}-${id}.jsonl`);
+    writeFileSync(file, lines.join("\n") + tail);
+    return file;
+  };
+
+  it("serves a Codex rollout through the manager, adopts its title, and leaves the file untouched", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    const file = writeRolloutAt(s.codexHome, "00-00-00", cliId, rolloutLines(cliId, s.cwd, "Codex prompt"));
+    const before = statSync(file);
+    const page = await s.manager.transcript(session.id);
+    expect(page).toMatchObject({
+      transcriptId: cliId,
+      title: "Codex prompt",
+      parts: [
+        { type: "user_text", id: "item_u1", text: "Codex prompt" },
+        { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "echo hi", workdir: s.cwd }, status: "done" },
+        { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "hi\n", isError: false },
+        { type: "assistant_text", id: "msg_a1", text: "done" },
+      ],
+    });
+    expect(s.manager.list().find((r) => r.id === session.id)).toMatchObject({ title: "Codex prompt", transcript: true });
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
+    // Bad paging is refused like the Claude reader.
+    expect(await s.manager.transcript(session.id, { limit: 0 })).toMatchObject({ code: "bad_request" });
+    expect(await s.manager.transcript(session.id, { before: "nope" })).toMatchObject({ code: "bad_request" });
+  });
+
+  it("handles a truncated rollout, an empty rollout and a missing rollout without failing the Session", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    // Missing rollout: an empty page, the Session stays listed.
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+
+    // Empty file (no session_meta yet): no crash, an empty page, the Session stays listed.
+    const file = writeRolloutAt(s.codexHome, "00-01-00", cliId, []);
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+
+    // Truncated last JSON line: the complete prefix is served and the title still derives from it.
+    const lines = rolloutLines(cliId, s.cwd, "partial prompt").slice(0, 6);
+    writeFileSync(file, lines.join("\n") + '\n{"timestamp":"2026-12-18T11:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_');
+    const page = await s.manager.transcript(session.id);
+    expect(page).toMatchObject({ title: "partial prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "partial prompt" }), expect.objectContaining({ type: "assistant_text", text: "done" })]) });
+    expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+  });
+
+  it("reads an external Codex conversation from its cwd without a claude-ui record", async () => {
+    const s = setup();
+    const ext = "eeeeeeee-1111-2222-3333-444444444444";
+    writeRolloutAt(s.codexHome, "00-02-00", ext, rolloutLines(ext, s.cwd, "terminal codex prompt"));
+    const page = await s.manager.transcript(ext, {}, s.cwd);
+    expect(page).toMatchObject({
+      title: "terminal codex prompt",
+      parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "terminal codex prompt" }), expect.objectContaining({ type: "tool_call", tool: "Bash" })]),
+    });
+    expect(await s.manager.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
   });
 });

@@ -763,6 +763,50 @@ describe("M2 semantic side channel in the pane", () => {
     await settle();
     expect(transcripts()).toBeGreaterThan(before);
   });
+
+  it("renders a Codex transcript (titles, messages, Bash card, errors, compaction, subagent) through the same read-only panel", async () => {
+    const parts = [
+      { type: "user_text", id: "item_u1", text: "say hi", images: [] },
+      { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "echo hi-from-codex", workdir: "/repo" }, status: "done" },
+      { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "hi-from-codex\n", isError: false },
+      { type: "assistant_text", id: "msg_a1", text: "done with the shell", streaming: false },
+      { type: "notice", id: "error:turn-2", level: "warning", text: "stream disconnected before completion" },
+      { type: "compaction", id: "compaction:1", summary: "Summary of the earlier conversation." },
+      { type: "subagent", id: "call_spawn_1", toolUseId: "call_spawn_1", description: "Do a tiny side task", status: "done", startedAt: 1797590000800, endedAt: 1797590000900 },
+      { type: "user_text", id: "item_child_u1", text: "side prompt", images: [], parentId: "call_spawn_1" },
+      { type: "assistant_text", id: "msg_ca1", text: "subok", streaming: false, parentId: "call_spawn_1" },
+    ];
+    const c = fakeClient({ parts, title: "say hi" });
+    await render(c, "connected", true, { state: "running" }, { s: { ...session, cli: "codex" }, title: "say hi" });
+    await flush();
+    expect(el.querySelector("[data-testid=tui-session-name]")?.textContent).toBe("say hi");
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-testid=tui-transcript-title]")?.textContent).toBe("say hi");
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("say hi");
+      expect(el.textContent).toContain("done with the shell");
+      expect(el.textContent).toContain("stream disconnected before completion");
+      expect(el.querySelector('[data-testid="notice"]')?.textContent).toContain("stream disconnected before completion");
+      expect(el.querySelector('[data-testid="compaction"]')).toBeTruthy();
+      expect(el.querySelector('[data-testid="compaction-summary"]')?.textContent).toContain("Summary of the earlier conversation.");
+      expect(el.querySelector('[data-testid="tool-card"]')).toBeTruthy();
+      expect(el.querySelector('[data-testid="subagent"]')).toBeTruthy();
+    });
+    // Tool cards are collapsed until opened; the Bash body shows the command and its output.
+    el.querySelector<HTMLElement>('[data-testid="tool-card"] button')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="bash-command"]')?.textContent).toContain("echo hi-from-codex");
+    expect(el.querySelector('[data-testid="tool-card"]')?.textContent).toContain("hi-from-codex");
+    // The subagent run opens to its child rollout parts.
+    el.querySelector<HTMLElement>('[data-testid="subagent"] button')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="subagent"]')?.textContent).toContain("Do a tiny side task");
+    expect(el.querySelector('[data-testid="subagent"]')?.textContent).toContain("subok");
+  });
 });
 
 describe("M3 phone key bar in the pane", () => {

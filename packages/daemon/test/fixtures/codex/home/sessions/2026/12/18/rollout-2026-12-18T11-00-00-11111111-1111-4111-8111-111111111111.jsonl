@@ -1,0 +1,1 @@
+{"timestamp": "2026-12-18T11:00:00.000Z", "ordinal": 0, "type": "session_meta", "payload": {"account_scoped": true, "session_id": "11111111-1111-4111-8111-111111111111", "id": "11111111-1111-4111-8111-111111111111", "cwd": "/repo/demo", "originator": "codex-tui", "cli_version": "0.179.0", "source": "cli", "thread_source": "user", "model_provider": "mock"}}

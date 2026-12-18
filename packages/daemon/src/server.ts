@@ -508,7 +508,7 @@ export function createDaemon(opts: {
     if (!scan) {
       return (scan = (async () => {
         const out: Scanned = [];
-        // An adapter without a reader (Codex until GH-53) contributes no external rows.
+        // An adapter without an available reader contributes no external rows.
         const readable = clis.filter((a) => a.transcript.available && a.transcript.reader);
         await Promise.all(
           readable.map(async (a) => {

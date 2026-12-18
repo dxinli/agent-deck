@@ -10,9 +10,9 @@ import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
 
 // The Codex CLI implementation through the shared CliAdapter contract suite (GH-51): binary/version baseline
-// preflight, create (plain `codex` in tmux), resume (`codex resume -C <cwd> <id>`), capabilities, ownership/holders.
-// Hook injection (GH-52) and the rollout reader (GH-53) are declared in the capability table and their flows are
-// gated until those tickets land; everything else is exercised against a temporary CODEX_HOME with no real codex.
+// preflight, create (plain `codex` in tmux), resume (`codex resume -C <cwd> <id>`), capabilities, ownership/holders
+// and the read-only rollout transcript/title flow (GH-53). Hook injection (GH-52) stays gated until it lands;
+// everything is exercised against a temporary CODEX_HOME with no real codex.
 
 const setup = (o: CliContractSetup = {}): CliContractFixture => {
   const stateDir = mkdtempSync(join(tmpdir(), "codex-contract-"));
@@ -94,7 +94,7 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   };
 };
 
-runCliAdapterContract({ name: "Codex CLI", setup, features: { hooks: false, transcript: false } });
+runCliAdapterContract({ name: "Codex CLI", setup, features: { hooks: false, transcript: true } });
 
 describe("Codex adapter capabilities", () => {
   it("declares the six Claude-only gaps unsupported with reasons and the other capabilities supported", () => {
