@@ -1,12 +1,25 @@
 // The hook payload boundary (GH-7 plan §2.3, §1.8): untrusted JSON from the loopback endpoint, parsed into the small,
 // string-capped shape the state reducer and the permission card use. It never throws: a non-object, a missing or an
 // unknown `hook_event_name` is undefined (the endpoint still answers 200). No field is required; versions differ.
-import { CLI_HOOK_EVENT_KINDS, type CliHookEvent, type CliHookEventKind } from "../cli/adapter.ts";
+import type { CliHookEvent, CliHookEventKind } from "../cli/adapter.ts";
 
 export type HookEventKind = CliHookEventKind;
 export type TuiHookEvent = CliHookEvent;
 
-const KINDS = new Set<string>(CLI_HOOK_EVENT_KINDS);
+/** Claude Code's own hook events: the Codex-only kinds in CLI_HOOK_EVENT_KINDS are never accepted from Claude. */
+const KINDS = new Set<string>([
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PermissionRequest",
+  "PermissionDenied",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "Stop",
+  "SubagentStop",
+  "SessionEnd",
+  "Notification",
+]);
 
 /** The longest field kept: paths, ids and tool names are far shorter; a hostile payload must not grow the daemon's heap. */
 export const HOOK_FIELD_MAX = 512;

@@ -80,6 +80,12 @@ describe("Codex launch command", () => {
     expect(cmd).not.toContain("codex' exec");
   });
 
+  it("exports the per-session hook guard env var when the adapter installed hooks (GH-52)", () => {
+    const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, env: { CODEX_UI_HOOK_SESSION: ID } });
+    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd.indexOf("export CODEX_UI_HOOK_SESSION")).toBeLessThan(cmd.indexOf("exec \"$SHELL\""));
+  });
+
   it("resumes with `codex resume -C <recorded-cwd> <id>`", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, resume: true });
     expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' resume -C '/p/a b' '${ID}'`)}`);
