@@ -87,6 +87,16 @@ trusted_hash = "sha256:<redacted>"
 - `async:true` 的 `sleep 3` hook 在 turn 结束（`Stop`）后才结束，不阻塞 turn。
 - 默认 timeout 数值、超时上限、`onFailure`/PermissionRequest 决定字段语义未测（unknown/risk）；`hooks.json` 的 `prompt`/`agent` handler 在二进制中标为暂不支持。
 
+### GH-52 注入方案决定（实现事实）
+
+Spike 的“没有原生零侵入每会话注入”结论按 **ADR-0012 最后手段** 落地，不采用受管 `CODEX_HOME`（会丢失用户 `auth.json`/配置/rollout，且每个新 home 仍重新弹信任）：
+
+- 适配器在 `$CODEX_HOME/hooks.json` 中合并 **每个事件一条静态 async command**（12 个事件：`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；`timeout: 10`、`async: true`）。命令是 `'<node>' '<hooksDir>/codex-hook.mjs'`，跨会话/端口不变（信任 hash 稳定）；用户已有的 key/hook 原样保留，合并幂等，不碰 `config.toml`。`Pre/PostModelRequest` 不注册（每次模型调用都会起进程，且 Session State 不需要）。
+- 每次启动（含 restart/reconcile）在 tmux `new-session` 前写 0600 标记 `<hooksDir>/codex-<sessionId>.json`（只含 loopback URL 与 per-session token），并在 tmux 启动命令里 `export CODEX_UI_HOOK_SESSION='<sessionId>'`；token 不进 `hooks.json`、命令行或公开行。
+- 共享桥 `codex-hook.mjs`：没有 `CODEX_UI_HOOK_SESSION`（普通终端 `codex`）或 session id 不合法时立即 exit 0，不读文件、不发请求；有该环境变量时读 stdin JSON、4 s fetch / 5 s 硬退出 POST 到标记里的 loopback 端点，吞掉一切错误、永远 exit 0、不写 stdout/stderr（C6/C9）。
+- 删除会话/清理孤儿时删标记；没有 Codex 标记后从 `hooks.json` 移除仅属于本适配器的 handler（由脚本路径识别），若文件只含这些 handler 则删除该文件；不碰用户条目，不碰 Claude 的 `<hooksDir>/<uuid>.json`/`hook-post.mjs`。
+- **信任弹窗如实保留**：Codex 首次看到/变更 hooks 时会弹阻塞式 “Hooks need review”，选 “Trust all and continue” 后 hooks 才运行（信任 hash 算法未反推，不能预置；`--dangerously-bypass-hook-trust` 未验证且未使用）。未信任/超时/失败只会让侧栏降级（`hooks: "degraded"`），TUI 输入输出不受影响；命令字符串跨会话静态，用户信任一次后不会因新会话或端口变化重复弹窗。
+
 ## 2. Session 身份与 resume
 
 - 新交互会话没有 `--session-id`。TUI 启动时仅创建 `$CODEX_HOME/thread-writer-locks/<uuid>.lock`；**rollout 和 `SessionStart` 到首次 prompt 才出现**。首次 prompt 后写入 `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<local-ts>-<uuid>.jsonl`，`session_meta` 含 `session_id`/`id`（主会话两者相同）、`cwd`、`originator:"codex-tui"`、`cli_version`、`source:"cli"`、`thread_source:"user"`。

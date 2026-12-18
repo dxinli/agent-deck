@@ -58,7 +58,7 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 ### R5 语义旁路与只读 Transcript
 
 - **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求与图片，权限卡仅由实时 hook 生成）。
-- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。
+- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
 - 约束：C2、C5、C6。

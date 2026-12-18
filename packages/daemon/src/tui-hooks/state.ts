@@ -122,6 +122,10 @@ export function reduce(prev: HookLiveState, ev: TuiHookEvent, ctx: ReduceContext
       const closed = closeCard(prev, "timeout");
       return { next: closed.next, effect: { ...closed.effect, state: "exited", exited: true }, changed: true };
     }
+
+    default:
+      // Kinds outside Claude's set (Codex-only Interrupt/SubagentStart/PreCompact/PostCompact) are not Claude events.
+      return { next: prev, effect: {}, changed: false };
   }
 }
 

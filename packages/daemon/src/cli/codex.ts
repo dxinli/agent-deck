@@ -11,8 +11,16 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { createCodexTranscriptReader } from "../codex-transcript.ts";
-import { expireCard, initialHookState, reduce } from "../tui-hooks/state.ts";
 import { quote } from "../tui-session/quote.ts";
+import {
+  expireCodexCard,
+  initialCodexHookState,
+  installCodexHooks,
+  parseCodexHook,
+  reduceCodexHook,
+  removeCodexHooks,
+  sweepCodexHooks,
+} from "./codex-hooks.ts";
 import {
   CLI_CAPABILITY_KEYS,
   type CliAdapter,
@@ -55,16 +63,20 @@ export const codexStartCommand = ({
   bin,
   cliSessionId,
   resume,
+  env,
 }: {
   cwd: string;
   bin: string;
   cliSessionId: string;
   resume?: string | boolean;
+  /** Extra env for this launch only (GH-52: the per-session Codex hook guard); quoted like every shell value. */
+  env?: Record<string, string>;
 }): string => {
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const script = resumed ? `cd ${quote(cwd)} && exec ${quote(bin)} resume -C ${quote(cwd)} ${quote(target)}` : `cd ${quote(cwd)} && exec ${quote(bin)}`;
-  return `unset PATH; exec "$SHELL" -lic ${quote(script)}`;
+  const envPart = env ? Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}; `).join("") : "";
+  return `unset PATH; ${envPart}exec "$SHELL" -lic ${quote(script)}`;
 };
 
 /** Runs one bounded command (never throws; a missing binary answers status 127 like a shell). */
@@ -618,16 +630,19 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     },
     isSessionId: (id: string) => UUID_RE.test(id),
     newSessionId: () => randomUUID(),
-    launchCommand: ({ cwd, bin, cliSessionId, resume }) => codexStartCommand({ cwd, bin, cliSessionId, resume }),
+    launchCommand: ({ cwd, bin, cliSessionId, resume, hooks }) => codexStartCommand({ cwd, bin, cliSessionId, resume, ...(hooks?.ok && hooks.env && { env: hooks.env }) }),
     hooks: {
-      // GH-52 owns Codex hook injection. Until then the manager treats the channel as degraded and never fails a create.
-      install: (): CliHookInstallation => ({ ok: false }),
-      remove: () => {},
-      sweep: () => {},
-      parse: () => undefined,
-      initialState: initialHookState,
-      reduce,
-      expireCard,
+      // GH-52 (ADR-0012 fallback): env-guarded, removable, idempotent hooks.json merge + per-session 0600 marker.
+      install: ({ sessionId, token, baseUrl, hooksDir }): CliHookInstallation => {
+        const installed = installCodexHooks({ sessionId, token, baseUrl, hooksDir, codexHome });
+        return { ok: true, settingsFile: installed.settingsFile, env: installed.env };
+      },
+      remove: (hooksDir, sessionId) => removeCodexHooks(hooksDir, codexHome, sessionId),
+      sweep: (hooksDir, keep) => sweepCodexHooks(hooksDir, codexHome, keep),
+      parse: parseCodexHook,
+      initialState: initialCodexHookState,
+      reduce: reduceCodexHook,
+      expireCard: expireCodexCard,
     },
     transcript: {
       available: !!codexHome,

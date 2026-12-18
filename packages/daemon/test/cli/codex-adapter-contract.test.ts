@@ -1,5 +1,5 @@
 // @module-tag contract
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -10,9 +10,9 @@ import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
 
 // The Codex CLI implementation through the shared CliAdapter contract suite (GH-51): binary/version baseline
-// preflight, create (plain `codex` in tmux), resume (`codex resume -C <cwd> <id>`), capabilities, ownership/holders
-// and the read-only rollout transcript/title flow (GH-53). Hook injection (GH-52) stays gated until it lands;
-// everything is exercised against a temporary CODEX_HOME with no real codex.
+// preflight, create (plain `codex` in tmux), resume (`codex resume -C <cwd> <id>`), capabilities, ownership/holders,
+// the env-guarded hooks.json + marker injection and Codex hook payloads (GH-52), and the read-only rollout
+// transcript/title flow (GH-53). Everything is exercised against a temporary CODEX_HOME with no real codex.
 
 const setup = (o: CliContractSetup = {}): CliContractFixture => {
   const stateDir = mkdtempSync(join(tmpdir(), "codex-contract-"));
@@ -82,8 +82,28 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     tmuxCalls,
     writeTranscript,
     hold: (cliSessionId, status = "busy") => void held.set(cliSessionId, { sdk: false, status }),
-    hook: () => undefined,
-    hooksInstalled: () => false,
+    hook: (event) => {
+      const base = { session_id: event.cliSessionId, cwd, turn_id: "turn-1" };
+      switch (event.kind) {
+        case "session-start":
+          return { ...base, hook_event_name: "SessionStart", source: "startup", ...(event.transcriptPath && { transcript_path: event.transcriptPath }) };
+        case "prompt":
+          return { ...base, hook_event_name: "UserPromptSubmit", prompt: event.prompt ?? "hello" };
+        case "permission":
+          return { ...base, hook_event_name: "PermissionRequest", tool_name: event.tool, tool_input: event.input ?? {} };
+        case "tool-done":
+          return { ...base, hook_event_name: "PostToolUse", tool_name: event.tool, tool_input: event.input ?? {}, tool_use_id: "t1" };
+        case "stop":
+          return { ...base, hook_event_name: "Stop" };
+        case "session-end":
+          return { ...base, hook_event_name: "SessionEnd", reason: "other" };
+      }
+    },
+    hooksInstalled: (sessionId) => {
+      if (!existsSync(join(stateDir, "hooks", `codex-${sessionId}.json`))) return false;
+      const raw = readFileSync(join(codexHome, "hooks.json"), "utf8");
+      return raw.includes("codex-hook.mjs") && raw.includes("SessionStart");
+    },
     launchedNew: () => newSessionCommand((cmd) => cmd.includes(process.execPath) && !cmd.includes(" resume ")),
     launchedResume: (cliSessionId) => newSessionCommand((cmd) => cmd.includes(" resume -C ") && cmd.includes(cliSessionId)),
     close: () => {
@@ -94,7 +114,7 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   };
 };
 
-runCliAdapterContract({ name: "Codex CLI", setup, features: { hooks: false, transcript: true } });
+runCliAdapterContract({ name: "Codex CLI", setup, features: { hooks: true, transcript: true } });
 
 describe("Codex adapter capabilities", () => {
   it("declares the six Claude-only gaps unsupported with reasons and the other capabilities supported", () => {

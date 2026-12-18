@@ -21,7 +21,8 @@ export type { CliCapabilities };
 
 // ---- Hook event model, reducer state and effects ---------------------------------------------------------------------
 
-/** The normalized hook event kinds shared by the manager's state machine. */
+/** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
+ *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure). */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -34,6 +35,10 @@ export const CLI_HOOK_EVENT_KINDS = [
   "SubagentStop",
   "SessionEnd",
   "Notification",
+  "Interrupt",
+  "SubagentStart",
+  "PreCompact",
+  "PostCompact",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
@@ -98,7 +103,7 @@ export type CliHookReduceResult = { next: CliHookState; effect: CliHookEffect; c
 export type CliHookReduceContext = { now: number; newId: () => string };
 
 /** What a per-session hook installation produced; the adapter's launch command reads its own fields. */
-export type CliHookInstallation = { ok: boolean; settingsFile?: string };
+export type CliHookInstallation = { ok: boolean; settingsFile?: string; /** Env vars exported for this launch only (e.g. Codex's per-session hook guard); never sent to clients. */ env?: Record<string, string> };
 
 export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
 

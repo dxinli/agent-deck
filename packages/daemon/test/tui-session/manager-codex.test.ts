@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -12,9 +12,10 @@ import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../..
 import { tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 
-// Codex TUI Sessions through the real manager (GH-51): adapter registry selection and defaults, preflight failures
-// that never break Claude, late CLI Session ID discovery from lock/rollout files, /clear adoption, lifecycle
-// create/attach/input/resize/output/close/rename/delete/restart and daemon-restart reconcile (fake tmux/PTY, no codex).
+// Codex TUI Sessions through the real manager (GH-51, GH-52): adapter registry selection and defaults, preflight
+// failures that never break Claude, late CLI Session ID discovery from lock/rollout files, /clear adoption, hook
+// injection/state/Permission Card/turn/Interrupt/health/cleanup, lifecycle create/attach/input/resize/output/close/
+// rename/delete/restart and daemon-restart reconcile (fake tmux/PTY, no codex).
 
 const ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const ID2 = "bbbbbbbb-1111-2222-3333-444444444444";
@@ -33,6 +34,10 @@ const setup = (o: {
   defaultCli?: TuiManagerOptions["defaultCli"];
   tmuxSessions?: string[];
   seed?: unknown;
+  hookHealthMs?: number;
+  cardTtlMs?: number;
+  hooksDir?: string;
+  onTmux?: (argv: string[]) => void;
 } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-codex-"));
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "tui-codex-cwd-")));
@@ -46,6 +51,7 @@ const setup = (o: {
   const tmuxCalls: string[][] = [];
   const run: TmuxRunner = async (argv) => {
     tmuxCalls.push(argv);
+    o.onTmux?.(argv);
     if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
     if (argv.includes("list-sessions")) return { status: 0, stdout: (o.tmuxSessions ?? []).join("\n") + (o.tmuxSessions?.length ? "\n" : ""), stderr: "" };
     if (argv.includes("display-message")) return { status: 0, stdout: `0  ${cwd} codex\n`, stderr: "" };
@@ -78,7 +84,9 @@ const setup = (o: {
     writeMaster: () => 0,
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
     hookBase: () => "http://127.0.0.1:4401",
-    hooksDir: join(dir, "hooks"),
+    hooksDir: o.hooksDir ?? join(dir, "hooks"),
+    hookHealthMs: o.hookHealthMs ?? 50_000,
+    cardTtlMs: o.cardTtlMs ?? 5_000,
     driftMs: 60_000,
     transcriptPollMs: 15,
     now: () => 1_000_000,
@@ -101,7 +109,12 @@ const setup = (o: {
     return file;
   };
   const newSessionCmds = () => tmuxCalls.filter((c) => c.includes("new-session")).map((c) => c[c.length - 1] ?? "");
-  const registryRows = () => JSON.parse(readFileSync(registry, "utf8")).sessions as { cli?: string; cliSessionId: string; sessionId: string; state: string }[];
+  const registryRows = () => JSON.parse(readFileSync(registry, "utf8")).sessions as { cli?: string; cliSessionId: string; sessionId: string; state: string; hookToken?: string }[];
+  const hooksDir = o.hooksDir ?? join(dir, "hooks");
+  const markerPath = (id: string) => join(hooksDir, `codex-${id}.json`);
+  const hooksJsonPath = join(codexHome, "hooks.json");
+  const hookTokenOf = (id: string) => registryRows().find((r) => r.sessionId === id)?.hookToken ?? "";
+  const codexPayload = (kind: string, extra: Record<string, unknown> = {}) => ({ hook_event_name: kind, session_id: ID, cwd, turn_id: "turn-1", ...extra });
   const close = () => {
     manager.close();
     rmSync(dir, { recursive: true, force: true });
@@ -109,7 +122,7 @@ const setup = (o: {
     rmSync(cwdB, { recursive: true, force: true });
   };
   closers.push(close);
-  return { manager, cwd, cwdB, dir, codexHome, codex, claude, registry, broadcasts, tmuxCalls, newSessionCmds, registryRows, writeLock, writeRollout, close };
+  return { manager, cwd, cwdB, dir, codexHome, codex, claude, registry, broadcasts, tmuxCalls, newSessionCmds, registryRows, writeLock, writeRollout, markerPath, hooksJsonPath, hooksDir, hookTokenOf, codexPayload, close };
 };
 
 const createdSession = (r: unknown) => (r as { session: { id: string; cli?: string; cliSessionId?: string; state: string; capabilities?: Record<string, unknown>; terminalId?: string } }).session;
@@ -164,14 +177,14 @@ describe("CLI adapter selection and defaults", () => {
 });
 
 describe("Codex Session lifecycle and discovery", () => {
-  it("creates a Codex session whose hook channel is non-blocking, discovers its CLI Session ID (lock, rollout, /clear), and persists it", async () => {
+  it("creates a Codex session with hooks installed, discovers its CLI Session ID (lock, rollout, /clear), and persists it", async () => {
     const s = setup();
     const created = await s.manager.create({ cwd: s.cwd, name: "codex" });
     const session = createdSession(created);
     expect(session.cli).toBe("codex");
     expect(session.state).toBe("idle");
     expect(session.cliSessionId).toBeTruthy();
-    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, state: "idle", hooks: "degraded" }));
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, state: "idle", hooks: "unknown" }));
     const first = session.cliSessionId!;
 
     // Lock file before the first prompt: the startup hint updates the record and the persisted registry.
@@ -268,6 +281,200 @@ describe("Codex Session lifecycle and discovery", () => {
     await s.manager.start();
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cli: "codex", cliSessionId: ID, state: "idle" });
     expect(s.newSessionCmds()).toEqual([]);
+  });
+});
+
+describe("Codex hooks through the manager (GH-52)", () => {
+  it("installs the 0600 marker, shared bridge and env-guarded hooks.json before new-session, and exports the session guard at launch", async () => {
+    let s!: ReturnType<typeof setup>;
+    let seenAtNewSession: { marker: boolean; hooks: boolean; bridge: boolean } | undefined;
+    // The fake tmux observes the filesystem when new-session runs: injection must precede the CLI start.
+    s = setup({
+      onTmux: (argv) => {
+        if (!argv.includes("new-session")) return;
+        const cmd = argv[argv.length - 1] ?? "";
+        const id = /export CODEX_UI_HOOK_SESSION='([^']+)'/.exec(cmd)?.[1];
+        seenAtNewSession = id ? { marker: existsSync(s.markerPath(id)), hooks: existsSync(s.hooksJsonPath), bridge: existsSync(join(s.hooksDir, "codex-hook.mjs")) } : undefined;
+      },
+    });
+    const created = await s.manager.create({ cwd: s.cwd, name: "hooks" });
+    const session = createdSession(created);
+    const id = session.id;
+    expect(existsSync(s.markerPath(id))).toBe(true);
+    expect(statSync(s.markerPath(id)).mode & 0o777).toBe(0o600);
+    expect(statSync(s.hooksDir).mode & 0o777).toBe(0o700);
+    expect(statSync(s.hooksJsonPath).mode & 0o777).toBe(0o600);
+    const token = s.hookTokenOf(id);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.parse(readFileSync(s.markerPath(id), "utf8"))).toEqual({ url: `http://127.0.0.1:4401/api/hooks/${id}/${token}` });
+    const raw = readFileSync(s.hooksJsonPath, "utf8");
+    expect(raw).not.toContain(token);
+    const doc = JSON.parse(raw) as { hooks: Record<string, { hooks: Record<string, unknown>[] }[]> };
+    expect(Object.keys(doc.hooks)).toHaveLength(12);
+    expect(doc.hooks.SessionStart![0]!.hooks[0]).toMatchObject({ type: "command", async: true, timeout: 10 });
+    expect(String(doc.hooks.SessionStart![0]!.hooks[0]!.command)).toContain("codex-hook.mjs");
+    // The launch command exports the per-session env guard (ordinary terminal codex has no such env var).
+    const cmd = s.newSessionCmds()[0]!;
+    expect(cmd).toContain(`export CODEX_UI_HOOK_SESSION='${id}'; `);
+    expect(cmd).toContain(process.execPath);
+    // The token never appears in the public row.
+    expect(s.manager.list()[0]).not.toHaveProperty("hookToken");
+    expect(seenAtNewSession).toEqual({ marker: true, hooks: true, bridge: true });
+  });
+
+  it("maps Codex hook payloads to Session State, Activity and the read-only Permission Card, and clears the card on PostToolUse/Stop/Interrupt", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "state" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    const state = () => s.manager.list().find((r) => r.id === id)?.state;
+
+    // SessionStart adopts the authoritative conversation id and marks the channel healthy.
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID);
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "idle", activity: "started", hooks: "ok" }));
+
+    expect(s.manager.hook(id, token, s.codexPayload("UserPromptSubmit", { session_id: ID, prompt: "hello" }))).toBe("ok");
+    expect(state()).toBe("running");
+    s.manager.hook(id, token, s.codexPayload("PreToolUse", { session_id: ID, tool_name: "Bash", tool_input: { command: "echo hi" } }));
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "running", activity: "Bash: echo hi" }));
+
+    // PermissionRequest opens one display-only card and needs_input; no tool_use_id on Codex.
+    s.broadcasts.length = 0;
+    expect(
+      s.manager.hook(id, token, s.codexPayload("PermissionRequest", { session_id: ID, tool_name: "Bash", tool_input: { command: "touch /tmp/x", sandbox_permissions: "require_escalated" } })),
+    ).toBe("ok");
+    const open = s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string; tool: string; summary: string; input?: unknown } } | undefined;
+    expect(open?.card).toMatchObject({ tool: "Bash", summary: "Bash: touch /tmp/x", input: { command: "touch /tmp/x", sandbox_permissions: "require_escalated" } });
+    expect(state()).toBe("needs_input");
+    // A late PreToolUse while the dialog is open keeps needs_input.
+    s.manager.hook(id, token, s.codexPayload("PreToolUse", { session_id: ID, tool_name: "Bash", tool_input: { command: "touch /tmp/x" } }));
+    expect(state()).toBe("needs_input");
+
+    // PostToolUse of the same tool/input allows the card and returns to running.
+    s.broadcasts.length = 0;
+    s.manager.hook(id, token, s.codexPayload("PostToolUse", { session_id: ID, tool_name: "Bash", tool_input: { command: "touch /tmp/x" }, tool_use_id: "call_1" }));
+    expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: open!.card.cardId, decision: "allow" });
+    expect(state()).toBe("running");
+
+    // Stop ends the turn: idle, activity cleared.
+    s.broadcasts.length = 0;
+    s.manager.hook(id, token, s.codexPayload("Stop", { session_id: ID }));
+    expect(state()).toBe("idle");
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "idle" }));
+
+    // Interrupt (Esc) ends the turn as idle; an open card is closed as timeout.
+    s.manager.hook(id, token, s.codexPayload("UserPromptSubmit", { session_id: ID, turn_id: "turn-2" }));
+    s.broadcasts.length = 0;
+    s.manager.hook(id, token, s.codexPayload("PermissionRequest", { session_id: ID, turn_id: "turn-2", tool_name: "Bash", tool_input: { command: "rm x" } }));
+    const card2 = s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } };
+    expect(state()).toBe("needs_input");
+    s.broadcasts.length = 0;
+    s.manager.hook(id, token, s.codexPayload("Interrupt", { session_id: ID, turn_id: "turn-2" }));
+    expect(state()).toBe("idle");
+    expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: card2.card.cardId, decision: "timeout" });
+
+    // Subagent and compaction activity.
+    s.manager.hook(id, token, s.codexPayload("SubagentStart", { session_id: ID, turn_id: "turn-3" }));
+    expect(state()).toBe("running");
+    s.manager.hook(id, token, s.codexPayload("PreCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, activity: "compacting" }));
+    s.manager.hook(id, token, s.codexPayload("PostCompact", { session_id: ID, turn_id: "turn-3", trigger: "manual" }));
+
+    // SessionEnd reason=other exits; a bad token is refused.
+    expect(s.manager.hook(id, token, s.codexPayload("SessionEnd", { session_id: ID, reason: "other" }))).toBe("ok");
+    expect(state()).toBe("exited");
+    expect(s.manager.hook(id, "b".repeat(64), s.codexPayload("Stop"))).toBe("unauthorized");
+  });
+
+  it("a /clear SessionStart adopts the new Codex conversation id and resets the transcript", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID);
+    // /clear: new session id, new transcript; the row goes back to its folder name (no adopted title yet).
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID2, source: "clear", cwd: s.cwd }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID2);
+    expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
+    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+  });
+
+  it("the Permission Card TTL closes the card as timeout but keeps needs_input", async () => {
+    const s = setup({ cardTtlMs: 30 });
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "ttl" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    s.broadcasts.length = 0;
+    s.manager.hook(id, token, s.codexPayload("PermissionRequest", { tool_name: "Bash", tool_input: { command: "echo hi" } }));
+    const open = s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } };
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: open.card.cardId, decision: "timeout" }), { timeout: 1_000 });
+    expect(s.manager.list().find((r) => r.id === id)?.state).toBe("needs_input");
+  });
+
+  it("hook timeout/health degrades state only and a later hook restores ok; the TUI stays unaffected", async () => {
+    const s = setup({ hookHealthMs: 25 });
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "health" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "degraded" })), { timeout: 1_000 });
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "ok" }));
+  });
+
+  it("re-injects hooks on restart and on reconcile/hooksReady, and cleans up the marker and hooks.json on delete", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "restart" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    s.writeRollout(ID, { mtime: Date.now() });
+    await s.manager.closeSession(id);
+    expect(await s.manager.restart(id)).toMatchObject({ resumed: true, session: { cli: "codex" } });
+    // Restart re-injects the marker with the same persisted token and the current port.
+    expect(JSON.parse(readFileSync(s.markerPath(id), "utf8"))).toEqual({ url: `http://127.0.0.1:4401/api/hooks/${id}/${token}` });
+    expect(s.newSessionCmds().at(-1)).toContain(`export CODEX_UI_HOOK_SESSION='${id}'; `);
+    expect(readFileSync(s.hooksJsonPath, "utf8")).toContain("codex-hook.mjs");
+
+    // Delete removes the session's marker and strips our hooks.json entries (the file only held ours).
+    expect(await s.manager.delete(id)).toBeUndefined();
+    expect(existsSync(s.markerPath(id))).toBe(false);
+    expect(existsSync(s.hooksJsonPath)).toBe(false);
+  });
+
+  it("reconcile sweeps orphan Codex markers and re-applies the hooks for restored records", async () => {
+    const s = setup({ tmuxSessions: [tmuxNameOf(REC)], hookHealthMs: 25 });
+    const token = "a".repeat(64);
+    writeFileSync(
+      join(s.dir, "tui-sessions.json"),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: REC, cli: "codex", cliSessionId: ID, name: "live", cwd: s.cwd, createdAt: 900_000, state: "running", hookToken: token }] }),
+      { mode: 0o600 },
+    );
+    mkdirSync(s.hooksDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(s.hooksDir, `codex-${CHILD}.json`), "{}", { mode: 0o600 });
+    s.writeRollout(ID, { mtime: Date.now() });
+    await s.manager.start();
+    await vi.waitFor(() => expect(existsSync(s.markerPath(REC))).toBe(true));
+    expect(existsSync(join(s.hooksDir, `codex-${CHILD}.json`))).toBe(false);
+    expect(JSON.parse(readFileSync(s.markerPath(REC), "utf8"))).toEqual({ url: `http://127.0.0.1:4401/api/hooks/${REC}/${token}` });
+    expect(existsSync(s.hooksJsonPath)).toBe(true);
+    // A restored running session does not degrade while idle.
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded")).toBe(false);
+  });
+
+  it("a hooks.json write failure still creates the session with hooks degraded and no env guard (C6)", async () => {
+    const s = setup();
+    mkdirSync(join(s.codexHome, "hooks.json"), { recursive: true }); // a folder where the file belongs: write fails
+    const created = await s.manager.create({ cwd: s.cwd, name: "broken" });
+    const session = createdSession(created);
+    expect(session.state).toBe("idle");
+    expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, hooks: "degraded" }));
+    expect(s.newSessionCmds()[0]).not.toContain("CODEX_UI_HOOK_SESSION");
+    expect(existsSync(s.markerPath(session.id))).toBe(false);
   });
 });
 

@@ -268,6 +268,12 @@ M2 的补充（实现事实，不改变上述契约）：
 - CLI 的 `PermissionDenied` hook（CLI 的 hook 事件列表已包含）在 TUI 拒绝后把打开的卡片以 `deny` 关闭并回到 `running`；`PostToolUseFailure` 是“工具运行失败”，**不**映射为 deny（它按 allow/运行结果处理）。若旧版 CLI 不发送 `PermissionDenied`，卡片只能等 5 s TTL 以 `timeout` 关闭——这是文档化的降级路径。
 - `/clear` 的 `SessionEnd reason=clear` 是 Claude Session ID 切换信号，不是 pane 退出；`SessionStart source=clear` 立即接管新 id/transcript，标题先回到目录名，新对话的第一条 prompt 再覆盖。
 
+### 10.2b Codex hooks（GH-52）
+
+Codex 没有 HTTP hook transport，也没有 `Notification`/`PostToolUseFailure`；按 ADR-0012 兜底方案，在 `$CODEX_HOME/hooks.json` 合并一条**环境变量守卫**的静态 async command（12 个 Codex 事件，见 `codex-cli-spike.md`），由共享 `codex-hook.mjs` 桥 POST 到同一个 `POST /api/hooks/<sessionId>/<token>`（相同 loopback/token 规则）。每次启动导出 `CODEX_UI_HOOK_SESSION=<sessionId>`，标记文件 `<hooksDir>/codex-<sessionId>.json`（0600）保存 URL/token；普通终端 `codex` 没有该环境变量，桥直接 exit 0。首次需用户在 Codex 的 “Hooks need review” 里信任一次；未信任只降级侧栏，不阻塞 TUI。删除/清理会移除标记与仅属于本适配器的 hooks.json 条目。
+
+Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id）→ `idle`（晚到不覆盖进行中的回合；`/clear` 采纳新 id 并重置标题/transcript）；`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`SubagentStart`/`PreCompact`/`PostCompact` → `running` + Activity；`PermissionRequest` → `needs_input` + 只读 Permission Card（无 `tool_use_id`，按工具+输入摘要匹配）；`PostToolUse` 同工具/输入以 `allow` 清卡；`Stop`/`Interrupt`（Esc）→ `idle` 并记 `stoppedPromptId` 防迟到 `PreToolUse`；`SubagentStop` → `idle` + `subagent done`；`SessionEnd reason=other` → `exited`。没有 `PermissionDenied`：拒绝/超时由 `PostToolUse`/`Stop`/`Interrupt`/新 prompt 或卡片 TTL 以 `timeout` 关闭。Codex 失败信号（`PostToolUse` 失败、`PostModelRequest.status=failed`）不新增协议状态：协议自 GH-42 起 `SessionState` 只有 `running`/`needs_input`/`idle`/`exited`，失败仍归 `running`/`idle` 的 Activity。
+
 ### 10.3 降级
 
 - Hook 超时/失败/未授权：只更新侧栏为“未知/降级”，不阻塞 TUI。
