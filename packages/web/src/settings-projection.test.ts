@@ -5,7 +5,7 @@ import { applySettingsChanged, fromSettingsGet } from "./settings-projection.ts"
 
 const base = {
   orchestration: { workerNotifications: true },
-  sessions: { defaultMode: "default", engine: "claude" },
+  sessions: { defaultCli: "claude" },
   notifications: { desktop: false },
   power: { keepAwake: false },
   git: { ignoreSubmodules: false },
@@ -26,8 +26,8 @@ const patch = (p: Record<string, unknown>) => ({ ...base, ...p }) as unknown as 
 describe("settings_changed gives the same view as settings.get", () => {
   const accounts = [{ id: "a1", name: "Work" }];
   const variants: [string, Settings, SettingsResult["claudeAccounts"]?][] = [
-    ["engine", patch({ sessions: { defaultMode: "default", engine: "opencode" } })],
-    ["default mode", patch({ sessions: { defaultMode: "plan", engine: "claude" } })],
+    ["default cli", patch({ sessions: { defaultCli: "codex" } })],
+    ["default cli absent", patch({ sessions: undefined })],
     ["worker notifications off", patch({ orchestration: { workerNotifications: false } })],
     ["ignore submodules", patch({ git: { ignoreSubmodules: true } })],
     ["chrome on", patch({ chrome: { enabled: true } })],
@@ -61,7 +61,15 @@ describe("settings_changed keeps the daemon facts", () => {
   });
   it("with no prior get they take the initial values", () => {
     const v = applySettingsChanged(undefined, msg(patch({ power: { keepAwake: true } })));
-    expect(v).toMatchObject({ desktopForcedOff: false, claudeEnvToken: false, projectPatch: false, computerAwake: undefined, appEditors: undefined });
+    expect(v).toMatchObject({ desktopForcedOff: false, claudeEnvToken: false, projectPatch: false, computerAwake: undefined, appEditors: undefined, defaultCli: "claude" });
+  });
+});
+
+describe("default CLI", () => {
+  it("projects the saved default CLI and falls back to Claude for an absent or unknown value", () => {
+    expect(fromSettingsGet(get(patch({ sessions: { defaultCli: "codex" } }))).defaultCli).toBe("codex");
+    expect(fromSettingsGet(get(patch({ sessions: undefined }))).defaultCli).toBe("claude");
+    expect(fromSettingsGet(get(patch({ sessions: { defaultCli: "gemini" } }))).defaultCli).toBe("claude");
   });
 });
 

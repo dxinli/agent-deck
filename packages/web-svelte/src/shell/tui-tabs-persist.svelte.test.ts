@@ -2,6 +2,7 @@
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 // M3/C4: two tabs on two TUI Sessions stay mounted side by side. The pane used to be re-created by its lazy import on
@@ -70,6 +71,7 @@ const A = "aaaaaaaa-1111-2222-3333-444444444444";
 const B = "bbbbbbbb-1111-2222-3333-444444444444";
 const row = (id: string, cwd: string, title: string): SessionListItem =>
   ({
+    ...TEST_CLI_FIELDS,
     id,
     cwd,
     state: "running",

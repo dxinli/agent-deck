@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
+import { withClaudeCli } from "../cli/helpers.ts";
 
 // The startup reconcile against a real tmux server (C11: never a real claude; the "TUI" is a `sleep` in a tmux session),
 // on its own socket and state dir (never the daily instance). Skipped on Windows (C12) and in CI (tmux is not guaranteed).
@@ -19,7 +20,8 @@ const tmux = spawnSync("tmux", ["-V"], { encoding: "utf8" });
 const hasTmux = tmux.status === 0;
 const run = posix && hasTmux && !process.env.CI;
 
-const options = (stateDir: string, conf: string): TuiManagerOptions => ({
+const options = (stateDir: string, conf: string): TuiManagerOptions =>
+  withClaudeCli({
   socket: join(stateDir, "tmux.sock"),
   configFile: conf,
   stateDir,
@@ -42,7 +44,7 @@ const options = (stateDir: string, conf: string): TuiManagerOptions => ({
     };
   },
   now: () => 100 * SEVEN_DAYS,
-});
+  });
 
 describe.runIf(run)("the startup reconcile on a real tmux server", () => {
   it("a live session reconnects with its backfill; kill-server exits it; a stray ccui_* is adopted", async () => {
@@ -73,7 +75,7 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
         join(dir, "tui-sessions.json"),
         JSON.stringify({
           version: 1,
-          sessions: [{ sessionId: sid, claudeSessionId: keptConv, name: "kept", cwd: dir, createdAt: 1, state: "running" }],
+          sessions: [{ sessionId: sid, cliSessionId: keptConv, name: "kept", cwd: dir, createdAt: 1, state: "running" }],
         }),
         { mode: 0o600 },
       );

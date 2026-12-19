@@ -1,0 +1,321 @@
+// @module-tag contract
+import { createHash } from "node:crypto";
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Part } from "@claude-ui/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { createCodexAdapter } from "../../src/cli/codex.ts";
+
+// The read-only Codex rollout reader (GH-53, spike §4): hand-written sanitized rollouts in the real
+// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` layout replay through the adapter's
+// `transcript.reader` and `tui.transcript`-shaped page/media/title seam. Never writes a rollout file.
+
+const HOME = fileURLToPath(new URL("../fixtures/codex/home", import.meta.url));
+const CWD = "/repo/demo";
+const META = "11111111-1111-4111-8111-111111111111";
+const MULTI = "22222222-2222-4222-8222-222222222222";
+const TOOLS = "33333333-3333-4333-8333-333333333333";
+const ERR = "44444444-4444-4444-8444-444444444444";
+const PARENT = "55555555-5555-4555-8555-555555555555";
+const CHILD = "66666666-6666-4666-8666-666666666666";
+const TRUNC = "77777777-7777-4777-8777-777777777777";
+const EMPTY = "88888888-8888-4888-8888-888888888888";
+const DAY = join("sessions", "2026", "12", "18");
+const rolloutPath = (home: string, id: string, stamp: string) => join(home, DAY, `rollout-2026-12-18T${stamp}-${id}.jsonl`);
+
+const dirs: string[] = [];
+const temp = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const adapterAt = (home: string) => createCodexAdapter({ codexHome: home });
+const fileOf = (home: string, id: string, stamp: string) => rolloutPath(home, id, stamp);
+const refOf = (home: string, id: string, stamp: string) => ({ file: fileOf(home, id, stamp), id, cwd: CWD });
+const hashOf = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const statOf = (file: string) => {
+  const s = statSync(file);
+  return { size: s.size, mtimeMs: s.mtimeMs, hash: hashOf(file) };
+};
+const types = (parts: Part[]) => parts.map((p) => p.type);
+
+const copyHome = () => {
+  const home = temp("codex-reader-home-");
+  cpSync(HOME, home, { recursive: true });
+  return home;
+};
+
+describe("Codex rollout reader", () => {
+  it("is configured on the adapter and reads a metadata-only rollout without inventing parts", async () => {
+    const adapter = adapterAt(HOME);
+    expect(adapter.transcript.reader).toBeDefined();
+    const file = fileOf(HOME, META, "11-00-00");
+    const before = statOf(file);
+    const page = await adapter.transcript.reader!.page({ file, id: META, cwd: CWD });
+    expect(page).toEqual({ parts: [], transcriptId: META, title: "Metadata only title" });
+    expect(await adapter.transcript.reader!.title({ file, id: META, cwd: CWD })).toBe("Metadata only title");
+    expect(statOf(file)).toEqual(before);
+    // The index title is also what the external list row shows; child rollouts are never listed.
+    const listed = await adapter.transcript.list();
+    expect(listed.find((t) => t.sessionId === META)).toMatchObject({ summary: "Metadata only title", cwd: CWD });
+    expect(listed.some((t) => t.sessionId === CHILD)).toBe(false);
+    expect(await adapter.transcript.find(CHILD, CWD)).toBeUndefined();
+  });
+
+  it("maps multiple turns to user/assistant parts, filters harness messages and dedupes the response_item/item_completed pair", async () => {
+    const adapter = adapterAt(HOME);
+    const file = fileOf(HOME, MULTI, "11-05-00");
+    const before = statOf(file);
+    const reader = adapter.transcript.reader!;
+    const page = await reader.page({ file, id: MULTI, cwd: CWD });
+    expect(page.transcriptId).toBe(MULTI);
+    expect(page.title).toBe("say hi");
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "user_text", "assistant_text"]);
+    expect(page.parts).toMatchObject([
+      { type: "user_text", id: "item_u1", text: "say hi", images: [] },
+      { type: "assistant_text", id: "msg_a1", text: "hello", streaming: false },
+      { type: "user_text", id: "item_u2", text: "hello again", images: [] },
+      { type: "assistant_text", id: "msg_a2", text: "second answer", streaming: false },
+    ]);
+    // No developer/skills/environment text leaked in.
+    const allText = JSON.stringify(page.parts);
+    expect(allText).not.toContain("skills_instructions");
+    expect(allText).not.toContain("environment_context");
+    expect(await reader.title({ file, id: MULTI, cwd: CWD })).toBe("say hi");
+    expect(statOf(file)).toEqual(before);
+  });
+
+  it("pages by part id and rejects an invalid limit or unknown before", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const ref = refOf(HOME, MULTI, "11-05-00");
+    const newest = await reader.page(ref, { limit: 2 });
+    expect(newest.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["hello again", "second answer"]);
+    expect(newest.older).toBe("item_u2");
+    const older = await reader.page(ref, { before: newest.older!, limit: 2 });
+    expect(older.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["say hi", "hello"]);
+    expect(older.older).toBeUndefined();
+    expect(older.title).toBe("say hi");
+    await expect(reader.page(ref, { limit: 0 })).rejects.toMatchObject({ code: "bad_request" });
+    await expect(reader.page(ref, { limit: 301 })).rejects.toMatchObject({ code: "bad_request" });
+    await expect(reader.page(ref, { before: "no-such-part" })).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("maps exec_command calls and results from structured CommandExecution, with function_call_output fallback and failures", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const file = fileOf(HOME, TOOLS, "11-10-00");
+    const before = statOf(file);
+    const page = await reader.page({ file, id: TOOLS, cwd: CWD });
+    expect(page.title).toBe("Tool demo");
+    expect(types(page.parts)).toEqual([
+      "user_text",
+      "tool_call",
+      "tool_result",
+      "assistant_text",
+      "user_text",
+      "tool_call",
+      "tool_result",
+      "tool_call",
+      "tool_result",
+      "tool_call",
+      "tool_result",
+      "assistant_text",
+    ]);
+    const byId = (id: string) => page.parts.find((p) => p.id === id)!;
+    // Structured success: exec_command is rendered as Bash with a command field.
+    expect(byId("call_resp_1")).toMatchObject({ type: "tool_call", toolUseId: "call_resp_1", tool: "Bash", input: { command: "echo hello-from-codex", workdir: CWD }, status: "done" });
+    expect(byId("call_resp_1:result")).toMatchObject({ type: "tool_result", toolUseId: "call_resp_1", output: "hello-from-codex\n", isError: false });
+    // Structured failure wins over the function_call_output text.
+    expect(byId("call_resp_2")).toMatchObject({ type: "tool_call", tool: "Bash", status: "error", exitCode: 1, input: { command: "touch /repo/demo/need-approval.txt", workdir: CWD } });
+    expect(byId("call_resp_2:result")).toMatchObject({ output: "Command denied by sandbox", isError: true });
+    // Fallback when no CommandExecution item is present.
+    expect(byId("call_resp_3")).toMatchObject({ type: "tool_call", tool: "Bash", status: "error", exitCode: 2, input: { command: "exit 2", workdir: CWD } });
+    expect(byId("call_resp_3:result")).toMatchObject({ toolUseId: "call_resp_3", isError: true });
+    expect(String((byId("call_resp_3:result") as { output?: unknown }).output)).toContain("Process exited with code 2");
+    // A failed spawn_agent attempt (not a CollabAgentToolCall) stays an error tool card, not a subagent.
+    expect(byId("call_resp_4")).toMatchObject({ type: "tool_call", tool: "spawn_agent", status: "error" });
+    expect(byId("call_resp_4:result")).toMatchObject({ output: "unsupported call: spawn_agent", isError: true });
+    expect(statOf(file)).toEqual(before);
+  });
+
+  it("maps task_complete errors, turn_aborted and compaction to notice/turn_interrupted/compaction parts", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const file = fileOf(HOME, ERR, "11-15-00");
+    const page = await reader.page({ file, id: ERR, cwd: CWD });
+    expect(page.title).toBe("error turn");
+    expect(types(page.parts)).toEqual(["user_text", "notice", "user_text", "turn_interrupted", "compaction"]);
+    expect(page.parts[1]).toMatchObject({ type: "notice", level: "warning" });
+    expect((page.parts[1] as { text: string }).text).toContain("stream disconnected before completion");
+    expect(page.parts[2]).toMatchObject({ type: "user_text", text: "interrupt me" });
+    expect(page.parts[4]).toMatchObject({ type: "compaction", summary: "Summary of the earlier conversation." });
+    // The harness <turn_aborted> message is not a user bubble, and the compaction pair is one part.
+    expect(page.parts.some((p) => p.type === "user_text" && p.text.includes("turn_aborted"))).toBe(false);
+    expect(page.parts.filter((p) => p.type === "compaction")).toHaveLength(1);
+  });
+
+  it("expresses a CollabAgentToolCall as a subagent run and attaches the child rollout parts under its parentId", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const file = fileOf(HOME, PARENT, "11-20-00");
+    const page = await reader.page({ file, id: PARENT, cwd: CWD });
+    expect(page.title).toBe("spawn helper"); // blank index thread_name falls back to the first prompt
+    const top = page.parts.filter((p) => p.parentId === undefined);
+    expect(types(top)).toEqual(["user_text", "subagent", "assistant_text"]);
+    expect(top[1]).toMatchObject({ type: "subagent", id: "call_spawn_1", toolUseId: "call_spawn_1", description: "Do a tiny side task and reply with the word subok.", status: "done", startedAt: 1797590000800, endedAt: 1797590000900 });
+    const childParts = page.parts.filter((p) => p.parentId === "call_spawn_1");
+    expect(types(childParts)).toEqual(["user_text", "tool_call", "tool_result", "assistant_text"]);
+    expect(childParts[1]).toMatchObject({ type: "tool_call", id: "call_child_1", tool: "Bash", input: { command: "echo subok", workdir: CWD }, status: "done" });
+    expect(childParts[2]).toMatchObject({ type: "tool_result", id: "call_child_1:result", output: "subok\n", isError: false });
+    expect(childParts[3]).toMatchObject({ type: "assistant_text", id: "msg_ca1", text: "subok" });
+    expect(adapter.transcript.file(CWD, CHILD)).toBeUndefined();
+  });
+
+  it("handles a truncated last line, an empty file and missing files without throwing", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const truncated = await reader.page(refOf(HOME, TRUNC, "11-25-00"));
+    expect(truncated.title).toBe("partial prompt");
+    expect(types(truncated.parts)).toEqual(["user_text", "assistant_text"]);
+    expect(truncated.parts).toMatchObject([
+      { type: "user_text", text: "partial prompt" },
+      { type: "assistant_text", text: "partial answer" },
+    ]);
+    const empty = await reader.page(refOf(HOME, EMPTY, "11-30-00"));
+    expect(empty).toEqual({ parts: [], transcriptId: EMPTY });
+    expect(await reader.title(refOf(HOME, EMPTY, "11-30-00"))).toBeUndefined();
+    const missing = await reader.page({ file: join(HOME, DAY, "rollout-missing.jsonl"), id: "missing", cwd: CWD });
+    expect(missing).toEqual({ parts: [], transcriptId: "missing" });
+    expect(await reader.title({ file: join(HOME, DAY, "rollout-missing.jsonl"), id: "missing", cwd: CWD })).toBeUndefined();
+    await expect(reader.page({ file: join(HOME, DAY, "rollout-missing.jsonl"), id: "missing", cwd: CWD }, { before: "x" })).rejects.toMatchObject({ code: "bad_request" });
+    // A completely unreadable/non-JSON file yields an empty page rather than a crash.
+    const home = temp("codex-garbage-");
+    const day = join(home, DAY);
+    mkdirSync(day, { recursive: true });
+    const garbage = join(day, `rollout-2026-12-18T00-00-00-99999999-9999-4999-8999-999999999999.jsonl`);
+    writeFileSync(garbage, "not json\n{\"type\":\"session_meta\",\n");
+    const bad = adapterAt(home);
+    expect(await bad.transcript.reader!.page({ file: garbage, id: "g", cwd: CWD })).toEqual({ parts: [], transcriptId: "g" });
+    expect(await bad.transcript.list()).toEqual([]);
+  });
+
+  it("follows appends incrementally (including a split line), reloads on a rewrite, and reads session_index title changes", async () => {
+    const home = copyHome();
+    const adapter = adapterAt(home);
+    const reader = adapter.transcript.reader!;
+    const file = fileOf(home, MULTI, "11-05-00");
+    const ref = { file, id: MULTI, cwd: CWD };
+    expect(types((await reader.page(ref)).parts)).toHaveLength(4);
+
+    // A complete appended assistant message (response_item only; no duplicate).
+    const extra = JSON.stringify({ timestamp: "2026-12-18T11:06:00.000Z", ordinal: 30, type: "response_item", payload: { type: "message", id: "msg_a3", role: "assistant", content: [{ type: "output_text", text: "third answer" }] } });
+    appendFileSync(file, extra + "\n");
+    let page = await reader.page(ref);
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "user_text", "assistant_text", "assistant_text"]);
+    expect(page.parts.at(-1)).toMatchObject({ id: "msg_a3", text: "third answer" });
+    expect(page.title).toBe("say hi");
+
+    // A line cut mid-write is ignored until its newline arrives, then appears once.
+    const cut = JSON.stringify({ timestamp: "2026-12-18T11:07:00.000Z", ordinal: 31, type: "response_item", payload: { type: "message", id: "msg_a4", role: "assistant", content: [{ type: "output_text", text: "fourth answer" }] } });
+    const half = cut.slice(0, Math.floor(cut.length / 2));
+    appendFileSync(file, half);
+    page = await reader.page(ref);
+    expect(page.parts).toHaveLength(5);
+    appendFileSync(file, cut.slice(half.length) + "\n");
+    page = await reader.page(ref);
+    expect(page.parts).toHaveLength(6);
+    expect(page.parts.at(-1)).toMatchObject({ id: "msg_a4", text: "fourth answer" });
+
+    // A rewrite to a shorter file reloads rather than keeping stale parts.
+    const one = JSON.stringify({ timestamp: "2026-12-18T11:08:00.000Z", ordinal: 0, type: "session_meta", payload: { id: MULTI, cwd: CWD, source: "cli", thread_source: "user" } }) + "\n" +
+      JSON.stringify({ timestamp: "2026-12-18T11:08:01.000Z", ordinal: 1, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "only_user", content: [{ type: "text", text: "rewritten prompt" }] } } }) + "\n";
+    writeFileSync(file, one);
+    page = await reader.page(ref);
+    expect(types(page.parts)).toEqual(["user_text"]);
+    expect(page.parts[0]).toMatchObject({ id: "only_user", text: "rewritten prompt" });
+
+    // session_index title wins over the first prompt and updates when the index changes.
+    const index = join(home, "session_index.jsonl");
+    writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Renamed title", updated_at: "2026-12-18T12:00:00Z" }) + "\n");
+    expect(await reader.title(ref)).toBe("Renamed title");
+    expect((await reader.page(ref)).title).toBe("Renamed title");
+    writeFileSync(index, JSON.stringify({ id: MULTI, thread_name: "Second rename", updated_at: "2026-12-18T12:01:00Z" }) + "\n");
+    expect(await reader.title(ref)).toBe("Second rename");
+  });
+
+  it("serves media as absent (Codex rollouts carry no images) and drops cached entries", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const ref = refOf(HOME, MULTI, "11-05-00");
+    await reader.page(ref);
+    expect(await reader.media(ref, "item_u1", 0)).toBeUndefined();
+    reader.drop(ref.file);
+    expect((await reader.page(ref)).parts).toHaveLength(4);
+    reader.drop();
+    expect((await reader.page(ref)).parts).toHaveLength(4);
+  });
+});
+
+describe("Codex transcript list stamp and incremental patch", () => {
+  it("stamps main rollouts and session_index, patches additions/removals/titles, and ignores child rollouts", async () => {
+    const home = copyHome();
+    const adapter = adapterAt(home);
+    const stamp = async () => {
+      const s = await adapter.transcript.stamp();
+      expect(s).toBeDefined();
+      return s!;
+    };
+    const s1 = await stamp();
+    expect([...s1.keys()]).toContain("session_index.jsonl");
+    expect([...s1.keys()]).toContain(`${DAY.replaceAll("\\", "/")}/rollout-2026-12-18T11-05-00-${MULTI}.jsonl`);
+    expect([...s1.keys()].some((k) => k.includes(CHILD))).toBe(false);
+
+    const list1 = await adapter.transcript.list();
+    expect(await adapter.transcript.patch({ stamp: s1, result: list1 }, s1)).toEqual(list1);
+
+    // A new main rollout appears: patch returns it without dropping the others.
+    const NEW = "99999999-9999-4999-8999-999999999999";
+    const newFile = fileOf(home, NEW, "11-40-00");
+    writeFileSync(
+      newFile,
+      [
+        JSON.stringify({ type: "session_meta", payload: { id: NEW, cwd: CWD, source: "cli", thread_source: "user" } }),
+        JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "new_u", content: [{ type: "text", text: "new conversation" }] } } }),
+      ].join("\n") + "\n",
+    );
+    const s2 = await stamp();
+    expect(s2.get(`${DAY.replaceAll("\\", "/")}/rollout-2026-12-18T11-40-00-${NEW}.jsonl`)).toBeDefined();
+    const patched2 = await adapter.transcript.patch({ stamp: s1, result: list1 }, s2);
+    expect(patched2?.find((t) => t.sessionId === NEW)).toMatchObject({ summary: "new conversation", cwd: CWD });
+    expect(patched2?.some((t) => t.sessionId === MULTI)).toBe(true);
+
+    // A child rollout change does not add a row (it is not even stamped).
+    const childFile = fileOf(home, CHILD, "11-21-00");
+    appendFileSync(childFile, JSON.stringify({ timestamp: "2026-12-18T11:50:00Z", ordinal: 99, type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", id: "msg_c2", content: [{ type: "Text", text: "more" }] } } }) + "\n");
+    const s3 = await stamp();
+    expect(await adapter.transcript.patch({ stamp: s2, result: patched2! }, s3)).toEqual(patched2);
+
+    // Removing a rollout drops its row on the next patch.
+    rmSync(newFile);
+    const s4 = await stamp();
+    const patched4 = await adapter.transcript.patch({ stamp: s3, result: patched2! }, s4);
+    expect(patched4?.some((t) => t.sessionId === NEW)).toBe(false);
+    expect(patched4?.some((t) => t.sessionId === MULTI)).toBe(true);
+
+    // A session_index title change updates the summary without a full list rescan.
+    writeFileSync(join(home, "session_index.jsonl"), JSON.stringify({ id: MULTI, thread_name: "Indexed multi", updated_at: "2026-12-18T12:00:00Z" }) + "\n");
+    const s5 = await stamp();
+    expect(s5.get("session_index.jsonl")).not.toBe(s4.get("session_index.jsonl"));
+    const patched5 = await adapter.transcript.patch({ stamp: s4, result: patched4! }, s5);
+    expect(patched5?.find((t) => t.sessionId === MULTI)).toMatchObject({ summary: "Indexed multi", firstPrompt: "say hi" });
+    // A metadata-only rollout whose index title is removed falls back to its cwd basename (no prompt).
+    expect(patched5?.find((t) => t.sessionId === META)).toMatchObject({ summary: "demo" });
+  });
+});

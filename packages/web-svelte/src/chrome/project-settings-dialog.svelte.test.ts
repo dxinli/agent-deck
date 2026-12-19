@@ -4,17 +4,18 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
+import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
 import { openSelect, pickItem, q, render, settle, typeInto } from "./settings-test-utils.svelte";
 
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string } = {}) {
+async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, defaultCli = "claude", cliCapabilities }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string; defaultCli?: string; cliCapabilities?: typeof TEST_CLI_CAPABILITIES } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -41,7 +42,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
     return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false }, claudeAccounts: [{ id: "a1", name: "Work" }], ...(saved && { jiraTokens: saved }) };
   });
   view?.unmount();
-  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, request, onClose: () => {} });
+  view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, request, onClose: () => {}, ...(cliCapabilities && { cliCapabilities }) });
   await settle();
   const requests = (type: string) => calls.filter((c) => c.type === type);
   const patches = () => calls.filter((c) => c.type === "settings.set" && (c as { patch: { projects?: unknown } }).patch.projects).map((c) => (c as { patch: { projects: Settings["projects"] } }).patch.projects.overrides);
@@ -92,11 +93,25 @@ it("a daemon with the per-Project patch gets only this Project's entry (null whe
   expect(sets()).toEqual([]);
 });
 
-it("each remaining select field can be set: history off, account", async () => {
+it("each remaining select field can be set: history off, account, cli", async () => {
   const { patches } = await setup();
   await choose("project-history", "off");
   await choose("project-account", "a1");
-  expect(patches().at(-1)).toEqual({ local: { "/p": { history: { enabled: false }, account: "a1" } } });
+  await choose("project-cli", "codex");
+  expect(patches().at(-1)).toEqual({ local: { "/p": { history: { enabled: false }, account: "a1", cli: "codex" } } });
+});
+
+it("CLI: shows Global (<global default>), saving sets cli and reset unsets it", async () => {
+  const { q, patches } = await setup({ defaultCli: "codex" });
+  expect(q("project-cli-select")!.textContent).toContain("Global (Codex)");
+  await choose("project-cli", "claude");
+  expect(patches()).toEqual([{ local: { "/p": { cli: "claude" } } }]);
+  expect(q("project-cli-status")!.textContent).toBe("Project");
+  expect(q("project-cli-select")!.textContent).toContain("Claude Code");
+  await click(q("project-cli-reset"));
+  expect(patches().at(-1)).toEqual({});
+  expect(q("project-cli-status")!.textContent).toBe("Global");
+  expect(q("project-cli-select")!.textContent).toContain("Global (Codex)");
 });
 
 it("the commit message model field saves under commitMessage and keeps the other fields", async () => {
@@ -108,10 +123,11 @@ it("the commit message model field saves under commitMessage and keeps the other
   expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "opus" } } } }]);
 });
 
-it("a Project on another Side keys its entry by the Side and has no account row", async () => {
+it("a Project on another Side keys its entry by the Side and has no account or CLI row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
   expect(q("project-account-side")).not.toBeNull();
+  expect(q("project-cli")).toBeNull();
   await choose("project-history", "off");
   expect(patches()).toEqual([{ "wsl:Ubuntu": { "/p": { history: { enabled: false } } } }]);
 });
@@ -283,4 +299,23 @@ it("a refused commit message instruction shows under the row; the label dialog r
   await click(document.querySelector<HTMLElement>('[data-testid="label-cancel"]'));
   await settle();
   expect(document.activeElement).toBe(edit);
+});
+
+it("a Project whose CLI lacks account switching and commit message generation hides those rows with the reason (GH-54)", async () => {
+  await setup({ defaultCli: "codex", cliCapabilities: TEST_CLI_CAPABILITIES });
+  expect(q("project-account")).toBeNull();
+  expect(q("project-account-gap")!.textContent).toContain("accountSwitch is not supported by this CLI");
+  expect(q("project-commit-model")).toBeNull();
+  expect(q("project-commit-gap")!.textContent).toContain("commitMessage is not supported by this CLI");
+  // The CLI row and the other rows stay: only the Claude-only controls are gated.
+  expect(q("project-cli")).not.toBeNull();
+  expect(q("project-history")).not.toBeNull();
+});
+
+it("a Project that overrides its CLI to one with every capability keeps the Claude-only rows (GH-54)", async () => {
+  await setup({ defaultCli: "codex", overrides: { local: { "/p": { cli: "claude" } } }, cliCapabilities: TEST_CLI_CAPABILITIES });
+  expect(q("project-account")).not.toBeNull();
+  expect(q("project-commit-model")).not.toBeNull();
+  expect(q("project-account-gap")).toBeNull();
+  expect(q("project-commit-gap")).toBeNull();
 });

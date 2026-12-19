@@ -4,6 +4,7 @@
 import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { setLocalePref } from "@web/i18n.ts";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -24,6 +25,7 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const mk = (i: number, project: number): SessionListItem => ({
+  ...TEST_CLI_FIELDS,
   id: i === 0 ? ID : `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
   cwd: `/p/proj${project}`,
   state: i === 0 ? "running" : "idle",

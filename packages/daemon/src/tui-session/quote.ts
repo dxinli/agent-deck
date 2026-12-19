@@ -5,3 +5,11 @@
 export function quote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
+
+/** The tmux `new-session` launch shape (DESIGN §7): `unset PATH`, the per-launch env adjustments (already quoted), then
+ *  the login shell running `script` in `cwd`. `envParts` entries are `unset KEY` / `export KEY=<quoted>`; every value in
+ *  `script` must already be quoted with quote(). */
+export function loginShellCommand(script: string, envParts: readonly string[] = []): string {
+  const env = envParts.length ? `${envParts.join("; ")}; ` : "";
+  return `unset PATH; ${env}exec "$SHELL" -lic ${quote(script)}`;
+}

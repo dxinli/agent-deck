@@ -6,6 +6,7 @@
   import { onDestroy } from "svelte";
   import { cn } from "@web/lib/utils";
   import { displayTitle, stateName } from "@web/sessions.ts";
+  import CliMarker from "@/components/app/cli-marker.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import LoaderMark from "@/components/app/slots-loader-mark.svelte";
@@ -198,6 +199,7 @@
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="flex min-w-0 items-baseline gap-1.5">
             {#if loading}<TitleSkeleton title={s.title} class="h-3.5 w-28" />{:else}<span class="min-w-0 truncate font-medium text-foreground">{d.title}</span>{/if}
+            <CliMarker cli={s.cli} />
             {#if branch}<span class="min-w-0 shrink-[2] truncate text-muted-foreground text-xs" data-testid="session-branch">{branch}</span>{/if}
             {#if sideCwd && d.sideName}<span class="self-center"><SideBadge cwd={sideCwd} short /></span>{/if}
             {@render badges()}
@@ -207,11 +209,13 @@
       {:else if loading}
         <span class="flex min-w-0 flex-1 items-center gap-1.5">
           <TitleSkeleton title={s.title} class="h-3.5 w-28" />
+          <CliMarker cli={s.cli} />
           {@render badges()}
         </span>
       {:else}
         <span class="flex min-w-0 flex-1 items-center gap-1.5">
           <span class="min-w-0 truncate font-medium text-foreground">{d.title}</span>
+          <CliMarker cli={s.cli} />
           {@render badges()}
         </span>
       {/if}

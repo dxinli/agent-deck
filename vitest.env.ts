@@ -29,8 +29,17 @@ delete process.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR;
 // A test that sets the variable itself still wins (setup files run first).
 const claudeConfig = mkdtempSync(join(tmpdir(), "vitest-claude-config-"));
 process.env.CLAUDE_CONFIG_DIR = claudeConfig;
+// The same for a test daemon without an explicit codexHome: an empty folder instead of the user's real ~/.codex
+// (its rollouts would become external session rows and its titles could decide test results).
+const codexHome = mkdtempSync(join(tmpdir(), "vitest-codex-home-"));
+process.env.CODEX_HOME = codexHome;
 // A file run without vitest.global.ts (an IDE runner) has no run root that goes at the end.
-if (process.env.VITEST_REAL_TMPDIR === undefined) process.on("exit", () => rmSync(claudeConfig, { recursive: true, force: true }));
+if (process.env.VITEST_REAL_TMPDIR === undefined) {
+  process.on("exit", () => {
+    rmSync(claudeConfig, { recursive: true, force: true });
+    rmSync(codexHome, { recursive: true, force: true });
+  });
+}
 
 // The daemon's config dir ($XDG_CONFIG_HOME/claude-ui) holds the tmux socket and the TUI session registry: a test daemon
 // without privateDir must never reach the user's real daemon (its reconcile would kill the live sessions there).

@@ -1,0 +1,272 @@
+// @module-tag contract
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CODEX_MISSING_HINT, codexBin, findCodexBin } from "../../src/codex-bin.ts";
+import { codexStartCommand, createCodexAdapter, meetsCodexBaseline } from "../../src/cli/codex.ts";
+import type { CliVersionRun } from "../../src/cli/adapter.ts";
+import { quote } from "../../src/tui-session/quote.ts";
+
+const dirs: string[] = [];
+const temp = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(d);
+  return d;
+};
+const flockAvailable = !spawnSync("flock", ["--version"], { stdio: "ignore" }).error;
+const spawned: ChildProcess[] = [];
+const stopHolder = async (p: ChildProcess) => {
+  if (p.exitCode === null && p.signalCode === null) {
+    const done = new Promise<void>((resolve) => p.once("exit", () => resolve()));
+    p.kill("SIGKILL");
+    await done;
+  }
+  spawned.splice(spawned.indexOf(p), 1);
+};
+afterEach(async () => {
+  for (const p of spawned.splice(0)) await stopHolder(p);
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const ID = "aaaaaaaa-1111-2222-3333-444444444444";
+const ID2 = "bbbbbbbb-1111-2222-3333-444444444444";
+const CHILD = "cccccccc-1111-2222-3333-444444444444";
+
+const ok = (stdout: string): Promise<CliVersionRun> => Promise.resolve({ status: 0, stdout, stderr: "" });
+
+const writeRollout = (home: string, id: string, cwd: string, o: { meta?: Record<string, unknown>; firstPrompt?: string; mtime?: number } = {}) => {
+  const day = join(home, "sessions", "2026", "12", "18");
+  mkdirSync(day, { recursive: true });
+  const file = join(day, `rollout-2026-12-18T00-00-00-${id}.jsonl`);
+  const lines = [
+    JSON.stringify({ type: "session_meta", payload: { id, cwd, thread_source: "user", source: "cli", ...o.meta } }),
+    ...(o.firstPrompt
+      ? [JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "input_text", text: o.firstPrompt }] } } })]
+      : []),
+  ];
+  writeFileSync(file, lines.join("\n") + "\n");
+  if (o.mtime !== undefined) utimesSync(file, o.mtime / 1000, o.mtime / 1000);
+  return file;
+};
+
+describe("Codex binary resolution", () => {
+  it("prefers CODEX_UI_CODEX_BIN and otherwise finds an executable codex on PATH", () => {
+    const root = temp("codex-bin-");
+    const dir = join(root, "bin");
+    mkdirSync(dir);
+    const file = join(dir, process.platform === "win32" ? "codex.exe" : "codex");
+    writeFileSync(file, "#!/bin/sh\n");
+    if (process.platform !== "win32") chmodSync(file, 0o755);
+    const env = { PATH: dir } as NodeJS.ProcessEnv;
+    expect(findCodexBin(env, process.platform)).toBe(file);
+    expect(codexBin(env, process.platform)).toBe(file);
+    const override = join(root, "custom-codex");
+    writeFileSync(override, "");
+    expect(findCodexBin({ ...env, CODEX_UI_CODEX_BIN: override }, process.platform)).toBe(override);
+  });
+
+  it("ignores non-executable files and reports codex_missing with an install hint", () => {
+    const root = temp("codex-bin-");
+    const dir = join(root, "bin");
+    mkdirSync(dir);
+    const file = join(dir, "codex");
+    writeFileSync(file, "not executable");
+    if (process.platform !== "win32") chmodSync(file, 0o644);
+    if (process.platform !== "win32") expect(findCodexBin({ PATH: dir }, process.platform)).toBeUndefined();
+    expect(() => codexBin({ PATH: join(root, "empty") }, process.platform)).toThrow(/not installed|CODEX_UI_CODEX_BIN/);
+    const adapter = createCodexAdapter({ codexBin: () => join(root, "missing") });
+    expect(adapter.resolveBinary()).toMatchObject({ code: "codex_missing", message: expect.stringContaining(CODEX_MISSING_HINT) });
+  });
+});
+
+describe("Codex launch command", () => {
+  it("starts the interactive TUI in the recorded cwd for a new session, with no driver subcommand", () => {
+    const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID });
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd).not.toContain("--json");
+    expect(cmd).not.toContain("app-server");
+    expect(cmd).not.toContain("acp");
+    expect(cmd).not.toContain(" resume ");
+    expect(cmd).not.toContain("codex' exec");
+  });
+
+  it("exports the per-session hook guard env var when the adapter installed hooks (GH-52)", () => {
+    const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, env: { CODEX_UI_HOOK_SESSION: ID } });
+    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd.indexOf("export CODEX_UI_HOOK_SESSION")).toBeLessThan(cmd.indexOf("exec \"$SHELL\""));
+  });
+
+  it("resumes with `codex resume -C <recorded-cwd> <id>`", () => {
+    const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, resume: true });
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' resume -C '/p/a b' '${ID}'`)}`);
+    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID2, resume: ID2 })).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p' && exec 'codex' resume -C '/p' '${ID2}'`)}`);
+    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID, resume: "new" })).not.toContain(" resume ");
+  });
+});
+
+describe("Codex preflight", () => {
+  const preflight = async (version: string, features = "hooks stable true\n") =>
+    createCodexAdapter({
+      codexBin: () => process.execPath,
+      versionRun: () => ok(version),
+      featuresRun: () => ok(features),
+    }).preflight!(process.execPath);
+
+  it("accepts codex-cli >= 0.179.0 when hooks is stable and enabled", async () => {
+    expect(meetsCodexBaseline("0.179.0")).toBe(true);
+    expect(meetsCodexBaseline("0.179.1")).toBe(true);
+    expect(meetsCodexBaseline("1.0.0")).toBe(true);
+    expect(meetsCodexBaseline("0.178.9")).toBe(false);
+    expect(meetsCodexBaseline("0.179.0-alpha.1")).toBe(false);
+    expect(await preflight("codex-cli 0.179.0\n")).toBeUndefined();
+  });
+
+  it("refuses a version below the spike baseline or an unreadable version", async () => {
+    expect(await preflight("codex-cli 0.178.0\n")).toMatchObject({ code: "codex_version_unsupported", message: />= 0\.179\.0/ });
+    expect(await preflight("codex-cli 0.179.0-alpha.1\n")).toMatchObject({ code: "codex_version_unsupported" });
+    const bad = createCodexAdapter({ versionRun: async () => ({ status: 1, stdout: "", stderr: "x" }), featuresRun: () => ok("hooks stable true\n") });
+    expect(await bad.preflight!(process.execPath)).toMatchObject({ code: "codex_version_unsupported" });
+  });
+
+  it("refuses a CLI whose hooks feature is not stable and enabled or whose features list fails", async () => {
+    expect(await preflight("codex-cli 0.179.0\n", "hooks stable false\n")).toMatchObject({ code: "codex_hooks_unsupported", message: /hooks stable/ });
+    expect(await preflight("codex-cli 0.179.0\n", "hooks under development true\n")).toMatchObject({ code: "codex_hooks_unsupported" });
+    expect(await preflight("codex-cli 0.179.0\n", "other stable true\n")).toMatchObject({ code: "codex_hooks_unsupported" });
+    const failing = createCodexAdapter({ versionRun: () => ok("codex-cli 0.179.0\n"), featuresRun: async () => ({ status: 1, stdout: "", stderr: "boom" }) });
+    expect(await failing.preflight!(process.execPath)).toMatchObject({ code: "codex_hooks_unsupported" });
+  });
+});
+
+describe("Codex rollouts, titles and holders", () => {
+  it("reads main rollouts only, excludes subagent children, and titles from session_index then the first user prompt", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    writeRollout(home, ID, cwd, { firstPrompt: "Explain this repo" });
+    writeRollout(home, CHILD, cwd, { meta: { thread_source: "subagent" }, firstPrompt: "child" });
+    writeRollout(home, ID2, cwd, { meta: { source: { subagent: { thread_spawn: { depth: 1 } } } }, firstPrompt: "child 2" });
+    const adapter = createCodexAdapter({ codexHome: home });
+    const listed = await adapter.transcript.list();
+    expect(listed.map((t) => t.sessionId)).toEqual([ID]);
+    expect(listed[0]).toMatchObject({ summary: "Explain this repo", cwd, firstPrompt: "Explain this repo" });
+    expect(await adapter.transcript.find(CHILD, cwd)).toBeUndefined();
+
+    writeFileSync(join(home, "session_index.jsonl"), JSON.stringify({ id: ID, thread_name: "Indexed title", updated_at: 1 }) + "\n");
+    expect((await adapter.transcript.list())[0]).toMatchObject({ sessionId: ID, summary: "Indexed title" });
+    expect(await adapter.transcript.info(ID, { cwd })).toMatchObject({ summary: "Indexed title" });
+  });
+
+  it("excludes a rollout with parent_thread_id and falls back to the file UUID when session_meta has no id", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    writeRollout(home, CHILD, cwd, { meta: { parent_thread_id: ID }, firstPrompt: "child" });
+    const day = join(home, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-18T00-00-00-${ID2}.jsonl`), JSON.stringify({ type: "session_meta", payload: { cwd } }) + "\n");
+    const adapter = createCodexAdapter({ codexHome: home });
+    expect((await adapter.transcript.list()).map((t) => t.sessionId)).toEqual([ID2]);
+  });
+
+  it("detects active holders from thread-writer-locks by non-blocking flock, never by file existence", async () => {
+    if (!flockAvailable) return;
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    writeRollout(home, ID, cwd);
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    const live = join(locksDir, `${ID}.lock`);
+    const stale = join(locksDir, `${ID2}.lock`);
+    const missing = join(locksDir, `${CHILD}.lock`);
+    writeFileSync(live, "");
+    writeFileSync(stale, "");
+    chmodSync(live, 0o444);
+    const before = statSync(live);
+    // No lock table seam: the probe must detect the flock without depending on /proc/locks.
+    const adapter = createCodexAdapter({ codexHome: home, procLocksPath: join(home, "missing-proc-locks") });
+    // A lock file left behind by a dead process is not held.
+    expect(adapter.liveHolders().size).toBe(0);
+    expect(existsSync(missing)).toBe(false);
+
+    const holder = spawn("flock", ["-F", live, "sleep", "30"], { stdio: "ignore" });
+    spawned.push(holder);
+    try {
+      const deadline = Date.now() + 2000;
+      while (!adapter.liveHolders().has(ID)) {
+        if (Date.now() > deadline) throw new Error("flock holder did not take the lock");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const holders = adapter.liveHolders();
+      expect(holders.has(ID)).toBe(true);
+      expect(holders.has(ID2)).toBe(false);
+      expect(holders.get(ID)).toEqual({ sdk: false });
+      const after = statSync(live);
+      expect({ size: after.size, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs, ino: after.ino }).toEqual({ size: before.size, mtimeMs: before.mtimeMs, ctimeMs: before.ctimeMs, ino: before.ino });
+      expect(readdirSync(locksDir).sort()).toEqual([`${ID}.lock`, `${ID2}.lock`]);
+    } finally {
+      await stopHolder(holder);
+    }
+    expect(adapter.liveHolders().size).toBe(0);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  it("discovers a new conversation first from the lock file, then from its rollout, and follows a /clear to the new id", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const adapter = createCodexAdapter({ codexHome: home });
+    const discover = adapter.discover!;
+    const now = Date.now();
+    const snap = discover.snapshot(cwd);
+    const base = { cwd, since: now - 10_000, snapshot: snap, current: ID, claimed: () => false };
+    expect(await discover.find(base)).toBeUndefined();
+
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    writeFileSync(join(locksDir, `${ID2}.lock`), "");
+    expect(await discover.find(base)).toEqual({ cliSessionId: ID2 });
+
+    const rollout = writeRollout(home, ID2, cwd, { firstPrompt: "hi" });
+    expect(await discover.find(base)).toEqual({ cliSessionId: ID2, transcriptPath: rollout });
+    expect(await discover.find({ ...base, claimed: (id) => id === ID2 })).toBeUndefined();
+
+    // /clear: the current ID becomes ID2 and a new rollout appears for CHILD.
+    const clearFile = writeRollout(home, CHILD, cwd, { firstPrompt: "fresh" });
+    expect(await discover.find({ ...base, current: ID2 })).toEqual({ cliSessionId: CHILD, transcriptPath: clearFile });
+  });
+
+  it("resolves resume targets: fresh, newest in cwd, skipping claimed/held conversations, then stored if its file exists", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const other = temp("codex-other-");
+    const adapter = createCodexAdapter({ codexHome: home });
+    const rt = { cwd, stored: ID, fresh: false, createdAt: 1_000_000, newId: () => ID2 };
+    expect(await adapter.transcript.resumeTarget({ ...rt, fresh: true })).toEqual({ cliSessionId: ID2, resumed: false, reason: "fresh" });
+    expect(await adapter.transcript.resumeTarget(rt)).toEqual({ cliSessionId: ID2, resumed: false, reason: "no-file" });
+
+    writeRollout(home, ID, cwd);
+    expect(await adapter.transcript.resumeTarget(rt)).toMatchObject({ cliSessionId: ID, resumed: true });
+    const claimed = writeRollout(home, CHILD, cwd);
+    expect(await adapter.transcript.resumeTarget({ ...rt, claimed: (id) => id === CHILD })).toMatchObject({ cliSessionId: ID, resumed: true });
+    expect(await adapter.transcript.resumeTarget({ ...rt, held: async (id) => id === CHILD })).toMatchObject({ cliSessionId: ID, resumed: true });
+    writeRollout(home, ID2, other);
+    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: other, stored: undefined })).toMatchObject({ cliSessionId: ID2, resumed: true, reason: "newest" });
+    const empty = temp("codex-empty-");
+    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: ID })).toMatchObject({ cliSessionId: ID2, resumed: false, reason: "no-file" });
+    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: undefined })).toMatchObject({ cliSessionId: ID2, resumed: false, reason: "fresh" });
+    expect(await adapter.transcript.file(cwd, ID)).toBeDefined();
+  });
+
+  it("reports transcript.names/ownership from rollout metadata", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const file = writeRollout(home, ID, cwd, { firstPrompt: "hello" });
+    const adapter = createCodexAdapter({ codexHome: home });
+    expect(adapter.transcript.available).toBe(true);
+    expect(adapter.transcript.file(cwd, ID)).toBe(file);
+    expect(adapter.transcript.exists(cwd, ID)).toBe(true);
+    expect(adapter.transcript.exists(cwd, ID2)).toBe(false);
+    expect(adapter.transcript.ownsPath(file, cwd, ID)).toBe(true);
+    expect(adapter.transcript.ownsPath(file, cwd, ID2)).toBe(false);
+    expect(await adapter.transcript.probe!.heldByAny(cwd, ID)).toBe(false);
+  });
+});

@@ -1,15 +1,17 @@
 <script lang="ts">
   // New-session tab: the TUI launch block (one click starts the CLI in tmux); the project and worktree pickers are shared.
   import { tick, untrack } from "svelte";
-  import type { Worktree } from "@claude-ui/protocol";
+  import { CLI_NAMES, isCliName, type CliCapabilities, type CliName, type Worktree } from "@claude-ui/protocol";
   import { branchFolder, branchNameError, normalizeBranchName } from "@claude-ui/protocol";
   import { lastSegment } from "@web/app-shell.ts";
   import { isImeKey } from "@web/ime.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
+  import type { Key } from "@web/i18n.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
-  import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger } from "@/components/ui/select";
+  import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -33,13 +35,31 @@
     onNewProject: () => void;
     onCloneRepo: () => void;
     onOpenPath?: () => void;
-    onStart: (cwd: string, opts?: { name?: string }) => Promise<void>;
+    onStart: (cwd: string, opts?: { name?: string; cli?: CliName }) => Promise<void>;
+    /** The resolved default CLI for a new Session in the current project (Project override, else global default). */
+    defaultCli?: CliName;
+    /** Capability tables per CLI (GH-54): the block lists the chosen CLI's Claude-only gaps with their reasons. */
+    cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
     inputRef?: HTMLElement | null;
     connected?: boolean;
     projectAllow?: (cwd: string) => { ok: true; reason?: undefined } | { ok: false; reason: string };
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, onDraftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, onDraftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, defaultCli, cliCapabilities, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
+
+  // The CLI labels are data (CLI_NAMES and the catalog), never a branch on the CLI name.
+  const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
+  const cliOptions = $derived(CLI_NAMES.map((value) => ({ value, label: cliLabel(value) })));
+  const resolvedCli = $derived(isCliName(defaultCli) ? defaultCli : "claude");
+  let chosenCli = $state<CliName>();
+  const cli = $derived(chosenCli ?? resolvedCli);
+  let cliKey = untrack(() => `${cwd ?? ""}\0${resolvedCli}`);
+  $effect(() => {
+    const key = `${cwd ?? ""}\0${resolvedCli}`;
+    if (key === cliKey) return;
+    cliKey = key;
+    chosenCli = undefined;
+  });
 
   const project = $derived(cwd ? projectOf(cwd, worktrees) : "");
   const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
@@ -146,8 +166,7 @@
     tuiStarting = true;
     try {
       const name = draftTitle?.trim() || undefined;
-      if (name) await onStart(at, { name });
-      else await onStart(at);
+      await onStart(at, { ...(name && { name }), cli });
       namingSession = false;
     } catch (e) {
       tuiError = (e as Error).message;
@@ -224,7 +243,21 @@
       {#if tuiError}
         <p role="alert" class="text-destructive text-sm" data-testid="tui-launch-error">{tuiError}</p>
       {/if}
-      <div class="flex justify-end">
+      <CliCapabilityGaps {cli} capabilities={cliCapabilities?.[cli]} />
+      <div class="flex items-center justify-between gap-2">
+        <span class="flex min-w-0 items-center gap-1.5">
+          <span class="select-none text-muted-foreground text-xs" aria-hidden="true">{t("tui.cliLabel")}</span>
+          <Select value={cli} items={cliOptions} onValueChange={(v) => v && isCliName(v) && (chosenCli = v)}>
+            <SelectTrigger aria-label={t("tui.cliLabel")} data-testid="tui-launch-cli" class="h-7! min-w-24 max-md:h-11! cursor-pointer gap-1.5 rounded-md text-sm font-normal">
+              <SelectValue>{#snippet children(v)}{cliLabel(v ?? "")}{/snippet}</SelectValue>
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false} side="bottom" align="start">
+              {#each cliOptions as option (option.value)}
+                <SelectItem value={option.value} label={option.label} data-testid="tui-launch-cli-{option.value}">{option.label}</SelectItem>
+              {/each}
+            </SelectContent>
+          </Select>
+        </span>
         <Button
           bind:ref={startButton}
           size="sm"

@@ -1,6 +1,6 @@
 # 约束（CONSTRAINTS）
 
-> 状态：draft · 2026-12-16 · 变更需 ADR（SDK 会话删除见 ADR-0011）
+> 状态：draft · 2026-12-16 · 2026-12-18 修订（多 CLI TUI Session 见 ADR-0012）· 变更需 ADR（SDK 会话删除见 ADR-0011）
 
 约束是**不可变量**：任何里程碑、任何实现都必须成立。违反约束视为 bug，不是“以后优化”。
 需求（R/Q）可以分期、可以协商；约束不可以。
@@ -40,14 +40,14 @@
 
 ## C5 Transcript 只读
 
-- **约束**：不得改写、删除、迁移或重新生成 Claude Code 的 JSONL Transcript；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。
-- **为什么**：Transcript 是 Claude Code CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。
-- **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture；删除后 transcript 文件仍在。
-- **例外**：无。
+- **约束**：不得改写、删除、迁移或重新生成任何 CLI 的 JSONL Transcript（Claude Code / Codex rollout）；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。Codex 发现只读锁文件（`thread-writer-locks`）与 rollout，不创建、不删除、不改写 transcript、锁文件或 rollout；`$CODEX_HOME` 下唯一获准的写入是 ADR-0012 §8 兜底方案的 `hooks.json` 合并（环境变量守卫、可卸载，见 DESIGN §10.2b），不得改变普通终端 `codex` 的行为。
+- **为什么**：Transcript 是 CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。
+- **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture；删除后 transcript 文件仍在；`hooks.json` 仅新增/移除本适配器的环境变量守卫条目。
+- **例外**：仅 ADR-0012 §8 的 `hooks.json` 环境变量守卫合并（见上）；其余无。
 
 ## C6 Hooks 不得阻塞 TUI
 
-- **约束**：Hook 回调必须有超时；失败、超时、未授权只降级侧栏状态，不得阻塞输入/输出或让 TUI 卡住。
+- **约束**：Hook 回调必须有超时；失败、超时、未授权只降级侧栏状态，不得阻塞输入/输出或让 TUI 卡住。hooks 安装失败、用户尚未信任 Codex hooks 或注入不可用时，会话仍须创建并运行（降级状态），不得因 hooks 阻塞创建。
 - **为什么**：Web 侧故障不能影响真实 TUI 的交互。
 - **验证**：故障注入（超时、500、拒绝连接）；TUI 仍可输入；超时测试。
 - **例外**：无。
@@ -82,9 +82,9 @@
 
 ## C11 测试边界
 
-- **约束**：自动化测试不启动真实 `claude`；用 fake PTY/tmux 与 fixture JSONL；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
-- **为什么**：真实 Claude 启动慢、有副作用、依赖登录；CI 不可重复。
-- **验证**：CI 不调用真实 `claude`；手工验收清单；测试标记符合上游 `docs/testing.md`。
+- **约束**：自动化测试不启动真实 CLI（`claude` / `codex`）；用 fake PTY/tmux 与 fixture JSONL/rollout；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
+- **为什么**：真实 CLI 启动慢、有副作用、依赖登录；CI 不可重复。
+- **验证**：CI 不调用真实 `claude` / `codex`；手工验收清单；测试标记符合上游 `docs/testing.md`。
 - **例外**：无。
 
 ## C12 平台范围
@@ -96,7 +96,7 @@
 
 ## C13 TUI 是唯一的 Session 形态
 
-- **约束**：只有 TUI Session 与只读外部终端对话；不存在 Session kind、SDK 会话、OpenCode Engine、composer/聊天时间线、handoff。共享功能也不得退回 SDK 驱动。
+- **约束**：只有 TUI Session 与只读外部终端对话；不存在 Session kind、SDK 会话、OpenCode Engine、composer/聊天时间线、handoff。TUI Session 可跑在多个 TUI CLI 上（Claude Code / Codex，ADR-0012），经 `CliAdapter` 适配；CLI 不是 Engine。共享功能也不得退回非 TUI 驱动（SDK、`codex exec --json`、app-server 等）。
 - **为什么**：SDK 会话看不到 TUI 内置命令；维护两条会话路径成本高且违背本 fork 目标（ADR-0011）。
-- **验证**：依赖与协议检查（无 `@anthropic-ai/claude-agent-sdk`、无 `session.prompt`/`/opencode.*`）；验收只走 TUI；代码评审禁止 SDK 引擎/composer 与双列表。
+- **验证**：依赖与协议检查（无 `@anthropic-ai/claude-agent-sdk`、无 `session.prompt`/`/opencode.*`、无非 TUI 的 Codex 驱动）；验收只走 TUI；代码评审禁止 SDK 引擎/composer 与双列表，UI/manager 不得按 CLI 名分支（只读能力表）。
 - **例外**：无。

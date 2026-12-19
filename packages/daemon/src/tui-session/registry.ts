@@ -8,6 +8,7 @@
 //   characters (0600 here and in the settings file). REGISTRY_VERSION stays 1: the field is additive, an older daemon drops
 //   unknown fields and its rows still load; hooks then fail and the sidebars degrade (acceptable on downgrade).
 import { chmodSync, readFileSync, renameSync, statSync } from "node:fs";
+import { isCliName, type CliName } from "@claude-ui/protocol";
 import { UUID } from "../transcript-reader.ts";
 import { createJsonFile } from "../json-file.ts";
 
@@ -17,10 +18,15 @@ export type TuiSessionState = "running" | "exited";
 const HOOK_TOKEN = /^[0-9a-f]{64}$/;
 
 /** One persisted row (DESIGN section 5's metadata): the tmux name is derived (`ccui_<sessionId>`), never stored twice. */
+/** Pre-GH-50 persisted key: read only to migrate old registry files on load; never written back. */
+const LEGACY_CLAUDE_SESSION_ID = "claudeSessionId";
+
 export type TuiMeta = {
   sessionId: string;
-  /** The reconciled Claude Session ID (transcript reality, Q5), the `--resume` target of a restart. */
-  claudeSessionId: string;
+  /** The CLI that owns this Session (`claude` or `codex`); old rows without one load as `claude`. */
+  cli: CliName;
+  /** The reconciled CLI Session ID (transcript reality, Q5), the `--resume` target of a restart. */
+  cliSessionId: string;
   name: string;
   cwd: string;
   /** Epoch ms; the anchor of the transcript probe's floor and of the 7-day prune. */
@@ -47,11 +53,16 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.sessionId !== "string" || !UUID.test(r.sessionId)) return undefined;
-  if (typeof r.claudeSessionId !== "string" || !UUID.test(r.claudeSessionId)) return undefined;
+  // Old records have no cli: they belong to Claude. Any other value must be a known CLI.
+  const cli = r.cli === undefined ? "claude" : isCliName(r.cli) ? r.cli : undefined;
+  if (!cli) return undefined;
+  // GH-50 migration: old records carry claudeSessionId; a new cliSessionId wins over a stale legacy key.
+  const cliSessionId = r.cliSessionId ?? r[LEGACY_CLAUDE_SESSION_ID];
+  if (typeof cliSessionId !== "string" || !UUID.test(cliSessionId)) return undefined;
   if (typeof r.name !== "string" || typeof r.cwd !== "string") return undefined;
   if (!isNum(r.createdAt)) return undefined;
   if (r.state !== "running" && r.state !== "exited") return undefined;
-  const out: TuiMeta = { sessionId: r.sessionId, claudeSessionId: r.claudeSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
+  const out: TuiMeta = { sessionId: r.sessionId, cli, cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
   // An invalid token is dropped, the row kept (hooks regenerate on the next reconcile; the session is unaffected).
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;
   // M3: only the literal true marks a user title; any other value is dropped and the row kept.
@@ -65,8 +76,8 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
 };
 
 /** The persisted fields of a record (runtime state — listeners, pollers, the ring — never reaches the file). */
-export const metaOf = (r: Pick<TuiMeta, "sessionId" | "claudeSessionId" | "name" | "cwd" | "createdAt" | "state"> & { exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiMeta => {
-  const out: TuiMeta = { sessionId: r.sessionId, claudeSessionId: r.claudeSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
+export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiMeta => {
+  const out: TuiMeta = { sessionId: r.sessionId, cli: r.cli, cliSessionId: r.cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
   if (r.exitCode !== undefined) out.exitCode = r.exitCode;
   if (r.exitedAt !== undefined) out.exitedAt = r.exitedAt;
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;
@@ -99,6 +110,8 @@ const keepAside = (file: string, suffix: string) => {
  */
 export function createRegistry({ file, now = Date.now }: { file?: string | undefined; now?: () => number }) {
   let prepared = false;
+  /** A legacy file (claudeSessionId or no cli) is rewritten in the new shape on the first read (GH-50). */
+  let legacy = false;
   /** Before the first read: 0600 a copied file, and set aside a corrupt or newer-daemon file before it is parsed. */
   const prepare = () => {
     if (prepared || !file) return void (prepared = true);
@@ -107,10 +120,17 @@ export function createRegistry({ file, now = Date.now }: { file?: string | undef
       if ((statSync(file).mode & 0o777) !== 0o600) chmodSync(file, 0o600);
     } catch {} // missing: created 0600 by the first save
     try {
-      const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
-      const v = (raw as { version?: unknown } | null)?.version;
+      const raw = JSON.parse(readFileSync(file, "utf8")) as { version?: unknown; sessions?: unknown } | null;
+      const v = raw?.version;
       // Missing version is M1's own format (the plan: treat as 1): not renamed.
       if (v !== undefined && v !== REGISTRY_VERSION) keepAside(file, `v${String(v).replace(/[^0-9]/g, "") || "unknown"}.bak`);
+      else if (Array.isArray(raw?.sessions)) {
+        legacy = raw.sessions.some((s) => {
+          if (!s || typeof s !== "object") return false;
+          const r = s as Record<string, unknown>;
+          return r.cli === undefined || LEGACY_CLAUDE_SESSION_ID in r || !("cliSessionId" in r);
+        });
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
       // Only invalid JSON is kept aside (createJsonFile's parse then starts empty); an unreadable file (EACCES) is not moved.
@@ -119,7 +139,18 @@ export function createRegistry({ file, now = Date.now }: { file?: string | undef
   };
   const json = createJsonFile<TuiRegistryData>(file, parseRegistry, "TUI session registry");
   return {
-    get: (): TuiRegistryData => (prepare(), json.get()),
+    get: (): TuiRegistryData => {
+      prepare();
+      const data = json.get();
+      if (legacy && file) {
+        // Best effort: a failed migration save keeps the normalized rows in memory and retries on the next read.
+        try {
+          json.change(() => {});
+          legacy = false;
+        } catch {}
+      }
+      return data;
+    },
     /** Applies `fn` to the latest data and saves; a failed save throws, the change stays in memory. */
     change: (fn: (d: TuiRegistryData) => void) => {
       prepare();

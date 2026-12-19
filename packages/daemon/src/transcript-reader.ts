@@ -6,6 +6,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { TranscriptMessage } from "@claude-ui/protocol";
+import type { CliTranscriptInfo } from "./cli/adapter.ts";
 import { parseJsonl } from "./transcript.ts";
 
 /** A Claude session id is a UUID: it becomes a transcript file name, so only this shape does. */
@@ -31,20 +32,7 @@ export const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homed
 export const defaultProjectsDir = () => join(claudeConfigDir(), "projects");
 
 /** One transcript's metadata, as the session list needs it. */
-export type TranscriptInfo = {
-  sessionId: string;
-  summary: string;
-  lastModified: number;
-  fileSize?: number;
-  customTitle?: string;
-  firstPrompt?: string;
-  gitBranch?: string;
-  cwd?: string;
-  tag?: string;
-  createdAt?: number;
-  /** Path of the file this metadata came from (the reader's own addition). */
-  filePath?: string;
-};
+export type TranscriptInfo = CliTranscriptInfo;
 
 /** Bytes read from each end of a transcript for its metadata (same window the CLI SDK used). */
 export const END_BYTES = 64 * 1024;

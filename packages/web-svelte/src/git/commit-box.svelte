@@ -41,8 +41,10 @@
     onCommitted?: () => void;
     /** Rollback of the checked rows' paths (the panel opens the dialog). */
     onRollback?: (paths: string[]) => void;
+    /** Why commit message generation is unavailable for the session's CLI (GH-54); undefined = available. */
+    generateGap?: string;
   };
-  let { client, cwd, exact, repoName, project, rows, checked, onChecked, base, onCommitted, onRollback }: Props = $props();
+  let { client, cwd, exact, repoName, project, rows, checked, onChecked, base, onCommitted, onRollback, generateGap }: Props = $props();
 
   const op = remoteOp(() => cwd);
   const running = $derived(op.current.running);
@@ -201,18 +203,34 @@
       data-testid="commit-message"
       data-part="commit-message"
     ></textarea>
-    <Button
-      size="icon"
-      variant="ghost"
-      class="absolute top-0.5 right-0.5 size-11 md:size-7"
-      disabled={writing ? false : paths.length === 0 || busy}
-      onclick={writing ? stopWriting : generate}
-      aria-label={writing ? t("files.changes.generateStop") : generateLabel}
-      title={writing ? t("files.changes.generateStop") : generateLabel}
-      data-testid="commit-generate"
-    >
-      {#if writing}<SquareIcon class="size-3.5 animate-pulse" />{:else}<SparklesIcon class="size-4" />{/if}
-    </Button>
+    {#if generateGap}
+      <!-- GH-54: a CLI without commit message generation keeps the control disabled, with the reason as its title. -->
+      <Button
+        size="icon"
+        variant="ghost"
+        class="absolute top-0.5 right-0.5 size-11 cursor-default opacity-50 md:size-7"
+        disabled
+        aria-disabled="true"
+        aria-label={`${t("files.changes.generate")}: ${generateGap}`}
+        title={generateGap}
+        data-testid="commit-generate"
+      >
+        <SparklesIcon class="size-4" />
+      </Button>
+    {:else}
+      <Button
+        size="icon"
+        variant="ghost"
+        class="absolute top-0.5 right-0.5 size-11 md:size-7"
+        disabled={writing ? false : paths.length === 0 || busy}
+        onclick={writing ? stopWriting : generate}
+        aria-label={writing ? t("files.changes.generateStop") : generateLabel}
+        title={writing ? t("files.changes.generateStop") : generateLabel}
+        data-testid="commit-generate"
+      >
+        {#if writing}<SquareIcon class="size-3.5 animate-pulse" />{:else}<SparklesIcon class="size-4" />{/if}
+      </Button>
+    {/if}
   </div>
   {#if writeError}
     <p role="alert" class="text-destructive text-xs" data-testid="commit-generate-error">

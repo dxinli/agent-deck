@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PermissionCard, SessionInfo, TuiAttachResult, TuiImageResult } from "@claude-ui/protocol";
   import { tuiTerminalId } from "@claude-ui/protocol";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
   import type { Client } from "@/files/terminal-panel.types.ts";
@@ -96,6 +97,9 @@
     });
   /** `[Image #N]` hover preview: the daemon answers the Claude CLI's pasted image of this session; any failure: no preview. */
   const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
+  /** GH-54: image paste (`[Image #N]` and pasted files) is a Claude-only capability; a CLI whose table lacks it gets neither. */
+  const imagePasteGap = $derived(gapReason(s.capabilities, "imagePaste"));
+  const onImagePreview = $derived(imagePasteGap ? undefined : imageSrc);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
       client.request({ type: "terminal.input", terminalId: termId, data: part }).then(
@@ -106,6 +110,7 @@
   /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then its LOCAL PATH is typed into the
    *  terminal input as a Claude Code file reference. The screen is never parsed (C2): the path is the browser's own data. */
   const attachFiles = async (files: File[]) => {
+    if (imagePasteGap) return; // GH-54: a CLI without image paste takes no pasted/dropped files
     if (!onUpload || !files.length || !running || status !== "connected") return;
     for (const file of files) {
       try {
@@ -230,7 +235,7 @@
       ctrlLatched={ctrlLatched}
       onCtrlConsumed={() => (ctrlLatched = false)}
       shiftEnterNewline
-      {imageSrc}
+      imageSrc={onImagePreview}
     />
     {#if tuiState?.state !== "exited"}
       <TuiMobileKeys

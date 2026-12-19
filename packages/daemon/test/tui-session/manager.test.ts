@@ -2,12 +2,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS, type ServerMessage, type SessionListItem } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 /** A transcript file of `id` in `cwd`: what the resume probe looks for. */
 const writeTranscript = (projectsDir: string, cwd: string, id: string) => {
@@ -29,7 +30,7 @@ const recording = (stdout = "") => {
 };
 
 const REAL = mkdtempSync(join(tmpdir(), "tui-real-"));
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-mgr-"));
   const dir2 = mkdtempSync(join(tmpdir(), "tui-mgr2-"));
   const broadcasts: ServerMessage[] = [];
@@ -45,7 +46,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     kill: () => {},
   };
   const ptyDeaths = { x: [] as ((code: number) => void)[] };
-  const base: TuiManagerOptions = {
+  const base: ClaudeTestManagerOptions = {
     socket: join(dir, "tmux.sock"),
     configFile: join(dir, "tmux.conf"),
     stateDir: dir,
@@ -58,7 +59,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
     writeMaster: (_fd, chunk) => ((pty.writes.push(chunk), chunk.length)),
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
   };
-  const mgr = createTuiManager({ ...base, ...o });
+  const mgr = createTuiManager(withClaudeCli({ ...base, ...o }));
   return { mgr, calls: recording().calls, broadcasts, pty, dir, ptyDeaths };
 };
 
@@ -68,7 +69,7 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
     const { mgr } = setup({ run: r.run });
     const resume = "aaaaaaaa-1111-2222-3333-444444444444";
     const created = await mgr.create({ cwd: REAL, name: "resumed", resumeSessionId: resume });
-    expect(created).toMatchObject({ session: { claudeSessionId: resume, state: "idle" } });
+    expect(created).toMatchObject({ session: { cliSessionId: resume, state: "idle" } });
     const start = r.calls.find((c) => c.includes("new-session"))!;
     const script = start[start.length - 1]!;
     expect(script).toContain("--resume");
@@ -291,7 +292,21 @@ describe("the persisted registry (M1)", () => {
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     const id = (created as { session: { id: string } }).session.id;
     expect(statSync(join(dir, "tui-sessions.json")).mode & 0o777).toBe(0o600);
-    expect(registryOf(dir)).toEqual([{ sessionId: id, claudeSessionId: expect.any(String), name: "demo", cwd: REAL, createdAt: expect.any(Number), state: "running" }]);
+    expect(registryOf(dir)).toEqual([{ sessionId: id, cli: "claude", cliSessionId: expect.any(String), name: "demo", cwd: REAL, createdAt: expect.any(Number), state: "running" }]);
+  });
+
+  it("persists the CLI tag and cliSessionId on creation and lists them with the adapter's capability flags", async () => {
+    const { mgr, dir } = setup();
+    const created = await mgr.create({ cwd: REAL, name: "demo" });
+    const session = (created as { session: SessionListItem }).session;
+    expect(session.cli).toBe("claude");
+    expect(session.cliSessionId).toEqual(expect.any(String));
+    expect(Object.keys(session.capabilities).sort()).toEqual([...CLI_CAPABILITY_KEYS].sort());
+    for (const key of CLI_CAPABILITY_KEYS) expect(session.capabilities[key], key).toEqual({ supported: true });
+    const [row] = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
+    expect(row).toMatchObject({ cli: "claude", cliSessionId: session.cliSessionId });
+    expect(row).not.toHaveProperty("claudeSessionId");
+    expect(mgr.list()).toContainEqual(expect.objectContaining({ id: session.id, cli: "claude", cliSessionId: session.cliSessionId, capabilities: session.capabilities }));
   });
 
   it("a pane_dead exit persists state exited with its exit code; the poll's display-message reads pane_dead as 0/1", async () => {
@@ -468,8 +483,8 @@ describe("empty terminal rows disappear", { tags: ["regression"] }, () => {
     const projectsDir = mkdtempSync(join(tmpdir(), "tui-kept-projects-"));
     const { mgr, broadcasts } = setup({ projectsDir });
     const created = await mgr.create({ cwd: REAL, name: "kept" });
-    const session = (created as { session: { id: string; claudeSessionId: string } }).session;
-    writeTranscript(projectsDir, REAL, session.claudeSessionId);
+    const session = (created as { session: { id: string; cliSessionId: string } }).session;
+    writeTranscript(projectsDir, REAL, session.cliSessionId);
     broadcasts.length = 0;
     await mgr.closeSession(session.id);
     await new Promise((r) => setTimeout(r, 100));

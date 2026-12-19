@@ -994,6 +994,9 @@ export default {
   "tui.mode": "TUI",
   "tui.launchTitle": "New TUI session",
   "tui.launchHint": "Runs on this machine only, in {place}.",
+  "tui.cliLabel": "CLI",
+  "tui.cli.claude": "Claude Code",
+  "tui.cli.codex": "Codex",
   "tui.closed": "Session closed; Resume continues it.",
     "tui.resumeBusy": "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI.",
   "tui.resumeMissing": "No transcript of that conversation in this folder.",
@@ -1020,4 +1023,13 @@ export default {
   "tui.hubOnlyProject": "TUI sessions run on this machine only",
   "tui.keyCtrl": "Ctrl (next key)",
   "tui.keyCtrlC": "Copy or interrupt",
+  // CLI capability gaps (GH-54): Claude-only controls hidden or disabled for a CLI whose support table lacks them.
+  "tui.capabilityGaps": "Not available with {cli}",
+  "tui.capabilityGap.accountSwitch": "Claude account switching",
+  "tui.capabilityGap.configDialogs": "Claude configuration dialogs (MCP, plugins, skills)",
+  "tui.capabilityGap.commitMessage": "Commit message generation",
+  "tui.capabilityGap.interactiveCommands": "Interactive commands",
+  "tui.capabilityGap.imagePaste": "Image paste",
+  "tui.capabilityGap.contextMeter": "Context meter",
+  "tui.capabilityGapGeneric": "Not available for this CLI",
 } as const;

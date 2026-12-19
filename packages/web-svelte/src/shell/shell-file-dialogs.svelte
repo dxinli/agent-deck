@@ -1,6 +1,7 @@
 <script lang="ts">
   // The `overlays` part 4 (App.tsx 5067-5106): the popup viewer and the file dialog, mounted from their first open.
   import type { GitRepo } from "@claude-ui/protocol";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import { projectOf } from "@web/sessions.ts";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import { useApp } from "./app-context.ts";
@@ -13,6 +14,8 @@
   const shown = $derived(app.ws.shown);
   const vcwd = $derived(viewer?.cwd ?? shown?.cwd);
   const dcwd = $derived(dlg?.owner?.cwd ?? pn.panelTarget?.cwd);
+  // GH-54: the viewer's Changes view gates commit message generation by the shown Session's capabilities.
+  const generateGap = $derived(gapReason(shown?.capabilities, "commitMessage"));
 </script>
 
 {#if (viewer || shown) && client && vcwd}
@@ -28,6 +31,7 @@
       repos: vcwd === pn.panelCwd ? pn.repoList : undefined,
       ignoreSubmodules: app.conn.ignoreSubmodules,
       project: projectOf(vcwd, app.conn.worktrees),
+      ...(generateGap && { generateGap }),
       onClose: () => (pn.viewer = undefined),
       onOpenInEditor: (p: string, line?: number) => ((pn.viewer = undefined), (pn.openFile = { path: p, line, focus: true }), pn.reveal("files")),
       onOpenInTab: (p: string) => {

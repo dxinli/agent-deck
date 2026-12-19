@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => {
@@ -13,6 +14,7 @@ vi.mock("@web/client.ts", async (orig) => {
 
 const NOW = 1_000_000_000_000;
 const base = (id: string, title: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({
+  ...TEST_CLI_FIELDS,
   id,
   cwd: "/p/demo",
   state: "idle",
@@ -188,7 +190,7 @@ describe("TUI actions in the shell", () => {
 describe("External terminal conversation rows", () => {
   const EXTERNAL = "44444444-4444-4444-4444-444444444444";
   const CREATED = "55555555-5555-5555-5555-555555555555";
-  const externalRow = (state: "exited" | "running"): SessionListItem => base(EXTERNAL, "Tailscale", { external: true, claudeSessionId: EXTERNAL, state, transcript: true, terminalId: undefined });
+  const externalRow = (state: "exited" | "running"): SessionListItem => base(EXTERNAL, "Tailscale", { external: true, cliSessionId: EXTERNAL, state, transcript: true, terminalId: undefined });
   const clickRow = (id: string) => {
     rowEl(id)!.click();
     flushSync();
@@ -206,6 +208,19 @@ describe("External terminal conversation rows", () => {
     expect(asks().some((m) => m.type === "tui.create")).toBe(false);
     await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy(), { timeout: 3000 });
     expect(document.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
+  });
+
+  it("Codex external row: Continue in TUI adopts with the row's own CLI (codex), not the global default", async () => {
+    const codexExt = base(EXTERNAL, "Codex external", { external: true, cli: "codex", cliSessionId: EXTERNAL, state: "exited", transcript: true, terminalId: undefined });
+    const created = base(CREATED, "Codex external", { cli: "codex", state: "running" });
+    replies["session.list"] = { sessions: [codexExt], projects: ["/p/demo"] };
+    replies["tui.create"] = { session: created };
+    page = renderApp();
+    await settle();
+    clickRow(codexExt.id);
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Codex external", cli: "codex", resumeSessionId: EXTERNAL, userTitle: true })]);
   });
 
   it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
@@ -226,7 +241,7 @@ describe("External terminal conversation rows", () => {
     clickRow(ext.id);
     await settle(0);
     expect(asks().filter((m) => m.type === "tui.create")).toEqual([
-      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", resumeSessionId: EXTERNAL, userTitle: true }),
+      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", cli: "claude", resumeSessionId: EXTERNAL, userTitle: true }),
     ]);
     expect(location.hash).not.toBe(`#${ext.id}`);
     expect(document.querySelector(`[data-tab-id="${ext.id}"]`)).toBeFalsy();

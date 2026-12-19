@@ -20,7 +20,7 @@
 ## 3. 用户与环境
 
 - 一名操作者；单机。
-- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
+- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
 - 客户端：Windows 浏览器、手机浏览器；经 Tailscale 访问。
 - 服务：本 fork 的 daemon（Node/TS，TUI-only），单进程。
 
@@ -57,8 +57,8 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 
 ### R5 语义旁路与只读 Transcript
 
-- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。
-- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。
+- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求与图片，权限卡仅由实时 hook 生成）。
+- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
 - 约束：C2、C5、C6。
@@ -98,6 +98,7 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 
 端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新。
 - `claude` 从 `PATH` 解析（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
+- `codex` 从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 覆盖）；找不到时报 `codex_missing`；启动前检查版本与 hooks baseline；适配器只启动交互式 TUI（无 `codex exec --json`/app-server/ACP）。
 - 验收：A5、A6。
 - 约束：C12。
 
@@ -116,7 +117,7 @@ daemon 只含 TUI 会话路径：删除 Claude Agent SDK 会话引擎、OpenCode
 
 ### R13 标题、状态与注意力
 
-Session 标题来自 Transcript（首条人类 prompt 或上游规则）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
+Session 标题来自 Transcript（Claude 取首条人类 prompt 或上游规则；Codex 先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，回退首条人类 prompt，再回退目录名）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
 - 验收：A2、A7。
 - 约束：C2、C5、C6。
 

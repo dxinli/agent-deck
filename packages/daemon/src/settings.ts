@@ -2,9 +2,9 @@
 // A new setting = a field in `Settings`, `DEFAULTS` and `CHECKS`; the store, the wire messages and the dialog's patch need no change.
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
-import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
+import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -59,7 +59,7 @@ const overrideText = (c: Check) => (v: unknown) => v !== "" && c.valid(v);
 /** One Project's overrides: only known fields, each under the rule of its global setting for a new value, an empty string is not a value (unset = absent). */
 const overridesOk = (o: unknown): o is ProjectOverrides => {
   if (!isObj(o)) return false;
-  const fields: Record<string, (v: unknown) => boolean> = { account: CHECKS.claude.account.valid };
+  const fields: Record<string, (v: unknown) => boolean> = { account: CHECKS.claude.account.valid, cli: CHECKS.sessions.defaultCli.valid };
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
     commitMessage: { model: overrideText(CHECKS.git.commitMessageModel) },
     history: { enabled: CHECKS.history.enabled.valid },
@@ -99,6 +99,7 @@ function storedOverride(o: unknown): ProjectOverrides | undefined {
   if (!isObj(o)) return undefined;
   const out: Record<string, unknown> = {};
   if (o.account !== undefined && CHECKS.claude.account.valid(o.account)) out.account = o.account;
+  if (o.cli !== undefined && CHECKS.sessions.defaultCli.valid(o.cli)) out.cli = o.cli;
   if (isObj(o.commitMessage) && o.commitMessage.model !== undefined && overrideText(CHECKS.git.commitMessageModel)(o.commitMessage.model)) out.commitMessage = { model: o.commitMessage.model };
   if (isObj(o.history) && typeof o.history.enabled === "boolean") out.history = { enabled: o.history.enabled };
   if (isObj(o.jira)) {
@@ -161,6 +162,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     template: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f]/.test(v), label: "Branch template", rule: "1 to 200 characters" },
     jql: { valid: (v) => typeof v === "string" && v.length <= 2000 && !/[\0-\x08\x0b-\x1f]/.test(v), label: "Ticket filter", rule: "JQL of at most 2000 characters" },
   },
+  sessions: { defaultCli: { valid: isCliName, label: "Default CLI", rule: `one of ${CLI_NAMES.join(", ")}` } },
   git: {
     autoRepositoryDetection: { valid: (v) => (AUTO_REPOSITORY_DETECTION as readonly unknown[]).includes(v), label: "Auto repository detection", rule: `one of ${AUTO_REPOSITORY_DETECTION.join(", ")}` },
     repositoryScanIgnoredFolders: strings("Repository scan ignored folders", (s) => !/[\\/]/.test(s), "at most 50 folder names (no / or \\) of at most 260 characters"),
@@ -200,6 +202,7 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   // The Claude account is Hub-local (a token account id is unknown to the Side, "cli" would change its login).
   claude: "hub",
   history: "synced",
+  sessions: "synced",
   jira: "synced",
   git: "synced",
   // The start options of this machine's claude-ui (a later manual start there would use them).
@@ -276,12 +279,14 @@ export function parseSettings(raw: unknown): Settings {
  * is accepted and never stored; a stored one is dropped on the next write.
  */
 const REMOVED: Record<string, string[]> = {
+  // Old SDK-era session fields stay accepted as no-ops; the section itself now holds `defaultCli`.
+  sessions: ["engine", "defaultMode"],
   git: ["repositoryScanMaxDepth", "detectSubmodulesLimit", "openRepositoryInParentFolders", "commitMessageWarm", "commitMessageEngine", "commitMessageOpenCodeModel"],
   launcher: ["allowBypass"],
   projects: ["lastUsed"],
 };
 /** Removed top-level sections (ADR-0011): accepted and ignored in a patch, dropped on read and on the next save. */
-const REMOVED_SECTIONS = new Set(["orchestration", "sessions", "opencode", "usageLimit", "focus", "chrome", "chat", "terminalAccess", "inlineTask", "fork", "back", "discussion"]);
+const REMOVED_SECTIONS = new Set(["orchestration", "opencode", "usageLimit", "focus", "chrome", "chat", "terminalAccess", "inlineTask", "fork", "back", "discussion"]);
 
 /** The first problem of a patch (unknown section or field, wrong value), or undefined. */
 export function checkPatch(patch: unknown): string | undefined {

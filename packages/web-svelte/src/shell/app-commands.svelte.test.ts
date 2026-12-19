@@ -2,13 +2,14 @@
 // Palette, quick open and prefix hint of the whole shell (reduced port of packages/web/src/app.test.tsx 134-297). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { press, renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
+import { press, renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const A = "11111111-2222-3333-4444-555555555555";
-const item = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
+const item = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
 
 let page: ReturnType<typeof renderApp>;
 
@@ -49,5 +50,47 @@ describe("commands", () => {
   it("the settings button opens the Settings dialog", async () => {
     document.querySelector<HTMLElement>('[data-testid="open-settings"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), { timeout: 5000 });
+  });
+
+  it("a CLI without config dialogs shows them disabled in the palette with the reason, and opens none (GH-54)", async () => {
+    replies["session.list"] = { sessions: [{ ...item(A, "Alpha"), cli: "codex", capabilities: TEST_GAP_CAPABILITIES }], projects: ["/p/demo"] };
+    page.unmount();
+    page = renderApp();
+    await settle();
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"]`);
+    // The palette lists the three Claude config dialogs, disabled with the daemon's reason.
+    for (const id of ["mcp.open", "skills.open", "plugins.open"]) {
+      const el = row(id);
+      expect(el, id).not.toBeNull();
+      expect(el!.getAttribute("aria-disabled"), id).toBe("true");
+      expect(el!.textContent, id).toContain("configDialogs is not supported by this CLI");
+    }
+    // Choosing a disabled row opens no dialog and sends no mcp.list request.
+    row("mcp.open")!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="mcp-dialog"]')).toBeNull();
+    expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
+  });
+
+  it("a Codex-default new-session tab disables the config-dialog palette rows with the reason (GH-54)", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" } } };
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], cliCapabilities: TEST_CLI_CAPABILITIES };
+    page.unmount();
+    location.hash = "#new";
+    page = renderApp();
+    await settle();
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"]`);
+    for (const id of ["mcp.open", "skills.open", "plugins.open"]) {
+      const el = row(id);
+      expect(el, id).not.toBeNull();
+      expect(el!.getAttribute("aria-disabled"), id).toBe("true");
+      expect(el!.textContent, id).toContain("configDialogs is not supported by this CLI");
+    }
+    row("mcp.open")!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="mcp-dialog"]')).toBeNull();
+    expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
   });
 });

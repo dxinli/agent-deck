@@ -1004,6 +1004,9 @@ export default {
   "tui.startSession": "Bắt đầu phiên TUI",
   "tui.launchTitle": "Phiên TUI mới",
   "tui.launchHint": "Chỉ chạy trên máy này, trong {place}.",
+  "tui.cliLabel": "CLI",
+  "tui.cli.claude": "Claude Code",
+  "tui.cli.codex": "Codex",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Bản ghi",
   "tui.transcript.unavailable": "Không có bản ghi; terminal không bị ảnh hưởng.",
@@ -1022,5 +1025,13 @@ export default {
   "tui.hubOnlyProject": "Phiên TUI chỉ chạy trên máy này",
   "tui.keyCtrl": "Ctrl (phím kế tiếp)",
   "tui.keyCtrlC": "Sao chép hoặc ngắt",
+  "tui.capabilityGaps": "Không khả dụng với {cli}",
+  "tui.capabilityGap.accountSwitch": "Đổi tài khoản Claude",
+  "tui.capabilityGap.configDialogs": "Hộp thoại cấu hình Claude (MCP, plugin, skill)",
+  "tui.capabilityGap.commitMessage": "Tạo nội dung commit",
+  "tui.capabilityGap.interactiveCommands": "Lệnh tương tác",
+  "tui.capabilityGap.imagePaste": "Dán ảnh",
+  "tui.capabilityGap.contextMeter": "Đồng hồ ngữ cảnh",
+  "tui.capabilityGapGeneric": "Không khả dụng với CLI này",
 } satisfies Partial<Messages>;
 

@@ -24,7 +24,7 @@
    - 启动时删除废弃的 `transcript-kinds.json` 与 `sessions.json`；旧 `settings.json` 中被删字段读取时忽略、保存时丢弃；
    - 不写、不删、不改写任何 Claude transcript（C5）；
    - 没有 TUI 记录的 transcript（包括以前 SDK 产生的）一律作为**外部终端对话**行出现在唯一会话列表：只读、可查看 transcript/图片；未被活跃 CLI 持有时可 **Continue in TUI** 接管；不能 rename/delete/restart/close。
-5. **协议按 TUI-only 清理**（字段可变）：删除 `mode: "sdk" | "tui"`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`，`tuiState` 并入统一状态 `running/needs_input/idle/exited`，`externalTui` 更名为 `external`；保留 `claudeSessionId`、`title`、`lastActivity`、`transcript`、`terminalId`。删除 `tui.handoff`、`session.rename/delete/archive` 与全部 SDK 专属消息/事件；唯一列表由图 `session.list` 提供；只读 Transcript 渲染继续用 `Part` 模型与 `tui.transcript`。
+5. **协议按 TUI-only 清理**（字段可变）：删除 `mode: "sdk" | "tui"`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`，`tuiState` 并入统一状态 `running/needs_input/idle/exited`，`externalTui` 更名为 `external`；保留 `cliSessionId`、`title`、`lastActivity`、`transcript`、`terminalId`。删除 `tui.handoff`、`session.rename/delete/archive` 与全部 SDK 专属消息/事件；唯一列表由图 `session.list` 提供；只读 Transcript 渲染继续用 `Part` 模型与 `tui.transcript`。
 6. **自写 transcript 读取层**：新增只读本地模块替代 SDK 的 `listSessions` / `getSessionInfo` / `getSessionMessages` / `listSubagents` / `getSubagentMessages`，覆盖列表扫描（head/tail 元数据、增量 patch）、主链拼接、锚点分页、子代理 `subagents/agent-*.jsonl`、图片引用、`resumeTarget`/外部行探测；不做 rename/delete/fork/tag/archive 写操作；删除 `session-scan` 的 SDK worker。
 7. **Claude CLI 来源**：从 `PATH` 解析 `claude`（保留 `CLAUDE_UI_CLAUDE_BIN` 覆盖）；版本显示/更新使用该二进制；找不到时报 `claude_missing`；不再通过 SDK 平台包内置 CLI。
 8. **外围功能**：

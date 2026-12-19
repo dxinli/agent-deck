@@ -21,7 +21,7 @@ describe("SessionStart", () => {
     expect(next.live).toBe("idle");
     expect(next.activity).toBe("started");
     expect(next.card).toBeUndefined();
-    expect(effect.adopt).toEqual({ claudeSessionId: "s-new", transcriptPath: "/t.jsonl" });
+    expect(effect.adopt).toEqual({ cliSessionId: "s-new", transcriptPath: "/t.jsonl" });
     expect(effect.resolveCard).toEqual({ cardId: "old", decision: "timeout" });
     expect(effect.state).toBe("idle");
     expect(effect.exited).toBeUndefined();
@@ -31,7 +31,7 @@ describe("SessionStart", () => {
     const { next, effect } = run(initialHookState(), ev("SessionStart", { source: "clear", sessionId: "s2", transcriptPath: "/t2.jsonl", cwd: "/repo/slug" }));
     expect(next.live).toBe("idle");
     expect(next.activity).toBe("cleared");
-    expect(effect.adopt).toEqual({ claudeSessionId: "s2", transcriptPath: "/t2.jsonl" });
+    expect(effect.adopt).toEqual({ cliSessionId: "s2", transcriptPath: "/t2.jsonl" });
     expect(effect.titleReset).toBe("slug");
     expect(effect.transcriptChanged).toBe(true);
     expect(effect.exited).toBeUndefined();

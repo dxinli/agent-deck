@@ -7,7 +7,7 @@ import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { isPromptImage, tuiTerminalId } from "@claude-ui/protocol";
+import { CLI_NAMES, isCliName, isPromptImage, tuiTerminalId } from "@claude-ui/protocol";
 import { mediaType } from "./media.ts";
 
 export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;
@@ -27,7 +27,8 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     if (!exists) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
     if (isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
     if (msg.resumeSessionId !== undefined && typeof msg.resumeSessionId !== "string") return r.fail("bad_request", "resumeSessionId must be a string");
-    const created = await tui.create({ cwd, name: msg.name, resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }), ...(msg.userTitle === true && { userTitle: true }) });
+    if (msg.cli !== undefined && !isCliName(msg.cli)) return r.fail("bad_request", `cli must be one of ${CLI_NAMES.join(", ")}`);
+    const created = await tui.create({ cwd, name: msg.name, ...(msg.cli !== undefined && { cli: msg.cli }), resume: msg.resume, ...(msg.resumeSessionId !== undefined && { resumeSessionId: msg.resumeSessionId }), ...(msg.userTitle === true && { userTitle: true }) });
     if (created && "code" in created) return r.fail(created.code, created.message);
     // A created session's cwd is a project, so its row shows in session.list.
     addProject(cwd);

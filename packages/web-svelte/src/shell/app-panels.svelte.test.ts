@@ -2,13 +2,14 @@
 // The side panel of the whole shell with a fake daemon (ports of packages/web/src/app.test.tsx 646-895, reduced). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
-const item = (id: string, title: string): SessionListItem => ({ id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
+const item = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
 
 let page: ReturnType<typeof renderApp>;
 

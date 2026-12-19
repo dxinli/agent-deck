@@ -32,15 +32,18 @@
 
 ## 3. 数据模型
 
-- **TUI 记录**：`tui-sessions.json`，带 Session ID、Claude Session ID、cwd、state、`userTitle`、hook token、退出码/退出时间。
-- **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude` 与旧 SDK 时代产生的 transcript）；只读行。
+- **TUI 记录**：`tui-sessions.json`，带 Session ID、CLI（`cli: "claude" | "codex"`）、CLI Session ID（`cliSessionId`，旧记录的 `claudeSessionId` 加载时迁移）、cwd、state、`userTitle`、hook token、退出码/退出时间。
+- **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude`、终端直接运行的 `codex` 留下的 rollout 与旧 SDK 时代产生的 transcript）；只读行。Codex rollout 的外部行带 `cli: "codex"` 与 Codex capability 标记，排除子代理 child rollout；活跃持有者由非阻塞 `flock` 探测（`thread-writer-locks/<id>.lock`），空闲时 Continue in TUI 以 `codex resume -C <recorded-cwd> <id>` 接管，被持有时拒绝 `session_running`。
 - **空会话**：exited 且探测不到 transcript，删除记录（沿用 `transcript-probe.ts` 的 `resumeTarget` 语义）。
 - **废弃文件**：`transcript-kinds.json` 与 `sessions.json` 删除（启动时清理）；旧 `settings.json` 中被删字段读取忽略、保存丢弃。
 - **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；不再通过 SDK 平台包内置。
+- **Codex CLI**：从 `PATH` 解析 `codex`（`CODEX_UI_CODEX_BIN` 覆盖）；启动交互式 TUI，resume 用 `codex resume -C <recorded-cwd> <id>`；版本基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失/不满足分别报 `codex_missing` / `codex_version_unsupported` / `codex_hooks_unsupported`，且不影响 Claude。Codex 新会话 ID 由锁文件与 rollout `session_meta` 后台发现（排除子代理 child rollout，`/clear` 后跟随新 ID），不阻塞创建。Codex 的 Transcript 由只读读取层解析 rollout（消息、工具调用/结果、错误、压缩、子代理），标题先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name` 再回退首条人类 prompt；不写、不改名、不删除 rollout。Codex hooks（GH-52）采用 ADR-0012 兜底：在 `$CODEX_HOME/hooks.json` 合并环境变量守卫的静态 async command（12 个 Codex 事件），共享 `codex-hook.mjs` 桥转发到同一 loopback 端点；每次启动导出 `CODEX_UI_HOOK_SESSION=<sessionId>` 并写 0600 标记，普通终端 `codex` 跳过；删除/清理移除标记与仅属于本适配器的条目。首次需在 Codex “Hooks need review” 信任一次，未信任只降级侧栏。
+- **CLI 选择**：`tui.create` 可带 `cli?: "claude" | "codex"`；解析顺序 Project `cli` 覆盖 → 全局 `sessions.defaultCli`（默认 `claude`）→ `claude`。创建时写入记录的 `cli` 永不改变；旧记录与旧项目默认 `claude`。Continue in TUI 发送外部行的 `cli`。
 - **TUI 协议行**（字段按 TUI-only 清理）：
-  - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`terminalId?`、`external?: true`、`claudeSessionId?`；
+  - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`cli: "claude" | "codex"`、`capabilities`（通用 CLI 能力标记，来自 adapter 支持表）、`terminalId?`、`external?: true`、`cliSessionId?`；
   - `SessionListItem`：另含 `title`、`lastActivity`、`transcript`；
-  - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
+  - `session.list` 结果另含 `cliCapabilities`（按 CLI id 的支持表；GH-54）：新会话启动块、Settings、Project settings 在 Session 创建前按所选/默认 CLI 门控 Claude 专属控件并显示原因。UI 只读能力标记，不按 CLI 名分支。
+  - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
 
 ## 4. 状态与操作
 
@@ -52,14 +55,14 @@
 | 外部终端对话 | 无记录 + transcript，被终端 CLI 持有 | 只读查看 transcript/图片；不可 Attach/Restart/Close/Rename/Delete，不可接管 |
 | 外部终端对话 | 无记录 + transcript，无活跃持有者 | 只读；点击行或 Continue in TUI 可接管为 TUI Session |
 
-`Continue in TUI`：`tui.create { resumeSessionId }` 恢复已有 transcript 为新 TUI Session；成功后生成 TUI 记录，标题由 `userTitle` 管理。没有 Continue in SDK，也没有 handoff。
+`Continue in TUI`：`tui.create { resumeSessionId, cli }` 恢复已有 transcript 为新 TUI Session；成功后生成 TUI 记录，标题由 `userTitle` 管理。没有 Continue in SDK，也没有 handoff。
 
 ## 5. 删除面清单
 
 - **引擎**：`claude-engine.ts`、SDK 会话模型/路由、OpenCode 1/2 引擎（`opencode-*`）、`session-settings.ts`（`sessions.json`）、`session-scan` 的 SDK worker。
 - **能力**：composer、SDK timeline、prompt queue、auto-continue、quick compact/cold cache、orchestration/worker、inline task、aside、discussion、back marks、fork 子代理、终端访问 MCP、daemon MCP server、handoff、归档/标签、模型/命令/config 查询、plan usage/usage ring。
 - **协议**：`session.create/prompt/bash/subscribe/unsubscribe/page/edits/artifacts/media/setModel/setPermissionMode/setEffort/setAgent/interrupt/cancelContinue/enqueue/dequeue/sendQueued/stopSubagent/backgroundShell/allowDenied/localSettingsFile/alwaysAllowDenied/shellOutput/stopShell/quickCompact/rewindPreview/rewind/rename/delete/archive`、`permission.respond`、`question.respond`、`discussion.*`、`aside.*`、`back.*`、`worker.*`、`artifact.preview`、`models.list`、`claude.account.*`、`opencode.*`、`tui.handoff`、`plan_usage`/`account_usage` 事件。
-- **设置（全局与项目覆盖）**：`sessions.defaultMode`、`sessions.coldCacheCompact`、`sessions.engine`、`chat.visualize`、`focus.nextForYou`、`fork.enabled`、`terminalAccess.enabled`、`inlineTask.*`、`usageLimit.autoContinue`、`orchestration.*`、`chrome.enabled`、`opencode.path`、`git.commitMessageEngine`、`git.commitMessageOpenCodeModel`、`git.commitMessageWarm`；项目覆盖 `engine`/`model`/`effort`/`mode`（账号保留）、`inlineTask`、`commitMessage.engine/openCodeModel`。
+- **设置（全局与项目覆盖）**：已删除 `sessions.defaultMode`、`sessions.coldCacheCompact`、`sessions.engine`、`chat.visualize`、`focus.nextForYou`、`fork.enabled`、`terminalAccess.enabled`、`inlineTask.*`、`usageLimit.autoContinue`、`orchestration.*`、`chrome.enabled`、`opencode.path`、`git.commitMessageEngine`、`git.commitMessageOpenCodeModel`、`git.commitMessageWarm`；项目覆盖删除 `engine`/`model`/`effort`/`mode`、`inlineTask`、`commitMessage.engine/openCodeModel`。保留/新增：全局 `sessions.defaultCli`（默认 `claude`）与项目覆盖 `cli`。
 - **UI**：SDK 会话/时间线/composer/权限回答/question、orchestration、inline task、aside、discussion、back、fork、quick compact、usage ring、OpenCode/Engines 设置页（Claude 账号保留）、归档、kind 徽标、EngineTag、handoff 菜单、SDK 专属 palette 命令。Sending 设置删除；Signal-only 若仍作用于 TUI 只读 Transcript 则保留。
 
 ## 6. 迁移

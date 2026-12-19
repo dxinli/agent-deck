@@ -3,12 +3,14 @@
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
 
 const now = new Date(2026, 5, 15, 12, 0).getTime();
 const item = (id: string, cwd: string, title: string, minutesAgo: number, state: SessionState = "exited", extra: Partial<SessionListItem> = {}): SessionListItem => ({
+  ...TEST_CLI_FIELDS,
   id,
   cwd,
   title,
@@ -90,11 +92,41 @@ describe("session list", () => {
     expect(onOpen).toHaveBeenCalledWith("b");
   });
 
+  it("shows the CLI marker from the row's cli field generically", () => {
+    const { q } = render({
+      list: [
+        item("a", "/home/u/web", "Claude row", 1, "idle", { cli: "claude", terminalId: "tui:a" }),
+        item("b", "/home/u/web", "Codex row", 2, "idle", { cli: "codex", terminalId: "tui:b" }),
+      ],
+    });
+    const claude = q('[data-session-id="a"] [data-testid="session-cli-marker"]');
+    expect(claude.dataset.cli).toBe("claude");
+    expect(txt(claude)).toBe("Claude");
+    const codex = q('[data-session-id="b"] [data-testid="session-cli-marker"]');
+    expect(codex.dataset.cli).toBe("codex");
+    expect(txt(codex)).toBe("Codex");
+  });
+
+  it("shows the CLI marker from the row's cli field generically", () => {
+    const { q } = render({
+      list: [
+        item("a", "/home/u/web", "Claude row", 1, "idle", { cli: "claude", terminalId: "tui:a" }),
+        item("b", "/home/u/web", "Codex row", 2, "idle", { cli: "codex", terminalId: "tui:b" }),
+      ],
+    });
+    const claude = q('[data-session-id="a"] [data-testid="session-cli-marker"]');
+    expect(claude.dataset.cli).toBe("claude");
+    expect(txt(claude)).toBe("Claude");
+    const codex = q('[data-session-id="b"] [data-testid="session-cli-marker"]');
+    expect(codex.dataset.cli).toBe("codex");
+    expect(txt(codex)).toBe("Codex");
+  });
+
   it("groups collapse and the collapsed state survives a remount", () => {
     let r = render();
     r.click(r.toggle("/home/u/web"));
     expect(r.toggle("/home/u/web").getAttribute("aria-expanded")).toBe("false");
-    expect(r.rows().map((x) => txt(x))).toEqual(["Docs pass 5m", "Refactor 2d"]);
+    expect(r.rows().map((x) => txt(x))).toEqual(["Docs pass Claude 5m", "Refactor Claude 2d"]);
     unmount(app!);
     r = render();
     expect(r.toggle("/home/u/web").getAttribute("aria-expanded")).toBe("false");
@@ -106,7 +138,7 @@ describe("session list", () => {
     const { toggle, click, rows, search } = render();
     click(toggle("/home/u/api"));
     search("refac");
-    expect(rows().map((x) => txt(x))).toEqual(["Refactor 2d"]);
+    expect(rows().map((x) => txt(x))).toEqual(["Refactor Claude 2d"]);
     search("web");
     expect(rows()).toHaveLength(2);
     search("nothing");
@@ -229,7 +261,7 @@ describe("session menus", () => {
 
   it("an external terminal conversation is read-only: no Rename or Delete; Continue in TUI only once exited", async () => {
     const extId = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
-    const ext = item(extId, "/home/u/web", "External", 1, "exited", { external: true, claudeSessionId: extId, terminalId: undefined });
+    const ext = item(extId, "/home/u/web", "External", 1, "exited", { external: true, cliSessionId: extId, terminalId: undefined });
     const { q, onAction } = render({ list: [ext], projects: ["/home/u/web"] });
     open(q('[data-testid="session-menu"][aria-label="Actions for External"]'));
     await wait();
@@ -383,7 +415,7 @@ describe("header actions and badges", () => {
     input.value = "refac";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     flushSync();
-    expect(rows().map(txt)).toEqual(["Refactor 2d"]);
+    expect(rows().map(txt)).toEqual(["Refactor Claude 2d"]);
     click(q('[data-testid="sidebar-search-close"]'));
     await new Promise((r) => setTimeout(r, 0));
     flushSync();
@@ -416,7 +448,7 @@ describe("header actions and badges", () => {
 
   it("exited rows show no closed icon; open rows show a right-aligned green dot; external rows keep the Terminal icon", () => {
     const extId = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
-    const ext = item(extId, "/home/u/web", "External one", 1, "exited", { external: true, claudeSessionId: extId, terminalId: undefined });
+    const ext = item(extId, "/home/u/web", "External one", 1, "exited", { external: true, cliSessionId: extId, terminalId: undefined });
     const owned = item("o", "/home/u/web", "Owned closed", 2, "exited");
     const open = item("open", "/home/u/web", "Open one", 3, "idle");
     const { rows } = render({ list: [ext, owned, open], projects: ["/home/u/web"] });

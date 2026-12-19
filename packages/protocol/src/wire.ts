@@ -2,20 +2,24 @@
 // a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
 import type { Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
+import type { CliCapabilities, CliName } from "./cli.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
  * no TUI record, read-only). `state` is the unified state: `running`, `needs_input`, `idle` or `exited`.
- * `terminalId` is the Attach PTY id of a TUI Session; `claudeSessionId` is the transcript it owns (or, on an external
- * row, the transcript's Claude Session ID).
+ * `terminalId` is the Attach PTY id of a TUI Session; `cli` is the CLI that runs it (fixed at creation); `cliSessionId`
+ * is the CLI conversation id of the transcript it owns (or, on an external row, the transcript's CLI Session ID).
+ * `capabilities` are the generic flags of that CLI's adapter support table (`reason` explains a gap).
  */
 export type SessionInfo = {
   id: string;
   cwd: string;
   state: SessionState;
+  cli: CliName;
+  capabilities: CliCapabilities;
   terminalId?: string;
   external?: true;
-  claudeSessionId?: string;
+  cliSessionId?: string;
 };
 /**
  * A `session.list` entry: a TUI row or an external terminal conversation, with its title, last activity (ms) and
@@ -185,7 +189,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
+  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on
@@ -578,6 +582,12 @@ export type ListResult = {
    * Absent: no such project, or an older daemon.
    */
   origins?: Record<string, string>;
+  /**
+   * The support table of every CLI adapter this daemon runs (GH-54), keyed by CLI id: the same capability flags a
+   * Session row carries, available before a Session exists (the new-session draft and the settings dialogs gate
+   * their controls by the selected or default CLI). Absent: an older daemon (no CLI gating).
+   */
+  cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   /** Names this list for `session.list {since}` (docs/spec.md "Session list versions"). Absent: an older daemon, never a delta. */
   version?: string;
   /** A reply to `since`: `sessions` holds only the rows added or changed since that version, `ids` every listed session id in list order. The other fields are whole. */
@@ -985,6 +995,8 @@ export const APP_NAME_DEFAULT = "Claude UI";
 
 /** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
 export type ProjectOverrides = {
+  /** The CLI for new Sessions in this Project (`sessions.defaultCli` otherwise). */
+  cli?: CliName;
   /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
   account?: string;
   /** Commit message generator of the Project; a field not set inherits `git.commitMessageModel`. */
@@ -1027,6 +1039,8 @@ export type Settings = {
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
+  /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
+  sessions: { defaultCli: CliName };
   /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */

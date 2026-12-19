@@ -2,9 +2,9 @@
 
 A browser UI that drives real Claude Code TUI sessions (tmux + PTY) in a local daemon, with the upstream files/git/worktree shell. Full fork docs: `docs/terminal-first/`.
 
-> **Fork scope（2026-12-16，ADR-0011）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。
+> **Fork scope（2026-12-16，ADR-0011；2026-12-18，ADR-0012）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。TUI Session 可跑在多个 TUI **CLI** 上（Claude Code CLI / Codex CLI，ADR-0012）；CLI 不是已删除的 Engine。
 >
-> 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保留为上游参考文档（其中 SDK/OpenCode/composer 等章节已不适用）；与 fork 不一致处以本文、`docs/terminal-first/` 与 `docs/terminal-first/adr/0011-tui-only-remove-sdk.md` 为准。
+> 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保留为上游参考文档（其中 SDK/OpenCode/composer 等章节已不适用）；与 fork 不一致处以本文、`docs/terminal-first/` 与 `docs/terminal-first/adr/0011-tui-only-remove-sdk.md`、`docs/terminal-first/adr/0012-multi-cli-tui-sessions.md` 为准。
 
 ## Language
 
@@ -48,28 +48,38 @@ _Avoid_: proxy, tunnel service, gateway
 A `claude-ui <command>` (status, open, sessions, projects) that asks the running Daemon from a terminal and exits. It never starts a Daemon and never creates the token. It finds the Daemon through `daemon.json` in the config dir.
 _Avoid_: CLI session, remote control
 
+**CLI**:
+An interactive command-line agent a Session runs on: **Claude Code CLI** (`claude`) or **Codex CLI** (`codex`). Fixed per Session; a Session never switches CLI. Not an Engine (the removed SDK/OpenCode abstraction, ADR-0011); see ADR-0012.
+_Avoid_: engine, agent, harness
+
 **Session**:
-One Claude Code CLI conversation in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). The Claude transcript is its durable history.
+One conversation on one CLI (Claude Code or Codex) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude` or `codex`), and that CLI's transcript is its durable history.
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
-A Session run by the Daemon in tmux and driven through the web: one Attach PTY for input/size, `pipe-pane` FIFO + RingBuffer for Live Output/Replay, xterm in the browser, Transcript + Hooks as the read-only semantic side channel. Identified by a Session ID (`ccui_<id>` tmux session) and its Claude Session ID. TUI is the only Session kind.
+A Session run by the Daemon in tmux and driven through the web: one Attach PTY for input/size, `pipe-pane` FIFO + RingBuffer for Live Output/Replay, xterm in the browser, Transcript + Hooks as the read-only semantic side channel. Identified by a Session ID (`ccui_<id>` tmux session), its CLI (`cli`) and its CLI Session ID (`cliSessionId`). TUI is the only Session kind.
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session. Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
+A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude` or `codex`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session. Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
 _Avoid_: external TUI, orphan session
 
 **Driver**:
-The Claude Code CLI process that runs a Session at a given moment: inside tmux for a TUI Session, or in the user's own terminal for an external conversation. A Session has at most one live driver.
+The CLI process (Claude Code or Codex) that runs a Session at a given moment: inside tmux for a TUI Session, or in the user's own terminal for an external conversation. A Session has at most one live driver. Managers and the UI dispatch through the CLI adapter selected by the record's `cli`; they never branch on a CLI name.
 _Avoid_: mode, renderer, view
 
+**CLI adapter**:
+The implementation behind `CliAdapter` for one CLI (`claude`, `codex`): binary resolution and version preflight, launch command (interactive TUI only; no `codex exec --json`, app-server or ACP), hooks, transcript location/readers, live holders, image lookup and the capability table. A missing or unsupported Codex binary fails only Codex session creation (`codex_missing`, `codex_version_unsupported`, `codex_hooks_unsupported`), never Claude.
+
+**Default CLI**:
+The CLI a new TUI Session starts with when `tui.create` sends none: the Project's `cli` override, else global `sessions.defaultCli` (default `claude`), else `claude`. The launch block offers a CLI choice preselected with this value; Settings has a Default CLI row and Project settings has a Session CLI override. Existing rows and old records keep `claude`.
+
 **Transcript**:
-The JSONL history Claude Code writes under `~/.claude/projects/<encoded-cwd>/<claudeSessionId>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten.
+The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`; Codex under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted or rewritten. Codex rollout discovery reads `session_meta` and excludes subagent child rollouts; `/clear` can change the CLI Session ID. Codex titles come from `$CODEX_HOME/session_index.jsonl` (`thread_name`), falling back to the first human prompt; Codex rollouts carry no permission requests (live hooks only) and no images, and a truncated or partial rollout degrades to its complete lines.
 _Avoid_: session store, chat log
 
 **Hook Event**:
-A lifecycle callback Claude Code emits (SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …), injected per TUI Session via `--settings` and delivered to the loopback endpoint. Best-effort; never blocks the TUI.
+A lifecycle callback a CLI emits (Claude Code: SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …; Codex: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SubagentStop, SessionEnd, Notification, PreCompact, PostCompact, SubagentStart, Interrupt; no PostToolUseFailure). Injected per TUI Session by its CLI adapter (Claude via `--settings`, Codex via its env-guarded `hooks.json` entry per ADR-0012 §8) and delivered to the loopback endpoint. Best-effort; never blocks the TUI or session creation.
 _Avoid_: SDK event, stream event
 
 **Activity**:
@@ -96,7 +106,7 @@ A working directory the user added in claude-ui: opened with "Open project" (als
 _Avoid_: workspace, folder (folder = any directory in the folder browser)
 
 **Project settings**:
-Values that apply to one Project only: its Label, commit message instruction and Claude model, overrides of some global settings (Claude account, local history, Jira URL/email/ticket filter/branch template). An unset value inherits the global setting; overrides apply when a Session is created or a request is made. The Jira token is kept per Jira site (scheme, host, port) and shared by the global settings and every Project on that site. Keyed by Side and cwd. Its Worktrees use the Project's values; a Project on a Side keeps them on that Side (the Claude account stays on the Hub). Private to the machine and never committed; kept when the Project is removed. Engine/model/effort/permission-mode/inline-task overrides were removed with the SDK sessions. Browser view state (selected repository, selected terminal) is not Project settings.
+Values that apply to one Project only: its Label, commit message instruction and Claude model, overrides of some global settings (default CLI, Claude account, local history, Jira URL/email/ticket filter/branch template). An unset value inherits the global setting; overrides apply when a Session is created or a request is made. The Jira token is kept per Jira site (scheme, host, port) and shared by the global settings and every Project on that site. Keyed by Side and cwd. Its Worktrees use the Project's values; a Project on a Side keeps them on that Side (the Claude account stays on the Hub). Private to the machine and never committed; kept when the Project is removed. Engine/model/effort/permission-mode/inline-task overrides were removed with the SDK sessions. Browser view state (selected repository, selected terminal) is not Project settings.
 _Avoid_: workspace settings, repo settings, local settings (Claude Code's settings.local.json is a different thing)
 
 **Repository**:

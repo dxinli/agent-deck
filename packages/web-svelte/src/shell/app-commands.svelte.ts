@@ -1,6 +1,7 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files and config dialogs (TUI-only, ADR-0011).
 import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from "@claude-ui/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
+import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { choose, dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
 import { isImeKey } from "@web/ime.ts";
@@ -13,6 +14,7 @@ import { inDir } from "@web/paths.ts";
 import { isPaneRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
+import { defaultCliOf } from "@web/project-settings.ts";
 import { resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
@@ -99,9 +101,19 @@ export function createCmds(app: App): CmdsSlice {
   }
 
   const project = () => app.send.project;
-  const openMcp = (_server?: string) => void (project() && (mcp = { open: true, cwd: project()! }));
-  const openPlugins = () => void (project() && (plugins = { open: true, cwd: project()! }));
-  const openSkills = () => void (project() && (skillsDialog = { open: true, cwd: project()! }));
+  /** GH-54: the capability table that applies to the current view: the shown Session's, or on the new-session tab
+   *  (no shown Session) the resolved default CLI's from `cliCapabilities`. */
+  const capsNow = () => {
+    if (app.ws.shown) return app.ws.shown.capabilities;
+    if (!app.send.draftShown) return undefined;
+    const cli = defaultCliOf(app.conn.settingsView ?? {}, app.conn.cwdSides, app.send.draftProject, app.conn.worktrees);
+    return app.conn.cliCapabilities?.[cli];
+  };
+  /** GH-54: the config dialogs are Claude-only; a CLI whose table lacks them opens none (its own terminal configures it). */
+  const configDialogsGapNow = () => gapReason(capsNow(), "configDialogs");
+  const openMcp = (_server?: string) => void (project() && !configDialogsGapNow() && (mcp = { open: true, cwd: project()! }));
+  const openPlugins = () => void (project() && !configDialogsGapNow() && (plugins = { open: true, cwd: project()! }));
+  const openSkills = () => void (project() && !configDialogsGapNow() && (skillsDialog = { open: true, cwd: project()! }));
   const openShells = (_sessionId?: string) => {};
   function openResume(arg?: string) {
     const p = project();
@@ -119,7 +131,7 @@ export function createCmds(app: App): CmdsSlice {
   }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
-    if (!cwd) return [];
+    if (!cwd || gapReason(capsNow(), "configDialogs")) return [];
     const r = await client().request<McpListResult>({ type: "mcp.list", cwd });
     return paletteOrder(r.servers).map((x) => ({
       id: `mcp:${x.name}`,
@@ -163,6 +175,12 @@ export function createCmds(app: App): CmdsSlice {
     const sp = ws.split;
     const openExternal = pn.openExternal;
     const lg = ws.lg;
+    // GH-54: the config dialogs are Claude-only; hide them for a CLI whose capability table lacks them (no CLI-name check).
+    // The new-session tab (no shown Session) reads the resolved default CLI's table from `cliCapabilities`.
+    const configDialogsGap = gapReason(
+      shown?.capabilities ?? (draftShown ? conn.cliCapabilities?.[defaultCliOf(conn.settingsView ?? {}, conn.cwdSides, send.draftProject, conn.worktrees)] : undefined),
+      "configDialogs",
+    );
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
     return appCommands({
       newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
@@ -261,6 +279,7 @@ export function createCmds(app: App): CmdsSlice {
       openMcp: project() ? () => openMcp() : undefined,
       openSkills: project() ? openSkills : undefined,
       openPlugins: project() ? openPlugins : undefined,
+      ...(configDialogsGap && { configDialogsGap }),
       openAddons,
       newProject: () => ((ui.drawer = false), (actions.openingProject = "new")),
       cloneRepo: () => ((ui.drawer = false), (actions.openingProject = "clone")),

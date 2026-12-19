@@ -10,6 +10,7 @@ import type { Respond } from "../../src/dispatch.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TmuxError, TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // The tui area's real path over the manager's seams (no real tmux/claude, C11): the allowlisted-cwd gate of tui.create,
 // the tui.attach.result reply (its own message shape, the snapshot before the live frames), detach and close.
@@ -25,21 +26,23 @@ const recording = (stdout = "") => {
   return { calls, run };
 };
 
-const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: Partial<TuiManagerOptions> = {}) => {
+const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
-  const tui: TuiManager = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    allowed: (p) => (p === REAL ? REAL : undefined),
-    claudeBin,
-    run,
-    spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
-    writeMaster: () => 0,
-    makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
-    ...(imageBases && { imageBases }),
-    ...extra,
-  });
+  const tui: TuiManager = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      allowed: (p) => (p === REAL ? REAL : undefined),
+      claudeBin,
+      run,
+      spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
+      writeMaster: () => 0,
+      makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+      ...(imageBases && { imageBases }),
+      ...extra,
+    }),
+  );
   const sent: ServerMessage[] = [];
   const conn = { ws: { bufferedAmount: 0 } as never, send: (m: ServerMessage) => sent.push(m), sameHost: true, sameBrowser: true, fromHub: false, nonceFor: (key: string) => `n${Buffer.from(key).toString("hex").length}` };
   const media = new Map();
@@ -75,7 +78,17 @@ describe("tui.create through the area", () => {
     const claude = "55555555-5555-5555-5555-555555555555";
     expect(await call("tui.create", { name: "Resumed", cwd: REAL, resumeSessionId: claude, userTitle: true })).toMatchObject([{ type: "reply" }]);
     const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
-    expect(rows).toMatchObject([{ claudeSessionId: claude, name: "Resumed", userTitle: true }]);
+    expect(rows).toMatchObject([{ cliSessionId: claude, name: "Resumed", userTitle: true }]);
+  });
+
+  it("forwards an explicit cli to the manager and refuses an unknown CLI name before creating anything", async () => {
+    const { call, tui } = setup(recording().run);
+    const bad = await call("tui.create", { name: "bad", cwd: REAL, cli: "gemini" });
+    expect(bad).toMatchObject([{ type: "error", code: "bad_request", message: expect.stringContaining("cli must be one of") }]);
+    // Valid CLI names pass through; when no adapter is registered the manager answers bad_request.
+    const codex = await call("tui.create", { name: "codex", cwd: REAL, cli: "codex" });
+    expect(codex).toMatchObject([{ type: "error", code: "bad_request", message: expect.stringContaining("no CLI adapter for codex") }]);
+    expect(tui.list()).toEqual([]);
   });
 
   it("refuses a cwd outside the roots and one being removed", async () => {
@@ -175,7 +188,7 @@ describe("tui.restart gates a worktree being removed (M1 review #10)", () => {
     const { tui, call, dir } = setup(recording().run, (cwd) => cwd === REAL);
     writeFileSync(
       join(dir, "tui-sessions.json"),
-      JSON.stringify({ version: 1, sessions: [{ sessionId: ID, claudeSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", name: "demo", cwd: REAL, createdAt: 1, state: "exited", exitedAt: Date.now() }] }),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: ID, cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", name: "demo", cwd: REAL, createdAt: 1, state: "exited", exitedAt: Date.now() }] }),
       { mode: 0o600 },
     );
     await tui.start();
@@ -257,8 +270,8 @@ describe("tui.transcriptMedia through the area", () => {
     ];
     const { tui, call, media } = setup(recording().run, undefined, undefined, undefined, { projectsDir, mainOf });
     const created = await tui.create({ cwd: REAL, name: "demo" });
-    const id = (created as { session: { id: string; claudeSessionId: string } }).session.id;
-    const claudeId = (created as { session: { claudeSessionId: string } }).session.claudeSessionId;
+    const id = (created as { session: { id: string; cliSessionId: string } }).session.id;
+    const claudeId = (created as { session: { cliSessionId: string } }).session.cliSessionId;
     const file = transcriptFile(projectsDir, REAL, claudeId);
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, "{}\n");
@@ -283,7 +296,7 @@ describe("tui.image through the area", () => {
     const created = await tui.create({ cwd: REAL, name: "demo" });
     const id = (created as { session: { id: string } }).session.id;
     const rec = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions.find((r: { sessionId: string }) => r.sessionId === id);
-    const images = join(base, REAL.replace(/[^a-zA-Z0-9]/g, "-"), rec.claudeSessionId, "images");
+    const images = join(base, REAL.replace(/[^a-zA-Z0-9]/g, "-"), rec.cliSessionId, "images");
     mkdirSync(images, { recursive: true });
     writeFileSync(join(images, "2.jpg"), "jpeg-bytes");
     const out = await call("tui.image", { sessionId: id, n: 2 });

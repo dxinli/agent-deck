@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@claude-ui/protocol";
-import { commitMessageModelFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
+import { commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
 import { createLocalHistory } from "../src/local-history.ts";
 import { parseSettings } from "../src/settings.ts";
 
@@ -67,6 +67,22 @@ describe("projectOverrides", () => {
       expect(projectOverridesOfFile(s, join(main, "b.ts"))).toEqual({ history: { enabled: false } });
       expect(projectOverridesOfFile(s, join(tmp(), "c.ts"))).toEqual({});
     });
+  });
+});
+
+describe("defaultCliFor", () => {
+  it("uses the Project cli override, then the global sessions.defaultCli, then claude; old settings and Projects default to Claude", () => {
+    expect(defaultCliFor(parseSettings({}), "/p")).toBe("claude");
+    expect(defaultCliFor(parseSettings({ sessions: { defaultCli: "codex" } }), "/p")).toBe("codex");
+    const s = parseSettings({ sessions: { defaultCli: "codex" }, projects: { overrides: { local: { "/p": { cli: "claude" } }, "ssh:box": { "/p": { cli: "codex" } } } } });
+    expect(defaultCliFor(s, "/p")).toBe("claude");
+    expect(defaultCliFor(s, "/other")).toBe("codex");
+    const main = tmp();
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    const wt = join(tmp(), "wt");
+    git(main, "worktree", "add", "-q", "-b", "x", wt);
+    expect(defaultCliFor(parseSettings({ sessions: { defaultCli: "claude" }, projects: { overrides: { local: { [main]: { cli: "codex" } } } } }), wt)).toBe("codex");
   });
 });
 

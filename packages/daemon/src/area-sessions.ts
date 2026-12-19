@@ -11,16 +11,15 @@ import { searchTranscripts } from "./content-search.ts";
 import { MEDIA_CHUNK, MEDIA_TTL_MS } from "./media.ts";
 import { redact } from "./plugins.ts";
 import { trim } from "./projects.ts";
-import { transcriptFile } from "./transcript-reader.ts";
 import { SESSION_DIR } from "./uploads.ts";
 
 export type SessionsAreaContext = Pick<
   DaemonContext,
-  "list" | "listVersions" | "sessionIds" | "projects" | "allowed" | "uploads" | "media" | "readArtifactPiece" | "transcripts" | "sessionCwd" | "projectsDir" | "broadcast" | "tui"
+  "list" | "listVersions" | "sessionIds" | "projects" | "allowed" | "uploads" | "media" | "readArtifactPiece" | "transcripts" | "sessionCwd" | "cliFor" | "broadcast" | "tui"
 >;
 
 export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): Area<SessionsTypes> {
-  const { list, listVersions, sessionIds, projects, allowed, uploads, media, readArtifactPiece, transcripts, sessionCwd, projectsDir, broadcast, tui } = ctx;
+  const { list, listVersions, sessionIds, projects, allowed, uploads, media, readArtifactPiece, transcripts, sessionCwd, cliFor, broadcast, tui } = ctx;
   let searching: AbortController | undefined;
 
   const listSessions = async (msg: Msg<"session.list">, r: Respond) => {
@@ -90,7 +89,7 @@ export function createSessionsArea(ctx: SessionsAreaContext, conn: Connection): 
     const files = (await transcripts())
       .filter((t) => t.cwd && inside(t.cwd) && (!cwd || trim(inside(t.cwd)!) === trim(cwd)))
       .sort((a, b) => b.lastModified - a.lastModified)
-      .map((t) => ({ sessionId: t.sessionId, cwd: inside(t.cwd!)!, title: redact(t.summary), file: t.filePath ?? transcriptFile(projectsDir, t.cwd!, t.sessionId) }));
+      .map((t) => ({ sessionId: t.sessionId, cwd: inside(t.cwd!)!, title: redact(t.summary), file: t.filePath ?? cliFor(t.cli).transcript.file(t.cwd!, t.sessionId) ?? "" }));
     const done = await searchTranscripts(files, query, (r) => conn.send({ type: "sessions.search.result", reqId: msg.reqId, ...r }), { signal: ctl.signal });
     if (searching === ctl) searching = undefined;
     // No query text in the log (it may hold a secret).

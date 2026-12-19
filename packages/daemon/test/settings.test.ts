@@ -16,11 +16,32 @@ describe("settings store", () => {
     expect(d.notifications.desktop).toBe(true);
     expect(d.performance.monitor).toBe(true);
     expect("orchestration" in d).toBe(false);
-    expect("sessions" in d).toBe(false);
+    expect(d.sessions).toEqual({ defaultCli: "claude" });
     expect("opencode" in d).toBe(false);
     expect("back" in d).toBe(false);
     expect("discussion" in d).toBe(false);
     expect("projects" in d && "lastUsed" in d.projects).toBe(false);
+  });
+
+  it("sessions.defaultCli defaults to claude, accepts claude or codex, and an invalid stored value falls back", () => {
+    const s = createSettings();
+    expect(s.get().sessions.defaultCli).toBe("claude");
+    expect(s.set({ sessions: { defaultCli: "codex" } }).sessions.defaultCli).toBe("codex");
+    expect(() => s.set({ sessions: { defaultCli: "gemini" as never } })).toThrow(/Default CLI must be one of claude, codex/);
+    const f = file();
+    writeFileSync(f, JSON.stringify({ sessions: { defaultCli: "nope", engine: "opencode" } }));
+    expect(createSettings({ file: f }).get().sessions.defaultCli).toBe("claude");
+  });
+
+  it("Project cli override accepts claude or codex and is read back; invalid values are refused or dropped", () => {
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { cli: "codex" } } } } })).toBeUndefined();
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { cli: "other" } } } } })).toMatch(/Project overrides|valid/);
+    const parsed = parseSettings({ projects: { overrides: { local: { "/a": { cli: "codex" }, "/b": { cli: "bad" } } } } });
+    expect(parsed.projects.overrides).toEqual({ local: { "/a": { cli: "codex" } } });
+    const s = createSettings();
+    s.setProject("local", "/a", { cli: "codex" });
+    expect(s.get().projects.overrides).toEqual({ local: { "/a": { cli: "codex" } } });
+    expect(() => s.setProject("local", "/b", { cli: "bad" as never })).toThrow(/Project overrides|Default CLI|valid/);
   });
 
   it("set persists; a new store reads the same values; a patch keeps another daemon's change", () => {

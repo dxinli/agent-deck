@@ -9,6 +9,7 @@ import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // Startup reconcile through the manager (fake tmux/PTY seams, no real tmux or claude, C11): after a daemon restart a
 // live session is reconnected with capture-pane backfill and re-piped exactly once, a dead pane is recorded then
@@ -42,7 +43,7 @@ const tmux = (o: { sessions: string[]; panes?: Record<string, string>; listFails
   return { calls, run, verbs: () => calls.map((c) => c.find((w) => ["new-session", "kill-session", "pipe-pane", "capture-pane", "display-message", "list-sessions"].includes(w)) ?? c[0]) };
 };
 
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = o.stateDir ?? mkdtempSync(join(tmpdir(), "tui-rec-"));
   const broadcasts: ServerMessage[] = [];
   const pty = {
@@ -56,23 +57,25 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
   const projects: string[] = [];
   const spawnPty = vi.fn(() => pty);
   const makeSource = vi.fn(() => ({ start: () => {}, stop: () => {} }));
-  const manager = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    projectsDir: join(dir, "projects"),
-    claudeDir: join(dir, "claude"),
-    allowed: () => ROOT,
-    claudeBin: () => process.execPath,
-    run: tmux().run,
-    broadcast: (m) => broadcasts.push(m),
-    spawnPty: spawnPty as never,
-    writeMaster: () => 0,
-    makeSource: makeSource as never,
-    addProject: (cwd) => projects.push(cwd),
-    now: () => 100 * SEVEN_DAYS,
-    ...o,
-  });
+  const manager = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      projectsDir: join(dir, "projects"),
+      claudeDir: join(dir, "claude"),
+      allowed: () => ROOT,
+      claudeBin: () => process.execPath,
+      run: tmux().run,
+      broadcast: (m) => broadcasts.push(m),
+      spawnPty: spawnPty as never,
+      writeMaster: () => 0,
+      makeSource: makeSource as never,
+      addProject: (cwd) => projects.push(cwd),
+      now: () => 100 * SEVEN_DAYS,
+      ...o,
+    }),
+  );
   const registry = join(dir, "tui-sessions.json");
   // The M2 hookToken is covered by registry.test.ts / manager-hooks.test.ts; these M1 row assertions compare the metadata.
   const rows = (): TuiMeta[] =>
@@ -91,7 +94,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
   return { manager, dir, broadcasts, pty, projects, registry, rows, seed, transcript, spawnPty, makeSource };
 };
 
-const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, claudeSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
+const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
 
 describe("start() reconcile", () => {
   it("closing while the startup reconcile is still probing leaves the registry intact", { tags: ["regression"] }, async () => {

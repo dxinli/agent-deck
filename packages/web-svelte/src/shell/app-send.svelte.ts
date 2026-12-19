@@ -3,7 +3,7 @@ import { baseName } from "@web/paths.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { readDataUrl } from "@web/read-images.ts";
-import type { FsSearchResult, SessionListItem, UploadResult } from "@claude-ui/protocol";
+import type { CliName, FsSearchResult, SessionListItem, UploadResult } from "@claude-ui/protocol";
 import type { App, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 
@@ -31,11 +31,11 @@ export function createSend(app: App): SendSlice {
   );
 
   /** M0: a TUI Session starts in tmux (the real Claude Code CLI in the browser). Nothing is sent on the user's behalf. */
-  async function createSession(cwd: string, opts: { name?: string } = {}) {
+  async function createSession(cwd: string, opts: { name?: string; cli?: CliName } = {}) {
     setError(undefined);
     if (status() !== "connected") throw new Error(`the daemon is ${status()}`);
     const title = (opts.name ?? draftTitle)?.trim() || undefined;
-    const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: title || baseName(cwd), cwd });
+    const r = await client().request<{ session: SessionListItem }>({ type: "tui.create", name: title || baseName(cwd), cwd, ...(opts.cli && { cli: opts.cli }) });
     if (title) {
       draftTitle = undefined;
       app.conn.titles = { ...app.conn.titles, [r.session.id]: title };

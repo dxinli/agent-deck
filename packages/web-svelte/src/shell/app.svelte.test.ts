@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { renderApp, replies, resetFakeDaemon, sent, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
@@ -28,7 +29,7 @@ vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const OLD = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-const row = (id: string, title: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({ id, cwd: "/p/demo", state: "idle", title, lastActivity: 1000, transcript: true, terminalId: `tui:${id}`, ...extra });
+const row = (id: string, title: string, extra: Partial<SessionListItem> = {}): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 1000, transcript: true, terminalId: `tui:${id}`, ...extra });
 
 let page: ReturnType<typeof renderApp>;
 type Req = { type: string; [k: string]: unknown };
@@ -76,8 +77,36 @@ describe("shell with a TUI Session", () => {
     document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
     flushSync();
     await settle();
-    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo" }));
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" }));
     expect(location.hash).toBe("#99999999-9999-9999-9999-999999999999");
+  });
+
+  it("uses the global default CLI in the launch block and sends it with tui.create", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" } } };
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Codex");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "codex" }));
+  });
+
+  it("a Project cli override wins over the global default in the launch block", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" }, projects: { overrides: { local: { "/p/demo": { cli: "claude" } } } } } };
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-testid="tui-launch-cli"]')?.textContent).toContain("Claude Code");
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "demo", cli: "claude" }));
   });
 
   it("a tui.state frame updates the sidebar row state", async () => {
@@ -94,7 +123,7 @@ describe("shell with a TUI Session", () => {
   });
 
   it("migrates an old Claude Session ID hash to the TUI row that owns that conversation", async () => {
-    replies["session.list"] = { sessions: [row(ID, "Owned", { claudeSessionId: OLD })], projects: ["/p/demo"] };
+    replies["session.list"] = { sessions: [row(ID, "Owned", { cliSessionId: OLD })], projects: ["/p/demo"] };
     location.hash = `#${OLD}`;
     page = renderApp();
     await settle();
@@ -104,7 +133,7 @@ describe("shell with a TUI Session", () => {
   });
 
   it("an old SDK-era transcript is an external read-only row; its old hash opens that row", async () => {
-    const ext = row(OLD, "Old SDK session", { external: true, terminalId: undefined, state: "exited", claudeSessionId: OLD });
+    const ext = row(OLD, "Old SDK session", { external: true, terminalId: undefined, state: "exited", cliSessionId: OLD });
     replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
     location.hash = `#${OLD}`;
     page = renderApp();

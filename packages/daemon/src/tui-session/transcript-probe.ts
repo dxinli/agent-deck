@@ -8,6 +8,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { continuedInOf, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
 import { cliHolders } from "../transcript.ts";
+import type { CliResumeTarget, CliTranscriptProbe } from "../cli/adapter.ts";
 
 /** One transcript file's ordering keys: its id, mtime, size and creation time (the CLI rewrites one file per session). */
 type Candidate = { id: string; mtimeMs: number; size: number; bornMs: number };
@@ -65,7 +66,7 @@ export const hasAnyHolder = (claudeDir: string, id: string): boolean => cliHolde
 /** A restart's resume target: the newest transcript the Session itself created within the floor (a `/clear`), else the
  *  stored id only if its file exists, else a fresh id. No holders: a restart follows `/exit`, so no CLI holds anything
  *  (plan Q4: a cliHolders-free selection). */
-export type ResumeTarget = { claudeSessionId: string; resumed: boolean; reason: "fresh" | "newest" | "stored" | "no-file" };
+export type ResumeTarget = CliResumeTarget;
 
 export async function resumeTarget(o: {
   projectsDir: string;
@@ -75,14 +76,14 @@ export async function resumeTarget(o: {
   /** The session's creation time: the transcript floor is this minus 60 s (plan Q5). */
   createdAt: number;
   /** Whether another live CLI holds that conversation; such a transcript is not this pane's (a sibling SDK session). */
-  held?: (claudeSessionId: string) => Promise<boolean>;
+  held?: (cliSessionId: string) => Promise<boolean>;
   /** Whether another TUI Session of this daemon already runs that conversation. Its transcript is never this pane's, held
    *  or not: a CLI that keeps no holder file would otherwise hand one session's history to another (the title too). */
-  claimed?: (claudeSessionId: string) => boolean;
+  claimed?: (cliSessionId: string) => boolean;
   newId?: () => string;
 }): Promise<ResumeTarget> {
   const newId = o.newId ?? randomUUID;
-  if (o.fresh) return { claudeSessionId: newId(), resumed: false, reason: "fresh" };
+  if (o.fresh) return { cliSessionId: newId(), resumed: false, reason: "fresh" };
   // A transcript CREATED before this Session cannot be its `/clear` (that always writes a new file after the record
   // exists): another terminal conversation in the same folder, written later, is not ours and never wins the newest rule
   // (the row would silently resume someone else's history, and keep its title). A filesystem without a birth time
@@ -97,47 +98,23 @@ export async function resumeTarget(o: {
     newest = c.id;
     break;
   }
-  if (newest) return { claudeSessionId: newest, resumed: true, reason: "newest" };
-  if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { claudeSessionId: o.stored, resumed: true, reason: "stored" };
-  return { claudeSessionId: newId(), resumed: false, reason: o.stored ? "no-file" : "fresh" };
+  if (newest) return { cliSessionId: newest, resumed: true, reason: "newest" };
+  if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { cliSessionId: o.stored, resumed: true, reason: "stored" };
+  return { cliSessionId: newId(), resumed: false, reason: o.stored ? "no-file" : "fresh" };
 }
 
 /** The manager's seam over transcript reality (a fake in tests): the newest transcript, the newest a live CLI holds, and
  *  whether a live CLI holds one. */
-export type TranscriptProbe = {
-  newestFor(cwd: string, floorMs?: number): Promise<string | undefined>;
-  newestHeldFor(cwd: string, floorMs?: number): Promise<string | undefined>;
-  /** A live TUI CLI holds it (drift). */
-  heldBy(cwd: string, claudeSessionId: string): Promise<boolean>;
-  /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
-  heldByAny(cwd: string, claudeSessionId: string): Promise<boolean>;
-  /** The conversation the CLI process `pid` holds (`~/.claude/sessions/<pid>.json`): the pane's own conversation, which
-   *  repairs a record another session's drift pointed elsewhere at the next reconcile. `status` is the CLI's own turn
-   *  status. Optional (tests, a hookless build). */
-  holderOfPid?(pid: number): { claudeSessionId: string; sdk: boolean; status?: string } | undefined;
-  /**
-   * The CLI's own turn status (`~/.claude/sessions/<pid>.json` `status`): `busy` mid-turn, `waiting` at a permission
-   * dialog, `idle` at its prompt. A turn that ends without a hook (Esc: the CLI sends no Stop) shows up here, so a tab
-   * stops spinning. `pid` (the pane's own CLI) is the precise read; without it the live holders of the conversation are
-   * used. Undefined when no holder reports one (no holder, a CLI older than the field).
-   */
-  holderStatus?(claudeSessionId: string, pid?: number): "busy" | "waiting" | "idle" | undefined;
-  /**
-   * The Claude Session ID this conversation continues into (`continued-in` rows, followed to the last existing transcript).
-   * The CLI writes one when a background job forks the conversation into a new session ID: the same conversation, now in
-   * that file. Undefined when it never continued or the target file is missing.
-   */
-  continuedIn?(cwd: string, claudeSessionId: string): Promise<string | undefined>;
-};
+export type TranscriptProbe = CliTranscriptProbe;
 
 /** The default probe: `~/.claude/projects` for the transcripts, `~/.claude/sessions/<pid>.json` for the live CLI holders. */
 export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir: string; claudeDir: string }): TranscriptProbe {
   /** One process's holder, or undefined (no file, not JSON, no Claude Session ID). */
-  const holderAt = (pid: number): { claudeSessionId: string; sdk: boolean; status?: string } | undefined => {
+  const holderAt = (pid: number): { cliSessionId: string; sdk: boolean; status?: string } | undefined => {
     try {
       const h = JSON.parse(readFileSync(join(claudeDir, "sessions", `${pid}.json`), "utf8")) as { sessionId?: unknown; entrypoint?: unknown; status?: unknown };
       if (typeof h.sessionId !== "string" || !UUID.test(h.sessionId)) return undefined;
-      return { claudeSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk"), ...(typeof h.status === "string" && { status: h.status }) };
+      return { cliSessionId: h.sessionId, sdk: typeof h.entrypoint === "string" && h.entrypoint.startsWith("sdk"), ...(typeof h.status === "string" && { status: h.status }) };
     } catch {
       return undefined;
     }

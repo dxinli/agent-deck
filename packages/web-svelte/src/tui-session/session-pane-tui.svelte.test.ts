@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
+import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -188,6 +189,7 @@ afterEach(async () => {
 });
 
 const session: SessionInfo = {
+  ...TEST_CLI_FIELDS,
   id: "tui-s1",
   cwd: "/repo",
   state: "running",
@@ -702,6 +704,19 @@ describe("the header's session menu (lifecycle only)", () => {
 });
 
 describe("M2 semantic side channel in the pane", () => {
+  it("shows the CLI marker for the session's cli field generically", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "claude" } });
+    await flush();
+    const claude = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(claude.dataset.cli).toBe("claude");
+    expect(claude.textContent?.trim()).toBe("Claude");
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, cli: "codex" } });
+    await flush();
+    const codex = el.querySelector<HTMLElement>('[data-testid="session-cli-marker"]')!;
+    expect(codex.dataset.cli).toBe("codex");
+    expect(codex.textContent?.trim()).toBe("Codex");
+  });
+
   it("shows the row title, the attention state and an icon-only stale-status warning", async () => {
     await render(fakeClient(), "connected", true, { state: "needs_input", hooks: "degraded" }, { title: "Fix the sidebar" });
     await flush();
@@ -799,6 +814,50 @@ describe("M2 semantic side channel in the pane", () => {
     await render(c, "connected", true, { state: "running" }, { transcriptTick: 1 });
     await settle();
     expect(transcripts()).toBeGreaterThan(before);
+  });
+
+  it("renders a Codex transcript (titles, messages, Bash card, errors, compaction, subagent) through the same read-only panel", async () => {
+    const parts = [
+      { type: "user_text", id: "item_u1", text: "say hi", images: [] },
+      { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "echo hi-from-codex", workdir: "/repo" }, status: "done" },
+      { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "hi-from-codex\n", isError: false },
+      { type: "assistant_text", id: "msg_a1", text: "done with the shell", streaming: false },
+      { type: "notice", id: "error:turn-2", level: "warning", text: "stream disconnected before completion" },
+      { type: "compaction", id: "compaction:1", summary: "Summary of the earlier conversation." },
+      { type: "subagent", id: "call_spawn_1", toolUseId: "call_spawn_1", description: "Do a tiny side task", status: "done", startedAt: 1797590000800, endedAt: 1797590000900 },
+      { type: "user_text", id: "item_child_u1", text: "side prompt", images: [], parentId: "call_spawn_1" },
+      { type: "assistant_text", id: "msg_ca1", text: "subok", streaming: false, parentId: "call_spawn_1" },
+    ];
+    const c = fakeClient({ parts, title: "say hi" });
+    await render(c, "connected", true, { state: "running" }, { s: { ...session, cli: "codex" }, title: "say hi" });
+    await flush();
+    expect(el.querySelector("[data-testid=tui-session-name]")?.textContent).toBe("say hi");
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-testid=tui-transcript-title]")?.textContent).toBe("say hi");
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("say hi");
+      expect(el.textContent).toContain("done with the shell");
+      expect(el.textContent).toContain("stream disconnected before completion");
+      expect(el.querySelector('[data-testid="notice"]')?.textContent).toContain("stream disconnected before completion");
+      expect(el.querySelector('[data-testid="compaction"]')).toBeTruthy();
+      expect(el.querySelector('[data-testid="compaction-summary"]')?.textContent).toContain("Summary of the earlier conversation.");
+      expect(el.querySelector('[data-testid="tool-card"]')).toBeTruthy();
+      expect(el.querySelector('[data-testid="subagent"]')).toBeTruthy();
+    });
+    // Tool cards are collapsed until opened; the Bash body shows the command and its output.
+    el.querySelector<HTMLElement>('[data-testid="tool-card"] button')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="bash-command"]')?.textContent).toContain("echo hi-from-codex");
+    expect(el.querySelector('[data-testid="tool-card"]')?.textContent).toContain("hi-from-codex");
+    // The subagent run opens to its child rollout parts.
+    el.querySelector<HTMLElement>('[data-testid="subagent"] button')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="subagent"]')?.textContent).toContain("Do a tiny side task");
+    expect(el.querySelector('[data-testid="subagent"]')?.textContent).toContain("subok");
   });
 });
 
@@ -976,6 +1035,33 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
     await act(async () => pane().dispatchEvent(event("paste", file())));
     await flush();
     expect(onUpload).not.toHaveBeenCalled();
+  });
+
+  it("a session whose CLI lacks image paste takes no pasted or dropped file and has no [Image #N] preview (GH-54)", async () => {
+    const onUpload = vi.fn(async () => "/u/x.png");
+    const c = fakeClient();
+    const codex = { ...session, cli: "codex" as const, capabilities: TEST_GAP_CAPABILITIES };
+    await render(c, "connected", true, { state: "running" }, { s: codex, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await act(async () => pane().dispatchEvent(event("drop", file())));
+    await flush();
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    // The header lists the gaps with their reasons.
+    expect(el.querySelector('[data-testid="cli-gaps"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("imagePaste is not supported by this CLI");
+  });
+
+  it("a Claude session shows no gap note and keeps file paste (GH-54)", async () => {
+    const onUpload = vi.fn(async () => "/u/x.png");
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { onUpload });
+    await flush();
+    expect(el.querySelector('[data-testid="cli-gaps"]')).toBeNull();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await flush();
+    expect(onUpload).toHaveBeenCalledTimes(1);
   });
 });
 

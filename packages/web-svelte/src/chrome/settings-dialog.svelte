@@ -9,13 +9,14 @@
   // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import type { Key } from "@web/i18n.ts";
   import { onDaemonMachine } from "@web/open-external-menu.ts";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import { overridesOf } from "@web/project-settings.ts";
   import { loadGroup, storeGroup, takeLandOnGroup } from "@web/settings-group.ts";
   import type { AutoClose } from "@web/tab-cleanup.ts";
@@ -28,6 +29,7 @@
   import AboutSection from "./about-settings.svelte";
   import BrowserLogsSection from "./browser-logs-settings.svelte";
   import ClaudeAccountSection from "./claude-account-settings.svelte";
+  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import GuideSection from "./guide-settings.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
   import JiraSection from "./jira-settings.svelte";
@@ -75,8 +77,10 @@
     onCheckUpdate?: () => Promise<UpdateCheckResult>;
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
+    /** Per-CLI capability tables (GH-54): gate the Claude-only sections by the default CLI; absent = all supported. */
+    cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -93,6 +97,12 @@
   const overrides = $derived(project ? overridesOf(settings?.projects?.overrides, { [project.cwd]: side }, project.cwd) : {});
   const overriddenIn = $derived(overriddenRows(overrides));
   const openProject = $derived(project ? onProjectSettings : undefined);
+  // GH-54: the gap note under the default CLI select names what the chosen CLI lacks; Claude settings stay unchanged.
+  const defaultCliNow = $derived<CliName>(isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
+  // GH-54: the Claude account section follows the effective CLI (the shown Project's `cli` override, else the global
+  // default): a CLI whose table lacks `accountSwitch` hides the section behind a reason line.
+  const effectiveCli = $derived<CliName>(isCliName(overrides.cli) ? overrides.cli : defaultCliNow);
+  const accountSwitchGap = $derived(gapReason(cliCapabilities?.[effectiveCli], "accountSwitch"));
 
   $effect(() => {
     void changed;
@@ -155,6 +165,8 @@
     { id: "appearance", title: t("settings.group.appearance"), category: "App" },
     { id: "general", title: t("settings.group.general"), category: "App" },
     { id: "layout", title: t("settings.group.layout"), category: "App" },
+    // An older daemon has no `sessions` settings: no group.
+    ...(settings?.sessions ? [{ id: "sessions", title: t("settings.group.sessions"), category: "App" as const }] : []),
     { id: "engines", title: t("settings.account.title"), category: "Integrations" },
     // An older daemon has no `jira` settings: no group.
     ...(settings?.jira ? [{ id: "jira", title: "Jira", category: "Integrations" as const }] : []),
@@ -377,10 +389,18 @@
         <SidebarSection />
         {#if onTabGrouping}<TabsSection grouping={tabGrouping ?? "project"} onGrouping={onTabGrouping} compact={tabCompact} onCompact={onTabCompact} autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />{/if}
         <ChangesSection />
+      {:else if selected.id === "sessions"}
+        {@render loading()}
+        {@render daemonSection(SECTIONS.sessions)}
+        <CliCapabilityGaps cli={defaultCliNow} capabilities={cliCapabilities?.[defaultCliNow]} />
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}
-          <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+          {#if accountSwitchGap}
+            <p class="border-t py-2 text-muted-foreground text-xs" data-testid="settings-account-gap">{t("settings.account.title")}: {accountSwitchGap}</p>
+          {:else}
+            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+          {/if}
         {:else}
           {@render loading()}
         {/if}

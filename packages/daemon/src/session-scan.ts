@@ -4,7 +4,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { TranscriptInfo } from "./transcript-reader.ts";
 
-export type TranscriptStamp = Map<string, string> | undefined;
+export type TranscriptStamp = ReadonlyMap<string, string> | undefined;
 
 /** `size:mtime` of every transcript under `projectsDir` by `<project dir>/<file>`, read without blocking the event loop; undefined when unreadable. */
 export async function transcriptStamp(projectsDir: string): Promise<TranscriptStamp> {

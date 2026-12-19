@@ -2,6 +2,7 @@
   // Portals into `panels.hosts` (App.tsx 4672-4804): the pane contents render here once; each host sits in the slot of the area that holds the pane.
   // The top element of each content moves into its host (`portal`); Changes and Graph have no wrapper of their own, so they get a `contents` one (DOM deviation, design 4).
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import { areaOf, paneLabel, type PaneId } from "@web/layout.ts";
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
@@ -18,6 +19,9 @@
   const tgt = $derived(pn.panelTarget);
   const client = $derived(app.conn.client);
   const sid = $derived(tgt?.sessionId);
+  // GH-54: commit message generation is Claude-only; gate it by the shown Session's capability flags.
+  const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
+  const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const paneLabelOf = (p: PaneId) => paneLabel(p);
   const onSend = (m: string) => ((app.send.insert = m), pn.setPane("session"));
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
@@ -94,6 +98,7 @@
             onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
             {onSend}
             project={projectOf(tgt.cwd, app.conn.worktrees)}
+            {...(generateGap && { generateGap })}
           />
         {/await}
       {:else}

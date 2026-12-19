@@ -5,6 +5,7 @@ import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import NewSessionTab from "@/composer/new-session-tab.svelte";
 import { clearDrafts } from "@web/drafts.ts";
+import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import { openSelect, pickItem } from "@/chrome/settings-test-utils.svelte";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -55,7 +56,7 @@ describe("the TUI launch block", () => {
     expect(button.disabled).toBe(false);
     await act(async () => button.click());
     await settle();
-    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/b");
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/b", { cli: "claude" });
   });
 
   it("the terminal icon turns the title into a name field, and Start sends the typed session name", async () => {
@@ -76,7 +77,7 @@ describe("the TUI launch block", () => {
     expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
     await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
     await settle();
-    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { name: "Sprint notes" });
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { name: "Sprint notes", cli: "claude" });
   });
 
   it("Escape closes the name field and restores the previous draft title", async () => {
@@ -129,6 +130,61 @@ describe("the TUI launch block", () => {
     });
     expect((byTestId("tui-launch-start") as HTMLButtonElement).disabled).toBe(true);
     expect(byTestId("project-not-allowed")?.textContent).toContain(reason);
+  });
+});
+
+describe("CLI picker", () => {
+  it("offers the CLI choice with Claude selected by default and sends it with the start", async () => {
+    const onStart = vi.fn(async () => {});
+    const { byTestId } = await render({ onStart });
+    const trigger = byTestId("tui-launch-cli")!;
+    expect(trigger.textContent).toContain("Claude Code");
+    await act(async () => openSelect(trigger));
+    expect(byTestId("tui-launch-cli-claude")?.textContent).toContain("Claude Code");
+    expect(byTestId("tui-launch-cli-codex")?.textContent).toContain("Codex");
+    await act(async () => pickItem(byTestId("tui-launch-cli-codex")!));
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Codex");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { cli: "codex" });
+  });
+
+  it("preselects the resolved default CLI and sends it unchanged", async () => {
+    const onStart = vi.fn(async () => {});
+    const { byTestId } = await render({ defaultCli: "codex", onStart });
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Codex");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { cli: "codex" });
+  });
+
+  it("resets a user pick to the resolved default when the project or the default changes", async () => {
+    const { byTestId, rerender } = await render();
+    await act(async () => openSelect(byTestId("tui-launch-cli")!));
+    await act(async () => pickItem(byTestId("tui-launch-cli-codex")!));
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Codex");
+    await rerender({ cwd: "/p/b" });
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Claude Code");
+    await act(async () => openSelect(byTestId("tui-launch-cli")!));
+    await act(async () => pickItem(byTestId("tui-launch-cli-codex")!));
+    await rerender({ cwd: "/p/b", defaultCli: "claude" });
+    await rerender({ cwd: "/p/b", defaultCli: "codex" });
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Codex");
+  });
+
+  it("lists the chosen CLI's capability gaps with their reasons, and none for a CLI that supports everything (GH-54)", async () => {
+    const { byTestId } = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
+    // Claude has every capability: no gap note.
+    expect(byTestId("cli-gaps")).toBeNull();
+    await act(async () => openSelect(byTestId("tui-launch-cli")!));
+    await act(async () => pickItem(byTestId("tui-launch-cli-codex")!));
+    const gaps = byTestId("cli-gaps")!;
+    expect(gaps).not.toBeNull();
+    expect(gaps.textContent).toContain("Not available with Codex");
+    for (const key of ["accountSwitch", "configDialogs", "commitMessage", "interactiveCommands", "imagePaste", "contextMeter"]) {
+      expect(gaps.querySelector(`[data-testid="cli-gap-${key}"]`), key).not.toBeNull();
+    }
+    expect(gaps.querySelector('[data-testid="cli-gap-configDialogs"]')!.textContent).toContain("configDialogs is not supported by this CLI");
   });
 });
 
@@ -188,7 +244,7 @@ describe("project and worktree pickers", () => {
     await act(async () => byTestId("new-worktree-name-create")!.click());
     await settle();
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
-    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes" });
+    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes", cli: "claude" });
   });
 
   it("a failed worktree create does not start a TUI session", async () => {

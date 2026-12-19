@@ -12,6 +12,7 @@ import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../..
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import type { TranscriptProbe } from "../../src/tui-session/transcript-probe.ts";
 import { SEVEN_DAYS, tmuxNameOf } from "../../src/tui-session/reconcile.ts";
+import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts";
 
 // M2 integration through the manager's seams (no real tmux/claude, C11): the settings/token lifecycle, hook-driven state,
 // the display-only card, /clear adoption, hook health, reconcile re-injection, pruning and the read-only transcript title.
@@ -50,29 +51,31 @@ afterEach(() => {
   for (const m of managers.splice(0)) m.close();
 });
 
-const setup = (o: Partial<TuiManagerOptions> = {}) => {
+const setup = (o: ClaudeTestManagerOptions = {}) => {
   const dir = (o.stateDir as string | undefined) ?? mkdtempSync(join(tmpdir(), "tui-hooks-mgr-"));
   const broadcasts: ServerMessage[] = [];
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: vi.fn() };
   const base = { url: BASE as string | undefined };
-  const mgr = createTuiManager({
-    socket: join(dir, "tmux.sock"),
-    configFile: join(dir, "tmux.conf"),
-    stateDir: dir,
-    projectsDir: join(dir, "projects"),
-    allowed: () => REAL,
-    claudeBin: () => process.execPath,
-    run: recording().run,
-    broadcast: (m) => broadcasts.push(m),
-    spawnPty: vi.fn(() => pty) as never,
-    writeMaster: () => 0,
-    makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
-    hookBase: () => base.url,
-    hooksDir: join(dir, "settings"),
-    hookHealthMs: 50,
-    now: () => 1_000_000,
-    ...o,
-  });
+  const mgr = createTuiManager(
+    withClaudeCli({
+      socket: join(dir, "tmux.sock"),
+      configFile: join(dir, "tmux.conf"),
+      stateDir: dir,
+      projectsDir: join(dir, "projects"),
+      allowed: () => REAL,
+      claudeBin: () => process.execPath,
+      run: recording().run,
+      broadcast: (m) => broadcasts.push(m),
+      spawnPty: vi.fn(() => pty) as never,
+      writeMaster: () => 0,
+      makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
+      hookBase: () => base.url,
+      hooksDir: join(dir, "settings"),
+      hookHealthMs: 50,
+      now: () => 1_000_000,
+      ...o,
+    }),
+  );
   managers.push(mgr);
   const registry = () => JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as Record<string, unknown>[];
   const row = () => registry()[0]!;
@@ -81,7 +84,7 @@ const setup = (o: Partial<TuiManagerOptions> = {}) => {
   return { mgr, dir, broadcasts, registry, row, settingsPath, seed, base, pty };
 };
 
-const meta = (o: Record<string, unknown> = {}) => ({ sessionId: "11111111-2222-3333-4444-555555555555", claudeSessionId: OLD, name: basename(REAL), cwd: REAL, createdAt: 1_000, state: "running", ...o });
+const meta = (o: Record<string, unknown> = {}) => ({ sessionId: "11111111-2222-3333-4444-555555555555", cliSessionId: OLD, name: basename(REAL), cwd: REAL, createdAt: 1_000, state: "running", ...o });
 
 /** A created session and its id/token. */
 const created = async (s: ReturnType<typeof setup>) => {
@@ -202,7 +205,7 @@ describe("hook-driven state", () => {
     const { id, token } = await created(s);
     s.broadcasts.length = 0;
     expect(s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "startup" }))).toBe("ok");
-    expect(s.row()["claudeSessionId"]).toBe(NEW);
+    expect(s.row()["cliSessionId"]).toBe(NEW);
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, state: "idle", activity: "started", hooks: "ok" }));
   });
 
@@ -225,7 +228,7 @@ describe("hook-driven state", () => {
     const s = setup();
     const { id, token } = await created(s);
     // A real conversation: the exited row is kept (an empty one would be dropped).
-    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
+    writeTranscript(s.dir, String(s.row()["cliSessionId"]), [userText("u1", "KEEP ME")]);
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }));
     const card = (s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } }).card;
@@ -282,7 +285,7 @@ describe("hook-driven state", () => {
     s.mgr.hook(id, token, payload("SessionEnd", { reason: "clear" }));
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { state: string }).state === "exited")).toBe(false);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "clear" }));
-    expect(s.row()["claudeSessionId"]).toBe(NEW);
+    expect(s.row()["cliSessionId"]).toBe(NEW);
     expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
@@ -324,7 +327,7 @@ describe("transcript request and title", () => {
   it("serves the read-only page and derives the title from the first human prompt", async () => {
     const s = setup({ mainOf: async (ref) => readFileSync(ref.file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) });
     const { id } = await created(s);
-    const claude = String(s.row()["claudeSessionId"]);
+    const claude = String(s.row()["cliSessionId"]);
     const file = transcriptFile(join(s.dir, "projects"), REAL, claude);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${userText("u1", "Fix the sidebar title")}\n${JSON.stringify({ type: "assistant", uuid: "a1", message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] } })}\n`, { mode: 0o600 });
@@ -341,7 +344,7 @@ describe("transcript request and title", () => {
   it("reads the transcript with the incremental file reader when configured for production", async () => {
     const s = setup({ incrementalTranscripts: true });
     const { id } = await created(s);
-    const own = String(s.row()["claudeSessionId"]);
+    const own = String(s.row()["cliSessionId"]);
     const file = transcriptFile(join(s.dir, "projects"), REAL, own);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(
@@ -367,15 +370,15 @@ describe("M2 review findings", () => {
     // An old transcript sits in the same project folder (another conversation) and the probe claims it is newest.
     writeTranscript(s.dir, OLD, [userText("o1", "OLD CONVERSATION")]);
     const { id } = await created(s);
-    const own = String(s.row()["claudeSessionId"]);
+    const own = String(s.row()["cliSessionId"]);
     expect(own).not.toBe(OLD);
     // The expected file does not exist yet: an empty page, no adoption, no title.
     expect(await s.mgr.transcript(id)).toEqual({ parts: [], transcriptId: own });
-    expect(s.row()["claudeSessionId"]).toBe(own);
+    expect(s.row()["cliSessionId"]).toBe(own);
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
     // The 1 s transcript poll must not adopt it either.
     await new Promise((r) => setTimeout(r, 1_200));
-    expect(s.row()["claudeSessionId"]).toBe(own);
+    expect(s.row()["cliSessionId"]).toBe(own);
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
     // Once the CLI writes this session's own file, its title is adopted.
     writeTranscript(s.dir, own, [userText("u1", "OWN PROMPT")]);
@@ -387,13 +390,13 @@ describe("M2 review findings", () => {
   it("a SessionStart that changes the conversation resets an adopted title until the new one names it", async () => {
     const s = setup({ mainOf: readJsonl });
     const { id, token } = await created(s);
-    const first = String(s.row()["claudeSessionId"]);
+    const first = String(s.row()["cliSessionId"]);
     writeTranscript(s.dir, first, [userText("u1", "FIRST TITLE")]);
     expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("FIRST TITLE");
     expect(s.mgr.list()[0]!.title).toBe("FIRST TITLE");
     const next = writeTranscript(s.dir, NEW, [userText("u2", "SECOND TITLE")]);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, transcript_path: next, source: "resume" }));
-    expect(s.row()["claudeSessionId"]).toBe(NEW);
+    expect(s.row()["cliSessionId"]).toBe(NEW);
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL)); // the old conversation's title does not stick
     expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("SECOND TITLE");
     expect(s.mgr.list()[0]!.title).toBe("SECOND TITLE");
@@ -410,7 +413,7 @@ describe("M2 review findings", () => {
     expect(s.mgr.list()[0]!.title).toBe("OLD TITLE");
     writeTranscript(s.dir, NEW, [userText("u2", "NEW TITLE")]);
     current = NEW;
-    await vi.waitFor(() => expect(s.row()["claudeSessionId"]).toBe(NEW), { timeout: 2_000 });
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW), { timeout: 2_000 });
     // The M1 floor (createdAt - 60 s) is applied to the drift fallback.
     expect(floors.every((f) => f === 1_000_000 - 60_000)).toBe(true);
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
@@ -425,12 +428,12 @@ describe("M2 review findings", () => {
     const fixed = "11111111-2222-3333-4444-555555555555";
     let current = OLD;
     const s = setup({ run: aliveTmux().run, transcript: probeOf(() => current), driftMs: 25, mainOf: readJsonl });
-    s.seed([meta({ sessionId: fixed, claudeSessionId: OLD, name: "OLD TITLE" })]);
+    s.seed([meta({ sessionId: fixed, cliSessionId: OLD, name: "OLD TITLE" })]);
     writeTranscript(s.dir, OLD, [userText("o1", "OLD TITLE")]);
     await s.mgr.start();
     writeTranscript(s.dir, NEW, [userText("n1", "NEW TITLE")]);
     current = NEW;
-    await vi.waitFor(() => expect(s.row()["claudeSessionId"]).toBe(NEW), { timeout: 2_000 });
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW), { timeout: 2_000 });
     expect(s.mgr.list()[0]!.title).toBe(basename(REAL));
     expect(((await s.mgr.transcript(fixed)) as { title?: string }).title).toBe("NEW TITLE");
     expect(s.mgr.list()[0]!.title).toBe("NEW TITLE");
@@ -453,10 +456,10 @@ describe("M2 review findings", () => {
     const { id, token } = await created(s);
     const oldFile = writeTranscript(s.dir, OLD, [userText("u1", "OLD TITLE")]);
     s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, transcript_path: oldFile, source: "startup" }));
-    expect(s.row()["claudeSessionId"]).toBe(OLD);
+    expect(s.row()["cliSessionId"]).toBe(OLD);
     writeTranscript(s.dir, NEW, [userText("u2", "NEW TITLE")]);
     continued = true;
-    await vi.waitFor(() => expect(s.row()["claudeSessionId"]).toBe(NEW), { timeout: 2_000 });
+    await vi.waitFor(() => expect(s.row()["cliSessionId"]).toBe(NEW), { timeout: 2_000 });
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
     // The panel now reads the continuation's file, not the finalized source.
     expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("NEW TITLE");
@@ -563,7 +566,7 @@ describe("rename", () => {
     expect(s.row()).toMatchObject({ name: "Release notes", userTitle: true });
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
     // The session's own transcript names it: adopted titles no longer apply.
-    const own = String(s.row()["claudeSessionId"]);
+    const own = String(s.row()["cliSessionId"]);
     writeTranscript(s.dir, own, [userText("u1", "PROMPT TITLE")]);
     expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("PROMPT TITLE");
     expect(s.mgr.list()[0]!.title).toBe("Release notes");
@@ -588,7 +591,7 @@ describe("delete", () => {
     const r = recording();
     const s = setup({ run: r.run, mainOf: readJsonl });
     const { id } = await created(s);
-    const own = String(s.row()["claudeSessionId"]);
+    const own = String(s.row()["cliSessionId"]);
     const transcript = writeTranscript(s.dir, own, [userText("u1", "KEEP ME")]);
     const before = readFileSync(transcript, "utf8");
     const fifo = join(s.dir, "tui", `${id}.fifo`);
@@ -634,7 +637,7 @@ describe("delete", () => {
     const s = setup({ run });
     const { id } = await created(s);
     // A real conversation: the poll's later exit keeps the row (an empty one would be dropped).
-    writeTranscript(s.dir, String(s.row()["claudeSessionId"]), [userText("u1", "KEEP ME")]);
+    writeTranscript(s.dir, String(s.row()["cliSessionId"]), [userText("u1", "KEEP ME")]);
     let frames = 0;
     const attached = await s.mgr.attach(id, {}, { onOutput: () => (frames += 1) });
     expect(attached).toHaveProperty("scrollback");
@@ -684,7 +687,7 @@ describe("delete", () => {
       return { status: 0, stdout: "", stderr: "" };
     };
     const s = setup({ run });
-    s.seed([{ sessionId: ID, claudeSessionId: NEW, name: "demo", cwd: REAL, createdAt: 1_000, state: "exited", exitedAt: 2_000 }]);
+    s.seed([{ sessionId: ID, cliSessionId: NEW, name: "demo", cwd: REAL, createdAt: 1_000, state: "exited", exitedAt: 2_000 }]);
     writeTranscript(s.dir, NEW, [userText("u1", "RESUME ME")]); // a resumable conversation
     await s.mgr.start();
     restarting = true;
