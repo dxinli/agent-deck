@@ -77,10 +77,13 @@
   });
 
   const attach = () =>
-    client.request<TuiAttachResult>({ type: "tui.attach", sessionId: s.id }).catch((e: Error) => {
-      if (e.message !== "disconnected") error = e.message;
-      throw e; // the view keeps its (empty) screen; a reconnect attaches again
-    });
+    client.request<TuiAttachResult>({ type: "tui.attach", sessionId: s.id }).then(
+      (r) => ((error = undefined), r),
+      (e: Error) => {
+        if (e.message !== "disconnected") error = e.message;
+        throw e; // the view keeps its (empty) screen; a reconnect attaches again
+      },
+    );
   // base64 on the wire (raw pane bytes are not UTF-8): the bytes go to xterm.write as they are. A string would be
   // read as UTF-16 code points, turning CJK/emoji into Latin-1 garbage (C8).
   const replay = (scrollback: string) => decodeTuiOutput(scrollback);

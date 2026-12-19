@@ -154,6 +154,38 @@ describe("start() reconcile", () => {
     expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain(`BACKFILL:${tmuxNameOf(ID)}`);
   });
 
+  it("a tab that attaches while the startup reconcile is still probing waits for it instead of answering session_not_found", { tags: ["regression"] }, async () => {
+    // A browser reconnecting to a restarted daemon attaches from its restored tab before the reconcile is done (a page
+    // that was already connected over the restart, or one restored from the cached list): it must wait for the probe
+    // and replay the live pane, not fail with session_not_found and stay blank until the session is reopened.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let probeStarted!: () => void;
+    const entered = new Promise<void>((r) => (probeStarted = r));
+    const t = tmux({ sessions: [tmuxNameOf(ID)] });
+    const run: TmuxRunner = async (argv) => {
+      if (argv.includes("list-sessions")) {
+        probeStarted();
+        await gate;
+      }
+      return t.run(argv);
+    };
+    const s = setup({ run });
+    s.seed([meta()]);
+    const started = s.manager.start();
+    await entered;
+    let done = false;
+    const attaching = s.manager.attach(ID, {}, { onOutput: () => {} }).then((r) => ((done = true), r));
+    // The attach is waiting on the reconcile; it has not answered yet.
+    await Promise.resolve();
+    expect(done).toBe(false);
+    release();
+    await started;
+    const attached = await attaching;
+    expect(attached).toMatchObject({ cols: 120, rows: 36 });
+    expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain(`BACKFILL:${tmuxNameOf(ID)}`);
+  });
+
   it("a dead pane tombstone: its exit code is recorded and it is cleaned (killed)", async () => {
     const t = tmux({ sessions: [tmuxNameOf(ID)], panes: { [tmuxNameOf(ID)]: `1 3 ${ROOT} claude` } });
     const s = setup({ run: t.run });
