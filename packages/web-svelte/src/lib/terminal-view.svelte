@@ -19,6 +19,7 @@
   import { inputParts } from "@web/terminal-panel-model.ts";
   import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
+  import { createTouchScroll } from "@web/terminal-touch.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { isSoftwareWebgl } from "@web/webgl.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -382,12 +383,25 @@
           syncingGeometry = false;
         }
       };
+      const boxVisible = () => !disposed && !!tm.element && !!el.offsetParent && !!el.clientWidth && !!el.clientHeight;
       /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
       const repaint = () => {
-        if (disposed || !tm.element || !el.offsetParent || !el.clientWidth || !el.clientHeight) return;
+        if (!boxVisible() || document.visibilityState === "hidden") return;
         resumePausedRenderer(tm);
         tm.refresh?.(0, tm.rows - 1);
       };
+      // xterm's IntersectionObserver can also report the focused, on-screen terminal as not intersecting (Windows
+      // window occlusion, or a stale entry delivered after the window regained focus) and nothing else resumes it: the
+      // frame stays frozen while keystrokes and wheel reports still reach the TUI, until a reload. Resume on any user
+      // activity in the box (a genuine occlusion gets no events), and with a short watchdog while the window has
+      // focus, so a stale pause never sticks (a covered window stays paused as xterm intends).
+      const resumeIfPaused = () => {
+        if (!boxVisible() || document.visibilityState === "hidden") return;
+        if (resumePausedRenderer(tm)) tm.refresh?.(0, tm.rows - 1);
+      };
+      const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+      for (const ev of activityEvents) el.addEventListener(ev, resumeIfPaused, { capture: true, passive: true });
+      const watchdog = window.setInterval(() => document.hasFocus() && resumeIfPaused(), 500);
       const show = () => {
         // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
         if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
@@ -610,12 +624,52 @@
         return !(mod && k === "v");
       });
       const off = subscribeOutput((data) => tm.write(data));
+      // Touch scrolling (phones): a vertical finger drag becomes wheel events on xterm's screen — the same path a
+      // desktop wheel takes (a TUI with mouse tracking scrolls itself; xterm scrolls its own scrollback otherwise).
+      // The browser's pan / pull-to-refresh is cancelled for the drag; taps and pinch zoom stay the browser's.
+      const touchScroll = createTouchScroll();
+      const touchPoints = (list: TouchList) => Array.from(list, (t) => ({ identifier: t.identifier, clientX: t.clientX, clientY: t.clientY }));
+      const onTouchStart = (e: TouchEvent) => touchScroll.start(touchPoints(e.touches));
+      const onTouchMove = (e: TouchEvent) => {
+        const r = touchScroll.move(touchPoints(e.touches));
+        if (!r.prevent) return;
+        if (e.cancelable) e.preventDefault();
+        const t = e.touches[0];
+        if (!r.dy || !t || !tm.element) return;
+        // Dispatch on `.xterm-screen`: xterm listens for wheel there (scrollback) and on `.xterm` (mouse protocol).
+        const target = tm.element.querySelector<HTMLElement>(".xterm-screen") ?? tm.element;
+        target.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: r.dy,
+            deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+            clientX: t.clientX,
+            clientY: t.clientY,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+      const onTouchEnd = (e: TouchEvent) => {
+        if (touchScroll.end() && e.cancelable) e.preventDefault();
+      };
+      const onTouchCancel = () => touchScroll.cancel();
+      const touchHost = wrap ?? el;
+      touchHost.addEventListener("touchstart", onTouchStart, { passive: true });
+      touchHost.addEventListener("touchmove", onTouchMove, { passive: false });
+      touchHost.addEventListener("touchend", onTouchEnd, { passive: false });
+      touchHost.addEventListener("touchcancel", onTouchCancel, { passive: true });
       const ro = new ResizeObserver(show);
       ro.observe(el);
       return () => {
         disposed = true;
         ro.disconnect();
+        touchHost.removeEventListener("touchstart", onTouchStart);
+        touchHost.removeEventListener("touchmove", onTouchMove);
+        touchHost.removeEventListener("touchend", onTouchEnd);
+        touchHost.removeEventListener("touchcancel", onTouchCancel);
         offGeometry?.();
+        for (const ev of activityEvents) el.removeEventListener(ev, resumeIfPaused, { capture: true });
+        clearInterval(watchdog);
         window.removeEventListener("focus", onWindowFocus);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         off();
@@ -713,6 +767,7 @@
         {...props}
         class="relative min-h-0 flex-1 px-3.5 py-2 {shown ? '' : 'hidden'}"
         data-testid="terminal-view"
+        style="touch-action: pinch-zoom"
         bind:this={wrap}
         oncontextmenucapture={(e) => keepRightClick(e) && e.stopPropagation()}
         onpointermovecapture={onImageMove}

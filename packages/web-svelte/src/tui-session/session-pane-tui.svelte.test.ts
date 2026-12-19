@@ -401,6 +401,26 @@ it("window focus resumes the terminal's paused renderer after the browser window
   expect(t.refreshed).toBeGreaterThan(0);
 });
 
+it("a renderer paused after focus (a stale off-screen entry) resumes on typing, clicking or wheel scrolling in the terminal", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+  // Typing in the focused terminal while the renderer is paused: the frame repaints instead of staying frozen until a reload.
+  t.paused = true;
+  screen.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+  expect(t.paused).toBe(false);
+  expect(t.refreshed).toBeGreaterThan(0);
+  // Clicking (pointerdown) resumes it too, as does the mouse wheel.
+  t.paused = true;
+  screen.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(t.paused).toBe(false);
+  t.paused = true;
+  screen.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  expect(t.paused).toBe(false);
+});
+
 it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach the TUI", async () => {
   const c = fakeClient();
   await render(c);
@@ -409,6 +429,51 @@ it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach th
   // No private-mode filter: xterm's own parser handles the app's mouse-mode enables (Claude Code scrolls and selects
   // with the mouse), and Shift+drag still forces xterm text selection.
   expect(t.csi.get("?h")).toBeUndefined();
+});
+
+it("a vertical touch drag on the terminal becomes a wheel on xterm's screen and cancels the browser's pan/pull-to-refresh", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+  const screen = pane.querySelector<HTMLElement>(".xterm-screen")!;
+  expect(pane.style.touchAction).toBe("pinch-zoom");
+  const wheels: WheelEvent[] = [];
+  pane.addEventListener("wheel", (e) => wheels.push(e as WheelEvent));
+  const touch = (type: string, points: [number, number][]) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    const list = points.map(([clientX, clientY], i) => ({ identifier: i + 1, clientX, clientY }));
+    Object.defineProperty(ev, "touches", { value: list });
+    return ev;
+  };
+  // A tap (no move) is not cancelled: it still clicks and focuses the terminal.
+  const tap = touch("touchstart", [[100, 100]]);
+  screen.dispatchEvent(tap);
+  expect(tap.defaultPrevented).toBe(false);
+  screen.dispatchEvent(touch("touchend", []));
+  // Dragging further than a tap cancels the browser's scroll/pull-to-refresh; the first move only claims the gesture.
+  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
+  const claim = touch("touchmove", [[100, 40]]);
+  screen.dispatchEvent(claim);
+  expect(claim.defaultPrevented).toBe(true);
+  expect(wheels).toHaveLength(0);
+  // Finger up -> positive wheel delta (scroll toward newer terminal content).
+  const drag = touch("touchmove", [[100, 20]]);
+  screen.dispatchEvent(drag);
+  expect(drag.defaultPrevented).toBe(true);
+  expect(wheels).toHaveLength(1);
+  expect(wheels[0]!.deltaY).toBe(20);
+  expect(wheels[0]!.deltaMode).toBe(0);
+  const end = touch("touchend", []);
+  screen.dispatchEvent(end);
+  expect(end.defaultPrevented).toBe(true); // no synthetic click/tap after a scroll drag
+  // Pinch zoom stays the browser's: a second finger cancels the drag and is not prevented.
+  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
+  screen.dispatchEvent(touch("touchmove", [[100, 60]]));
+  const pinch = touch("touchmove", [[100, 80], [140, 80]]);
+  screen.dispatchEvent(pinch);
+  expect(pinch.defaultPrevented).toBe(false);
+  expect(wheels).toHaveLength(1);
 });
 
 it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without one it reaches the TUI; Ctrl+V stays the browser's paste", async () => {

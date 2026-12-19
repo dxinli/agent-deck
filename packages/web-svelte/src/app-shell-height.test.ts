@@ -12,4 +12,10 @@ describe("app shell height", () => {
     expect(css).toMatch(/\.app-shell\s*\{[^}]*height:\s*100vh;/);
     expect(css).toMatch(/@supports\s*\(height:\s*100dvh\)\s*\{\s*\.app-shell\s*\{[^}]*height:\s*100dvh;/);
   });
+
+  it("keeps a phone drag from chaining to the browser's pull-to-refresh", () => {
+    // Without this a downward touch drag on a non-scrollable pane reloads the page on Android Chrome.
+    const css = read("./index.css");
+    expect(css).toMatch(/html,\s*body\s*\{[^}]*overscroll-behavior:\s*none;/);
+  });
 });
