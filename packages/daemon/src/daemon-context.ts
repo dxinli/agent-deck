@@ -26,6 +26,7 @@ import type { createListVersions } from "./list-versions.ts";
 import type { Projects } from "./projects.ts";
 import type { ListResult } from "@claude-ui/protocol";
 import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
+import type { CliName } from "@claude-ui/protocol";
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
@@ -88,7 +89,8 @@ export type DaemonContext = {
   projects: Projects;
   sessionCwd(cwd: string): string;
   transcripts(): Promise<CliTranscriptInfo[]>;
-  cli: CliAdapter;
+  /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
+  cliFor(id: CliName | undefined): CliAdapter;
   port(): number | undefined;
   checkArtifact(named: string, kind?: "page" | "asset", confine?: string[]): { path: string; size: number; mtime: number } | { code: string; message: string };
   readArtifactPiece(src: Extract<MediaEntry["src"], { kind: "page" }>, key: string, offset: number, length: number): MediaReadResult | { code: string; message: string };

@@ -297,10 +297,9 @@ export function createDaemon(opts: {
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
-  /** The legacy single-adapter view (config/login/session search); per-row behaviour uses the row's adapter id. */
-  const cli: CliAdapter = clis.find((a) => a.id === "claude") ?? clis[0]!;
-  const adapterFor = (id: CliName | undefined): CliAdapter => (id ? (clis.find((a) => a.id === id) ?? cli) : cli);
-  const labelOf = (id: CliName) => (id ? id[0]!.toUpperCase() + id.slice(1) : "Claude");
+  /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
+  const cliFor = (id: CliName | undefined): CliAdapter => clis.find((a) => a.id === id) ?? clis[0]!;
+  const adapterFor = (id: CliName | undefined): CliAdapter => cliFor(id);
   const transcriptCaches = new Map<CliName, ReturnType<typeof createTranscriptStampCache>>();
   if (opts.listCache !== false)
     for (const a of clis) transcriptCaches.set(a.id, createTranscriptStampCache({ ...opts.listStamp, walk: () => a.transcript.stamp() }));
@@ -357,16 +356,6 @@ export function createDaemon(opts: {
   const root = resolve(opts.webRoot);
   const focused = new Map<Conn, string>();
   const covered = new Map<Conn, Set<string>>();
-  const pushTitleOf = async (sessionId: string) => {
-    const row = tui.list().find((r) => r.id === sessionId);
-    if (row) return row.title || basename(row.cwd) || labelOf(row.cli);
-    for (const a of clis) {
-      if (!a.transcript.available) continue;
-      const info = await a.transcript.info(sessionId).catch(() => undefined);
-      if (info) return info.summary || basename(info.cwd ?? "") || labelOf(a.id);
-    }
-    return "Claude";
-  };
   let localWas = false;
   const syncRunning = () => {
     const local = tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state));
@@ -1148,7 +1137,7 @@ export function createDaemon(opts: {
     projects,
     sessionCwd,
     transcripts,
-    cli,
+    cliFor,
     port: () => (http.address() as AddressInfo | null)?.port,
     checkArtifact,
     readArtifactPiece,

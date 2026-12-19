@@ -2,7 +2,6 @@
 // seam. It composes the current Claude helpers (binary lookup, `--settings` hooks, hook payload parser/reducer,
 // `~/.claude/projects` reader/probe/holders, image paste folder, launch command) so the manager, hooks and Transcript
 // paths consume one adapter interface and never call Claude helpers directly. Behaviour is unchanged from GH-19..GH-20.
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +16,8 @@ import { parseHook } from "../tui-hooks/events.ts";
 import { HOOK_SCRIPT_NAME, hookUrl, removeSettings, settingsJson, writeHookScript, writeSettings } from "../tui-hooks/settings.ts";
 import { expireCard, initialHookState, reduce } from "../tui-hooks/state.ts";
 import { createTranscriptProbe, resumeTarget as claudeResumeTarget } from "../tui-session/transcript-probe.ts";
-import { quote } from "../tui-session/quote.ts";
+import { loginShellCommand, quote } from "../tui-session/quote.ts";
+import { runBinary } from "./run-binary.ts";
 import {
   CLI_CAPABILITY_KEYS,
   type CliAdapter,
@@ -76,42 +76,19 @@ export const claudeStartCommand = ({
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const settings = settingsFile ? `--settings ${quote(settingsFile)} ` : "";
   const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${settings}${resumed ? `--resume ${quote(sessionId)}` : `--session-id ${quote(sessionId)}`}`;
-  let envPart = "";
+  const envPart: string[] = [];
   if (env) {
     for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] as const) {
       const value = env[key];
       if (value === process.env[key]) continue;
-      envPart += value === undefined ? `unset ${key}; ` : `export ${key}=${quote(value)}; `;
+      envPart.push(value === undefined ? `unset ${key}` : `export ${key}=${quote(value)}`);
     }
   }
-  return `unset PATH; ${envPart}exec "$SHELL" -lic ${quote(script)}`;
+  return loginShellCommand(script, envPart);
 };
 
 /** The Claude `--version` runner: bounded, never throws (a missing binary answers status 127 like a shell). */
-const spawnVersionRun = (bin: string): Promise<CliVersionRun> =>
-  new Promise((resolve) => {
-    const child = spawn(bin, ["--version"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.setEncoding("utf8");
-    child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", (d: string) => (stdout += d));
-    child.stderr?.on("data", (d: string) => (stderr += d));
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {}
-    }, 5_000);
-    timer.unref?.();
-    const done = (status: number) => {
-      clearTimeout(timer);
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      resolve({ status, stdout, stderr });
-    };
-    child.on("error", (err) => done((err as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1));
-    child.on("close", (code) => done(code ?? 1));
-  });
+const spawnVersionRun = (bin: string): Promise<CliVersionRun> => runBinary(bin, ["--version"]);
 
 /** The adapter's capability table: Claude Code currently supports every feature in the app. */
 const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities;

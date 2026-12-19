@@ -114,7 +114,7 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   };
 };
 
-runCliAdapterContract({ name: "Codex CLI", setup, features: { hooks: true, transcript: true } });
+runCliAdapterContract({ name: "Codex CLI", setup });
 
 describe("Codex adapter capabilities", () => {
   it("declares the six Claude-only gaps unsupported with reasons and the other capabilities supported", () => {

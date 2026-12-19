@@ -16,6 +16,7 @@
   import { isImeKey } from "@web/ime.ts";
   import type { Key } from "@web/i18n.ts";
   import { onDaemonMachine } from "@web/open-external-menu.ts";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import { overridesOf } from "@web/project-settings.ts";
   import { loadGroup, storeGroup, takeLandOnGroup } from "@web/settings-group.ts";
   import type { AutoClose } from "@web/tab-cleanup.ts";
@@ -98,6 +99,10 @@
   const openProject = $derived(project ? onProjectSettings : undefined);
   // GH-54: the gap note under the default CLI select names what the chosen CLI lacks; Claude settings stay unchanged.
   const defaultCliNow = $derived<CliName>(isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
+  // GH-54: the Claude account section follows the effective CLI (the shown Project's `cli` override, else the global
+  // default): a CLI whose table lacks `accountSwitch` hides the section behind a reason line.
+  const effectiveCli = $derived<CliName>(isCliName(overrides.cli) ? overrides.cli : defaultCliNow);
+  const accountSwitchGap = $derived(gapReason(cliCapabilities?.[effectiveCli], "accountSwitch"));
 
   $effect(() => {
     void changed;
@@ -391,7 +396,11 @@
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}
-          <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+          {#if accountSwitchGap}
+            <p class="border-t py-2 text-muted-foreground text-xs" data-testid="settings-account-gap">{t("settings.account.title")}: {accountSwitchGap}</p>
+          {:else}
+            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+          {/if}
         {:else}
           {@render loading()}
         {/if}

@@ -2,7 +2,7 @@
 // Palette, quick open and prefix hint of the whole shell (reduced port of packages/web/src/app.test.tsx 134-297). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
+import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { press, renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
 
@@ -67,6 +67,27 @@ describe("commands", () => {
       expect(el!.textContent, id).toContain("configDialogs is not supported by this CLI");
     }
     // Choosing a disabled row opens no dialog and sends no mcp.list request.
+    row("mcp.open")!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="mcp-dialog"]')).toBeNull();
+    expect(sent.some((m) => m.type === "mcp.list")).toBe(false);
+  });
+
+  it("a Codex-default new-session tab disables the config-dialog palette rows with the reason (GH-54)", async () => {
+    replies["settings.get"] = { settings: { sessions: { defaultCli: "codex" } } };
+    replies["session.list"] = { sessions: [item(A, "Alpha")], projects: ["/p/demo"], cliCapabilities: TEST_CLI_CAPABILITIES };
+    page.unmount();
+    location.hash = "#new";
+    page = renderApp();
+    await settle();
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"]`);
+    for (const id of ["mcp.open", "skills.open", "plugins.open"]) {
+      const el = row(id);
+      expect(el, id).not.toBeNull();
+      expect(el!.getAttribute("aria-disabled"), id).toBe("true");
+      expect(el!.textContent, id).toContain("configDialogs is not supported by this CLI");
+    }
     row("mcp.open")!.click();
     await settle();
     expect(document.querySelector('[data-testid="mcp-dialog"]')).toBeNull();

@@ -5,13 +5,14 @@
 // subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
 // GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
 // the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
-import { createCodexTranscriptReader } from "../codex-transcript.ts";
-import { quote } from "../tui-session/quote.ts";
+import { createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
+import { loginShellCommand, quote } from "../tui-session/quote.ts";
+import { runBinary } from "./run-binary.ts";
 import {
   expireCodexCard,
   initialCodexHookState,
@@ -75,35 +76,9 @@ export const codexStartCommand = ({
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const script = resumed ? `cd ${quote(cwd)} && exec ${quote(bin)} resume -C ${quote(cwd)} ${quote(target)}` : `cd ${quote(cwd)} && exec ${quote(bin)}`;
-  const envPart = env ? Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}; `).join("") : "";
-  return `unset PATH; ${envPart}exec "$SHELL" -lic ${quote(script)}`;
+  const envPart = env ? Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}`) : [];
+  return loginShellCommand(script, envPart);
 };
-
-/** Runs one bounded command (never throws; a missing binary answers status 127 like a shell). */
-const spawnRun = (bin: string, args: string[]): Promise<CliVersionRun> =>
-  new Promise((resolvePromise) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    let stdout = "";
-    let stderr = "";
-    child.stdout?.setEncoding("utf8");
-    child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", (d: string) => (stdout += d));
-    child.stderr?.on("data", (d: string) => (stderr += d));
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {}
-    }, 5_000);
-    timer.unref?.();
-    const done = (status: number) => {
-      clearTimeout(timer);
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      resolvePromise({ status, stdout, stderr });
-    };
-    child.on("error", (err) => done((err as NodeJS.ErrnoException).code === "ENOENT" ? 127 : 1));
-    child.on("close", (code) => done(code ?? 1));
-  });
 
 const parseSemver = (v: string): { nums: [number, number, number]; pre: boolean } | undefined => {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
@@ -195,67 +170,13 @@ const parseMeta = (file: string): RolloutMeta | undefined => {
   return { id, child, ...(typeof payload.cwd === "string" && { cwd: payload.cwd }) };
 };
 
-/** Extracts the first real user message from a rollout (fallback when session_index has no title). */
-const firstUserMessage = (file: string): string | undefined => {
-  let text: string;
-  try {
-    const st = statSync(file);
-    // Bound the scan of huge rollouts (the first prompt is near the top).
-    const cap = 2 * 1024 * 1024;
-    if (st.size <= cap) text = readFileSync(file, "utf8");
-    else {
-      const fd = openSync(file, "r");
-      try {
-        const buf = Buffer.alloc(cap);
-        const n = readSync(fd, buf, 0, cap, 0);
-        text = buf.subarray(0, n).toString("utf8");
-      } finally {
-        closeSync(fd);
-      }
-    }
-  } catch {
-    return undefined;
-  }
-  for (const raw of text.split("\n")) {
-    if (!raw.trim()) continue;
-    let row: Record<string, unknown>;
-    try {
-      row = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    const payload = row.payload as Record<string, unknown> | undefined;
-    if (!payload || typeof payload !== "object") continue;
-    if (row.type === "event_msg" && payload.type === "item_completed") {
-      const item = payload.item as Record<string, unknown> | undefined;
-      if (item?.type === "UserMessage") {
-        const content = Array.isArray(item.content) ? item.content : [];
-        const t = content
-          .map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : ""))
-          .join("")
-          .trim();
-        if (t) return t.length > 500 ? `${t.slice(0, 500)}…` : t;
-      }
-    }
-    if (row.type === "response_item" && payload.type === "message" && payload.role === "user") {
-      const content = Array.isArray(payload.content) ? payload.content : [];
-      const t = content
-        .map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : ""))
-        .join("")
-        .trim();
-      if (t && !t.startsWith("<") && !t.includes("<environment_context>") && !t.includes("<skills_instructions>")) return t.length > 500 ? `${t.slice(0, 500)}…` : t;
-    }
-  }
-  return undefined;
-};
-
 const newer = (a: Rollout, b: Rollout) => b.mtimeMs - a.mtimeMs || b.bornMs - a.bornMs || b.size - a.size || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
 /** Builds the Codex CLI adapter. */
 export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const codexHome = o.codexHome ?? (process.env.CODEX_HOME?.trim() || `${process.env.HOME ?? ""}/.codex`);
-  const versionRun = o.versionRun ?? ((bin: string) => spawnRun(bin, ["--version"]));
-  const featuresRun = o.featuresRun ?? ((bin: string) => spawnRun(bin, ["features", "list"]));
+  const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
+  const featuresRun = o.featuresRun ?? ((bin: string) => runBinary(bin, ["features", "list"]));
   const sessionsDir = join(codexHome, "sessions");
   const locksDir = join(codexHome, "thread-writer-locks");
   const metaCache = new Map<string, { mtimeMs: number; size: number; meta: RolloutMeta | undefined }>();
@@ -429,14 +350,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     const indexChanged = last.stamp.get("session_index.jsonl") !== stamp.get("session_index.jsonl");
     if (indexChanged) {
       // A title rename/removal can affect any row: refresh metadata for the current main rollouts.
-      const seen = new Set<string>();
-      const out: CliTranscriptInfo[] = [];
-      for (const r of rollouts()) {
-        if (seen.has(r.id)) continue;
-        seen.add(r.id);
-        out.push(infoOf(r, titles));
-      }
-      return out.sort(infoOrder);
+      return listInfos(titles);
     }
     const base = resolve(codexHome);
     const keyOf = (file: string) => relative(base, resolve(file)).replaceAll("\\", "/");
@@ -480,25 +394,41 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     };
   };
 
-  /** Parses `/proc/locks` for active FLOCK inode numbers (read-only). Empty when unavailable. Fallback only. */
-  const lockedInodes = (): Set<number> => {
-    const set = new Set<number>();
+  /** Every main rollout's metadata, one row per conversation id (the newest rollout of an id wins), sorted. */
+  const listInfos = (titles = indexTitles()): CliTranscriptInfo[] => {
+    const seen = new Set<string>();
+    const out: CliTranscriptInfo[] = [];
+    for (const r of rollouts()) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      out.push(infoOf(r, titles));
+    }
+    return out.sort(infoOrder);
+  };
+
+  /** Parses `/proc/locks` for active FLOCK inode numbers (read-only). `undefined` when the lock table cannot be read
+   *  (non-Linux, or a test seam pointing at a missing path): the caller then falls back to `flock`. */
+  const lockedInodes = (): Set<number> | undefined => {
+    let raw: string;
     try {
-      const raw = readFileSync(o.procLocksPath ?? "/proc/locks", "utf8");
-      for (const line of raw.split("\n")) {
-        if (!line.includes("FLOCK")) continue;
-        for (const m of line.matchAll(/(?:\d+:\d+:)(\d+)/g)) {
-          const n = Number(m[1]);
-          if (Number.isFinite(n)) set.add(n);
-        }
+      raw = readFileSync(o.procLocksPath ?? "/proc/locks", "utf8");
+    } catch {
+      return undefined;
+    }
+    const set = new Set<number>();
+    for (const line of raw.split("\n")) {
+      if (!line.includes("FLOCK")) continue;
+      for (const m of line.matchAll(/(?:\d+:\d+:)(\d+)/g)) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n)) set.add(n);
       }
-    } catch {}
+    }
     return set;
   };
 
-  /** Non-blocking `flock` probe of one lock file (the spike's verified holder check): true held, false free, undefined
-   *  when `flock` itself cannot run (then the caller falls back to `/proc/locks` inodes). The file is opened read-only
-   *  and passed as an inherited fd so a missing file is never created and the lock file is never written. */
+  /** Non-blocking `flock` probe of one lock file (the spike's verified holder check, the fallback when `/proc/locks` is
+   *  unreadable): true held, false free, undefined when `flock` itself cannot run. The file is opened read-only and
+   *  passed as an inherited fd so a missing file is never created and the lock file is never written. */
   const flockHeld = (path: string): boolean | undefined => {
     let fd: number;
     try {
@@ -519,6 +449,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     }
   };
 
+  /** Active Codex holders (read-only). Prefers one `/proc/locks` inode scan, which spawns no process and never blocks
+   *  the event loop on every session list; falls back to per-file non-blocking `flock` only when `/proc/locks` cannot be
+   *  read (non-Linux, or a test seam). Neither path writes, creates or locks a lock file. */
   const defaultHolders = (): Map<string, CliHolder> => {
     const out = new Map<string, CliHolder>();
     let names: string[];
@@ -527,11 +460,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     } catch {
       return out;
     }
-    let locked: Set<number> | undefined;
+    const locks: { id: string; path: string; ino: number }[] = [];
     for (const name of names) {
       const m = /^(.+)\.lock$/.exec(name);
       if (!m || !UUID_RE.test(m[1]!)) continue;
-      const id = m[1]!;
       const path = join(locksDir, name);
       let st: ReturnType<typeof statSync>;
       try {
@@ -540,15 +472,14 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         continue;
       }
       if (!st.isFile()) continue;
-      const held = flockHeld(path);
-      if (held === true) {
-        out.set(id, { sdk: false });
-        continue;
-      }
-      if (held === false) continue;
-      locked ??= lockedInodes();
-      if (locked.has(st.ino)) out.set(id, { sdk: false });
+      locks.push({ id: m[1]!, path, ino: st.ino });
     }
+    const locked = lockedInodes();
+    if (locked) {
+      for (const l of locks) if (locked.has(l.ino)) out.set(l.id, { sdk: false });
+      return out;
+    }
+    for (const l of locks) if (flockHeld(l.path) === true) out.set(l.id, { sdk: false });
     return out;
   };
 
@@ -696,17 +627,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         const hit = locate(cliSessionId, opts?.cwd, opts?.file);
         return hit ? infoOf(hit) : undefined;
       },
-      list: async () => {
-        const titles = indexTitles();
-        const seen = new Set<string>();
-        const out: CliTranscriptInfo[] = [];
-        for (const r of rollouts()) {
-          if (seen.has(r.id)) continue;
-          seen.add(r.id);
-          out.push(infoOf(r, titles));
-        }
-        return out;
-      },
+      list: async () => listInfos(),
       stamp: transcriptStamp,
       patch: patchTranscripts,
       find: async (cliSessionId, cwd) => {

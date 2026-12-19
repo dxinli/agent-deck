@@ -30,10 +30,10 @@ const SETTINGS = {
   app: { icon: "", name: "" },
 } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES };
-async function render({ project, overrides, onProjectSettings, cliCapabilities }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex" };
+async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli }: Extra = {}) {
   localStorage.removeItem("claude-ui.settingsGroup");
-  let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} } } as Settings;
+  let settings = { ...SETTINGS, ...(defaultCli && { sessions: { defaultCli } }), projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -166,6 +166,29 @@ describe("Settings dialog", () => {
     await pickItem(codex.q("settings-sessions-defaultCli-codex")!);
     await vi.waitFor(() => expect(codex.q("cli-gaps")).not.toBeNull());
     expect(codex.q("cli-gap-imagePaste")!.textContent).toContain("imagePaste is not supported by this CLI");
+  });
+
+  it("the Claude account group follows the effective CLI's accountSwitch capability (GH-54)", async () => {
+    const claude = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
+    claude.pick("engines");
+    expect(claude.q("settings-account-gap")).toBeNull();
+    expect(claude.q("settings-account")).not.toBeNull();
+    app && unmount(app);
+
+    const codex = await render({ cliCapabilities: TEST_CLI_CAPABILITIES, defaultCli: "codex" });
+    codex.pick("engines");
+    expect(codex.q("settings-account")).toBeNull();
+    expect(codex.q("settings-account-gap")!.textContent).toContain("accountSwitch is not supported by this CLI");
+    app && unmount(app);
+
+    // A Project override to Claude keeps the section even when the global default is Codex.
+    const overridden = await render({
+      cliCapabilities: TEST_CLI_CAPABILITIES,
+      project: { cwd: "/p/app", name: "app" },
+      overrides: { local: { "/p/app": { cli: "claude" } } } as never,
+    });
+    overridden.pick("engines");
+    expect(overridden.q("settings-account-gap")).toBeNull();
   });
 
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {

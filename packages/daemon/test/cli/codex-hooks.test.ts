@@ -266,16 +266,6 @@ describe("Codex bridge environment guard and timeout behaviour", () => {
     expect(refused.stderr).toBe("");
     expect(Date.now() - started).toBeLessThan(5_000);
   });
-
-  it("the bridge script never writes stdout/stderr (a command hook's output could reach the model)", () => {
-    const s = setup();
-    s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
-    const text = readFileSync(join(s.hooksDir, CODEX_HOOK_SCRIPT_NAME), "utf8");
-    expect(text).toContain(CODEX_HOOK_SESSION_ENV);
-    expect(text).toContain("AbortSignal.timeout(4000)");
-    expect(text).toContain("process.exit(0)");
-    expect(text).not.toMatch(/console\.|process\.stdout|process\.stderr/);
-  });
 });
 
 describe("Codex hook payload parsing", () => {

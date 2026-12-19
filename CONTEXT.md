@@ -2,9 +2,9 @@
 
 A browser UI that drives real Claude Code TUI sessions (tmux + PTY) in a local daemon, with the upstream files/git/worktree shell. Full fork docs: `docs/terminal-first/`.
 
-> **Fork scope（2026-12-16，ADR-0011）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。
+> **Fork scope（2026-12-16，ADR-0011；2026-12-18，ADR-0012）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。TUI Session 可跑在多个 TUI **CLI** 上（Claude Code CLI / Codex CLI，ADR-0012）；CLI 不是已删除的 Engine。
 >
-> 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保留为上游参考文档（其中 SDK/OpenCode/composer 等章节已不适用）；与 fork 不一致处以本文、`docs/terminal-first/` 与 `docs/terminal-first/adr/0011-tui-only-remove-sdk.md` 为准。
+> 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保留为上游参考文档（其中 SDK/OpenCode/composer 等章节已不适用）；与 fork 不一致处以本文、`docs/terminal-first/` 与 `docs/terminal-first/adr/0011-tui-only-remove-sdk.md`、`docs/terminal-first/adr/0012-multi-cli-tui-sessions.md` 为准。
 
 ## Language
 
@@ -48,8 +48,12 @@ _Avoid_: proxy, tunnel service, gateway
 A `claude-ui <command>` (status, open, sessions, projects) that asks the running Daemon from a terminal and exits. It never starts a Daemon and never creates the token. It finds the Daemon through `daemon.json` in the config dir.
 _Avoid_: CLI session, remote control
 
+**CLI**:
+An interactive command-line agent a Session runs on: **Claude Code CLI** (`claude`) or **Codex CLI** (`codex`). Fixed per Session; a Session never switches CLI. Not an Engine (the removed SDK/OpenCode abstraction, ADR-0011); see ADR-0012.
+_Avoid_: engine, agent, harness
+
 **Session**:
-One CLI conversation (Claude Code or Codex) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude` or `codex`), and that CLI's transcript is its durable history.
+One conversation on one CLI (Claude Code or Codex) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude` or `codex`), and that CLI's transcript is its durable history.
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
@@ -57,7 +61,7 @@ A Session run by the Daemon in tmux and driven through the web: one Attach PTY f
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session. Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
+A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude` or `codex`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session. Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
 _Avoid_: external TUI, orphan session
 
 **Driver**:
@@ -75,7 +79,7 @@ The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<
 _Avoid_: session store, chat log
 
 **Hook Event**:
-A lifecycle callback a CLI emits (Claude Code: SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …; Codex events are wired later). Injected per TUI Session and delivered to the loopback endpoint. Best-effort; never blocks the TUI or session creation.
+A lifecycle callback a CLI emits (Claude Code: SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …; Codex: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SubagentStop, SessionEnd, Notification, PreCompact, PostCompact, SubagentStart, Interrupt; no PostToolUseFailure). Injected per TUI Session by its CLI adapter (Claude via `--settings`, Codex via its env-guarded `hooks.json` entry per ADR-0012 §8) and delivered to the loopback endpoint. Best-effort; never blocks the TUI or session creation.
 _Avoid_: SDK event, stream event
 
 **Activity**:

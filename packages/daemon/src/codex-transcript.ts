@@ -4,7 +4,7 @@
 // calls/results (structured CommandExecution preferred, function_call_output fallback), task errors, turn aborts,
 // compaction, and subagent runs (CollabAgentToolCall + the child rollout's parts under the run's parentId). The file
 // is paged by part id through a bounded cache; title precedence is session_index, then the first human prompt.
-import { statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { TUI_TRANSCRIPT_PARTS, TUI_TRANSCRIPT_PARTS_MAX, type Part, type TuiTranscriptResult } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
@@ -12,6 +12,8 @@ import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transc
 
 /** Title cap shared with the Claude timeline (TUI_TITLE_MAX). */
 const TITLE_MAX = 80;
+/** Cap of the first-prompt excerpt the session list and title fallback carry (Codex firstUserMessage). */
+const FIRST_PROMPT_MAX = 500;
 /** Transcript user text that is not a human prompt (a slash command, an injected block, an interrupt notice). */
 const NOT_PROMPT = /^(\/|<|\[Request interrupted)/;
 
@@ -30,7 +32,7 @@ const num = (v: unknown): number | undefined => (typeof v === "number" && Number
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /** Text of a Codex message/item content array (`{type:"text"|"Text"|"input_text"|"output_text", text}`), or a plain string. */
-function contentText(content: unknown): string {
+export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
@@ -40,7 +42,7 @@ function contentText(content: unknown): string {
 }
 
 /** Harness/context user messages that are not human prompts (`<environment_context>`, `<skills_instructions>`, `<turn_aborted>`, ...). */
-const isHarnessText = (text: string) => text.startsWith("<");
+export const isHarnessText = (text: string) => text.startsWith("<");
 
 const parseArgs = (raw: unknown): unknown => {
   if (typeof raw !== "string") return raw ?? {};
@@ -492,6 +494,54 @@ class TargetParts implements Sink {
     const start = this.count - parts.length;
     return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
   }
+}
+
+/** Extracts the first real user message from a rollout file (title fallback when session_index has no title and the
+ *  list's firstPrompt). Scans at most the first 2 MiB (the first prompt is near the top); never throws. */
+export function firstUserMessage(file: string): string | undefined {
+  let text: string;
+  try {
+    const st = statSync(file);
+    const cap = 2 * 1024 * 1024;
+    if (st.size <= cap) text = readFileSync(file, "utf8");
+    else {
+      const fd = openSync(file, "r");
+      try {
+        const buf = Buffer.alloc(cap);
+        const n = readSync(fd, buf, 0, cap, 0);
+        text = buf.subarray(0, n).toString("utf8");
+      } finally {
+        closeSync(fd);
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const payload = row.payload as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== "object") continue;
+    const take = (t: string) => (t ? (t.length > FIRST_PROMPT_MAX ? `${t.slice(0, FIRST_PROMPT_MAX)}…` : t) : undefined);
+    if (row.type === "event_msg" && payload.type === "item_completed") {
+      const item = payload.item as Record<string, unknown> | undefined;
+      if (item?.type === "UserMessage") {
+        const t = take(contentText(item.content));
+        if (t) return t;
+      }
+    }
+    if (row.type === "response_item" && payload.type === "message" && payload.role === "user") {
+      const t = contentText(payload.content);
+      const excerpt = t && !isHarnessText(t) ? take(t) : undefined;
+      if (excerpt) return excerpt;
+    }
+  }
+  return undefined;
 }
 
 export type CodexTranscriptReaderOptions = {

@@ -109,8 +109,6 @@ export type TuiRecord = {
   transcriptPath?: string;
   /** The adapter's conversation-store snapshot at launch (late CLI Session ID discovery). */
   discoverSnapshot?: unknown;
-  /** True once a late-assigned CLI Session ID was discovered/adopted (or the launch had one). */
-  discovered?: boolean;
   /** M2: the transcript stamp at the last change broadcast. */
   transcriptStamp?: string;
   /** M2: the last transcript.changed broadcast (rate limit). */
@@ -529,12 +527,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     if (closed || rec.exited || rec.state !== "running" || records.get(rec.sessionId) !== rec) return;
     if (!found || !a.isSessionId(found.cliSessionId)) return;
-    if (found.cliSessionId === rec.cliSessionId) {
-      rec.discovered = true;
-      return;
-    }
+    if (found.cliSessionId === rec.cliSessionId) return;
     if (otherOwner(found.cliSessionId, rec)) return;
-    rec.discovered = true;
     adoptConversation(rec, found.cliSessionId, "conversation.discovered");
     if (found.transcriptPath && a.transcript.ownsPath(found.transcriptPath, rec.cwd, found.cliSessionId)) {
       rec.transcriptPath = resolve(found.transcriptPath);
@@ -855,7 +849,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       hookToken: newHookToken(),
       live: a.hooks.initialState(),
       hooks: "unknown",
-      ...(a.discover && { discoverSnapshot: a.discover.snapshot(cwd), discovered: resumeSessionId !== undefined }),
+      ...(a.discover && { discoverSnapshot: a.discover.snapshot(cwd) }),
       // Continue in TUI carries a user-set title from the external conversation.
       ...(markUserTitle && { userTitle: true }),
     };
@@ -1627,10 +1621,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
         await adapter.setSessionOptions(tmuxName);
         rec.cliSessionId = target.cliSessionId;
-        if (a.discover) {
-          rec.discoverSnapshot = a.discover.snapshot(rec.cwd);
-          rec.discovered = target.resumed;
-        }
+        if (a.discover) rec.discoverSnapshot = a.discover.snapshot(rec.cwd);
         rec.state = "running";
         rec.exited = false;
         rec.exitCode = undefined;
@@ -1697,6 +1688,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     return undefined;
   };
+  /** An external TUI row (no record): resolve its transcript by `cwd`; `"no-reader"` when no adapter has a reader at all. */
+  const externalRowOf = (sessionId: string, cwd: string | undefined): { hit: ReturnType<typeof externalTranscriptOf> } | { noReader: true } | undefined => {
+    if (!cwd) return undefined;
+    const hit = externalTranscriptOf(sessionId, cwd);
+    if (hit) return { hit };
+    return [...adapters.values()].some((a) => a.transcript.reader && a.transcript.available) ? { hit: undefined } : { noReader: true };
+  };
 
   const transcriptOf = async (sessionId: string, opts: { before?: string; limit?: number } = {}, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure> => {
     const rec = record(sessionId);
@@ -1707,11 +1705,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // An external TUI row: a terminal CLI runs the conversation, so no record exists. Read its transcript from the
       // row's cwd (the client sends it); nothing is adopted or written.
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      const hit = externalTranscriptOf(sessionId, cwd);
-      if (!hit) {
-        if (![...adapters.values()].some((a) => a.transcript.reader && a.transcript.available)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-        return { parts: [] };
-      }
+      const ext = externalRowOf(sessionId, cwd);
+      if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const hit = ext?.hit;
+      if (!hit) return { parts: [] };
       try {
         return await hit.reader.page({ file: hit.file, id: sessionId, cwd }, opts);
       } catch (e) {
@@ -1743,11 +1740,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const rec = record(sessionId);
     if (!rec) {
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-      const hit = externalTranscriptOf(sessionId, cwd);
-      if (!hit) {
-        if (![...adapters.values()].some((a) => a.transcript.reader && a.transcript.available)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-        return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
-      }
+      const ext = externalRowOf(sessionId, cwd);
+      if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const hit = ext?.hit;
+      if (!hit) return { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
       const found = await hit.reader.media({ file: hit.file, id: sessionId, cwd }, partId, index);
       return found ?? { code: "not_found", message: `no image ${partId}#${index} for TUI session ${sessionId}` };
     }

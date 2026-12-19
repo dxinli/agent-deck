@@ -14,6 +14,7 @@ import { inDir } from "@web/paths.ts";
 import { isPaneRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
+import { defaultCliOf } from "@web/project-settings.ts";
 import { resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
@@ -100,8 +101,16 @@ export function createCmds(app: App): CmdsSlice {
   }
 
   const project = () => app.send.project;
+  /** GH-54: the capability table that applies to the current view: the shown Session's, or on the new-session tab
+   *  (no shown Session) the resolved default CLI's from `cliCapabilities`. */
+  const capsNow = () => {
+    if (app.ws.shown) return app.ws.shown.capabilities;
+    if (!app.send.draftShown) return undefined;
+    const cli = defaultCliOf(app.conn.settingsView ?? {}, app.conn.cwdSides, app.send.draftProject, app.conn.worktrees);
+    return app.conn.cliCapabilities?.[cli];
+  };
   /** GH-54: the config dialogs are Claude-only; a CLI whose table lacks them opens none (its own terminal configures it). */
-  const configDialogsGapNow = () => gapReason(app.ws.shown?.capabilities, "configDialogs");
+  const configDialogsGapNow = () => gapReason(capsNow(), "configDialogs");
   const openMcp = (_server?: string) => void (project() && !configDialogsGapNow() && (mcp = { open: true, cwd: project()! }));
   const openPlugins = () => void (project() && !configDialogsGapNow() && (plugins = { open: true, cwd: project()! }));
   const openSkills = () => void (project() && !configDialogsGapNow() && (skillsDialog = { open: true, cwd: project()! }));
@@ -122,7 +131,7 @@ export function createCmds(app: App): CmdsSlice {
   }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
-    if (!cwd || gapReason(app.ws.shown?.capabilities, "configDialogs")) return [];
+    if (!cwd || gapReason(capsNow(), "configDialogs")) return [];
     const r = await client().request<McpListResult>({ type: "mcp.list", cwd });
     return paletteOrder(r.servers).map((x) => ({
       id: `mcp:${x.name}`,
@@ -167,7 +176,11 @@ export function createCmds(app: App): CmdsSlice {
     const openExternal = pn.openExternal;
     const lg = ws.lg;
     // GH-54: the config dialogs are Claude-only; hide them for a CLI whose capability table lacks them (no CLI-name check).
-    const configDialogsGap = gapReason(shown?.capabilities, "configDialogs");
+    // The new-session tab (no shown Session) reads the resolved default CLI's table from `cliCapabilities`.
+    const configDialogsGap = gapReason(
+      shown?.capabilities ?? (draftShown ? conn.cliCapabilities?.[defaultCliOf(conn.settingsView ?? {}, conn.cwdSides, send.draftProject, conn.worktrees)] : undefined),
+      "configDialogs",
+    );
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
     return appCommands({
       newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
