@@ -383,12 +383,25 @@
           syncingGeometry = false;
         }
       };
+      const boxVisible = () => !disposed && !!tm.element && !!el.offsetParent && !!el.clientWidth && !!el.clientHeight;
       /** Repaint a visible terminal whose renderer was paused while the browser window was occluded. */
       const repaint = () => {
-        if (disposed || !tm.element || !el.offsetParent || !el.clientWidth || !el.clientHeight) return;
+        if (!boxVisible() || document.visibilityState === "hidden") return;
         resumePausedRenderer(tm);
         tm.refresh?.(0, tm.rows - 1);
       };
+      // xterm's IntersectionObserver can also report the focused, on-screen terminal as not intersecting (Windows
+      // window occlusion, or a stale entry delivered after the window regained focus) and nothing else resumes it: the
+      // frame stays frozen while keystrokes and wheel reports still reach the TUI, until a reload. Resume on any user
+      // activity in the box (a genuine occlusion gets no events), and with a short watchdog while the window has
+      // focus, so a stale pause never sticks (a covered window stays paused as xterm intends).
+      const resumeIfPaused = () => {
+        if (!boxVisible() || document.visibilityState === "hidden") return;
+        if (resumePausedRenderer(tm)) tm.refresh?.(0, tm.rows - 1);
+      };
+      const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+      for (const ev of activityEvents) el.addEventListener(ev, resumeIfPaused, { capture: true, passive: true });
+      const watchdog = window.setInterval(() => document.hasFocus() && resumeIfPaused(), 500);
       const show = () => {
         // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
         if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
@@ -655,6 +668,8 @@
         touchHost.removeEventListener("touchend", onTouchEnd);
         touchHost.removeEventListener("touchcancel", onTouchCancel);
         offGeometry?.();
+        for (const ev of activityEvents) el.removeEventListener(ev, resumeIfPaused, { capture: true });
+        clearInterval(watchdog);
         window.removeEventListener("focus", onWindowFocus);
         document.removeEventListener("visibilitychange", onVisibilityChange);
         off();

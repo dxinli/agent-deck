@@ -401,6 +401,26 @@ it("window focus resumes the terminal's paused renderer after the browser window
   expect(t.refreshed).toBeGreaterThan(0);
 });
 
+it("a renderer paused after focus (a stale off-screen entry) resumes on typing, clicking or wheel scrolling in the terminal", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+  // Typing in the focused terminal while the renderer is paused: the frame repaints instead of staying frozen until a reload.
+  t.paused = true;
+  screen.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+  expect(t.paused).toBe(false);
+  expect(t.refreshed).toBeGreaterThan(0);
+  // Clicking (pointerdown) resumes it too, as does the mouse wheel.
+  t.paused = true;
+  screen.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(t.paused).toBe(false);
+  t.paused = true;
+  screen.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  expect(t.paused).toBe(false);
+});
+
 it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach the TUI", async () => {
   const c = fakeClient();
   await render(c);
