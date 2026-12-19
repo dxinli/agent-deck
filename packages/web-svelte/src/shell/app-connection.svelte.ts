@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the TUI Session broadcasts and the view cache (TUI-only, ADR-0011).
-import { LOCAL_SIDE, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@claude-ui/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
 import { hashId, without } from "@web/app-shell.ts";
@@ -50,6 +50,7 @@ export function createConn(app: App): ConnSlice {
   let cwdSides = $state.raw<Record<string, string>>({});
   let origins = $state.raw<Record<string, string>>({});
   let worktrees = $state.raw<Record<string, Worktree[]>>({});
+  let cliCapabilities = $state.raw<Partial<Record<CliName, CliCapabilities>>>({});
   let settingsView = $state.raw<SettingsView>();
   let settingsChanged = $state.raw(0);
   let configChanged = $state.raw<Record<string, number>>({});
@@ -111,7 +112,7 @@ export function createConn(app: App): ConnSlice {
   }
 
   function applyList(reply: ListResult, sessions: ListResult["sessions"], g?: number) {
-    const { projects: listedProjects, recentProjects: listedRecent = [], sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {} } = reply;
+    const { projects: listedProjects, recentProjects: listedRecent = [], sides: listedSides, docker: listedDocker, ssh: listedSsh, cwdSides: listedCwdSides = {}, origins: listedOrigins = {}, worktrees: listedWorktrees = {}, cliCapabilities: listedCliCapabilities } = reply;
     const reposBefore = listShown ? reposKey(projects, worktrees, origins) : undefined;
     if (g !== undefined) {
       app.cache.newer();
@@ -131,6 +132,7 @@ export function createConn(app: App): ConnSlice {
     cwdSides = listedCwdSides;
     origins = listedOrigins;
     worktrees = listedWorktrees;
+    if (listedCliCapabilities) cliCapabilities = listedCliCapabilities;
     if (g !== undefined) {
       if (reposBefore !== undefined && reposBefore !== reposKey(listedProjects, listedWorktrees, listedOrigins)) reposSeq += 1;
       listLoaded = true;
@@ -334,6 +336,9 @@ export function createConn(app: App): ConnSlice {
     },
     get worktrees() {
       return worktrees;
+    },
+    get cliCapabilities() {
+      return cliCapabilities;
     },
     get settingsView() {
       return settingsView;

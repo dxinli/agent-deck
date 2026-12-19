@@ -130,6 +130,7 @@
     onLogin: () => ((cmds.settingsOpen = false), app.term.openLogin()),
     onProjectSettings: root ? () => ((cmds.settingsOpen = false), (act.projectSettings = { open: true, cwd: root })) : undefined,
     project: root ? { cwd: root, name: projectName(root), side: sideOfCwdOf(app.conn.cwdSides, root) } : undefined,
+    cliCapabilities: app.conn.cliCapabilities,
     update: app.conn.update,
     onCheckUpdate: () => app.conn.checkUpdate(),
     sides: app.conn.sides,

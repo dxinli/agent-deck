@@ -111,9 +111,11 @@
     onResolve?: (prompt: string) => void;
     /** The project folder (key of the per-project commit message instruction). */
     project?: string;
+    /** Why commit message generation is unavailable for the session's CLI (GH-54); undefined = available. */
+    generateGap?: string;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -1045,7 +1047,7 @@
       <ConflictBanner {client} cwd={gitCwd} exact={!!repo} {operation} {repoName} {onOpen} {onResolve} />
     {/if}
     {#if commitMode && !operation}
-      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={onGitWrite} onRollback={(p: string[]) => (rollbackPaths = p)} />
+      <CommitBox {client} cwd={gitCwd} {project} exact={!!repo} {repoName} rows={commitRows} {checked} onChecked={(c: Set<string>) => (checked = c)} base={gitDiff?.base} onCommitted={onGitWrite} onRollback={(p: string[]) => (rollbackPaths = p)} {generateGap} />
       <RollbackDialog
         {client}
         cwd={gitCwd}

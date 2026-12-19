@@ -1,7 +1,7 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { CLI_CAPABILITY_KEYS, CLI_NAMES, type CliCapabilities } from "../src/cli.ts";
-import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings } from "../src/wire.ts";
+import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ListResult, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings } from "../src/wire.ts";
 
 // The TUI wire surface (ticket #4, DESIGN section 4.2): the numbers below are the protocol constants the daemon and the web
 // must agree on; the message shapes themselves are pinned by the daemon typecheck (areas.ts satisfies Handlers<DispatchedType>).
@@ -106,5 +106,21 @@ describe("TUI CLI wire contract (GH-50)", () => {
     expect(info.cli).toBe("codex");
     expect(Object.keys(info.capabilities).sort()).toEqual([...CLI_CAPABILITY_KEYS].sort());
     expect(info.capabilities.accountSwitch).toEqual({ supported: false, reason: "Codex uses its own login" });
+  });
+
+  it("session.list carries the per-CLI capability tables so controls can be gated before a Session exists (GH-54)", () => {
+    const list: ListResult = {
+      sessions: [],
+      projects: [],
+      recentProjects: [],
+      cliCapabilities: {
+        claude: caps,
+        codex: { ...caps, configDialogs: { supported: false, reason: "Codex config stays in its own TUI" } },
+      },
+    };
+    expect(list.cliCapabilities?.claude).toEqual(caps);
+    expect(list.cliCapabilities?.codex?.configDialogs).toEqual({ supported: false, reason: "Codex config stays in its own TUI" });
+    // Absent from an older daemon: the UI reads everything as supported.
+    expect(({ sessions: [], projects: [], recentProjects: [] } as ListResult).cliCapabilities).toBeUndefined();
   });
 });

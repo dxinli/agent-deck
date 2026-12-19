@@ -613,6 +613,7 @@ export function createDaemon(opts: {
       recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd)),
       worktrees,
       origins,
+      cliCapabilities: Object.fromEntries(clis.map((a) => [a.id, a.capabilities])),
       sessions: listed.filter((s) => topIds.has(s.id)).sort((a, b) => b.lastActivity - a.lastActivity),
     };
   }

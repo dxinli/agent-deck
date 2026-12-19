@@ -60,6 +60,7 @@
       side: sideOfCwd(app.conn.cwdSides, ps.cwd),
       request: app.conn.request,
       changed: app.conn.settingsChanged,
+      cliCapabilities: app.conn.cliCapabilities,
       onClose: () => (act.projectSettings = { ...ps, open: false }),
     }}
   />

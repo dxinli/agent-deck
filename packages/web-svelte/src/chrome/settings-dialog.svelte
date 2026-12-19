@@ -9,7 +9,7 @@
   // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, type ClaudeAccountInfo, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
@@ -28,6 +28,7 @@
   import AboutSection from "./about-settings.svelte";
   import BrowserLogsSection from "./browser-logs-settings.svelte";
   import ClaudeAccountSection from "./claude-account-settings.svelte";
+  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import GuideSection from "./guide-settings.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
   import JiraSection from "./jira-settings.svelte";
@@ -75,8 +76,10 @@
     onCheckUpdate?: () => Promise<UpdateCheckResult>;
     /** The project shown: its own commit message instruction gets a row in Settings › Files & Git. */
     project?: { cwd: string; name: string; /** Side id of the Project; absent = `local`. */ side?: string };
+    /** Per-CLI capability tables (GH-54): gate the Claude-only sections by the default CLI; absent = all supported. */
+    cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -93,6 +96,8 @@
   const overrides = $derived(project ? overridesOf(settings?.projects?.overrides, { [project.cwd]: side }, project.cwd) : {});
   const overriddenIn = $derived(overriddenRows(overrides));
   const openProject = $derived(project ? onProjectSettings : undefined);
+  // GH-54: the gap note under the default CLI select names what the chosen CLI lacks; Claude settings stay unchanged.
+  const defaultCliNow = $derived<CliName>(isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
 
   $effect(() => {
     void changed;
@@ -382,6 +387,7 @@
       {:else if selected.id === "sessions"}
         {@render loading()}
         {@render daemonSection(SECTIONS.sessions)}
+        <CliCapabilityGaps cli={defaultCliNow} capabilities={cliCapabilities?.[defaultCliNow]} />
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}

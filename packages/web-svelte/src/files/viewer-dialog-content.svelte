@@ -22,10 +22,11 @@
     repos?: RepoList;
     ignoreSubmodules?: boolean;
     project?: string;
+    generateGap?: string;
     onOpenInEditor: (path: string, line?: number) => void;
     onOpenInTab?: (path: string) => void;
   }
-  let { target, client, cwd, view, sessionId, repos, ignoreSubmodules, project, onOpenInEditor, onOpenInTab }: Props = $props();
+  let { target, client, cwd, view, sessionId, repos, ignoreSubmodules, project, generateGap, onOpenInEditor, onOpenInTab }: Props = $props();
   CwdContext.set({
     get current() {
       return cwd;
@@ -51,7 +52,7 @@
   <Header {text} />
   {#if view}
     <div class="flex min-h-0 flex-1 flex-col">
-      <ChangesPanel {client} {view} {cwd} {repos} {ignoreSubmodules} {project} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
+      <ChangesPanel {client} {view} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
     </div>
   {:else}
     <p class="p-4 text-muted-foreground text-sm">{t("files.viewer.noSession")}</p>

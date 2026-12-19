@@ -144,8 +144,12 @@ describe("TUI frames over a real socket (fake manager)", () => {
     // The fake manager's row is a listed TUI Session once its cwd is a project (the real tui.create opens it, R15).
     await ask(ws, { type: "project.open", cwd: webRoot });
     const listed = await ask(ws, { type: "session.list" });
-    const sessions = ((listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions ?? []);
+    const listResult = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[]; cliCapabilities?: Record<string, Record<string, { supported: boolean; reason?: string }>> } }).result;
+    const sessions = listResult.sessions ?? [];
     expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running", cli: "claude", cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", capabilities: expect.objectContaining({ create: { supported: true } }) });
+    // GH-54: the list carries each CLI's support table so the UI can gate controls before a Session exists.
+    expect(listResult.cliCapabilities?.claude?.create).toEqual({ supported: true });
+    expect(listResult.cliCapabilities?.codex?.configDialogs).toMatchObject({ supported: false, reason: expect.any(String) });
     expect(f.calls.some((c) => c.startsWith("create:"))).toBe(true);
   });
 
