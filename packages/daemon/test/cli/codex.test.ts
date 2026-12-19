@@ -1,5 +1,6 @@
 // @module-tag contract
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,7 +15,18 @@ const temp = (prefix: string) => {
   dirs.push(d);
   return d;
 };
-afterEach(() => {
+const flockAvailable = !spawnSync("flock", ["--version"], { stdio: "ignore" }).error;
+const spawned: ChildProcess[] = [];
+const stopHolder = async (p: ChildProcess) => {
+  if (p.exitCode === null && p.signalCode === null) {
+    const done = new Promise<void>((resolve) => p.once("exit", () => resolve()));
+    p.kill("SIGKILL");
+    await done;
+  }
+  spawned.splice(spawned.indexOf(p), 1);
+};
+afterEach(async () => {
+  for (const p of spawned.splice(0)) await stopHolder(p);
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -156,7 +168,8 @@ describe("Codex rollouts, titles and holders", () => {
     expect((await adapter.transcript.list()).map((t) => t.sessionId)).toEqual([ID2]);
   });
 
-  it("detects active holders from thread-writer-locks and /proc/locks inodes only", () => {
+  it("detects active holders from thread-writer-locks by non-blocking flock, never by file existence", async () => {
+    if (!flockAvailable) return;
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");
     writeRollout(home, ID, cwd);
@@ -164,15 +177,37 @@ describe("Codex rollouts, titles and holders", () => {
     mkdirSync(locksDir, { recursive: true });
     const live = join(locksDir, `${ID}.lock`);
     const stale = join(locksDir, `${ID2}.lock`);
+    const missing = join(locksDir, `${CHILD}.lock`);
     writeFileSync(live, "");
     writeFileSync(stale, "");
-    const procLocks = join(home, "proc-locks");
-    writeFileSync(procLocks, `1: FLOCK  ADVISORY  WRITE 1234 08:01:${statSync(live).ino} 0 EOF\n`);
-    const adapter = createCodexAdapter({ codexHome: home, procLocksPath: procLocks });
-    const holders = adapter.liveHolders();
-    expect(holders.has(ID)).toBe(true);
-    expect(holders.has(ID2)).toBe(false);
-    expect(holders.get(ID)).toEqual({ sdk: false });
+    chmodSync(live, 0o444);
+    const before = statSync(live);
+    // No lock table seam: the probe must detect the flock without depending on /proc/locks.
+    const adapter = createCodexAdapter({ codexHome: home, procLocksPath: join(home, "missing-proc-locks") });
+    // A lock file left behind by a dead process is not held.
+    expect(adapter.liveHolders().size).toBe(0);
+    expect(existsSync(missing)).toBe(false);
+
+    const holder = spawn("flock", ["-F", live, "sleep", "30"], { stdio: "ignore" });
+    spawned.push(holder);
+    try {
+      const deadline = Date.now() + 2000;
+      while (!adapter.liveHolders().has(ID)) {
+        if (Date.now() > deadline) throw new Error("flock holder did not take the lock");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const holders = adapter.liveHolders();
+      expect(holders.has(ID)).toBe(true);
+      expect(holders.has(ID2)).toBe(false);
+      expect(holders.get(ID)).toEqual({ sdk: false });
+      const after = statSync(live);
+      expect({ size: after.size, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs, ino: after.ino }).toEqual({ size: before.size, mtimeMs: before.mtimeMs, ctimeMs: before.ctimeMs, ino: before.ino });
+      expect(readdirSync(locksDir).sort()).toEqual([`${ID}.lock`, `${ID2}.lock`]);
+    } finally {
+      await stopHolder(holder);
+    }
+    expect(adapter.liveHolders().size).toBe(0);
+    expect(existsSync(missing)).toBe(false);
   });
 
   it("discovers a new conversation first from the lock file, then from its rollout, and follows a /clear to the new id", async () => {

@@ -1,14 +1,17 @@
 // @module-tag user-visible
 import { type AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import type { ServerMessage, SessionListItem } from "@claude-ui/protocol";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import { createCodexAdapter } from "../src/cli/codex.ts";
+import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
+import { createSettings } from "../src/settings.ts";
 import type { TuiListener, TuiManager, TuiSessionRow } from "../src/tui-session/manager.ts";
 
 // The TUI frames over a real socket with a fake manager (no tmux, no claude, C11): tui.create's reply, the
@@ -248,6 +251,72 @@ describe("the M2 hook endpoint and transcript request in the real daemon ladder"
     const ws = await open();
     const out = await ask(ws, { type: "tui.transcript", sessionId: "tui-session-1" });
     expect(out.find((m) => m.type === "reply")).toMatchObject({ result: { parts: [] } });
+    ws.close();
+  });
+});
+
+describe("external Codex conversations through the daemon (GH-55)", () => {
+  const EXT = "eeeeeeee-1111-2222-3333-444444444444";
+  const CHILD = "cccccccc-1111-2222-3333-444444444444";
+  const EXT_CWD = realpathSync(mkdtempSync(join(tmpdir(), "tui-codex-ext-")));
+  const OUTSIDE_CWD = realpathSync(mkdtempSync(join(tmpdir(), "tui-codex-out-")));
+  const codexHome = realpathSync(mkdtempSync(join(tmpdir(), "tui-codex-home-")));
+  const day = join(codexHome, "sessions", "2026", "12", "18");
+  mkdirSync(day, { recursive: true });
+  const rollout = (id: string, cwd: string, prompt: string, child = false) =>
+    writeFileSync(
+      join(day, `rollout-2026-12-18T00-00-00-${id}.jsonl`),
+      [
+        JSON.stringify({ timestamp: "2026-12-18T11:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id, session_id: id, cwd, source: "cli", thread_source: child ? "subagent" : "user" } }),
+        JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 1, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item_u1", content: [{ type: "text", text: prompt }] } } }),
+      ].join("\n") + "\n",
+    );
+  rollout(EXT, EXT_CWD, "external codex prompt");
+  rollout(CHILD, EXT_CWD, "child prompt", true);
+  rollout("dddddddd-1111-2222-3333-444444444444", OUTSIDE_CWD, "outside prompt");
+  const projects = createProjects();
+  projects.open(EXT_CWD);
+  const daemon = createDaemon({
+    webRoot,
+    roots: [EXT_CWD],
+    token: "tui-server-test-token-abcdefghij",
+    codexAdapter: createCodexAdapter({ codexHome }),
+    codexHome,
+    projects,
+    appSettings: createSettings(),
+    projectsDir: realpathSync(mkdtempSync(join(tmpdir(), "tui-claude-projects-"))),
+    claudeDir: realpathSync(mkdtempSync(join(tmpdir(), "tui-claude-dir-"))),
+  });
+  let dport = 0;
+  const ready = new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", () => ((dport = (daemon.address() as AddressInfo).port), resolve())));
+  const dopen = async () => {
+    await ready;
+    return new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${dport}` });
+      ws.on("open", () => resolve(ws));
+      ws.on("error", reject);
+    });
+  };
+  afterAll(() => void daemon.close());
+
+  it("lists a Codex rollout without a TUI record as a read-only external row with its CLI, capabilities and title, and opens its transcript", async () => {
+    const ws = await dopen();
+    const listed = await ask(ws, { type: "session.list" });
+    const rows = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
+    const row = rows.find((s) => s.id === EXT);
+    expect(row).toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "codex", cliSessionId: EXT, title: "external codex prompt", transcript: true, state: "exited" });
+    expect(row?.capabilities?.imagePaste).toMatchObject({ supported: false, reason: expect.any(String) });
+    // Subagent child rollouts and rollouts outside the allowlisted roots never become external rows.
+    expect(rows.some((s) => s.id === CHILD)).toBe(false);
+    expect(rows.some((s) => s.cwd === OUTSIDE_CWD)).toBe(false);
+
+    const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
+    expect(page.find((m) => m.type === "reply")).toMatchObject({ result: { title: "external codex prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external codex prompt" })]) } });
+    // External rows are read-only: no rename/delete/close/restart through the manager.
+    expect((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    expect((await ask(ws, { type: "tui.delete", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    expect((await ask(ws, { type: "tui.close", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    expect((await ask(ws, { type: "tui.restart", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     ws.close();
   });
 });

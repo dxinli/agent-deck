@@ -210,6 +210,19 @@ describe("External terminal conversation rows", () => {
     expect(document.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
   });
 
+  it("Codex external row: Continue in TUI adopts with the row's own CLI (codex), not the global default", async () => {
+    const codexExt = base(EXTERNAL, "Codex external", { external: true, cli: "codex", cliSessionId: EXTERNAL, state: "exited", transcript: true, terminalId: undefined });
+    const created = base(CREATED, "Codex external", { cli: "codex", state: "running" });
+    replies["session.list"] = { sessions: [codexExt], projects: ["/p/demo"] };
+    replies["tui.create"] = { session: created };
+    page = renderApp();
+    await settle();
+    clickRow(codexExt.id);
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Codex external", cli: "codex", resumeSessionId: EXTERNAL, userTitle: true })]);
+  });
+
   it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
     const ext = externalRow("exited");
     const created = base(CREATED, "Tailscale", { state: "running" });
