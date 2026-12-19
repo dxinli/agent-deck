@@ -636,6 +636,31 @@ it("re-attaches on reconnect (replay semantics: clear then replay)", async () =>
   expect(xterm.all[0]!.written).toEqual([bytes("older\n")]);
 });
 
+it("a refused attach's error clears once a later attach succeeds", { tags: ["regression"] }, async () => {
+  // A tab that attached before the daemon's startup reconcile finished was refused (no TUI session); a reconnect
+  // after the reconcile attaches again and the header must not keep the stale error beside the live terminal.
+  const c = fakeClient();
+  let refuse = true;
+  c.request = vi.fn(async (m: { type: string; sessionId?: string; n?: number; partId?: string; index?: number }) => {
+    if (m.type === "tui.attach") {
+      if (refuse) throw Object.assign(new Error("no TUI session tui-s1"), { code: "session_not_found" });
+      return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64") };
+    }
+    if (m.type === "tui.transcript") return { parts: [] };
+    return {};
+  });
+  await render(c, "reconnecting");
+  await render(c, "connected");
+  await flush();
+  expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toBe("no TUI session tui-s1");
+  refuse = false;
+  await render(c, "reconnecting");
+  await render(c, "connected");
+  await flush();
+  expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
+  expect(xterm.all[0]!.written).toEqual([bytes("older\n")]);
+});
+
 /** The attaches in a fake client's request calls. */
 const attaches = (c: ReturnType<typeof fakeClient>) =>
   (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === "tui.attach").length;

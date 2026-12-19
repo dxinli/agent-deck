@@ -1037,6 +1037,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   const attach = async (sessionId: string, owner: object, l: TuiListener): Promise<{ scrollback: string; cols: number; rows: number; flush: () => void } | TuiManagerFailure> => {
+    // A page reconnecting after a daemon restart (or a tab restored from the cached list) may attach before the startup
+    // reconcile has wired the session's runtime: wait for it, so a live session attaches instead of answering
+    // session_not_found (the record's outcome — live, exited, gone — is decided by the reconcile).
+    if (started) await started.catch(() => {});
     const rec = record(sessionId);
     if (!rec?.runtime) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     const runtime = rec.runtime;
