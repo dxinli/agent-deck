@@ -22,3 +22,9 @@
     height: 100dvh;
   }
 }
+/* A phone drag that starts outside a scrollable panel (the terminal handles its own touch scroll) must not chain to
+   the page and reload the app by pull-to-refresh. Inner scrollables (transcript, lists, dialogs) still scroll. */
+html,
+body {
+  overscroll-behavior: none;
+}

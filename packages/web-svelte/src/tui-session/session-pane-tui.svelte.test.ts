@@ -411,6 +411,51 @@ it("the TUI pane leaves the app's mouse tracking on so wheel and clicks reach th
   expect(t.csi.get("?h")).toBeUndefined();
 });
 
+it("a vertical touch drag on the terminal becomes a wheel on xterm's screen and cancels the browser's pan/pull-to-refresh", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+  const screen = pane.querySelector<HTMLElement>(".xterm-screen")!;
+  expect(pane.style.touchAction).toBe("pinch-zoom");
+  const wheels: WheelEvent[] = [];
+  pane.addEventListener("wheel", (e) => wheels.push(e as WheelEvent));
+  const touch = (type: string, points: [number, number][]) => {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    const list = points.map(([clientX, clientY], i) => ({ identifier: i + 1, clientX, clientY }));
+    Object.defineProperty(ev, "touches", { value: list });
+    return ev;
+  };
+  // A tap (no move) is not cancelled: it still clicks and focuses the terminal.
+  const tap = touch("touchstart", [[100, 100]]);
+  screen.dispatchEvent(tap);
+  expect(tap.defaultPrevented).toBe(false);
+  screen.dispatchEvent(touch("touchend", []));
+  // Dragging further than a tap cancels the browser's scroll/pull-to-refresh; the first move only claims the gesture.
+  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
+  const claim = touch("touchmove", [[100, 40]]);
+  screen.dispatchEvent(claim);
+  expect(claim.defaultPrevented).toBe(true);
+  expect(wheels).toHaveLength(0);
+  // Finger up -> positive wheel delta (scroll toward newer terminal content).
+  const drag = touch("touchmove", [[100, 20]]);
+  screen.dispatchEvent(drag);
+  expect(drag.defaultPrevented).toBe(true);
+  expect(wheels).toHaveLength(1);
+  expect(wheels[0]!.deltaY).toBe(20);
+  expect(wheels[0]!.deltaMode).toBe(0);
+  const end = touch("touchend", []);
+  screen.dispatchEvent(end);
+  expect(end.defaultPrevented).toBe(true); // no synthetic click/tap after a scroll drag
+  // Pinch zoom stays the browser's: a second finger cancels the drag and is not prevented.
+  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
+  screen.dispatchEvent(touch("touchmove", [[100, 60]]));
+  const pinch = touch("touchmove", [[100, 80], [140, 80]]);
+  screen.dispatchEvent(pinch);
+  expect(pinch.defaultPrevented).toBe(false);
+  expect(wheels).toHaveLength(1);
+});
+
 it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without one it reaches the TUI; Ctrl+V stays the browser's paste", async () => {
   const writeText = vi.fn(async () => {});
   Object.assign(navigator, { clipboard: { writeText } });
