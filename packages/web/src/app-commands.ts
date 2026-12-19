@@ -98,6 +98,8 @@ export type CommandContext = {
   openSkills?: () => void;
   /** Opens the Manage Plugins dialog of the shown project; none without a project. */
   openPlugins?: () => void;
+  /** Why the Claude config dialogs are unavailable for the shown Session's CLI (GH-54); undefined = available. */
+  configDialogsGap?: string;
   openAddons?: () => void;
   /** Opens the New project / Clone repository dialog (the same as the project chip's popup rows). */
   newProject?: () => void;
@@ -199,12 +201,13 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     cmd("layout.reset", t("app.cmd.layoutReset"), c.resetLayout),
     c.panels && cmd("panel.flip", t(c.side === "left" ? "app.cmd.flipRight" : "app.cmd.flipLeft"), c.flipSide),
     // The extension's command menu section "Customize".
-    c.openMcp && { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp },
-    c.openSkills && { id: "skills.open", ...grp("app.cmd.groupCustomize"), keys: specOf("skills.open"), title: t("app.cmd.skills"), description: t("app.cmd.skillsDesc"), run: c.openSkills },
+    // GH-54: Claude config dialogs are hidden for a CLI whose support table lacks them, with the reason in the row's description.
+    c.openMcp && (c.configDialogsGap ? { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: c.configDialogsGap, disabled: true, run: c.openMcp } : { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp }),
+    c.openSkills && (c.configDialogsGap ? { id: "skills.open", ...grp("app.cmd.groupCustomize"), keys: specOf("skills.open"), title: t("app.cmd.skills"), description: c.configDialogsGap, disabled: true, run: c.openSkills } : { id: "skills.open", ...grp("app.cmd.groupCustomize"), keys: specOf("skills.open"), title: t("app.cmd.skills"), description: t("app.cmd.skillsDesc"), run: c.openSkills }),
     c.newProject && cmd("project.new", t("app.cmd.newProject"), c.newProject),
     c.cloneRepo && cmd("project.clone", t("app.cmd.cloneRepo"), c.cloneRepo),
     c.openAddons && { id: "addons.open", ...grp("app.cmd.groupCustomize"), keys: specOf("addons.open"), title: t("app.cmd.addons"), description: t("app.cmd.addonsDesc"), run: c.openAddons },
-    c.openPlugins && { id: "plugins.open", ...grp("app.cmd.groupCustomize"), keys: specOf("plugins.open"), title: t("app.cmd.plugins"), description: t("app.cmd.pluginsDesc"), run: c.openPlugins },
+    c.openPlugins && (c.configDialogsGap ? { id: "plugins.open", ...grp("app.cmd.groupCustomize"), keys: specOf("plugins.open"), title: t("app.cmd.plugins"), description: c.configDialogsGap, disabled: true, run: c.openPlugins } : { id: "plugins.open", ...grp("app.cmd.groupCustomize"), keys: specOf("plugins.open"), title: t("app.cmd.plugins"), description: t("app.cmd.pluginsDesc"), run: c.openPlugins }),
     // Newest first; the recent ones also show before anything is typed (OpenCode lists recent items there, not all).
     ...[...sessions]
       .sort((a, b) => b.lastActivity - a.lastActivity)

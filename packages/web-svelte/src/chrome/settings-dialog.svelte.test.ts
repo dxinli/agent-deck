@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
+import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
 import { openSelect, pickItem } from "./settings-test-utils.svelte";
 
@@ -29,8 +30,8 @@ const SETTINGS = {
   app: { icon: "", name: "" },
 } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void };
-async function render({ project, overrides, onProjectSettings }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES };
+async function render({ project, overrides, onProjectSettings, cliCapabilities }: Extra = {}) {
   localStorage.removeItem("claude-ui.settingsGroup");
   let settings = { ...SETTINGS, projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
@@ -43,7 +44,7 @@ async function render({ project, overrides, onProjectSettings }: Extra = {}) {
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
     return { settings, daemon: { host: "box" }, claudeAccounts: [] };
   });
-  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings });
+  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }) });
   app = mount(SettingsDialog, { target: document.body, props });
   await vi.waitFor(() => expect(calls.some((c) => c.type === "settings.get")).toBe(true));
   await Promise.resolve();
@@ -152,6 +153,19 @@ describe("Settings dialog", () => {
     await pickItem(q("settings-sessions-defaultCli-codex")!);
     await vi.waitFor(() => expect(sets(calls)).toEqual([{ sessions: { defaultCli: "codex" } }]));
     await vi.waitFor(() => expect(q("settings-sessions-defaultCli")!.textContent).toContain("Codex"));
+  });
+
+  it("the New sessions group lists the default CLI's capability gaps; Claude shows none (GH-54)", async () => {
+    const claude = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
+    claude.pick("sessions");
+    expect(claude.q("cli-gaps")).toBeNull();
+    app && unmount(app);
+    const codex = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
+    codex.pick("sessions");
+    await openSelect(codex.q("settings-sessions-defaultCli")!);
+    await pickItem(codex.q("settings-sessions-defaultCli-codex")!);
+    await vi.waitFor(() => expect(codex.q("cli-gaps")).not.toBeNull());
+    expect(codex.q("cli-gap-imagePaste")!.textContent).toContain("imagePaste is not supported by this CLI");
   });
 
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {

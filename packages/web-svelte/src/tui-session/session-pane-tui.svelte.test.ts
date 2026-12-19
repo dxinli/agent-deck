@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
-import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
+import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -983,6 +983,33 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
     await act(async () => pane().dispatchEvent(event("paste", file())));
     await flush();
     expect(onUpload).not.toHaveBeenCalled();
+  });
+
+  it("a session whose CLI lacks image paste takes no pasted or dropped file and has no [Image #N] preview (GH-54)", async () => {
+    const onUpload = vi.fn(async () => "/u/x.png");
+    const c = fakeClient();
+    const codex = { ...session, cli: "codex" as const, capabilities: TEST_GAP_CAPABILITIES };
+    await render(c, "connected", true, { state: "running" }, { s: codex, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await act(async () => pane().dispatchEvent(event("drop", file())));
+    await flush();
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    // The header lists the gaps with their reasons.
+    expect(el.querySelector('[data-testid="cli-gaps"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("imagePaste is not supported by this CLI");
+  });
+
+  it("a Claude session shows no gap note and keeps file paste (GH-54)", async () => {
+    const onUpload = vi.fn(async () => "/u/x.png");
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { onUpload });
+    await flush();
+    expect(el.querySelector('[data-testid="cli-gaps"]')).toBeNull();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await flush();
+    expect(onUpload).toHaveBeenCalledTimes(1);
   });
 });
 

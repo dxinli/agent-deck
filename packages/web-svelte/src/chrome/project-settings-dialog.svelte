@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type CliCapabilities, type CliName, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
   import { baseName } from "@web/paths.ts";
   import { jiraOf, jiraOriginOf, jiraTokenFor, overridesOf, overridesRequest } from "@web/project-settings.ts";
@@ -30,9 +31,11 @@
     request: <T>(msg: Request) => Promise<T>;
     /** Bumped when another client changed the settings. */
     changed?: number;
+    /** Per-CLI capability tables (GH-54): gate the Claude-only rows by the Project's CLI; absent = all supported. */
+    cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
     onClose: () => void;
   };
-  let { open, cwd, name, side, request, changed = 0, onClose }: Props = $props();
+  let { open, cwd, name, side, request, changed = 0, cliCapabilities, onClose }: Props = $props();
 
   /** What `git.commitMessageModel` means when the daemon sends none (an older one). */
   const DEFAULT_COMMIT_MODEL = "haiku";
@@ -125,6 +128,11 @@
 
   const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
   const cliOptions = $derived(CLI_NAMES.map((value) => ({ value, label: cliLabel(value) })));
+  // GH-54: the Project's effective CLI (its override, else the global default) decides which Claude-only rows apply.
+  const projectCli = $derived<CliName>(isCliName(o.cli) ? o.cli : isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
+  const projectCaps = $derived(cliCapabilities?.[projectCli]);
+  const accountSwitchGap = $derived(gapReason(projectCaps, "accountSwitch"));
+  const commitMessageGap = $derived(gapReason(projectCaps, "commitMessage"));
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
   // Jira: the connection in effect, and who shares the token of its origin. Shown only when the daemon keeps a token per origin (`jiraTokens`).
@@ -175,19 +183,23 @@
             />
           {/snippet}
         </Row>
-        <Row {ui} id="project-account" label={t("projectSettings.account.label")} hint={t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
-          {#snippet children(p)}
-            <Choice
-              {ui}
-              id="project-account"
-              {p}
-              value={o.account === undefined ? undefined : o.account === "" ? DEFAULT_ACCOUNT : o.account}
-              globalValue={accountName(s.claude?.account ?? "")}
-              options={accountOptions}
-              onChange={(v) => ui.save("project-account", { account: v === undefined ? undefined : v === DEFAULT_ACCOUNT ? "" : v })}
-            />
-          {/snippet}
-        </Row>
+        {#if accountSwitchGap}
+          <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-gap">{t("projectSettings.account.label")}: {accountSwitchGap}</p>
+        {:else}
+          <Row {ui} id="project-account" label={t("projectSettings.account.label")} hint={t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
+            {#snippet children(p)}
+              <Choice
+                {ui}
+                id="project-account"
+                {p}
+                value={o.account === undefined ? undefined : o.account === "" ? DEFAULT_ACCOUNT : o.account}
+                globalValue={accountName(s.claude?.account ?? "")}
+                options={accountOptions}
+                onChange={(v) => ui.save("project-account", { account: v === undefined ? undefined : v === DEFAULT_ACCOUNT ? "" : v })}
+              />
+            {/snippet}
+          </Row>
+        {/if}
       {:else}
         <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-side">{t("projectSettings.account.side")}</p>
       {/if}
@@ -195,21 +207,25 @@
     {#if s.git}
       {@const git = s.git}
       <Section id="commit" title={t("projectSettings.group.commit")}>
-        <Row {ui} id="project-commit-model" label={t("projectSettings.commitModel.label")} hint={t("projectSettings.commitModel.hint")} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
-          {#snippet children(p)}
-            <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />
-          {/snippet}
-        </Row>
-        <InstructionSetting
-          id="project-commit-instruction"
-          label={t("projectSettings.commit.label")}
-          hint={t("projectSettings.commit.hint")}
-          value={git.commitMessageInstructions[cwd] ?? ""}
-          placeholder={git.commitMessageInstruction || DEFAULT_COMMIT_INSTRUCTION}
-          onSave={(next) => void saveInstruction(next)}
-        />
-        {#if fieldError?.id === "project-commit-instruction"}
-          <p role="alert" class="text-destructive text-xs" data-testid="project-commit-instruction-error">{fieldError.message}</p>
+        {#if commitMessageGap}
+          <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-commit-gap">{commitMessageGap}</p>
+        {:else}
+          <Row {ui} id="project-commit-model" label={t("projectSettings.commitModel.label")} hint={t("projectSettings.commitModel.hint")} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
+            {#snippet children(p)}
+              <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />
+            {/snippet}
+          </Row>
+          <InstructionSetting
+            id="project-commit-instruction"
+            label={t("projectSettings.commit.label")}
+            hint={t("projectSettings.commit.hint")}
+            value={git.commitMessageInstructions[cwd] ?? ""}
+            placeholder={git.commitMessageInstruction || DEFAULT_COMMIT_INSTRUCTION}
+            onSave={(next) => void saveInstruction(next)}
+          />
+          {#if fieldError?.id === "project-commit-instruction"}
+            <p role="alert" class="text-destructive text-xs" data-testid="project-commit-instruction-error">{fieldError.message}</p>
+          {/if}
         {/if}
       </Section>
     {/if}

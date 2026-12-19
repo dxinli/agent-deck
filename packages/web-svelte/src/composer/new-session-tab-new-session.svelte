@@ -1,7 +1,7 @@
 <script lang="ts">
   // New-session tab: the TUI launch block (one click starts the CLI in tmux); the project and worktree pickers are shared.
   import { tick, untrack } from "svelte";
-  import { CLI_NAMES, isCliName, type CliName, type Worktree } from "@claude-ui/protocol";
+  import { CLI_NAMES, isCliName, type CliCapabilities, type CliName, type Worktree } from "@claude-ui/protocol";
   import { branchFolder, branchNameError, normalizeBranchName } from "@claude-ui/protocol";
   import { lastSegment } from "@web/app-shell.ts";
   import { isImeKey } from "@web/ime.ts";
@@ -11,6 +11,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
   import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import SideBadge from "@/components/app/sides.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -37,12 +38,14 @@
     onStart: (cwd: string, opts?: { name?: string; cli?: CliName }) => Promise<void>;
     /** The resolved default CLI for a new Session in the current project (Project override, else global default). */
     defaultCli?: CliName;
+    /** Capability tables per CLI (GH-54): the block lists the chosen CLI's Claude-only gaps with their reasons. */
+    cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
     inputRef?: HTMLElement | null;
     connected?: boolean;
     projectAllow?: (cwd: string) => { ok: true; reason?: undefined } | { ok: false; reason: string };
   }
 
-  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, onDraftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, defaultCli, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
+  let { projects, worktrees = {}, cwd, onCwd, onNewWorktree, draftTitle, onDraftTitle, worktreeJob, onOpenProject, onNewProject, onCloneRepo, onOpenPath, onStart, defaultCli, cliCapabilities, inputRef = $bindable(null), connected = true, projectAllow }: Props = $props();
 
   // The CLI labels are data (CLI_NAMES and the catalog), never a branch on the CLI name.
   const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
@@ -240,6 +243,7 @@
       {#if tuiError}
         <p role="alert" class="text-destructive text-sm" data-testid="tui-launch-error">{tuiError}</p>
       {/if}
+      <CliCapabilityGaps {cli} capabilities={cliCapabilities?.[cli]} />
       <div class="flex items-center justify-between gap-2">
         <span class="flex min-w-0 items-center gap-1.5">
           <span class="select-none text-muted-foreground text-xs" aria-hidden="true">{t("tui.cliLabel")}</span>

@@ -45,6 +45,7 @@
     onCloneRepo={() => (app.actions.openingProject = "clone")}
     onOpenPath={() => (app.paneTab.pathDialog = { value: "" })}
     onStart={(cwd, opts) => app.send.createSession(cwd, opts ?? {})}
+    cliCapabilities={app.conn.cliCapabilities}
     bind:inputRef={app.send.newPrompt}
     connected={app.conn.connected}
     {projectAllow}

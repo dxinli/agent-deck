@@ -26,7 +26,7 @@ const defer = () => {
   return { promise, resolve, reject };
 };
 
-async function setup(opts: { checked?: string[]; base?: string; reply?: unknown; reject?: Error; generate?: (m: Record<string, unknown>) => Promise<unknown> } = {}) {
+async function setup(opts: { checked?: string[]; base?: string; reply?: unknown; reject?: Error; generate?: (m: Record<string, unknown>) => Promise<unknown>; generateGap?: string } = {}) {
   const sent: Record<string, unknown>[] = [];
   const client = {
     request: vi.fn((m: Record<string, unknown>) => {
@@ -41,7 +41,7 @@ async function setup(opts: { checked?: string[]; base?: string; reply?: unknown;
   const onChecked = vi.fn();
   const onCommitted = vi.fn();
   view?.unmount();
-  view = render(CommitBox, { client, cwd: "/p", rows, checked: new Set(opts.checked ?? []), onChecked, project: "/proj", base: opts.base ?? "b".repeat(40), onCommitted });
+  view = render(CommitBox, { client, cwd: "/p", rows, checked: new Set(opts.checked ?? []), onChecked, project: "/proj", base: opts.base ?? "b".repeat(40), onCommitted, ...(opts.generateGap !== undefined && { generateGap: opts.generateGap }) });
   await settle();
   return { sent, onChecked, onCommitted, check: async (paths: string[]) => ((view!.props as { checked: Set<string> }).checked = new Set(paths), await settle()) };
 }
@@ -145,6 +145,16 @@ it("Generate fills the message from the reply; Mod+Enter commits, Alt+M toggles 
   await key({ key: "Enter", ctrlKey: true });
   expect(m.sent.at(-1)).toMatchObject({ type: "git.commitFiles", message: "msg", amend: true });
   expect(m.sent.at(-1)).not.toHaveProperty("push");
+});
+
+it("a CLI without commit message generation keeps the Generate button disabled with the reason, and sends no request (GH-54)", async () => {
+  const m = await setup({ checked: ["/p/a.txt"], generateGap: "Codex CLI has no commit message generation integration" });
+  const btn = button("commit-generate");
+  expect(btn.disabled).toBe(true);
+  expect(btn.getAttribute("aria-disabled")).toBe("true");
+  expect(btn.title).toBe("Codex CLI has no commit message generation integration");
+  await click(btn);
+  expect(m.sent.some((x) => x.type === "git.commitMessage")).toBe(false);
 });
 
 it("the app's Commit key focuses the message; Push opens the push dialog of HEAD's branch", async () => {

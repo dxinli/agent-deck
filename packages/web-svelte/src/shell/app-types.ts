@@ -1,6 +1,6 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
-import type { CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
 import type { SessionView } from "@web/store.ts";
@@ -64,6 +64,8 @@ export interface ConnSlice {
   projects: string[]; readonly recentProjects: RecentProject[];
   readonly sides: ListResult["sides"]; readonly docker: ListResult["docker"]; readonly ssh: ListResult["ssh"];
   readonly cwdSides: Record<string, string>; readonly origins: Record<string, string>; readonly worktrees: Record<string, Worktree[]>;
+  /** Per-CLI capability tables from `session.list` (GH-54): gates controls for a CLI before any Session exists. */
+  readonly cliCapabilities: Partial<Record<CliName, CliCapabilities>>;
   settingsView: SettingsView | undefined;
   readonly ignoreSubmodules: boolean;
   readonly computerAwake: SettingsView["computerAwake"];

@@ -42,6 +42,7 @@
 - **TUI 协议行**（字段按 TUI-only 清理）：
   - `SessionInfo`：`id`、`cwd`、`state: "running" | "needs_input" | "idle" | "exited"`、`cli: "claude" | "codex"`、`capabilities`（通用 CLI 能力标记，来自 adapter 支持表）、`terminalId?`、`external?: true`、`cliSessionId?`；
   - `SessionListItem`：另含 `title`、`lastActivity`、`transcript`；
+  - `session.list` 结果另含 `cliCapabilities`（按 CLI id 的支持表；GH-54）：新会话启动块、Settings、Project settings 在 Session 创建前按所选/默认 CLI 门控 Claude 专属控件并显示原因。UI 只读能力标记，不按 CLI 名分支。
   - 删除：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator*`、`archived`、`tuiState`（并入 `state`）；`externalTui` → `external`。
 
 ## 4. 状态与操作

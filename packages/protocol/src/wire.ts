@@ -582,6 +582,12 @@ export type ListResult = {
    * Absent: no such project, or an older daemon.
    */
   origins?: Record<string, string>;
+  /**
+   * The support table of every CLI adapter this daemon runs (GH-54), keyed by CLI id: the same capability flags a
+   * Session row carries, available before a Session exists (the new-session draft and the settings dialogs gate
+   * their controls by the selected or default CLI). Absent: an older daemon (no CLI gating).
+   */
+  cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   /** Names this list for `session.list {since}` (docs/spec.md "Session list versions"). Absent: an older daemon, never a delta. */
   version?: string;
   /** A reply to `since`: `sessions` holds only the rows added or changed since that version, `ids` every listed session id in list order. The other fields are whole. */
