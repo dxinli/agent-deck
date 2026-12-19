@@ -201,6 +201,28 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
     });
 
+    it("adopts a free external conversation through the adapter's resume launch command", async () => {
+      const f = make();
+      if (!f.adapter.capabilities.continueInTui.supported) return;
+      const externalId = f.adapter.newSessionId();
+      const { title } = await f.writeTranscript(externalId, "Adopt this conversation");
+      const adopted = await f.manager.create({ cwd: f.cwd, name: title, resumeSessionId: externalId });
+      expect(adopted).not.toHaveProperty("code");
+      const session = (adopted as { session: { id: string; cli?: string; cliSessionId?: string; state: string } }).session;
+      expect(session).toMatchObject({ cli: f.adapter.id, cliSessionId: externalId, state: "idle" });
+      expect(f.launchedResume(externalId)).toBe(true);
+      expect(f.manager.list()).toContainEqual(expect.objectContaining({ id: session.id, cli: f.adapter.id, cliSessionId: externalId }));
+
+      // Once adopted, the conversation belongs to that TUI Session: another adoption is refused as owned.
+      expect(await f.manager.create({ cwd: f.cwd, name: "again", resumeSessionId: externalId })).toMatchObject({ code: "session_owned" });
+
+      // The adopted session closes and restarts through the same resume launch command.
+      expect(await f.manager.closeSession(session.id)).toMatchObject({ session: { id: session.id, state: "exited" } });
+      const restarted = await f.manager.restart(session.id);
+      expect(restarted).toMatchObject({ session: { id: session.id, state: "idle" }, resumed: true });
+      expect(f.launchedResume(externalId)).toBe(true);
+    });
+
     it("enforces conversation ownership and active-holder detection", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "owned" });

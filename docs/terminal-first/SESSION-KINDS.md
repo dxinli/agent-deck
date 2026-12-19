@@ -33,7 +33,7 @@
 ## 3. 数据模型
 
 - **TUI 记录**：`tui-sessions.json`，带 Session ID、CLI（`cli: "claude" | "codex"`）、CLI Session ID（`cliSessionId`，旧记录的 `claudeSessionId` 加载时迁移）、cwd、state、`userTitle`、hook token、退出码/退出时间。
-- **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude` 与旧 SDK 时代产生的 transcript）；只读行。
+- **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude`、终端直接运行的 `codex` 留下的 rollout 与旧 SDK 时代产生的 transcript）；只读行。Codex rollout 的外部行带 `cli: "codex"` 与 Codex capability 标记，排除子代理 child rollout；活跃持有者由非阻塞 `flock` 探测（`thread-writer-locks/<id>.lock`），空闲时 Continue in TUI 以 `codex resume -C <recorded-cwd> <id>` 接管，被持有时拒绝 `session_running`。
 - **空会话**：exited 且探测不到 transcript，删除记录（沿用 `transcript-probe.ts` 的 `resumeTarget` 语义）。
 - **废弃文件**：`transcript-kinds.json` 与 `sessions.json` 删除（启动时清理）；旧 `settings.json` 中被删字段读取忽略、保存丢弃。
 - **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；不再通过 SDK 平台包内置。

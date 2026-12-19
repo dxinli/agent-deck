@@ -5,7 +5,7 @@
 // subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
 // GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
 // the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -45,9 +45,9 @@ export type CodexAdapterOptions = {
   versionRun?: (bin: string) => Promise<CliVersionRun>;
   /** Test seam: the `features list` runner; default spawns `<bin> features list`. */
   featuresRun?: (bin: string) => Promise<CliVersionRun>;
-  /** Test seam: the active holder map; default reads `<codexHome>/thread-writer-locks` against `/proc/locks`. */
+  /** Test seam: the active holder map; default probes `<codexHome>/thread-writer-locks` with non-blocking `flock`. */
   liveHolders?: () => Map<string, CliHolder>;
-  /** Test seam: the lock table read by the default holder probe; default `/proc/locks`. */
+  /** Test seam: the lock table used only when `flock` is unavailable; default `/proc/locks`. */
   procLocksPath?: string;
   now?: () => number;
 };
@@ -480,7 +480,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     };
   };
 
-  /** Parses `/proc/locks` for active FLOCK inode numbers (read-only). Empty when unavailable. */
+  /** Parses `/proc/locks` for active FLOCK inode numbers (read-only). Empty when unavailable. Fallback only. */
   const lockedInodes = (): Set<number> => {
     const set = new Set<number>();
     try {
@@ -496,6 +496,29 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return set;
   };
 
+  /** Non-blocking `flock` probe of one lock file (the spike's verified holder check): true held, false free, undefined
+   *  when `flock` itself cannot run (then the caller falls back to `/proc/locks` inodes). The file is opened read-only
+   *  and passed as an inherited fd so a missing file is never created and the lock file is never written. */
+  const flockHeld = (path: string): boolean | undefined => {
+    let fd: number;
+    try {
+      fd = openSync(path, "r");
+    } catch {
+      return false; // a vanished/unreadable lock file is not a live holder (and must never be created)
+    }
+    try {
+      const r = spawnSync("flock", ["-n", "-E", "75", "/proc/self/fd/3", "true"], { stdio: ["ignore", "ignore", "ignore", fd], windowsHide: true });
+      if (r.error) return undefined;
+      if (r.status === 75) return true;
+      if (r.status === 0) return false;
+      return undefined;
+    } finally {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  };
+
   const defaultHolders = (): Map<string, CliHolder> => {
     const out = new Map<string, CliHolder>();
     let names: string[];
@@ -504,18 +527,27 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     } catch {
       return out;
     }
-    const locked = lockedInodes();
+    let locked: Set<number> | undefined;
     for (const name of names) {
       const m = /^(.+)\.lock$/.exec(name);
       if (!m || !UUID_RE.test(m[1]!)) continue;
       const id = m[1]!;
+      const path = join(locksDir, name);
+      let st: ReturnType<typeof statSync>;
       try {
-        const st = statSync(join(locksDir, name));
-        if (!st.isFile()) continue;
-        if (locked.has(st.ino)) out.set(id, { sdk: false });
+        st = statSync(path);
       } catch {
         continue;
       }
+      if (!st.isFile()) continue;
+      const held = flockHeld(path);
+      if (held === true) {
+        out.set(id, { sdk: false });
+        continue;
+      }
+      if (held === false) continue;
+      locked ??= lockedInodes();
+      if (locked.has(st.ino)) out.set(id, { sdk: false });
     }
     return out;
   };

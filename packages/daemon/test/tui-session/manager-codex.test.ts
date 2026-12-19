@@ -1,5 +1,6 @@
 // @module-tag user-visible
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -554,5 +555,93 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
       parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "terminal codex prompt" }), expect.objectContaining({ type: "tool_call", tool: "Bash" })]),
     });
     expect(await s.manager.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
+  });
+});
+
+describe("External Codex conversations and Continue in TUI (GH-55)", () => {
+  const EXT = "eeeeeeee-1111-2222-3333-444444444444";
+  const EXT2 = "ffffffff-1111-2222-3333-444444444444";
+  const flockAvailable = !spawnSync("flock", ["--version"], { stdio: "ignore" }).error;
+  const holders: ChildProcess[] = [];
+  const stopHolder = async (p: ChildProcess) => {
+    if (p.exitCode === null && p.signalCode === null) {
+      const done = new Promise<void>((resolve) => p.once("exit", () => resolve()));
+      p.kill("SIGKILL");
+      await done;
+    }
+  };
+  afterEach(async () => {
+    for (const p of holders.splice(0)) await stopHolder(p);
+  });
+  const externalRollout = (codexHome: string, stamp: string, id: string, cwd: string, prompt: string) => {
+    const day = join(codexHome, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-18T${stamp}-${id}.jsonl`);
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ timestamp: "2026-12-18T11:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id, session_id: id, cwd, source: "cli", thread_source: "user" } }),
+        JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 1, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item_u1", content: [{ type: "text", text: prompt }] } } }),
+        JSON.stringify({ timestamp: "2026-12-18T11:00:02.000Z", ordinal: 2, type: "event_msg", payload: { type: "item_completed", item: { type: "AgentMessage", id: "msg_a1", content: [{ type: "Text", text: "done" }] } } }),
+      ].join("\n") + "\n",
+    );
+    return file;
+  };
+
+  it("adopts a free external Codex conversation through codex resume -C, records cli codex, and restarts it", async () => {
+    const s = setup();
+    externalRollout(s.codexHome, "00-03-00", EXT, s.cwd, "terminal codex prompt");
+    const created = await s.manager.create({ cwd: s.cwd, name: "Adopted", cli: "codex", resumeSessionId: EXT, userTitle: true });
+    expect(created).not.toHaveProperty("code");
+    const session = createdSession(created);
+    expect(session).toMatchObject({ cli: "codex", cliSessionId: EXT, state: "idle" });
+    const launch = s.newSessionCmds().at(-1)!;
+    expect(launch).toContain(" resume -C ");
+    expect(launch).toContain(EXT);
+    expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: EXT });
+    // The adopted session is a normal Codex TUI Session: hooks installed, transcript readable, owned.
+    expect(existsSync(s.markerPath(session.id))).toBe(true);
+    expect(await s.manager.transcript(session.id)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "terminal codex prompt" })]) });
+    expect(await s.manager.create({ cwd: s.cwd, name: "again", cli: "codex", resumeSessionId: EXT })).toMatchObject({ code: "session_owned" });
+    // Close and restart resume the same conversation through codex resume -C.
+    expect(await s.manager.closeSession(session.id)).toMatchObject({ session: { state: "exited" } });
+    const restarted = await s.manager.restart(session.id);
+    expect(restarted).toMatchObject({ resumed: true, session: { cli: "codex", cliSessionId: EXT, state: "idle" } });
+    expect(s.newSessionCmds().at(-1)).toContain(EXT);
+  });
+
+  it("refuses adoption while a live CLI holds the conversation, and adopts once only a stale lock file remains", async () => {
+    if (!flockAvailable) return;
+    const s = setup();
+    externalRollout(s.codexHome, "00-04-00", EXT2, s.cwd, "held prompt");
+    const locksDir = join(s.codexHome, "thread-writer-locks");
+    const lock = join(locksDir, `${EXT2}.lock`);
+    writeFileSync(lock, "");
+    chmodSync(lock, 0o444);
+    const holder = spawn("flock", ["-F", lock, "sleep", "30"], { stdio: "ignore" });
+    holders.push(holder);
+    await vi.waitFor(() => expect(s.codex.liveHolders().has(EXT2)).toBe(true));
+    expect(await s.manager.create({ cwd: s.cwd, name: "held", cli: "codex", resumeSessionId: EXT2 })).toMatchObject({ code: "session_running" });
+    expect(s.newSessionCmds()).toEqual([]);
+    // A stale lock file left by a dead process is not a holder: adoption succeeds and the probe creates no files.
+    await stopHolder(holder);
+    expect(existsSync(lock)).toBe(true);
+    expect(s.codex.liveHolders().has(EXT2)).toBe(false);
+    const adopted = await s.manager.create({ cwd: s.cwd, name: "free now", cli: "codex", resumeSessionId: EXT2 });
+    expect(adopted).toMatchObject({ session: { cli: "codex", cliSessionId: EXT2 } });
+    expect(readdirSync(locksDir).sort()).toEqual([`${EXT2}.lock`]);
+  });
+
+  it("refuses adoption without a rollout, and external rows stay read-only (no rename, delete, restart or close)", async () => {
+    const s = setup();
+    expect(await s.manager.create({ cwd: s.cwd, name: "missing", cli: "codex", resumeSessionId: EXT })).toMatchObject({ code: "no_transcript" });
+    const file = externalRollout(s.codexHome, "00-05-00", EXT, s.cwd, "external prompt");
+    const before = statSync(file);
+    expect(s.manager.rename(EXT, "nope")).toMatchObject({ code: "session_not_found" });
+    expect(await s.manager.delete(EXT)).toMatchObject({ code: "session_not_found" });
+    expect(await s.manager.restart(EXT)).toMatchObject({ code: "session_not_found" });
+    expect(await s.manager.closeSession(EXT)).toMatchObject({ code: "session_not_found" });
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
   });
 });
