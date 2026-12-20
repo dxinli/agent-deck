@@ -3,9 +3,10 @@
 //   node scripts/release-local.mjs --bump minor    bump minor (or major) instead
 //   node scripts/release-local.mjs --no-bump       keep the current version
 //   node scripts/release-local.mjs --no-install    only bump/build/pack (the tarball stays in the temp folder)
+//   node scripts/release-local.mjs --keep-tarball  keep the tarball after a successful global install
 // The version lives in packages/claude-ui/package.json and the workspace entry in package-lock.json; nothing is committed.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,19 +25,21 @@ const fail = (message) => {
 const parseArgs = (argv) => {
   let bump = "patch";
   let install = true;
+  let keepTarball = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-bump") bump = "none";
     else if (arg === "--no-install") install = false;
+    else if (arg === "--keep-tarball") keepTarball = true;
     else if (arg === "--bump" || arg.startsWith("--bump=")) {
       bump = arg === "--bump" ? argv[++i] : arg.slice("--bump=".length);
       if (!BUMP_KINDS.has(bump)) fail(`invalid --bump value '${bump}' (expected patch, minor or major)`);
     } else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/release-local.mjs [--bump patch|minor|major] [--no-bump] [--no-install]");
+      console.log("usage: node scripts/release-local.mjs [--bump patch|minor|major] [--no-bump] [--no-install] [--keep-tarball]");
       process.exit(0);
     } else fail(`unknown argument '${arg}'`);
   }
-  return { bump, install };
+  return { bump, install, keepTarball };
 };
 
 const bumpVersion = (version, kind) => {
@@ -74,7 +77,7 @@ const run = (args, { cwd = root, capture = false } = {}) =>
   });
 
 const main = () => {
-  const { bump, install } = parseArgs(process.argv.slice(2));
+  const { bump, install, keepTarball } = parseArgs(process.argv.slice(2));
   const pkg = JSON.parse(readFileSync(pkgFile, "utf8"));
   const current = pkg.version;
 
@@ -105,7 +108,11 @@ const main = () => {
   if (install) {
     console.log(`== npm install -g ${tarball}`);
     run(["install", "-g", "--no-audit", "--no-fund", tarball]);
-    console.log(`\ninstalled claude-code-ui ${pkg.version} globally`);
+    if (keepTarball) console.log(`\ninstalled claude-code-ui ${pkg.version} globally; tarball kept at ${tarball}`);
+    else {
+      rmSync(tarball, { force: true });
+      console.log(`\ninstalled claude-code-ui ${pkg.version} globally; removed ${tarball}`);
+    }
   } else {
     console.log(`\nskipped global install (--no-install); tarball kept at ${tarball}`);
   }
