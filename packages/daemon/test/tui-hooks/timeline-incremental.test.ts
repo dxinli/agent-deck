@@ -77,13 +77,24 @@ describe("incremental transcript timeline", () => {
       user("u2", "a1", "again"),
       user("side", "u2", "side", { isSidechain: true }),
       assistant("a2", "u2", "team", { teamName: "t" }),
-      { type: "summary", summary: "x" },
+      { type: "summary", summary: "Summary title" },
       assistant("a3", "u2", "after meta"),
     ]);
     const reader = createTimelineReader({ incremental: true });
     const page = await reader.page(ref(file), { limit: 300 });
     expect(page.parts).toEqual((await expectedParts(file)).slice(-300));
-    expect(page.title).toBe("hello");
+    expect(page.title).toBe("Summary title");
+  });
+
+  it("tracks AI-title and custom-title rows appended after the first prompt", async () => {
+    const file = write([user("u1", null, "first prompt")]);
+    const reader = createTimelineReader({ incremental: true });
+    expect((await reader.page(ref(file))).title).toBe("first prompt");
+    appendFileSync(file, line({ type: "ai-title", aiTitle: "AI title" }));
+    expect((await reader.page(ref(file))).title).toBe("AI title");
+    appendFileSync(file, line({ type: "custom-title", customTitle: "Custom title" }));
+    expect((await reader.page(ref(file))).title).toBe("Custom title");
+    expect(await reader.title(ref(file))).toBe("Custom title");
   });
 
   it("follows branched and disconnected transcripts with the exact parentUuid walk", async () => {

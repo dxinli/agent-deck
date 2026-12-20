@@ -83,7 +83,7 @@ type SessionInfo = {
 
 ```ts
 // client → daemon（TUI）
-{ type: "tui.create"; name, cwd, cli?: "claude" | "codex", resume?: "new" | "last", resumeSessionId?, userTitle?: true }
+{ type: "tui.create"; name, cwd, cli?: "claude" | "codex", resume?: "new" | "last", resumeSessionId? }
 { type: "tui.attach"; sessionId }
 { type: "tui.detach"; sessionId }
 { type: "tui.restart" | "tui.close" | "tui.rename" | "tui.delete"; ... }
@@ -121,7 +121,9 @@ create → running ⇄ needs_input → idle
 ```
 
 - **状态推导**：基态由 hooks + 进程推导——`UserPromptSubmit`/`PreToolUse` → `running`（一个回合在跑）；`SessionStart`（含 `/clear`）→ `idle`（CLI 停在 prompt，不是回合）；`PermissionRequest` → `needs_input`；`Stop`/`Notification idle_prompt` → `idle`；进程死 → `exited`。`SessionStart` 是异步 hook，晚到时不得把正在跑的回合改回 idle（用回合标记区分）。**Esc 打断不发 `Stop`**（CLI 2.1.285 实测：打断不产生任何 hook；新版本 CLI 的 `Interrupt` hook 不注册，因为 2.1.285 对未知事件弹设置警告并跳过），所以回合是否结束另以 **CLI 自己的 holder 状态**为准：`~/.claude/sessions/<pid>.json` 的 `status`（`busy`/`waiting`/`idle`），优先按 pane 的 `pane_pid` 读（唯一对应这个 pane 的 CLI；会话 ID 可能因 resume 与记录不一致），拿不到 pid 时再按会话 ID 找 holder。与 transcript 轮询同频（1 s）读它，`running` 且 `turn` 的会话读到 `idle` 即结束回合（同 `Stop` 的处理：清 activity、记 `stoppedPromptId` 防迟到 `PreToolUse`）；回合开始后 2 s 内不采信，避开 CLI 写 `busy` 前的空窗。`attached`（订阅者 > 0）只叠加徽标，不改变基态。`exited` 以 `SessionEnd` hook 为主信号（立即置位并记退出码），500ms 轮询为无 hook 数据时的安全网；状态机幂等。
-- **`/clear` 漂移**：TUI 内执行 `/clear` 后 Claude Session ID 变更，metadata 过期。M1 用 30 s 轮询（仅在有 `running` 会话时）：只有当**本会话自己的 Claude Session ID 已不被存活 CLI 持有**（`/clear` 确已发生）才漂移，且不接管其他记录已拥有的对话（否则两行会显示同一份历史）。对账时以 pane 自己的 CLI holder（`~/.claude/sessions/<pane_pid>.json`）为准修正记录；重启时强制以 transcript 现状为准选 `--resume` 目标。
+- **`/clear` 漂移**：TUI 内执行 `/clear` 后 Claude Session ID 变更，metadata 过期。M1 用 30 s 轮询（仅在有 `running` 会话时）：只有当**本会话自己的 Claude Session ID 已不被存活 CLI 持有**（`/clear` 确已发生）才漂移，且不接管其他记录已拥有的对话（否则两行会显示同一份历史）。对账时以 pane 自己的 CLI holder（`~/.claude/sessions/<pane_pid>.json`）为准修正记录；重启时强制以 transcript 现状为准选 `--resume` 目标。旧对话的 transcript 保留（C5），成为一条带自己标题的外部终端对话行，不继承正在运行的 TUI 行的标题。
+- **标题来源与归属**：一条对话的显示标题由只读 transcript 统一派生，所有读者（外部行、TUI 行、Transcript 面板）使用同一优先级——Claude：`custom-title`（用户显式）> `ai-title`（CLI 生成）> 旧 `summary` 行 > 首条人类 prompt（首行、80 字符）> 目录名；`last-prompt` 是用户输入，**不**作标题。Codex：`$CODEX_HOME/session_index.jsonl` 的 `thread_name` > 首条人类 prompt（首行、80 字符）> 目录名。`userTitle` 只由显式 `tui.rename`（M3）设置并冻结；Continue in TUI 从目标 transcript 派生标题，**不把 AI 标题或首条 prompt 冻结为用户标题**，`/clear` 时未设用户标题的行回到目录名并按新对话重新派生。`ai-title` 与 `custom-title` 必须保持来源区分（`customTitle` 只取 `custom-title`）。启动时修正历史上被误冻结为 `userTitle` 的 AI 标题记录（标题等于同目录某 transcript 的 `ai-title` 且不是 `custom-title`），真正的用户改名保留。
+- **退出记录与外部持有者**：已退出的 TUI 记录若其 `cliSessionId` 正被另一个存活 CLI 持有（`heldByAny`），不能再认领该对话（否则外部终端里正在跑的对话会被 TUI 行遮蔽，I1/I2）：启动对账和漂移轮询都会移除该记录（释放其 settings/FIFO，不触碰 transcript，I5），该对话以外部终端对话行显示。
 - **退出**：`pane_dead` → `capture-pane -p -e` 回填 RingBuffer（若缓冲区不足）→ 记录退出码 → 保留元数据。
 - **主动关闭**（`tui.close`，A1）：只对 `running` 生效；杀 tmux、停 runtime，记录/行保留为 `exited`（已知时记退出码），可 Restart，Transcript 不动（C5）。`not_running` 表示已经退出；删除（`tui.delete`）才移除记录。
 - **重启**：仅 `exited` 可重启；默认恢复该 Session 的 CLI 对话（Claude：`--resume <Claude Session ID>`；Codex：`codex resume -C <cwd> <id>`），以对账后的实况为准；“新对话”换新 CLI Session ID；重启前杀掉残留 tmux。服务重启不自动 resume 最后对话：对账完成即列在列表，用户手动 Attach。
@@ -228,7 +230,7 @@ Codex  新建: unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <codex>'
 - 复用 `transcript.ts` 的 `JsonlTail`/`parseJsonl`/`interleaveRuns` 与 `claude-catalogue.ts` 的路径/摘要工具；不再通过 SDK 读取。
 - 提取：人类 prompt、assistant text、tool call/result、图片块。
 - 分页/缓存；文件 mtime 变化 → `transcript.changed`；前端按需刷新。
-- 标题：Claude 取首条人类 prompt（截断）；找不到 → 上游规则/目录名。Codex 先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，回退首条人类 prompt（截断）；找不到 → 目录名。
+- 标题：Claude：`custom-title`（用户显式）> `ai-title`（CLI 生成）> 旧 `summary` 行 > 首条人类 prompt（首行、截断 80）；找不到 → 目录名。Codex：`$CODEX_HOME/session_index.jsonl` 的 `thread_name` > 首条人类 prompt（首行、截断 80）> 目录名。`last-prompt` 不作标题；来源字段分开保存（`customTitle` vs `aiTitle`），派生标题可随当前对话更新。
 - 不写、不迁移、不删除。
 - **Codex rollout 映射**（GH-53，`codex-transcript.ts`）：`session_meta` 提供 `session_id`/`id`；`response_item` 的 `message`（user/assistant）与 `event_msg` 的 `task_started`/`task_complete`/`turn_aborted`/`item_completed`/`token_count` 等映射到共享 `Part` 模型。用户消息按 `item_completed`/`response_item` 去重，过滤 `<environment_context>`、`<skills_instructions>`、`<turn_aborted>`、`<subagent_notification>` 等 harness/内部文本；assistant `AgentMessage` 与 `response_item.message` 按 item id 去重。工具调用优先取 `item_completed` 的 `CommandExecution` 结构化字段（command、aggregated_output、exit_code、status、duration），回退 `function_call`/`function_call_output`。错误与中断映射为 `notice`/`turn_interrupted`，压缩映射为 `compaction`。子代理由父 rollout 的 `CollabAgentToolCall`（`spawn_agent`）加 child rollout（`thread_source:"subagent"`、`parent_thread_id`）构成 `subagent` Part，child parts 带 `parentId`；child rollout 不进入顶层列表或外部行。权限请求**不**落在 rollout 中（只有实时 `PermissionRequest` hook，见 §10），rollout 无图片/媒体（`media` 为空）；这两项是已知缺口，不伪造 Part。增量读取按 offset + fingerprint 追加，文件重写或形状变化回退整读；截断的最后一行、空文件、缺失目录/文件均按已有完整行优雅降级，不使 daemon 或 Session 失败。
 
@@ -266,7 +268,7 @@ M2 的补充（实现事实，不改变上述契约）：
 - `SubagentStop` 映射为 `idle`（DESIGN §5）：子代理常在主 turn 继续时停止，侧栏可能短暂显示 `idle`，下一个主线程事件立即回到 `running`。
 - Permission Card 的 TTL 为 5 s（与 `PermissionRequest` HTTP hook 的 `timeout` 一致）：到期以 `timeout` 关闭卡片，但 `needs_input` 保留（TUI 的对话框可能仍开着）。网页从不抢答。
 - CLI 的 `PermissionDenied` hook（CLI 的 hook 事件列表已包含）在 TUI 拒绝后把打开的卡片以 `deny` 关闭并回到 `running`；`PostToolUseFailure` 是“工具运行失败”，**不**映射为 deny（它按 allow/运行结果处理）。若旧版 CLI 不发送 `PermissionDenied`，卡片只能等 5 s TTL 以 `timeout` 关闭——这是文档化的降级路径。
-- `/clear` 的 `SessionEnd reason=clear` 是 Claude Session ID 切换信号，不是 pane 退出；`SessionStart source=clear` 立即接管新 id/transcript，标题先回到目录名，新对话的第一条 prompt 再覆盖。
+- `/clear` 的 `SessionEnd reason=clear` 是 Claude Session ID 切换信号，不是 pane 退出；`SessionStart source=clear` 立即接管新 id/transcript，未设用户标题的行标题先回到目录名，新对话的 transcript 标题（自定义/AI/首条 prompt）再覆盖。
 
 ### 10.2b Codex hooks（GH-52）
 

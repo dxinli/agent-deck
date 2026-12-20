@@ -591,7 +591,7 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
   it("adopts a free external Codex conversation through codex resume -C, records cli codex, and restarts it", async () => {
     const s = setup();
     externalRollout(s.codexHome, "00-03-00", EXT, s.cwd, "terminal codex prompt");
-    const created = await s.manager.create({ cwd: s.cwd, name: "Adopted", cli: "codex", resumeSessionId: EXT, userTitle: true });
+    const created = await s.manager.create({ cwd: s.cwd, name: "Adopted", cli: "codex", resumeSessionId: EXT });
     expect(created).not.toHaveProperty("code");
     const session = createdSession(created);
     expect(session).toMatchObject({ cli: "codex", cliSessionId: EXT, state: "idle" });

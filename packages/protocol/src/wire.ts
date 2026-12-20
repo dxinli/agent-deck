@@ -178,9 +178,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
    * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
    * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
-   * `userTitle: true` marks the title as user-set (Continue in TUI carries the SDK row's title); transcript-derived titles
-   * never replace it. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the
-   * kind flips to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
+   * A resumed conversation's title is derived from its own transcript (read-only); only `tui.rename` marks a title as
+   * user-set. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the kind flips
+   * to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
    * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
    * lifecycle action on the same source is `busy`.
    * The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts `claude` in it, and replies
@@ -189,7 +189,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
    * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
    * message is the user's). */
-  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string; userTitle?: true }
+  | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
    * output produced during the capture is released after that reply, and live `terminal.output` frames (base64) follow on

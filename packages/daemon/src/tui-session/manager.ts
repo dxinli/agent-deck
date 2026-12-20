@@ -16,13 +16,13 @@ import { TUI_RING_BUFFER_BYTES, TuiRingBuffer } from "./ring-buffer.ts";
 import { renderScreenSnapshot } from "./screen-snapshot.ts";
 import { createRegistry, metaOf, type TuiMeta } from "./registry.ts";
 import { decide, tmuxNameOf, type PaneInfo } from "./reconcile.ts";
-import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, CliTranscriptProbe } from "../cli/adapter.ts";
+import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, CliTranscriptInfo, CliTranscriptProbe } from "../cli/adapter.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
 
 /** One manager failure as the wire sees it (dispatch answers it via r.fail). */
 export type TuiManagerFailure = { code: string; message: string };
 
-export type CreateTuiSession = { cwd: string; name: string; /** The CLI adapter id for the new Session (default from the manager/server resolver). */ cli?: CliName; resume?: "new" | "last"; /** Resume this CLI Session ID's conversation into the new TUI Session. */ resumeSessionId?: string; /** GH-20: the client's title is user-set (Continue in TUI), so transcript-derived titles never replace it. */ userTitle?: true };
+export type CreateTuiSession = { cwd: string; name: string; /** The CLI adapter id for the new Session (default from the manager/server resolver). */ cli?: CliName; resume?: "new" | "last"; /** Resume this CLI Session ID's conversation into the new TUI Session. */ resumeSessionId?: string };
 
 /** One subscriber of a session's Live Output (its connection is the drop/replay unit). */
 export type TuiListener = { onOutput: (data: string) => void; backlog?: () => number; onResize?: (cols: number, rows: number) => void; detach?: () => void };
@@ -463,9 +463,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     );
   };
 
-  /** The first derived title wins over the default folder name only (a user-given name always stays, M3). */
+  /** Applies the current conversation's derived title (from its transcript) to a row that has no explicit user title.
+   *  The derived title is not frozen: a later AI/custom title or a conversation switch replaces it. */
   const adoptTitle = (r: TuiRecord, title: string | undefined): boolean => {
-    if (!title || r.userTitle || r.titleAdopted || r.name !== defaultName(r.cwd)) return false;
+    if (!title || r.userTitle || r.name === title) return false;
     r.name = title;
     r.titleAdopted = true;
     commit();
@@ -784,7 +785,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.runtime = undefined;
   };
 
-  const create = async ({ cwd, name, cli: requestedCli, resume, resumeSessionId, userTitle }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
+  const create = async ({ cwd, name, cli: requestedCli, resume, resumeSessionId }: CreateTuiSession): Promise<{ session: SessionListItem } | TuiManagerFailure> => {
     if (o.allowed && !o.allowed(cwd)) return { code: "cwd_not_allowed", message: `not inside the allowlisted roots: ${cwd}` };
     const cliName = requestedCli ?? resolveDefaultCli(cwd);
     const a = adapters.get(cliName);
@@ -821,14 +822,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (inFlight.has(resumeSessionId)) return busyFailure(resumeSessionId);
       inFlight.add(resumeSessionId);
     }
-    // The client marks the carried title user-set only when the transcript's title was user-set (a custom title).
-    let markUserTitle = resumeSessionId !== undefined && userTitle === true;
-    if (markUserTitle && tx.available) {
+    // A resumed conversation starts with the transcript's own derived title (the same title the external row showed).
+    // Only an explicit rename (`tui.rename`) makes a title user-set; a carried AI/first-prompt title is never frozen.
+    let initialName = name;
+    let titleAdopted = false;
+    if (resumeSessionId !== undefined && tx.available) {
       try {
-        markUserTitle = !!(await tx.info(resumeSessionId!, { cwd }))?.customTitle;
-      } catch {
-        markUserTitle = false;
-      }
+        const info = await tx.info(resumeSessionId, { cwd });
+        if (info?.summary) {
+          initialName = info.summary;
+          titleAdopted = true;
+        }
+      } catch {}
     }
     const sessionId = randomUUID();
     const cliSessionId = resumeSessionId ?? a.newSessionId();
@@ -840,7 +845,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       sessionId,
       cli: a.id,
       cliSessionId,
-      name,
+      name: initialName,
       cwd,
       createdAt: now(),
       state: "running",
@@ -849,9 +854,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       hookToken: newHookToken(),
       live: a.hooks.initialState(),
       hooks: "unknown",
+      ...(titleAdopted && { titleAdopted: true }),
       ...(a.discover && { discoverSnapshot: a.discover.snapshot(cwd) }),
-      // Continue in TUI carries a user-set title from the external conversation.
-      ...(markUserTitle && { userTitle: true }),
     };
     rec.setExited = () => markExited(rec);
     // A reconcile sweep may run while this create awaits tmux: its settings file exists before its record does.
@@ -1287,12 +1291,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       } catch {}
       if (closed) return changed;
       if (!held) continue;
+      // The record may have restarted or been deleted while the holder probe awaited.
+      if (records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) continue;
       const from = rec.cliSessionId;
-      rec.cliSessionId = a.newSessionId();
-      rec.transcriptPath = undefined;
-      rec.transcriptStamp = undefined;
-      rec.titleAdopted = false;
-      if (!rec.userTitle) rec.name = defaultName(rec.cwd);
+      records.delete(rec.sessionId);
+      try {
+        a.hooks.remove(hooksDir, rec.sessionId);
+      } catch {
+        // Best effort: a leftover settings file never keeps a stale claim.
+      }
+      sweepFifo(rec.sessionId);
       changed = true;
       tuiLog("claim.released", { session: rec.sessionId, from, reason: "held" });
     }
@@ -1378,6 +1386,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       if (await releaseClaimsHeldElsewhere()) changed = true;
       if (closed) return;
+      if (await repairFrozenAiTitles()) changed = true;
+      if (closed) return;
       reconciled = true;
       ensureAllTokens();
       if (closed) return;
@@ -1424,6 +1434,56 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return rec;
   };
 
+  /** Repair rows whose `userTitle` was frozen from a CLI-generated AI title by the old Continue-in-TUI path: a title
+   *  equal to an AI title in the session's folder (and not a genuine custom-title) loses `userTitle` and re-derives from
+   *  its own conversation. Genuine user renames (not matching an AI title, or matching a custom-title) are untouched. */
+  const repairFrozenAiTitles = async (): Promise<boolean> => {
+    const candidates = [...records.values()].filter((r) => r.userTitle === true);
+    if (!candidates.length) return false;
+    const aiByCwd = new Map<string, Set<string>>();
+    const customByCwd = new Map<string, Set<string>>();
+    const infoBySession = new Map<string, CliTranscriptInfo>();
+    for (const a of new Set(candidates.map((r) => adapterOf(r.cli)))) {
+      if (!a.transcript.available) continue;
+      let rows: CliTranscriptInfo[];
+      try {
+        rows = await a.transcript.list();
+      } catch {
+        continue;
+      }
+      if (closed) return false;
+      for (const info of rows) {
+        infoBySession.set(`${a.id}\0${info.sessionId}`, info);
+        if (!info.cwd) continue;
+        const key = `${a.id}\0${info.cwd}`;
+        if (info.aiTitle?.trim()) {
+          const set = aiByCwd.get(key) ?? new Set<string>();
+          set.add(info.aiTitle.trim());
+          aiByCwd.set(key, set);
+        }
+        if (info.customTitle?.trim()) {
+          const set = customByCwd.get(key) ?? new Set<string>();
+          set.add(info.customTitle.trim());
+          customByCwd.set(key, set);
+        }
+      }
+    }
+    let changed = false;
+    for (const rec of candidates) {
+      if (records.get(rec.sessionId) !== rec) continue;
+      const key = `${rec.cli}\0${rec.cwd}`;
+      const ai = aiByCwd.get(key);
+      if (!ai?.has(rec.name) || customByCwd.get(key)?.has(rec.name)) continue;
+      delete rec.userTitle;
+      const own = infoBySession.get(`${rec.cli}\0${rec.cliSessionId}`);
+      rec.name = own?.summary || defaultName(rec.cwd);
+      rec.titleAdopted = !!own;
+      changed = true;
+      tuiLog("title.repaired", { session: rec.sessionId, reason: "ai-title-as-user-title" });
+    }
+    return changed;
+  };
+
   // ---- /clear drift (plan Q5) ---------------------------------------------------------------------------------------------
 
   let drift: NodeJS.Timeout | undefined;
@@ -1431,7 +1491,6 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const driftTick = async () => {
     if (closed) return;
     const running = [...records.values()].filter((r) => r.state === "running" && r.runtime && adapterOf(r.cli).transcript.probe);
-    if (!running.length) return;
     // The newest transcript a live CLI holds (not merely the newest: a `/clear` can leave the two files in the same mtime
     // instant, and a sibling SDK session's newer file is not this pane's conversation). None held: nothing this tick.
     // The floor is the record's own creation (Q5) — a long-running session's transcript is minutes old, not seconds.
@@ -1463,10 +1522,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (held) continue;
       adoptConversation(rec, id, "drift.reconciled");
     }
+    // An exited TUI row whose conversation another live CLI now drives must stop claiming it: otherwise the live
+    // external conversation is hidden from the session list (the one-owner rule, I1/I2).
+    if (await releaseClaimsHeldElsewhere()) {
+      if (closed) return;
+      commit();
+      broadcast({ type: "sessions.changed" });
+    }
   };
   const startDrift = () => {
-    // Only while a record runs; close() clears it (nothing to poll when every session is stopped).
-    if (closed || drift || ![...adapters.values()].some((a) => a.transcript.probe) || ![...records.values()].some((r) => r.state === "running")) return;
+    if (closed || drift || ![...adapters.values()].some((a) => a.transcript.probe) || !records.size) return;
     drift = setInterval(() => void driftTick(), o.driftMs ?? DRIFT_MS);
     drift.unref?.();
   };

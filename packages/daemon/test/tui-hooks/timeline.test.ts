@@ -68,6 +68,19 @@ describe("timeline parts and title", () => {
     expect((await reader.page(ref(onlyCommand), {})).parts).toHaveLength(2);
   });
 
+  it("prefers a custom title, then an AI title, over the first prompt from metadata rows", async () => {
+    const reader = createTimelineReader({ mainOf });
+    const withAi = write("ai-title.jsonl", [userText("u1", "first prompt"), line({ type: "ai-title", aiTitle: "AI generated title" })]);
+    expect(await reader.title(ref(withAi))).toBe("AI generated title");
+    const withCustom = write("custom-title.jsonl", [
+      userText("u1", "first prompt"),
+      line({ type: "ai-title", aiTitle: "AI generated title" }),
+      line({ type: "custom-title", customTitle: "User custom title" }),
+    ]);
+    expect((await reader.page(ref(withCustom))).title).toBe("User custom title");
+    expect(await reader.title(ref(withCustom))).toBe("User custom title");
+  });
+
   it("serves a /clear continuation file's own title and parts", async () => {
     const next = write("cleared.jsonl", [userText("n1", "a fresh question")]);
     const reader = createTimelineReader({ mainOf });

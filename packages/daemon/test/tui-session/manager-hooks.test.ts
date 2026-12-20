@@ -755,3 +755,57 @@ describe("an external TUI row's transcript", () => {
     expect(await s.mgr.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
   });
 });
+
+// Title provenance regression: a transcript's AI-generated title is not a user title. Continue in TUI carries the
+// transcript's derived title, never freezes it, and /clear re-derives from the new conversation. A legacy row whose
+// userTitle was frozen from an AI title is repaired at startup, while a genuine custom title keeps userTitle.
+describe("title provenance", { tags: ["regression"] }, () => {
+  const EXT = "eeeeeeee-1111-2222-3333-444444444444";
+  const NEXT = "ffffffff-1111-2222-3333-444444444444";
+  const AI_ROW = (title: string) => JSON.stringify({ type: "ai-title", aiTitle: title });
+  const CUSTOM_ROW = (title: string) => JSON.stringify({ type: "custom-title", customTitle: title });
+
+  it("a Continue in TUI adoption of an AI-titled conversation is not frozen as a user title across /clear", async () => {
+    const s = setup({ mainOf: readJsonl });
+    writeTranscript(s.dir, EXT, [userText("u1", "old conversation prompt"), AI_ROW("Old AI title")]);
+    const created = await s.mgr.create({ cwd: REAL, name: "Old AI title", resumeSessionId: EXT });
+    expect(created).toHaveProperty("session");
+    const id = (created as { session: { id: string } }).session.id;
+    expect(s.mgr.list().find((r) => r.id === id)?.title).toBe("Old AI title");
+    expect(s.row()).not.toHaveProperty("userTitle");
+
+    // /clear moves the pane to a new conversation: the old conversation's title must not stick.
+    const token = String(s.row()["hookToken"]);
+    const file = writeTranscript(s.dir, NEXT, [userText("n1", "new conversation prompt"), AI_ROW("New AI title")]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: NEXT, transcript_path: file, source: "clear" }));
+    expect(s.mgr.list().find((r) => r.id === id)?.title).toBe(basename(REAL));
+    expect(((await s.mgr.transcript(id)) as { title?: string }).title).toBe("New AI title");
+    expect(s.mgr.list().find((r) => r.id === id)?.title).toBe("New AI title");
+    expect(s.row()).not.toHaveProperty("userTitle");
+
+    // The old conversation stays readable as an external row with its own AI title.
+    expect(((await s.mgr.transcript(EXT, {}, REAL)) as { title?: string }).title).toBe("Old AI title");
+  });
+
+  it("repairs a legacy userTitle frozen from an AI title, keeping genuine custom titles", async () => {
+    const s = setup({ mainOf: readJsonl });
+    const A1 = "aaaaaaaa-1111-2222-3333-444444444444";
+    const OLD = "bbbbbbbb-1111-2222-3333-444444444444";
+    const A2 = "cccccccc-1111-2222-3333-444444444444";
+    const S1 = "11111111-2222-3333-4444-555555555555";
+    const S2 = "22222222-3333-4444-5555-666666666666";
+    const row = (uuid: string, sessionId: string, content: string) => JSON.stringify({ type: "user", uuid, cwd: REAL, sessionId, message: { role: "user", content } });
+    writeTranscript(s.dir, A1, [row("u1", A1, "first prompt"), AI_ROW("New AI title")]);
+    writeTranscript(s.dir, OLD, [row("u2", OLD, "old prompt"), AI_ROW("Old frozen title")]);
+    writeTranscript(s.dir, A2, [row("u3", A2, "custom prompt"), CUSTOM_ROW("Custom title")]);
+    s.seed([
+      meta({ sessionId: S1, cliSessionId: A1, name: "Old frozen title", userTitle: true }),
+      meta({ sessionId: S2, cliSessionId: A2, name: "Custom title", userTitle: true }),
+    ]);
+    await s.mgr.start();
+    const rows = s.registry();
+    expect(rows.find((r) => r.sessionId === S1)).toMatchObject({ cliSessionId: A1, name: "New AI title" });
+    expect(rows.find((r) => r.sessionId === S1)).not.toHaveProperty("userTitle");
+    expect(rows.find((r) => r.sessionId === S2)).toMatchObject({ cliSessionId: A2, name: "Custom title", userTitle: true });
+  });
+});
