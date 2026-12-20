@@ -20,7 +20,7 @@ import {
   type TranscriptMessage,
   type TuiTranscriptResult,
 } from "@claude-ui/protocol";
-import { readMainChainOfFile, toTranscriptMessage } from "../transcript-reader.ts";
+import { readMainChainOfFile, titleFromPrompt, toTranscriptMessage, TITLE_MAX } from "../transcript-reader.ts";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
 import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";
 
@@ -43,14 +43,14 @@ type EntrySink = {
   readonly window: PartWindow;
   title?: string;
   add(part: Part): void;
+  /** Observes one raw transcript row (metadata rows are not parts). */
+  onRow(row: unknown): void;
 };
 
 /** The cache cap (LRU by insertion order): a handful of open sessions, never every transcript ever seen. */
 const CACHE_MAX = 16;
-/** The derived title cap (the plan: 80 chars). */
-export const TUI_TITLE_MAX = 80;
-/** Transcript user text that is not a human prompt: a slash command, an injected system block, an interrupt notice. */
-const NOT_PROMPT = /^(\/|<|\[Request interrupted)/;
+/** The derived title cap (shared with the transcript metadata reader). */
+export const TUI_TITLE_MAX = TITLE_MAX;
 
 /**
  * Retained parts per cached transcript: a few newest pages, not the whole history. A 43 MB transcript converts to ~40 MB of
@@ -174,25 +174,41 @@ function compactPart(part: Part): Part {
   return changed ? { ...part, images } : part;
 }
 
-/** The derived title of a user text, or undefined when it is not a human prompt. */
-function titleFromText(text: string): string | undefined {
-  const trimmed = text.trim();
-  if (!trimmed || NOT_PROMPT.test(trimmed)) return undefined;
-  const line = trimmed.split("\n")[0]!.replace(/\s+/g, " ").trim();
-  return line.length > TUI_TITLE_MAX ? line.slice(0, TUI_TITLE_MAX) : line;
+/** Title provenance seen while streaming a transcript: the same precedence as the metadata reader (custom-title,
+ *  AI title, legacy summary row, first human prompt). */
+type TitleFields = { customTitle?: string; aiTitle?: string; summaryRow?: string; promptTitle?: string };
+
+function observeTitleRow(fields: TitleFields, row: unknown): boolean {
+  if (!isRow(row)) return false;
+  const set = (key: keyof TitleFields, value: unknown) => {
+    if (typeof value !== "string" || !value.trim()) return false;
+    fields[key] = value.trim();
+    return true;
+  };
+  if (row.type === "custom-title") return set("customTitle", row.customTitle);
+  if (row.type === "ai-title") return set("aiTitle", row.aiTitle);
+  if (row.type === "summary") return set("summaryRow", row.summary);
+  return false;
 }
 
 function newEntrySink(compact = true): EntrySink {
   const window = new PartWindow();
+  const fields: TitleFields = {};
   const sink: EntrySink = {
     window,
     add(raw: Part) {
       const part = compact ? compactPart(raw) : raw;
-      if (sink.title === undefined && part.type === "user_text") {
-        const title = titleFromText(part.text);
-        if (title !== undefined) sink.title = title;
+      if (fields.promptTitle === undefined && part.type === "user_text") {
+        const title = titleFromPrompt(part.text);
+        if (title !== undefined) {
+          fields.promptTitle = title;
+          sink.title = fields.customTitle || fields.aiTitle || fields.summaryRow || title;
+        }
       }
       window.add(part);
+    },
+    onRow(row: unknown) {
+      if (observeTitleRow(fields, row)) sink.title = fields.customTitle || fields.aiTitle || fields.summaryRow || fields.promptTitle;
     },
   };
   return sink;
@@ -220,7 +236,7 @@ function trimPage(parts: Part[]): Part[] {
   });
 }
 
-type PartSink = { add(part: Part): void };
+type PartSink = { add(part: Part): void; /** Observe every raw row (title metadata); absent on one-page scanners. */ onRow?: (row: unknown) => void };
 
 /** The last page before `before` (or the newest page when no `before`): a bounded ring while the whole file streams. */
 class TargetParts implements PartSink {
@@ -302,6 +318,7 @@ type LinearCursor = { adapter: ReturnType<typeof createAdapter>; sink: PartSink;
  */
 function feedLinearRow(cursor: LinearCursor, row: unknown): boolean {
   if (!isRow(row)) return true;
+  cursor.sink.onRow?.(row);
   const uuid = row.uuid;
   if (typeof uuid !== "string") return true;
   if (!cursor.started) {
@@ -340,6 +357,7 @@ async function convertFileExact(file: string, sink: PartSink): Promise<void> {
   const meta = new Map<string, { parent?: string; start: number }>();
   let leaf: string | undefined;
   await streamJsonl(file, 0, ({ row, start }) => {
+    sink.onRow?.(row);
     if (!isRow(row) || typeof row.uuid !== "string") return;
     meta.set(row.uuid, { parent: typeof row.parentUuid === "string" ? row.parentUuid : undefined, start });
     if ((row.type === "user" || row.type === "assistant") && !row.isSidechain) leaf = row.uuid;
@@ -399,6 +417,7 @@ async function convertFileExact(file: string, sink: PartSink): Promise<void> {
 function convertMessages(messages: readonly unknown[], sink: PartSink): void {
   const adapter = createAdapter();
   for (const message of messages) {
+    sink.onRow?.(message);
     try {
       for (const part of adapter.convert(message as TranscriptMessage)) sink.add(part);
     } catch {

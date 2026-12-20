@@ -117,7 +117,7 @@ daemon 只含 TUI 会话路径：删除 Claude Agent SDK 会话引擎、OpenCode
 
 ### R13 标题、状态与注意力
 
-Session 标题来自 Transcript（Claude 取首条人类 prompt 或上游规则；Codex 先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，回退首条人类 prompt，再回退目录名）；状态来自 hooks + PTY 退出。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
+Session 标题来自只读 Transcript，并统一用于外部行、TUI 行与 Transcript 面板：Claude `custom-title`（用户显式）> `ai-title`（CLI 生成）> 旧 `summary` 行 > 首条人类 prompt（首行、截断 80）> 目录名，`last-prompt` 不作标题；Codex 先取 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，回退首条人类 prompt（首行、截断 80），再回退目录名。只有显式 Rename 设置 `userTitle`；Continue in TUI 与 `/clear` 都从当前对话重新派生标题，不冻结 AI/首条 prompt 标题。状态基态为 `running` / `needs_input` / `idle` / `exited`；`attached`（有订阅者）只叠加徽标，不改变基态。`exited` 由 `SessionEnd` hook 优先触发，500ms 轮询为安全网；状态机幂等。`needs_input → exited` 时对应的 Permission Card 一并关闭。
 - 验收：A2、A7。
 - 约束：C2、C5、C6。
 
@@ -224,8 +224,9 @@ TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中�
 
 已结算（2026-12-16 盘问，ADR-0011）：SDK 会话/OpenCode 等删除范围、硬分叉、旧数据归属、外部行只读、CLI 来源、配置 UI 保留方式、commit message 设置、transcript 读取层、单一列表与旧 tab 迁移。Model/Effort/Mode 芯片随 SDK 删除，TUI 由 CLI 自己管理。
 
+已结算（2026-12-20）：Session 标题来源——Claude custom-title > ai-title > 旧 summary 行 > 首条人类 prompt > 目录名（`last-prompt` 不作标题）；Codex session_index thread_name > 首条 prompt > 目录名；`userTitle` 只由显式 Rename 设置。
+
 仍开放：
 
-1. Session 标题来源：首条 prompt、Transcript 标题，还是目录名兜底（沿用上游规则）？
 10. Permission Card 网页审批的触发条件：TUI 弹窗在手机端难操作时再议。
 11. PermissionRequest 网页审批（若启用）时多个浏览器同时审批的生效规则。

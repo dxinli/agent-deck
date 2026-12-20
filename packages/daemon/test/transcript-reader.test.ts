@@ -86,6 +86,7 @@ describe("transcript reader: list metadata", () => {
     expect(t).toMatchObject({
       summary: "Custom title",
       customTitle: "Custom title",
+      aiTitle: "AI title",
       firstPrompt: "first prompt",
       tag: "my-tag",
       cwd: "/work/moved",
@@ -96,7 +97,50 @@ describe("transcript reader: list metadata", () => {
     expect(typeof t.fileSize).toBe("number");
     expect(list[1]!.summary).toBe("summary row");
     expect(list[2]!.summary).toBe("hello world");
-    expect(await getTranscriptInfo(projects, titled)).toMatchObject({ summary: "Custom title", customTitle: "Custom title" });
+    expect(await getTranscriptInfo(projects, titled)).toMatchObject({ summary: "Custom title", customTitle: "Custom title", aiTitle: "AI title" });
+  });
+
+  it("keeps AI titles and last-prompt apart from a genuine custom title", async () => {
+    const { projects, dir } = fixtureDir();
+    const ai = id(1);
+    const last = id(2);
+    const custom = id(3);
+    writeFileSync(
+      join(dir, `${ai}.jsonl`),
+      [
+        { ...base(ai), type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "first prompt" } },
+        { ...base(ai), type: "ai-title", aiTitle: "AI generated title" },
+        { ...base(ai), type: "last-prompt", lastPrompt: "the last user prompt is not a title" },
+      ]
+        .map(L)
+        .join(""),
+    );
+    writeFileSync(
+      join(dir, `${last}.jsonl`),
+      [
+        { ...base(last), type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "real first prompt" } },
+        { ...base(last), type: "last-prompt", lastPrompt: "later prompt" },
+      ]
+        .map(L)
+        .join(""),
+    );
+    writeFileSync(
+      join(dir, `${custom}.jsonl`),
+      [
+        { ...base(custom), type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "prompt" } },
+        { ...base(custom), type: "ai-title", aiTitle: "AI generated title" },
+        { ...base(custom), type: "custom-title", customTitle: "User custom title" },
+      ]
+        .map(L)
+        .join(""),
+    );
+    const rows = await listTranscripts(projects);
+    const a = rows.find((x) => x.sessionId === ai)!;
+    expect(a.summary).toBe("AI generated title");
+    expect(a.aiTitle).toBe("AI generated title");
+    expect(a.customTitle).toBeUndefined();
+    expect(rows.find((x) => x.sessionId === last)!.summary).toBe("real first prompt");
+    expect(rows.find((x) => x.sessionId === custom)).toMatchObject({ summary: "User custom title", customTitle: "User custom title", aiTitle: "AI generated title" });
   });
 
   it("skips empty, sidechain-only and unprompted files; hides a continued-in session; keeps the newer duplicate", async () => {
@@ -138,7 +182,8 @@ describe("transcript reader: list metadata", () => {
     writeFileSync(join(dir, `${bash}.jsonl`), L({ ...base(bash), type: "user", uuid: "u", parentUuid: null, message: { role: "user", content: "<bash-input>ls -la</bash-input>" } }));
     const rows = await listTranscripts(projects);
     const l = rows.find((x) => x.sessionId === long)!;
-    expect(l.summary).toBe("A".repeat(200) + "…");
+    expect(l.summary).toBe("A".repeat(80));
+    expect(l.firstPrompt).toBe("A".repeat(200) + "…");
     expect(rows.find((x) => x.sessionId === bash)?.summary).toBe("! ls -la");
   });
 

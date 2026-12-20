@@ -29,10 +29,12 @@
 | I4 | 没有 SDK 会话形态：不存在 kind、mode、Engine、handoff 或 composer。 |
 | I5 | 退出且没有任何 transcript 的 TUI 记录不是 Session，直接清理。 |
 | I6 | 命令面板、搜索、通知保持全局；单一列表是唯一的会话列表。 |
+| I7 | 标题是当前对话的派生投影（Claude custom-title > ai-title > 首条 prompt > 目录名；Codex thread_name > 首条 prompt > 目录名）；只有显式 Rename 设置 `userTitle`，AI/首条 prompt 标题不冻结跨越 `/clear`。 |
+| I8 | 已退出的 TUI 记录不再认领已被另一个存活 CLI 持有的对话（记录移除，对话作为外部行显示）。 |
 
 ## 3. 数据模型
 
-- **TUI 记录**：`tui-sessions.json`，带 Session ID、CLI（`cli: "claude" | "codex"`）、CLI Session ID（`cliSessionId`，旧记录的 `claudeSessionId` 加载时迁移）、cwd、state、`userTitle`、hook token、退出码/退出时间。
+- **TUI 记录**：`tui-sessions.json`，带 Session ID、CLI（`cli: "claude" | "codex"`）、CLI Session ID（`cliSessionId`，旧记录的 `claudeSessionId` 加载时迁移）、cwd、state、`userTitle`（只由显式 Rename 设置）、hook token、退出码/退出时间。未设 `userTitle` 的标题是当前对话 transcript 的派生标题，随对话变化更新；`/clear` 或对话切换时回到目录名再重新派生。
 - **外部终端对话**：没有 TUI 记录的 transcript（含终端直接运行的 `claude`、终端直接运行的 `codex` 留下的 rollout 与旧 SDK 时代产生的 transcript）；只读行。Codex rollout 的外部行带 `cli: "codex"` 与 Codex capability 标记，排除子代理 child rollout；活跃持有者由非阻塞 `flock` 探测（`thread-writer-locks/<id>.lock`），空闲时 Continue in TUI 以 `codex resume -C <recorded-cwd> <id>` 接管，被持有时拒绝 `session_running`。
 - **空会话**：exited 且探测不到 transcript，删除记录（沿用 `transcript-probe.ts` 的 `resumeTarget` 语义）。
 - **废弃文件**：`transcript-kinds.json` 与 `sessions.json` 删除（启动时清理）；旧 `settings.json` 中被删字段读取忽略、保存丢弃。
@@ -55,7 +57,7 @@
 | 外部终端对话 | 无记录 + transcript，被终端 CLI 持有 | 只读查看 transcript/图片；不可 Attach/Restart/Close/Rename/Delete，不可接管 |
 | 外部终端对话 | 无记录 + transcript，无活跃持有者 | 只读；点击行或 Continue in TUI 可接管为 TUI Session |
 
-`Continue in TUI`：`tui.create { resumeSessionId, cli }` 恢复已有 transcript 为新 TUI Session；成功后生成 TUI 记录，标题由 `userTitle` 管理。没有 Continue in SDK，也没有 handoff。
+`Continue in TUI`：`tui.create { resumeSessionId, cli }` 恢复已有 transcript 为新 TUI Session；成功后生成 TUI 记录，标题从目标 transcript 派生（与外部行相同优先级），**不**冻结为 `userTitle`；只有显式 `tui.rename` 才设 `userTitle`。没有 Continue in SDK，也没有 handoff。
 
 ## 5. 删除面清单
 
@@ -77,7 +79,7 @@
 新增只读本地模块替代 SDK `History`/`listSessions`：
 
 - **列表**：扫描 `~/.claude/projects/<encoded-cwd>/<id>.jsonl`，从 head/tail 取标题、cwd、时间、文件大小与增量 patch；
-- **信息**：`getSessionInfo` 等价（custom title/summary/lastActivity 等）；
+- **信息**：`getSessionInfo` 等价（custom title、AI title、首条 prompt、summary、lastActivity 等；`customTitle` 只来自 `custom-title`，`aiTitle` 单独保存）；
 - **消息**：`getSessionMessages` 等价——按 `parentUuid` 拼主链、锚点分页、子代理 `subagents/agent-*.jsonl` 合并（复用 `interleaveRuns`）；
 - **图片引用**与 `resumeTarget`/外部行探测；
 - **不做** rename/delete/fork/tag/archive 写操作；

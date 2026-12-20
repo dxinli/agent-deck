@@ -73,12 +73,13 @@ describe("tui.create through the area", () => {
     expect(projects).toEqual([REAL]);
   });
 
-  it("forwards userTitle so a resumed conversation keeps the user's title (GH-20)", async () => {
+  it("does not freeze a resumed conversation's title as a user title; only rename does", async () => {
     const { call, dir } = setup(recording().run);
     const claude = "55555555-5555-5555-5555-555555555555";
-    expect(await call("tui.create", { name: "Resumed", cwd: REAL, resumeSessionId: claude, userTitle: true })).toMatchObject([{ type: "reply" }]);
+    expect(await call("tui.create", { name: "Resumed", cwd: REAL, resumeSessionId: claude })).toMatchObject([{ type: "reply" }]);
     const rows = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
-    expect(rows).toMatchObject([{ cliSessionId: claude, name: "Resumed", userTitle: true }]);
+    expect(rows).toMatchObject([{ cliSessionId: claude, name: "Resumed" }]);
+    expect(rows[0]).not.toHaveProperty("userTitle");
   });
 
   it("forwards an explicit cli to the manager and refuses an unknown CLI name before creating anything", async () => {

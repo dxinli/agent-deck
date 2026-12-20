@@ -206,7 +206,7 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       const session = (adopted as { session: { id: string; cli?: string; cliSessionId?: string; state: string } }).session;
       expect(session).toMatchObject({ cli: f.adapter.id, cliSessionId: externalId, state: "idle" });
       expect(f.launchedResume(externalId)).toBe(true);
-      expect(f.manager.list()).toContainEqual(expect.objectContaining({ id: session.id, cli: f.adapter.id, cliSessionId: externalId }));
+      expect(f.manager.list()).toContainEqual(expect.objectContaining({ id: session.id, cli: f.adapter.id, cliSessionId: externalId, title }));
 
       // Once adopted, the conversation belongs to that TUI Session: another adoption is refused as owned.
       expect(await f.manager.create({ cwd: f.cwd, name: "again", resumeSessionId: externalId })).toMatchObject({ code: "session_owned" });

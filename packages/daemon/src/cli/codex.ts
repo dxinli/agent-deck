@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
-import { createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
+import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
@@ -381,7 +381,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
 
   const infoOf = (r: Rollout, titles = indexTitles()): CliTranscriptInfo => {
     const first = firstUserMessage(r.file);
-    const title = titles.get(r.id) ?? first;
+    const title = titles.get(r.id)?.trim() || (first ? codexTitleFromText(first) : undefined);
     return {
       sessionId: r.id,
       summary: title ?? (r.cwd ? r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.id : r.id),

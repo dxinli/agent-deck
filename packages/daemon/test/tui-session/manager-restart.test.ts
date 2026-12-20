@@ -208,7 +208,7 @@ describe("restart()", () => {
     expect(s.rows()[0]!.cliSessionId).toBe(B);
   });
 
-  it("an exited row whose conversation a live CLI holds releases the claim at startup", async () => {
+  it("drops an exited row whose conversation a live CLI holds at startup", async () => {
     const s = setup({
       transcript: {
         newestFor: async () => A,
@@ -220,8 +220,31 @@ describe("restart()", () => {
     });
     s.seed([meta()]);
     await s.manager.start();
-    // The row keeps its history record but no longer claims (and cannot resume) the conversation another live CLI holds.
-    expect(s.rows()[0]!.cliSessionId).not.toBe(A);
+    // The conversation now belongs to the live external CLI; the exited TUI row must not hide it (I1/I2/I5).
+    expect(s.rows()).toEqual([]);
+    expect(s.manager.list()).toEqual([]);
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
+  });
+
+  it("drops an exited row when a live external CLI starts driving its conversation later", { tags: ["regression"] }, async () => {
+    let held = false;
+    const s = setup({
+      driftMs: 25,
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => A,
+        heldBy: async () => held,
+        heldByAny: async (_cwd, id) => held && id === A,
+      },
+    });
+    s.seed([meta()]);
+    await s.manager.start();
+    expect(s.manager.list()).toHaveLength(1);
+    // A terminal `claude -r` resumes the conversation while the daemon runs.
+    held = true;
+    await vi.waitFor(() => expect(s.manager.list()).toEqual([]), { timeout: 2_000 });
+    expect(s.rows()).toEqual([]);
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
   });
 
   it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts idle at the prompt", async () => {

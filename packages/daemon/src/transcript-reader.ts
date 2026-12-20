@@ -121,8 +121,25 @@ function normalizeText(s: string): string {
     .trim();
 }
 
-/** The first human prompt text of a transcript's head rows; undefined when none. */
-export function firstPromptOf(rows: readonly Row[]): string | undefined {
+/** The display-title cap shared by the curated title readers (timeline, metadata, Codex). */
+export const TITLE_MAX = 80;
+/** Text that is not a human prompt: a slash command, an injected block, an interrupt notice. */
+const NOT_PROMPT = /^(\/|<|\[Request interrupted)/;
+
+/** The display title derived from one human prompt text: first line, whitespace collapsed, capped at TITLE_MAX. */
+export function titleFromPrompt(text: string): string | undefined {
+  const trimmed = text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+    .trim();
+  if (!trimmed || NOT_PROMPT.test(trimmed)) return undefined;
+  const line = trimmed.split(/\r?\n/)[0]!.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  return line.length > TITLE_MAX ? line.slice(0, TITLE_MAX) : line;
+}
+
+/** Human prompt texts of a transcript's rows, in order, after skipping meta rows, tool results and command records. */
+function* humanPromptTexts(rows: readonly Row[]): Generator<{ raw: string; norm: string }> {
   for (const r of rows) {
     if (r.type !== "user" || r.isMeta === true || r.isCompactSummary === true) continue;
     const content = r.message?.content;
@@ -133,19 +150,36 @@ export function firstPromptOf(rows: readonly Row[]): string | undefined {
       texts = content.filter((b) => isRow(b) && b.type === "text" && typeof b.text === "string").map((b) => b.text as string);
     }
     for (const raw of texts) {
-      let text = normalizeText(raw);
-      if (!text) continue;
+      const norm = normalizeText(raw);
+      if (!norm) continue;
       // A slash command record is not a human prompt.
-      if (/<command-name>|<command-message>/.test(text)) continue;
-      const bash = /<bash-input>([\s\S]*?)<\/bash-input>/.exec(text);
-      if (bash) return `! ${bash[1]!.trim()}`.slice(0, FIRST_PROMPT_MAX);
-      // Local command output or injected system text.
-      if (/^<(local-command-|bash-|system-|user-prompt-submit|task-notification)/.test(text)) continue;
-      if (/^\[Request interrupted/.test(text)) continue;
-      if (text.startsWith("/") && /^\/(clear|reset|new|model)(\s|$)/.test(text)) continue;
-      if (text.length > 200) text = Array.from(text).slice(0, 200).join("") + "…";
-      return text;
+      if (/<command-name>|<command-message>/.test(norm)) continue;
+      const bash = /<bash-input>([\s\S]*?)<\/bash-input>/.exec(norm);
+      if (bash) {
+        yield { raw: `! ${bash[1]!.trim()}`, norm: `! ${bash[1]!.trim()}` };
+        continue;
+      }
+      // Local command output, injected system text, slash commands, interrupt notices.
+      if (/^<(local-command-|bash-|system-|user-prompt-submit|task-notification)/.test(norm)) continue;
+      if (NOT_PROMPT.test(norm)) continue;
+      yield { raw, norm };
     }
+  }
+}
+
+/** The first human prompt text of a transcript's head rows (a 200-char excerpt); undefined when none. */
+export function firstPromptOf(rows: readonly Row[]): string | undefined {
+  for (const { norm } of humanPromptTexts(rows)) {
+    return norm.length > 200 ? Array.from(norm).slice(0, 200).join("") + "…" : norm;
+  }
+  return undefined;
+}
+
+/** The display title derived from the first human prompt of a transcript's head rows; undefined when none. */
+export function firstPromptTitleOf(rows: readonly Row[]): string | undefined {
+  for (const { raw, norm } of humanPromptTexts(rows)) {
+    const title = titleFromPrompt(raw);
+    if (title) return title;
   }
   return undefined;
 }
@@ -170,16 +204,22 @@ export function metadataFromEnds(sessionId: string, file: string, ends: Ends, cw
 
   const continuedIn = last(tail, (r) => r.type === "continued-in" && typeof r.continuedInSessionId === "string")?.continuedInSessionId as string | undefined;
 
-  const customTitle =
-    str(last(tail, (r) => typeof r.customTitle === "string"), "customTitle") ||
-    str(last(head, (r) => typeof r.customTitle === "string"), "customTitle") ||
-    str(last(tail, (r) => typeof r.aiTitle === "string"), "aiTitle") ||
-    str(last(head, (r) => typeof r.aiTitle === "string"), "aiTitle") ||
-    undefined;
+  // Title provenance: custom-title is the user's explicit title; ai-title is CLI-generated; summary is a legacy
+  // upstream title; the first human prompt (first line, TITLE_MAX) is the fallback. last-prompt is a prompt, never a
+  // title, so it is deliberately not consulted.
+  const titleOf = (type: string, key: string): string | undefined => {
+    const pick = (rows: readonly Row[]) => {
+      const r = last(rows, (x) => x.type === type && typeof x[key] === "string" && x[key].trim() !== "");
+      return r ? (r[key] as string).trim() : undefined;
+    };
+    return pick(tail) ?? pick(head);
+  };
+  const customTitle = titleOf("custom-title", "customTitle");
+  const aiTitle = titleOf("ai-title", "aiTitle");
+  const summaryRow = titleOf("summary", "summary");
   const firstPrompt = firstPromptOf(head);
-  const lastPrompt = str(last(tail, (r) => typeof r.lastPrompt === "string"), "lastPrompt");
-  const summaryHint = str(last(tail, (r) => typeof r.summary === "string"), "summary");
-  const summary = customTitle || lastPrompt || summaryHint || firstPrompt;
+  const promptTitle = firstPromptTitleOf(head);
+  const summary = customTitle || aiTitle || summaryRow || promptTitle;
   if (!summary) return { info: null, continuedIn };
   const gitBranch = str(last(tail, (r) => typeof r.gitBranch === "string"), "gitBranch") || str(first(head, (r) => typeof r.gitBranch === "string"), "gitBranch");
   const relocated = last(tail, (r) => r.type === "relocated" && typeof r.relocatedCwd === "string");
@@ -193,6 +233,7 @@ export function metadataFromEnds(sessionId: string, file: string, ends: Ends, cw
     lastModified: ends.mtimeMs,
     fileSize: ends.size,
     ...(customTitle && { customTitle }),
+    ...(aiTitle && { aiTitle }),
     ...(firstPrompt && { firstPrompt }),
     ...(gitBranch && { gitBranch }),
     ...(cwd && { cwd }),

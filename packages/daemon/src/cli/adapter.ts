@@ -131,10 +131,14 @@ export type CliTranscriptInfo = {
   sessionId: string;
   /** The adapter id that produced this metadata (set by the server's multi-adapter scan; adapters leave it unset). */
   cli?: CliName;
+  /** The display title of the conversation (custom title, AI title, legacy summary or the first human prompt). */
   summary: string;
   lastModified: number;
   fileSize?: number;
+  /** A genuine user-set custom title from the CLI's own title store (never an AI-generated title). */
   customTitle?: string;
+  /** A CLI-generated/AI title, kept separate from `customTitle` so it is never frozen as a user title. */
+  aiTitle?: string;
   firstPrompt?: string;
   gitBranch?: string;
   cwd?: string;
