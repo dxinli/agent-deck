@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "build": "npm run build -w @claude-ui/web-svelte",
+    "install:local": "node scripts/release-local.mjs",
     "prestart": "npm run build -w claude-code-ui",
     "start": "tsx packages/daemon/src/main.ts",
     "dev": "npm run dev -w @claude-ui/daemon & npm run dev -w @claude-ui/web-svelte",
