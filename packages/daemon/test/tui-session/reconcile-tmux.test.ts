@@ -87,6 +87,8 @@ describe.runIf(run)("the startup reconcile on a real tmux server", () => {
       expect(row(stray)?.state).toBe("idle"); // adopted
       // The session was re-piped (unpipe, then one pipe-pane to its own FIFO on this daemon's server): the probe read it back.
       expect(tmuxRun(["display-message", "-t", tmuxNameOf(sid), "-p", "#{pane_dead}"]).stdout.trim()).toBe("0");
+      // A live pane reconnected with the current session options: mouse on (Codex probes #{mouse} to keep mouse capture).
+      expect(tmuxRun(["display-message", "-t", tmuxNameOf(sid), "-p", "#{mouse}"]).stdout.trim()).toBe("1");
       // The registry saved the adopted row and the running one.
       const saved = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions as { sessionId: string; state: string }[];
       expect(saved.map((s) => [s.sessionId, s.state]).sort()).toEqual([[sid, "running"], [stray, "running"]].sort());

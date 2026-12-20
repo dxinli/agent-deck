@@ -1021,6 +1021,7 @@ export default {
   "tui.state.exited": "Closed",
   "tui.mobileKeys": "Terminal keys",
   "tui.hubOnlyProject": "TUI sessions run on this machine only",
+  "tui.keyKeyboard": "Keyboard",
   "tui.keyCtrl": "Ctrl (next key)",
   "tui.keyCtrlC": "Copy or interrupt",
   // CLI capability gaps (GH-54): Claude-only controls hidden or disabled for a CLI whose support table lacks them.

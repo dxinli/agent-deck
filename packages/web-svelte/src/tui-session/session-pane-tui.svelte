@@ -235,6 +235,7 @@
       resize={sendResize}
       detach={() => client.request({ type: "tui.detach", sessionId: s.id }).catch(() => {})}
       bind:controller={termApi}
+      explicitKeyboard
       ctrlLatched={ctrlLatched}
       onCtrlConsumed={() => (ctrlLatched = false)}
       shiftEnterNewline
@@ -245,6 +246,7 @@
         onKey={sendKey}
         hasSelection={() => termApi?.hasSelection() ?? false}
         copySelection={() => termApi?.copySelection()}
+        onKeyboard={() => termApi?.toggleKeyboard()}
         ctrl={ctrlLatched}
         onCtrl={(on) => (ctrlLatched = on)}
       />

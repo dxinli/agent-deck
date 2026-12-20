@@ -1271,6 +1271,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     await adapter.unpipePane(tmuxName);
     await ensureFifo(fifoPath(o.stateDir, rec.sessionId));
     await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, rec.sessionId));
+    // A live pane reconnects with the current session options too: an older daemon left `mouse off`, and a Codex TUI
+    // only re-reads tmux's mouse flag on its own periodic probe (its transcript wheel scrolling needs mouse capture on).
+    try {
+      await adapter.setSessionOptions(tmuxName);
+    } catch {}
     await startRuntime(rec, capture);
   };
 

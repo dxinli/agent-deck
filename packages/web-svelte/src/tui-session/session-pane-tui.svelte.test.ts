@@ -27,6 +27,8 @@ type FakeTerm = {
   key?: (e: KeyboardEvent) => boolean;
   disposed: boolean;
   parent?: HTMLElement;
+  textarea?: HTMLTextAreaElement;
+  bufferType?: "normal" | "alternate";
   focused: number;
   fontSets: string[];
   options?: { fontFamily?: string };
@@ -68,7 +70,16 @@ vi.mock("@xterm/xterm", () => ({
       this.t.parent = parent;
       this.t.ops.push("open");
       if (!parent.querySelector(".xterm-screen")) parent.append(Object.assign(document.createElement("div"), { className: "xterm-screen" }));
+      // xterm's helper textarea (the real keyboard/IME target) and its mousedown->focus listener (bindMouse).
+      if (!this.t.textarea) {
+        const ta = document.createElement("textarea");
+        ta.className = "xterm-helper-textarea";
+        parent.append(ta);
+        this.t.textarea = ta;
+        parent.addEventListener("mousedown", () => this.focus());
+      }
     }
+    get textarea() { return this.t.textarea; }
     resize(cols: number, rows: number) {
       this.t.ops.push(`resize:${cols}x${rows}`);
       this.t.cols = cols;
@@ -76,13 +87,18 @@ vi.mock("@xterm/xterm", () => ({
       this.t.resized.push({ cols, rows });
       this.t.resize?.({ cols, rows });
     }
-    focus() { if (this.t.parent) this.t.focused++; }
+    focus() {
+      if (!this.t.parent) return;
+      this.t.textarea?.focus();
+      if (!this.t.textarea || document.activeElement === this.t.textarea) this.t.focused++;
+    }
     write(d: string) { this.t.ops.push("write"); this.t.written.push(d); }
     reset() { this.t.resets++; this.t.ops.push("reset"); this.t.written = []; }
     get buffer() {
       const lines = this.t.lines;
       return {
         active: {
+          type: this.t.bufferType ?? "normal",
           viewportY: this.t.viewportY,
           cursorX: this.t.cursorX,
           cursorY: this.t.cursorY,
@@ -178,6 +194,11 @@ const size = { w: 100 };
 Object.defineProperty(HTMLElement.prototype, "clientWidth", { get: () => size.w });
 Object.defineProperty(HTMLElement.prototype, "clientHeight", { get: () => 100 });
 window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
+const baseMatchMedia = window.matchMedia;
+/** A touch-primary phone (or back to the desktop stub). */
+const coarse = (on: boolean) => {
+  window.matchMedia = ((query: string) => ({ matches: on && query.includes("pointer: coarse"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
+};
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -186,6 +207,7 @@ afterEach(async () => {
   await act(() => root.render(null));
   await settle();
   xterm.all = [];
+  window.matchMedia = baseMatchMedia;
 });
 
 const session: SessionInfo = {
@@ -252,6 +274,13 @@ const render = (
 const bytes = (text: string) => new Uint8Array(Buffer.from(text));
 /** One raw byte sequence, as xterm.write receives it. */
 const raw = (...n: number[]) => new Uint8Array(n);
+/** A TouchEvent stand-in for jsdom (no TouchEvent constructor): touches as [{identifier, clientX, clientY}]. */
+const touchEvent = (type: string, points: [number, number][]) => {
+  const ev = new Event(type, { bubbles: true, cancelable: true });
+  const list = points.map(([clientX, clientY], i) => ({ identifier: i + 1, clientX, clientY }));
+  Object.defineProperty(ev, "touches", { value: list });
+  return ev;
+};
 
 it("attaches on mount: reset then the decoded snapshot, then live frames decoded", async () => {
   const c = fakeClient();
@@ -439,43 +468,126 @@ it("a vertical touch drag on the terminal becomes a wheel on xterm's screen and 
   await flush();
   const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
   const screen = pane.querySelector<HTMLElement>(".xterm-screen")!;
-  expect(pane.style.touchAction).toBe("pinch-zoom");
+  expect(pane.style.touchAction).toBe("none");
   const wheels: WheelEvent[] = [];
   pane.addEventListener("wheel", (e) => wheels.push(e as WheelEvent));
-  const touch = (type: string, points: [number, number][]) => {
-    const ev = new Event(type, { bubbles: true, cancelable: true });
-    const list = points.map(([clientX, clientY], i) => ({ identifier: i + 1, clientX, clientY }));
-    Object.defineProperty(ev, "touches", { value: list });
-    return ev;
-  };
   // A tap (no move) is not cancelled: it still clicks and focuses the terminal.
-  const tap = touch("touchstart", [[100, 100]]);
+  const tap = touchEvent("touchstart", [[100, 100]]);
   screen.dispatchEvent(tap);
   expect(tap.defaultPrevented).toBe(false);
-  screen.dispatchEvent(touch("touchend", []));
+  screen.dispatchEvent(touchEvent("touchend", []));
+  // A vertical move under the threshold still cancels the browser's pan / pull-to-refresh (before its touch slop),
+  // yet stays a tap when the finger lifts without crossing the scroll threshold.
+  screen.dispatchEvent(touchEvent("touchstart", [[100, 100]]));
+  const jitter = touchEvent("touchmove", [[100, 98]]);
+  screen.dispatchEvent(jitter);
+  expect(jitter.defaultPrevented).toBe(true);
+  expect(wheels).toHaveLength(0);
+  const lift = touchEvent("touchend", []);
+  screen.dispatchEvent(lift);
+  expect(lift.defaultPrevented).toBe(false);
   // Dragging further than a tap cancels the browser's scroll/pull-to-refresh; the first move only claims the gesture.
-  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
-  const claim = touch("touchmove", [[100, 40]]);
+  screen.dispatchEvent(touchEvent("touchstart", [[100, 100]]));
+  const claim = touchEvent("touchmove", [[100, 40]]);
   screen.dispatchEvent(claim);
   expect(claim.defaultPrevented).toBe(true);
   expect(wheels).toHaveLength(0);
-  // Finger up -> positive wheel delta (scroll toward newer terminal content).
-  const drag = touch("touchmove", [[100, 20]]);
+  // Finger up -> positive wheel delta (scroll toward newer terminal content). Normal buffer (scrollback) takes pixels.
+  const drag = touchEvent("touchmove", [[100, 20]]);
   screen.dispatchEvent(drag);
   expect(drag.defaultPrevented).toBe(true);
   expect(wheels).toHaveLength(1);
   expect(wheels[0]!.deltaY).toBe(20);
   expect(wheels[0]!.deltaMode).toBe(0);
-  const end = touch("touchend", []);
+  const end = touchEvent("touchend", []);
   screen.dispatchEvent(end);
   expect(end.defaultPrevented).toBe(true); // no synthetic click/tap after a scroll drag
-  // Pinch zoom stays the browser's: a second finger cancels the drag and is not prevented.
-  screen.dispatchEvent(touch("touchstart", [[100, 100]]));
-  screen.dispatchEvent(touch("touchmove", [[100, 60]]));
-  const pinch = touch("touchmove", [[100, 80], [140, 80]]);
+  // A second finger cancels the drag (two-finger gestures are not ours).
+  screen.dispatchEvent(touchEvent("touchstart", [[100, 100]]));
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 60]]));
+  const pinch = touchEvent("touchmove", [[100, 80], [140, 80]]);
   screen.dispatchEvent(pinch);
   expect(pinch.defaultPrevented).toBe(false);
   expect(wheels).toHaveLength(1);
+});
+
+it("a scroll drag on a full-screen TUI sends one line-mode wheel per terminal row of travel (no fractional pixel loss)", { tags: ["regression"] }, async () => {
+  coarse(true);
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  t.bufferType = "alternate";
+  const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+  const screen = pane.querySelector<HTMLElement>(".xterm-screen")!;
+  const wheels: WheelEvent[] = [];
+  pane.addEventListener("wheel", (e) => wheels.push(e as WheelEvent));
+  screen.dispatchEvent(touchEvent("touchstart", [[100, 100]]));
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 60]])); // first crossing claims the gesture, no stream jump
+  expect(wheels).toHaveLength(0);
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 42]])); // 18px finger up -> one row
+  expect(wheels).toHaveLength(1);
+  expect(wheels[0]!.deltaMode).toBe(1);
+  expect(wheels[0]!.deltaY).toBe(1);
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 6]])); // 36px -> two rows in one move
+  expect(wheels).toHaveLength(3);
+  expect(wheels.slice(1).map((w) => [w.deltaY, w.deltaMode])).toEqual([[1, 1], [1, 1]]);
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 24]])); // finger down -> negative rows
+  expect(wheels).toHaveLength(4);
+  expect(wheels[3]!.deltaY).toBe(-1);
+  expect(wheels[3]!.deltaMode).toBe(1);
+  expect(t.focused).toBe(0);
+});
+
+it("a scroll drag swallows the touch's compatibility mouse events: no focus and no stray mouse press to the TUI", { tags: ["regression"] }, async () => {
+  coarse(true);
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+  const screen = pane.querySelector<HTMLElement>(".xterm-screen")!;
+  let reached = 0;
+  screen.addEventListener("mousedown", () => reached++);
+  screen.addEventListener("click", () => reached++);
+  screen.dispatchEvent(touchEvent("touchstart", [[100, 100]]));
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 62]]));
+  screen.dispatchEvent(touchEvent("touchmove", [[100, 40]]));
+  const end = touchEvent("touchend", []);
+  screen.dispatchEvent(end);
+  expect(end.defaultPrevented).toBe(true);
+  const md = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  screen.dispatchEvent(md);
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  screen.dispatchEvent(click);
+  expect(md.defaultPrevented).toBe(true);
+  expect(click.defaultPrevented).toBe(true);
+  expect(reached).toBe(0);
+  expect(t.focused).toBe(0);
+  expect(document.activeElement).not.toBe(t.textarea);
+});
+
+it("on a phone a TUI pane never focuses its hidden textarea by itself; the key bar's keyboard key opens and closes the IME", { tags: ["regression"] }, async () => {
+  coarse(true);
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+  expect(t.focused).toBe(0);
+  expect(document.activeElement).not.toBe(t.textarea);
+  // A tap's compatibility mousedown must not raise the soft keyboard (xterm's mousedown->focus is ignored) ...
+  const md = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  screen.dispatchEvent(md);
+  expect(t.focused).toBe(0);
+  expect(document.activeElement).not.toBe(t.textarea);
+  // ... the key bar's keyboard key is the explicit way in, and pressing it again closes the keyboard.
+  const keyboard = el.querySelector<HTMLButtonElement>('[data-testid="tui-key-keyboard"]')!;
+  await act(() => keyboard.click());
+  expect(document.activeElement).toBe(t.textarea);
+  expect(t.focused).toBe(1);
+  await act(() => keyboard.click());
+  expect(document.activeElement).not.toBe(t.textarea);
 });
 
 it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without one it reaches the TUI; Ctrl+V stays the browser's paste", async () => {
