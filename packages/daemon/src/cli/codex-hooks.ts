@@ -1,5 +1,5 @@
 // Codex hooks (GH-52, ADR-0012 fallback, docs/terminal-first/codex-cli-spike.md): Codex has no native per-session hook
-// injection and no HTTP hook transport. The adapter merges ONE static async command hook per Codex event into
+// injection and no HTTP hook transport. The adapter merges ONE static command hook per Codex event into
 // `$CODEX_HOME/hooks.json` (env-guarded, removable, idempotent), and every claude-ui tmux launch exports
 // `CODEX_UI_HOOK_SESSION=<sessionId>`. The command runs a shared node bridge that exits 0 immediately unless that env
 // var is set (ordinary terminal codex skips it), then POSTs the hook payload to the session's loopback endpoint using
@@ -16,8 +16,10 @@ import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHoo
 export const CODEX_HOOK_SCRIPT_NAME = "codex-hook.mjs";
 /** The launch env var that selects the per-session marker; absent in an ordinary terminal codex. */
 export const CODEX_HOOK_SESSION_ENV = "CODEX_UI_HOOK_SESSION";
-/** The command hook's own timeout in seconds (async: the TUI never waits for it). */
+/** The command hook's default timeout in seconds (async: the TUI never waits for it). */
 export const CODEX_HOOK_TIMEOUT_S = 10;
+/** Codex caps SessionEnd and Interrupt hook timeouts at 3 s (higher values are clamped with a warning). */
+export const CODEX_HOOK_MAX_TIMEOUT_S = 3;
 
 /** The twelve Codex hook events wired to the bridge (spike: no Notification/PostToolUseFailure; model-request events are
  *  not needed for Session State/Activity and would spawn a process per model call). */
@@ -35,6 +37,15 @@ export const CODEX_HOOK_EVENTS = [
   "PreCompact",
   "PostCompact",
 ] as const;
+
+/** Per-event handler settings Codex accepts without warnings: SessionEnd always runs synchronously (3 s cap),
+ *  Interrupt supports async but shares the 3 s cap; every other event is async with the 10 s default. */
+export const codexHookSpec = (event: (typeof CODEX_HOOK_EVENTS)[number]): { async: boolean; timeout: number } =>
+  event === "SessionEnd"
+    ? { async: false, timeout: CODEX_HOOK_MAX_TIMEOUT_S }
+    : event === "Interrupt"
+      ? { async: true, timeout: CODEX_HOOK_MAX_TIMEOUT_S }
+      : { async: true, timeout: CODEX_HOOK_TIMEOUT_S };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MARKER_RE = /^codex-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/i;
@@ -131,17 +142,32 @@ const readHooksDoc = (file: string): { doc: HooksDoc; exists: boolean } => {
   return { doc: d, exists: true };
 };
 
-/** Adds our static command group to each Codex event (idempotent, preserving every user key/group/order). */
+/** Adds our static command group to each Codex event (idempotent, preserving every user key/group/order); an
+ *  existing handler of ours is refreshed to the current per-event timeout/async settings. */
 const mergeHooksDoc = (codexHome: string, command: string, script: string) => {
   const file = join(codexHome, "hooks.json");
   const { doc, exists } = readHooksDoc(file);
   const hooks = (doc.hooks ??= {});
   let changed = !exists;
   for (const event of CODEX_HOOK_EVENTS) {
+    const spec = codexHookSpec(event);
     const groups = (hooks[event] ??= []);
-    const has = groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && (h as { command: string }).command.includes(script)));
+    let has = false;
+    for (const g of groups) {
+      if (!Array.isArray(g?.hooks)) continue;
+      for (const h of g.hooks) {
+        if (!h || typeof h !== "object" || typeof (h as { command?: unknown }).command !== "string" || !(h as { command: string }).command.includes(script)) continue;
+        has = true;
+        const own = h as { async?: unknown; timeout?: unknown };
+        if (own.async !== spec.async || own.timeout !== spec.timeout) {
+          own.async = spec.async;
+          own.timeout = spec.timeout;
+          changed = true;
+        }
+      }
+    }
     if (!has) {
-      groups.push({ hooks: [{ type: "command", command, async: true, timeout: CODEX_HOOK_TIMEOUT_S }] });
+      groups.push({ hooks: [{ type: "command", command, async: spec.async, timeout: spec.timeout }] });
       changed = true;
     }
   }

@@ -92,7 +92,7 @@ const recordingServer = async (status = 200): Promise<{ base: string; requests: 
 };
 
 describe("Codex hook configuration contract", () => {
-  it("writes a 0600 per-session marker, a 0600 shared bridge script and a 0700 folder; hooks.json holds one static async command per event", () => {
+  it("writes a 0600 per-session marker, a 0600 shared bridge script and a 0700 folder; hooks.json holds one static command per event within Codex's timeout and async limits", () => {
     const s = setup();
     const installed = s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
     expect(installed).toEqual({ ok: true, settingsFile: join(s.home, "hooks.json"), env: { [CODEX_HOOK_SESSION_ENV]: ID } });
@@ -112,7 +112,13 @@ describe("Codex hook configuration contract", () => {
     const command = codexHookCommand(process.execPath, script);
     for (const event of CODEX_HOOK_EVENTS) {
       expect(doc.hooks[event], event).toHaveLength(1);
-      expect(doc.hooks[event]![0]!.hooks).toEqual([{ type: "command", command, async: true, timeout: 10 }]);
+      const expected =
+        event === "SessionEnd"
+          ? { type: "command", command, async: false, timeout: 3 }
+          : event === "Interrupt"
+            ? { type: "command", command, async: true, timeout: 3 }
+            : { type: "command", command, async: true, timeout: 10 };
+      expect(doc.hooks[event]![0]!.hooks, event).toEqual([expected]);
       expect(command).not.toContain(TOKEN);
     }
     expect(command).toContain(script);
@@ -144,6 +150,43 @@ describe("Codex hook configuration contract", () => {
     s.adapter.hooks.install({ sessionId: ID, token: TOKEN2, baseUrl: "http://127.0.0.1:4402", hooksDir: s.hooksDir });
     expect(JSON.parse(readFileSync(join(s.hooksDir, `codex-${ID}.json`), "utf8"))).toEqual({ url: `http://127.0.0.1:4402/api/hooks/${ID}/${TOKEN2}` });
     expect(readFileSync(join(s.home, "hooks.json"), "utf8")).toBe(once);
+  });
+
+  it("refreshes our existing handlers' timeout and async settings in place without touching user hooks", () => {
+    const s = setup();
+    const file = join(s.home, "hooks.json");
+    const script = join(s.hooksDir, CODEX_HOOK_SCRIPT_NAME);
+    const oldCommand = codexHookCommand("/old/node", script);
+    const oldHooks = Object.fromEntries(
+      CODEX_HOOK_EVENTS.map((event) => [
+        event,
+        [
+          { hooks: [{ type: "command", command: `/bin/user-${event}` }] },
+          { matcher: "user", hooks: [{ type: "command", command: oldCommand, async: true, timeout: 10, statusMessage: "keep" }] },
+        ],
+      ]),
+    );
+    writeFileSync(file, JSON.stringify({ hooks: oldHooks }, null, 2));
+    s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { hooks: Record<string, { matcher?: string; hooks: Record<string, unknown>[] }[]> };
+    for (const event of CODEX_HOOK_EVENTS) {
+      expect(doc.hooks[event], event).toHaveLength(2);
+      expect(doc.hooks[event]![0]!.hooks, event).toEqual([{ type: "command", command: `/bin/user-${event}` }]);
+      const ours = doc.hooks[event]!.find((g) => g.hooks.some((h) => h.command === oldCommand))!;
+      expect(ours.matcher, event).toBe("user");
+      expect(ours.hooks, event).toEqual([
+        {
+          type: "command",
+          command: oldCommand,
+          async: event !== "SessionEnd",
+          timeout: event === "SessionEnd" || event === "Interrupt" ? 3 : 10,
+          statusMessage: "keep",
+        },
+      ]);
+    }
+    const once = readFileSync(file, "utf8");
+    s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
+    expect(readFileSync(file, "utf8")).toBe(once);
   });
 
   it("a malformed hooks.json degrades without clobbering it and leaves no marker behind", () => {
