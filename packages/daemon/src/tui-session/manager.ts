@@ -1280,12 +1280,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   let started: Promise<void> | undefined;
-  /** An exited record whose conversation a live CLI holds (a terminal `claude`, another daemon's SDK session) can never
-   *  resume it, and must not claim it: its title and transcript would be another live session's, and linking would hide
-   *  that session's SDK row. Release the claim (the transcript stays untouched); the row restarts as its own conversation. */
+  /** An exited record whose conversation a live CLI holds (a terminal `claude -r`, another daemon's SDK session) can
+   *  never resume it and must not claim it: its title and transcript would be another live session's, and the TUI row
+   *  would hide the live external conversation from the single list (I1/I2). Drop the exited record (its transcript
+   *  stays untouched and is listed as the external row; I5: an exited row without its own conversation is no Session). */
   const releaseClaimsHeldElsewhere = async (): Promise<boolean> => {
     let changed = false;
-    for (const rec of records.values()) {
+    for (const rec of [...records.values()]) {
       if (rec.state !== "exited" || rec.runtime) continue;
       const a = adapterOf(rec.cli);
       const transcript = a.transcript.probe;
