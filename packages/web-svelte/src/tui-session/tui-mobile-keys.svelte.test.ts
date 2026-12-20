@@ -9,7 +9,7 @@ import TuiMobileKeys from "./tui-mobile-keys.svelte";
 const key = (el: ParentNode, id: string) => el.querySelector<HTMLButtonElement>(`[data-testid="tui-key-${id}"]`)!;
 const press = (el: ParentNode, id: string) => key(el, id).click();
 
-const render = (props: { onKey: (s: string) => void; hasSelection?: () => boolean; copySelection?: () => void; ctrl?: boolean; onCtrl?: (on: boolean) => void }) => {
+const render = (props: { onKey: (s: string) => void; hasSelection?: () => boolean; copySelection?: () => void; onKeyboard?: () => void; ctrl?: boolean; onCtrl?: (on: boolean) => void }) => {
   const target = document.createElement("div");
   document.body.append(target);
   const app = mount(TuiMobileKeys, { target, props });
@@ -48,8 +48,24 @@ describe("the TUI key bar", () => {
     // It scrolls its own keys and never the page; below md only; it never grows wider than its column.
     for (const c of ["overflow-x-auto", "md:hidden", "max-w-full", "min-w-0"]) expect(bar.classList.contains(c), c).toBe(true);
     const buttons = [...bar.querySelectorAll("button")];
-    expect(buttons.length).toBe(8); // Esc, Tab, 4 arrows, Ctrl, ^C
+    expect(buttons.length).toBe(9); // keyboard, Esc, Tab, 4 arrows, Ctrl, ^C
     for (const b of buttons) expect(b.classList.contains("min-w-11"), b.getAttribute("data-testid") ?? "").toBe(true);
+    r.done();
+  });
+
+  it("the keyboard key opens/closes the soft keyboard and key-bar taps do not take the terminal's focus", () => {
+    let opened = 0;
+    const r = render({ onKey: () => {}, onKeyboard: () => opened++ });
+    const kb = key(r.target, "keyboard");
+    expect(kb.getAttribute("aria-label")).toBeTruthy();
+    // pointerdown/mousedown are cancelled so the hidden textarea keeps focus (the IME stays open while tapping keys).
+    for (const type of ["pointerdown", "mousedown"]) {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      kb.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    kb.click();
+    expect(opened).toBe(1);
     r.done();
   });
 

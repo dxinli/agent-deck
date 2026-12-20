@@ -143,6 +143,10 @@ describe("start() reconcile", () => {
     // No auto-attach and no auto-resume (A1 step 4): no new-session, no --resume.
     expect(verbs).not.toContain("new-session");
     expect(t.calls.some((c) => c.some((w) => w.includes("--resume")))).toBe(false);
+    // A live pane reconnects with the current session options: an older daemon's `mouse off` is replaced by `mouse on`
+    // (Codex's mouse capture and transcript wheel scrolling depend on it; it re-probes tmux after the reconnect).
+    expect(t.calls.some((c) => c.includes("set") && c.includes("mouse") && c.includes("on"))).toBe(true);
+    expect(t.calls.some((c) => c.includes("set") && c.includes("mouse") && c.includes("off"))).toBe(false);
     expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toHaveLength(1);
     expect(s.broadcasts.filter((m) => m.type === "tui.state")).toEqual([]);
     expect(s.manager.list()[0]!.state).toBe("idle");

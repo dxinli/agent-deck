@@ -1,6 +1,7 @@
 <script lang="ts" module>
-  /** What a phone key bar may ask of the xterm (the same functions the context menu uses). */
-  export type TerminalController = { hasSelection: () => boolean; copySelection: () => void };
+  /** What a phone key bar may ask of the xterm (the same functions the context menu uses): whether there is a
+   *  selection, copying it, and opening/closing the soft keyboard by focusing the hidden textarea. */
+  export type TerminalController = { hasSelection: () => boolean; copySelection: () => void; toggleKeyboard: () => void };
   /** Keys that extend a terminal selection with Shift (the arrow keys; the same direction as a text editor). */
   const SELECTION_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 </script>
@@ -19,7 +20,7 @@
   import { inputParts } from "@web/terminal-panel-model.ts";
   import { imageLineFromCells, imageLinkAt, imageLinksOnLine, type TerminalCell, type TerminalImageLink } from "@web/terminal-image-links.ts";
   import { cellRect, selectionAnchorCell, terminalSnippet } from "@web/terminal-snippet.ts";
-  import { createTouchScroll } from "@web/terminal-touch.ts";
+  import { createRowStepper, createTouchScroll } from "@web/terminal-touch.ts";
   import { terminalTheme } from "@web/themes.ts";
   import { isSoftwareWebgl } from "@web/webgl.ts";
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -65,8 +66,11 @@
     input(data: string): void;
     resize(cols: number, rows: number): void;
     detach(): void;
-    /** The selection access a phone key bar needs (Ctrl+C copies when the xterm has a selection); set once the xterm is open. */
+    /** The selection/keyboard access a phone key bar needs; set once the xterm is open. */
     controller?: TerminalController;
+    /** A pane with an on-screen keyboard key (the mobile TUI key bar): on a touch-primary device the terminal never
+     *  takes focus by itself (no soft keyboard on mount, tab switch or touch); the key bar's keyboard key opens it. */
+    explicitKeyboard?: boolean;
     /** The Ctrl latch of the phone key bar: the next typed letter goes out as its control byte (^A for a). */
     ctrlLatched?: boolean;
     /** The latch was used (or the next key was not a letter): the pane clears it. */
@@ -76,7 +80,7 @@
     /** `[Image #N]` preview: resolves the paste number to a viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
@@ -290,15 +294,17 @@
     const snippet = tm && terminalSnippet(tm.getSelection(), { title, cwd });
     if (snippet) onSend?.(snippet);
   };
+  /** Phones and tablets (the primary pointer is a finger): focusing the hidden textarea opens the soft keyboard. */
+  const touchPrimary = () => !!window.matchMedia?.("(pointer: coarse)").matches;
   const copy = () => {
     const tm = term?.t;
     if (tm?.hasSelection()) void navigator.clipboard?.writeText(tm.getSelection()).catch(() => {});
-    tm?.focus();
+    if (!touchPrimary()) tm?.focus();
   };
   const paste = () => {
     const tm = term?.t;
     void navigator.clipboard?.readText().then((text) => tm?.paste(text), () => {});
-    tm?.focus();
+    if (!touchPrimary()) tm?.focus();
   };
   /** The right click stays with an app that tracks the mouse (vim, tmux), and with Shift it is the browser's own menu. */
   const keepRightClick = (e: { shiftKey: boolean }) => e.shiftKey || (term?.t.modes.mouseTrackingMode ?? "none") !== "none";
@@ -402,6 +408,30 @@
       const activityEvents = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
       for (const ev of activityEvents) el.addEventListener(ev, resumeIfPaused, { capture: true, passive: true });
       const watchdog = window.setInterval(() => document.hasFocus() && resumeIfPaused(), 500);
+      // Phone keyboard: xterm's hidden textarea is what opens the soft keyboard. A pane with the on-screen keyboard
+      // key never lets a touch (or the mount/tab-switch auto focus) focus it: only the key bar's keyboard key does.
+      // The guard wraps the textarea's focus() because xterm's own mousedown handler and public focus() both call it.
+      let allowKeyboardFocus = false;
+      let focusGuarded = false;
+      const guardKeyboard = () => {
+        if (!explicitKeyboard || focusGuarded) return;
+        const ta = tm.textarea;
+        if (!ta) return;
+        focusGuarded = true;
+        const nativeFocus = ta.focus.bind(ta);
+        ta.focus = ((options?: FocusOptions) => {
+          if (allowKeyboardFocus || !touchPrimary()) nativeFocus(options);
+        }) as typeof ta.focus;
+      };
+      const focusKeyboard = () => {
+        if (!tm.textarea) return;
+        allowKeyboardFocus = true;
+        try {
+          tm.focus();
+        } finally {
+          allowKeyboardFocus = false;
+        }
+      };
       const show = () => {
         // A box of 0 size (a split squeezed out): no open, no 2-col fit sent to the shell; the ResizeObserver calls again with the size.
         if (disposed || !fontReady || !el.offsetParent || !el.clientWidth || !el.clientHeight) {
@@ -411,6 +441,7 @@
         if (!tm.element) {
           tm.open(el);
           opened = true;
+          guardKeyboard();
         }
         fit.fit();
         // A hidden tab or an occluded window can leave xterm's renderer paused: resume before repainting.
@@ -426,15 +457,24 @@
       document.addEventListener("visibilitychange", onVisibilityChange);
       const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
       term = { t: tm, show, setGrid: applyGeometry };
-      // The key bar's selection access, live for this xterm (a reconnect replaces the terminal and this with it).
-      controller = { hasSelection: () => tm.hasSelection(), copySelection: copy };
+      // The key bar's selection/keyboard access, live for this xterm (a reconnect replaces the terminal and this with it).
+      controller = {
+        hasSelection: () => tm.hasSelection(),
+        copySelection: copy,
+        toggleKeyboard: () => {
+          if (tm.textarea && document.activeElement === tm.textarea) tm.textarea.blur();
+          else focusKeyboard();
+        },
+      };
       let settled = false;
       void terminalFontSettled().then(() => (settled = true));
       void loadTerminalFont().then(() => {
         fontReady = true;
         show();
+        guardKeyboard();
         // The focus asked for before the open (a new or clicked tab) did nothing: xterm has no textarea until it is open.
-        if (active && focusShell.current && tm.element) tm.focus();
+        // On a touch-primary device the keyboard stays closed until the user asks for it (the key bar's keyboard key).
+        if (active && focusShell.current && tm.element && !touchPrimary()) tm.focus();
         // The wait ran out before the font did: measure again once it is there (xterm only does when the option changes) and refit.
         if (!settled && !disposed) void terminalFontSettled().then(() => !disposed && late());
       });
@@ -624,49 +664,97 @@
         return !(mod && k === "v");
       });
       const off = subscribeOutput((data) => tm.write(data));
-      // Touch scrolling (phones): a vertical finger drag becomes wheel events on xterm's screen — the same path a
-      // desktop wheel takes (a TUI with mouse tracking scrolls itself; xterm scrolls its own scrollback otherwise).
-      // The browser's pan / pull-to-refresh is cancelled for the drag; taps and pinch zoom stay the browser's.
+      // Touch input (phones): the terminal owns every one-finger drag (the wrapper and xterm layers have touch-action: none).
+      // A vertical drag is cancelled from its first
+      // movement (the browser's touch slop must not claim it for pan, pull-to-refresh or a page reload), and its travel
+      // becomes wheel events on xterm's screen — the same path a desktop wheel takes, so a TUI with mouse tracking
+      // scrolls its own transcript and xterm scrolls its scrollback otherwise. The alternate screen (a full-screen TUI)
+      // gets one line-mode wheel report per terminal row of finger travel: xterm's pixel mode scales short deltas by
+      // 0.3 and accumulates fractions, which made touch scrolling sluggish and direction-fickle. The browser's
+      // compatibility mouse events after a drag are swallowed in the capture phase: xterm's mousedown would focus the
+      // hidden textarea (raising the soft keyboard) and send a press/click to the TUI (one stray input per scroll).
       const touchScroll = createTouchScroll();
+      const rowStepper = createRowStepper();
       const touchPoints = (list: TouchList) => Array.from(list, (t) => ({ identifier: t.identifier, clientX: t.clientX, clientY: t.clientY }));
-      const onTouchStart = (e: TouchEvent) => touchScroll.start(touchPoints(e.touches));
+      let lastTouchAt = Number.NEGATIVE_INFINITY;
+      let blockDragMouse = false;
+      let dragMouseTimer: ReturnType<typeof setTimeout> | undefined;
+      const dispatchWheel = (deltaY: number, deltaMode: number, t: Touch) => {
+        // Dispatch on `.xterm-screen`: xterm listens for wheel there (scrollback) and on `.xterm` (mouse protocol).
+        const target = tm.element?.querySelector<HTMLElement>(".xterm-screen") ?? tm.element;
+        if (!target) return;
+        target.dispatchEvent(new WheelEvent("wheel", { deltaY, deltaMode, clientX: t.clientX, clientY: t.clientY, bubbles: true, cancelable: true }));
+      };
+      const onTouchStart = (e: TouchEvent) => {
+        lastTouchAt = performance.now();
+        // A new touch (even a quick tap right after a drag) owns its own compatibility mouse events.
+        blockDragMouse = false;
+        clearTimeout(dragMouseTimer);
+        rowStepper.reset();
+        touchScroll.start(touchPoints(e.touches));
+      };
       const onTouchMove = (e: TouchEvent) => {
+        lastTouchAt = performance.now();
         const r = touchScroll.move(touchPoints(e.touches));
         if (!r.prevent) return;
         if (e.cancelable) e.preventDefault();
         const t = e.touches[0];
         if (!r.dy || !t || !tm.element) return;
-        // Dispatch on `.xterm-screen`: xterm listens for wheel there (scrollback) and on `.xterm` (mouse protocol).
-        const target = tm.element.querySelector<HTMLElement>(".xterm-screen") ?? tm.element;
-        target.dispatchEvent(
-          new WheelEvent("wheel", {
-            deltaY: r.dy,
-            deltaMode: WheelEvent.DOM_DELTA_PIXEL,
-            clientX: t.clientX,
-            clientY: t.clientY,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
+        if (tm.buffer.active.type === "alternate") {
+          for (const step of rowStepper.push(r.dy)) dispatchWheel(step, WheelEvent.DOM_DELTA_LINE, t);
+        } else {
+          dispatchWheel(r.dy, WheelEvent.DOM_DELTA_PIXEL, t);
+        }
       };
       const onTouchEnd = (e: TouchEvent) => {
-        if (touchScroll.end() && e.cancelable) e.preventDefault();
+        lastTouchAt = performance.now();
+        const scrolling = touchScroll.end();
+        rowStepper.reset();
+        if (!scrolling) return;
+        // Keep the browser's synthesized click/mousedown from reaching xterm (some mobile browsers ignore
+        // touchend's preventDefault): a scroll drag must never focus the terminal or send a mouse press to the TUI.
+        blockDragMouse = true;
+        clearTimeout(dragMouseTimer);
+        dragMouseTimer = setTimeout(() => (blockDragMouse = false), 1000);
+        if (e.cancelable) e.preventDefault();
       };
-      const onTouchCancel = () => touchScroll.cancel();
+      const onTouchCancel = () => {
+        lastTouchAt = performance.now();
+        touchScroll.cancel();
+        rowStepper.reset();
+      };
       const touchHost = wrap ?? el;
+      // Compatibility mouse events synthesized from a touch: Chromium flags them with sourceCapabilities; elsewhere a
+      // touch within the last moment is the signal. Desktop mouse events are never touched.
+      const fromTouchMouse = (e: MouseEvent) => {
+        const sc = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
+        return sc?.firesTouchEvents === true || performance.now() - lastTouchAt < 700;
+      };
+      const onCompatMouse = (e: MouseEvent) => {
+        if (!blockDragMouse || !fromTouchMouse(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
       touchHost.addEventListener("touchstart", onTouchStart, { passive: true });
       touchHost.addEventListener("touchmove", onTouchMove, { passive: false });
       touchHost.addEventListener("touchend", onTouchEnd, { passive: false });
       touchHost.addEventListener("touchcancel", onTouchCancel, { passive: true });
+      touchHost.addEventListener("mousedown", onCompatMouse, true);
+      touchHost.addEventListener("mouseup", onCompatMouse, true);
+      touchHost.addEventListener("click", onCompatMouse, true);
       const ro = new ResizeObserver(show);
       ro.observe(el);
       return () => {
         disposed = true;
         ro.disconnect();
+        clearTimeout(dragMouseTimer);
         touchHost.removeEventListener("touchstart", onTouchStart);
         touchHost.removeEventListener("touchmove", onTouchMove);
         touchHost.removeEventListener("touchend", onTouchEnd);
         touchHost.removeEventListener("touchcancel", onTouchCancel);
+        touchHost.removeEventListener("mousedown", onCompatMouse, true);
+        touchHost.removeEventListener("mouseup", onCompatMouse, true);
+        touchHost.removeEventListener("click", onCompatMouse, true);
         offGeometry?.();
         for (const ev of activityEvents) el.removeEventListener(ev, resumeIfPaused, { capture: true });
         clearInterval(watchdog);
@@ -731,7 +819,7 @@
     if (!a || !v) return;
     untrack(() => {
       v.show();
-      if (focusShell.current) v.t.focus();
+      if (focusShell.current && !touchPrimary()) v.t.focus();
     });
   });
 
@@ -752,8 +840,9 @@
   onOpenChange={(open) => {
     menuOpen = open;
     if (open) return void (ctxSel = !!term?.t.hasSelection());
-    // Closed (an item, Escape, a click elsewhere): the shell takes the focus back, except after Add to chat (the prompt box has it).
-    if (!sentFromMenu) requestAnimationFrame(() => term?.t.focus());
+    // Closed (an item, Escape, a click elsewhere): the shell takes the focus back, except after Add to chat (the prompt
+    // box has it) and on touch (the soft keyboard stays closed).
+    if (!sentFromMenu && !touchPrimary()) requestAnimationFrame(() => term?.t.focus());
     sentFromMenu = false;
   }}
 >
@@ -767,7 +856,7 @@
         {...props}
         class="relative min-h-0 flex-1 px-3.5 py-2 {shown ? '' : 'hidden'}"
         data-testid="terminal-view"
-        style="touch-action: pinch-zoom"
+        style="touch-action: none"
         bind:this={wrap}
         oncontextmenucapture={(e) => keepRightClick(e) && e.stopPropagation()}
         onpointermovecapture={onImageMove}

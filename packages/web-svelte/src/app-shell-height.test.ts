@@ -17,5 +17,9 @@ describe("app shell height", () => {
     // Without this a downward touch drag on a non-scrollable pane reloads the page on Android Chrome.
     const css = read("./index.css");
     expect(css).toMatch(/html,\s*body\s*\{[^}]*overscroll-behavior:\s*none;/);
+    // Every xterm layer owns touch input (no native pan/zoom/overscroll), and the legacy empty viewport box is not a
+    // touch scroll target that could chain a drag to the page.
+    expect(css).toMatch(/\.xterm[\s\S]*?\.xterm-viewport\s*\{[^}]*touch-action:\s*none;[^}]*overscroll-behavior:\s*none;/);
+    expect(css).toMatch(/\.xterm \.xterm-viewport\s*\{[^}]*overflow-y:\s*hidden;[^}]*pointer-events:\s*none;/);
   });
 });

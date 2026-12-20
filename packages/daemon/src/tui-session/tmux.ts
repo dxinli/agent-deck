@@ -60,8 +60,12 @@ set -g default-terminal "xterm-256color"
 set -g focus-events on
 `;
 
-/** The session options applied right after new-session (DESIGN section 7): one set call, tmux server scope. */
-export const TMUX_SESSION_OPTS = ["status", "off", "mouse", "off", "remain-on-exit", "on", "focus-events", "on", "window-size", "latest"];
+/** The session options applied right after new-session and on every reconnect (DESIGN section 7): one set call, tmux
+ *  server scope. `mouse on` is what makes a TUI that probes tmux (Codex) keep mouse capture on: with `mouse off` it
+ *  emits alternate-scroll (DEC 1007) only, xterm.js turns the wheel into arrow keys, and Codex's composer eats them as
+ *  prompt history instead of scrolling the transcript. The attach PTY's own mouse tracking still decides where wheel
+ *  and clicks go; tmux only forwards them (its copy-mode applies to a pane that does not track the mouse). */
+export const TMUX_SESSION_OPTS = ["status", "off", "mouse", "on", "remain-on-exit", "on", "focus-events", "on", "window-size", "latest"];
 
 /** Fail-fast copy for a host without tmux (A6, C12): the install command per package manager, never a silent downgrade. */
 export const tmuxMissingMessage = (): string =>
@@ -118,7 +122,7 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     attachArgv(name: string): string[] {
       return [...base(), "attach-session", "-t", name];
     },
-    /** The session options of DESIGN section 7, set right after new-session (one option per call). */
+    /** The session options of DESIGN section 7, set right after new-session and on a live reconnect (one option per call). */
     async setSessionOptions(name: string): Promise<void> {
       for (let i = 0; i < TMUX_SESSION_OPTS.length; i += 2) await exec(["set", "-g", TMUX_SESSION_OPTS[i]!, TMUX_SESSION_OPTS[i + 1]!]);
     },

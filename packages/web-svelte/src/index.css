@@ -28,3 +28,16 @@ html,
 body {
   overscroll-behavior: none;
 }
+/* The terminal owns touch input (terminal-view.svelte): no native pan, zoom or pull-to-refresh from any xterm layer,
+   including the legacy empty viewport scroll box, which must never become a touch scroll target. */
+.xterm,
+.xterm .xterm-scrollable-element,
+.xterm .xterm-screen,
+.xterm .xterm-viewport {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+.xterm .xterm-viewport {
+  overflow-y: hidden;
+  pointer-events: none;
+}

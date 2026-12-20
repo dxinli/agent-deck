@@ -180,11 +180,11 @@ set -g default-terminal "xterm-256color"
 set -g focus-events on
 ```
 
-Session options（`new-session` 后立即设置）：
+Session options（`new-session` 后立即设置；启动对账重连 live 会话时也重设一次，旧 daemon 留下的 `mouse off` 才能被改回。`mouse on` 让探测 tmux `#{mouse}` 的 CLI（Codex）保持鼠标捕获：`mouse off` 时它只发 alternate-scroll 1007，xterm.js 把滚轮转成上下方向键，输入框把它们当作历史记录翻页而不是滚动 transcript）：
 
 ```tmux
 set -g status off
-set -g mouse off
+set -g mouse on
 set -g remain-on-exit on
 set -g focus-events on
 set -g window-size latest
@@ -286,7 +286,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 
 - **会话区**：xterm 6 + `@xterm/addon-fit`；WebGL addon 可选；字体/主题沿用上游 terminal 设置。
 - **Header**：名称、cwd、连接状态、restart/close；不再有 mode 徽标。
-- **Mobile**：Esc/Tab/方向键/Ctrl 屏幕按键栏；IME；触摸滚动；粘贴。
+- **Mobile**：Esc/Tab/方向键/Ctrl/键盘屏幕按键栏（键盘键开合 IME；触摸终端本身不聚焦隐藏 textarea，不弹软键盘；按键栏点击不抢焦点）；IME；触摸滚动（单指竖直拖动从第一像素起取消浏览器原生平移/下拉刷新，转成 xterm wheel：全屏 TUI 每行一个 line-mode wheel，滚动条模式用像素；拖动尾随的兼容鼠标事件在捕获阶段吞掉，不聚焦、不向 TUI 发送点击）；粘贴。
 - **Sidebar/tabs**：单一会话列表（TUI Session + 外部终端对话）；无 `TUI | SDK` 切换、无归档视图、无 EngineTag/kind 徽标；状态来自 hooks/transcript；多 Session 独立。
 - **新建会话**：始终 TUI 启动块（一个启动按钮），无 composer/模型/模式/effort 选择器。
 - **已删除 UI**：SDK 会话/时间线/composer/permission 回答/question、orchestration、inline task、aside、discussion、back marks、fork 子代理、quick compact、usage ring、归档、OpenCode/旧 Engine 设置页。Claude 账号设置保留；commit message 保留（走 CLI）；MCP/plugins/skills/marketplace 配置对话框保留（自写 control 通道）；Sending 设置删除，Signal-only 若仍作用于 TUI 只读 Transcript 则保留。

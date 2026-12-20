@@ -1023,6 +1023,7 @@ export default {
   "tui.state.exited": "Đã đóng",
   "tui.mobileKeys": "Phím terminal",
   "tui.hubOnlyProject": "Phiên TUI chỉ chạy trên máy này",
+  "tui.keyKeyboard": "Bàn phím",
   "tui.keyCtrl": "Ctrl (phím kế tiếp)",
   "tui.keyCtrlC": "Sao chép hoặc ngắt",
   "tui.capabilityGaps": "Không khả dụng với {cli}",
