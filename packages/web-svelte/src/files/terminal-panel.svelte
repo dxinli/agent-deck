@@ -23,6 +23,8 @@
   interface Props {
     client: Client;
     status: ConnectionStatus;
+    /** app.conn.connectionEpoch: a socket open while `status` stayed "connected" still re-syncs the list and terminals. */
+    connectionEpoch?: number;
     cwd: string;
     onEmpty: () => void;
     /** Bumped by the New terminal shortcut; each bump adds a terminal. */
@@ -46,7 +48,7 @@
     /** Add to chat (GH-710): the selected output as a prompt block goes to the prompt box. Without it the menus have no such action. */
     onSend?: (text: string) => void;
   }
-  let { client: clientProp, status: statusProp, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login = false, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
+  let { client: clientProp, status: statusProp, connectionEpoch, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login = false, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
 
   // A prop read through a spread (`{...p}` of the shell) tracks everything the spread reads: these deriveds notify only when the value changes (else every notice would list the shells again and re-attach every terminal).
   const client = $derived(clientProp);
@@ -139,6 +141,7 @@
   $effect(() => {
     const c = client;
     const s = status;
+    connectionEpoch; // every real socket open re-reads the list, even if status never left "connected"
     const dir = cwd;
     if (s !== "connected") return;
     let stale = false;
@@ -264,6 +267,6 @@
     <p role="alert" class="shrink-0 border-b px-3.5 py-1 text-destructive text-xs">{error}</p>
   {/if}
   {#each terminals as tab (tab.id)}
-    <TerminalView {client} {status} viewKey={tab.id} id={tab.id} title={tab.title} {cwd} {onSend} active={tab.id === activeId} {focusShell} {focusTick} onInputError={(m) => (error = m)} />
+    <TerminalView {client} {status} {connectionEpoch} viewKey={tab.id} id={tab.id} title={tab.title} {cwd} {onSend} active={tab.id === activeId} {focusShell} {focusTick} onInputError={(m) => (error = m)} />
   {/each}
 </div>

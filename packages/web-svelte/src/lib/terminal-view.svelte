@@ -51,6 +51,8 @@
     focusTick: number;
     /** Bumped to attach again without a reconnect (the TUI Session restarted: a new runtime behind the same xterm). */
     reattachTick?: number;
+    /** Bumped on every socket open: attach again even when `status` is still "connected" (a reconnect that never flipped it). */
+    connectionEpoch?: number;
     focusedOnly?: boolean;
     onSend?: (text: string) => void;
     /** `cols`/`rows`: the grid the snapshot and live frames are laid out for (a TUI attach result). The view resizes its
@@ -80,7 +82,7 @@
     /** `[Image #N]` preview: resolves the paste number to a viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
@@ -453,8 +455,11 @@
       };
       const onWindowFocus = () => repaint();
       const onVisibilityChange = () => document.visibilityState === "visible" && repaint();
+      // A page restored from the back/forward cache can come back with a stale (paused or blank) xterm renderer.
+      const onPageShow = () => repaint();
       window.addEventListener("focus", onWindowFocus);
       document.addEventListener("visibilitychange", onVisibilityChange);
+      window.addEventListener("pageshow", onPageShow);
       const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
       term = { t: tm, show, setGrid: applyGeometry };
       // The key bar's selection/keyboard access, live for this xterm (a reconnect replaces the terminal and this with it).
@@ -760,6 +765,7 @@
         clearInterval(watchdog);
         window.removeEventListener("focus", onWindowFocus);
         document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pageshow", onPageShow);
         off();
         renderSub?.dispose();
         osc52?.dispose();
@@ -787,6 +793,7 @@
     const s = status;
     const v0 = term;
     reattachTick; // a restart replaces the runtime behind this view: attach again, no reconnect needed
+    connectionEpoch; // a reconnect whose socket opened while status was still "connected" attaches on the new socket
     // An exited TUI Session attaches nothing (A5). Untracked: the enabled flip on its own must not attach; the restart's
     // reattachTick is the one re-attach path (the existing view stays mounted while exited).
     if (s !== "connected" || !v0 || !untrack(() => enabled)) return;

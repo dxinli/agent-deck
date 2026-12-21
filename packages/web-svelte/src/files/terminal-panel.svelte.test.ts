@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/terminal-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectionStatus, TerminalMessage, connect } from "@web/client.ts";
 import TerminalPanel from "./terminal-panel.svelte";
@@ -192,7 +192,7 @@ function fakeClient(running: { id: string; title: string; cwd?: string }[] = [],
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
-const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; run?: { command: string; n: number }; onRunStarted?: () => void } = {}) =>
+const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
   act(async () => root.render(TerminalPanel, { client: client, status: status, cwd: "/p", onEmpty: onEmpty, ...extra }));
 
 it("opens Terminal 1 in the project when none runs and an open is requested (ensure), streams its output and sends typed input", async () => {
@@ -299,6 +299,37 @@ it("after a reconnect re-attaches and redraws from the daemon's scrollback; inpu
   await render(client, "connected");
   await flush();
   // Same xterm instance, redrawn from the scrollback, not appended to.
+  expect(xterm.all).toHaveLength(1);
+  expect(xterm.all[0]!.written).toEqual(["old+new"]);
+});
+
+it("a new socket that opens while status is still connected re-reads the list and re-attaches (BFCache reconnect)", { tags: ["regression"] }, async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  client.buffers.t1 = "old";
+  const count = (type: string) => client.sent().filter((m) => m.type === type).length;
+  // A $state-backed getter updates only this prop: re-rendering via root.render() would invalidate every prop read.
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(TerminalPanel, {
+      client: client as never,
+      status: "connected",
+      cwd: "/p",
+      onEmpty: () => {},
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(xterm.all[0]!.written).toEqual(["old"]);
+  const lists = count("terminal.list");
+  const attaches = count("terminal.attach");
+  client.buffers.t1 = "old+new";
+  // The old socket died in the back/forward cache: no status change, only the new connection's epoch moved.
+  epoch = 2;
+  await flush();
+  expect(count("terminal.list")).toBe(lists + 1);
+  expect(count("terminal.attach")).toBe(attaches + 1);
   expect(xterm.all).toHaveLength(1);
   expect(xterm.all[0]!.written).toEqual(["old+new"]);
 });

@@ -32,6 +32,8 @@ const reposKey = (projects: string[], worktrees: Record<string, Worktree[]>, ori
 export function createConn(app: App): ConnSlice {
   let client = $state.raw<Client>();
   let status = $state.raw<ConnectionStatus>("reconnecting");
+  /** Bumped on every socket open: a reconnect that lands while `status` is still "connected" (BFCache) must re-attach. */
+  let connectionEpoch = $state.raw(0);
   let error = $state.raw<string>();
   let infos = $state.raw<Record<string, SessionInfo>>({});
   let titles = $state.raw<Record<string, string>>({});
@@ -222,7 +224,10 @@ export function createConn(app: App): ConnSlice {
           });
         }
       },
-      onStatus: (s) => (status = s),
+      onStatus: (s) => {
+        if (s === "connected") connectionEpoch += 1;
+        status = s;
+      },
       onTui: (m) => {
         if (m.type === "tui.state") {
           const prev = tuiStates[m.sessionId];
@@ -264,6 +269,9 @@ export function createConn(app: App): ConnSlice {
     },
     get status() {
       return status;
+    },
+    get connectionEpoch() {
+      return connectionEpoch;
     },
     get connected() {
       return status === "connected";

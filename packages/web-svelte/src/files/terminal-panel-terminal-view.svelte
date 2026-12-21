@@ -10,6 +10,8 @@
   interface Props {
     client: Client;
     status: ConnectionStatus;
+    /** app.conn.connectionEpoch: re-attach on every real socket open, even when `status` stayed "connected". */
+    connectionEpoch?: number;
     id: string;
     title: string;
     cwd: string;
@@ -20,7 +22,7 @@
     focusTick: number;
     onInputError: (message: string | undefined) => void;
   }
-  let { client, status, id, title, cwd, onSend, active, viewKey, focusShell, focusTick, onInputError }: Props = $props();
+  let { client, status, connectionEpoch, id, title, cwd, onSend, active, viewKey, focusShell, focusTick, onInputError }: Props = $props();
 
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
@@ -38,6 +40,7 @@
 
 <TerminalView
   {status}
+  {connectionEpoch}
   {title}
   {cwd}
   {active}

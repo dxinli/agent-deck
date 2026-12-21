@@ -72,11 +72,11 @@
 
 {#if primary && client}
   <!-- The props are read while the block leaves, after `primary` went undefined: they read the last one. -->
-  <TerminalSection host={pn.hosts.terminal} {client} status={app.conn.status} cwd={lastPrimary.current!.cwd} p={lastPrimary.current!.p} dock={lastPrimary.current!.dock} />
+  <TerminalSection host={pn.hosts.terminal} {client} status={app.conn.status} connectionEpoch={app.conn.connectionEpoch} cwd={lastPrimary.current!.cwd} p={lastPrimary.current!.p} dock={lastPrimary.current!.dock} />
 {/if}
 {#each others as r (r)}
   {@const cwd = app.ws.cwdOfOwner(ownerOf(r))}
   {#if cwd && client}
-    <TerminalSection host={app.term.hostOf(r)} {client} status={app.conn.status} {cwd} p={tabProps(r)} dock="main" />
+    <TerminalSection host={app.term.hostOf(r)} {client} status={app.conn.status} connectionEpoch={app.conn.connectionEpoch} {cwd} p={tabProps(r)} dock="main" />
   {/if}
 {/each}

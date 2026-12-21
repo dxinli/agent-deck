@@ -57,6 +57,8 @@ export interface UiSlice { // S1, app-ui.svelte.ts: 527-545, 570, 576-586, 656, 
 export interface ConnSlice {
   readonly client: Client | undefined;
   readonly status: ConnectionStatus; readonly connected: boolean;
+  /** Incremented on every socket open (each real reconnect): views re-attach even when `status` stays "connected". */
+  readonly connectionEpoch: number;
   error: string | undefined;
   /** Session rows created this page or renamed locally before the list refresh reaches them. */
   infos: Record<string, SessionInfo>; titles: Record<string, string>;

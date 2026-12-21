@@ -289,6 +289,9 @@ export function connect(opts: {
     hiddenAt = undefined;
     const sock = ws;
     if (!sock || sockDown || sock.readyState === WebSocket.CLOSED || sock.readyState === WebSocket.CLOSING) {
+      // A socket that died while the page was frozen (BFCache) may never have reported its close: the status stayed
+      // "connected", so a new socket's open would set the same value and no view would re-attach. Announce the gap.
+      opts.onStatus?.("reconnecting");
       failures = 0;
       wokeWhileDialing = false;
       return dial();

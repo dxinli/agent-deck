@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, sent, setStatus, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -59,6 +59,15 @@ afterEach(() => {
 const q = (id: string) => page.el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
 describe("terminal dock", () => {
+  it("a reconnect that keeps the status at connected still re-reads the folder's shells", { tags: ["regression"] }, async () => {
+    const calls = () => sent.filter((m) => m.type === "terminal.list").length;
+    const before = calls();
+    // A socket open after a back/forward-cache restore: the status is still "connected", only the connection epoch moved.
+    setStatus("connected");
+    await settle();
+    expect(calls()).toBeGreaterThan(before);
+  });
+
   it("the side panel terminal button opens the bottom terminal and hides it again, pressed while shown", async () => {
     expect(q("terminal-toggle-titlebar")).toBeNull();
     const b = () => q("terminal-toggle")!;

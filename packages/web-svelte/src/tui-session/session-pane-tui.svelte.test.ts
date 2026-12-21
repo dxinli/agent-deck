@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
 import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
@@ -256,6 +256,7 @@ const render = (
     visible?: boolean;
     onUpload?: (file: File) => Promise<string>;
     onHeaderAction?: (a: SessionAction) => void;
+    connectionEpoch?: number;
   } = {},
 ) =>
   act(async () =>
@@ -776,6 +777,60 @@ it("a refused attach's error clears once a later attach succeeds", { tags: ["reg
 /** The attaches in a fake client's request calls. */
 const attaches = (c: ReturnType<typeof fakeClient>) =>
   (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.filter(([m]) => m.type === "tui.attach").length;
+
+it("re-attaches on a new socket whose open keeps status connected (BFCache reconnect)", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  // A $state-backed getter updates only this prop: re-rendering via root.render() would invalidate every prop read.
+  let epoch = $state(1);
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      tuiState: { state: "running", attached: true },
+      active: true,
+      onHeaderAction: () => {},
+      get connectionEpoch() {
+        return epoch;
+      },
+    })),
+  );
+  await flush();
+  expect(attaches(c)).toBe(1);
+  // The old socket died while the page was frozen: status never left "connected", only the connection epoch moved.
+  epoch = 2;
+  await flush();
+  expect(attaches(c)).toBe(2);
+  expect(xterm.all[0]!.written).toEqual([bytes("older\n")]);
+});
+
+it("an attached pane attaches once more when the daemon reports attached: false, and does not loop", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  const st = $state<{ state: "running"; attached: boolean }>({ state: "running", attached: true });
+  await act(async () =>
+    root.render(h(SessionPaneTui, {
+      id: "tui-s1",
+      s: session,
+      client: c as never,
+      status: "connected",
+      get tuiState() {
+        return st;
+      },
+      active: true,
+      onHeaderAction: () => {},
+    })),
+  );
+  await flush();
+  const before = attaches(c);
+  expect(before).toBe(1);
+  st.attached = false;
+  await flush();
+  expect(attaches(c)).toBe(before + 1);
+  // A persistent attached: false is not a new edge: the pane does not keep re-attaching.
+  await settle();
+  expect(attaches(c)).toBe(before + 1);
+});
 
 /** Opens the header's `...` session menu (the same menu as the sidebar row's). */
 const headerMenu = async () => {

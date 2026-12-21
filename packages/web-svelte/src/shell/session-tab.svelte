@@ -26,6 +26,7 @@
       {s}
       client={app.conn.client}
       status={app.conn.status}
+      connectionEpoch={app.conn.connectionEpoch}
       tuiState={app.conn.tuiStates[s.id]}
       title={app.conn.list.find((x) => x.id === s.id)?.title}
       card={app.conn.tuiCards[s.id]}

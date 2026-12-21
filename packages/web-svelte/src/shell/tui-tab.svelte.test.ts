@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@claude-ui/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { flushSync } from "svelte";
-import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
+import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 // A TUI Session in the whole shell: the list row opens its tab, the TUI pane renders (no SDK view, no skeleton, no empty
 // card), it attaches and replays then streams, and it is never subscribed as an SDK session — also after a refresh,
@@ -232,6 +232,19 @@ describe("a TUI Session in the shell", () => {
     expect(document.querySelector('[data-testid="tui-session-header"]')).toBeTruthy();
     // The row stays: no unknown_session closed it.
     expect(document.querySelector(`[data-testid="session-item"][data-session-id="${TUI}"], [data-session-id="${TUI}"][data-testid="session-item"]`)).toBeTruthy();
+  });
+
+  it("a socket open while the app still reads connected re-attaches the TUI pane (BFCache reconnect)", { tags: ["regression"] }, async () => {
+    location.hash = `#${TUI}`;
+    page = renderApp();
+    await frames();
+    const before = asks().filter((m) => m.type === "tui.attach").length;
+    expect(before).toBeGreaterThan(0);
+    // A new socket opened (like after a back/forward-cache restore): the app is told "connected" again, with no
+    // intervening "reconnecting"; the pane must still send tui.attach on the new socket.
+    setStatus("connected");
+    await frames();
+    expect(asks().filter((m) => m.type === "tui.attach").length).toBeGreaterThan(before);
   });
 
   it("after a refresh (empty infos, only the list row) the row is still listed and opening it attaches", async () => {

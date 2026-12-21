@@ -33,7 +33,7 @@ export function createTerm(app: App): TermSlice {
   // An active open (the user asked for the terminal) shows it loud (focus on the shell); any other show starts quiet.
   let activeOpen = false;
   watch(
-    () => [panelCwd(), app.conn.status],
+    () => [panelCwd(), app.conn.status, app.conn.connectionEpoch],
     () => {
       const cwd = panelCwd();
       if (!cwd || app.conn.status !== "connected") return;

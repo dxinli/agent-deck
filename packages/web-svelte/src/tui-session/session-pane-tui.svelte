@@ -26,6 +26,8 @@
     s: SessionInfo;
     client: Client;
     status: ConnectionStatus;
+    /** app.conn.connectionEpoch: every real socket open re-attaches, even when `status` stayed "connected". */
+    connectionEpoch?: number;
     /** app.conn.tuiStates[s.id]: the state, activity, hook health and the attached overlay (fed by tui.state broadcasts). */
     tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } | undefined;
     /** The row title (the first human prompt once the transcript names it). */
@@ -43,7 +45,7 @@
     /** The header's session menu action (lifecycle only; absent on an external row). */
     onHeaderAction?: (a: SessionAction) => void;
   }
-  let { id, s, client, status, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
+  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   const isPhone = phone();
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
@@ -72,6 +74,25 @@
     if (tuiState?.state === "exited") wasExited = true;
     else if (wasExited && tuiState !== undefined) {
       wasExited = false;
+      reattachTick++;
+    }
+  });
+  // Fallback for the listener count: a pane that was attached and sees the daemon report `attached: false` while
+  // the connection is up (our attach was dropped without a visible status flip) attaches once again. Only the
+  // true -> false edge triggers; a persistent `attached: false` does not loop.
+  let sawAttached = $state(false);
+  $effect(() => {
+    const st = tuiState;
+    if (st?.state === "exited") {
+      sawAttached = false;
+      return;
+    }
+    if (st?.attached === true) {
+      sawAttached = true;
+      return;
+    }
+    if (st?.attached === false && sawAttached && status === "connected" && running) {
+      sawAttached = false;
       reattachTick++;
     }
   });
@@ -217,6 +238,7 @@
   <div class="flex min-w-0 flex-1 flex-col" role="presentation" {onpaste} {ondragover} {ondrop}>
     <TerminalView
       {status}
+      {connectionEpoch}
       viewKey={s.id}
       title={s.cwd}
       cwd={s.cwd}
