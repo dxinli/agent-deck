@@ -1026,6 +1026,8 @@ export default {
   "tui.keyKeyboard": "Bàn phím",
   "tui.keyCtrl": "Ctrl (phím kế tiếp)",
   "tui.keyCtrlC": "Sao chép hoặc ngắt",
+  "tui.contextMeter.label": "Ngữ cảnh {percent}%",
+  "tui.contextMeter.title": "Cửa sổ ngữ cảnh: {used} / {max} token ({percent}%)",
   "tui.capabilityGaps": "Không khả dụng với {cli}",
   "tui.capabilityGap.accountSwitch": "Đổi tài khoản Claude",
   "tui.capabilityGap.configDialogs": "Hộp thoại cấu hình Claude (MCP, plugin, skill)",

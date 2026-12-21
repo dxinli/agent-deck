@@ -149,7 +149,7 @@ describe("TUI frames over a real socket (fake manager)", () => {
     expect(sessions.find((s) => s.id === "tui-session-1")).toMatchObject({ title: "demo", state: "running", cli: "claude", cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", capabilities: expect.objectContaining({ create: { supported: true } }) });
     // GH-54: the list carries each CLI's support table so the UI can gate controls before a Session exists.
     expect(listResult.cliCapabilities?.claude?.create).toEqual({ supported: true });
-    expect(listResult.cliCapabilities?.codex?.configDialogs).toMatchObject({ supported: false, reason: expect.any(String) });
+    expect(listResult.cliCapabilities?.codex?.configDialogs).toEqual({ supported: true });
     expect(f.calls.some((c) => c.startsWith("create:"))).toBe(true);
   });
 
@@ -309,7 +309,7 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
     const rows = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
     const row = rows.find((s) => s.id === EXT);
     expect(row).toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "codex", cliSessionId: EXT, title: "external codex prompt", transcript: true, state: "exited" });
-    expect(row?.capabilities?.imagePaste).toMatchObject({ supported: false, reason: expect.any(String) });
+    expect(row?.capabilities?.imagePaste).toEqual({ supported: true });
     // Subagent child rollouts and rollouts outside the allowlisted roots never become external rows.
     expect(rows.some((s) => s.id === CHILD)).toBe(false);
     expect(rows.some((s) => s.cwd === OUTSIDE_CWD)).toBe(false);

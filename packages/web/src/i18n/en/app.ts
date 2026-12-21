@@ -1025,6 +1025,8 @@ export default {
   "tui.keyCtrl": "Ctrl (next key)",
   "tui.keyCtrlC": "Copy or interrupt",
   // CLI capability gaps (GH-54): Claude-only controls hidden or disabled for a CLI whose support table lacks them.
+  "tui.contextMeter.label": "Context {percent}%",
+  "tui.contextMeter.title": "Context window: {used} of {max} tokens ({percent}%)",
   "tui.capabilityGaps": "Not available with {cli}",
   "tui.capabilityGap.accountSwitch": "Claude account switching",
   "tui.capabilityGap.configDialogs": "Claude configuration dialogs (MCP, plugins, skills)",

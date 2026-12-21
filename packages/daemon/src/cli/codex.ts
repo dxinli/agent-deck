@@ -46,6 +46,8 @@ export type CodexAdapterOptions = {
   versionRun?: (bin: string) => Promise<CliVersionRun>;
   /** Test seam: the `features list` runner; default spawns `<bin> features list`. */
   featuresRun?: (bin: string) => Promise<CliVersionRun>;
+  /** Extra env for a launch in `cwd`: the Project's Codex API key account (CODEX_API_KEY), never sent to clients. */
+  envFor?: (cwd: string) => Record<string, string>;
   /** Test seam: the active holder map; default probes `<codexHome>/thread-writer-locks` with non-blocking `flock`. */
   liveHolders?: () => Map<string, CliHolder>;
   /** Test seam: the lock table used only when `flock` is unavailable; default `/proc/locks`. */
@@ -97,19 +99,9 @@ export const meetsCodexBaseline = (version: string, min = CODEX_MIN_VERSION): bo
   return !a.pre;
 };
 
-/** The six Claude-only gaps from spec GH-47: Codex does not support these; every other capability is offered. */
-const CODEX_GAPS = {
-  accountSwitch: "Codex CLI does not support switching accounts from the app",
-  configDialogs: "Codex CLI configuration dialogs are not available in the app",
-  commitMessage: "Codex CLI has no commit message generation integration",
-  interactiveCommands: "Codex CLI interactive commands are not supported in the app",
-  imagePaste: "Codex CLI image paste is not supported in the app",
-  contextMeter: "Codex CLI context meter is not supported in the app",
-} as const;
-
-const CAPABILITIES: CliCapabilities = Object.fromEntries(
-  CLI_CAPABILITY_KEYS.map((key) => [key, key in CODEX_GAPS ? { supported: false, reason: CODEX_GAPS[key as keyof typeof CODEX_GAPS] } : { supported: true }]),
-) as CliCapabilities;
+/** The adapter's capability table: after the gap follow-ups (account switching, config dialogs, commit messages,
+ *  interactive commands, image paste, context meter) Codex supports every feature in the app. */
+const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities;
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
 const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
@@ -593,7 +585,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     },
     isSessionId: (id: string) => UUID_RE.test(id),
     newSessionId: () => randomUUID(),
-    launchCommand: ({ cwd, bin, cliSessionId, resume, hooks }) => codexStartCommand({ cwd, bin, cliSessionId, resume, ...(hooks?.ok && hooks.env && { env: hooks.env }) }),
+    launchCommand: ({ cwd, bin, cliSessionId, resume, hooks }) => {
+      const env = { ...(hooks?.ok && hooks.env), ...(o.envFor?.(cwd) ?? {}) };
+      return codexStartCommand({ cwd, bin, cliSessionId, resume, ...(Object.keys(env).length && { env }) });
+    },
     hooks: {
       // GH-52 (ADR-0012 fallback): env-guarded, removable, idempotent hooks.json merge + per-session 0600 marker.
       install: ({ sessionId, token, baseUrl, hooksDir }): CliHookInstallation => {

@@ -98,6 +98,17 @@ describe("Codex launch command", () => {
     expect(cmd.indexOf("export CODEX_UI_HOOK_SESSION")).toBeLessThan(cmd.indexOf("exec \"$SHELL\""));
   });
 
+  it("exports the Project's Codex account API key into the launch command (account switching)", () => {
+    const adapter = createCodexAdapter({
+      codexBin: () => "/usr/local/bin/codex",
+      envFor: (cwd): Record<string, string> => (cwd === "/p/a b" ? { CODEX_API_KEY: "sk-test'key" } : {}),
+    });
+    const cmd = adapter.launchCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID });
+    expect(cmd).toContain("export CODEX_API_KEY='sk-test'\\''key'");
+    expect(cmd).toContain("/usr/local/bin/codex");
+    expect(adapter.launchCommand({ cwd: "/p/other", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID })).not.toContain("CODEX_API_KEY");
+  });
+
   it("resumes with `codex resume -C <recorded-cwd> <id>`", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, resume: true });
     expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' resume -C '/p/a b' '${ID}'`)}`);

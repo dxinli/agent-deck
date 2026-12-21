@@ -1,10 +1,10 @@
 // @module-tag user-visible
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_INSTRUCTION, generateCommitMessage, generateConfig, instructionFor, promptFor, unfence } from "../src/commit-message.ts";
+import { codexCommitArgs, codexCommitModel, DEFAULT_INSTRUCTION, generateCodexCommitMessage, generateCommitMessage, generateConfig, instructionFor, promptFor, unfence } from "../src/commit-message.ts";
 import { diffConfig, gitCommitDiff } from "../src/git-write.ts";
 
 if (process.platform === "win32") vi.setConfig({ testTimeout: 120_000 });
@@ -145,6 +145,85 @@ describe("generateCommitMessage", () => {
       generateConfig.timeout = 60;
       try {
         await expect(gen()).rejects.toMatchObject({ code: "timeout" });
+      } finally {
+        generateConfig.timeout = keep;
+      }
+    });
+  });
+});
+
+
+/** A fake `codex` CLI: captures argv/stdin and writes the final message to the --output-last-message file. */
+function fakeCodex(script: string): { bin: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "cm-codex-"));
+  const bin = join(dir, process.platform === "win32" ? "codex.cmd" : "codex");
+  if (process.platform === "win32") writeFileSync(bin, `@echo off\r\nnode -e "${script.replace(/"/g, '\\"')}" %*\r\n`);
+  else {
+    writeFileSync(bin, `#!/usr/bin/env node\n${script}\n`);
+    chmodSync(bin, 0o755);
+  }
+  return { bin, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+function withCodex<T>(script: string, fn: (bin: string) => Promise<T>): Promise<T> {
+  const c = fakeCodex(script);
+  const prev = process.env.CODEX_UI_CODEX_BIN;
+  process.env.CODEX_UI_CODEX_BIN = c.bin;
+  return fn(c.bin).finally(() => {
+    if (prev === undefined) delete process.env.CODEX_UI_CODEX_BIN;
+    else process.env.CODEX_UI_CODEX_BIN = prev;
+    c.cleanup();
+  });
+}
+const codexOkScript = (message: string) => `const fs=require("fs"); let input=""; process.stdin.on("data",(d)=>input+=d); process.stdin.on("end",()=>{ fs.writeFileSync(process.env.CAPTURE, JSON.stringify({ argv: process.argv.slice(2), env: process.env, input })); const i=process.argv.indexOf("--output-last-message"); fs.writeFileSync(process.argv[i+1], ${JSON.stringify(message)}); });`;
+const genCodex = (signal = new AbortController().signal, extra: Partial<Parameters<typeof generateCodexCommitMessage>[0]> = {}) => generateCodexCommitMessage({ cwd: tmpdir(), prompt: "p", signal, ...extra });
+
+describe("generateCodexCommitMessage", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("runs one-shot codex exec ephemerally in a read-only sandbox, prompt on stdin, final message from the output file", async () => {
+    const capture = join(mkdtempSync(join(tmpdir(), "cm-codex-cap-")), "cap.json");
+    vi.stubEnv("CAPTURE", capture);
+    vi.stubEnv("CODEX_API_KEY", "sk-codex");
+    await withCodex(codexOkScript("```\nfeat: codex\n\nbody\n```\n"), async () => expect(await genCodex()).toBe("feat: codex\n\nbody"));
+    const seen = JSON.parse(readFileSync(capture, "utf8"));
+    expect(seen.argv.slice(0, 6)).toEqual(["exec", "--ephemeral", "--sandbox", "read-only", "--color", "never"]);
+    expect(seen.argv).toContain("--skip-git-repo-check");
+    expect(seen.argv).toContain("--output-last-message");
+    expect(seen.argv.at(-1)).toBe("-");
+    expect(seen.argv).not.toContain("--model");
+    expect(seen.argv).not.toContain("--json");
+    expect(seen.input).toContain("You write git commit messages");
+    expect(seen.input).toContain("p");
+    expect(seen.env.CODEX_API_KEY).toBe("sk-codex");
+  });
+  it("passes a non-Claude model, maps login errors to generate_auth and keeps other failures generate_failed", async () => {
+    expect(codexCommitModel("haiku")).toBeUndefined();
+    expect(codexCommitModel("claude-sonnet-4")).toBeUndefined();
+    expect(codexCommitModel("gpt-5-codex")).toBe("gpt-5-codex");
+    expect(codexCommitArgs("/tmp/o", "gpt-5")).toEqual(expect.arrayContaining(["--model", "gpt-5"]));
+    const capture = join(mkdtempSync(join(tmpdir(), "cm-codex-cap-")), "cap.json");
+    vi.stubEnv("CAPTURE", capture);
+    await withCodex(codexOkScript("m"), async () => {
+      await genCodex(new AbortController().signal, { model: "gpt-5" });
+    });
+    expect(JSON.parse(readFileSync(capture, "utf8")).argv).toEqual(expect.arrayContaining(["--model", "gpt-5"]));
+    await withCodex(`process.stderr.write("Not logged in. Run \`codex login\` or set CODEX_API_KEY.\\n"); process.exit(1);`, async () => {
+      await expect(genCodex()).rejects.toMatchObject({ code: "generate_auth" });
+    });
+    await withCodex(`process.stderr.write("stream disconnected\\n"); process.exit(1);`, async () => {
+      await expect(genCodex()).rejects.toMatchObject({ code: "generate_failed", message: expect.stringContaining("stream disconnected") });
+    });
+  });
+  it("cancel and timeout kill the Codex process", async () => {
+    const c = new AbortController();
+    await withCodex("setTimeout(() => {}, 10000);", async () => {
+      const p = genCodex(c.signal);
+      setTimeout(() => c.abort(), 30);
+      await expect(p).rejects.toMatchObject({ code: "cancelled" });
+      await expect(genCodex(AbortSignal.abort())).rejects.toMatchObject({ code: "cancelled" });
+      const keep = generateConfig.timeout;
+      generateConfig.timeout = 60;
+      try {
+        await expect(genCodex()).rejects.toMatchObject({ code: "timeout" });
       } finally {
         generateConfig.timeout = keep;
       }

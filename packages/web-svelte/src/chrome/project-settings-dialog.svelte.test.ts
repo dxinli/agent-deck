@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ProjectOverrides, Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
-import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
+import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import ProjectSettingsDialog from "./project-settings-dialog.svelte";
 import { openSelect, pickItem, q, render, settle, typeInto } from "./settings-test-utils.svelte";
 
@@ -15,7 +15,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, codex: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -39,7 +39,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
       saved = msg.token === null ? saved?.filter((o) => o !== origin) : [...new Set([...(saved ?? []), origin])];
     }
     if (msg.type === "jira.test") return { user: "Dana Center" };
-    return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false }, claudeAccounts: [{ id: "a1", name: "Work" }], ...(saved && { jiraTokens: saved }) };
+    return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false }, claudeAccounts: [{ id: "a1", name: "Work" }], codexAccounts: [{ id: "c1", name: "Codex Work" }], ...(saved && { jiraTokens: saved }) };
   });
   view?.unmount();
   view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, request, onClose: () => {}, ...(cliCapabilities && { cliCapabilities }) });
@@ -299,6 +299,15 @@ it("a refused commit message instruction shows under the row; the label dialog r
   await click(document.querySelector<HTMLElement>('[data-testid="label-cancel"]'));
   await settle();
   expect(document.activeElement).toBe(edit);
+});
+
+it("a Codex Project's account row lists its saved Codex accounts and saves the shared account override", async () => {
+  const { q, patches } = await setup({ defaultCli: "codex", cliCapabilities: { claude: TEST_CAPABILITIES, codex: TEST_CAPABILITIES } });
+  expect(q("project-account")).not.toBeNull();
+  expect(q("project-account-select")!.textContent).toContain("Default (Codex login)");
+  await choose("project-account", "c1");
+  expect(patches()).toEqual([{ local: { "/p": { account: "c1" } } }]);
+  expect(q("project-account-select")!.textContent).toContain("Codex Work");
 });
 
 it("a Project whose CLI lacks account switching and commit message generation hides those rows with the reason (GH-54)", async () => {

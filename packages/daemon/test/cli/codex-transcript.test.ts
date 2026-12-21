@@ -250,6 +250,33 @@ describe("Codex rollout reader", () => {
     expect(await reader.title(ref)).toBe("Second rename");
   });
 
+  it("reports the newest context window usage from token_count / token_usage_record, and follows appends", async () => {
+    const home = copyHome();
+    const adapter = adapterAt(home);
+    const reader = adapter.transcript.reader!;
+    const file = fileOf(home, MULTI, "11-05-00");
+    const ref = { file, id: MULTI, cwd: CWD };
+    // The fixture has a token_usage_record (2 tokens) under the task's model_context_window (258400).
+    expect((await reader.page(ref)).contextUsage).toMatchObject({ totalTokens: 2, maxTokens: 258400 });
+    const row = JSON.stringify({
+      timestamp: "2026-12-18T11:00:30.000Z",
+      ordinal: 40,
+      type: "event_msg",
+      payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1000, output_tokens: 50, total_tokens: 1050 }, model_context_window: 10000 } },
+    });
+    appendFileSync(file, row + "\n");
+    const page = await reader.page(ref);
+    expect(page.contextUsage).toMatchObject({
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      categories: [
+        { name: "Used", tokens: 1050, kind: "used" },
+        { name: "Free", tokens: 8950, kind: "free" },
+      ],
+    });
+  });
+
   it("serves media as absent (Codex rollouts carry no images) and drops cached entries", async () => {
     const adapter = adapterAt(HOME);
     const reader = adapter.transcript.reader!;

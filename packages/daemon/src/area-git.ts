@@ -8,14 +8,14 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
-import { DEFAULT_COMMIT_MODEL, generateCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
-import { commitMessageModelFor } from "./project-overrides.ts";
+import { DEFAULT_COMMIT_MODEL, generateCodexCommitMessage, generateCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
+import { commitMessageModelFor, defaultCliFor } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
 
-export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "accountOf">;
+export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "accountOf" | "codexEnvFor">;
 
 export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
-  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, accountOf } = ctx;
+  const { git, refused, statusOf, reposOf, lastOpen, localHistory, netSlot, appSettings, accountOf, codexEnvFor } = ctx;
   /** The running `git.commitMessage` of this connection: stopped by `git.commitMessageCancel`, a newer one, and the close. */
   let generating: AbortController | undefined;
   /** The signed `git.tagCreate` of this connection, aborted by `git.tagCancel` and when the connection closes. */
@@ -162,10 +162,14 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
         const settings = appSettings.get();
         const prompt = promptFor(instructionFor(settings.git, msg.project), d);
         const model = commitMessageModelFor(settings, msg.project ?? cwd) || DEFAULT_COMMIT_MODEL;
-        // The Project's Claude account: a diff of a Project with its own account does not go out on the global one.
+        // The Project's CLI and its account: a diff of a Project with its own account does not go out on the global one.
+        const cli = defaultCliFor(settings, msg.project ?? cwd);
         const account = accountOf(cwd);
         try {
-          const message = await generateCommitMessage({ cwd, prompt, signal: ctl.signal, env: account.env, model });
+          const message =
+            cli === "codex"
+              ? await generateCodexCommitMessage({ cwd, prompt, signal: ctl.signal, env: { ...process.env, ...codexEnvFor(cwd) }, model })
+              : await generateCommitMessage({ cwd, prompt, signal: ctl.signal, env: account.env, model });
           return { message, ...(d.cut ? { truncated: true as const } : {}) };
         } catch (e) {
           if (e instanceof WorktreeError) throw e;

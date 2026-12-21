@@ -9,6 +9,7 @@
   import { resultOf } from "@/transcript/timeline.ts";
   import { timelineKey } from "@/transcript/timeline.ts";
   import VirtualTimeline from "@/transcript/virtual-timeline.svelte";
+  import { full, RING_C, RING_R, ringOffset } from "@web/context-meter-logic.ts";
   import { timeline, type TimelineItem } from "@web/store.ts";
   import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
@@ -28,6 +29,8 @@
   const store = new TuiTranscript();
   const view = $derived(store.view);
   const imageItems = $derived(store.imageItems);
+  /** The newest context window usage a CLI reported in the transcript (Codex `token_count`), if any. */
+  const context = $derived(store.contextUsage);
   // Images a transcript page left out (large prompt images, Read screenshots) load on demand from the transcript file.
   MediaContext.set((partId, index) =>
     client
@@ -69,7 +72,21 @@
     {#if store.title}
       <span class="min-w-0 truncate text-muted-foreground" title={store.title} data-testid="tui-transcript-title">{store.title}</span>
     {/if}
-    <span class="ml-auto text-xs text-muted-foreground" data-testid="tui-transcript-count">{store.parts.length}</span>
+    {#if context}
+      <span
+        class="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+        data-testid="context-meter"
+        data-percent={context.percentage}
+        title={t("tui.contextMeter.title", { used: full.format(context.totalTokens), max: full.format(context.maxTokens), percent: context.percentage })}
+        aria-label={t("tui.contextMeter.title", { used: full.format(context.totalTokens), max: full.format(context.maxTokens), percent: context.percentage })}>
+        <svg viewBox="0 0 16 16" class="-rotate-90 size-4" aria-hidden="true">
+          <circle cx="8" cy="8" r={RING_R} fill="none" stroke="var(--faint)" stroke-width="1.5" />
+          <circle cx="8" cy="8" r={RING_R} fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray={RING_C} stroke-dashoffset={ringOffset(context.percentage)} />
+        </svg>
+        <span>{t("tui.contextMeter.label", { percent: context.percentage })}</span>
+      </span>
+    {/if}
+    <span class="{context ? '' : 'ml-auto '}text-xs text-muted-foreground" data-testid="tui-transcript-count">{store.parts.length}</span>
   </header>
   <div class="flex min-h-0 flex-1 flex-col">
     {#if !store.parts.length}

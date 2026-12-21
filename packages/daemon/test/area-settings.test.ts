@@ -64,6 +64,22 @@ describe("settings area", () => {
     expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
   });
 
+  it("Codex API key accounts: add, pick globally or per Project, and removing one falls back to Default", async () => {
+    const { ctx, call, sent } = setup(true);
+    await call("codex.account.add", { name: "Personal", token: "sk-codex-abc" });
+    const id = ctx.secrets.codexAccounts()[0]!.id;
+    expect(ctx.secrets.codexToken(id)).toBe("sk-codex-abc");
+    expect(await call("settings.set", { patch: { codex: { account: id } } })).toMatchObject({ type: "reply" });
+    expect(ctx.appSettings.get().codex.account).toBe(id);
+    expect(await call("settings.project", { side: "local", cwd: "/a", overrides: { account: id } })).toMatchObject({ type: "reply" });
+    expect(ctx.appSettings.get().projects.overrides.local).toEqual({ "/a": { account: id } });
+    sent.length = 0;
+    expect(await call("codex.account.remove", { id })).toMatchObject({ type: "reply", result: { settings: { codex: { account: "" } } } });
+    expect(ctx.appSettings.get().projects.overrides).toEqual({});
+    expect(ctx.secrets.codexAccounts()).toEqual([]);
+    expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
+  });
+
   it("two clients saving different Projects at the same time both persist; the same Project is last write wins", async () => {
     const { ctx, call } = setup(true);
     await Promise.all([
