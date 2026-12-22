@@ -8,6 +8,7 @@ import { CODEX_MISSING_HINT, codexBin, findCodexBin } from "../../src/codex-bin.
 import { codexStartCommand, createCodexAdapter, meetsCodexBaseline } from "../../src/cli/codex.ts";
 import type { CliVersionRun } from "../../src/cli/adapter.ts";
 import { quote } from "../../src/tui-session/quote.ts";
+import { zstdCompressSync } from "node:zlib";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
@@ -82,9 +83,10 @@ describe("Codex binary resolution", () => {
 });
 
 describe("Codex launch command", () => {
-  it("starts the interactive TUI in the recorded cwd for a new session, with no driver subcommand", () => {
+  it("starts the interactive TUI with --no-daemon in the recorded cwd for a new session, with no driver subcommand", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID });
-    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon")}`);
+    expect(cmd).toContain("--no-daemon");
     expect(cmd).not.toContain("--json");
     expect(cmd).not.toContain("app-server");
     expect(cmd).not.toContain("acp");
@@ -94,7 +96,7 @@ describe("Codex launch command", () => {
 
   it("exports the per-session hook guard env var when the adapter installed hooks (GH-52)", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, env: { CODEX_UI_HOOK_SESSION: ID } });
-    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon")}`);
     expect(cmd.indexOf("export CODEX_UI_HOOK_SESSION")).toBeLessThan(cmd.indexOf("exec \"$SHELL\""));
   });
 
@@ -106,14 +108,17 @@ describe("Codex launch command", () => {
     const cmd = adapter.launchCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID });
     expect(cmd).toContain("export CODEX_API_KEY='sk-test'\\''key'");
     expect(cmd).toContain("/usr/local/bin/codex");
+    expect(cmd).toContain("--no-daemon");
     expect(adapter.launchCommand({ cwd: "/p/other", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID })).not.toContain("CODEX_API_KEY");
   });
 
-  it("resumes with `codex resume -C <recorded-cwd> <id>`", () => {
+  it("resumes with `codex --no-daemon resume -C <recorded-cwd> <id>`", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, resume: true });
-    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' resume -C '/p/a b' '${ID}'`)}`);
-    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID2, resume: ID2 })).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p' && exec 'codex' resume -C '/p' '${ID2}'`)}`);
-    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID, resume: "new" })).not.toContain(" resume ");
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon resume -C '/p/a b' '${ID}'`)}`);
+    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID2, resume: ID2 })).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p' && exec 'codex' --no-daemon resume -C '/p' '${ID2}'`)}`);
+    const fresh = codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID, resume: "new" });
+    expect(fresh).toContain("--no-daemon");
+    expect(fresh).not.toContain(" resume ");
   });
 });
 
@@ -166,6 +171,49 @@ describe("Codex rollouts, titles and holders", () => {
     writeFileSync(join(home, "session_index.jsonl"), JSON.stringify({ id: ID, thread_name: "Indexed title", updated_at: 1 }) + "\n");
     expect((await adapter.transcript.list())[0]).toMatchObject({ sessionId: ID, summary: "Indexed title" });
     expect(await adapter.transcript.info(ID, { cwd })).toMatchObject({ summary: "Indexed title" });
+  });
+
+  it("lists, stamps, patches and owns compressed .jsonl.zst rollouts, ignoring corrupt compressed files", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const day = join(home, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const writeCompressed = (id: string, prompt: string, stamp = "00-00-00") => {
+      const file = join(day, `rollout-2026-12-18T${stamp}-${id}.jsonl.zst`);
+      const lines = [
+        JSON.stringify({ type: "session_meta", payload: { id, cwd, thread_source: "user", source: "cli" } }),
+        JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "input_text", text: prompt }] } } }),
+      ];
+      writeFileSync(file, zstdCompressSync(Buffer.from(lines.join("\n") + "\n")));
+      return file;
+    };
+    const file = writeCompressed(ID, "Compressed prompt");
+    const CORRUPT = "dddddddd-1111-2222-3333-444444444444";
+    writeFileSync(join(day, `rollout-2026-12-18T01-00-00-${CORRUPT}.jsonl.zst`), "not zstd at all");
+    const adapter = createCodexAdapter({ codexHome: home });
+
+    const listed = await adapter.transcript.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ sessionId: ID, summary: "Compressed prompt", firstPrompt: "Compressed prompt", cwd, filePath: file });
+    expect(adapter.transcript.file(cwd, ID)).toBe(file);
+    expect(adapter.transcript.exists(cwd, ID)).toBe(true);
+    expect(adapter.transcript.ownsPath(file, cwd, ID)).toBe(true);
+    expect(await adapter.transcript.find(ID, cwd)).toEqual({ file, cwd });
+    const s1 = await adapter.transcript.stamp();
+    expect(s1 && [...s1.keys()].find((k) => k.endsWith(`${ID}.jsonl.zst`))).toBeDefined();
+
+    // Patch picks up a new compressed rollout without dropping the existing row or tripping over the corrupt file.
+    const ID3 = "eeeeeeee-1111-2222-3333-444444444444";
+    const file3 = writeCompressed(ID3, "second compressed", "02-00-00");
+    const s2 = await adapter.transcript.stamp();
+    const patched = await adapter.transcript.patch({ stamp: s1!, result: listed }, s2!);
+    expect(patched?.find((t) => t.sessionId === ID3)).toMatchObject({ summary: "second compressed", firstPrompt: "second compressed", filePath: file3 });
+    expect(patched?.find((t) => t.sessionId === ID)).toMatchObject({ summary: "Compressed prompt", filePath: file });
+    expect(patched?.some((t) => t.sessionId === CORRUPT)).toBe(false);
+
+    // session_index title wins for a compressed rollout too.
+    writeFileSync(join(home, "session_index.jsonl"), JSON.stringify({ id: ID, thread_name: "Compressed index title", updated_at: 1 }) + "\n");
+    expect((await adapter.transcript.list()).find((t) => t.sessionId === ID)).toMatchObject({ summary: "Compressed index title" });
   });
 
   it("excludes a rollout with parent_thread_id and falls back to the file UUID when session_meta has no id", async () => {
