@@ -1185,19 +1185,20 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  * An installed plugin of this project (user, managed, synced, or project/local scope of `cwd`). `id`: `name@marketplace`.
  * `description`, `mcpServers`: from its `.claude-plugin/plugin.json` and `.mcp.json`. `updatable`: the VS Code extension's rule.
  */
-export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app (Codex); the dialog hides the switch. */ toggleable?: boolean };
+export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */
 export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean };
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[] };
+/** `fixedScope`: the CLI stores every plugin in this scope (e.g. user-wide for Codex); the dialog hides the scope picker and shows the user-level note. */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };
 export type PluginWriteResult = { reload: ReloadResult };
 export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_consent" | "not_installed" | "not_found" | "network" | "other";
-/** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one. */
-export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
+/** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one; `marketplace` = the marketplace that was upgraded (Codex) instead of a single plugin. */
+export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult; marketplace?: string } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
 // Addons (docs/spec.md "Addons", ADR 0006).
 /** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */

@@ -1,0 +1,154 @@
+// @module-tag user-visible
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, PluginUpdateResult } from "@claude-ui/protocol";
+import type { Request } from "@web/client.ts";
+import { createRoot, type Root } from "@/lib/test-root.svelte.ts";
+import { all, click, q, settle } from "./dialog-test-utils.ts";
+import PluginsDialog from "./plugins-dialog.svelte";
+
+type State = {
+  installed: InstalledPlugin[];
+  available: AvailablePlugin[];
+  marketplaces: MarketplaceInfo[];
+  fixedScope?: ConfigScope;
+  updateResult?: PluginUpdateResult;
+};
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  root.unmount();
+  host.remove();
+});
+
+const plugin = (over: Partial<InstalledPlugin> = {}): InstalledPlugin => ({ id: "sample@debug", version: "1.0.0", scope: "user", enabled: true, updatable: true, toggleable: true, ...over });
+
+async function open(state: State) {
+  const calls: Request[] = [];
+  const request = vi.fn(async (msg: Request) => {
+    calls.push(msg);
+    if (msg.type === "mcp.list") return { servers: [] };
+    if (msg.type === "plugins.list") return { installed: state.installed, available: state.available, marketplaces: state.marketplaces, ...(state.fixedScope && { fixedScope: state.fixedScope }) };
+    if (msg.type === "plugins.setEnabled") {
+      state.installed = state.installed.map((p) => (p.id === msg.pluginId ? { ...p, enabled: msg.enabled } : p));
+      return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
+    }
+    if (msg.type === "plugins.install") {
+      const a = state.available.find((p) => p.pluginId === msg.pluginId);
+      if (a) {
+        state.available = state.available.filter((p) => p.pluginId !== msg.pluginId);
+        state.installed = [...state.installed, plugin({ id: a.pluginId, enabled: true, updatable: false })];
+      }
+      return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
+    }
+    if (msg.type === "plugins.uninstall") {
+      state.installed = state.installed.filter((p) => p.id !== msg.pluginId);
+      return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
+    }
+    if (msg.type === "plugins.update") return state.updateResult ?? { outcome: "ok" };
+    return {};
+  });
+  root.render(PluginsDialog, { open: true, cwd: "/p", changed: 0, request: request as unknown as <T>(msg: Request) => Promise<T>, onClose: vi.fn() });
+  await settle();
+  return { calls };
+}
+
+const buttonWithText = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
+const buttonContaining = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text));
+
+it("a fixed-scope CLI replaces the install scope picker with a user-level note and installs/uninstalls at that scope", async () => {
+  const state: State = {
+    installed: [],
+    available: [{ pluginId: "sample@debug", name: "sample", description: "Sample plugin", marketplaceName: "debug", official: false, installCount: 0 }],
+    marketplaces: [],
+    fixedScope: "user",
+  };
+  const { calls } = await open(state);
+  await click(buttonWithText("Install"));
+  expect(q("plugin-scopes")).toBeNull();
+  expect(q("plugin-fixed-scope")?.textContent).toContain("user account");
+  expect(q("plugin-fixed-scope")?.textContent).toContain("every project");
+  expect(buttonContaining("Install for this project")).toBeUndefined();
+  expect(buttonContaining("Install locally")).toBeUndefined();
+  await click(buttonContaining("Install for you"));
+  expect(calls.filter((c) => c.type === "plugins.install")).toEqual([{ type: "plugins.install", cwd: "/p", pluginId: "sample@debug", scope: "user" }]);
+  expect(q("plugin-installed")?.textContent).toContain("sample@debug");
+  const uninstall = document.querySelector<HTMLButtonElement>('button[aria-label="Uninstall sample@debug"]');
+  expect(uninstall).not.toBeNull();
+  await click(uninstall);
+  expect(calls.filter((c) => c.type === "plugins.uninstall")).toEqual([{ type: "plugins.uninstall", cwd: "/p", pluginId: "sample@debug", scope: "user" }]);
+  expect(q("plugin-installed")).toBeNull();
+});
+
+it("without a fixed scope the install picker still offers all three scopes", async () => {
+  const state: State = {
+    installed: [],
+    available: [{ pluginId: "sample@debug", name: "sample", marketplaceName: "debug", official: false, installCount: 0 }],
+    marketplaces: [],
+  };
+  const { calls } = await open(state);
+  await click(buttonWithText("Install"));
+  expect(q("plugin-scopes")).not.toBeNull();
+  expect(q("plugin-fixed-scope")).toBeNull();
+  expect(buttonContaining("Install for you")).toBeTruthy();
+  expect(buttonContaining("Install for this project")).toBeTruthy();
+  expect(buttonContaining("Install locally")).toBeTruthy();
+  await click(buttonContaining("Install for this project"));
+  expect(calls.filter((c) => c.type === "plugins.install")).toEqual([{ type: "plugins.install", cwd: "/p", pluginId: "sample@debug", scope: "project" }]);
+});
+
+it("toggles a toggleable plugin, keeps a non-toggleable switch hidden with its reason, and updates through its marketplace", async () => {
+  const state: State = {
+    installed: [plugin(), plugin({ id: "locked@debug", enabled: false, toggleable: false, updatable: false })],
+    available: [],
+    marketplaces: [],
+    fixedScope: "user",
+    updateResult: { outcome: "ok", marketplace: "debug" },
+  };
+  const { calls } = await open(state);
+  const rows = all("plugin-installed");
+  expect(rows).toHaveLength(2);
+  const sw = rows[0]!.querySelector<HTMLButtonElement>('[data-testid="plugin-switch"]');
+  expect(sw?.getAttribute("aria-checked")).toBe("true");
+  expect(rows[0]!.querySelector('[data-testid="plugin-toggle-unavailable"]')).toBeNull();
+  await click(sw);
+  expect(calls.filter((c) => c.type === "plugins.setEnabled")).toEqual([{ type: "plugins.setEnabled", cwd: "/p", pluginId: "sample@debug", enabled: false }]);
+  expect(all("plugin-installed")[0]!.querySelector('[data-testid="plugin-switch"]')?.getAttribute("aria-checked")).toBe("false");
+
+  const locked = all("plugin-installed")[1]!;
+  expect(locked.querySelector('[data-testid="plugin-switch"]')).toBeNull();
+  expect(locked.querySelector('[data-testid="plugin-toggle-unavailable"]')?.textContent?.trim()).toBe("Off");
+  expect(locked.querySelector('[data-testid="plugin-toggle-unavailable"]')?.getAttribute("title")).toBe("This CLI manages plugin enablement; use its TUI or config.toml.");
+
+  const updateButtons = [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="Update plugin"]')];
+  expect(updateButtons).toHaveLength(1);
+  const listsBefore = calls.filter((c) => c.type === "plugins.list").length;
+  await click(updateButtons[0]);
+  expect(calls.filter((c) => c.type === "plugins.update")).toEqual([{ type: "plugins.update", cwd: "/p", pluginId: "sample@debug", scope: "user" }]);
+  expect(q("banner-success")?.textContent).toContain("sample");
+  expect(q("banner-success")?.textContent).toContain("debug");
+  expect(calls.filter((c) => c.type === "plugins.list").length).toBeGreaterThan(listsBefore);
+});
+
+it("shows the update failure dialog when the marketplace upgrade fails", async () => {
+  const state: State = {
+    installed: [plugin()],
+    available: [],
+    marketplaces: [],
+    fixedScope: "user",
+    updateResult: { outcome: "failed", kind: "network", message: "Could not resolve host: example.com" },
+  };
+  await open(state);
+  const update = document.querySelector<HTMLButtonElement>('button[aria-label="Update plugin"]');
+  expect(update).not.toBeNull();
+  await click(update);
+  const dialog = q("plugins-update-failure");
+  expect(dialog).not.toBeNull();
+  expect(dialog?.textContent).toContain("Could not update sample");
+  expect(dialog?.textContent).toContain("The marketplace is unreachable.");
+});

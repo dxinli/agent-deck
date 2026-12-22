@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConfigKind } from "@claude-ui/protocol";
 import { ConfigError } from "../src/config.ts";
-import { codexLoginAuthUrl, createCodexConfig, setMcpEnabledInConfig, skillFrontmatter, type CodexLoginRunner, type CodexRunResult } from "../src/codex-config.ts";
+import { codexLoginAuthUrl, createCodexConfig, setMcpEnabledInConfig, setPluginEnabledInConfig, skillFrontmatter, type CodexLoginRunner, type CodexRunResult } from "../src/codex-config.ts";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
@@ -202,21 +202,67 @@ describe("Codex config dialogs", () => {
     expect(codexLoginAuthUrl("WARNING: proceeding, even though we could not create PATH aliases\n")).toBeUndefined();
   });
 
-  it("lists Codex plugins and marketplaces, installs/removes them, and exposes unsupported actions with a reason", async () => {
+  it("toggles a Codex plugin by editing enabled in its config.toml table and keeps the rest untouched", async () => {
+    const { config, codexHome, cwd, changes } = setup();
+    writeFileSync(
+      join(codexHome, "config.toml"),
+      '# comment\nmodel = "x"\n\n[marketplaces.debug]\nsource_type = "local"\nsource = "/m"\n\n[plugins."sample@debug"]\nversion = "1.0.0"\nenabled = true\n\n[plugins."other@debug"]\nenabled = false\n\n[other]\nkeep = 1\n',
+    );
+    const r = await config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: false }, cwd);
+    expect(r).toEqual({ reload: { reloaded: 0, failed: [], errorCount: 0 } });
+    const off = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(off).toContain('[plugins."sample@debug"]\nversion = "1.0.0"\nenabled = false');
+    expect(off).toContain('[plugins."other@debug"]\nenabled = false');
+    expect(off).toContain("[other]\nkeep = 1");
+    await config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: true }, cwd);
+    const on = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(on).toContain('[plugins."sample@debug"]\nversion = "1.0.0"\nenabled = true');
+    expect(on.match(/\[plugins\."sample@debug"\]/g)).toHaveLength(1);
+    expect(changes.map((c) => c.kind)).toEqual(["plugins", "plugins"]);
+    expect(setPluginEnabledInConfig('[plugins."a@b"]\nversion = "1"\n\n[other]\nx = 1\n', "a@b", false)).toBe('[plugins."a@b"]\nenabled = false\nversion = "1"\n\n[other]\nx = 1\n');
+    expect(setPluginEnabledInConfig('[plugins."a@b"]\nenabled = true\n', "missing@b", true)).toBeUndefined();
+    await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "missing@b", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
+    rmSync(join(codexHome, "config.toml"));
+    await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("lists Codex plugins with toggleable rows, updatable Git marketplaces and a fixed user scope, and installs/removes/updates them", async () => {
     const { config, calls, changes, cwd } = setup({
       "plugin list": {
-        installed: [{ pluginId: "tool@openai-curated", name: "tool", marketplaceName: "openai-curated", version: "1.0.0", enabled: true }],
+        installed: [
+          { pluginId: "tool@gitmkt", name: "tool", marketplaceName: "gitmkt", version: "1.0.0", installed: true, enabled: true, marketplaceSource: { sourceType: "git", source: "https://user:secret@example.com/mkt.git" } },
+          { pluginId: "sample@debug", name: "sample", marketplaceName: "debug", version: "1.0.0", installed: true, enabled: false, marketplaceSource: { sourceType: "local", source: "/x" } },
+        ],
         available: [
-          { pluginId: "tool@openai-curated", name: "tool", marketplaceName: "openai-curated" },
+          { pluginId: "tool@gitmkt", name: "tool", marketplaceName: "gitmkt" },
           { pluginId: "gmail@openai-curated", name: "gmail", description: "Mail", marketplaceName: "openai-curated", source: { source: "local", path: "/x" } },
         ],
       },
-      "plugin marketplace list": { marketplaces: [{ name: "openai-curated", root: "/plugins" }] },
+      "plugin marketplace list": {
+        marketplaces: [
+          { name: "gitmkt", root: "/plugins/gitmkt", marketplaceSource: { sourceType: "git", source: "https://user:secret@example.com/mkt.git?token=abc" } },
+          { name: "openai-curated", root: "/plugins" },
+          { name: "debug", path: "/local/debug", marketplaceSource: { sourceType: "local", source: "/local/debug" } },
+        ],
+      },
     });
-    const listed = (await config.plugins({ type: "plugins.list", cwd }, cwd)) as { installed: { id: string; enabled: boolean; updatable: boolean }[]; available: { pluginId: string; official: boolean; description?: string }[]; marketplaces: { name: string; path?: string }[] };
-    expect(listed.installed).toEqual([{ id: "tool@openai-curated", version: "1.0.0", scope: "user", enabled: true, updatable: false, toggleable: false }]);
+    const listed = (await config.plugins({ type: "plugins.list", cwd }, cwd)) as {
+      installed: { id: string; enabled: boolean; updatable: boolean; toggleable?: boolean }[];
+      available: { pluginId: string; official: boolean; description?: string }[];
+      marketplaces: { name: string; source: string; path?: string; url?: string }[];
+      fixedScope?: string;
+    };
+    expect(listed.fixedScope).toBe("user");
+    expect(listed.installed).toEqual([
+      { id: "tool@gitmkt", version: "1.0.0", scope: "user", enabled: true, updatable: true, toggleable: true },
+      { id: "sample@debug", version: "1.0.0", scope: "user", enabled: false, updatable: false, toggleable: true },
+    ]);
     expect(listed.available).toEqual([{ pluginId: "gmail@openai-curated", name: "gmail", description: "Mail", marketplaceName: "openai-curated", official: true, installCount: 0 }]);
-    expect(listed.marketplaces).toEqual([{ name: "openai-curated", source: "directory", path: "/plugins", official: true }]);
+    expect(listed.marketplaces).toEqual([
+      { name: "gitmkt", source: "git", url: "https://example.com/mkt.git?token=***", official: false },
+      { name: "openai-curated", source: "directory", path: "/plugins", official: true },
+      { name: "debug", source: "directory", path: "/local/debug", official: false },
+    ]);
     await config.plugins({ type: "plugins.install", cwd, pluginId: "gmail@openai-curated", scope: "user" }, cwd);
     expect(calls.at(-1)!.args).toEqual(["plugin", "add", "gmail@openai-curated"]);
     await config.plugins({ type: "plugins.uninstall", cwd, pluginId: "gmail@openai-curated", scope: "user" }, cwd);
@@ -227,10 +273,52 @@ describe("Codex config dialogs", () => {
     expect(calls.at(-1)!.args).toEqual(["plugin", "marketplace", "upgrade", "openai-curated"]);
     await config.plugins({ type: "marketplace.remove", cwd, name: "debug" }, cwd);
     expect(calls.at(-1)!.args).toEqual(["plugin", "marketplace", "remove", "debug"]);
-    expect(changes.map((c) => c.kind)).toEqual(["plugins", "plugins", "plugins", "plugins", "plugins"]);
-    await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "x", enabled: false }, cwd)).rejects.toMatchObject({ code: "not_supported" });
-    await expect(config.plugins({ type: "plugins.update", cwd, pluginId: "x", scope: "user" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
+    expect(await config.plugins({ type: "plugins.update", cwd, pluginId: "tool@gitmkt", scope: "user" }, cwd)).toEqual({ outcome: "ok", marketplace: "gitmkt" });
+    expect(calls.at(-1)!.args).toEqual(["plugin", "marketplace", "upgrade", "gitmkt"]);
+    expect(calls.at(-1)!.timeoutMs).toBe(5 * 60_000);
+    expect(changes.map((c) => c.kind)).toEqual(["plugins", "plugins", "plugins", "plugins", "plugins", "plugins"]);
     expect(await config.plugins({ type: "plugins.reload", cwd }, cwd)).toEqual({ reloaded: 0, failed: [], errorCount: 0 });
+  });
+
+  it("reports Codex plugin update timeouts, network errors and CLI failures without changing anything", async () => {
+    const other = setup({ "plugin marketplace upgrade": { code: 1, stdout: "", stderr: "Error: marketplace `debug` is not configured as a Git marketplace\n" } });
+    expect(await other.config.plugins({ type: "plugins.update", cwd: other.cwd, pluginId: "sample@debug", scope: "user" }, other.cwd)).toEqual({
+      outcome: "failed",
+      kind: "other",
+      message: "marketplace `debug` is not configured as a Git marketplace",
+    });
+    await expect(other.config.plugins({ type: "plugins.update", cwd: other.cwd, pluginId: "sample", scope: "user" }, other.cwd)).rejects.toMatchObject({ code: "bad_request" });
+    const net = setup({ "plugin marketplace upgrade": { code: 1, stdout: "", stderr: "fatal: unable to access 'https://example.com/m.git/': Could not resolve host: example.com\n" } });
+    expect(await net.config.plugins({ type: "plugins.update", cwd: net.cwd, pluginId: "sample@gitmkt", scope: "user" }, net.cwd)).toEqual({
+      outcome: "failed",
+      kind: "network",
+      message: "fatal: unable to access 'https://example.com/m.git/': Could not resolve host: example.com",
+    });
+    const timeout = setup({
+      "plugin marketplace upgrade": () => {
+        throw new ConfigError("cli_timeout", "Codex CLI timed out after 300s");
+      },
+    });
+    expect(await timeout.config.plugins({ type: "plugins.update", cwd: timeout.cwd, pluginId: "sample@gitmkt", scope: "user" }, timeout.cwd)).toEqual({
+      outcome: "failed",
+      kind: "timeout",
+      message: "Codex CLI timed out after 300s",
+    });
+    // The real runner rejects a non-zero exit as execFile's "Command failed: …" error; the CLI's own error line becomes the result.
+    const exec = setup({
+      "plugin marketplace upgrade": () => {
+        throw new ConfigError("cli_failed", "Command failed: codex plugin marketplace upgrade debug\nError: marketplace `debug` is not configured as a Git marketplace\n");
+      },
+    });
+    expect(await exec.config.plugins({ type: "plugins.update", cwd: exec.cwd, pluginId: "sample@debug", scope: "user" }, exec.cwd)).toEqual({
+      outcome: "failed",
+      kind: "other",
+      message: "marketplace `debug` is not configured as a Git marketplace",
+    });
+    expect(other.changes).toEqual([]);
+    expect(net.changes).toEqual([]);
+    expect(timeout.changes).toEqual([]);
+    expect(exec.changes).toEqual([]);
   });
 
   it("lists Codex skills read-only from CODEX_HOME/skills and the project's .codex/skills", async () => {
