@@ -1,10 +1,11 @@
 // @module-tag contract
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
+import type { CliVersionRun } from "../../src/cli/adapter.ts";
 import { createTuiManager } from "../../src/tui-session/manager.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
@@ -12,6 +13,12 @@ import { runCliAdapterContract, type CliContractFixture, type CliContractSetup }
 // The Pi CLI implementation through the shared CliAdapter contract suite (ADR-0014): binary/version preflight, create
 // (`pi --extension <file> --session-id <uuid>`), resume (`pi --extension <file> --session <uuid>`), capabilities/gaps,
 // the per-session extension hook path, and the read-only v3 tree transcript/title flow. No real pi binary is used.
+
+/** The `pi --offline --list-models` table fixture with a built-in model (`mock/mock-1`). */
+const MODELS_TABLE = [
+  "provider  model    context  max-out  thinking  images",
+  "mock      mock-1   200K     64K      yes       yes",
+].join("\n") + "\n";
 
 const setup = (o: CliContractSetup = {}): CliContractFixture => {
   const stateDir = mkdtempSync(join(tmpdir(), "pi-contract-"));
@@ -32,8 +39,10 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
   const adapter = createPiAdapter({
     agentDir,
+    contextFile: join(stateDir, "pi-context.json"),
     piBin: () => (o.missingBinary ? join(stateDir, "no-such-pi") : process.execPath),
     versionRun: async () => ({ status: 0, stdout: `${o.versionOutput ?? "1.11.0"}\n`, stderr: "" }),
+    listModelsRun: async () => ({ status: 0, stdout: MODELS_TABLE, stderr: "" }),
     liveHolders: () => held,
   });
   const manager = createTuiManager({
@@ -273,6 +282,254 @@ describe("Pi adapter capabilities and launch", () => {
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
       f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, sessionFile: file, cwd: f.cwd });
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+const contextRoot = () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-context-"));
+  const agentDir = join(root, "agent");
+  mkdirSync(join(agentDir, "sessions"), { recursive: true });
+  return { root, agentDir, contextFile: join(root, "pi-context.json") };
+};
+
+const writePiTranscript = (agentDir: string, cliSessionId: string, cwd: string, o: { provider?: string; model?: string } = {}) => {
+  const file = join(agentDir, "sessions", `--${cwd.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-00Z_${cliSessionId}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  const lines = [
+    { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+    { type: "message", id: "u1", parentId: null, timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "context prompt" }], timestamp: 1 } },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      timestamp: "2026-12-22T00:00:02.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Hi" }],
+        api: "openai-completions",
+        provider: o.provider ?? "mock",
+        model: o.model ?? "mock-1",
+        usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "stop",
+        timestamp: 2,
+      },
+    },
+  ];
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return file;
+};
+
+const snapshotTree = (dir: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  const walk = (d: string, prefix: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = join(d, e.name);
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(p, rel);
+      else out[rel] = readFileSync(p, "utf8");
+    }
+  };
+  walk(dir, "");
+  return out;
+};
+
+const piAdapter = (o: { agentDir: string; contextFile?: string; listModelsRun?: (bin: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CliVersionRun> }) =>
+  createPiAdapter({
+    agentDir: o.agentDir,
+    ...(o.contextFile && { contextFile: o.contextFile }),
+    piBin: () => process.execPath,
+    versionRun: async () => ({ status: 0, stdout: "1.11.0\n", stderr: "" }),
+    listModelsRun: o.listModelsRun ?? (async () => ({ status: 0, stdout: MODELS_TABLE, stderr: "" })),
+  });
+
+describe("Pi context meter (GH-94)", () => {
+  it("resolves built-in model context windows through --offline --list-models, caches them, and uses an isolated agent dir", async () => {
+    const t = contextRoot();
+    try {
+      const calls: string[][] = [];
+      const envs: (NodeJS.ProcessEnv | undefined)[] = [];
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async (_bin, args, env) => {
+          calls.push(args);
+          envs.push(env);
+          return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+        },
+      });
+      const file = writePiTranscript(t.agentDir, "sess-builtin", t.root);
+      const ref = { file, id: "sess-builtin", cwd: t.root };
+      const ctx = await adapter.transcript.reader!.context!(ref);
+      expect(ctx).toMatchObject({ totalTokens: 12, maxTokens: 200_000, percentage: 0 });
+      expect((await adapter.transcript.reader!.page(ref)).contextUsage).toMatchObject({ totalTokens: 12, maxTokens: 200_000 });
+      expect(calls).toEqual([["--offline", "--list-models"]]);
+      // The CLI catalog probe runs against a throwaway agent dir, never the user's Pi state dir (C5), and cleans it up.
+      const isolated = envs[0]?.PI_CODING_AGENT_DIR;
+      expect(isolated).toBeTruthy();
+      expect(isolated).not.toBe(t.agentDir);
+      expect(existsSync(isolated!)).toBe(false);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps models.json/model-store.json precedence over the built-in catalog", async () => {
+    const t = contextRoot();
+    try {
+      writeFileSync(join(t.agentDir, "models.json"), JSON.stringify({ providers: { mock: { models: [{ id: "mock-1", contextWindow: 100_000 }] } } }));
+      let calls = 0;
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => {
+          calls++;
+          return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+        },
+      });
+      const file = writePiTranscript(t.agentDir, "sess-custom", t.root);
+      const ctx = await adapter.transcript.reader!.context!({ file, id: "sess-custom", cwd: t.root });
+      expect(ctx).toMatchObject({ totalTokens: 12, maxTokens: 100_000, percentage: 0 });
+      expect(calls).toBe(0);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves the meter hidden when a model's context window is unresolved (never a fabricated zero)", async () => {
+    const t = contextRoot();
+    try {
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => ({ status: 0, stdout: "provider  model  context  max-out  thinking  images\n", stderr: "" }),
+      });
+      const file = writePiTranscript(t.agentDir, "sess-unresolved", t.root, { model: "not-in-catalog" });
+      const ref = { file, id: "sess-unresolved", cwd: t.root };
+      expect(await adapter.transcript.reader!.context!(ref)).toBeUndefined();
+      expect((await adapter.transcript.reader!.page(ref)).contextUsage).toBeUndefined();
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("persists the last settled usage in a daemon-owned sidecar across adapter restarts and leaves Pi files untouched", async () => {
+    const t = contextRoot();
+    try {
+      const id = "sess-persist";
+      const file = writePiTranscript(t.agentDir, id, t.root);
+      const before = readFileSync(file, "utf8");
+      const stBefore = statSync(file);
+      const treeBefore = snapshotTree(t.agentDir);
+      let catalogCalls = 0;
+      const make = () =>
+        piAdapter({
+          agentDir: t.agentDir,
+          contextFile: t.contextFile,
+          listModelsRun: async () => {
+            catalogCalls++;
+            return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+          },
+        });
+      const first = make();
+      expect(first.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5500, contextWindow: 10000 } })).toMatchObject({ kind: "Stop" });
+      expect(existsSync(t.contextFile)).toBe(true);
+      expect(readFileSync(t.contextFile, "utf8")).toContain(id);
+
+      // A restarted adapter loads the sidecar at startup: the idle conversation keeps its settled meter without the transcript fallback.
+      const second = make();
+      const ctx = await second.transcript.reader!.context!({ file, id, cwd: t.root });
+      expect(ctx).toMatchObject({ totalTokens: 5500, maxTokens: 10000, percentage: 55 });
+      expect(catalogCalls).toBe(0);
+      expect(snapshotTree(t.agentDir)).toEqual(treeBefore);
+      expect(readFileSync(file, "utf8")).toBe(before);
+      expect(statSync(file).mtimeMs).toBe(stBefore.mtimeMs);
+      expect(existsSync(join(t.agentDir, "auth.json"))).toBe(false);
+      expect(existsSync(join(t.agentDir, "models-store.json"))).toBe(false);
+      expect(statSync(t.contextFile).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("never replaces the settled value with an intermediate turn estimate; the next settled boundary updates it", async () => {
+    const t = contextRoot();
+    try {
+      const id = "sess-intermediate";
+      const file = writePiTranscript(t.agentDir, id, t.root);
+      const adapter = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
+      const ref = { file, id, cwd: t.root };
+      adapter.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5000, contextWindow: 10000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(5000);
+
+      // Intermediate mid-turn estimates (the old message_end context_usage payload) never overwrite the settled cache.
+      adapter.hooks.parse({ type: "context_usage", sessionId: id, cwd: t.root, tokens: 100, contextWindow: 10000 });
+      adapter.hooks.parse({ type: "context_usage", sessionId: id, cwd: t.root, tokens: 9900, contextWindow: 10000 });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(5000);
+      expect(readFileSync(t.contextFile, "utf8")).toContain("5000");
+      expect(readFileSync(t.contextFile, "utf8")).not.toContain("9900");
+
+      // A settled session_compact event updates both memory and sidecar.
+      adapter.hooks.parse({ type: "session_compact", sessionId: id, cwd: t.root, contextUsage: { tokens: 7000, contextWindow: 10000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
+      const restarted = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
+      expect((await restarted.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("tolerates a corrupt or missing context sidecar and rewrites it on the next settled update", async () => {
+    const t = contextRoot();
+    try {
+      writeFileSync(t.contextFile, "{not json");
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => ({ status: 0, stdout: "provider  model  context  max-out  thinking  images\n", stderr: "" }),
+      });
+      const id = "sess-corrupt";
+      const file = writePiTranscript(t.agentDir, id, t.root, { model: "unknown" });
+      const ref = { file, id, cwd: t.root };
+      expect(await adapter.transcript.reader!.context!(ref)).toBeUndefined();
+      adapter.hooks.parse({ type: "session_start", reason: "resume", sessionId: id, cwd: t.root, contextUsage: { tokens: 500, contextWindow: 1000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(500);
+      expect(() => JSON.parse(readFileSync(t.contextFile, "utf8"))).not.toThrow();
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("answers tui.context from the settled extension value and ignores intermediate payloads through the manager", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "context" });
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      f.writeTranscript(cliId, "context prompt");
+      const token = String((JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] }).sessions.find((s) => s.sessionId === session.id)?.hookToken);
+      expect(token).toBeTruthy();
+
+      // Before any settled hook, the read-only transcript fallback resolves the built-in model window.
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 12, maxTokens: 200_000, percentage: 0 } });
+
+      expect(f.manager.hook(session.id, token, { type: "agent_settled", aborted: false, sessionId: cliId, cwd: f.cwd, contextUsage: { tokens: 5000, contextWindow: 10000 } })).toBe("ok");
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 5000, maxTokens: 10000, percentage: 50 } });
+
+      expect(f.manager.hook(session.id, token, { type: "context_usage", sessionId: cliId, cwd: f.cwd, tokens: 9900, contextWindow: 10000 })).toBe("ok");
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 5000, maxTokens: 10000, percentage: 50 } });
+
+      // No trustworthy usage at all: the query replies empty so the header and panel hide the meter.
+      const empty = await f.manager.context("unknown-session");
+      expect(empty).toMatchObject({ code: "session_not_found" });
     } finally {
       f.close();
     }

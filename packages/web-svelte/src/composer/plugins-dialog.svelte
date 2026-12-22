@@ -21,7 +21,7 @@
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";
-  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, pluginName, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
+  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, pluginLabel, pluginName, showsMarketplaces, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import Switch from "@/components/app/switch.svelte";
@@ -55,6 +55,7 @@
   let servers = $state.raw<McpServerInfo[]>([]);
   let fixedScope = $state<ConfigScope>();
   let sourceInstall = $state(false);
+  let marketplacesSupported = $state(true);
   let pkgSource = $state("");
   let pkgScope = $state<ConfigScope>("user");
   let refreshing = $state(false);
@@ -83,6 +84,8 @@
       marketplaces = r.marketplaces;
       fixedScope = r.fixedScope;
       sourceInstall = r.sourceInstall === true;
+      marketplacesSupported = showsMarketplaces(r);
+      if (!marketplacesSupported && tab === "marketplaces") tab = "plugins";
       loadError = undefined;
     } catch (e) {
       if (n === sent) loadError = (e as Error).message;
@@ -110,6 +113,7 @@
       servers = [];
       fixedScope = undefined;
       sourceInstall = false;
+      marketplacesSupported = true;
       search = "";
       picking = undefined;
       notice = undefined;
@@ -252,10 +256,14 @@
   const shown = $derived(filterAvailable(available, search));
   // Install and update clone from git and can take minutes: the dialog says what it waits for and holds the other writes.
   const working = $derived(!!(installing || updating));
-  const tabs = $derived([
-    ["plugins", t("session.pluginsDialog.tabPlugins"), installed.length],
-    ["marketplaces", t("session.pluginsDialog.tabMarketplaces"), marketplaces.length],
-  ] as const);
+  const tabs = $derived(
+    marketplacesSupported
+      ? ([
+          ["plugins", t("session.pluginsDialog.tabPlugins"), installed.length],
+          ["marketplaces", t("session.pluginsDialog.tabMarketplaces"), marketplaces.length],
+        ] as const)
+      : ([["plugins", t("session.pluginsDialog.tabPlugins"), installed.length]] as const),
+  );
   const failureView = $derived((loc.locale, failure && failureDialog(failure.kind, failure.plugin.id)));
 </script>
 
@@ -308,19 +316,21 @@
         <p class="text-muted-foreground text-xs leading-4">{t("session.pluginsDialog.packageHint")}</p>
       </div>
     {/if}
-    <label class="relative flex items-center">
-      <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
-      <input
-        type="text"
-        bind:value={search}
-        placeholder={t("session.pluginsDialog.search")}
-        aria-label={t("session.pluginsDialog.search")}
-        autocomplete="off"
-        spellcheck={false}
-        class="h-9 w-full rounded-md bg-secondary/60 pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
-        data-testid="plugins-search"
-      />
-    </label>
+    {#if marketplacesSupported}
+      <label class="relative flex items-center">
+        <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
+        <input
+          type="text"
+          bind:value={search}
+          placeholder={t("session.pluginsDialog.search")}
+          aria-label={t("session.pluginsDialog.search")}
+          autocomplete="off"
+          spellcheck={false}
+          class="h-9 w-full rounded-md bg-secondary/60 pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
+          data-testid="plugins-search"
+        />
+      </label>
+    {/if}
     {#if installed.length > 0}
       <Section title={t("session.pluginsDialog.installed")}>
         {#each installed as p (`${p.id}:${p.scope}`)}
@@ -329,8 +339,10 @@
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex min-w-0 items-center gap-2 font-medium text-[13px]">
                 <span aria-hidden="true" class={cn("size-2 shrink-0 rounded-full", p.enabled ? "bg-success" : "bg-faint/50")} data-testid="plugin-dot"></span>
-                <span class="min-w-0 [overflow-wrap:anywhere]">{p.id}</span>
+                <span class="min-w-0 [overflow-wrap:anywhere]">{pluginLabel(p)}</span>
+                {#if p.version && (p.name || !marketplacesSupported)}<span class="text-muted-foreground text-xs" data-testid="plugin-version">{p.version}</span>{/if}
               </div>
+              {#if p.name && p.name !== p.id}<p class="min-w-0 [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4" data-testid="plugin-source">{p.id}</p>{/if}
               {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
               {#if p.mcpServers?.length}
                 <div class="flex flex-wrap gap-1">
@@ -351,7 +363,7 @@
                 </span>
               {/if}
               {#if p.toggleable !== false}
-                <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
+                <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: pluginLabel(p) })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
               {:else}
                 <span class="text-muted-foreground text-xs" title={t("session.pluginsDialog.toggleUnavailable")} data-testid="plugin-toggle-unavailable">{p.enabled ? t("session.pluginsDialog.enabled") : t("session.pluginsDialog.disabled")}</span>
               {/if}
@@ -373,8 +385,8 @@
         {/each}
       </Section>
     {/if}
-    {#if refreshing && !available.length}{@render status(t("session.pluginsDialog.loadingAvailable"))}{/if}
-    {#if shown.length > 0}
+    {#if marketplacesSupported && refreshing && !available.length}{@render status(t("session.pluginsDialog.loadingAvailable"))}{/if}
+    {#if marketplacesSupported && shown.length > 0}
       <Section title={t("session.pluginsDialog.available")}>
         {#each shown as p (p.pluginId)}
           <li class="flex min-h-11 flex-wrap items-start gap-3 rounded-md px-3 py-2 hover:bg-secondary/50" data-testid="plugin-available">
@@ -437,7 +449,7 @@
         {/each}
       </Section>
     {/if}
-    {#if search && !shown.length}{@render status(t("session.pluginsDialog.noMatch"))}{/if}
+    {#if marketplacesSupported && search && !shown.length}{@render status(t("session.pluginsDialog.noMatch"))}{/if}
   {/if}
 {/snippet}
 
@@ -533,7 +545,7 @@
     {/each}
   </div>
   <div role="tabpanel" class="flex flex-col gap-3">
-    {#if tab === "plugins"}{@render pluginsTab()}{:else}{@render marketplacesTab()}{/if}
+    {#if tab === "plugins" || !marketplacesSupported}{@render pluginsTab()}{:else}{@render marketplacesTab()}{/if}
   </div>
   {#if failure && failureView}
     {@const f = failure}

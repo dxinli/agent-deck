@@ -22,13 +22,59 @@ describe("Pi hook extension source", () => {
   it("embeds the loopback URL and subscribes to the lifecycle events without touching Pi config", () => {
     const src = piHookExtensionSource({ sessionId: "11111111-1111-4111-8111-111111111111", token: "a".repeat(64), baseUrl: "http://127.0.0.1:4401/" });
     expect(src).toContain("http://127.0.0.1:4401/api/hooks/11111111-1111-4111-8111-111111111111/" + "a".repeat(64));
-    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_tree", "message_end"]) {
+    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_tree", "session_compact"]) {
       expect(src).toContain(`pi.on("${ev}"`);
     }
     expect(src).toContain("newLeafId");
     expect(src).toContain("oldLeafId");
     expect(src).not.toContain("registerCommand");
     expect(src).not.toContain("registerTool");
+  });
+
+  it("reports context usage only at settled boundaries, never on an intermediate assistant message_end", () => {
+    const src = piHookExtensionSource({ sessionId: "11111111-1111-4111-8111-111111111111", token: "a".repeat(64), baseUrl: "http://127.0.0.1:4401" });
+    expect(src).not.toContain('pi.on("message_end"');
+    expect(src).not.toContain('type: "context_usage"');
+    for (const ev of ["session_start", "agent_settled", "session_compact", "session_shutdown"]) {
+      const handler = new RegExp(`pi\\.on\\("${ev}"[\\s\\S]*?\\n  \\}\\);`);
+      expect(src, ev).toMatch(handler);
+      expect(src.match(handler)?.[0], ev).toContain("contextUsage");
+    }
+  });
+
+  it("posts contextUsage on settled lifecycle events only when Pi invokes the generated extension", async () => {
+    const sid = "11111111-1111-4111-8111-111111111111";
+    const src = piHookExtensionSource({ sessionId: sid, token: "a".repeat(64), baseUrl: "http://127.0.0.1:4401" });
+    const handlers = new Map<string, (ev: unknown, ctx: unknown) => unknown>();
+    const posts: Record<string, unknown>[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
+      if (typeof init?.body === "string") posts.push(JSON.parse(init.body) as Record<string, unknown>);
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const factory = new Function(src.replace("export default function (pi)", "return function (pi)"))() as (pi: { on(name: string, fn: (ev: unknown, ctx: unknown) => unknown): void }) => void;
+      factory({ on: (name, fn) => handlers.set(name, fn) });
+      const extCtx = {
+        sessionManager: { getSessionId: () => sid, getSessionFile: () => "/tmp/s.jsonl", getCwd: () => "/work", getBranch: () => [] },
+        getContextUsage: () => ({ tokens: 40, contextWindow: 100, percent: 40 }),
+      };
+      expect(handlers.has("message_end")).toBe(false);
+      for (const name of ["session_start", "agent_settled", "session_compact", "session_shutdown"]) {
+        const handler = handlers.get(name);
+        expect(handler, name).toBeTypeOf("function");
+        await handler!({ reason: "startup", aborted: false }, extCtx);
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    expect(posts.map((p) => p.type).sort()).toEqual(["agent_settled", "session_compact", "session_shutdown", "session_start"]);
+    for (const post of posts) {
+      expect(post.contextUsage, String(post.type)).toMatchObject({ tokens: 40, contextWindow: 100 });
+      expect(post.sessionId).toBe(sid);
+    }
+    expect(posts.some((p) => p.type === "context_usage")).toBe(false);
   });
 
   it("installs, sweeps and removes extension files per session", () => {
@@ -193,14 +239,15 @@ describe("piContextUsage", () => {
     });
     expect(piContextUsage({ tokens: 0, contextWindow: 100000 })).toBeUndefined();
     expect(piContextUsage({ tokens: 5, contextWindow: 0 })).toBeUndefined();
-    expect(piContextUsageFromHook({ type: "context_usage", sessionId: "s1", tokens: 5, contextWindow: 10 })).toMatchObject({
-      cliSessionId: "s1",
-      usage: { totalTokens: 5, maxTokens: 10, percentage: 50 },
-    });
-    expect(piContextUsageFromHook({ type: "session_start", sessionId: "s1", contextUsage: { tokens: 5, contextWindow: 10 } })).toMatchObject({
-      cliSessionId: "s1",
-      usage: { totalTokens: 5, maxTokens: 10 },
-    });
-    expect(piContextUsageFromHook({ type: "context_usage", tokens: 5, contextWindow: 10 })).toBeUndefined();
+    // Only settled lifecycle events update the settled context map; an intermediate turn estimate is ignored.
+    for (const type of ["session_start", "agent_settled", "session_compact", "session_shutdown"]) {
+      expect(piContextUsageFromHook({ type, sessionId: "s1", contextUsage: { tokens: 5, contextWindow: 10 } }), type).toMatchObject({
+        cliSessionId: "s1",
+        usage: { totalTokens: 5, maxTokens: 10, percentage: 50 },
+      });
+    }
+    expect(piContextUsageFromHook({ type: "context_usage", sessionId: "s1", tokens: 5, contextWindow: 10 })).toBeUndefined();
+    expect(piContextUsageFromHook({ type: "session_start", sessionId: "s1", contextUsage: { tokens: 0, contextWindow: 10 } })).toBeUndefined();
+    expect(piContextUsageFromHook({ type: "session_start", contextUsage: { tokens: 5, contextWindow: 10 } })).toBeUndefined();
   });
 });
