@@ -1036,16 +1036,5 @@ export default {
   "tui.contextMeter.output": "Đầu ra {tokens}",
   "tui.contextMeter.cachedInput": "Đầu vào đã lưu đệm {tokens}",
   "tui.contextMeter.reasoning": "Suy luận {tokens}",
-  "tui.capabilityGaps": "Không khả dụng với {cli}",
-  "tui.capabilityGap.accountSwitch": "Đổi tài khoản Claude",
-  "tui.capabilityGap.configDialogs": "Hộp thoại cấu hình Claude (MCP, plugin, skill)",
-  "tui.capabilityGap.commitMessage": "Tạo nội dung commit",
-  "tui.capabilityGap.interactiveCommands": "Lệnh tương tác",
-  "tui.capabilityGap.imagePaste": "Dán ảnh",
-  "tui.capabilityGap.contextMeter": "Đồng hồ ngữ cảnh",
-  "tui.capabilityGap.permissionCard": "Thẻ quyền",
-  "tui.capabilityGap.continueInTui": "Tiếp tục trong TUI",
-  "tui.capabilityGap.subagents": "Tác nhân con",
-  "tui.capabilityGapGeneric": "Không khả dụng với CLI này",
 } satisfies Partial<Messages>;
 

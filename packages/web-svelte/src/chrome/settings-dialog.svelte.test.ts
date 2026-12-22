@@ -156,19 +156,6 @@ describe("Settings dialog", () => {
     await vi.waitFor(() => expect(q("settings-sessions-defaultCli")!.textContent).toContain("Codex"));
   });
 
-  it("the New sessions group lists the default CLI's capability gaps; Claude shows none (GH-54)", async () => {
-    const claude = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
-    claude.pick("sessions");
-    expect(claude.q("cli-gaps")).toBeNull();
-    app && unmount(app);
-    const codex = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
-    codex.pick("sessions");
-    await openSelect(codex.q("settings-sessions-defaultCli")!);
-    await pickItem(codex.q("settings-sessions-defaultCli-codex")!);
-    await vi.waitFor(() => expect(codex.q("cli-gaps")).not.toBeNull());
-    expect(codex.q("cli-gap-imagePaste")!.textContent).toContain("imagePaste is not supported by this CLI");
-  });
-
   it("shows the Codex account section: switch, add and remove a saved API key account", async () => {
     const { q, pick, calls } = await render({ cliCapabilities: { claude: TEST_CAPABILITIES, codex: TEST_CAPABILITIES } });
     pick("engines");

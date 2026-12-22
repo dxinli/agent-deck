@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { quote } from "../../src/tui-session/quote.ts";
-import { createTmuxAdapter, tmuxMissingMessage, TMUX_CONF, TMUX_SESSION_OPTS, type TmuxError, type TmuxRunner } from "../../src/tui-session/tmux.ts";
+import { createTmuxAdapter, tmuxConf, tmuxMissingMessage, TMUX_CONF, TMUX_SESSION_OPTS, type TmuxError, type TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { claudeStartCommand as startCommand } from "../../src/cli/claude.ts";
 
 
@@ -207,6 +207,10 @@ describe("tmux server config and session options (DESIGN section 7)", () => {
       expect(TMUX_CONF).toContain("set -g history-limit 10000");
       expect(TMUX_CONF).toContain('set -g default-terminal "xterm-256color"');
       expect(TMUX_CONF).toContain("set -g focus-events on");
+      expect(TMUX_CONF).toContain("set -g extended-keys on");
+      expect(tmuxConf(undefined)).toBe(TMUX_CONF);
+      expect(tmuxConf("tmux 3.4")).not.toContain("extended-keys-format");
+      expect(tmuxConf("tmux 3.5")).toContain("set -g extended-keys-format csi-u");
       const file = join(dir, "tmux.conf");
       const a = createTmuxAdapter({ socket: "/s", configFile: file, run: async () => ({ status: 0, stdout: "", stderr: "" }) });
       await a.ensureConfig();
@@ -217,6 +221,26 @@ describe("tmux server config and session options (DESIGN section 7)", () => {
       writeFileSync(file, "set -g status\n");
       await a.ensureConfig();
       expect(readFileSync(file, "utf8")).toBe(TMUX_CONF);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ensureConfig writes csi-u on tmux 3.5+ and applies the extended-key options to an already running server", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tui-conf-v-"));
+    try {
+      const calls: string[][] = [];
+      const run: TmuxRunner = async (argv) => {
+        calls.push(argv);
+        return argv[1] === "-V" ? { status: 0, stdout: "tmux 3.5\n", stderr: "" } : { status: 0, stdout: "", stderr: "" };
+      };
+      const file = join(dir, "tmux.conf");
+      const a = createTmuxAdapter({ socket: "/state/tmux.sock", configFile: file, run });
+      await a.ensureConfig();
+      expect(readFileSync(file, "utf8")).toBe(tmuxConf("tmux 3.5"));
+      const base = ["tmux", "-S", "/state/tmux.sock", "-f", file, "set", "-g"];
+      expect(calls).toContainEqual([...base, "extended-keys", "on"]);
+      expect(calls).toContainEqual([...base, "extended-keys-format", "csi-u"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

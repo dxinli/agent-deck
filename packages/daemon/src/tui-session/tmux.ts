@@ -53,12 +53,22 @@ const spawnRunner: TmuxRunner = (argv) =>
 /** The adapter's methods (DESIGN section 7 command table + the missing probe). */
 export type TmuxAdapter = ReturnType<typeof createTmuxAdapter>;
 
-/** The tmux server config (DESIGN section 7): written 0600 at `<configDir>/tmux.conf` when missing or different. */
+/** The tmux server config (DESIGN section 7): written 0600 at `<configDir>/tmux.conf` when missing or different.
+ *  `extended-keys` lets a TUI inside tmux tell modified Enter keys apart (Pi warns without it). tmux 3.5+ also takes
+ *  `extended-keys-format csi-u`; 3.2-3.4 rejects that option and uses xterm's modifyOtherKeys format instead. */
 export const TMUX_CONF = `set -s terminal-overrides ",xterm-256color:smcup@:rmcup@"
 set -g history-limit 10000
 set -g default-terminal "xterm-256color"
 set -g focus-events on
+set -g extended-keys on
 `;
+
+/** The server config for a tmux version banner (`tmux -V`): tmux 3.5+ adds the CSI-u extended-key format. */
+export const tmuxConf = (version?: string): string => {
+  const m = version ? /(\d+)\.(\d+)/.exec(version) : null;
+  const csiU = !!m && (Number(m[1]) > 3 || (Number(m[1]) === 3 && Number(m[2]) >= 5));
+  return csiU ? `${TMUX_CONF}set -g extended-keys-format csi-u\n` : TMUX_CONF;
+};
 
 /** The session options applied right after new-session and on every reconnect (DESIGN section 7): one set call, tmux
  *  server scope. `mouse on` is what makes a TUI that probes tmux (Codex) keep mouse capture on: with `mouse off` it
@@ -87,6 +97,15 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
   const run = o.run ?? spawnRunner;
   /** Every command addresses this daemon's server: socket, then config file. */
   const base = () => [bin, "-S", o.socket, ...(o.configFile ? ["-f", o.configFile] : [])];
+  /** tmux's version banner, read once for the config's version-dependent extended-keys format. */
+  let versionPromise: Promise<string | undefined> | undefined;
+  const tmuxVersion = () => {
+    versionPromise ??= run([bin, "-V"]).then(
+      (res) => (res.status === 0 ? res.stdout.trim() : undefined),
+      () => undefined,
+    );
+    return versionPromise;
+  };
   /** Runs one command word; a failed tmux run is a typed TmuxError, never a raw throw (handlers answer via r.fail). */
   const exec = async (words: string[]): Promise<string> => {
     const res = await run([...base(), ...words]);
@@ -126,13 +145,20 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     async setSessionOptions(name: string): Promise<void> {
       for (let i = 0; i < TMUX_SESSION_OPTS.length; i += 2) await exec(["set", "-g", TMUX_SESSION_OPTS[i]!, TMUX_SESSION_OPTS[i + 1]!]);
     },
-    /** Writes `<configDir>/tmux.conf` (0600) when missing or different; `-f` of every command needs it to exist. */
+    /** Writes `<configDir>/tmux.conf` (0600) when missing or different; `-f` of every command needs it to exist. A tmux
+     *  server that was already running keeps the config it started with, so the extended-key options are also applied to
+     *  it directly before a new session (no server yet or an old tmux that rejects an option: ignored; the file applies). */
     async ensureConfig(): Promise<void> {
-      const text = TMUX_CONF;
+      const text = tmuxConf(await tmuxVersion());
+      let same = false;
       try {
-        if (existsSync(o.configFile ?? "") && readFileSync(o.configFile!, "utf8") === text) return;
+        same = !!o.configFile && existsSync(o.configFile) && readFileSync(o.configFile, "utf8") === text;
       } catch {}
-      writeFileSync(o.configFile ?? "", text, { mode: 0o600 });
+      if (!same) writeFileSync(o.configFile ?? "", text, { mode: 0o600 });
+      try {
+        const res = await run([...base(), "set", "-g", "extended-keys", "on"]);
+        if (res.status === 0 && text !== TMUX_CONF) await run([...base(), "set", "-g", "extended-keys-format", "csi-u"]);
+      } catch {}
     },
     async unpipePane(name: string): Promise<void> {
       await exec(["pipe-pane", "-t", name]);

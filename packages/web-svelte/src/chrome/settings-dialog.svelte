@@ -30,7 +30,6 @@
   import BrowserLogsSection from "./browser-logs-settings.svelte";
   import ClaudeAccountSection from "./claude-account-settings.svelte";
   import CodexAccountSection from "./codex-account-settings.svelte";
-  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import GuideSection from "./guide-settings.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
   import JiraSection from "./jira-settings.svelte";
@@ -101,7 +100,7 @@
   const overrides = $derived(project ? overridesOf(settings?.projects?.overrides, { [project.cwd]: side }, project.cwd) : {});
   const overriddenIn = $derived(overriddenRows(overrides));
   const openProject = $derived(project ? onProjectSettings : undefined);
-  // GH-54: the gap note under the default CLI select names what the chosen CLI lacks; Claude settings stay unchanged.
+  // The default CLI selects the CLI whose capabilities gate the Claude-only sections below.
   const defaultCliNow = $derived<CliName>(isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
   // GH-54: the Claude account section follows the effective CLI (the shown Project's `cli` override, else the global
   // default): a CLI whose table lacks `accountSwitch` hides the section behind a reason line.
@@ -398,7 +397,6 @@
       {:else if selected.id === "sessions"}
         {@render loading()}
         {@render daemonSection(SECTIONS.sessions)}
-        <CliCapabilityGaps cli={defaultCliNow} capabilities={cliCapabilities?.[defaultCliNow]} />
       {:else if selected.id === "engines"}
         {#if settings}
           {#if project && overrides.account !== undefined && side === LOCAL_SIDE}<OverriddenMarker id="settings-account-overridden" onOpen={openProject} />{/if}

@@ -196,11 +196,25 @@
       }
     }
   };
-  const filesOf = (dt: DataTransfer | null) => (dt ? [...dt.files] : []);
+  const filesOf = (dt: DataTransfer | null) => {
+    if (!dt) return [];
+    const files = dt.files ? Array.from(dt.files) : [];
+    if (files.length) return files;
+    // Some browsers expose a copied image only as a clipboard item, not a file.
+    return dt.items
+      ? Array.from(dt.items)
+          .filter((i) => i.kind === "file")
+          .map((i) => i.getAsFile())
+          .filter((f): f is File => !!f)
+      : [];
+  };
+  /** Capture phase: xterm's own paste listener on its textarea stops propagation (text-only paste), so a bubble-phase
+   *  handler on this wrapper never sees a paste from inside the terminal. A text-only paste stays xterm's own. */
   const onpaste = (e: ClipboardEvent) => {
     const files = filesOf(e.clipboardData);
     if (!files.length) return; // a text paste stays xterm's own (bracketed paste)
     e.preventDefault();
+    e.stopPropagation();
     void attachFiles(files);
   };
   const ondragover = (e: DragEvent) => {
@@ -290,7 +304,7 @@
   </div>
 {:else}
 <div class="relative flex min-h-0 flex-1">
-  <div class="flex min-w-0 flex-1 flex-col" role="presentation" {onpaste} {ondragover} {ondrop}>
+  <div class="flex min-w-0 flex-1 flex-col" role="presentation" onpastecapture={onpaste} {ondragover} {ondrop}>
     <TerminalView
       {status}
       {connectionEpoch}

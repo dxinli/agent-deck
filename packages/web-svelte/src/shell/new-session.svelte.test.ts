@@ -5,7 +5,6 @@ import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import NewSessionTab from "@/composer/new-session-tab.svelte";
 import { clearDrafts } from "@web/drafts.ts";
-import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import { openSelect, pickItem } from "@/chrome/settings-test-utils.svelte";
 
 Element.prototype.scrollIntoView ??= () => {};
@@ -170,21 +169,6 @@ describe("CLI picker", () => {
     await rerender({ cwd: "/p/b", defaultCli: "claude" });
     await rerender({ cwd: "/p/b", defaultCli: "codex" });
     expect(byTestId("tui-launch-cli")!.textContent).toContain("Codex");
-  });
-
-  it("lists the chosen CLI's capability gaps with their reasons, and none for a CLI that supports everything (GH-54)", async () => {
-    const { byTestId } = await render({ cliCapabilities: TEST_CLI_CAPABILITIES });
-    // Claude has every capability: no gap note.
-    expect(byTestId("cli-gaps")).toBeNull();
-    await act(async () => openSelect(byTestId("tui-launch-cli")!));
-    await act(async () => pickItem(byTestId("tui-launch-cli-codex")!));
-    const gaps = byTestId("cli-gaps")!;
-    expect(gaps).not.toBeNull();
-    expect(gaps.textContent).toContain("Not available with Codex");
-    for (const key of ["accountSwitch", "configDialogs", "commitMessage", "interactiveCommands", "imagePaste", "contextMeter"]) {
-      expect(gaps.querySelector(`[data-testid="cli-gap-${key}"]`), key).not.toBeNull();
-    }
-    expect(gaps.querySelector('[data-testid="cli-gap-configDialogs"]')!.textContent).toContain("configDialogs is not supported by this CLI");
   });
 });
 

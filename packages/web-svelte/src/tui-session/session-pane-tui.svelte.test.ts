@@ -1519,7 +1519,6 @@ describe("A5 exited sessions never attach", () => {
     expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeFalsy();
     expect(el.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
     expect(el.querySelector('[data-testid="tui-external-readonly-notice"]')?.textContent).toContain("read-only");
-    expect(el.querySelector('[data-testid="cli-gap-continueInTui"]')?.textContent).toContain("no holder probe");
   });
 
   it("an exited external Pi conversation whose holder probe is available offers Continue in TUI", async () => {
@@ -1588,7 +1587,7 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
     expect(onUpload).not.toHaveBeenCalled();
   });
 
-  it("a session whose CLI lacks image paste takes no pasted or dropped file and has no [Image #N] preview (GH-54)", async () => {
+  it("a session whose CLI lacks image paste takes no pasted or dropped file (GH-54)", async () => {
     const onUpload = vi.fn(async () => "/u/x.png");
     const c = fakeClient();
     const codex = { ...session, cli: "codex" as const, capabilities: TEST_GAP_CAPABILITIES };
@@ -1599,17 +1598,13 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
     await flush();
     expect(onUpload).not.toHaveBeenCalled();
     expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
-    // The header lists the gaps with their reasons.
-    expect(el.querySelector('[data-testid="cli-gaps"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("imagePaste is not supported by this CLI");
   });
 
-  it("a Claude session shows no gap note and keeps file paste (GH-54)", async () => {
+  it("a Claude session keeps file paste (GH-54)", async () => {
     const onUpload = vi.fn(async () => "/u/x.png");
     const c = fakeClient();
     await render(c, "connected", true, { state: "running" }, { onUpload });
     await flush();
-    expect(el.querySelector('[data-testid="cli-gaps"]')).toBeNull();
     await act(async () => pane().dispatchEvent(event("paste", file())));
     await flush();
     expect(onUpload).toHaveBeenCalledTimes(1);
@@ -1698,6 +1693,20 @@ describe("Pi image paste attaches through the daemon bridge", () => {
     expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
   });
 
+  it("a paste on xterm's hidden textarea is caught before xterm's own paste handler stops propagation", async () => {
+    const onUpload = vi.fn(async () => "/uploads/session-1/textarea.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: piPasteSession, onUpload });
+    await flush();
+    const ta = el.querySelector<HTMLTextAreaElement>("textarea.xterm-helper-textarea")!;
+    // xterm's paste listener on its textarea stops propagation and only pastes text; the pane must see the paste first.
+    ta.addEventListener("paste", (e) => e.stopPropagation());
+    await act(async () => ta.dispatchEvent(event("paste", file("textarea.png"))));
+    await flush();
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ name: "textarea.png" }));
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/session-1/textarea.png" });
+  });
+
   it("a Pi session shows the daemon's validation error without sending terminal input", async () => {
     const onUpload = vi.fn(async () => "/uploads/session-1/anim.png");
     const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => Promise.reject(new Error("Pi can only attach PNG, JPEG, GIF or WebP images: fake.png")) });
@@ -1710,7 +1719,7 @@ describe("Pi image paste attaches through the daemon bridge", () => {
     expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("Pi can only attach PNG, JPEG, GIF or WebP images");
   });
 
-  it("a Pi session with the imagePaste capability gap blocks paste/drop and shows the gap reason", async () => {
+  it("a Pi session with the imagePaste capability gap blocks paste/drop", async () => {
     const onUpload = vi.fn(async () => "/uploads/session-1/shot.png");
     const c = fakeClient();
     await render(c, "connected", true, { state: "running" }, { s: piGapSession, onUpload });
@@ -1720,7 +1729,6 @@ describe("Pi image paste attaches through the daemon bridge", () => {
     await flush();
     expect(onUpload).not.toHaveBeenCalled();
     expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
-    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("Pi image attach needs Pi >= 1.11.0 on this platform.");
   });
 });
 

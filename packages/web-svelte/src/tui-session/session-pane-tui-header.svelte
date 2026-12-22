@@ -5,7 +5,6 @@
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
   import CliMarker from "@/components/app/cli-marker.svelte";
-  import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import ContextMeter from "./context-meter.svelte";
@@ -60,7 +59,6 @@
       <TriangleAlertIcon class="size-4" aria-hidden="true" />
     </span>
   {/if}
-  <CliCapabilityGaps cli={session.cli} capabilities={session.capabilities} compact />
   {#if error}
     <span class="min-w-0 truncate text-xs text-destructive" title={error} data-testid="tui-session-error">{error}</span>
   {/if}
