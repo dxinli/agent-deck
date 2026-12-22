@@ -79,8 +79,9 @@
     onCtrlConsumed?: () => void;
     /** Shift+Enter sends ESC CR (the CLI's newline sequence) instead of a plain Enter (Enter submits). */
     shiftEnterNewline?: boolean;
-    /** `[Image #N]` preview: resolves the paste number to a viewable image URL (undefined: no preview); absent: plain text. */
-    imageSrc?: (n: number) => Promise<string | undefined>;
+    /** `[Image #N]` preview: resolves the paste number (and its 0-based occurrence among markers of that number) to a
+     *  viewable image URL (undefined: no preview); absent: plain text. */
+    imageSrc?: (n: number, occurrence?: number) => Promise<string | undefined>;
   }
   let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
@@ -108,32 +109,33 @@
   // TUI `[Image #N]` previews: an underline over each visible placeholder, a hover thumbnail after 150 ms and a click lightbox.
   type ImageBox = { key: string; n: number; left: number; top: number; width: number; height: number };
   let imageBoxes = $state.raw<ImageBox[]>([]);
-  let hoveredImage = $state.raw<{ n: number; box: ImageBox }>();
+  let hoveredImage = $state.raw<{ n: number; occurrence: number; box: ImageBox }>();
   let thumb = $state.raw<{ n: number; url: string; left: number; top: number; above: boolean }>();
   let lightbox = $state.raw<{ n: number; url: string }>();
-  const imageUrls = new Map<number, Promise<string | undefined>>();
+  const imageUrls = new Map<string, Promise<string | undefined>>();
   let imageTimer: ReturnType<typeof setTimeout> | undefined;
   let imageSeq = 0;
   let imageFrame = 0;
   let pointerDown: { x: number; y: number; hadSel: boolean } | undefined;
   const IMAGE_HOVER_MS = 150;
   const IMAGE_CARD_W = 208;
-  const resolveImage = (n: number): Promise<string | undefined> => {
+  const resolveImage = (n: number, occurrence: number): Promise<string | undefined> => {
     const fn = imageSrc;
     if (!fn) return Promise.resolve(undefined);
-    let p = imageUrls.get(n);
+    const key = `${n}:${occurrence}`;
+    let p = imageUrls.get(key);
     if (!p) {
-      p = fn(n).then(
+      p = fn(n, occurrence).then(
         (url) => {
-          if (!url) imageUrls.delete(n);
+          if (!url) imageUrls.delete(key);
           return url || undefined;
         },
         () => {
-          imageUrls.delete(n);
+          imageUrls.delete(key);
           return undefined;
         },
       );
-      imageUrls.set(n, p);
+      imageUrls.set(key, p);
     }
     return p;
   };
@@ -159,6 +161,19 @@
       cells.push({ chars, width: cell?.getWidth() ?? 1 });
     }
     return hasChars ? imageLineFromCells(cells) : lineText(tm, y);
+  };
+  /** 0-based occurrence of this marker among `[Image #N]` markers of the same number in the terminal buffer, in line
+   *  order: Codex resets marker numbers per prompt, so turn order disambiguates reused numbers. */
+  const markerOccurrence = (tm: Terminal, y: number, link: TerminalImageLink): number => {
+    let occurrence = 0;
+    for (let lineY = 0; lineY <= y; lineY++) {
+      for (const other of imageLinksOnLine(imageLine(tm, lineY))) {
+        if (other.n !== link.n) continue;
+        if (lineY === y && other.start === link.start && other.end === link.end) return occurrence;
+        occurrence++;
+      }
+    }
+    return occurrence;
   };
   const refreshImageBoxes = () => {
     const tm = term?.t;
@@ -208,7 +223,7 @@
       refreshImageBoxes();
     });
   };
-  const imageAtPoint = (clientX: number, clientY: number): { n: number; box: ImageBox } | undefined => {
+  const imageAtPoint = (clientX: number, clientY: number): { n: number; occurrence: number; box: ImageBox } | undefined => {
     const tm = term?.t;
     const screen = box?.querySelector(".xterm-screen")?.getBoundingClientRect();
     const host = wrap?.getBoundingClientRect();
@@ -222,7 +237,7 @@
     const cw = screen.width / tm.cols;
     const ch = screen.height / tm.rows;
     const linkBox: ImageBox = { key: `${y}:${link.start}:${link.n}`, n: link.n, left: screen.left - host.left + link.start * cw, top: screen.top - host.top + row * ch, width: (link.end - link.start) * cw, height: ch };
-    return { n: link.n, box: linkBox };
+    return { n: link.n, occurrence: markerOccurrence(tm, y, link), box: linkBox };
   };
   const clearThumb = () => {
     clearTimeout(imageTimer);
@@ -243,7 +258,7 @@
     clearTimeout(imageTimer);
     const seq = ++imageSeq;
     imageTimer = setTimeout(async () => {
-      const url = await resolveImage(hit.n);
+      const url = await resolveImage(hit.n, hit.occurrence);
       if (seq !== imageSeq || !url) return;
       const hostRect = wrap?.getBoundingClientRect();
       if (!hostRect) return;
@@ -258,8 +273,8 @@
     hoveredImage = undefined;
     clearThumb();
   };
-  const openImage = async (n: number) => {
-    const url = await resolveImage(n);
+  const openImage = async (n: number, occurrence: number) => {
+    const url = await resolveImage(n, occurrence);
     if (url) lightbox = { n, url };
   };
   const onImagePointerDown = (e: PointerEvent) => {
@@ -274,7 +289,7 @@
     // A drag that selected text is not a click on the placeholder.
     if (!down.hadSel && term?.t.hasSelection()) return;
     const hit = imageAtPoint(e.clientX, e.clientY);
-    if (hit) void openImage(hit.n);
+    if (hit) void openImage(hit.n, hit.occurrence);
   };
 
   /** Rect of the cell `pos` (buffer coordinates) in the screen, undefined when its row is not visible. */

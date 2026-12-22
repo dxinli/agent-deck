@@ -39,8 +39,8 @@
     ensure?: boolean;
     onEnsured?: () => void;
     onTerminals?: (n: number) => void;
-    /** A level: start the CLI login terminal once the list loaded (true = the default/Claude login, or a CLI id; a request made before this mounted is not lost). */
-    login?: true | CliName;
+    /** A level: start the named CLI's login terminal once the list loaded (a request made before this mounted is not lost). */
+    login?: CliName;
     onLoginStarted?: () => void;
     /** A level: type this command in the active shell and press Enter once the list loaded (a shell starts if there is none). `n` tells equal commands apart. */
     run?: { command: string; n: number };
@@ -77,12 +77,14 @@
   // Bumped by a click on the tab already selected: its shell takes the focus again.
   let focusTick = $state(0);
 
-  const create = async (focus = true, asLogin?: true | CliName) => {
+  const create = async (focus = true, asLogin?: CliName) => {
     error = undefined;
     focusShell.current = focus;
     try {
-      // The size is fixed by the view's fit right after it attaches.
-      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...(asLogin && { login: asLogin }) });
+      // The size is fixed by the view's fit right after it attaches. `login: true` is the legacy Claude wire value an
+      // older daemon accepts; newer daemons also accept the CLI id.
+      const login: true | CliName | undefined = asLogin === undefined ? undefined : asLogin === "claude" ? true : asLogin;
+      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...(login !== undefined && { login }) });
       terminals = [...terminals, terminal];
       activeId = terminal.id;
     } catch (e) {

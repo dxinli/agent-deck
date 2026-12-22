@@ -193,7 +193,7 @@ function fakeClient(running: { id: string; title: string; cwd?: string }[] = [],
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
-const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: true | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
+const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: "claude" | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
   act(async () => root.render(TerminalPanel, { client: client, status: status, cwd: "/p", onEmpty: onEmpty, ...extra }));
 
 it("opens Terminal 1 in the project when none runs and an open is requested (ensure), streams its output and sends typed input", async () => {
@@ -213,12 +213,13 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
 });
 
-it.each([true, "codex"] as const)("a login request %j starts the CLI login terminal with that variant and focuses it", async (login) => {
+it.each(["claude", "codex"] as const)("a login request %j starts the CLI login terminal with that variant and focuses it", async (login) => {
   const client = fakeClient();
   const onLoginStarted = vi.fn();
   await render(client, "connected", () => {}, { login, onLoginStarted });
   await flush();
-  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p", cols: 80, rows: 24, login }));
+  // Claude keeps the legacy `login: true` wire value so an older daemon accepts it; Codex sends its CLI id.
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p", cols: 80, rows: 24, login: login === "claude" ? true : "codex" }));
   expect(onLoginStarted).toHaveBeenCalledTimes(1);
   expect(tabs()).toEqual([login === "codex" ? "Codex login" : "Claude login"]);
   expect(xterm.all[0]!.focused).toBeGreaterThan(0);

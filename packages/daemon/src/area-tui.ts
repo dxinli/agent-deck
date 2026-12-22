@@ -88,7 +88,7 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     /** The pasted image of a `[Image #N]` placeholder: the manager resolves the CLI's file of this session and N; the
      *  media nonce serves it like fs.media. A missing file is `not_found`; the client treats any failure as no preview. */
     "tui.image": async (msg, r) => {
-      const found = tui.image(msg.sessionId, msg.n);
+      const found = tui.image(msg.sessionId, msg.n, msg.occurrence);
       if ("code" in found) return r.fail(found.code, found.message);
       try {
         const st = statSync(found.path);

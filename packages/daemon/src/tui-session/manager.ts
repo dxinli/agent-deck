@@ -4,8 +4,8 @@
 // reality once, never blocking `listen`, and never attaching or resuming (A1 step 4); `restart()` starts an exited
 // session again from transcript reality (Q4/Q5); a 30 s drift poll re-reconciles a `/clear` inside the TUI.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, rmSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CliName, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptResult } from "@claude-ui/protocol";
 import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@claude-ui/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
@@ -58,6 +58,8 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   hookBase?: () => string | undefined;
   /** M2: the per-session settings folder (default `<stateDir>/settings`). */
   hooksDir?: string;
+  /** The daemon uploads parent (`<parent>/<sessionId>/u-XXXXXX/<file>`): the only folder `tui.imagePaste` accepts from (C9). */
+  uploadRoot?: string;
   /** M2: the no-accepted-hook health window (default 20 s; tests shorten it). */
   hookHealthMs?: number;
   /** M2: the display-only permission card's TTL (default 5 s, matching the CLI's PermissionRequest HTTP timeout). */
@@ -164,11 +166,12 @@ export type TuiManager = {
   transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure>;
   /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<cliSessionId>/images/<N>.<ext>`,
    *  its canonical path and its images folder. Errors: `session_not_found`, `bad_request` (n), `not_found`. */
-  image(sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure;
-  /** Attaches an uploaded image to a running Session's prompt through its CLI adapter (`tui.imagePaste`): the adapter
-   *  validates and formats the path, then the manager writes it to the Attach PTY (C3). Any failure returns before
-   *  writing, leaving the prompt text unchanged. Errors: `session_not_found`, `bad_request`, `not_running`, adapter
-   *  errors (`image_unsupported`), `pty_write_failed`, `input_backlog`. */
+  image(sessionId: string, n: number, occurrence?: number): { path: string; root: string } | TuiManagerFailure;
+  /** Attaches an uploaded image to a running Session's prompt through its CLI adapter (`tui.imagePaste`): the path must
+   *  be inside this Session's uploads folder (C9), the adapter validates/formats it, then the manager writes it to the
+   *  Attach PTY (C3). Any failure returns before writing, leaving the prompt text unchanged. Errors: `session_not_found`,
+   *  `bad_request`, `path_not_allowed`, `not_running`, adapter errors (`image_unsupported`), `pty_write_failed`,
+   *  `input_backlog`. */
   attachImage(sessionId: string, path: string): TuiManagerFailure | undefined;
   /** M2: after `listen`, re-inject every record's settings with the real port and sweep orphan files. */
   hooksReady(): void;
@@ -303,14 +306,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** Re-reads the adapter's optional hook-trust metadata (read-only; never trusts hooks). Pending is surfaced only. */
   const refreshHookTrust = (r: TuiRecord) => {
-    const trust = adapterOf(r.cli).hooks.trustStatus;
-    let status: ReturnType<NonNullable<typeof trust>> | undefined;
+    const trust = adapterOf(r.cli).hooks.trustPending;
+    let pending = false;
     if (trust) {
       try {
-        status = trust({ hooksDir });
+        pending = trust({ hooksDir });
       } catch {}
     }
-    r.hookTrust = status === "pending" ? "pending" : undefined;
+    r.hookTrust = pending ? "pending" : undefined;
   };
 
   /** Marks the channel healthy on the first accepted hook; a later missing event cannot silently keep it "ok". */
@@ -435,11 +438,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     } catch {}
   };
 
-  /** Switches a record to another conversation of its own (a `/clear` or `/new`, or a `continued-in` fork): the old file
-   *  path/stamp is dropped and a title taken from the old conversation goes back to the folder name until the new one
-   *  names it. */
-  const adoptConversation = (rec: TuiRecord, cliSessionId: string, event: string) => {
-    const old = rec.cliSessionId;
+  /** Re-points a record at another conversation of its own: drops the old transcript path/stamp, refreshes discovery
+   *  and resets a title taken from the old conversation back to the folder name (a user title survives). Returns
+   *  whether a title was reset (the caller broadcasts `sessions.changed`). */
+  const resetConversation = (rec: TuiRecord, cliSessionId: string): boolean => {
     rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
@@ -447,6 +449,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
     rec.titleAdopted = false;
     if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
+    return hadAdoptedTitle;
+  };
+
+  /** Switches a record to another conversation of its own (a `/clear` or `/new`, or a `continued-in` fork): the old file
+   *  path/stamp is dropped and a title taken from the old conversation goes back to the folder name until the new one
+   *  names it. */
+  const adoptConversation = (rec: TuiRecord, cliSessionId: string, event: string) => {
+    const old = rec.cliSessionId;
+    const hadAdoptedTitle = resetConversation(rec, cliSessionId);
     commit();
     broadcast({ type: "transcript.changed", sessionId: rec.sessionId });
     if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
@@ -635,17 +646,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (adapterOf(r.cli).isSessionId(id) && !owner && id !== r.cliSessionId) {
         // A title that came from the previous conversation must not stick: the row goes back to its folder name until
         // the new conversation's first prompt names it. A user title (M3) survives the /clear and /new.
-        const hadAdoptedTitle = !r.userTitle && (r.titleAdopted || r.name !== defaultName(r.cwd));
-        r.cliSessionId = id;
-        r.transcriptPath = undefined;
-        r.transcriptStamp = undefined;
-        refreshDiscoverSnapshot(r);
-        r.titleAdopted = false;
+        const hadAdoptedTitle = resetConversation(r, id);
         conversationChanged = true;
-        if (hadAdoptedTitle) {
-          r.name = defaultName(r.cwd);
-          broadcast({ type: "sessions.changed" });
-        }
+        if (hadAdoptedTitle) broadcast({ type: "sessions.changed" });
         commit();
       }
     }
@@ -1996,23 +1999,53 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
 
   /** The pasted image file of one record's conversation: the adapter resolves and validates the CLI's private temp
    *  folder; the caller streams it through its media nonce. */
-  const imageOf = (sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure => {
+  const imageOf = (sessionId: string, n: number, occurrence?: number): { path: string; root: string } | TuiManagerFailure => {
     if (!Number.isInteger(n) || n < 1 || n > 1_000_000) return { code: "bad_request", message: "n must be a positive integer" };
+    if (occurrence !== undefined && (!Number.isInteger(occurrence) || occurrence < 0 || occurrence > 1_000_000)) return { code: "bad_request", message: "occurrence must be a non-negative integer" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    const found = adapterOf(rec.cli).findImage(rec.cwd, rec.cliSessionId, n);
+    const found = adapterOf(rec.cli).findImage(rec.cwd, rec.cliSessionId, n, occurrence);
     return found ?? { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
   };
 
-  /** Attaches an uploaded image to a running Session's prompt (`tui.imagePaste`): validate/format through the CLI
-   *  adapter first, then write the reference through the Attach PTY (C3). A failure never writes, so the prompt stays. */
+  /** True when `file` is strictly inside `dir` (not `dir` itself). */
+  const insideDir = (file: string, dir: string): boolean => {
+    const rel = relative(dir, file);
+    return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  };
+
+  /** The canonical path of an uploaded file of this Session (`<uploadRoot>/<sessionId>/...`), or undefined when the
+   *  path escapes that folder, is a symlink, or the uploads root is not configured (C9 allowlist). */
+  const uploadedFileOf = (sessionId: string, path: string): string | undefined => {
+    if (!o.uploadRoot) return undefined;
+    try {
+      const parentReal = realpathSync(o.uploadRoot);
+      const sessionDir = join(parentReal, sessionId);
+      const st = lstatSync(sessionDir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return undefined;
+      const sessionReal = realpathSync(sessionDir);
+      if (!insideDir(sessionReal, parentReal)) return undefined;
+      const file = lstatSync(path);
+      if (file.isSymbolicLink() || !file.isFile()) return undefined;
+      const fileReal = realpathSync(path);
+      return insideDir(fileReal, sessionReal) ? fileReal : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** Attaches an uploaded image to a running Session's prompt (`tui.imagePaste`): the path must be one of this
+   *  Session's uploads (C9), validated/formatted through the CLI adapter, then written through the Attach PTY (C3). A
+   *  failure never writes, so the prompt stays. */
   const attachImage = (sessionId: string, path: string): TuiManagerFailure | undefined => {
     if (typeof path !== "string" || !path || path.length > 4096) return { code: "bad_request", message: "path must be a non-empty string" };
+    if (!isAbsolute(path)) return { code: "bad_request", message: "image path must be an absolute path" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     const a = adapterOf(rec.cli);
     if (!a.attachImage) return { code: "bad_request", message: "this CLI does not attach images through the daemon" };
     if (rec.state !== "running" || !rec.runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    if (!uploadedFileOf(sessionId, path)) return { code: "path_not_allowed", message: "image path is not one of this Session's uploads" };
     const prepared = a.attachImage(path);
     if ("code" in prepared) return prepared;
     const err = rec.runtime.write(prepared.input);

@@ -5,16 +5,7 @@
 // the callers' existing fallbacks rather than throwing into the session list.
 import { closeSync, createReadStream, openSync, readFileSync, readSync, statSync } from "node:fs";
 import * as zlib from "node:zlib";
-import {
-  FILE_STOP,
-  parseJsonlLine,
-  STREAM_CHUNK_BYTES,
-  STREAM_SLICE_MS,
-  streamJsonl,
-  type StreamLine,
-  type StreamRowResult,
-  type StreamStats,
-} from "./tui-hooks/transcript-stream.ts";
+import { createJsonlLineSource, STREAM_CHUNK_BYTES, STREAM_SLICE_MS, streamJsonl, type StreamLine, type StreamRowResult, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
 /** Hard cap on decompressed bytes streamed from one compressed rollout (decompression-bomb guard). */
 export const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
@@ -22,9 +13,6 @@ export const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
 export const MAX_DECOMPRESSED_LINE_BYTES = 16 * 1024 * 1024;
 /** Default bounded decompressed prefix for metadata/first-prompt reads (matches the plain JSONL prefix cap). */
 export const ROLLOUT_PREFIX_BYTES = 2 * 1024 * 1024;
-const CLOCK_EVERY = 64;
-const tick = () => new Promise<void>((r) => setImmediate(r));
-
 /** True for a compressed Codex rollout filename (`.jsonl.zst`). */
 export const isCompressedRollout = (file: string): boolean => file.toLowerCase().endsWith(".jsonl.zst");
 
@@ -143,80 +131,25 @@ export async function streamRolloutJsonl(
   const zs = make();
   rs.on("error", (e) => zs.destroy(e));
   rs.pipe(zs);
-  let pos = 0;
-  let committed = 0;
-  let pending: Buffer | undefined;
-  let pendingStart = 0;
-  let skipping = false;
-  let trailingRow = false;
-  let stopped = false;
-  let t = performance.now();
-  let clocked = 0;
-  const emit = (line: Buffer, start: number, end: number): boolean => {
-    const parsed = parseJsonlLine(line);
-    if (!parsed.ok) return false;
-    if (onRow({ row: parsed.row, start, end }) === FILE_STOP) {
-      stopped = true;
-      return true;
-    }
-    return false;
-  };
+  const source = createJsonlLineSource({ start: 0, maxLineBytes: maxLine, sliceMs, onRow });
+  let capped = false;
   try {
-    outer: for await (const raw of zs) {
-      if (stopped) break;
+    for await (const raw of zs) {
+      if (source.stopped) break;
       let chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
-      if (pos + chunk.length > maxBytes) {
-        chunk = chunk.subarray(0, Math.max(0, maxBytes - pos));
-        stopped = true;
+      if (source.end + chunk.length > maxBytes) {
+        chunk = chunk.subarray(0, Math.max(0, maxBytes - source.end));
+        capped = true;
       }
-      const chunkStart = pos;
-      pos += chunk.length;
-      let cursor = 0;
-      while (cursor < chunk.length) {
-        const nl = chunk.indexOf(10, cursor);
-        if (nl < 0) {
-          if (!skipping) {
-            const part = chunk.subarray(cursor, chunk.length);
-            if (pending) {
-              if (pending.length + part.length > maxLine) {
-                pending = undefined;
-                skipping = true;
-              } else pending = Buffer.concat([pending, part]);
-            } else {
-              pending = Buffer.from(part);
-              pendingStart = chunkStart + cursor;
-            }
-          }
-          break;
-        }
-        const lineStart = pending ? pendingStart : chunkStart + cursor;
-        let line: Buffer | undefined;
-        if (!skipping) {
-          line = pending ? Buffer.concat([pending, chunk.subarray(cursor, nl)]) : chunk.subarray(cursor, nl);
-          if (line.length > maxLine) line = undefined;
-        }
-        pending = undefined;
-        skipping = false;
-        committed = chunkStart + nl + 1;
-        if (line && emit(line, lineStart, committed)) break outer;
-        cursor = nl + 1;
-        if (sliceMs > 0 && ++clocked >= CLOCK_EVERY) {
-          clocked = 0;
-          if (performance.now() - t > sliceMs) {
-            await tick();
-            t = performance.now();
-          }
-        }
-      }
-      if (stopped) break;
+      if (chunk.length && (await source.push(chunk))) break;
+      if (capped || source.stopped) break;
     }
   } finally {
     rs.destroy();
     zs.destroy();
   }
-  if (!stopped && pending && pending.length && !skipping && pending.length <= maxLine) {
-    trailingRow = emit(pending, pendingStart, pos);
-    if (stopped) trailingRow = false;
-  }
-  return { committed, end: pos, size: st.size, mtimeMs: st.mtimeMs, ino: Number(st.ino ?? 0), trailingRow: trailingRow && !stopped, stopped };
+  let trailing = false;
+  if (!capped && !source.stopped) trailing = source.finish().trailingRow;
+  const stopped = capped || source.stopped;
+  return { committed: source.committed, end: source.end, size: st.size, mtimeMs: st.mtimeMs, ino: Number(st.ino ?? 0), trailingRow: trailing && !stopped, stopped };
 }

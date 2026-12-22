@@ -211,8 +211,6 @@ const stripHooksDoc = (codexHome: string, script: string) => {
   writeAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, false);
 };
 
-export type CodexHookTrust = "pending" | "trusted" | "unknown";
-
 const snakeEvent = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 /** Parses the `[hooks.state."<key>"]` tables of config.toml (read-only, no writes); undefined on a malformed header. */
@@ -256,25 +254,25 @@ const splitTrustKey = (raw: string): { file: string; event: string; group: numbe
 };
 
 /**
- * Read-only check whether Codex still awaits the first trust confirmation for our static handlers: pending when
+ * Read-only check whether Codex still awaits the first trust confirmation for our static handlers: true when
  * `$CODEX_HOME/hooks.json` holds ours but `config.toml` has no trusted_hash for every one of their
- * `hooks.state."<hooks.json>:<event>:<group>:<index>"` tables, trusted when all are present, unknown when the inputs
- * are missing/unreadable/malformed. Never writes config.toml and never trusts or bypasses anything.
+ * `hooks.state."<hooks.json>:<event>:<group>:<index>"` tables; false when all are present or the inputs are
+ * missing/unreadable/malformed (generic degraded guidance). Never writes config.toml and never trusts or bypasses anything.
  */
-export function codexHookTrustStatus(codexHome: string, script: string): CodexHookTrust {
+export function codexHooksPendingTrust(codexHome: string, script: string): boolean {
   const hooksFile = join(codexHome, "hooks.json");
   let doc: HooksDoc;
   try {
     ({ doc } = readHooksDoc(hooksFile));
   } catch {
-    return "unknown";
+    return false;
   }
   const hooks = doc.hooks;
-  if (!hooks) return "unknown";
+  if (!hooks) return false;
   const positions: { event: string; group: number; index: number }[] = [];
   for (const event of CODEX_HOOK_EVENTS) {
     const groups = hooks[event];
-    if (!Array.isArray(groups)) return "unknown";
+    if (!Array.isArray(groups)) return false;
     let found: { event: string; group: number; index: number } | undefined;
     for (let gi = 0; gi < groups.length && !found; gi++) {
       const handlers = groups[gi]?.hooks;
@@ -287,17 +285,17 @@ export function codexHookTrustStatus(codexHome: string, script: string): CodexHo
         }
       }
     }
-    if (!found) return "unknown";
+    if (!found) return false;
     positions.push(found);
   }
   let toml: string;
   try {
     toml = readFileSync(join(codexHome, "config.toml"), "utf8");
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "pending" : "unknown";
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
   }
   const entries = parseTrustEntries(toml);
-  if (!entries) return "unknown";
+  if (!entries) return false;
   const hooksReal = resolve(hooksFile);
   const trusted = new Set<string>();
   for (const [rawKey, hash] of entries) {
@@ -312,7 +310,7 @@ export function codexHookTrustStatus(codexHome: string, script: string): CodexHo
     }
     if (same) trusted.add(`${p.event}:${p.group}:${p.index}`);
   }
-  return positions.every((p) => trusted.has(`${p.event}:${p.group}:${p.index}`)) ? "trusted" : "pending";
+  return !positions.every((p) => trusted.has(`${p.event}:${p.group}:${p.index}`));
 }
 
 const markerFile = (hooksDir: string, sessionId: string) => join(hooksDir, `codex-${sessionId}.json`);

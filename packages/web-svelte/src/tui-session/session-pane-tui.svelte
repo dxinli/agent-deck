@@ -65,26 +65,29 @@
   /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
   let transcriptOpen = $state(false);
   /** The latest context usage shared by the header and Transcript panel. Queried (tui.context) only while this pane is
-   *  on screen and connected, on Session switch and on every transcript.changed tick; hidden tabs never query. */
+   *  on screen, connected and the CLI's capability table offers a session-scoped context query (Codex); Claude Sessions
+   *  and older daemons send no extra request. Hidden tabs never query. */
   let contextUsage = $state<ContextUsage>();
-  /** false after an older daemon rejects tui.context (unknown_type): the header hides the meter, the panel keeps its own. */
+  /** false after a daemon that advertises the query rejects tui.context (unknown_type), or an older daemon has no flag. */
   let contextSupported = $state(true);
+  const contextQuery = $derived(s.capabilities?.contextMeter?.contextMeterQuery === true);
   let contextFor = "";
   let contextSeq = 0;
   $effect(() => {
     const sid = s.id;
     const shown = onScreen;
     const connected = status === "connected";
+    const query = contextQuery;
     // Read every refetch trigger here so the effect follows them: Session id, transcript.changed tick, a reconnect,
     // the connection itself, and the client.
     void transcriptTick;
     void connectionEpoch;
     void client;
-    if (!shown || !connected || !contextSupported || !sid) return;
     if (contextFor !== sid) {
       contextFor = sid;
       contextUsage = undefined;
     }
+    if (!query || !shown || !connected || !contextSupported || !sid) return;
     const seq = ++contextSeq;
     const cwd = s.cwd;
     client.request<TuiContextResult>({ type: "tui.context", sessionId: sid, cwd }).then(
@@ -153,12 +156,16 @@
       if (m.type !== "terminal.geometry" || m.terminalId !== termId) return;
       listener(m.cols, m.rows);
     });
-  /** `[Image #N]` hover preview: the daemon answers the Claude CLI's pasted image of this session; any failure: no preview. */
-  const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
+  /** `[Image #N]` hover preview: the daemon answers the image of this marker occurrence (turn order) of this session;
+   *  any failure: no preview. */
+  const imageSrc = (n: number, occurrence?: number) =>
+    client
+      .request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n, ...(occurrence !== undefined && { occurrence }) })
+      .then((r) => r.url, () => undefined);
   /** GH-54: image paste (`[Image #N]` and pasted files) is a Claude-only capability; a CLI whose table lacks it gets neither. */
   const imagePasteGap = $derived(gapReason(s.capabilities, "imagePaste"));
   /** The capability says the daemon validates/formats the uploaded image (`tui.imagePaste`); absent: legacy path typing. */
-  const daemonImageAttach = $derived(s.capabilities?.imagePaste?.imagePasteAttach === "daemon");
+  const daemonImageAttach = $derived(s.capabilities?.imagePaste?.daemonImageAttach === true);
   const onImagePreview = $derived(imagePasteGap ? undefined : imageSrc);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))

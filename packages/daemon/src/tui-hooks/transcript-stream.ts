@@ -59,6 +59,106 @@ export function parseJsonlLine(line: Buffer): { ok: true; row: unknown } | { ok:
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
+/** Options of one incremental JSONL line source (shared by plain files and compressed rollouts). */
+export type JsonlLineSourceOptions = {
+  /** Byte offset of the first pushed chunk (default 0). */
+  start?: number;
+  /** Optional cap on one line's bytes; a longer line is skipped instead of buffered without bound. */
+  maxLineBytes?: number;
+  /** Yield to the event loop after this many ms of parsing; 0 = never. */
+  sliceMs?: number;
+  onRow: (line: StreamLine) => StreamRowResult;
+};
+
+/** Incremental JSONL line splitter/parser state machine: callers push decoded chunks and get one parsed row per
+ *  newline-terminated line (plus an optional final row without a newline). Pending bytes are bounded by `maxLineBytes`
+ *  when set; invalid JSON and blank lines are skipped. */
+export function createJsonlLineSource(o: JsonlLineSourceOptions) {
+  const sliceMs = o.sliceMs ?? STREAM_SLICE_MS;
+  const maxLine = o.maxLineBytes;
+  let pos = o.start ?? 0;
+  let committed = pos;
+  let pending: Buffer | undefined;
+  let pendingStart = pos;
+  let skipping = false;
+  let stopped = false;
+  let t = performance.now();
+  let clocked = 0;
+  const emit = (line: Buffer, start: number, end: number): boolean => {
+    const parsed = parseJsonlLine(line);
+    if (!parsed.ok) return false;
+    if (o.onRow({ row: parsed.row, start, end }) === FILE_STOP) {
+      stopped = true;
+      return true;
+    }
+    return false;
+  };
+  return {
+    get committed() {
+      return committed;
+    },
+    get end() {
+      return pos;
+    },
+    get stopped() {
+      return stopped;
+    },
+    /** Feeds one chunk at the current offset; true when a row asked to stop. */
+    async push(chunk: Buffer): Promise<boolean> {
+      if (stopped || !chunk.length) return stopped;
+      const chunkStart = pos;
+      pos += chunk.length;
+      let cursor = 0;
+      while (cursor < chunk.length) {
+        const nl = chunk.indexOf(10, cursor);
+        if (nl < 0) {
+          if (!skipping) {
+            const part = chunk.subarray(cursor, chunk.length);
+            if (pending) {
+              if (maxLine !== undefined && pending.length + part.length > maxLine) {
+                pending = undefined;
+                skipping = true;
+              } else pending = Buffer.concat([pending, part]);
+            } else {
+              pending = Buffer.from(part);
+              pendingStart = chunkStart + cursor;
+            }
+          }
+          break;
+        }
+        const lineStart = pending ? pendingStart : chunkStart + cursor;
+        let line: Buffer | undefined;
+        if (!skipping) {
+          line = pending ? Buffer.concat([pending, chunk.subarray(cursor, nl)]) : chunk.subarray(cursor, nl);
+          if (maxLine !== undefined && line.length > maxLine) line = undefined;
+        }
+        pending = undefined;
+        skipping = false;
+        committed = chunkStart + nl + 1;
+        if (line && emit(line, lineStart, committed)) return true;
+        cursor = nl + 1;
+        if (sliceMs > 0 && ++clocked >= CLOCK_EVERY) {
+          clocked = 0;
+          if (performance.now() - t > sliceMs) {
+            await tick();
+            t = performance.now();
+          }
+        }
+      }
+      return false;
+    },
+    /** Handles a final row without a trailing newline; call once after the last chunk. */
+    finish(): { trailingRow: boolean; stopped: boolean } {
+      let trailingRow = false;
+      if (!stopped && pending && pending.length && !skipping && (maxLine === undefined || pending.length <= maxLine)) {
+        trailingRow = emit(pending, pendingStart, pos);
+        if (stopped) trailingRow = false;
+      }
+      return { trailingRow: trailingRow && !stopped, stopped };
+    },
+  };
+}
+
 /**
  * Streams JSONL rows of `file` from byte `from` to end of file. Blank lines and lines that are not valid JSON are
  * skipped (a row cut by a concurrent write, or a non-JSON line). `onRow` runs synchronously per parsed row.
@@ -74,71 +174,21 @@ export async function streamJsonl(file: string, from: number, onRow: (line: Stre
     const ino = Number(st.ino ?? 0);
     const mtimeMs = st.mtimeMs;
     const buf = Buffer.allocUnsafe(size > from ? Math.max(4096, Math.min(STREAM_CHUNK_BYTES, size - from)) : 4096);
-    let pos = from;
-    let committed = from;
-    let pending: Buffer | undefined;
-    let pendingStart = from;
-    let trailingRow = false;
-    let stopped = false;
-    let t = performance.now();
-    let clocked = 0;
-    const emit = (line: Buffer, start: number, end: number): boolean => {
-      const parsed = parseJsonlLine(line);
-      if (!parsed.ok) return false;
-      if (onRow({ row: parsed.row, start, end }) === FILE_STOP) {
-        stopped = true;
-        return true;
-      }
-      return false;
-    };
-    outer: while (pos < size) {
+    const source = createJsonlLineSource({ start: from, sliceMs, onRow });
+    let readPos = from;
+    while (readPos < size) {
       let bytesRead: number;
       try {
-        ({ bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - pos), pos));
+        ({ bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - readPos), readPos));
       } catch {
         break;
       }
       if (bytesRead <= 0) break;
-      const chunkStart = pos;
-      pos += bytesRead;
-      let cursor = 0;
-      while (cursor < bytesRead) {
-        const nl = buf.indexOf(10, cursor);
-        if (nl < 0 || nl >= bytesRead) {
-          const part = buf.subarray(cursor, bytesRead);
-          if (pending) pending = Buffer.concat([pending, part]);
-          else {
-            pending = Buffer.from(part);
-            pendingStart = chunkStart + cursor;
-          }
-          break;
-        }
-        let line: Buffer;
-        let lineStart = chunkStart + cursor;
-        if (pending) {
-          line = Buffer.concat([pending, buf.subarray(cursor, nl)]);
-          lineStart = pendingStart;
-          pending = undefined;
-        } else line = buf.subarray(cursor, nl);
-        const lineEnd = chunkStart + nl + 1;
-        committed = lineEnd;
-        if (emit(line, lineStart, lineEnd)) break outer;
-        cursor = nl + 1;
-        if (sliceMs > 0 && ++clocked >= CLOCK_EVERY) {
-          clocked = 0;
-          if (performance.now() - t > sliceMs) {
-            await tick();
-            t = performance.now();
-          }
-        }
-      }
+      readPos += bytesRead;
+      if (await source.push(buf.subarray(0, bytesRead))) break;
     }
-    // A final row written without a trailing newline (also a write in progress that happens to be complete JSON).
-    if (!stopped && pending && pending.length) {
-      trailingRow = emit(pending, pendingStart, pos);
-      if (stopped) trailingRow = false;
-    }
-    return { committed, end: pos, size, mtimeMs, ino, trailingRow: trailingRow && !stopped, stopped };
+    const fin = source.finish();
+    return { committed: source.committed, end: source.end, size, mtimeMs, ino, trailingRow: fin.trailingRow, stopped: source.stopped };
   } finally {
     if (own) await fh?.close().catch(() => {});
   }

@@ -168,7 +168,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
   /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
-   *  `login`: `true` (the default/Claude CLI login, older clients) or a CLI id whose adapter runs its dedicated login terminal. */
+   *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
+   *  adapter runs its dedicated login terminal. */
   | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
   /** The terminals running in `cwd`, oldest first. */
   | { type: "terminal.list"; cwd: string }
@@ -245,13 +246,15 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** The pasted image of one `[Image #N]` placeholder of a TUI Session's terminal: the Claude CLI's own paste file of this
    *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), or for Codex the validated
    *  `codex-clipboard-*` temp file named by the rollout's `<image name=[Image #N] path=...>` wrapper, served through
-   *  `/media`. Reply TuiImageResult. Errors: `session_not_found`, `not_found`, `bad_request` (n not a positive integer). */
-  | { type: "tui.image"; sessionId: string; n: number }
+   *  `/media`. `occurrence` (optional, 0-based) selects which `[Image #N]` marker of the conversation (in turn order) is
+   *  meant; absent picks the latest (older clients). Reply TuiImageResult. Errors: `session_not_found`, `not_found`,
+   *  `bad_request` (n/occurrence invalid). */
+  | { type: "tui.image"; sessionId: string; n: number; occurrence?: number }
   /** Attaches an uploaded image (the `fs.upload` path of this Session) to the running CLI prompt: the CLI adapter
    *  validates the file and formats the reference (Codex shell-quotes the path), then the daemon writes it to the
-   *  session's terminal input. A failed or unsupported attachment writes nothing, so the prompt text is unchanged.
-   *  Reply `{}`. Errors: `session_not_found`, `bad_request`, `not_running`, `image_unsupported`, `pty_write_failed`,
-   *  `input_backlog`. */
+   *  session's terminal input. `path` must be a file inside this Session's own uploads folder (C9 allowlist). A failed
+   *  or unsupported attachment writes nothing, so the prompt text is unchanged. Reply `{}`. Errors: `session_not_found`,
+   *  `bad_request`, `path_not_allowed`, `not_running`, `image_unsupported`, `pty_write_failed`, `input_backlog`. */
   | { type: "tui.imagePaste"; sessionId: string; path: string }
   /** One image payload a `tui.transcript` page left out (`omittedImage` / `omitMedia`): `partId` is the part, `index` the
    *  image's index in `user_text.images` or in a `tool_result`'s output blocks; `cwd` for an external terminal

@@ -107,9 +107,6 @@ export type CliHookInstallation = { ok: boolean; settingsFile?: string; /** Env 
 
 export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
 
-/** Read-only per-CLI hook trust state: pending first-run confirmation, trusted, or unknown (no signal). */
-export type CliHookTrust = "pending" | "trusted" | "unknown";
-
 export type CliHooksAdapter = {
   /** Writes the per-session hook settings/configuration; throws when the folder cannot be written (manager degrades). */
   install(o: CliHookInstallOptions): CliHookInstallation;
@@ -125,8 +122,9 @@ export type CliHooksAdapter = {
   reduce(prev: CliHookState, ev: CliHookEvent, ctx: CliHookReduceContext): CliHookReduceResult;
   /** Closes an open permission card after its display TTL. */
   expireCard(prev: CliHookState): CliHookReduceResult;
-  /** Optional read-only hook-trust check (Codex first-run review); absent for CLIs without a trust prompt. */
-  trustStatus?(o: { hooksDir: string }): CliHookTrust;
+  /** Optional read-only hook-trust check (Codex first-run review): true while hooks await the user's trust confirmation;
+   *  false when trusted, unknown, or the CLI has no trust prompt (absent). */
+  trustPending?(o: { hooksDir: string }): boolean;
 };
 
 // ---- Transcript location, reader, active holders and resume ----------------------------------------------------------
@@ -310,10 +308,11 @@ export type CliAdapter = {
   transcript: CliTranscriptAdapter;
   /** Every conversation a live CLI process holds (for external conversation row states). */
   liveHolders(): Map<string, CliHolder>;
-  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder). */
-  findImage(cwd: string, cliSessionId: string, n: number): { path: string; root: string } | undefined;
-  /** Validates an uploaded image (`fs.upload` path) and returns the terminal input that attaches it to the CLI prompt
-   *  (`tui.imagePaste`), or a failure; nothing is written until this returns an input. Optional: absent means the pane
-   *  types the uploaded path itself (legacy/older behavior). */
+  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder); `occurrence`
+   *  (0-based) picks which `[Image #n]` marker of the conversation when the CLI reuses numbers across turns. */
+  findImage(cwd: string, cliSessionId: string, n: number, occurrence?: number): { path: string; root: string } | undefined;
+  /** Validates an uploaded image (`fs.upload` path of the Session) and returns the terminal input that attaches it to
+   *  the CLI prompt (`tui.imagePaste`), or a failure; nothing is written until this returns an input. Optional: absent
+   *  means the pane types the uploaded path itself (legacy/older behavior). */
   attachImage?(path: string): { input: string } | CliFailure;
 };

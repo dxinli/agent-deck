@@ -119,5 +119,7 @@ describe("Claude adapter capabilities", () => {
       expect(cap.reason, name).toBeUndefined();
     }
     expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(true);
+    // Claude has no session-scoped tui.context source (the UI must not query it).
+    expect(adapter.capabilities.contextMeter.contextMeterQuery).toBeUndefined();
   });
 });

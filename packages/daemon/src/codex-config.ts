@@ -1,7 +1,7 @@
 // The Codex CLI's config dialogs (follow-up of ADR-0012 §6): MCP servers through `codex mcp …`, plugins and marketplaces
 // through `codex plugin …`, and the Codex skills listed read-only from CODEX_HOME/skills. The Claude control channel and
 // `claude plugin` do not apply to Codex; the dialog wire shapes stay the same so the web UI needs no CLI branch.
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -22,6 +22,7 @@ import type {
 } from "@claude-ui/protocol";
 import { codexBin, CODEX_MISSING_HINT } from "./codex-bin.ts";
 import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
+import { CODEX_LOGIN_FLOW_TIMEOUT_MS, spawnCodexLogin, type CodexLoginHandle, type CodexLoginRunner } from "./codex-login.ts";
 import { redact } from "./plugins.ts";
 
 export type CodexRunResult = { code: number; stdout: string; stderr: string };
@@ -52,114 +53,6 @@ export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, 
     child.stdin?.on("error", () => {});
     child.stdin?.end(stdin);
   });
-
-export type CodexLoginHandle = {
-  /** Resolves with the authorization URL printed by `codex mcp login --no-browser`. */
-  authUrl: Promise<string>;
-  /** Writes the pasted redirect URL as the single line the CLI reads from stdin. */
-  submit(callbackUrl: string): void;
-  /** Resolves when the login process exits; never rejects (a spawn error resolves a non-zero result). */
-  done: Promise<CodexRunResult>;
-  /** Ends the login process (replaced, timed out or finished). */
-  close(): void;
-};
-export type CodexLoginRunner = (args: string[], cwd: string) => CodexLoginHandle;
-
-const LOGIN_OUTPUT_LIMIT = 256 * 1024;
-/** A held `codex mcp login` process is ended after this long without a pasted callback. */
-const LOGIN_FLOW_TIMEOUT_MS = 10 * 60_000;
-
-/** The authorization URL of `codex mcp login --no-browser` output: the URL line after its prompt, else the first URL printed. `final` false waits for the line ending when the process is still printing. */
-export function codexLoginAuthUrl(output: string, final = true): string | undefined {
-  const marker = output.indexOf("Authorize the MCP server");
-  const text = marker >= 0 ? output.slice(marker) : output;
-  const ended = /\r?\n$/.test(text);
-  const lines = text.split(/\r?\n/);
-  for (const raw of final || ended ? lines : lines.slice(0, -1)) {
-    const line = raw.trim();
-    if (/^https?:\/\/\S+$/.test(line)) return line;
-  }
-  if (!final && !ended) return undefined;
-  const m = /https?:\/\/[^\s"'<>`]+/.exec(text);
-  return m?.[0]?.replace(/[),.;]+$/, "");
-}
-
-/** Starts `codex mcp login` as a process held open for the pasted callback URL. `submit` writes the line and closes stdin. */
-export const spawnCodexLogin: CodexLoginRunner = (args, cwd) => {
-  let bin: string;
-  try {
-    bin = codexBin();
-  } catch (e) {
-    throw new ConfigError("cli_missing", `${(e as Error).message}. ${CODEX_MISSING_HINT}`);
-  }
-  const child = spawn(bin, args, { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
-  let stdout = "";
-  let stderr = "";
-  let settledUrl = false;
-  let resolveUrl!: (u: string) => void;
-  let rejectUrl!: (e: Error) => void;
-  const authUrl = new Promise<string>((res, rej) => ((resolveUrl = res), (rejectUrl = rej)));
-  // The caller awaits authUrl; mark it handled so a late spawn error before that await cannot crash the daemon.
-  void authUrl.catch(() => {});
-  let resolveDone!: (r: CodexRunResult) => void;
-  const done = new Promise<CodexRunResult>((res) => (resolveDone = res));
-  const add = (prev: string, chunk: string) => (prev.length >= LOGIN_OUTPUT_LIMIT ? prev : (prev + chunk).slice(0, LOGIN_OUTPUT_LIMIT));
-  const scan = (final = false) => {
-    if (settledUrl) return;
-    const url = codexLoginAuthUrl(stderr && stdout ? `${stdout}\n${stderr}` : stdout || stderr, final);
-    if (url) (settledUrl = true), resolveUrl(url);
-  };
-  const append = (chunk: string, err: boolean) => {
-    if (err) stderr = add(stderr, chunk);
-    else stdout = add(stdout, chunk);
-    scan();
-  };
-  child.stdout?.setEncoding("utf8");
-  child.stderr?.setEncoding("utf8");
-  child.stdout?.on("data", (c: string) => append(c, false));
-  child.stderr?.on("data", (c: string) => append(c, true));
-  child.stdin?.on("error", () => {});
-  child.on("error", (e) => {
-    if (!settledUrl) (settledUrl = true), rejectUrl(new ConfigError("cli_failed", e.message));
-    resolveDone({ code: 127, stdout, stderr: `${stderr}${stderr ? "\n" : ""}${e.message}` });
-  });
-  child.on("close", (code, signal) => {
-    scan(true);
-    const result = { code: code ?? (signal ? 1 : 0), stdout, stderr };
-    if (!settledUrl) {
-      settledUrl = true;
-      rejectUrl(new ConfigError(result.code === 127 ? "cli_missing" : "cli_failed", firstLine(stderr) || firstLine(stdout) || `codex mcp login exited with code ${result.code}`));
-    }
-    resolveDone(result);
-  });
-  let closed = false;
-  return {
-    authUrl,
-    submit(callbackUrl) {
-      try {
-        child.stdin?.write(`${callbackUrl}\n`);
-        child.stdin?.end();
-      } catch {
-        // The process may have exited; `done` carries its result.
-      }
-    },
-    done,
-    close() {
-      if (closed) return;
-      closed = true;
-      try {
-        child.stdin?.end();
-      } catch {
-        // Already closed.
-      }
-      try {
-        child.kill();
-      } catch {
-        // Already exited.
-      }
-    },
-  };
-};
 
 const arg = (v: unknown, what: string) => {
   if (typeof v !== "string" || !v.trim() || /[\n\r\0]/.test(v)) throw new ConfigError("bad_request", `${what} required`);
@@ -288,10 +181,26 @@ export function setMcpEnabledInConfig(text: string, name: string, enabled: boole
   return setTableEnabledInConfig(text, headerMatches(`[mcp_servers.${name}]`), enabled);
 }
 
+/** Escapes a TOML basic-string key component. */
+const tomlBasic = (value: string): string => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
 /** Updates (or inserts) `enabled = true|false` in the `[plugins."<id>"]` table of config.toml; undefined when the table is absent. */
 export function setPluginEnabledInConfig(text: string, pluginId: string, enabled: boolean): string | undefined {
-  const headers = [`[plugins."${pluginId}"]`, `[plugins.'${pluginId}']`, `[plugins.${pluginId}]`].map(headerMatches);
-  return setTableEnabledInConfig(text, (t) => headers.some((h) => h(t)), enabled);
+  const quoted = `[plugins."${tomlBasic(pluginId)}"]`;
+  const headers = [quoted, `[plugins.'${pluginId.replaceAll("'", "''")}']`];
+  if (/^[A-Za-z0-9_-]+$/.test(pluginId)) headers.push(`[plugins.${pluginId}]`);
+  const matchers = headers.map(headerMatches);
+  return setTableEnabledInConfig(text, (t) => matchers.some((h) => h(t)), enabled);
+}
+
+/** Updates `enabled = true|false` in the `[plugins."<id>"]` table of config.toml, appending that table when it is absent
+ *  (an installed Codex plugin can predate the table); comments and other tables stay untouched. */
+export function upsertPluginEnabledInConfig(text: string, pluginId: string, enabled: boolean): string {
+  const updated = setPluginEnabledInConfig(text, pluginId, enabled);
+  if (updated !== undefined) return updated;
+  const block = `[plugins."${tomlBasic(pluginId)}"]\nenabled = ${enabled ? "true" : "false"}\n`;
+  if (!text) return block;
+  return `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}`;
 }
 
 /** Every SKILL.md under a skills folder (depth-bounded), as the dialog lists them. `source`: "system" under `.system`, else the given source. */
@@ -514,7 +423,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
           throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
         }
         let flow: LoginFlow;
-        const timer = setTimeout(() => dropFlow(msg.name as string, flow), LOGIN_FLOW_TIMEOUT_MS);
+        const timer = setTimeout(() => dropFlow(msg.name as string, flow), CODEX_LOGIN_FLOW_TIMEOUT_MS);
         timer.unref?.();
         flow = { handle, timer };
         flows.set(msg.name, flow);
@@ -639,13 +548,22 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         const id = arg(msg.pluginId, "pluginId");
         const file = join(codexHome, "config.toml");
         let text = "";
+        let configReadable = true;
         try {
           text = readFileSync(file, "utf8");
-        } catch {
-          throw new ConfigError("not_found", `Plugin "${id}" not found`);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") configReadable = false;
         }
-        const next = setPluginEnabledInConfig(text, id, msg.enabled);
-        if (next === undefined) throw new ConfigError("not_found", `Plugin "${id}" not found`);
+        let next = configReadable ? setPluginEnabledInConfig(text, id, msg.enabled) : undefined;
+        if (next === undefined) {
+          // Codex treats an installed plugin as the row of its `[plugins."<id>"]` table: never create one for a plugin
+          // Codex does not actually list as installed.
+          const raw = await json(["plugin", "list", "--json"], cwd);
+          const installedRaw = raw && typeof raw === "object" && Array.isArray((raw as { installed?: unknown }).installed) ? (raw as { installed: unknown[] }).installed : [];
+          const installed = (installedRaw as RawPlugin[]).some((p) => pluginIdOf(p) === id);
+          if (!configReadable || !installed) throw new ConfigError("not_found", `Plugin "${id}" not found`);
+          next = upsertPluginEnabledInConfig(text, id, msg.enabled);
+        }
         writeFileSync(file, next, "utf8");
         o.onChanged("plugins", cwd);
         return done();

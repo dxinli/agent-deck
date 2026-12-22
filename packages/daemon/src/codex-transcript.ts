@@ -23,7 +23,7 @@ import {
   type TuiTranscriptResult,
 } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
-import { codexImageBases, parseCodexImageDataUrl, readCodexImageDataUrl, validateCodexImage } from "./codex-images.ts";
+import { codexImageBases, parseCodexImageDataUrl, readCodexImageData, validateCodexImage } from "./codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";
 import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
@@ -73,19 +73,23 @@ export function contentText(content: unknown): string {
 /** How prompt/tool images are represented while converting: compact markers for cached pages, full data for media(). */
 type ImageEnv = { bases: string[]; full: boolean };
 
-const imageDataUrlOf = (src: unknown, env: ImageEnv): string | undefined => {
-  const data = parseCodexImageDataUrl(src);
-  if (!data) return undefined;
+const imageFromData = (data: { mime: string; base64: string; bytes: number }, env: ImageEnv): string => {
   const url = `data:${data.mime};base64,${data.base64}`;
   if (!env.full && url.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return omittedImage(data.mime, data.bytes);
   return url;
+};
+
+const imageDataUrlOf = (src: unknown, env: ImageEnv): string | undefined => {
+  const data = parseCodexImageDataUrl(src);
+  return data ? imageFromData(data, env) : undefined;
 };
 
 const imageFromPath = (raw: unknown, env: ImageEnv): string | undefined => {
   const found = validateCodexImage(raw, env.bases);
   if (!found) return undefined;
   if (!env.full) return omittedImage(found.mime, found.size);
-  return readCodexImageDataUrl(found);
+  const data = readCodexImageData(found);
+  return data ? imageFromData(data, env) : undefined;
 };
 
 /** The prompt images of a Codex user message/item content array (`local_image` paths, `input_image` data URLs). */
@@ -137,8 +141,7 @@ function toolOutput(output: unknown, env: ImageEnv): unknown {
         blocks.push({ type: "image", source: { type: "omitted", media_type: found.mime, bytes: found.size } });
         continue;
       }
-      const url = readCodexImageDataUrl(found);
-      const data = url ? parseCodexImageDataUrl(url) : undefined;
+      const data = readCodexImageData(found);
       if (data) blocks.push(imageBlockOf(data, env));
       continue;
     }
@@ -157,40 +160,35 @@ const dataUrlOf = (src: string) => {
   return m ? { mediaType: m[1]!, base64: m[2]!, bytes: Math.floor((m[2]!.length * 3) / 4) } : undefined;
 };
 
-/** Large prompt images become the omitted markers pages already send; media() re-reads the rollout for them. */
-function compactMedia(part: Part): Part {
+/** Applies `map` to a prompt part's images (tool results take the shared media omission); unchanged parts keep identity. */
+function mapUserImages(part: Part, map: (src: string, data: { mediaType: string; base64: string; bytes: number } | undefined) => string): Part {
   if (part.type === "tool_result") return omitMedia(part);
   if (part.type !== "user_text" || !part.images.length) return part;
   let changed = false;
   const images = part.images.map((src) => {
-    if (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return src;
-    const data = dataUrlOf(src);
-    if (!data) return src;
-    changed = true;
-    return omittedImage(data.mediaType, data.bytes);
+    const next = map(src, dataUrlOf(src));
+    if (next !== src) changed = true;
+    return next;
   });
   return changed ? { ...part, images } : part;
+}
+
+/** Large prompt images become the omitted markers pages already send; media() re-reads the rollout for them. */
+function compactMedia(part: Part): Part {
+  return mapUserImages(part, (src, data) => (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX || !data ? src : omittedImage(data.mediaType, data.bytes)));
 }
 
 /** One page's image budget: inline prompt images beyond the per-image/budget caps become omitted markers. */
 function trimPage(parts: Part[]): Part[] {
   let budget = TUI_TRANSCRIPT_IMAGE_BUDGET;
-  return parts.map((part) => {
-    if (part.type === "tool_result") return omitMedia(part);
-    if (part.type !== "user_text" || !part.images.length) return part;
-    let changed = false;
-    const images = part.images.map((src) => {
-      const data = dataUrlOf(src);
+  return parts.map((part) =>
+    mapUserImages(part, (src, data) => {
       if (!data) return src;
-      if (src.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX || src.length > budget) {
-        changed = true;
-        return omittedImage(data.mediaType, data.bytes);
-      }
+      if (src.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX || src.length > budget) return omittedImage(data.mediaType, data.bytes);
       budget -= src.length;
       return src;
-    });
-    return changed ? { ...part, images } : part;
-  });
+    }),
+  );
 }
 
 /** Normalizes one Codex usage object (`token_count` last/total usage or `token_usage_record.usage`) into ContextUsage.

@@ -14,8 +14,8 @@ export function createTerm(app: App): TermSlice {
   let hasShells = $state.raw<Record<string, boolean>>({});
   let termWanted = $state.raw<ReadonlySet<string>>(new Set());
   let spawnFor = $state<string>();
-  /** A CLI login terminal was asked for (true = the default Claude login, or a CLI id; RawPart's button, Settings): the terminal panel starts it once it shows. */
-  let loginAsk = $state<true | CliName | undefined>(undefined);
+  /** A CLI login terminal was asked for (RawPart's button, Settings): the terminal panel starts its adapter's login once it shows. */
+  let loginAsk = $state<CliName | undefined>(undefined);
   /** A shell fence's "Run in terminal": the terminal panel types the command once it shows. */
   let runAsk = $state.raw<{ command: string; n: number }>();
   let terminalTick = $state(0);
@@ -203,7 +203,7 @@ export function createTerm(app: App): TermSlice {
   /** Log in to a CLI (`cli` undefined = the default Claude login): reveals the terminal pane and starts that CLI's login terminal in it. */
   const openLogin = (cli?: CliName) => {
     if (!panelCwd()) return app.ui.setToast(t("app.login.noProject"));
-    loginAsk = cli ?? true;
+    loginAsk = cli ?? "claude";
     revealFor();
   };
   /** Run a command in the shown project's terminal: reveals the pane like the login does, the panel types the command. */

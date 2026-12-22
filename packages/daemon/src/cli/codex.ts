@@ -19,7 +19,7 @@ import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
   CODEX_HOOK_SCRIPT_NAME,
-  codexHookTrustStatus,
+  codexHooksPendingTrust,
   expireCodexCard,
   initialCodexHookState,
   installCodexHooks,
@@ -115,7 +115,8 @@ export const meetsCodexBaseline = (version: string, min = CODEX_MIN_VERSION): bo
 const CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   commitMessage: { supported: true, commitMessageModelAliases: false },
-  imagePaste: { supported: true, imagePasteAttach: "daemon" },
+  imagePaste: { supported: true, daemonImageAttach: true },
+  contextMeter: { supported: true, contextMeterQuery: true },
 };
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
@@ -624,7 +625,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       initialState: initialCodexHookState,
       reduce: reduceCodexHook,
       expireCard: expireCodexCard,
-      trustStatus: ({ hooksDir }) => codexHookTrustStatus(codexHome, join(hooksDir, CODEX_HOOK_SCRIPT_NAME)),
+      trustPending: ({ hooksDir }) => codexHooksPendingTrust(codexHome, join(hooksDir, CODEX_HOOK_SCRIPT_NAME)),
     },
     transcript: {
       available: !!codexHome,
@@ -669,10 +670,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       },
     },
     liveHolders: () => holders(),
-    findImage: (cwd, cliSessionId, n) => {
+    findImage: (cwd, cliSessionId, n, occurrence) => {
       if (!Number.isInteger(n) || n < 1) return undefined;
       const file = fileInCwd(cwd, cliSessionId)?.file;
-      return file ? findCodexPromptImage(file, n, imageBases) : undefined;
+      return file ? findCodexPromptImage(file, n, imageBases, occurrence) : undefined;
     },
     attachImage: (path) => codexAttachmentInput(path),
     discover,

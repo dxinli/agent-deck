@@ -39,11 +39,16 @@ export type CliCapabilitySupport = {
    */
   commitMessageModelAliases?: boolean;
   /**
-   * `imagePaste`: how a pasted/dropped image attaches. `"daemon"`: the pane sends the uploaded path in `tui.imagePaste`
-   * and the daemon validates/formats it for the CLI (Codex); absent or `"path"`: the pane types the uploaded path into
-   * `terminal.input` itself (Claude, older daemons).
+   * `imagePaste`: `true` when the daemon validates/formats an uploaded image path itself (`tui.imagePaste`, Codex).
+   * Absent: the pane types the uploaded path into `terminal.input` itself (Claude, older daemons).
    */
-  imagePasteAttach?: "path" | "daemon";
+  daemonImageAttach?: true;
+  /**
+   * `contextMeter`: `true` when the daemon answers the session-scoped `tui.context` query for this CLI (Codex).
+   * Absent: the UI does not send `tui.context` (Claude, older daemons); the Transcript panel's page usage remains the
+   * source.
+   */
+  contextMeterQuery?: true;
 };
 
 export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;

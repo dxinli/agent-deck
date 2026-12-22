@@ -330,14 +330,19 @@ describe("Codex rollouts, titles and holders", () => {
     expect(await adapter.transcript.probe!.heldByAny(cwd, ID)).toBe(false);
   });
 
-  it("locates a validated Codex clipboard image for a pasted-image marker and rejects paths outside its image storage", async () => {
+  it("locates a validated Codex clipboard image for a pasted-image marker, picks the marker occurrence, and rejects paths outside its image storage", async () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");
     const imageDir = temp("codex-images-");
     const img = join(imageDir, "codex-clipboard-AbC123.png");
+    const img2 = join(imageDir, "codex-clipboard-Two222.png");
     const other = join(imageDir, "not-a-clipboard-image.png");
     const outside = join(temp("codex-outside-"), "codex-clipboard-Out999.png");
-    for (const p of [img, other, outside]) writeFileSync(p, "fake-png");
+    const linked = join(imageDir, "codex-clipboard-Link99.png");
+    for (const p of [img, img2, other, outside]) writeFileSync(p, PNG_BYTES);
+    try {
+      symlinkSync(outside, linked);
+    } catch {}
     const file = writeRollout(home, ID, cwd, { firstPrompt: "look" });
     const row = (ordinal: number, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T00:00:00.000Z", ordinal, type: "response_item", payload });
     appendFileSync(
@@ -351,16 +356,34 @@ describe("Codex rollouts, titles and holders", () => {
             { type: "input_text", text: `<image name=[Image #1] path="${img}">` },
             { type: "input_text", text: `<image name=[Image #2] path="${other}">` },
             { type: "input_text", text: `<image name=[Image #3] path="${outside}">` },
-            { type: "input_text", text: "</image>" },
+            { type: "input_text", text: `</image>`, },
           ],
+        }),
+        // A second turn reuses marker number #1 with a different Codex clipboard file.
+        row(2, {
+          type: "message",
+          id: "msg_img2",
+          role: "user",
+          content: [{ type: "input_text", text: `<image name=[Image #1] path="${img2}">` }],
+        }),
+        row(3, {
+          type: "message",
+          id: "msg_link",
+          role: "user",
+          content: [{ type: "input_text", text: `<image name=[Image #4] path="${linked}">` }],
         }),
       ].join("\n") + "\n",
     );
     const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
-    expect(adapter.findImage(cwd, ID, 1)).toEqual({ path: realpathSync(img), root: realpathSync(imageDir) });
+    expect(adapter.findImage(cwd, ID, 1)).toEqual({ path: realpathSync(img2), root: realpathSync(imageDir) });
+    expect(adapter.findImage(cwd, ID, 1, 0)).toEqual({ path: realpathSync(img), root: realpathSync(imageDir) });
+    expect(adapter.findImage(cwd, ID, 1, 1)).toEqual({ path: realpathSync(img2), root: realpathSync(imageDir) });
+    expect(adapter.findImage(cwd, ID, 1, 2)).toBeUndefined();
     expect(adapter.findImage(cwd, ID, 2)).toBeUndefined();
     expect(adapter.findImage(cwd, ID, 3)).toBeUndefined();
+    expect(adapter.findImage(cwd, ID, 3, 0)).toBeUndefined();
     expect(adapter.findImage(cwd, ID, 4)).toBeUndefined();
+    expect(adapter.findImage(cwd, ID, 4, 0)).toBeUndefined();
     expect(adapter.findImage(cwd, ID2, 1)).toBeUndefined();
   });
 

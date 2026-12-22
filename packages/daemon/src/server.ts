@@ -1099,6 +1099,7 @@ export function createDaemon(opts: {
       allowed,
       broadcast,
       addProject,
+      uploadRoot: uploads.parent,
       hookBase: () => {
         const a = http.address();
         return a && typeof a === "object" ? `http://127.0.0.1:${a.port}` : undefined;

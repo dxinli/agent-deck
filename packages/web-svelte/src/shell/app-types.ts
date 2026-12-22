@@ -201,7 +201,7 @@ export interface PaneTabSlice {
 }
 
 export interface TermSlice {
-  terminalTick: number; termFocusReq: number; loginAsk: true | CliName | undefined; runAsk: { command: string; n: number } | undefined;
+  terminalTick: number; termFocusReq: number; loginAsk: CliName | undefined; runAsk: { command: string; n: number } | undefined;
   hasShells: Record<string, boolean>; termWanted: ReadonlySet<string>; spawnFor: string | undefined; readonly termAvail: boolean;
   readonly termHome: Area; readonly termDock: DockArea; readonly termMounted: boolean; readonly termTabs: string[]; readonly carryRef: string | undefined;
   termCarry: string | undefined; termSpawn: string | undefined; readonly termSeen: ReadonlySet<string>; readonly termLoud: string | undefined;

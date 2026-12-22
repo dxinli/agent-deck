@@ -341,7 +341,8 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
     const rows = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
     const row = rows.find((s) => s.id === EXT);
     expect(row).toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "codex", cliSessionId: EXT, title: "external codex prompt", transcript: true, state: "exited" });
-    expect(row?.capabilities?.imagePaste).toEqual({ supported: true, imagePasteAttach: "daemon" });
+    expect(row?.capabilities?.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(row?.capabilities?.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
     // Subagent child rollouts and rollouts outside the allowlisted roots never become external rows.
     expect(rows.some((s) => s.id === CHILD)).toBe(false);
     expect(rows.some((s) => s.cwd === OUTSIDE_CWD)).toBe(false);

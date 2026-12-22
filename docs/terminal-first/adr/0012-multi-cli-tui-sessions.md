@@ -88,6 +88,12 @@ ADR-0011 删除了上游的 SDK 会话、OpenCode Engine 与 Engine 接口（支
 
 测试基线：CI 不依赖真实 `codex` 二进制；适配器单测覆盖 `startCommand`、hooks 配置、能力表，rollout reader 用录制的 rollout 文件做回放 fixture；一组 `CliAdapter` 契约测试让两个实现跑同一组不变量。真实二进制端到端验证只在本地做。测试文件按仓库规则打 `// @module-tag` 标签，PR 描述写明新测试覆盖的风险。
 
+## 修订（2026-12-22，spec GH-70 follow-ups）
+
+- 首版 §6「gap」与后续里程碑已按 issue 逐步补齐：Codex 账号切换/Test/登录终端、MCP/plugin/skills/prompts 配置对话框、Codex commit message、交互命令、图片粘贴与 Transcript 图片回放、context meter、压缩 `.jsonl.zst` rollout 只读、`/new` 线程身份、`--no-daemon` 启动基线与 hook-trust 提示均已落地；能力表通过通用能力标记下发，UI 不按 CLI 名分支。
+- **C5 例外扩展**：除 §8 的 `hooks.json` 环境变量守卫合并外，允许适配器在**用户主动通过配置对话框**切换 Codex MCP server 或 plugin 启用状态时，改写 `$CODEX_HOME/config.toml` 中对应 `[mcp_servers.<name>]` / `[plugins."<id>"]` 表的 `enabled`（已安装但表中无该表时插入 `[plugins."<id>"]`），并保留注释、其它表与整体格式；不得据此创建未安装插件或未配置的 MCP server。Transcript、rollout、`thread-writer-locks` 与 `hooks.state` 始终严格只读，不迁移、不压缩写回、不预置/绕过 hook trust。
+- 该修订与 [CONSTRAINTS.md](../CONSTRAINTS.md) C5 和 [DESIGN.md](../DESIGN.md) §10.2b/配置对话框说明保持一致；任何更广的 `$CODEX_HOME` 写入仍需新的 ADR。
+
 ## 为什么
 
 - 用户需要真实交互式 Codex TUI（与其自带的命令、审批、MCP 行为一致）；非 TUI 驱动会重蹈 ADR-0011 删除 SDK 引擎的覆辙。

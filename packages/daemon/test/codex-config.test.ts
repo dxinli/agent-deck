@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConfigKind } from "@claude-ui/protocol";
 import { ConfigError } from "../src/config.ts";
-import { codexLoginAuthUrl, createCodexConfig, setMcpEnabledInConfig, setPluginEnabledInConfig, skillFrontmatter, type CodexLoginRunner, type CodexRunResult } from "../src/codex-config.ts";
+import { createCodexConfig, setMcpEnabledInConfig, setPluginEnabledInConfig, skillFrontmatter, upsertPluginEnabledInConfig, type CodexRunResult } from "../src/codex-config.ts";
+import { codexLoginAuthUrl, type CodexLoginRunner } from "../src/codex-login.ts";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
@@ -221,9 +222,26 @@ describe("Codex config dialogs", () => {
     expect(changes.map((c) => c.kind)).toEqual(["plugins", "plugins"]);
     expect(setPluginEnabledInConfig('[plugins."a@b"]\nversion = "1"\n\n[other]\nx = 1\n', "a@b", false)).toBe('[plugins."a@b"]\nenabled = false\nversion = "1"\n\n[other]\nx = 1\n');
     expect(setPluginEnabledInConfig('[plugins."a@b"]\nenabled = true\n', "missing@b", true)).toBeUndefined();
+    expect(upsertPluginEnabledInConfig('# comment\nmodel = "x"\n\n[other]\nkeep = 1\n', "new@b", true)).toBe('# comment\nmodel = "x"\n\n[other]\nkeep = 1\n\n[plugins."new@b"]\nenabled = true\n');
     await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "missing@b", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
     rmSync(join(codexHome, "config.toml"));
     await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("enables or disables an installed Codex plugin whose config.toml table is absent by inserting the table", async () => {
+    const { config, codexHome, cwd, changes } = setup({
+      "plugin list": { installed: [{ pluginId: "sample@debug", name: "sample", marketplaceName: "debug", version: "1.0.0", installed: true, enabled: true }] },
+    });
+    writeFileSync(join(codexHome, "config.toml"), '# keep me\nmodel = "x"\n\n[marketplaces.debug]\nsource_type = "local"\nsource = "/m"\n');
+    await config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: false }, cwd);
+    const off = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(off).toBe('# keep me\nmodel = "x"\n\n[marketplaces.debug]\nsource_type = "local"\nsource = "/m"\n\n[plugins."sample@debug"]\nenabled = false\n');
+    await config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "sample@debug", enabled: true }, cwd);
+    const on = readFileSync(join(codexHome, "config.toml"), "utf8");
+    expect(on).toContain('[plugins."sample@debug"]\nenabled = true');
+    expect(on.match(/\[plugins\."sample@debug"\]/g)).toHaveLength(1);
+    expect(changes.map((c) => c.kind)).toEqual(["plugins", "plugins"]);
+    await expect(config.plugins({ type: "plugins.setEnabled", cwd, pluginId: "other@debug", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("lists Codex plugins with toggleable rows, updatable Git marketplaces and a fixed user scope, and installs/removes/updates them", async () => {
