@@ -23,7 +23,7 @@ export const stateHint = (s: string) => STATE_HINT[s as SkillState] ?? s;
 export const nextState = (s: string, states: SkillState[] = STATES): SkillState => states[(states.indexOf(s as SkillState) + 1) % states.length]!;
 
 export const lockText = (lockedBy: string) =>
-  lockedBy === "plugin" ? t("session.skills.lock.plugin") : lockedBy === "author" ? t("session.skills.lock.author") : lockedBy === "reserved-name" ? t("session.skills.lock.reserved") : t("session.skills.lock.higher");
+  lockedBy === "plugin" ? t("session.skills.lock.plugin") : lockedBy === "author" ? t("session.skills.lock.author") : lockedBy === "reserved-name" ? t("session.skills.lock.reserved") : lockedBy === "cli" ? t("session.skills.lock.cli") : t("session.skills.lock.higher");
 
 export const noticeSlow = () => t("session.skills.noticeSlow");
 export const noticeUnconfirmed = () => t("session.skills.noticeUnconfirmed");

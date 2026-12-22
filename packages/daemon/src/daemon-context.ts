@@ -22,6 +22,7 @@ import type { createTerminals } from "./terminals.ts";
 import type { createTuiManager } from "./tui-session/manager.ts";
 import type { createConfig } from "./config.ts";
 import type { createPlugins } from "./plugins.ts";
+import type { createCodexConfig } from "./codex-config.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { Projects } from "./projects.ts";
 import type { ListResult } from "@claude-ui/protocol";
@@ -63,6 +64,8 @@ export type DaemonContext = {
   tui: ReturnType<typeof createTuiManager>;
   config: ReturnType<typeof createConfig>;
   plugins: ReturnType<typeof createPlugins>;
+  /** Codex CLI config dialogs (MCP, plugins, skills). */
+  codexConfig: ReturnType<typeof createCodexConfig>;
   /** Slash commands per cwd (kept for the config areas' invalidation hook). */
   commandCache: Map<string, { at: number; list: Promise<unknown[]> }>;
   // Settings and accounts
@@ -75,6 +78,8 @@ export type DaemonContext = {
   applyAccountToken(): void;
   claudeLoginChanged(): void;
   accountOf(cwd: string): { env: NodeJS.ProcessEnv; global: boolean };
+  /** Extra env for Codex processes of `cwd` (the Project's Codex API key account). */
+  codexEnvFor(cwd: string): Record<string, string>;
   perfMon: PerfMonitor;
   syncRunning(): void;
   addons: ReturnType<typeof createAddons> | undefined;

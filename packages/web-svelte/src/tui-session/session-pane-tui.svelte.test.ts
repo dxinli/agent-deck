@@ -219,7 +219,7 @@ const session: SessionInfo = {
 };
 
 /** Fake client: records requests, answers tui.attach and tui.transcript, drives the terminal.output listener. */
-const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string } = { parts: [] }, attachDims?: { cols: number; rows: number }) => {
+const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] }, attachDims?: { cols: number; rows: number }) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
   const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number; partId?: string; index?: number }) => {
@@ -967,6 +967,24 @@ describe("M2 semantic side channel in the pane", () => {
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
+  });
+
+  it("shows the transcript's context meter when the CLI reports context usage (Codex token_count)", async () => {
+    const c = fakeClient({
+      parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }],
+      contextUsage: { totalTokens: 1050, maxTokens: 10000, percentage: 11, categories: [{ name: "Used", tokens: 1050, kind: "used" }, { name: "Free", tokens: 8950, kind: "free" }] },
+    });
+    await render(c, "connected", true, { state: "running" }, { s: { ...session, cli: "codex" } });
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    const meter = el.querySelector<HTMLElement>('[data-testid="context-meter"]')!;
+    expect(meter).not.toBeNull();
+    expect(meter.dataset.percent).toBe("11");
+    expect(meter.textContent).toContain("11%");
+    expect(meter.getAttribute("aria-label")).toContain("1,050");
+    expect(meter.getAttribute("aria-label")).toContain("10,000");
   });
 
   it("loads a transcript image a page left out from the transcript file (prompt strip and Read card)", async () => {

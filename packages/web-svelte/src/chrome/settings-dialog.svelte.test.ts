@@ -3,7 +3,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
-import { TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
+import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
 import { openSelect, pickItem } from "./settings-test-utils.svelte";
 
@@ -20,6 +20,7 @@ const SETTINGS = {
   power: { keepAwake: false },
   performance: { monitor: true },
   claude: { account: "" },
+  codex: { account: "" },
   history: { enabled: true, exclude: [] },
   jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" },
   git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" },
@@ -42,7 +43,7 @@ async function render({ project, overrides, onProjectSettings, cliCapabilities, 
       settings = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, patch[k] ? { ...(v as object), ...patch[k] } : v])) as unknown as Settings;
     }
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
-    return { settings, daemon: { host: "box" }, claudeAccounts: [] };
+    return { settings, daemon: { host: "box" }, claudeAccounts: [], codexAccounts: [{ id: "cx1", name: "Codex Work" }] };
   });
   const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }) });
   app = mount(SettingsDialog, { target: document.body, props });
@@ -64,7 +65,7 @@ const sets = (calls: Request[]) => calls.filter((c) => c.type === "settings.set"
 describe("Settings dialog", () => {
   it("lists the TUI-only groups under category headings and shows one group at a time", async () => {
     const { q, pick } = await render();
-    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Claude account", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
+    expect([...document.querySelectorAll("[role=tab]")].map((x) => x.textContent?.trim())).toEqual(["Appearance", "General", "Layout", "Sessions", "Accounts", "Jira", "Files & Git", "Sides", "Launcher", "Help & diagnostics"]);
     const heads = [...q("settings-groups")!.querySelectorAll('[data-testid^="settings-category-"]')];
     expect(heads.map((h) => h.textContent?.trim())).toEqual(["App", "Integrations", "System"]);
     expect(q("settings-category-integrations")!.nextElementSibling).toBe(q("settings-group-engines"));
@@ -166,6 +167,25 @@ describe("Settings dialog", () => {
     await pickItem(codex.q("settings-sessions-defaultCli-codex")!);
     await vi.waitFor(() => expect(codex.q("cli-gaps")).not.toBeNull());
     expect(codex.q("cli-gap-imagePaste")!.textContent).toContain("imagePaste is not supported by this CLI");
+  });
+
+  it("shows the Codex account section: switch, add and remove a saved API key account", async () => {
+    const { q, pick, calls } = await render({ cliCapabilities: { claude: TEST_CAPABILITIES, codex: TEST_CAPABILITIES } });
+    pick("engines");
+    expect(q("settings-account")).not.toBeNull();
+    expect(q("settings-codex-account")).not.toBeNull();
+    expect(q("settings-codex-account-list")!.textContent).toContain("Default (Codex login)");
+    expect(q("settings-codex-account-list")!.textContent).toContain("Codex Work");
+    const all = [...document.querySelectorAll<HTMLElement>('[data-testid="settings-codex-account-option"]')];
+    expect(all).toHaveLength(2);
+    all[1]!.click();
+    await vi.waitFor(() => expect(calls.some((c) => c.type === "settings.set" && JSON.stringify(c).includes('"codex"'))).toBe(true));
+    expect(sets(calls)).toContainEqual({ codex: { account: "cx1" } });
+    // Add a key account.
+    type(q("settings-codex-account-name") as HTMLInputElement, "Personal");
+    type(q("settings-codex-account-key") as HTMLInputElement, "sk-test");
+    q("settings-codex-account-add")!.click();
+    await vi.waitFor(() => expect(calls).toContainEqual({ type: "codex.account.add", name: "Personal", token: "sk-test" }));
   });
 
   it("the Claude account group follows the effective CLI's accountSwitch capability (GH-54)", async () => {

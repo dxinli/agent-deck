@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
 import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, type ProjectOverrides, type Settings, type SettingsPatch } from "@claude-ui/protocol";
 
-export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -155,6 +155,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
   power: { keepAwake: bool("Keep computer awake") },
   performance: { monitor: bool("Performance monitor") },
   claude: { account: { valid: (v) => typeof v === "string" && v.length <= 64, label: "Claude account", rule: "a string of at most 64 characters" } },
+  codex: { account: { valid: (v) => typeof v === "string" && v.length <= 64, label: "Codex account", rule: "a string of at most 64 characters" } },
   history: { enabled: bool("Local history"), exclude: strings("Local history excluded paths") },
   jira: {
     url: { valid: (v) => v === "" || jiraUrl(v), label: "Jira URL", rule: "empty or an http(s) address without user name or password", patch: (v) => v === "" || (jiraUrl(v) && !jiraUrlProblem(v as string)), patchRule: "empty or an https address without user name or password (http only for localhost or 127.0.0.1)" },
@@ -199,8 +200,9 @@ export const SETTINGS_SCOPE: { [S in keyof Settings]: "synced" | "hub" } = {
   notifications: "synced",
   power: "synced",
   performance: "synced",
-  // The Claude account is Hub-local (a token account id is unknown to the Side, "cli" would change its login).
+  // The Claude and Codex accounts are Hub-local (a token account id is unknown to the Side, "cli" would change its login).
   claude: "hub",
+  codex: "hub",
   history: "synced",
   sessions: "synced",
   jira: "synced",

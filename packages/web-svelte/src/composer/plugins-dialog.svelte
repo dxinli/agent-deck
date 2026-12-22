@@ -307,7 +307,11 @@
                   {PENDING_TEXT[pend]}
                 </span>
               {/if}
-              <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
+              {#if p.toggleable !== false}
+                <Switch on={p.enabled} label={pend && pend !== "uninstalling" ? PENDING_TEXT[pend] : t("session.pluginsDialog.enable", { name: p.id })} held={working || !!pend} onToggle={(on) => void setEnabled(p.id, on)} />
+              {:else}
+                <span class="text-muted-foreground text-xs" title={t("session.pluginsDialog.toggleUnavailable")} data-testid="plugin-toggle-unavailable">{p.enabled ? t("session.pluginsDialog.enabled") : t("session.pluginsDialog.disabled")}</span>
+              {/if}
               {#if p.updatable}
                 <IconButton label={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.update")} title={updating === p.id ? t("session.pluginsDialog.updatingShort") : t("session.pluginsDialog.updateTitle")} disabled={working} onClick={() => void update(p)}>
                   <RefreshCwIcon class={cn(updating === p.id && "motion-safe:animate-spin")} />

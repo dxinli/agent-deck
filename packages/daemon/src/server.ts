@@ -40,6 +40,7 @@ import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
+import { createCodexConfig } from "./codex-config.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { createClaudeAdapter } from "./cli/claude.ts";
@@ -185,6 +186,8 @@ export function createDaemon(opts: {
   configPollMs?: number;
   /** Test seam: the config control process factory. */
   controlConfig?: Parameters<typeof createConfig>[0]["control"];
+  /** Test seam: the Codex CLI runner for config dialogs. */
+  codexRunner?: Parameters<typeof createCodexConfig>[0]["runner"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   sides?: Sides;
@@ -267,6 +270,17 @@ export function createDaemon(opts: {
     const a = projectOverrides(appSettings.get(), cwd).account;
     return a === undefined ? claudeEnv() : claudeEnv(process.env, a === "cli" ? null : a ? secrets.claudeToken(a) : undefined);
   };
+  /** The Codex account a Session in `cwd` runs on: its Project `account` override, else `settings.codex.account`; "" = Default. */
+  const codexAccountKeyOf = (cwd: string) => {
+    const a = projectOverrides(appSettings.get(), cwd).account ?? appSettings.get().codex.account;
+    return a && secrets.codexAccounts().some((x) => x.id === a) ? a : "";
+  };
+  /** Extra env for Codex processes of `cwd` (the Project's Codex account): CODEX_API_KEY only for a saved key account. */
+  const codexEnvFor = (cwd: string): Record<string, string> => {
+    const id = codexAccountKeyOf(cwd);
+    const token = id ? secrets.codexToken(id) : undefined;
+    return token ? { CODEX_API_KEY: token } : {};
+  };
   /** The CLI adapter registry (GH-49, GH-51): Claude Code and Codex by default; an injected adapter keeps tests isolated from real CLIs. */
   const claudeAdapter =
     opts.cliAdapter ??
@@ -294,6 +308,7 @@ export function createDaemon(opts: {
       createCodexAdapter({
         ...(opts.codexHome && { codexHome: opts.codexHome }),
         ...(opts.codexBin && { codexBin: () => opts.codexBin! }),
+        envFor: codexEnvFor,
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
@@ -330,7 +345,7 @@ export function createDaemon(opts: {
   };
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
-    broadcast({ type: "settings_changed", settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts });
+    broadcast({ type: "settings_changed", settings, jiraToken: r.jiraToken, jiraTokens: r.jiraTokens, claudeAccounts: r.claudeAccounts, codexAccounts: r.codexAccounts });
   };
   const perfMon = opts.perf ?? createPerf({ version: opts.buildInfo?.version, poll: () => appSettings.get().performance.monitor });
   setPerf(perfMon);
@@ -352,6 +367,14 @@ export function createDaemon(opts: {
       broadcast({ type: "config.changed", kind: "plugins", cwd, ...(reload && { reloadFailed: reload.failed }) });
     },
   });
+  const codexConfig = createCodexConfig({
+    ...(opts.codexHome && { codexHome: opts.codexHome }),
+    ...(opts.codexRunner && { runner: opts.codexRunner }),
+    onChanged: (kind, cwd) => {
+      commandCache.clear();
+      broadcast({ type: "config.changed", kind, cwd });
+    },
+  });
   const addons = opts.addonsDir ? createAddons({ dir: opts.addonsDir, file: join(opts.addonsDir, "addons.json"), onChanged: () => broadcast({ type: "config.changed", kind: "addons", cwd: "" }), appVersion: opts.buildInfo?.version }) : undefined;
   const root = resolve(opts.webRoot);
   const focused = new Map<Conn, string>();
@@ -367,7 +390,7 @@ export function createDaemon(opts: {
   const sleepTimer = sleepWatch && setInterval(sleepWatch.check, opts.watchSleep!.everyMs ?? SLEEP_CHECK_MS);
   sleepTimer?.unref();
   const daemonInfo = () => ({ host: opts.host ?? osHostname(), ...(opts.buildInfo?.version && { version: opts.buildInfo.version }), ...(opts.desktopForcedOff && { desktopForcedOff: true as const }), ...(usesOauthToken(process.env) && { claudeEnvToken: true as const }), ...(opts.keepAwake && { keepAwake: opts.keepAwake.status() }), ...(opts.shortcut && { shortcut: { installed: opts.shortcut.installed() } }), ...(opts.openExternal && { editors: [...[...opts.openExternal.editors().keys()].map((id) => ({ id: id as EditorId | "custom", label: EDITORS[id].label })), ...(appSettings.get().editor.command ? [{ id: "custom" as const, label: editorLabel(appSettings.get().editor) }] : [])] }) });
-  const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
+  const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), codexAccounts: secrets.codexAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
   opts.keepAwake?.onStatus(() => broadcastSettings());
   opts.sides?.onRunning(syncRunning);
   const updater: Updater | undefined =
@@ -1114,6 +1137,7 @@ export function createDaemon(opts: {
     tui,
     config,
     plugins,
+    codexConfig,
     commandCache,
     appSettings,
     secrets,
@@ -1124,6 +1148,7 @@ export function createDaemon(opts: {
     applyAccountToken: () => setClaudeToken(accountToken()),
     claudeLoginChanged,
     accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
+    codexEnvFor,
     perfMon,
     syncRunning,
     addons,

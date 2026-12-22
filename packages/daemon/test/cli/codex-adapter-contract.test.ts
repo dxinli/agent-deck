@@ -117,15 +117,9 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
 runCliAdapterContract({ name: "Codex CLI", setup });
 
 describe("Codex adapter capabilities", () => {
-  it("declares the six Claude-only gaps unsupported with reasons and the other capabilities supported", () => {
+  it("supports every capability after the gap follow-ups (no Claude-only gaps remain)", () => {
     const adapter = createCodexAdapter({ codexHome: join(tmpdir(), "codex-capabilities") });
-    const gaps = ["accountSwitch", "configDialogs", "commitMessage", "interactiveCommands", "imagePaste", "contextMeter"] as const;
-    for (const key of gaps) {
-      expect(adapter.capabilities[key].supported, key).toBe(false);
-      expect(adapter.capabilities[key].reason, key).toBeTruthy();
-    }
     for (const [key, cap] of Object.entries(adapter.capabilities)) {
-      if ((gaps as readonly string[]).includes(key)) continue;
       expect(cap.supported, key).toBe(true);
       expect(cap.reason, key).toBeUndefined();
     }

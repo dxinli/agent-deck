@@ -84,6 +84,31 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     return reply(ctx.settingsReply());
   };
 
+  const codexAccountAdd = async (msg: Msg<"codex.account.add">, { reply, fail }: Respond) => {
+    if (typeof msg.name !== "string" || typeof msg.token !== "string") return fail("bad_settings", "name and key must be strings");
+    try {
+      secrets.addCodexAccount(msg.name.trim(), msg.token.trim());
+    } catch (err) {
+      return fail("bad_settings", (err as Error).message);
+    }
+    ctx.broadcastSettings();
+    return reply(ctx.settingsReply());
+  };
+
+  const codexAccountRemove = async (msg: Msg<"codex.account.remove">, { reply, fail }: Respond) => {
+    if (typeof msg.id !== "string") return fail("bad_settings", "id must be a string");
+    try {
+      const active = appSettings.get().codex.account === msg.id;
+      secrets.removeCodexAccount(msg.id);
+      const cleaned = withoutOverrideAccount(appSettings.get().projects.overrides, msg.id);
+      if (active || cleaned) appSettings.set({ ...(active && { codex: { account: "" } }), ...(cleaned && { projects: { overrides: cleaned } }) });
+    } catch (err) {
+      return fail("bad_settings", (err as Error).message);
+    }
+    ctx.broadcastSettings();
+    return reply(ctx.settingsReply());
+  };
+
   const accountTest = async (msg: Msg<"claude.account.test">, { reply, fail }: Respond) => {
     const token = typeof msg.id === "string" ? secrets.claudeToken(msg.id) : undefined;
     if (!token) return fail("bad_settings", "Claude account: unknown account");
@@ -117,8 +142,11 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     try {
       const picked = patch?.claude?.account;
       if (picked !== undefined && picked !== "" && picked !== "cli" && !secrets.claudeAccounts().some((a) => a.id === picked)) return fail("bad_settings", "Claude account: unknown account");
-      const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => a !== "" && a !== "cli" && !secrets.claudeAccounts().some((x) => x.id === a));
-      if (unknown !== undefined) return fail("bad_settings", "Claude account: unknown account");
+      const pickedCodex = patch?.codex?.account;
+      if (pickedCodex !== undefined && pickedCodex !== "" && !secrets.codexAccounts().some((a) => a.id === pickedCodex)) return fail("bad_settings", "Codex account: unknown account");
+      const known = (a: string) => a === "" || a === "cli" || secrets.claudeAccounts().some((x) => x.id === a) || secrets.codexAccounts().some((x) => x.id === a);
+      const unknown = overrideAccounts(patch?.projects?.overrides ?? {}).find((a) => !known(a));
+      if (unknown !== undefined) return fail("bad_settings", "Account: unknown account");
       const before = appSettings.get().claude.account;
       const settingsBefore = appSettings.get();
       const settings = write();
@@ -200,6 +228,8 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     "jira.token": jiraToken,
     "claude.account.add": accountAdd,
     "claude.account.remove": accountRemove,
+    "codex.account.add": codexAccountAdd,
+    "codex.account.remove": codexAccountRemove,
     "claude.account.test": accountTest,
     "jira.test": jiraRun,
     "jira.search": jiraRun,

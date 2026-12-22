@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type CliCapabilities, type CliName, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
   import type { Request } from "@web/client.ts";
   import { gapReason } from "@web/cli-capabilities.ts";
   import { setLabels, withLabel } from "@web/labels.ts";
@@ -43,6 +43,7 @@
 
   let settings = $state.raw<Settings>();
   let accounts = $state.raw<ClaudeAccountInfo[]>([]);
+  let codexAccounts = $state.raw<CodexAccountInfo[]>([]);
   let envToken = $state(false);
   let tokens = $state.raw<Pick<SettingsResult, "jiraToken" | "jiraTokens">>({});
   // The daemon takes one Project's entry (settings.project); an older one only the whole map.
@@ -62,6 +63,7 @@
   const take = (r: SettingsResult) => {
     settings = r.settings;
     accounts = r.claudeAccounts ?? [];
+    codexAccounts = r.codexAccounts ?? [];
     envToken = !!r.daemon?.claudeEnvToken;
     projectPatch = r.projectPatch;
     tokens = { jiraToken: r.jiraToken, jiraTokens: r.jiraTokens };
@@ -135,6 +137,8 @@
   const commitMessageGap = $derived(gapReason(projectCaps, "commitMessage"));
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
+  const codexAccountOptions = $derived([{ value: DEFAULT_ACCOUNT, label: t("settings.codexAccount.default") }, ...codexAccounts.map((a) => ({ value: a.id, label: a.name }))]);
+  const codexAccountName = (id: string) => (id === "" ? t("settings.codexAccount.default") : (codexAccounts.find((a) => a.id === id)?.name ?? id));
   // Jira: the connection in effect, and who shares the token of its origin. Shown only when the daemon keeps a token per origin (`jiraTokens`).
   const jiraNow = $derived(settings?.jira ? jiraOf(all, side, cwd, settings.jira) : undefined);
   const jiraOrigin = $derived(jiraNow ? jiraOriginOf(jiraNow.url) : "");
@@ -186,15 +190,15 @@
         {#if accountSwitchGap}
           <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-gap">{t("projectSettings.account.label")}: {accountSwitchGap}</p>
         {:else}
-          <Row {ui} id="project-account" label={t("projectSettings.account.label")} hint={t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
+          <Row {ui} id="project-account" label={projectCli === "codex" ? t("projectSettings.codexAccount.label") : t("projectSettings.account.label")} hint={projectCli === "codex" ? t("projectSettings.codexAccount.hint") : t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>
             {#snippet children(p)}
               <Choice
                 {ui}
                 id="project-account"
                 {p}
                 value={o.account === undefined ? undefined : o.account === "" ? DEFAULT_ACCOUNT : o.account}
-                globalValue={accountName(s.claude?.account ?? "")}
-                options={accountOptions}
+                globalValue={projectCli === "codex" ? codexAccountName(s.codex?.account ?? "") : accountName(s.claude?.account ?? "")}
+                options={projectCli === "codex" ? codexAccountOptions : accountOptions}
                 onChange={(v) => ui.save("project-account", { account: v === undefined ? undefined : v === DEFAULT_ACCOUNT ? "" : v })}
               />
             {/snippet}

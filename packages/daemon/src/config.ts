@@ -141,7 +141,7 @@ function toInfo(s: RawServer): McpServerInfo | undefined {
 }
 
 /** Query-string values and a password in a server URL may be tokens: `***` in their place; an unparsable URL loses its query and userinfo; so does a URL whose username the parser rewrote. */
-function redactUrl(url: string) {
+export function redactUrl(url: string) {
   try {
     const u = new URL(url);
     // A username the parser rewrote (a space, a newline) is not the plain shape the dialog keeps: drop the whole userinfo.

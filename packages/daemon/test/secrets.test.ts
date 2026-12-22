@@ -168,3 +168,20 @@ it("values() returns every Jira token so terminal output redacts them all (GH-89
   s.setJiraToken("tok-b", B, A);
   expect(s.values().sort()).toEqual(["tok-a", "tok-b"]);
 });
+
+
+it("Codex API key accounts: add, list without keys, remove; invalid name or key refused", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "secrets-")), "secrets.json");
+  const s = createSecrets({ file });
+  const id = s.addCodexAccount("Personal", "sk-codex-TESTSECRET");
+  expect(s.codexAccounts()).toEqual([{ id, name: "Personal" }]);
+  expect(JSON.stringify(s.codexAccounts())).not.toContain("TESTSECRET");
+  expect(s.codexToken(id)).toBe("sk-codex-TESTSECRET");
+  expect(createSecrets({ file }).codexToken(id)).toBe("sk-codex-TESTSECRET");
+  expect(s.values()).toContain("sk-codex-TESTSECRET");
+  expect(() => s.addCodexAccount("", "tok")).toThrow(/name/);
+  expect(() => s.addCodexAccount("x", "has space")).toThrow(/token/);
+  s.removeCodexAccount(id);
+  expect(s.codexAccounts()).toEqual([]);
+  expect(s.codexToken(id)).toBeUndefined();
+});

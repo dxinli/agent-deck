@@ -6,7 +6,7 @@
 // is paged by part id through a bounded cache; title precedence is session_index, then the first human prompt.
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { TUI_TRANSCRIPT_PARTS, TUI_TRANSCRIPT_PARTS_MAX, type Part, type TuiTranscriptResult } from "@claude-ui/protocol";
+import { TUI_TRANSCRIPT_PARTS, TUI_TRANSCRIPT_PARTS_MAX, type ContextUsage, type Part, type TuiTranscriptResult } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
@@ -183,6 +183,7 @@ class CodexConverter {
   private readonly calls = new Map<string, CallState>();
   private readonly subagentCalls = new Set<string>();
   private compactedEmitted = false;
+  private contextWindow: number | undefined;
 
   constructor(
     private readonly sink: Sink,
@@ -191,6 +192,29 @@ class CodexConverter {
 
   private emit(part: Part) {
     this.sink.add(this.parentId ? { ...part, parentId: this.parentId } : part);
+  }
+
+  /** The newest context-window usage a `token_count` / `token_usage_record` reported (never from a child rollout). */
+  contextUsage: ContextUsage | undefined;
+
+  private readUsage(usage: unknown, window?: number) {
+    if (this.parentId || !isObj(usage)) return;
+    const max = window ?? this.contextWindow;
+    if (!max || max <= 0) return;
+    const input = num(usage.input_tokens) ?? 0;
+    const output = num(usage.output_tokens) ?? 0;
+    const total = num(usage.total_tokens) ?? input + output;
+    if (total <= 0) return;
+    const used = Math.min(total, max);
+    this.contextUsage = {
+      totalTokens: used,
+      maxTokens: max,
+      percentage: Math.round((used / max) * 100),
+      categories: [
+        { name: "Used", tokens: used, kind: "used" },
+        { name: "Free", tokens: Math.max(0, max - used), kind: "free" },
+      ],
+    };
   }
 
   private emitUser(text: string, id: string) {
@@ -277,6 +301,18 @@ class CodexConverter {
     }
 
     if (type === "event_msg") {
+      if (payload.type === "task_started") {
+        const window = num(payload.model_context_window);
+        if (window && window > 0) this.contextWindow = window;
+        return;
+      }
+      if (payload.type === "token_count") {
+        const info = isObj(payload.info) ? payload.info : undefined;
+        const window = num(info?.model_context_window);
+        if (window && window > 0) this.contextWindow = window;
+        this.readUsage(isObj(info?.last_token_usage) ? info.last_token_usage : info?.total_token_usage, window);
+        return;
+      }
       if (payload.type === "item_completed" && isObj(payload.item)) {
         const item = payload.item;
         switch (item.type) {
@@ -328,8 +364,12 @@ class CodexConverter {
       this.compactedEmitted = true;
       return;
     }
-    // Metadata-only records (session_meta, turn_context, world_state, token_usage_record, token_count,
-    // thread_settings_applied, task_started, ...) carry no displayable Part: they are read past here.
+    if (type === "token_usage_record") {
+      this.readUsage(payload.usage ?? payload, this.contextWindow);
+      return;
+    }
+    // Metadata-only records (session_meta, turn_context, world_state, thread_settings_applied, task_started, ...)
+    // carry no displayable Part: they are read past here.
   }
 
   private onFunctionCall(payload: Record<string, any>, ordinal: number) {
@@ -434,7 +474,7 @@ class CodexConverter {
 type ChildWatch = { id: string; parentId: string; file: string | undefined; stamp: string | undefined };
 /** Incremental state of a cleanly newline-terminated rollout: the parsed offset and its prefix fingerprint. */
 type LinearState = { converter: CodexConverter; offset: number; fingerprint: Buffer; ino: number; canAppend: boolean; visited: Set<string> };
-type Entry = { stamp: string; window: PartWindow; promptTitle: string | undefined; children: ChildWatch[]; linear?: LinearState };
+type Entry = { stamp: string; window: PartWindow; promptTitle: string | undefined; children: ChildWatch[]; contextUsage?: ContextUsage; linear?: LinearState };
 
 const stampOf = (st: { ino: number | bigint; size: number; mtimeMs: number }) => `${Number(st.ino ?? 0)}:${st.size}:${st.mtimeMs}`;
 const fileStamp = (file: string): string | undefined => {
@@ -635,7 +675,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       }
       if (canAppend) linear = { converter, offset, fingerprint, ino: stats.ino, canAppend: true, visited };
     }
-    return { stamp, window, promptTitle: converter.promptTitle, children, ...(linear && { linear }) };
+    return { stamp, window, promptTitle: converter.promptTitle, children, ...(converter.contextUsage && { contextUsage: converter.contextUsage }), ...(linear && { linear }) };
   };
 
   /** Applies only rows appended after the cached offset; false when the file was rewritten or changed shape. */
@@ -678,6 +718,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       state.fingerprint = stats.committed > 0 ? await fingerprintAt(fh, stats.committed) : Buffer.alloc(0);
       if (state.converter.children.length) await loadChildren(state.converter.children, entry.window, entry.children, state.visited, 0);
       entry.promptTitle = state.converter.promptTitle;
+      if (state.converter.contextUsage) entry.contextUsage = state.converter.contextUsage;
       entry.stamp = stampOf(st);
       return true;
     } catch {
@@ -739,12 +780,13 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     return entry?.promptTitle;
   };
 
-  const targetPage = async (ref: CliTranscriptRef, before: string | undefined, limit: number): Promise<{ parts: Part[]; older?: string } | undefined> => {
+  const targetPage = async (ref: CliTranscriptRef, before: string | undefined, limit: number): Promise<{ parts: Part[]; older?: string; contextUsage?: ContextUsage } | undefined> => {
     const target = new TargetParts(before, limit);
     const converter = await convertFile(ref.file, target);
     if (!converter) return undefined;
     if (converter.children.length) await loadChildren(converter.children, target, [], new Set(), 0);
-    return target.result();
+    const r = target.result();
+    return r ? { ...r, ...(converter.contextUsage && { contextUsage: converter.contextUsage }) } : undefined;
   };
 
   const page = async (ref: CliTranscriptRef, o: { before?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
@@ -753,7 +795,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     if (o.before !== undefined && typeof o.before !== "string") throw badRequest("before must be a part id");
     const entry = await load(ref);
     const title = titleOf(ref, entry);
-    const withTitle = (r: { parts: Part[]; older?: string }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(title !== undefined ? { title } : {}) });
+    const withTitle = (r: { parts: Part[]; older?: string; contextUsage?: ContextUsage }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(title !== undefined ? { title } : {}), ...(r.contextUsage ?? entry.contextUsage ? { contextUsage: r.contextUsage ?? entry.contextUsage } : {}) });
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
     const w = entry.window;
     if (o.before === undefined) {

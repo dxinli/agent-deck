@@ -9,7 +9,7 @@
   // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";
@@ -29,6 +29,7 @@
   import AboutSection from "./about-settings.svelte";
   import BrowserLogsSection from "./browser-logs-settings.svelte";
   import ClaudeAccountSection from "./claude-account-settings.svelte";
+  import CodexAccountSection from "./codex-account-settings.svelte";
   import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import GuideSection from "./guide-settings.svelte";
   import InstructionSetting from "./instruction-setting.svelte";
@@ -71,6 +72,8 @@
     onProjectSettings?: () => void;
     /** Opens the Claude login terminal (none: no project is open). */
     onLogin?: () => void;
+    /** Opens the terminal pane and runs `codex login`. */
+    onCodexLogin?: () => void;
     push?: PushUi;
     sides?: SideInfo[];
     update?: UpdateInfo;
@@ -80,13 +83,14 @@
     /** Per-CLI capability tables (GH-54): gate the Claude-only sections by the default CLI; absent = all supported. */
     cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
+  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onCodexLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
   let daemon = $state.raw<Daemon>();
   let saving = $state(false);
   let claudeAccounts = $state.raw<ClaudeAccountInfo[]>([]);
+  let codexAccounts = $state.raw<CodexAccountInfo[]>([]);
   let jiraToken = $state(false);
   let jiraTokenReset = $state(false);
   // The number field's text while typing; committed on Enter or blur.
@@ -117,6 +121,7 @@
         jiraToken = !!r.jiraToken;
         jiraTokenReset = !!r.jiraTokenReset;
         claudeAccounts = r.claudeAccounts ?? [];
+        codexAccounts = r.codexAccounts ?? [];
         error = undefined;
       },
       (e: Error) => live && (error = e.message),
@@ -133,6 +138,7 @@
       jiraToken = !!r.jiraToken;
       jiraTokenReset = !!r.jiraTokenReset;
       claudeAccounts = r.claudeAccounts ?? [];
+      codexAccounts = r.codexAccounts ?? [];
       error = undefined;
       if (field) draft = (({ [field]: _, ...rest }) => rest)(draft);
     } catch (e) {
@@ -167,7 +173,7 @@
     { id: "layout", title: t("settings.group.layout"), category: "App" },
     // An older daemon has no `sessions` settings: no group.
     ...(settings?.sessions ? [{ id: "sessions", title: t("settings.group.sessions"), category: "App" as const }] : []),
-    { id: "engines", title: t("settings.account.title"), category: "Integrations" },
+    { id: "engines", title: t("settings.accounts.title"), category: "Integrations" },
     // An older daemon has no `jira` settings: no group.
     ...(settings?.jira ? [{ id: "jira", title: "Jira", category: "Integrations" as const }] : []),
     { id: "files", title: t("settings.group.files"), category: "Integrations" },
@@ -399,7 +405,12 @@
           {#if accountSwitchGap}
             <p class="border-t py-2 text-muted-foreground text-xs" data-testid="settings-account-gap">{t("settings.account.title")}: {accountSwitchGap}</p>
           {:else}
-            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+          {/if}
+          {#if settings.codex}
+            <div class="mt-4">
+              <CodexAccountSection active={settings.codex.account ?? ""} accounts={codexAccounts} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onCodexLogin ?? (() => {})} />
+            </div>
           {/if}
         {:else}
           {@render loading()}

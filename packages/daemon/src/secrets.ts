@@ -10,8 +10,11 @@ import { nameOk } from "./settings.ts";
 // `legacy` lives in memory only: the file held a token without its origin (saved before GH-487).
 /** A named Claude token (`claude setup-token`) the user pasted (GH-615); `token` leaves this file only as the env of a CLI process. */
 type ClaudeAccount = { id: string; name: string; token: string };
+/** A named Codex API key account, injected as CODEX_API_KEY for a Codex Session's process. */
+type CodexAccount = { id: string; name: string; token: string };
 export const CLAUDE_ACCOUNTS_MAX = 20;
-type Stored = { jiraToken?: string; jiraOrigin?: string; jiraTokens?: Record<string, string>; jiraTokenReset?: true; legacy?: true; claudeAccounts?: ClaudeAccount[] };
+export const CODEX_ACCOUNTS_MAX = 20;
+type Stored = { jiraToken?: string; jiraOrigin?: string; jiraTokens?: Record<string, string>; jiraTokenReset?: true; legacy?: true; claudeAccounts?: ClaudeAccount[]; codexAccounts?: CodexAccount[] };
 const parse = (raw: unknown): Stored => {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const accounts = (Array.isArray(r.claudeAccounts) ? r.claudeAccounts : [])
@@ -20,7 +23,10 @@ const parse = (raw: unknown): Stored => {
   const listed = Object.fromEntries(Object.entries(r.jiraTokens && typeof r.jiraTokens === "object" && !Array.isArray(r.jiraTokens) ? r.jiraTokens : {}).filter(([, v]) => typeof v === "string" && v));
   // The old format wins for its origin: an older daemon may have replaced that token after this one wrote the map.
   const tokens: Record<string, string> = typeof r.jiraToken === "string" && r.jiraToken && typeof r.jiraOrigin === "string" ? { ...listed, [r.jiraOrigin]: r.jiraToken } : listed;
-  const rest = { ...(accounts.length && { claudeAccounts: accounts }), ...(Object.keys(tokens).length && { jiraTokens: tokens }) };
+  const codexAccounts = (Array.isArray(r.codexAccounts) ? r.codexAccounts : [])
+    .filter((a): a is CodexAccount => !!a && typeof a.id === "string" && !!a.id && nameOk(a.name) && typeof a.token === "string" && !tokenProblem(a.token))
+    .slice(0, CODEX_ACCOUNTS_MAX);
+  const rest = { ...(accounts.length && { claudeAccounts: accounts }), ...(codexAccounts.length && { codexAccounts }), ...(Object.keys(tokens).length && { jiraTokens: tokens }) };
   if (typeof r.jiraToken === "string" && r.jiraToken) return typeof r.jiraOrigin === "string" ? { jiraToken: r.jiraToken, jiraOrigin: r.jiraOrigin, ...rest } : { legacy: true, ...rest };
   return r.jiraTokenReset === true ? { jiraTokenReset: true, ...rest } : rest;
 };
@@ -57,13 +63,17 @@ export function createSecrets({ file }: { file?: string } = {}) {
   return {
     /** The saved Claude token accounts; never the tokens. */
     claudeAccounts: (): { id: string; name: string }[] => (get().claudeAccounts ?? []).map(({ id, name }) => ({ id, name })),
+    /** The saved Codex API key accounts; never the keys. */
+    codexAccounts: (): { id: string; name: string }[] => (get().codexAccounts ?? []).map(({ id, name }) => ({ id, name })),
     /** Every stored secret value, only to redact them from terminal output handed to an agent (agent-terminals.ts); never sent anywhere. */
     values: (): string[] => {
       const d = get();
-      return [...new Set([...(d.jiraToken ? [d.jiraToken] : []), ...Object.values(d.jiraTokens ?? {})]), ...(d.claudeAccounts ?? []).map((a) => a.token)];
+      return [...new Set([...(d.jiraToken ? [d.jiraToken] : []), ...Object.values(d.jiraTokens ?? {})]), ...(d.claudeAccounts ?? []).map((a) => a.token), ...(d.codexAccounts ?? []).map((a) => a.token)];
     },
     /** Only for the env of a CLI process. */
     claudeToken: (id: string): string | undefined => get().claudeAccounts?.find((a) => a.id === id)?.token,
+    /** Only for the env of a Codex CLI process. */
+    codexToken: (id: string): string | undefined => get().codexAccounts?.find((a) => a.id === id)?.token,
     /** Returns the new id. Throws when the name or token is invalid or the list is full. */
     addClaudeAccount(name: string, token: string): string {
       if (!nameOk(name)) throw new Error(`The account name must be 1 to ${LABEL_NAME_MAX} characters without control characters`);
@@ -78,6 +88,20 @@ export function createSecrets({ file }: { file?: string } = {}) {
       return id;
     },
     removeClaudeAccount: (id: string) => store.change((d) => void (d.claudeAccounts && (d.claudeAccounts = d.claudeAccounts.filter((a) => a.id !== id)))),
+    /** Returns the new id. Throws when the name or key is invalid or the list is full. */
+    addCodexAccount(name: string, token: string): string {
+      if (!nameOk(name)) throw new Error(`The account name must be 1 to ${LABEL_NAME_MAX} characters without control characters`);
+      const p = tokenProblem(token);
+      if (p) throw new Error(p);
+      const id = randomUUID();
+      store.change((d) => {
+        const list = d.codexAccounts ?? [];
+        if (list.length >= CODEX_ACCOUNTS_MAX) throw new Error(`At most ${CODEX_ACCOUNTS_MAX} Codex accounts`);
+        d.codexAccounts = [...list, { id, name, token }];
+      });
+      return id;
+    },
+    removeCodexAccount: (id: string) => store.change((d) => void (d.codexAccounts && (d.codexAccounts = d.codexAccounts.filter((a) => a.id !== id)))),
     /** The token, only for the origin it was saved for. */
     jiraToken: (origin: string): string | undefined => {
       const t = get().jiraTokens;

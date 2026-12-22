@@ -1,6 +1,6 @@
 // WebSocket wire protocol (docs/spec.md "Wire protocol"). JSON, one message per frame. TUI-only (ADR-0011):
 // a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
-import type { Part, SessionState } from "./parts.ts";
+import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
 
@@ -68,6 +68,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "claude.account.remove"; id: string }
   /** Checks a token account with one minimal CLI turn (Haiku, no tools) in a throwaway CLI config; never changes the active account or any session. Reply {} on success; errors claude_auth (token refused: invalid, expired, revoked), claude_test_failed (network, timeout, other; message = the CLI's one-line reason), bad_settings (unknown id, cloud provider env). Hub only. */
   | { type: "claude.account.test"; id: string }
+  /** Saves a named Codex API key account (injected as CODEX_API_KEY for Codex Sessions of the account) in secrets.json; write-only, at most 20. Reply SettingsResult; broadcasts `settings_changed`. Hub only. */
+  | { type: "codex.account.add"; name: string; token: string }
+  /** Removes a Codex API key account; when it was the active one the account falls back to Default. Reply SettingsResult; broadcasts `settings_changed`. Hub only. */
+  | { type: "codex.account.remove"; id: string }
   /** Test connection with the saved Jira settings and token (with `project`: the Jira settings that Project's overrides replace, and the token of their URL's origin). Reply `{user}` (display name); errors jira_not_configured, jira_auth, jira_unreachable, jira_failed. */
   | { type: "jira.test"; project?: ProjectRef }
   /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). `project`: as `jira.test`. Reply JiraSearchResult; errors as `jira.test`. */
@@ -506,7 +510,7 @@ export type ServerMessage =
   /** The session's Transcript file changed on disk (mtime or a new file): a client showing a transcript timeline refetches it (DESIGN section 9). */
   | { type: "transcript.changed"; sessionId: string }
   /** To every connection of this daemon after `settings.set`. */
-  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[] }
+  | { type: "settings_changed"; settings: Settings; jiraToken?: boolean; jiraTokens?: string[]; claudeAccounts?: ClaudeAccountInfo[]; codexAccounts?: CodexAccountInfo[] }
   /** On connect: this daemon runs older code than is on disk. `note` says which. */
   | { type: "daemon_stale"; note: string }
   /** GH-518: the Hub's machine slept while a session ran; to every connection when found, the last one again to each new connection. */
@@ -778,7 +782,7 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
  *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
-export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string };
+export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
 /** tui.image: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.image. */
 export type TuiImageResult = FsMediaResult;
 /** tui.transcriptMedia: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.transcriptMedia. */
@@ -997,7 +1001,7 @@ export const APP_NAME_DEFAULT = "Claude UI";
 export type ProjectOverrides = {
   /** The CLI for new Sessions in this Project (`sessions.defaultCli` otherwise). */
   cli?: CliName;
-  /** `""` = Default, `"cli"`, or a Claude account id. Hub-local: never sent to a Side. */
+  /** `""` = Default, `"cli"` (Claude only), or an account id of the Project's CLI (Claude token account or Codex API key account). Hub-local: never sent to a Side. */
   account?: string;
   /** Commit message generator of the Project; a field not set inherits `git.commitMessageModel`. */
   commitMessage?: { model?: string };
@@ -1016,6 +1020,8 @@ export type Settings = {
   performance: { monitor: boolean };
   /** Claude account (GH-615): `""` = Default (the Daemon's environment), `"cli"` = the CLI login (no CLAUDE_CODE_OAUTH_TOKEN), else the id of a token account. Hub-local. Injected into the environment of a newly started TUI Session. */
   claude: { account: string };
+  /** Codex account: `""` = Default (the Codex CLI's own login and environment), else the id of a saved API key account. Hub-local. Injected as CODEX_API_KEY into the environment of a newly started Codex Session. */
+  codex: { account: string };
   /** Local history (GH-565): `exclude` globs (matched on the absolute path with / separators) are never stored. */
   history: { enabled: boolean; exclude: string[] };
   /** Ticket tab of the Create worktree modal (GH-447): one Jira connection; `email` for Cloud only; the token is in secrets.json, never here. */
@@ -1063,9 +1069,10 @@ export type Settings = {
 export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
 /** `daemon`: where the daemon runs (the desktop notification row names it) and whether it was started without desktop notifications (`--no-os-notify`). Absent from an older daemon. */
 export type ClaudeAccountInfo = { id: string; name: string };
+export type CodexAccountInfo = { id: string; name: string };
 /** An editor the hub can open a path in. */
 export type EditorId = "code" | "cursor" | "idea";
-export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
+export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** The saved Codex API key accounts, without keys. */ codexAccounts?: CodexAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */
 export const PERF_CLIENT_MARKS = ["firstSend.sent", "firstSend.info", "firstSend.taken", "firstSend.tab"] as const;
@@ -1162,7 +1169,7 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  * An installed plugin of this project (user, managed, synced, or project/local scope of `cwd`). `id`: `name@marketplace`.
  * `description`, `mcpServers`: from its `.claude-plugin/plugin.json` and `.mcp.json`. `updatable`: the VS Code extension's rule.
  */
-export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean };
+export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app (Codex); the dialog hides the switch. */ toggleable?: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */

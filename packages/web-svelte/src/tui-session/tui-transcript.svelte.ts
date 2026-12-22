@@ -1,7 +1,7 @@
 // The TUI Session's read-only transcript panel store (GH-7 plan §2.6): request/reply pages on the daemon's `tui.transcript`
 // (the transcript file is the store), plus the merge rules for `transcript.changed` and older pages. No SDK session, no
 // `session.subscribe`, no event feed: the panel only ever reads parts (C1/C2/C13).
-import type { Part, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { ContextUsage, Part, TuiTranscriptResult } from "@claude-ui/protocol";
 import { emptySession, type SessionView } from "@web/store.ts";
 import type { Client } from "@/files/terminal-panel.types.ts";
 
@@ -26,6 +26,8 @@ export class TuiTranscript {
   /** The oldest part id the client holds; `before` of the next older page, absent at the start. */
   older = $state<string | undefined>();
   title = $state<string | undefined>();
+  /** The newest context-window usage the transcript reports (Codex token_count); undefined when none. */
+  contextUsage = $state<ContextUsage>();
   error = $state<string | undefined>();
   loading = $state(false);
   loadingOlder = $state(false);
@@ -64,6 +66,7 @@ export class TuiTranscript {
     this.parts = [];
     this.older = undefined;
     this.title = undefined;
+    this.contextUsage = undefined;
     this.error = undefined;
     this.loading = false;
     this.loadingOlder = false;
@@ -99,11 +102,13 @@ export class TuiTranscript {
         this.parts = page.parts;
         this.older = page.older;
         this.title = page.title;
+        this.contextUsage = page.contextUsage;
       } else {
         this.parts = merge(this.parts, page.parts);
         // Keep the oldest id the client already knows: pagination continues from there.
         if (this.older === undefined) this.older = page.older;
         if (page.title !== undefined) this.title = page.title;
+        if (page.contextUsage !== undefined) this.contextUsage = page.contextUsage;
       }
       this.transcriptId = page.transcriptId ?? this.transcriptId;
     } catch (e) {
@@ -127,12 +132,14 @@ export class TuiTranscript {
         this.parts = page.parts;
         this.older = page.older;
         this.title = page.title;
+        this.contextUsage = page.contextUsage;
         this.transcriptId = page.transcriptId;
         return;
       }
       this.parts = merge(page.parts, this.parts);
       this.older = page.older;
       if (page.title !== undefined) this.title = page.title;
+      if (page.contextUsage !== undefined) this.contextUsage = page.contextUsage;
       if (!page.parts.length) this.older = undefined; // a stale `before`: stop asking
     } catch (e) {
       if (seq === this.seq) this.error = (e as Error).message;
