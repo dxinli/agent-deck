@@ -33,7 +33,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 |---|---|---|
 | `create` / `resume` / `hooks` / `transcript` / `titles` / `externalConversations` / `interactiveCommands` / `configDialogs` | supported | 见下文各节 |
 | `commitMessage` | supported，`commitMessageModelAliases: false` | 一次性 `pi --print --no-session`；忽略 Claude model alias |
-| `contextMeter` | supported，`contextMeterQuery: true` | 扩展上报 `ctx.getContextUsage()`，适配器提供 `transcript.context(ref)` |
+| `contextMeter` | supported，`contextMeterQuery: true` | 扩展在 settled 边界上报 `ctx.getContextUsage()`，daemon 自有 sidecar 持久化；适配器提供 `transcript.context(ref)` |
 | `accountSwitch` | gap | Pi 凭证由 Pi 自己的 `/login` / `auth.json` 管理；claude-ui 不做 Pi 账号表单与切换 |
 | `permissionCard` | gap | Pi 没有内置逐工具审批弹窗；不安装会改变 Pi 行为的审批扩展 |
 | `continueInTui` | gap | Pi 没有会话锁/持有者信号，无法可靠判断另一 Pi 进程是否正持有会话文件；外部 Pi 会话只读列出，不接管 |
@@ -52,7 +52,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
   - `agent_settled`：`aborted: true` → `Interrupt`，否则 → `Stop`；`agent_end` 不作最终 idle；
   - `ui_prompt_start` / `ui_prompt_end` → `UiPromptStart` / `UiPromptEnd`：驱动 `needs_input` 与恢复，不生成 Permission Card；`project_trust` 事件也映射 `UiPromptStart`（activity 标出待信任），不代答，`session_start` 清除；
   - `session_before_compact` / `session_compact` → `PreCompact` / `PostCompact`；
-  - `session_info_changed` → `TitleChanged`（触发标题刷新）；`session_start`/assistant `message_end`/`agent_settled`/`session_compact` 上报 `context_usage`（扩展 `ctx.getContextUsage()` + 最近 assistant usage 的 breakdown）。
+  - `session_info_changed` → `TitleChanged`（触发标题刷新）；`session_start`/`agent_settled`/`session_compact`/`session_shutdown` 在 settled 边界附带 `contextUsage`（扩展 `ctx.getContextUsage()` + 最近 assistant usage 的 breakdown）。assistant `message_end` 的中间估计不再上报（旧 `context_usage` payload 仍可解析为 `ContextUsage`，但不会覆盖 settled 缓存）。
 - 扩展只忽略所有错误（POST 超时/失败不影响 Pi）；`session_shutdown` 的 POST 允许短超时等待，进程被杀时由 daemon 的进程对账兜底 `exited`。
 
 ### 4. 会话身份、启动与恢复
@@ -73,7 +73,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
   - 忽略 `system` 消息、`model_change`、`thinking_level_change`、`usage`、`custom`、`custom_message`、`context_edit`、`branch_summary` 等非对话条目；`session_info` 只作标题来源。
 - 标题优先级：`session_info.name`（用户显式 `/name` 或 `--name` → `customTitle`）> 首条人类 prompt（首行截断 80，跳过 `/` 命令等非 prompt）> 目录名；无 AI title。
 - 外部 Pi 会话：扫描 Pi 会话目录（默认 `<agentDir>/sessions`，遵守 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` / settings `sessionDir`）列出只读外部行；因无可靠持有者探测，`continueInTui` 为 gap，不提供接管。
-- Context：适配器缓存扩展上报的 `ContextUsage`，`transcript.context(ref)` 返回它；daemon 重启无缓存时回退为最近 assistant `usage` + Pi 模型配置中的 `contextWindow`（`models.json`/`models-store.json`）；显示在 TUI Session header 与 Transcript 面板。
+- Context：适配器把 settled 的 `ContextUsage`（按 CLI Session ID）持久化到 daemon 自有 sidecar（`<configDir>/pi-context.json`，原子写、保留最近条目、容忍损坏/缺失），启动时加载；`transcript.context(ref)` 优先返回它。无 settled 值时回退为最近 assistant `usage` + 模型 `contextWindow`：先查 `models.json`/`models-store.json` 的精确配置，再经 `pi --offline --list-models` 解析内置模型目录（在一次性隔离 agentDir 中运行，避免写用户 Pi 状态，C5；结果缓存）。无法解析窗口则不产 meter（绝不伪造 0）；中间 turn 估计不覆盖 settled 值；显示在 TUI Session header 与 Transcript 面板（同一 `tui.context` 结果）。
 
 ### 6. 配置对话框、提交信息、登录与 C5 例外
 
@@ -83,7 +83,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
   - **Skills / 自定义 prompts**：只读列出 `<agentDir>/skills`、`~/.agents/skills`、`<project>/.pi/skills`、`.agents/skills`（向祖先到 repo root）、settings 的 `skills` 数组与 packages 的资源，以及 `<agentDir>/prompts`、`<project>/.pi/prompts` 的直接 `.md` 文件；行带 `kind: "skill" | "prompt"`、描述与来源，`lockedBy: "cli"`；`skills.setState` 返回 `not_supported`。
 - **Commit message**：Project 生效 CLI 为 Pi 时一次性运行 `pi --print --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --system-prompt <COMMIT_SYSTEM>`（prompt 走 stdin，忽略 Claude model alias）；取消/超时/错误映射沿用现有 `cancelled`/`timeout`/`generate_auth`/`generate_failed`。
 - **登录终端**：`CliAdapter.login = { args: ["--no-session"], title: "Pi login" }`；因为 `accountSwitch` 是 gap，Settings 仍显示 gap 原因，不新增账号表单；登录终端打开不落会话文件的交互式 Pi，用户在里面执行 `/login` 选择 provider。
-- **C5 例外边界**：仅当用户在 claude-ui 的配置对话框里主动新增/移除 Pi MCP server 或 Pi package（以及启停 MCP server 的 `enabled`）时，适配器可改写 Pi 的 `mcp.json` 与 `settings.json`（保留无关内容与 JSON 结构）；Pi 的 session JSONL、`auth.json`、`models.json`、`trust.json`、`mcp-auth.json`、`mcp.log`、cache 全部严格只读，Transcript 永不写。
+- **C5 例外边界**：仅当用户在 claude-ui 的配置对话框里主动新增/移除 Pi MCP server 或 Pi package（以及启停 MCP server 的 `enabled`）时，适配器可改写 Pi 的 `mcp.json` 与 `settings.json`（保留无关内容与 JSON 结构）；Pi 的 session JSONL、`auth.json`、`models.json`、`trust.json`、`mcp-auth.json`、`mcp.log`、cache 全部严格只读，Transcript 永不写。Context sidecar 是 daemon 自有文件（daemon config/state dir），不属于 Pi 状态；`pi --list-models` 也在隔离的临时 agentDir 中运行并清理。
 
 ### 7. 实施顺序与测试
 
