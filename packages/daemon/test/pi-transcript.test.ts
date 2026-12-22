@@ -1,9 +1,9 @@
 // @module-tag user-visible
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPiTranscriptReader, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
+import { createPiTranscriptReader, piFileStamp, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
 
 const dirs: string[] = [];
 const tempFile = (lines: string[]): string => {
@@ -141,6 +141,87 @@ describe("Pi transcript reader", () => {
     expect(piTitleFromText("/ship")).toBeUndefined();
     expect(piTitleFromText("<environment_context>")).toBeUndefined();
     expect(piTitleFromText("x".repeat(200))?.length).toBe(80);
+  });
+
+  it("follows a /tree leaf hint and switches branches without writing the session file", async () => {
+    const lines = [
+      entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+      entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
+      entry({ type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "Root question", timestamp: 1 } }),
+      entry({ type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Root answer" }], stopReason: "stop", timestamp: 2 } }),
+      // An abandoned branch recorded earlier in the file.
+      entry({ type: "message", id: "uAlt", parentId: "a1", message: { role: "user", content: "Alt question", timestamp: 3 } }),
+      entry({ type: "message", id: "aAlt", parentId: "uAlt", message: { role: "assistant", content: [{ type: "text", text: "Alt answer" }], stopReason: "stop", timestamp: 4 } }),
+      // The file's last entry is on the main branch.
+      entry({ type: "message", id: "u2", parentId: "a1", message: { role: "user", content: "Second question", timestamp: 5 } }),
+      entry({ type: "message", id: "a2", parentId: "u2", message: { role: "assistant", content: [{ type: "text", text: "Main second answer" }], stopReason: "stop", timestamp: 6 } }),
+    ];
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const beforeBytes = readFileSync(file);
+    const beforeStat = statSync(file);
+    const beforeNames = readdirSync(dirname(file));
+    const stamp = piFileStamp(file)!;
+    expect(stamp).toBeTruthy();
+
+    let hintLeaf: string | null = "aAlt";
+    const reader = createPiTranscriptReader({ leafOf: () => ({ leafId: hintLeaf, stamp }) });
+    const alt = await reader.page(ref);
+    expect(alt.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["Root question", "Root answer", "Alt question", "Alt answer"]);
+    expect(alt.parts.some((p) => p.type === "assistant_text" && p.text === "Main second answer")).toBe(false);
+    expect(typeof alt.branchKey).toBe("string");
+    expect(await reader.title(ref)).toBe("Root question");
+
+    // A new leaf hint on the same unchanged file invalidates the reader's cached branch.
+    hintLeaf = "u2";
+    const second = await reader.page(ref);
+    expect(second.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["Root question", "Root answer", "Second question"]);
+    expect(second.branchKey).not.toBe(alt.branchKey);
+
+    // Navigating to root (null leaf) is an empty branch, not a fallback to the file's last entry.
+    hintLeaf = null;
+    const empty = await reader.page(ref);
+    expect(empty.parts).toEqual([]);
+
+    // Reading branch overrides never writes the JSONL or creates sidecars (C5).
+    expect(readFileSync(file)).toEqual(beforeBytes);
+    expect(statSync(file).mtimeMs).toBe(beforeStat.mtimeMs);
+    expect(readdirSync(dirname(file))).toEqual(beforeNames);
+
+    // A fresh reader with no cached leaf (daemon restart) shows the file's last entry branch.
+    const fresh = createPiTranscriptReader();
+    const fallback = await fresh.page(ref);
+    expect(fallback.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["Root question", "Root answer", "Second question", "Main second answer"]);
+    expect(fallback.branchKey).toBeUndefined();
+
+    // Stale hints never hide new entries appended after the hint was captured.
+    const appended = [
+      ...lines,
+      entry({ type: "message", id: "u3", parentId: "a2", message: { role: "user", content: "After tree", timestamp: 7 } }),
+      entry({ type: "message", id: "a3", parentId: "u3", message: { role: "assistant", content: [{ type: "text", text: "After answer" }], stopReason: "stop", timestamp: 8 } }),
+    ];
+    writeFileSync(file, appended.join("\n") + "\n");
+    const stale = createPiTranscriptReader({ leafOf: () => ({ leafId: "aAlt", stamp }) });
+    const afterAppend = await stale.page(ref);
+    expect(afterAppend.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["Root question", "Root answer", "Second question", "Main second answer", "After tree", "After answer"]);
+    expect(afterAppend.branchKey).toBeUndefined();
+
+    // A fresh hint stamped for the new file follows the newly selected leaf again.
+    const restamped = createPiTranscriptReader({ leafOf: () => ({ leafId: "aAlt", stamp: piFileStamp(file)! }) });
+    const switched = await restamped.page(ref);
+    expect(switched.parts.some((p) => p.type === "assistant_text" && p.text === "Alt answer")).toBe(true);
+    expect(switched.parts.some((p) => p.type === "assistant_text" && p.text === "After answer")).toBe(false);
+  });
+
+  it("falls back safely for unknown leaf ids and malformed/truncated lines", async () => {
+    const file = tempFile([
+      ...sessionLines(),
+      '{"type":"message","id":"broken"',
+    ]);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader({ leafOf: () => ({ leafId: "no-such-entry", stamp: piFileStamp(file)! }) });
+    const page = await reader.page(ref);
+    expect(page.parts.some((p) => p.type === "assistant_text" && p.text === "Partial answer")).toBe(true);
   });
 
   it("reads model context windows from models.json and models-store.json", () => {

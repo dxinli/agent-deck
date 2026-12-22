@@ -134,6 +134,14 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "    send({ type: \"session_info_changed\", ...(name ? { name: str(name, 200) } : {}) });",
     "    flush();",
     "  });",
+    "  pi.on(\"session_tree\", async (ev, ctx) => {",
+    "    const leaf = (v) => (v === null ? null : (typeof v === \"string\" && v ? str(v, 200) : undefined));",
+    "    const next = ev ? leaf(ev.newLeafId) : undefined;",
+    "    if (next === undefined) return;",
+    "    const prev = ev ? leaf(ev.oldLeafId) : undefined;",
+    "    send({ type: \"session_tree\", newLeafId: next, ...(prev !== undefined ? { oldLeafId: prev } : {}), ...base(ctx) });",
+    "    flush();",
+    "  });",
     "  pi.on(\"session_shutdown\", async (ev, ctx) => {",
     "    const u = usage(ctx);",
     "    await send({ type: \"session_shutdown\", reason: str(ev && ev.reason, 40), ...base(ctx), ...(u ? { contextUsage: u } : {}) }, true);",
@@ -373,6 +381,17 @@ export function parsePiHook(payload: unknown): CliHookEvent | undefined {
       set("ContextUsage");
       return event;
     }
+    case "session_tree": {
+      const rawNew = payload.newLeafId;
+      if (rawNew !== null && (typeof rawNew !== "string" || !rawNew || rawNew.length > 200)) return undefined;
+      const rawOld = payload.oldLeafId;
+      if (rawOld !== undefined && rawOld !== null && (typeof rawOld !== "string" || !rawOld || rawOld.length > 200)) return undefined;
+      set("SessionTree");
+      common();
+      event.newLeafId = rawNew;
+      if (rawOld !== undefined) event.oldLeafId = rawOld;
+      return event;
+    }
     default:
       return undefined;
   }
@@ -446,6 +465,7 @@ export function reducePiHook(prev: CliHookState, ev: CliHookEvent, _ctx: CliHook
     }
     case "ContextUsage":
     case "TitleChanged":
+    case "SessionTree":
       return { next: prev, effect: { transcriptChanged: true }, changed: false };
     default:
       return { next: prev, effect: {}, changed: false };
