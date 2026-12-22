@@ -155,19 +155,13 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "    send({ type: \"ui_prompt_end\", kind: str(ev && ev.kind, 40), title: str(ev && ev.title, 200) });",
     "    flush();",
     "  });",
-    "  pi.on(\"message_end\", async (ev, ctx) => {",
-    "    const m = ev && ev.message;",
-    "    if (!m || m.role !== \"assistant\") return;",
-    "    const u = usage(ctx);",
-    "    if (u) send({ type: \"context_usage\", ...base(ctx), ...u });",
-    "    flush();",
-    "  });",
     "  pi.on(\"session_before_compact\", async () => {",
     "    send({ type: \"session_before_compact\" });",
     "    flush();",
     "  });",
-    "  pi.on(\"session_compact\", async () => {",
-    "    send({ type: \"session_compact\" });",
+    "  pi.on(\"session_compact\", async (ev, ctx) => {",
+    "    const u = usage(ctx);",
+    "    send({ type: \"session_compact\", ...base(ctx), ...(u ? { contextUsage: u } : {}) });",
     "    flush();",
     "  });",
     "  pi.on(\"tool_call\", async (ev, ctx) => {",
@@ -264,18 +258,17 @@ export function piContextUsage(raw: unknown): ContextUsage | undefined {
   };
 }
 
-/** Extracts a context-usage update from a Pi hook payload: `context_usage` or the `contextUsage` field of lifecycle events. */
+/** The settled boundaries at which Pi reports `ctx.getContextUsage()`. Assistant `message_end` is mid-turn, not settled. */
+const PI_SETTLED_CONTEXT_EVENTS = new Set(["session_start", "agent_settled", "session_compact", "session_shutdown"]);
+
+/** Extracts a settled context-usage update from a Pi hook payload (`contextUsage` on a settled lifecycle event). */
 export function piContextUsageFromHook(payload: unknown): { cliSessionId: string; usage: ContextUsage } | undefined {
   if (!isObj(payload)) return undefined;
+  const type = str(payload.type, 60);
+  if (!type || !PI_SETTLED_CONTEXT_EVENTS.has(type)) return undefined;
   const sessionId = str(payload.sessionId, 200);
   if (!sessionId) return undefined;
-  const raw =
-    payload.type === "context_usage"
-      ? payload
-      : isObj(payload.contextUsage)
-        ? payload.contextUsage
-        : undefined;
-  const usage = piContextUsage(raw);
+  const usage = piContextUsage(payload.contextUsage);
   return usage ? { cliSessionId: sessionId, usage } : undefined;
 }
 

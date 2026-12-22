@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPiTranscriptReader, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
+import { createPiTranscriptReader, parsePiListModels, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
 
 const dirs: string[] = [];
 const tempFile = (lines: string[]): string => {
@@ -128,6 +128,19 @@ describe("Pi transcript reader", () => {
     expect((await reader.page({ file, id: "sess-1", cwd: "/work/app" })).title).toBe("Named Session");
   });
 
+  it("awaits an async built-in model window resolver and leaves the meter hidden when the model is unresolved", async () => {
+    const file = tempFile(sessionLines());
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader({ modelWindowOf: async (_p, model) => (model === "mock-1" ? 200_000 : undefined) });
+    const page = await reader.page(ref);
+    expect(page.contextUsage).toMatchObject({ totalTokens: 18, maxTokens: 200_000, percentage: 0 });
+    expect((await reader.context!(ref))?.maxTokens).toBe(200_000);
+
+    const unresolved = createPiTranscriptReader({ modelWindowOf: async () => undefined });
+    expect((await unresolved.page(ref)).contextUsage).toBeUndefined();
+    expect(await unresolved.context!(ref)).toBeUndefined();
+  });
+
   it("degrades a truncated trailing line and external context overrides", async () => {
     const file = tempFile([...sessionLines(), '{"type":"message","id":"broken"']);
     const reader = createPiTranscriptReader({ contextOf: () => ({ totalTokens: 50, maxTokens: 100, percentage: 50, categories: [] }) });
@@ -153,5 +166,25 @@ describe("Pi transcript reader", () => {
     const map = readPiModelWindows([a, b]);
     expect(map.get("mock/mock-1")).toBe(100000);
     expect(map.get("vendor/big")).toBe(1048576);
+  });
+
+  it("parses Pi's --list-models table into provider/model context windows", () => {
+    const table = [
+      "provider              model                      context  max-out  thinking  images",
+      "anthropic             claude-haiku-4-5           200K     64K      yes       yes",
+      "anthropic             claude-sonnet-5-6          1M       128K     yes       yes",
+      "qianwen               deepseek-v4.1-flash-1214   1.0M     384K     yes       yes",
+      "xiaomi-token-plan-cn  mimo-v2.6-flash            131.1K   131.1K   yes       yes",
+      "custom                raw                        32768    4096     no        no",
+      "",
+      'No models matching "zzz"',
+    ].join("\n");
+    const map = parsePiListModels(table);
+    expect(map.get("anthropic/claude-haiku-4-5")).toBe(200_000);
+    expect(map.get("anthropic/claude-sonnet-5-6")).toBe(1_000_000);
+    expect(map.get("qianwen/deepseek-v4.1-flash-1214")).toBe(1_000_000);
+    expect(map.get("xiaomi-token-plan-cn/mimo-v2.6-flash")).toBe(131_100);
+    expect(map.get("custom/raw")).toBe(32768);
+    expect(map.size).toBe(5);
   });
 });

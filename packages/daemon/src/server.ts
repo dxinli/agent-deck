@@ -334,6 +334,7 @@ export function createDaemon(opts: {
         ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
         ...(opts.piSessionDir && { sessionDir: opts.piSessionDir }),
         ...(opts.piBin && { piBin: () => opts.piBin! }),
+        contextFile: join(dataDir, "pi-context.json"),
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
