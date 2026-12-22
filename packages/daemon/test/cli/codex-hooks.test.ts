@@ -424,6 +424,9 @@ describe("Codex hook state reducer", () => {
     const clear = run(initialCodexHookState(), ev("SessionStart", { source: "clear", sessionId: ID2, cwd: "/repo/slug" }));
     expect(clear.next).toMatchObject({ live: "idle", activity: "cleared" });
     expect(clear.effect).toMatchObject({ adopt: { cliSessionId: ID2 }, titleReset: "slug", transcriptChanged: true });
+    // Real Codex 0.179 /new (spike §5) reuses source "startup" with the new thread's id/transcript (not "clear").
+    const renewed = run(initialCodexHookState(), ev("SessionStart", { source: "startup", sessionId: ID2, transcriptPath: "/t2.jsonl" }));
+    expect(renewed.effect.adopt).toEqual({ cliSessionId: ID2, transcriptPath: "/t2.jsonl" });
     // A late SessionStart must not hide a turn already running.
     const running = run({ live: "running", turn: true }, ev("SessionStart", { source: "startup", sessionId: ID }));
     expect(running.next.live).toBe("running");

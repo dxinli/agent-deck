@@ -417,13 +417,25 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return undefined;
   };
 
-  /** Switches a record to another conversation of its own (a `/clear`, or a `continued-in` fork): the old file path/stamp
-   *  is dropped and a title taken from the old conversation goes back to the folder name until the new one names it. */
+  /** Re-baselines late CLI Session ID discovery after a conversation switch: the old thread's rollout/lock files are still
+   *  in the store and must not be adopted back as a "fresh" file on the next poll. Read-only; best-effort. */
+  const refreshDiscoverSnapshot = (rec: TuiRecord) => {
+    const d = adapterOf(rec.cli).discover;
+    if (!d) return;
+    try {
+      rec.discoverSnapshot = d.snapshot(rec.cwd);
+    } catch {}
+  };
+
+  /** Switches a record to another conversation of its own (a `/clear` or `/new`, or a `continued-in` fork): the old file
+   *  path/stamp is dropped and a title taken from the old conversation goes back to the folder name until the new one
+   *  names it. */
   const adoptConversation = (rec: TuiRecord, cliSessionId: string, event: string) => {
     const old = rec.cliSessionId;
     rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
+    refreshDiscoverSnapshot(rec);
     const hadAdoptedTitle = !rec.userTitle && (rec.titleAdopted || rec.name !== defaultName(rec.cwd));
     rec.titleAdopted = false;
     if (hadAdoptedTitle) rec.name = defaultName(rec.cwd);
@@ -503,8 +515,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       const st = statSync(file);
       stamp = `${st.size}:${st.mtimeMs}`;
     } catch {}
-    if (r.transcriptStamp === undefined) r.transcriptStamp = stamp;
-    else if (stamp !== r.transcriptStamp) {
+    if (r.transcriptStamp === undefined) {
+      r.transcriptStamp = stamp;
+      // The conversation's rollout just appeared (a new session's first prompt, or the first prompt after /new adopted
+      // the new lock before its rollout existed): the panel needs a refetch trigger for the new file.
+      if (stamp !== "") broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+    } else if (stamp !== r.transcriptStamp) {
       r.transcriptStamp = stamp;
       const at = now();
       if (r.transcriptAt === undefined || at - r.transcriptAt >= 500) {
@@ -517,9 +533,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // already be in the new file (the reader's stamp cache makes the repeat cheap).
     const a = adapterOf(r.cli);
     const reader = a.transcript.reader;
-    if (reader && a.transcript.ownsPath(file, r.cwd, r.cliSessionId)) {
+    const conversationId = r.cliSessionId;
+    if (reader && a.transcript.ownsPath(file, r.cwd, conversationId)) {
       try {
-        adoptTitle(r, await reader.title({ file, id: r.cliSessionId, cwd: r.cwd }));
+        const title = await reader.title({ file, id: conversationId, cwd: r.cwd });
+        // A /clear or /new may switch the conversation while the title read is in flight: the old thread's title must
+        // never land on the new thread.
+        if (r.cliSessionId === conversationId) adoptTitle(r, title);
       } catch {}
     }
   };
@@ -539,13 +559,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const a = adapterOf(rec.cli);
     const d = a.discover;
     if (!d) return;
+    const current = rec.cliSessionId;
     let found;
     try {
-      found = await d.find({ cwd: rec.cwd, since: rec.createdAt, snapshot: rec.discoverSnapshot, current: rec.cliSessionId, claimed: (id) => !!otherOwner(id, rec) });
+      found = await d.find({ cwd: rec.cwd, since: rec.createdAt, snapshot: rec.discoverSnapshot, current, claimed: (id) => !!otherOwner(id, rec) });
     } catch {
       return;
     }
     if (closed || rec.exited || rec.state !== "running" || records.get(rec.sessionId) !== rec) return;
+    // A hook may have switched the conversation while find() was in flight: that result named the old snapshot.
+    if (rec.cliSessionId !== current) return;
     if (!found || !a.isSessionId(found.cliSessionId)) return;
     if (found.cliSessionId === rec.cliSessionId) return;
     if (otherOwner(found.cliSessionId, rec)) return;
@@ -594,20 +617,23 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const prev = r.live;
     const { next, effect } = hooks.reduce(prev, ev, { now: now(), newId: () => randomUUID() });
 
-    // SessionStart is the authoritative id (including /clear's new one). A transcript_path is trusted only inside this
-    // record's own project folder and named after that id.
+    // SessionStart is the authoritative id (including /clear's and /new's new one). A transcript_path is trusted only
+    // inside this record's own project folder and named after that id.
+    let conversationChanged = false;
     if (effect.adopt) {
       const id = effect.adopt.cliSessionId;
       const owner = adapterOf(r.cli).isSessionId(id) ? otherOwner(id, r) : undefined;
       if (owner) tuiWarn("adopt.refused", { session: r.sessionId, reason: "another session runs that conversation" });
       if (adapterOf(r.cli).isSessionId(id) && !owner && id !== r.cliSessionId) {
         // A title that came from the previous conversation must not stick: the row goes back to its folder name until
-        // the new conversation's first prompt names it. A user title (M3) survives the /clear.
+        // the new conversation's first prompt names it. A user title (M3) survives the /clear and /new.
         const hadAdoptedTitle = !r.userTitle && (r.titleAdopted || r.name !== defaultName(r.cwd));
         r.cliSessionId = id;
         r.transcriptPath = undefined;
         r.transcriptStamp = undefined;
+        refreshDiscoverSnapshot(r);
         r.titleAdopted = false;
+        conversationChanged = true;
         if (hadAdoptedTitle) {
           r.name = defaultName(r.cwd);
           broadcast({ type: "sessions.changed" });
@@ -656,7 +682,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }, cardTtlMs);
       r.cardTimer.unref?.();
     }
-    if (effect.transcriptChanged) broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+    if (effect.transcriptChanged || conversationChanged) broadcast({ type: "transcript.changed", sessionId: r.sessionId });
     // Broadcast the base state only when it (or the card/activity) actually changed, and after a card frame.
     if (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId)) broadcastState(r);
     if (effect.exited) {
@@ -1817,7 +1843,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const reader = a.transcript.reader;
     if (!reader) return { parts: [] };
     const file = resolveTranscriptPath(rec);
-    if (!file) return { parts: [] };
+    // No rollout file yet (a new thread before its first prompt): still name the conversation so a panel switching from
+    // an older thread clears it instead of merging an empty page into the old parts.
+    if (!file) return { parts: [], transcriptId: rec.cliSessionId };
     try {
       const result = await reader.page({ file, id: rec.cliSessionId, cwd: rec.cwd }, opts);
       // The title is only ever taken from this record's own conversation.
