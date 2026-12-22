@@ -32,6 +32,7 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     const result: ServerMessage = { type: "tui.attach.result", reqId: "2", sessionId: "s", terminalId: "t", scrollback: "", cols: 120, rows: 36 };
     const geometry: ServerMessage = { type: "terminal.geometry", terminalId: "t", cols: 100, rows: 40 };
     const state: ServerMessage = { type: "tui.state", sessionId: "s", state: "running", attached: true, activity: "SessionStart" };
+    const trust: ServerMessage = { type: "tui.state", sessionId: "s2", state: "idle", hooks: "degraded", hookTrust: "pending" };
     const permission: ServerMessage = { type: "permission", sessionId: "s", card: { cardId: "c", tool: "Bash", summary: "ls" } };
     const resolved: ServerMessage = { type: "permission.resolved", sessionId: "s", cardId: "c", decision: "allow" };
     const changed: ServerMessage = { type: "transcript.changed", sessionId: "s" };
@@ -46,6 +47,7 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     expect(result.cols).toBe(120);
     expect(geometry).toMatchObject({ cols: 100, rows: 40 });
     expect(state.attached).toBe(true);
+    expect(trust).toMatchObject({ hookTrust: "pending", hooks: "degraded" });
     expect(resolved.decision).toBe("allow");
   });
 });

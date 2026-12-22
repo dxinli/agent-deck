@@ -302,6 +302,9 @@ describe("hook-driven state", () => {
     const s = setup({ hookHealthMs: 20 });
     const { id, token } = await created(s);
     await vi.waitFor(() => expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded")).toBe(true), { timeout: 1_000 });
+    // Claude has no hook-trust prompt: its degraded frames never carry the Codex-only trust flag.
+    const degraded = s.broadcasts.find((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded") as Record<string, unknown>;
+    expect(degraded).not.toHaveProperty("hookTrust");
     s.mgr.hook(id, token, payload("Stop"));
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "ok")).toBe(true);
   });

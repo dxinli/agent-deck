@@ -95,6 +95,8 @@ export type TuiRecord = {
   live: CliHookState;
   /** M2 hook channel health for this pane (not the persisted session state). */
   hooks: "ok" | "degraded" | "unknown";
+  /** GH-83: the adapter reports hooks installed but awaiting the CLI's first-run trust (read-only; never trusted here). */
+  hookTrust?: "pending";
   /** A running CLI restored from the registry at daemon startup: its hooks were configured when the CLI started, so an
    *  idle pane must not be marked degraded just because no hook arrives within the startup health window. */
   restored?: boolean;
@@ -234,6 +236,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     state: stateOf(r),
     ...(r.state !== "exited" && r.live.activity !== undefined && { activity: r.live.activity }),
     hooks: r.hooks,
+    ...(r.state !== "exited" && r.hookTrust !== undefined && { hookTrust: r.hookTrust }),
     attached,
   });
   const broadcastState = (r: TuiRecord, attached?: boolean) => broadcast(stateFrame(r, attached));
@@ -290,11 +293,25 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     sweepSettings();
   };
 
+  /** Re-reads the adapter's optional hook-trust metadata (read-only; never trusts hooks). Pending is surfaced only. */
+  const refreshHookTrust = (r: TuiRecord) => {
+    const trust = adapterOf(r.cli).hooks.trustStatus;
+    let status: ReturnType<NonNullable<typeof trust>> | undefined;
+    if (trust) {
+      try {
+        status = trust({ hooksDir });
+      } catch {}
+    }
+    r.hookTrust = status === "pending" ? "pending" : undefined;
+  };
+
   /** Marks the channel healthy on the first accepted hook; a later missing event cannot silently keep it "ok". */
   const markHooksOk = (r: TuiRecord) => {
     clearTimeout(r.hookHealthTimer);
     r.hookHealthTimer = undefined;
-    if (r.hooks === "ok") return;
+    const trustCleared = r.hookTrust !== undefined;
+    r.hookTrust = undefined;
+    if (r.hooks === "ok" && !trustCleared) return;
     r.hooks = "ok";
     broadcastState(r);
   };
@@ -304,6 +321,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearTimeout(r.hookHealthTimer);
     r.hookHealthTimer = setTimeout(() => {
       if (closed || r.exited || r.state !== "running" || r.hooks === "ok") return;
+      // Re-read trust at degrade time: a first-run prompt trusted during the window is not pending any more.
+      refreshHookTrust(r);
       r.hooks = "degraded";
       broadcastState(r);
     }, hookHealthMs);
@@ -863,6 +882,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const injected = injectSettings(rec);
     // C6: a missing/unwritable settings folder never fails the session; the sidebars degrade instead.
     if (!injected?.ok) rec.hooks = "degraded";
+    else refreshHookTrust(rec);
     try {
       await adapter.ensureConfig();
       await adapter.newSession(
@@ -1716,6 +1736,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         rec.hookExited = false;
         rec.restored = false;
         rec.hooks = injected?.ok ? "unknown" : "degraded";
+        if (injected?.ok) refreshHookTrust(rec);
+        else rec.hookTrust = undefined;
         if (goneNow(sessionId)) {
           dropRuntime(rec);
           await adapter.killSessionQuiet(tmuxName).catch(() => {});
@@ -1850,10 +1872,19 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (rec.state !== "running" || rec.exited) continue;
       if (!injected?.ok) {
         rec.hooks = "degraded";
+        rec.hookTrust = undefined;
         broadcastState(rec);
         continue;
       }
-      if (rec.restored || rec.hooks === "ok") continue;
+      if (rec.restored) continue;
+      if (rec.hooks === "ok") {
+        if (rec.hookTrust !== undefined) {
+          rec.hookTrust = undefined;
+          broadcastState(rec);
+        }
+        continue;
+      }
+      refreshHookTrust(rec);
       rec.hooks = "unknown";
       armHealth(rec);
     }

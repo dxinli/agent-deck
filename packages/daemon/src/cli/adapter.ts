@@ -107,6 +107,9 @@ export type CliHookInstallation = { ok: boolean; settingsFile?: string; /** Env 
 
 export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
 
+/** Read-only per-CLI hook trust state: pending first-run confirmation, trusted, or unknown (no signal). */
+export type CliHookTrust = "pending" | "trusted" | "unknown";
+
 export type CliHooksAdapter = {
   /** Writes the per-session hook settings/configuration; throws when the folder cannot be written (manager degrades). */
   install(o: CliHookInstallOptions): CliHookInstallation;
@@ -122,6 +125,8 @@ export type CliHooksAdapter = {
   reduce(prev: CliHookState, ev: CliHookEvent, ctx: CliHookReduceContext): CliHookReduceResult;
   /** Closes an open permission card after its display TTL. */
   expireCard(prev: CliHookState): CliHookReduceResult;
+  /** Optional read-only hook-trust check (Codex first-run review); absent for CLIs without a trust prompt. */
+  trustStatus?(o: { hooksDir: string }): CliHookTrust;
 };
 
 // ---- Transcript location, reader, active holders and resume ----------------------------------------------------------
