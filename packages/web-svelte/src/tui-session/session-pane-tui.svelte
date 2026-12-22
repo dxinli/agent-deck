@@ -11,6 +11,7 @@
   import TerminalView, { type TerminalController } from "@/lib/terminal-view.svelte";
   import { phone } from "@/lib/runes/narrow.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
+  import type { Key } from "@web/i18n.ts";
   import PermissionCardView from "./permission-card.svelte";
   import SessionPaneTuiTranscript from "./session-pane-tui-transcript.svelte";
   import SessionPaneTuiHeader from "./session-pane-tui-header.svelte";
@@ -50,6 +51,7 @@
   const isPhone = phone();
   /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
+  const continueSupported = $derived(s.capabilities?.continueInTui?.supported !== false);
   /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). A live `tui.state` wins over
    *  the row's list state: a restart's idle frame arrives before the list refresh, so Closed clears at once. */
   const exited = $derived(tuiState ? tuiState.state === "exited" : s.state === "exited");
@@ -268,13 +270,15 @@
 
 {#if external}
   <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-external">
-    {#if exited}
+    {#if exited && continueSupported}
       <!-- The outside terminal has exited: the conversation is free, so Continue in TUI adopts it into a claude-ui TUI
            Session (an external row has no record to restart; this is the same action as the sidebar menu's). -->
       <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-external-exited">
         <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-external-exited-notice">{t("tui.externalExited")}</p>
         {@render actionButton(t("sidebar.action.openTui"), "open-tui", "tui-continue")}
       </div>
+    {:else if exited}
+      <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-readonly-notice">{t("tui.externalReadOnly", { cli: t(`tui.cli.${s.cli ?? "claude"}` as Key) })}</p>
     {:else}
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}

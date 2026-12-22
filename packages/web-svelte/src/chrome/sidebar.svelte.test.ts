@@ -271,6 +271,22 @@ describe("session menus", () => {
     menuItem("action-open-tui").click();
     expect(onAction).toHaveBeenCalledWith(extId, "open-tui");
   });
+
+  it("an external row whose CLI cannot continue in TUI omits the Continue action", async () => {
+    const extId = "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy";
+    const ext = item(extId, "/home/u/web", "External Pi", 1, "exited", {
+      external: true,
+      cli: "pi",
+      cliSessionId: extId,
+      terminalId: undefined,
+      capabilities: { ...TEST_CLI_FIELDS.capabilities, continueInTui: { supported: false, reason: "no holder probe" } },
+    });
+    const { q } = render({ list: [ext], projects: ["/home/u/web"] });
+    open(q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
+    await wait();
+    expect(document.querySelector('[data-testid="action-open-tui"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-copy-id"]')).toBeTruthy();
+  });
 });
 
 describe("worktrees", () => {

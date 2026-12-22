@@ -92,7 +92,7 @@
   const act = (a: SessionAction) => onAction(s.id, a);
   const key = keyContextMenu();
   const openMenu = (kind: RowMenuRequest["kind"], anchor: RowMenuRequest["anchor"]) =>
-    onMenu({ kind, rowId: s.id, target: { title: s.title, exited: d.exited, external: d.external, copyId: true } satisfies ActionTarget, onAction: act, anchor });
+    onMenu({ kind, rowId: s.id, target: { title: s.title, exited: d.exited, external: d.external, copyId: true, canContinue: s.capabilities?.continueInTui?.supported !== false } satisfies ActionTarget, onAction: act, anchor });
   // Right click (or the ContextMenu key): the shared menu opens at the pointer (the key helper dispatches a synthetic contextmenu at the row).
   const oncontextmenu = (e: MouseEvent) => {
     key.oncontextmenu(e);

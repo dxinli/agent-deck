@@ -24,6 +24,7 @@ import type { createTuiManager } from "./tui-session/manager.ts";
 import type { createConfig } from "./config.ts";
 import type { createPlugins } from "./plugins.ts";
 import type { createCodexConfig } from "./codex-config.ts";
+import type { createPiConfig } from "./pi-config.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { Projects } from "./projects.ts";
 import type { ListResult } from "@claude-ui/protocol";
@@ -67,6 +68,8 @@ export type DaemonContext = {
   plugins: ReturnType<typeof createPlugins>;
   /** Codex CLI config dialogs (MCP, plugins, skills). */
   codexConfig: ReturnType<typeof createCodexConfig>;
+  /** Pi CLI config dialogs (MCP, Pi packages, read-only skills + prompts). */
+  piConfig: ReturnType<typeof createPiConfig>;
   /** Slash commands per cwd (kept for the config areas' invalidation hook). */
   commandCache: Map<string, { at: number; list: Promise<unknown[]> }>;
   // Settings and accounts

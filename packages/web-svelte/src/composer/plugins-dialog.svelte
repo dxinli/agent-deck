@@ -54,6 +54,9 @@
   let marketplaces = $state.raw<MarketplaceInfo[]>([]);
   let servers = $state.raw<McpServerInfo[]>([]);
   let fixedScope = $state<ConfigScope>();
+  let sourceInstall = $state(false);
+  let pkgSource = $state("");
+  let pkgScope = $state<ConfigScope>("user");
   let refreshing = $state(false);
   let search = $state("");
   let picking = $state<string>();
@@ -79,6 +82,7 @@
       available = r.available;
       marketplaces = r.marketplaces;
       fixedScope = r.fixedScope;
+      sourceInstall = r.sourceInstall === true;
       loadError = undefined;
     } catch (e) {
       if (n === sent) loadError = (e as Error).message;
@@ -105,6 +109,7 @@
       marketplaces = [];
       servers = [];
       fixedScope = undefined;
+      sourceInstall = false;
       search = "";
       picking = undefined;
       notice = undefined;
@@ -142,6 +147,16 @@
     installing = p.pluginId;
     try {
       await write({ type: "plugins.install", cwd, pluginId: p.pluginId, scope });
+    } finally {
+      installing = undefined;
+    }
+  };
+  const installFromSource = async () => {
+    const source = pkgSource.trim();
+    if (!source || working) return;
+    installing = source;
+    try {
+      if (await write({ type: "plugins.install", cwd, pluginId: source, scope: pkgScope })) pkgSource = "";
     } finally {
       installing = undefined;
     }
@@ -265,10 +280,34 @@
     {@render status(t("session.pluginsDialog.addingMarketplace"))}
   {:else if loadError}
     <Banner kind="error">{t("session.pluginsDialog.loadFailed", { error: loadError })}</Banner>
-  {:else if !installed.length && !shown.length && !search}
+  {:else if !installed.length && !shown.length && !search && !sourceInstall}
     {@render status(t("session.pluginsDialog.none"))}
   {:else}
     {@render lines()}
+    {#if sourceInstall}
+      <div class="flex flex-col gap-1.5" data-testid="plugins-install-source">
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            bind:value={pkgSource}
+            placeholder={t("session.pluginsDialog.packageSourcePlaceholder")}
+            aria-label={t("session.pluginsDialog.packageSourcePlaceholder")}
+            autocomplete="off"
+            spellcheck={false}
+            class="h-9 min-w-40 flex-1 rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary max-md:h-11 max-md:text-base"
+            data-testid="plugins-package-source"
+          />
+          <select bind:value={pkgScope} aria-label={t("session.pluginsDialog.install")} class="h-9 rounded-md bg-secondary/60 px-2 text-sm outline-none max-md:h-11" data-testid="plugins-package-scope">
+            <option value="user">{t("session.plugins.scope.user")}</option>
+            <option value="project">{t("session.plugins.scope.project")}</option>
+          </select>
+          <Button size="sm" class="max-md:h-11" disabled={working || !pkgSource.trim()} onclick={() => void installFromSource()} data-testid="plugins-package-install">
+            {t("session.pluginsDialog.packageInstall")}
+          </Button>
+        </div>
+        <p class="text-muted-foreground text-xs leading-4">{t("session.pluginsDialog.packageHint")}</p>
+      </div>
+    {/if}
     <label class="relative flex items-center">
       <SearchIcon class="pointer-events-none absolute left-3 size-4 text-faint" aria-hidden="true" />
       <input

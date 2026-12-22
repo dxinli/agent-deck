@@ -95,6 +95,10 @@ export function createActions(app: App): ActionsSlice {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((x) => x.id === sessionId);
     if (!row) return;
+    if (row.capabilities?.continueInTui?.supported === false) {
+      setError(row.capabilities.continueInTui.reason ?? t("tui.resumeUnsupported"));
+      return;
+    }
     setError(undefined);
     setResuming(sessionId, true);
     try {
@@ -200,7 +204,7 @@ export function createActions(app: App): ActionsSlice {
     const row = app.conn.list.find((s) => s.id === sessionId);
     if (!row) return app.ws.open(sessionId);
     if (row.external) {
-      if (stateOf(row) === "exited") return void continueInTui(sessionId);
+      if (stateOf(row) === "exited" && row.capabilities?.continueInTui?.supported !== false) return void continueInTui(sessionId);
       return app.ws.open(sessionId);
     }
     if (stateOf(row) === "exited") return void restartTui(sessionId);

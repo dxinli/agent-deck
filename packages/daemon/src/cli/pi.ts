@@ -1,0 +1,482 @@
+// The Pi CLI adapter (ADR-0014): the interactive Pi TUI behind the CliAdapter seam. Verified facts live in
+// docs/terminal-first/pi-cli-spike.md: `pi` starts the interactive TUI (fullscreen by default); `--session-id <uuid>`
+// creates/open a session in the cwd; `--session <uuid>` resumes an existing session or fails loudly; Pi has no native
+// permission prompt and no session lock. The adapter writes one per-session `--extension <file>` that posts Pi lifecycle
+// events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from the last entry's parentId
+// chain) and exposes the capability table. It never uses Pi's non-TUI drivers (`--mode rpc`/`--mode json`/SDK).
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import type { ContextUsage } from "@claude-ui/protocol";
+import { loginShellCommand, quote } from "../tui-session/quote.ts";
+import { PI_MIN_VERSION, PI_MISSING_HINT, findPiBin, piAgentDir, piBin } from "../pi-bin.ts";
+import {
+  createPiTranscriptReader,
+  piSessionHeader,
+  readPiMeta,
+  readPiModelWindows,
+  type PiTranscriptMeta,
+} from "../pi-transcript.ts";
+import { runBinary } from "./run-binary.ts";
+import {
+  expirePiCard,
+  initialPiHookState,
+  installPiHookExtension,
+  parsePiHook,
+  piContextUsageFromHook,
+  reducePiHook,
+  removePiHookExtension,
+  sweepPiHookExtensions,
+} from "./pi-hooks.ts";
+import {
+  CLI_CAPABILITY_KEYS,
+  type CliAdapter,
+  type CliCapabilities,
+  type CliFailure,
+  type CliHolder,
+  type CliHookInstallation,
+  type CliHooksAdapter,
+  type CliResumeTarget,
+  type CliTranscriptInfo,
+  type CliTranscriptProbe,
+  type CliTranscriptStamp,
+  type CliVersionRun,
+} from "./adapter.ts";
+
+export type PiAdapterOptions = {
+  /** Binary resolver override (tests / daemon option); default: `findPiBin() ?? piBin()`. */
+  piBin?: () => string;
+  /** The Pi agent directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`); undefined: env/home default. */
+  agentDir?: string;
+  /** The Pi session directory override (`PI_CODING_AGENT_SESSION_DIR` / settings `sessionDir` / `<agentDir>/sessions`). */
+  sessionDir?: string;
+  /** Test seam: the `--version` runner; default spawns `<bin> --version`. */
+  versionRun?: (bin: string) => Promise<CliVersionRun>;
+  /** Test seam: the active holder map; default empty (Pi exposes no reliable holder signal). */
+  liveHolders?: () => Map<string, CliHolder>;
+  now?: () => number;
+};
+
+/** Pi session IDs accept letters, numbers, `.`, `_`, `-` and must start/end with a letter or number. */
+const PI_SESSION_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,198}[A-Za-z0-9])?$/;
+
+const parseSemver = (v: string): { nums: [number, number, number]; pre: boolean } | undefined => {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
+  if (!m) return undefined;
+  return { nums: [Number(m[1]), Number(m[2]), Number(m[3])], pre: v.includes("-") };
+};
+
+/** True when `version` is at least the spike baseline (a pre-release of the baseline is below it). */
+export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean => {
+  const a = parseSemver(version);
+  const b = parseSemver(min);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) {
+    if (a.nums[i]! !== b.nums[i]!) return a.nums[i]! > b.nums[i]!;
+  }
+  return !a.pre;
+};
+
+/** The adapter's capability table (ADR-0014): Pi supports every capability except the documented gaps. */
+const CAPABILITIES: CliCapabilities = {
+  ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
+  permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
+  continueInTui: { supported: false, reason: "Pi has no session lock or live-holder signal, so claude-ui cannot tell when another pi process holds a session file." },
+  subagents: { supported: false, reason: "Pi core has no subagent feature." },
+  accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; claude-ui does not switch Pi accounts." },
+  imagePaste: { supported: false, reason: "Pi attaches images from the system clipboard only; a path typed into the terminal stays plain text." },
+  commitMessage: { supported: true, commitMessageModelAliases: false },
+  contextMeter: { supported: true, contextMeterQuery: true },
+};
+
+/** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. */
+export const piStartCommand = ({
+  cwd,
+  bin,
+  cliSessionId,
+  resume,
+  extensionFile,
+}: {
+  cwd: string;
+  bin: string;
+  cliSessionId: string;
+  resume?: string | boolean;
+  /** The per-session hook extension passed with `--extension`. */
+  extensionFile?: string;
+}): string => {
+  const resumed = resume === true || (typeof resume === "string" && resume !== "new");
+  const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
+  const ext = extensionFile ? `--extension ${quote(extensionFile)} ` : "";
+  const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed ? `--session ${quote(target)}` : `--session-id ${quote(target)}`}`;
+  return loginShellCommand(script, []);
+};
+
+const readSessionSettingsSessionDir = (agentDir: string): string | undefined => {
+  try {
+    const raw = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as { sessionDir?: unknown };
+    if (typeof raw?.sessionDir !== "string" || !raw.sessionDir.trim()) return undefined;
+    const v = raw.sessionDir.trim();
+    if (v.startsWith("~/")) return join(process.env.HOME ?? "", v.slice(2));
+    return v.startsWith("/") ? v : resolve(agentDir, v);
+  } catch {
+    return undefined;
+  }
+};
+
+const sessionDirOf = (agentDir: string, env: NodeJS.ProcessEnv, override?: string): string => {
+  if (override) return override;
+  const envDir = env.PI_CODING_AGENT_SESSION_DIR?.trim();
+  if (envDir) return envDir;
+  return readSessionSettingsSessionDir(agentDir) ?? join(agentDir, "sessions");
+};
+
+type PiSession = { id: string; file: string; cwd?: string; mtimeMs: number; bornMs: number; size: number; createdAt?: number };
+
+const newer = (a: PiSession, b: PiSession) => b.mtimeMs - a.mtimeMs || b.bornMs - a.bornMs || b.size - a.size || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+/** Builds the Pi CLI adapter. */
+export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
+  const env = process.env;
+  const agentDir = o.agentDir ?? piAgentDir(env);
+  const sessionDir = sessionDirOf(agentDir, env, o.sessionDir);
+  const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
+  const headerCache = new Map<string, { mtimeMs: number; size: number; header: ReturnType<typeof piSessionHeader> }>();
+  const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
+  const contextCache = new Map<string, ContextUsage>();
+  let modelWindowsCache: { key: string; map: Map<string, number> } | undefined;
+
+  const resolveBinary = (): { bin: string } | CliFailure => {
+    try {
+      const bin = o.piBin ? o.piBin() : (findPiBin(env) ?? piBin(env));
+      if (!bin || !existsSync(bin)) return { code: "pi_missing", message: `the Pi CLI${bin ? ` at ${bin}` : ""} is not installed. ${PI_MISSING_HINT}` };
+      return { bin };
+    } catch (e) {
+      return { code: "pi_missing", message: `${(e as Error).message}. ${PI_MISSING_HINT}` };
+    }
+  };
+
+  const headerOf = (file: string, st?: { mtimeMs: number; size: number }) => {
+    let s = st;
+    if (!s) {
+      try {
+        const stat = statSync(file);
+        s = { mtimeMs: stat.mtimeMs, size: stat.size };
+      } catch {
+        return undefined;
+      }
+    }
+    const cached = headerCache.get(file);
+    if (cached && cached.mtimeMs === s.mtimeMs && cached.size === s.size) return cached.header;
+    const header = piSessionHeader(file);
+    headerCache.set(file, { ...s, header });
+    return header;
+  };
+
+  const sessionFiles = (): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string, depth: number) => {
+      let entries: import("node:fs").Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) {
+          if (depth < 4) walk(p, depth + 1);
+        } else if (e.isFile() && e.name.endsWith(".jsonl")) out.push(p);
+      }
+    };
+    walk(sessionDir, 0);
+    return out;
+  };
+
+  const sessions = (): PiSession[] => {
+    const list: PiSession[] = [];
+    for (const file of sessionFiles()) {
+      let st: import("node:fs").Stats;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      const header = headerOf(file, st);
+      if (!header) continue;
+      list.push({
+        id: header.id,
+        file,
+        ...(header.cwd && { cwd: header.cwd }),
+        mtimeMs: st.mtimeMs,
+        bornMs: st.birthtimeMs,
+        size: st.size,
+        ...(header.createdAt !== undefined && { createdAt: header.createdAt }),
+      });
+    }
+    return list.sort(newer);
+  };
+
+  const sameDir = (a: string | undefined, b: string) => {
+    if (!a) return false;
+    try {
+      return resolve(a) === resolve(b);
+    } catch {
+      return a === b;
+    }
+  };
+
+  const locate = (id: string, cwd?: string, file?: string): PiSession | undefined => {
+    const all = sessions().filter((s) => s.id === id);
+    if (file) {
+      const got = all.find((s) => resolve(s.file) === resolve(file));
+      if (got) return got;
+    }
+    if (cwd) {
+      const hit = all.find((s) => sameDir(s.cwd, cwd));
+      if (hit) return hit;
+      if (!all.length) return undefined;
+    }
+    return all[0];
+  };
+
+  const fileInCwd = (cwd: string, id: string): PiSession | undefined => sessions().find((s) => s.id === id && sameDir(s.cwd, cwd));
+
+  const modelWindows = (): Map<string, number> => {
+    const files = [join(agentDir, "models.json"), join(agentDir, "models-store.json")];
+    const key = files
+      .map((f) => {
+        try {
+          const st = statSync(f);
+          return `${f}:${st.size}:${st.mtimeMs}`;
+        } catch {
+          return `${f}:missing`;
+        }
+      })
+      .join("|");
+    if (modelWindowsCache?.key === key) return modelWindowsCache.map;
+    const map = readPiModelWindows(files);
+    modelWindowsCache = { key, map };
+    return map;
+  };
+
+  const modelWindowOf = (provider: string | undefined, model: string | undefined): number | undefined => {
+    if (!model) return undefined;
+    const map = modelWindows();
+    if (provider) {
+      const hit = map.get(`${provider}/${model}`);
+      if (hit) return hit;
+    }
+    for (const [k, v] of map) if (k.endsWith(`/${model}`)) return v;
+    return undefined;
+  };
+
+  const reader = createPiTranscriptReader({
+    contextOf: (id) => contextCache.get(id),
+    modelWindowOf,
+  });
+
+  const metaOf = async (file: string, st?: { mtimeMs: number; size: number }): Promise<PiTranscriptMeta | undefined> => {
+    let stamp = "";
+    if (st) stamp = `${st.size}:${st.mtimeMs}`;
+    else {
+      try {
+        const stat = statSync(file);
+        stamp = `${stat.size}:${stat.mtimeMs}`;
+      } catch {
+        return undefined;
+      }
+    }
+    const cached = metaCache.get(file);
+    if (cached && cached.stamp === stamp) return cached.meta;
+    const meta = await readPiMeta(file);
+    metaCache.set(file, { stamp, meta });
+    return meta;
+  };
+
+  const infoOf = async (s: PiSession): Promise<CliTranscriptInfo> => {
+    let meta: PiTranscriptMeta | undefined;
+    try {
+      meta = await metaOf(s.file);
+    } catch {
+      meta = undefined;
+    }
+    const cwd = meta?.cwd ?? s.cwd;
+    const folder = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.id) : s.id;
+    return {
+      sessionId: s.id,
+      summary: meta?.title ?? folder,
+      lastModified: s.mtimeMs,
+      fileSize: s.size,
+      createdAt: s.bornMs || s.createdAt || s.mtimeMs,
+      ...(cwd && { cwd }),
+      ...(meta?.customTitle && { customTitle: meta.customTitle }),
+      ...(meta?.firstPrompt && { firstPrompt: meta.firstPrompt }),
+      filePath: s.file,
+    };
+  };
+
+  const infoOrder = (a: CliTranscriptInfo, b: CliTranscriptInfo) =>
+    b.lastModified - a.lastModified ||
+    (b.createdAt ?? 0) - (a.createdAt ?? 0) ||
+    (b.fileSize ?? 0) - (a.fileSize ?? 0) ||
+    (a.sessionId < b.sessionId ? 1 : a.sessionId > b.sessionId ? -1 : 0);
+
+  const listInfos = async (): Promise<CliTranscriptInfo[]> => {
+    const seen = new Set<string>();
+    const unique: PiSession[] = [];
+    for (const s of sessions()) {
+      if (seen.has(s.id)) continue;
+      seen.add(s.id);
+      unique.push(s);
+    }
+    const out = await Promise.all(unique.map(infoOf));
+    return out.sort(infoOrder);
+  };
+
+  const transcriptStamp = async (): Promise<CliTranscriptStamp | undefined> => {
+    try {
+      const map = new Map<string, string>();
+      const base = resolve(sessionDir);
+      for (const s of sessions()) {
+        const key = relative(base, resolve(s.file)).replaceAll("\\", "/");
+        map.set(key, `${s.size}:${s.mtimeMs}`);
+      }
+      return map;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const patchTranscripts = async (
+    last: { stamp: CliTranscriptStamp; result: CliTranscriptInfo[] },
+    stamp: CliTranscriptStamp,
+  ): Promise<CliTranscriptInfo[] | undefined> => {
+    if (last.stamp.size === stamp.size) {
+      let same = true;
+      for (const [k, v] of stamp) {
+        if (last.stamp.get(k) !== v) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return last.result;
+    }
+    return listInfos();
+  };
+
+  const holders = (): Map<string, CliHolder> => (o.liveHolders ? o.liveHolders() : new Map());
+
+  const probe: CliTranscriptProbe = {
+    async newestFor(cwd, floorMs) {
+      return sessions().find((s) => sameDir(s.cwd, cwd) && (floorMs === undefined || s.mtimeMs >= floorMs))?.id;
+    },
+    async newestHeldFor(cwd, floorMs) {
+      const held = holders();
+      return sessions().find((s) => sameDir(s.cwd, cwd) && (floorMs === undefined || s.mtimeMs >= floorMs) && held.has(s.id))?.id;
+    },
+    async heldBy(_cwd, id) {
+      return holders().has(id);
+    },
+    async heldByAny(_cwd, id) {
+      return holders().has(id);
+    },
+  };
+
+  const version = async (bin: string): Promise<string | undefined> => {
+    try {
+      const res = await versionRun(bin);
+      if (res.status !== 0) return undefined;
+      return /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(res.stdout)?.[1];
+    } catch {
+      return undefined;
+    }
+  };
+
+  const hooks: CliHooksAdapter = {
+    install: ({ sessionId, token, baseUrl, hooksDir }): CliHookInstallation => {
+      const { settingsFile } = installPiHookExtension({ sessionId, token, baseUrl, hooksDir });
+      return { ok: true, settingsFile };
+    },
+    remove: (hooksDir, sessionId) => removePiHookExtension(hooksDir, sessionId),
+    sweep: (hooksDir, keep) => sweepPiHookExtensions(hooksDir, keep),
+    parse: (payload) => {
+      const ctxUpdate = piContextUsageFromHook(payload);
+      if (ctxUpdate) contextCache.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
+      return parsePiHook(payload);
+    },
+    initialState: initialPiHookState,
+    reduce: reducePiHook,
+    expireCard: expirePiCard,
+  };
+
+  return {
+    id: "pi",
+    capabilities: CAPABILITIES,
+    resolveBinary,
+    login: { args: ["--no-session"], title: "Pi login" },
+    version,
+    async preflight(bin: string): Promise<CliFailure | undefined> {
+      const ver = await version(bin);
+      if (!ver) {
+        return { code: "pi_version_unsupported", message: `Could not determine the Pi CLI version. claude-ui requires pi >= ${PI_MIN_VERSION}.` };
+      }
+      if (!meetsPiBaseline(ver)) {
+        return { code: "pi_version_unsupported", message: `Pi CLI ${ver} is not supported. claude-ui requires pi >= ${PI_MIN_VERSION}; upgrade Pi CLI and try again.` };
+      }
+      return undefined;
+    },
+    isSessionId: (id: string) => PI_SESSION_ID_RE.test(id),
+    newSessionId: () => randomUUID(),
+    launchCommand: ({ cwd, bin, cliSessionId, resume, hooks: installed }) => {
+      const ext = installed?.ok ? installed.settingsFile : undefined;
+      return piStartCommand({ cwd, bin, cliSessionId, resume, ...(ext && { extensionFile: ext }) });
+    },
+    hooks,
+    transcript: {
+      available: true,
+      file: (cwd, cliSessionId) => fileInCwd(cwd, cliSessionId)?.file,
+      ownsPath: (file, cwd, cliSessionId) => {
+        try {
+          const got = resolve(file);
+          if (!got.startsWith(resolve(sessionDir) + sep)) return false;
+          if (!got.endsWith(`_${cliSessionId}.jsonl`)) return false;
+          if (!existsSync(got)) return true;
+          const header = headerOf(got);
+          return !!header && header.id === cliSessionId && sameDir(header.cwd, cwd);
+        } catch {
+          return false;
+        }
+      },
+      exists: (cwd, cliSessionId) => !!fileInCwd(cwd, cliSessionId),
+      probe,
+      reader,
+      info: async (cliSessionId, opts) => {
+        const hit = locate(cliSessionId, opts?.cwd, opts?.file);
+        return hit ? infoOf(hit) : undefined;
+      },
+      list: () => listInfos(),
+      stamp: transcriptStamp,
+      patch: patchTranscripts,
+      find: async (cliSessionId, cwd) => {
+        const hit = locate(cliSessionId, cwd);
+        return hit ? { file: hit.file, ...(hit.cwd && { cwd: hit.cwd }) } : undefined;
+      },
+      resumeTarget: async (rt): Promise<CliResumeTarget> => {
+        const newId = rt.newId ?? randomUUID;
+        if (rt.fresh) return { cliSessionId: newId(), resumed: false, reason: "fresh" };
+        const candidates = sessions().filter(
+          (s) => sameDir(s.cwd, rt.cwd) && s.mtimeMs >= rt.createdAt - 60_000 && (s.bornMs === 0 || s.bornMs >= rt.createdAt),
+        );
+        for (const c of candidates) {
+          if (rt.claimed?.(c.id)) continue;
+          if (rt.held && (await rt.held(c.id))) continue;
+          return { cliSessionId: c.id, resumed: true, reason: "newest" };
+        }
+        if (rt.stored && fileInCwd(rt.cwd, rt.stored)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
+        return { cliSessionId: newId(), resumed: false, reason: rt.stored ? "no-file" : "fresh" };
+      },
+    },
+    liveHolders: () => holders(),
+    findImage: () => undefined,
+  };
+}

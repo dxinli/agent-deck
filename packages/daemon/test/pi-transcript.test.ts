@@ -1,0 +1,157 @@
+// @module-tag user-visible
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createPiTranscriptReader, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
+
+const dirs: string[] = [];
+const tempFile = (lines: string[]): string => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-transcript-"));
+  dirs.push(dir);
+  const file = join(dir, "2026-12-22T00-00-00Z_sess-1.jsonl");
+  writeFileSync(file, lines.join("\n") + "\n");
+  return file;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+const entry = (o: Record<string, unknown>) => JSON.stringify(o);
+
+function sessionLines(o: { withName?: boolean } = {}) {
+  const lines = [
+    entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+    entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
+    entry({ type: "thinking_level_change", id: "t1", parentId: "m1", timestamp: "2026-12-22T00:00:00.002Z", thinkingLevel: "off" }),
+    entry({ type: "message", id: "s1", parentId: "t1", timestamp: "2026-12-22T00:00:00.003Z", message: { role: "system", content: "", sections: { preamble: "sys" }, timestamp: 1 } }),
+    entry({
+      type: "message",
+      id: "u1",
+      parentId: "s1",
+      timestamp: "2026-12-22T00:00:01.000Z",
+      message: { role: "user", content: [{ type: "text", text: "First prompt" }, { type: "image", data: PNG, mimeType: "image/png" }], timestamp: 2 },
+    }),
+    entry({
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      timestamp: "2026-12-22T00:00:02.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "let me think" },
+          { type: "text", text: "Working on it" },
+          { type: "toolCall", id: "call_1", name: "bash", arguments: { command: "echo hi" } },
+        ],
+        api: "openai-completions",
+        provider: "mock",
+        model: "mock-1",
+        usage: { input: 15, output: 3, cacheRead: 0, cacheWrite: 0, reasoning: 1, totalTokens: 18, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "toolUse",
+        timestamp: 3,
+      },
+    }),
+    entry({
+      type: "message",
+      id: "tr1",
+      parentId: "a1",
+      timestamp: "2026-12-22T00:00:03.000Z",
+      message: { role: "toolResult", toolCallId: "call_1", toolName: "bash", content: [{ type: "text", text: "hi\n" }], details: { exit_code: 0 }, isError: false, durationMs: 5, timestamp: 4 },
+    }),
+    // Abandoned branch: not on the active path.
+    entry({ type: "message", id: "uAbandoned", parentId: "tr1", timestamp: "2026-12-22T00:00:04.000Z", message: { role: "user", content: "Branch A", timestamp: 5 } }),
+    entry({ type: "message", id: "aAbandoned", parentId: "uAbandoned", timestamp: "2026-12-22T00:00:05.000Z", message: { role: "assistant", content: [{ type: "text", text: "Abandoned answer" }], stopReason: "stop", timestamp: 6 } }),
+    // Active branch continues through compaction and a user message, then fails.
+    entry({ type: "compaction", id: "c1", parentId: "tr1", timestamp: "2026-12-22T00:00:06.000Z", summary: "Earlier work", firstKeptEntryId: "tr1" }),
+    entry({ type: "message", id: "u2", parentId: "c1", timestamp: "2026-12-22T00:00:07.000Z", message: { role: "user", content: "Branch B follow-up", timestamp: 7 } }),
+    entry({
+      type: "message",
+      id: "a2",
+      parentId: "u2",
+      timestamp: "2026-12-22T00:00:08.000Z",
+      message: { role: "assistant", content: [{ type: "text", text: "Partial answer" }], stopReason: "error", errorMessage: "provider exploded", timestamp: 8 },
+    }),
+  ];
+  if (o.withName) lines.push(entry({ type: "session_info", id: "n1", parentId: "a2", timestamp: "2026-12-22T00:00:09.000Z", name: "Named Session" }));
+  return lines;
+}
+
+describe("Pi transcript reader", () => {
+  it("renders only the active branch with text, thinking, tool cards, compaction, errors and inline images", async () => {
+    const file = tempFile(sessionLines());
+    const reader = createPiTranscriptReader({ modelWindowOf: (_p, model) => (model === "mock-1" ? 100000 : undefined) });
+    const page = await reader.page({ file, id: "sess-1", cwd: "/work/app" });
+    const types = page.parts.map((p) => p.type);
+    expect(types).toContain("user_text");
+    expect(types).toContain("thinking");
+    expect(types).toContain("assistant_text");
+    expect(types).toContain("tool_call");
+    expect(types).toContain("tool_result");
+    expect(types).toContain("compaction");
+    expect(types).toContain("notice");
+    expect(page.parts.some((p) => p.type === "assistant_text" && p.text === "Abandoned answer")).toBe(false);
+    expect(page.title).toBe("First prompt");
+    expect(page.transcriptId).toBe("sess-1");
+
+    const user = page.parts.find((p) => p.type === "user_text" && p.text === "First prompt")!;
+    expect(user).toMatchObject({ type: "user_text", images: [expect.stringMatching(/^data:image\/png;base64,/)] });
+    const call = page.parts.find((p) => p.type === "tool_call")!;
+    expect(call).toMatchObject({ type: "tool_call", tool: "Bash", input: { command: "echo hi" }, status: "done", exitCode: 0 });
+    const result = page.parts.find((p) => p.type === "tool_result")!;
+    expect(result).toMatchObject({ type: "tool_result", toolUseId: "call_1", output: "hi\n", isError: false });
+    const notice = page.parts.find((p) => p.type === "notice")!;
+    expect(notice).toMatchObject({ type: "notice", level: "warning", text: "provider exploded" });
+    expect(page.parts.find((p) => p.type === "thinking")).toMatchObject({ type: "thinking", text: "let me think", streaming: false });
+
+    expect(page.contextUsage).toMatchObject({
+      totalTokens: 18,
+      maxTokens: 100000,
+      percentage: 0,
+      breakdown: { inputTokens: 15, outputTokens: 3, cachedInputTokens: 0, reasoningTokens: 1 },
+    });
+    const ctx = await reader.context!({ file, id: "sess-1", cwd: "/work/app" });
+    expect(ctx?.totalTokens).toBe(18);
+
+    const media = await reader.media({ file, id: "sess-1", cwd: "/work/app" }, user.id, 0);
+    expect(media).toEqual({ mime: "image/png", base64: PNG });
+  });
+
+  it("prefers the session_info name as the title and reports metadata for the session list", async () => {
+    const file = tempFile(sessionLines({ withName: true }));
+    const meta = await readPiMeta(file);
+    expect(meta).toMatchObject({ id: "sess-1", cwd: "/work/app", customTitle: "Named Session", firstPrompt: "First prompt", title: "Named Session" });
+    const reader = createPiTranscriptReader();
+    expect(await reader.title({ file, id: "sess-1", cwd: "/work/app" })).toBe("Named Session");
+    expect((await reader.page({ file, id: "sess-1", cwd: "/work/app" })).title).toBe("Named Session");
+  });
+
+  it("degrades a truncated trailing line and external context overrides", async () => {
+    const file = tempFile([...sessionLines(), '{"type":"message","id":"broken"']);
+    const reader = createPiTranscriptReader({ contextOf: () => ({ totalTokens: 50, maxTokens: 100, percentage: 50, categories: [] }) });
+    const page = await reader.page({ file, id: "sess-1", cwd: "/work/app" });
+    expect(page.parts.some((p) => p.type === "assistant_text" && p.text === "Partial answer")).toBe(true);
+    expect(page.contextUsage?.totalTokens).toBe(50);
+  });
+
+  it("derives titles from the first human prompt and skips slash commands", () => {
+    expect(piTitleFromText("Fix the login bug\nmore")).toBe("Fix the login bug");
+    expect(piTitleFromText("/ship")).toBeUndefined();
+    expect(piTitleFromText("<environment_context>")).toBeUndefined();
+    expect(piTitleFromText("x".repeat(200))?.length).toBe(80);
+  });
+
+  it("reads model context windows from models.json and models-store.json", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-models-"));
+    dirs.push(dir);
+    const a = join(dir, "models.json");
+    const b = join(dir, "models-store.json");
+    writeFileSync(a, JSON.stringify({ providers: { mock: { models: [{ id: "mock-1", contextWindow: 100000 }] } } }));
+    writeFileSync(b, JSON.stringify({ vendor: { models: [{ id: "big", contextWindow: 1048576 }] } }));
+    const map = readPiModelWindows([a, b]);
+    expect(map.get("mock/mock-1")).toBe(100000);
+    expect(map.get("vendor/big")).toBe(1048576);
+  });
+});

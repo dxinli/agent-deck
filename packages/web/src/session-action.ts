@@ -8,7 +8,7 @@ export type SessionAction = "rename" | "rename-inline" | "restart" | "close" | "
  * deleted (Delete kills tmux, so it is offered while running too). An external terminal conversation is read-only: no rename,
  * close, resume or delete; once its terminal exited it can continue in TUI (`open-tui`). `copyId` offers Copy session ID.
  */
-export type ActionTarget = { title: string; exited?: boolean; external?: boolean; copyId?: boolean };
+export type ActionTarget = { title: string; exited?: boolean; external?: boolean; copyId?: boolean; /** The CLI's capability table allows adopting an external conversation (absent = yes, older daemons). */ canContinue?: boolean };
 
 export const POPUP =
   "z-50 min-w-40 max-h-(--available-height) overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 text-popover-foreground text-sm shadow-floating outline-none origin-(--transform-origin) transition-[scale,opacity] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 motion-reduce:transition-none";

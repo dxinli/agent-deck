@@ -79,7 +79,7 @@ describe("TUI CLI wire contract (GH-50)", () => {
   const caps = Object.fromEntries(CLI_CAPABILITY_KEYS.map((k) => [k, { supported: true }])) as CliCapabilities;
 
   it("names the CLI values and capability keys the daemon, adapter and web share", () => {
-    expect([...CLI_NAMES]).toEqual(["claude", "codex"]);
+    expect([...CLI_NAMES]).toEqual(["claude", "codex", "pi"]);
     expect([...CLI_CAPABILITY_KEYS]).toEqual([
       "create",
       "resume",

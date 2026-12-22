@@ -30,7 +30,7 @@
   </Item>
 {/if}
 {#if target.external}
-  {#if target.exited}
+  {#if target.exited && target.canContinue !== false}
     <!-- The outside terminal has exited: the conversation is free to adopt into a TUI Session. -->
     <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
       {t("sidebar.action.openTui")}
