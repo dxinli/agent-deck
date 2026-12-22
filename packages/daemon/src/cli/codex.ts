@@ -2,7 +2,8 @@
 // in docs/terminal-first/codex-cli-spike.md: `codex --no-daemon` starts the interactive TUI without the shared background
 // server (GH-82; verified in 0.179.0), `codex --no-daemon resume -C <cwd> <id>` resumes with the recorded cwd, a new
 // session has no id at launch (lock file first, rollout `session_meta` after the first prompt), and rollouts live under
-// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` alongside
+// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (or compressed `.jsonl.zst`, read transparently and
+// read-only, GH-80) alongside
 // subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
 // GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
 // the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
@@ -12,6 +13,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
+import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
@@ -110,6 +112,12 @@ const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
 const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
+  if (isCompressedRollout(file)) {
+    const text = readRolloutPrefix(file, cap);
+    if (!text) return undefined;
+    const nl = text.indexOf("\n");
+    return nl >= 0 ? text.slice(0, nl) : text;
+  }
   let fd: number | undefined;
   try {
     fd = openSync(file, "r");
@@ -219,7 +227,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         const p = join(dir, e.name);
         if (e.isDirectory()) {
           if (depth < 4) walk(p, depth + 1);
-        } else if (e.isFile() && e.name.startsWith("rollout-") && e.name.endsWith(".jsonl")) out.push(p);
+        } else if (e.isFile() && e.name.startsWith("rollout-") && (e.name.endsWith(".jsonl") || e.name.endsWith(".jsonl.zst"))) out.push(p);
       }
     };
     walk(sessionsDir, 0);

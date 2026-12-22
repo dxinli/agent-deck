@@ -3,6 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
@@ -549,6 +550,32 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     // Bad paging is refused like the Claude reader.
     expect(await s.manager.transcript(session.id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.manager.transcript(session.id, { before: "nope" })).toMatchObject({ code: "bad_request" });
+  });
+
+  it("serves a compressed .jsonl.zst rollout through the manager, adopts its title, and leaves the file untouched", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    const day = join(s.codexHome, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-18T00-03-00-${cliId}.jsonl.zst`);
+    writeFileSync(file, zstdCompressSync(Buffer.from(rolloutLines(cliId, s.cwd, "Compressed Codex prompt").join("\n") + "\n")));
+    const before = statSync(file);
+    const page = await s.manager.transcript(session.id);
+    expect(page).toMatchObject({
+      transcriptId: cliId,
+      title: "Compressed Codex prompt",
+      parts: [
+        { type: "user_text", id: "item_u1", text: "Compressed Codex prompt" },
+        { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "echo hi", workdir: s.cwd }, status: "done" },
+        { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "hi\n", isError: false },
+        { type: "assistant_text", id: "msg_a1", text: "done" },
+      ],
+    });
+    expect(s.manager.list().find((r) => r.id === session.id)).toMatchObject({ title: "Compressed Codex prompt", transcript: true });
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
   });
 
   it("handles a truncated rollout, an empty rollout and a missing rollout without failing the Session", async () => {
