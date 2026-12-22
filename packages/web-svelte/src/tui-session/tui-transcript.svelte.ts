@@ -59,10 +59,13 @@ export class TuiTranscript {
 
   /** The Claude Session ID of the loaded file (`TuiTranscriptResult.transcriptId`); a `/clear` changes it. */
   transcriptId = $state<string | undefined>();
+  /** The non-linear branch key (`TuiTranscriptResult.branchKey`, Pi `/tree`); a change replaces the part set. */
+  branchKey = $state<string | undefined>();
 
   reset(sessionId?: string): void {
     this.sessionId = sessionId;
     this.transcriptId = undefined;
+    this.branchKey = undefined;
     this.parts = [];
     this.older = undefined;
     this.title = undefined;
@@ -95,9 +98,10 @@ export class TuiTranscript {
       const page = await this.request(client);
       if (seq !== this.seq) return;
       const idChanged = page.transcriptId !== undefined && this.transcriptId !== undefined && page.transcriptId !== this.transcriptId;
+      const branchChanged = page.branchKey !== this.branchKey;
       const held = new Set(this.parts.map((p) => p.id));
       const overlaps = page.parts.some((p) => held.has(p.id));
-      const fresh = idChanged || (o.merge === true && this.parts.length > 0 && page.parts.length > 0 && !overlaps);
+      const fresh = idChanged || branchChanged || (o.merge === true && this.parts.length > 0 && page.parts.length > 0 && !overlaps);
       if (fresh || !o.merge || !this.parts.length) {
         this.parts = page.parts;
         this.older = page.older;
@@ -111,6 +115,7 @@ export class TuiTranscript {
         if (page.contextUsage !== undefined) this.contextUsage = page.contextUsage;
       }
       this.transcriptId = page.transcriptId ?? this.transcriptId;
+      this.branchKey = page.branchKey;
     } catch (e) {
       if (seq !== this.seq) return;
       this.error = (e as Error).message;
@@ -127,13 +132,17 @@ export class TuiTranscript {
     try {
       const page = await this.request(client, this.older);
       if (seq !== this.seq) return;
-      // The conversation changed while paging (/clear): start over from the new file's newest page.
-      if (page.transcriptId !== undefined && this.transcriptId !== undefined && page.transcriptId !== this.transcriptId) {
+      // The conversation or branch changed while paging (/clear, Pi /tree): start over from the new page.
+      if (
+        (page.transcriptId !== undefined && this.transcriptId !== undefined && page.transcriptId !== this.transcriptId) ||
+        page.branchKey !== this.branchKey
+      ) {
         this.parts = page.parts;
         this.older = page.older;
         this.title = page.title;
         this.contextUsage = page.contextUsage;
-        this.transcriptId = page.transcriptId;
+        if (page.transcriptId !== undefined) this.transcriptId = page.transcriptId;
+        this.branchKey = page.branchKey;
         return;
       }
       this.parts = merge(page.parts, this.parts);
