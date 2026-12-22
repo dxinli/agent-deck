@@ -1191,14 +1191,15 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  * An installed plugin of this project (user, managed, synced, or project/local scope of `cwd`). `id`: `name@marketplace`.
  * `description`, `mcpServers`: from its `.claude-plugin/plugin.json` and `.mcp.json`. `updatable`: the VS Code extension's rule.
  */
-export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
+export type InstalledPlugin = { id: string; /** Readable package name when the CLI can resolve a manifest (Pi packages); `id` stays the source/settings string. */ name?: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */
 export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean };
 /** `fixedScope`: the CLI stores every plugin in this scope (e.g. user-wide for Codex); the dialog hides the scope picker and shows the user-level note. */
 /** `sourceInstall`: the CLI installs plugins from a plain source string (Pi packages: npm:, git: or a path) instead of a marketplace catalogue. */
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true };
+/** `marketplacesSupported`: false when the CLI has no marketplace catalogues (Pi); the dialog hides the Marketplaces tab and marketplace-only controls. Absent = true (Claude, Codex, older daemons). */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true; marketplacesSupported?: boolean };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };

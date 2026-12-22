@@ -12,6 +12,7 @@ type State = {
   marketplaces: MarketplaceInfo[];
   fixedScope?: ConfigScope;
   sourceInstall?: true;
+  marketplacesSupported?: boolean;
   updateResult?: PluginUpdateResult;
 };
 
@@ -34,7 +35,15 @@ async function open(state: State) {
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
     if (msg.type === "mcp.list") return { servers: [] };
-    if (msg.type === "plugins.list") return { installed: state.installed, available: state.available, marketplaces: state.marketplaces, ...(state.fixedScope && { fixedScope: state.fixedScope }), ...(state.sourceInstall && { sourceInstall: true }) };
+    if (msg.type === "plugins.list")
+      return {
+        installed: state.installed,
+        available: state.available,
+        marketplaces: state.marketplaces,
+        ...(state.fixedScope && { fixedScope: state.fixedScope }),
+        ...(state.sourceInstall && { sourceInstall: true }),
+        ...(state.marketplacesSupported !== undefined && { marketplacesSupported: state.marketplacesSupported }),
+      };
     if (msg.type === "plugins.setEnabled") {
       state.installed = state.installed.map((p) => (p.id === msg.pluginId ? { ...p, enabled: msg.enabled } : p));
       return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
@@ -44,6 +53,17 @@ async function open(state: State) {
       if (a) {
         state.available = state.available.filter((p) => p.pluginId !== msg.pluginId);
         state.installed = [...state.installed, plugin({ id: a.pluginId, enabled: true, updatable: false })];
+      } else if (state.sourceInstall && typeof msg.pluginId === "string") {
+        state.installed = [
+          ...state.installed,
+          plugin({
+            id: msg.pluginId,
+            scope: msg.scope,
+            enabled: true,
+            updatable: /^(npm:|git:|https?:|ssh:)/.test(msg.pluginId),
+            toggleable: state.marketplacesSupported !== false,
+          }),
+        ];
       }
       return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
     }
@@ -152,6 +172,66 @@ it("shows the update failure dialog when the marketplace upgrade fails", async (
   expect(dialog).not.toBeNull();
   expect(dialog?.textContent).toContain("Could not update sample");
   expect(dialog?.textContent).toContain("The marketplace is unreachable.");
+});
+
+it("hides marketplaces and marketplace-only controls for a CLI without them, showing package metadata, source install, update and uninstall without an enable switch", async () => {
+  const state: State = {
+    installed: [
+      plugin({ id: "npm:@example/pi-tools@1.2.3", name: "pi-tools", version: "1.2.3", description: "Tools for Pi", toggleable: false, updatable: true }),
+      plugin({ id: "./broken-pkg", scope: "project", version: undefined, description: undefined, toggleable: false, updatable: false }),
+    ],
+    available: [],
+    marketplaces: [],
+    sourceInstall: true,
+    marketplacesSupported: false,
+  };
+  const { calls } = await open(state);
+  expect(q("plugins-tab-plugins")).not.toBeNull();
+  expect(q("plugins-tab-marketplaces")).toBeNull();
+  expect(q("plugins-search")).toBeNull();
+  expect(q("marketplace-source")).toBeNull();
+  expect(q("plugins-install-source")).not.toBeNull();
+
+  const rows = all("plugin-installed");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.textContent).toContain("pi-tools");
+  expect(rows[0]!.textContent).toContain("1.2.3");
+  expect(rows[0]!.textContent).toContain("Tools for Pi");
+  expect(rows[0]!.textContent).toContain("npm:@example/pi-tools@1.2.3");
+  expect(rows[0]!.querySelector('[data-testid="plugin-switch"]')).toBeNull();
+  expect(rows[0]!.querySelector('[data-testid="plugin-toggle-unavailable"]')?.textContent?.trim()).toBe("On");
+  expect(rows[1]!.textContent).toContain("./broken-pkg");
+  expect(rows[1]!.querySelector('[data-testid="plugin-switch"]')).toBeNull();
+
+  const listsBefore = calls.filter((c) => c.type === "plugins.list").length;
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="Update plugin"]'));
+  expect(calls.filter((c) => c.type === "plugins.update")).toEqual([{ type: "plugins.update", cwd: "/p", pluginId: "npm:@example/pi-tools@1.2.3", scope: "user" }]);
+  expect(calls.filter((c) => c.type === "plugins.list").length).toBeGreaterThan(listsBefore);
+
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="Uninstall npm:@example/pi-tools@1.2.3"]'));
+  expect(calls.filter((c) => c.type === "plugins.uninstall")).toEqual([{ type: "plugins.uninstall", cwd: "/p", pluginId: "npm:@example/pi-tools@1.2.3", scope: "user" }]);
+  expect(all("plugin-installed").some((row) => row.textContent?.includes("npm:@example/pi-tools@1.2.3"))).toBe(false);
+
+  const input = q("plugins-package-source") as HTMLInputElement;
+  input.value = "git:github.com/example/tools";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const select = q("plugins-package-scope") as HTMLSelectElement;
+  select.value = "project";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+  await click(q("plugins-package-install"));
+  await settle();
+  expect(calls.filter((c) => c.type === "plugins.install")).toEqual([{ type: "plugins.install", cwd: "/p", pluginId: "git:github.com/example/tools", scope: "project" }]);
+  expect(all("plugin-installed").some((row) => row.textContent?.includes("git:github.com/example/tools"))).toBe(true);
+});
+
+it("keeps the Marketplaces tab and search for CLIs that have marketplaces", async () => {
+  const state: State = { installed: [plugin()], available: [], marketplaces: [] };
+  await open(state);
+  expect(q("plugins-tab-marketplaces")).not.toBeNull();
+  expect(q("plugins-search")).not.toBeNull();
+  await click(q("plugins-tab-marketplaces"));
+  expect(q("marketplace-source")).not.toBeNull();
 });
 
 it("a source-install CLI shows the package source form and installs with the chosen scope", async () => {

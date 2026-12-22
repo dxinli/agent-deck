@@ -106,6 +106,7 @@ describe("Pi config: packages and skills", () => {
       available: [],
       marketplaces: [],
       sourceInstall: true,
+      marketplacesSupported: false,
     });
     await cfg.plugins({ type: "plugins.install", cwd, pluginId: "npm:@example/other", scope: "project" }, cwd);
     expect(calls.at(-1)).toEqual(["install", "npm:@example/other", "-l"]);
@@ -116,6 +117,35 @@ describe("Pi config: packages and skills", () => {
     await expect(cfg.plugins({ type: "plugins.setEnabled", cwd, pluginId: "npm:@example/pi-tools@1.0.0", enabled: false }, cwd)).rejects.toBeInstanceOf(ConfigError);
     await expect(cfg.plugins({ type: "marketplace.list", cwd }, cwd)).resolves.toEqual({ marketplaces: [] });
     await expect(cfg.plugins({ type: "marketplace.add", cwd, source: "x", scope: "user" } as never, cwd)).rejects.toMatchObject({ code: "not_supported" });
+  });
+
+  it("enriches installed Pi packages with readable metadata and degrades gracefully for unreadable manifests", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const userNpm = join(agentDir, "npm", "node_modules", "@example", "pi-tools");
+    mkdirSync(userNpm, { recursive: true });
+    writeFileSync(join(userNpm, "package.json"), JSON.stringify({ name: "pi-tools", version: "1.2.3", description: "Tools for Pi" }));
+    const projectLocal = join(cwd, ".pi", "local-pkg");
+    mkdirSync(projectLocal, { recursive: true });
+    writeFileSync(join(projectLocal, "package.json"), JSON.stringify({ name: "local-pkg", version: "0.1.0", description: "Local package" }));
+    const brokenLocal = join(cwd, ".pi", "broken-pkg");
+    mkdirSync(brokenLocal, { recursive: true });
+    writeFileSync(join(brokenLocal, "package.json"), "{not json");
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: ["npm:@example/pi-tools@1.2.3", "npm:@example/missing"] }));
+    writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: "./local-pkg" }, "./broken-pkg"] }));
+
+    const list = (await cfg.plugins({ type: "plugins.list", cwd }, cwd)) as {
+      installed: Record<string, unknown>[];
+      marketplacesSupported?: boolean;
+      sourceInstall?: boolean;
+    };
+    expect(list.marketplacesSupported).toBe(false);
+    expect(list.sourceInstall).toBe(true);
+    expect(list.installed).toEqual([
+      { id: "npm:@example/pi-tools@1.2.3", name: "pi-tools", version: "1.2.3", description: "Tools for Pi", scope: "user", enabled: true, updatable: true, toggleable: false },
+      { id: "npm:@example/missing", scope: "user", enabled: true, updatable: true, toggleable: false },
+      { id: "./local-pkg", name: "local-pkg", version: "0.1.0", description: "Local package", scope: "project", enabled: true, updatable: false, toggleable: false },
+      { id: "./broken-pkg", scope: "project", enabled: true, updatable: false, toggleable: false },
+    ]);
   });
 
   it("lists Pi skills and prompt templates read-only from Pi discovery locations", async () => {
@@ -138,7 +168,21 @@ describe("Pi config: packages and skills", () => {
     writeFileSync(join(pkg, "skills", "packskill", "SKILL.md"), "---\nname: packskill\ndescription: From a package\n---\nBody");
     mkdirSync(join(pkg, "prompts"), { recursive: true });
     writeFileSync(join(pkg, "prompts", "packprompt.md"), "Do the thing");
-    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: ["./local-pkg"], skills: ["!ignored"] }));
+    // npm and git packages installed by Pi contribute their bundled skills and prompts through the same resolution.
+    const npmPkg = join(agentDir, "npm", "node_modules", "@example", "skill-pack");
+    mkdirSync(join(npmPkg, "skills", "npmskill"), { recursive: true });
+    writeFileSync(join(npmPkg, "skills", "npmskill", "SKILL.md"), "---\nname: npmskill\ndescription: From an npm package\n---\nBody");
+    mkdirSync(join(npmPkg, "custom-prompts"), { recursive: true });
+    writeFileSync(join(npmPkg, "custom-prompts", "npmprompt.md"), "Do the npm thing");
+    writeFileSync(join(npmPkg, "package.json"), JSON.stringify({ name: "skill-pack", pi: { prompts: ["./custom-prompts"] } }));
+    const gitPkg = join(agentDir, "git", "github.com", "example", "git-pack");
+    mkdirSync(join(gitPkg, "skills", "gitskill"), { recursive: true });
+    writeFileSync(join(gitPkg, "skills", "gitskill", "SKILL.md"), "---\nname: gitskill\ndescription: From a git package\n---\nBody");
+    writeFileSync(join(gitPkg, "package.json"), JSON.stringify({ name: "git-pack" }));
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ packages: ["./local-pkg", "npm:@example/skill-pack", "git:github.com/example/git-pack@v1"], skills: ["!ignored"] }),
+    );
 
     const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: { name: string; kind?: string; source: string; lockedBy?: string; description: string }[] };
     expect(r.skills.map((s) => [s.name, s.kind, s.source, s.lockedBy])).toEqual(
@@ -151,6 +195,9 @@ describe("Pi config: packages and skills", () => {
         ["useragent", "skill", "user", "cli"],
         ["packskill", "skill", "user", "cli"],
         ["packprompt", "prompt", "user", "cli"],
+        ["npmskill", "skill", "user", "cli"],
+        ["npmprompt", "prompt", "user", "cli"],
+        ["gitskill", "skill", "user", "cli"],
       ]),
     );
     expect(r.skills.find((s) => s.name === "commit")?.description).toBe("Write a commit");
