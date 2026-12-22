@@ -1,6 +1,8 @@
-// Shared Codex image locating and validation (GH-72): Codex stores pasted clipboard images in the system temp folder as
-// `codex-clipboard-<id>.<image ext>` (observed real Codex 0.179 rollouts). Only validated regular files named that way,
-// inside Codex's own image roots, are read or located; everything else is ignored. Read-only (C5): lstat/realpath/read only.
+// Shared Codex image locating/validation (GH-72) and uploaded-image attachment input (GH-73): Codex stores pasted
+// clipboard images in the system temp folder as `codex-clipboard-<id>.<image ext>` (observed real Codex 0.179 rollouts).
+// Only validated regular files named that way, inside Codex's own image roots, are read or located for preview;
+// uploaded images for attachment are checked as regular PNG/JPEG/GIF/WebP files and shell-quoted for the TUI path input.
+// Read-only (C5): lstat/realpath/read only.
 import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
@@ -31,6 +33,54 @@ const mimeOfName = (name: string): string | undefined => {
   const ext = /\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? "";
   return MIME_BY_EXT[ext];
 };
+
+const ATTACH_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+const imageMagicMatches = (ext: string, head: Buffer): boolean => {
+  if (ext === "png") return head.length >= 8 && head.subarray(0, 8).equals(PNG_MAGIC);
+  if (ext === "jpg" || ext === "jpeg") return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  if (ext === "gif") {
+    const sig = head.subarray(0, 6).toString("latin1");
+    return sig === "GIF87a" || sig === "GIF89a";
+  }
+  if (ext === "webp") return head.length >= 12 && head.subarray(0, 4).toString("latin1") === "RIFF" && head.subarray(8, 12).toString("latin1") === "WEBP";
+  return false;
+};
+
+/** POSIX single-quote shell word: Codex's TUI parses shell-style quotes before recognizing an image path. */
+const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+/** Validates an uploaded image file for Codex attachment and returns the terminal input that attaches it (the quoted
+ *  path plus a space). The Codex TUI recognizes the path token, copies it into its own clipboard temp file and replaces
+ *  it with an `[Image #N]` marker (verified against codex-cli 0.179.0); a failed validation returns an error with no
+ *  input so the prompt text stays untouched. Read-only (C5): lstat/read only. */
+export function codexAttachmentInput(path: unknown): { input: string } | { code: "bad_request" | "image_unsupported"; message: string } {
+  if (typeof path !== "string" || !path || path.length > 4096 || !isAbsolute(path)) return { code: "bad_request", message: "image path must be an absolute path" };
+  if (CONTROL_CHARS.test(path)) return { code: "bad_request", message: "image path cannot contain control characters" };
+  const name = basename(path);
+  const ext = /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
+  if (!ATTACH_EXTS.has(ext)) return { code: "image_unsupported", message: `Codex can only attach PNG, JPEG, GIF or WebP images: ${name}` };
+  let fd: number | undefined;
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || !st.isFile()) return { code: "image_unsupported", message: `not a regular image file: ${name}` };
+    if (st.size <= 0 || st.size > CODEX_IMAGE_MAX_BYTES) return { code: "image_unsupported", message: `image file is empty or too large: ${name}` };
+    fd = openSync(path, "r");
+    const head = Buffer.alloc(12);
+    const n = readSync(fd, head, 0, head.length, 0);
+    if (!imageMagicMatches(ext, head.subarray(0, n))) return { code: "image_unsupported", message: `not a valid PNG, JPEG, GIF or WebP image: ${name}` };
+  } catch {
+    return { code: "image_unsupported", message: `image file is no longer available: ${name}` };
+  } finally {
+    if (fd !== undefined)
+      try {
+        closeSync(fd);
+      } catch {}
+  }
+  return { input: `${shellQuote(path)} ` };
+}
 
 export type CodexImageFile = { path: string; root: string; mime: string; size: number };
 

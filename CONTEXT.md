@@ -69,7 +69,7 @@ The CLI process (Claude Code or Codex) that runs a Session at a given moment: in
 _Avoid_: mode, renderer, view
 
 **CLI adapter**:
-The implementation behind `CliAdapter` for one CLI (`claude`, `codex`): binary resolution and version preflight, launch command (interactive TUI only; no `codex exec --json`, app-server or ACP), hooks, transcript location/readers, live holders, image lookup and the capability table. A missing or unsupported Codex binary fails only Codex session creation (`codex_missing`, `codex_version_unsupported`, `codex_hooks_unsupported`), never Claude.
+The implementation behind `CliAdapter` for one CLI (`claude`, `codex`): binary resolution and version preflight, launch command (interactive TUI only; no `codex exec --json`, app-server or ACP), hooks, transcript location/readers, live holders, image lookup/pasted-image attachment and the capability table. A missing or unsupported Codex binary fails only Codex session creation (`codex_missing`, `codex_version_unsupported`, `codex_hooks_unsupported`), never Claude.
 
 **Default CLI**:
 The CLI a new TUI Session starts with when `tui.create` sends none: the Project's `cli` override, else global `sessions.defaultCli` (default `claude`), else `claude`. The launch block offers a CLI choice preselected with this value; Settings has a Default CLI row and Project settings has a Session CLI override. Existing rows and old records keep `claude`.

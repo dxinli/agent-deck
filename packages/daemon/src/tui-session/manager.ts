@@ -165,6 +165,11 @@ export type TuiManager = {
   /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<cliSessionId>/images/<N>.<ext>`,
    *  its canonical path and its images folder. Errors: `session_not_found`, `bad_request` (n), `not_found`. */
   image(sessionId: string, n: number): { path: string; root: string } | TuiManagerFailure;
+  /** Attaches an uploaded image to a running Session's prompt through its CLI adapter (`tui.imagePaste`): the adapter
+   *  validates and formats the path, then the manager writes it to the Attach PTY (C3). Any failure returns before
+   *  writing, leaving the prompt text unchanged. Errors: `session_not_found`, `bad_request`, `not_running`, adapter
+   *  errors (`image_unsupported`), `pty_write_failed`, `input_backlog`. */
+  attachImage(sessionId: string, path: string): TuiManagerFailure | undefined;
   /** M2: after `listen`, re-inject every record's settings with the real port and sweep orphan files. */
   hooksReady(): void;
   /** The cwd a stored session runs in (the area's `isRemoving` gate on restart); undefined when unknown. */
@@ -1999,6 +2004,24 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return found ?? { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
   };
 
+  /** Attaches an uploaded image to a running Session's prompt (`tui.imagePaste`): validate/format through the CLI
+   *  adapter first, then write the reference through the Attach PTY (C3). A failure never writes, so the prompt stays. */
+  const attachImage = (sessionId: string, path: string): TuiManagerFailure | undefined => {
+    if (typeof path !== "string" || !path || path.length > 4096) return { code: "bad_request", message: "path must be a non-empty string" };
+    const rec = record(sessionId);
+    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    const a = adapterOf(rec.cli);
+    if (!a.attachImage) return { code: "bad_request", message: "this CLI does not attach images through the daemon" };
+    if (rec.state !== "running" || !rec.runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
+    const prepared = a.attachImage(path);
+    if ("code" in prepared) return prepared;
+    const err = rec.runtime.write(prepared.input);
+    if (!err) return undefined;
+    return err === "input_backlog"
+      ? { code: err, message: "the CLI has not read the earlier input yet; try again later" }
+      : { code: "pty_write_failed", message: "writing to the terminal failed" };
+  };
+
   return {
     adapter,
     create,
@@ -2012,6 +2035,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     context: contextOf,
     transcriptMedia: transcriptMediaOf,
     image: imageOf,
+    attachImage,
     hooksReady,
     sessionCwd: (sessionId) => record(sessionId)?.cwd,
     start,

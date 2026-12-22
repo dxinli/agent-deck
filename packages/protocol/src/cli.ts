@@ -38,6 +38,12 @@ export type CliCapabilitySupport = {
    * `false` means it ignores them and picks its own default model. Absent: `true` (an older daemon).
    */
   commitMessageModelAliases?: boolean;
+  /**
+   * `imagePaste`: how a pasted/dropped image attaches. `"daemon"`: the pane sends the uploaded path in `tui.imagePaste`
+   * and the daemon validates/formats it for the CLI (Codex); absent or `"path"`: the pane types the uploaded path into
+   * `terminal.input` itself (Claude, older daemons).
+   */
+  imagePasteAttach?: "path" | "daemon";
 };
 
 export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;

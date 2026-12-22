@@ -90,6 +90,7 @@ type SessionInfo = {
 { type: "tui.transcript"; sessionId; cwd?; before?; limit? }
 { type: "tui.context"; sessionId; cwd? }
 { type: "tui.image"; sessionId; n }
+{ type: "tui.imagePaste"; sessionId; path } // adapter 校验/转义后写入 Attach PTY；失败不写（prompt 不变）
 { type: "session.list" } // 唯一列表：TUI 记录 + 外部终端对话
 // 复用 terminal.input / terminal.resize / terminal.close
 
@@ -378,7 +379,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
   - **configDialogs**：Codex 项目的 MCP 走 `codex mcp list/add/remove --json`（toggle 通过改写 `config.toml` 中 `[mcp_servers.<name>]` 的 `enabled`），plugins/marketplace 走 `codex plugin … --json`；skills 只读列出自 `$CODEX_HOME/skills` 与 `<project>/.codex/skills`（状态由 Codex 管理，UI 标为 CLI 锁定）；Codex 不支持的单项动作（MCP reconnect/auth、插件启停/单插件更新等）返回 `not_supported` 或隐藏控件（插件 `toggleable: false`）并说明原因。
   - **commitMessage**：Project 生效 CLI 为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，最后消息写临时 `--output-last-message` 文件）；Claude alias（默认 `haiku`）不传给 `--model`，让 Codex 用自己的默认模型。
   - **interactiveCommands**：由 Codex 自己的 TUI slash 命令提供（与 Claude 的 TUI 命令同层），TUI-only 前端无额外控件。
-  - **imagePaste**：TUI pane 的粘贴/拖放上传本地路径并输入终端（Codex TUI 识别本地图片路径）；`[Image #N]` 预览仅 Claude 有对应临时文件。
+  - **imagePaste**：TUI pane 的粘贴/拖放先 `fs.upload` 上传；Claude 走原有路径输入（`imagePasteAttach` 缺省/`"path"`），Codex 能力表标 `imagePasteAttach: "daemon"`，pane 发 `tui.imagePaste`：adapter 校验上传文件是 PNG/JPEG/GIF/WebP（扩展名与文件头一致、普通文件、无控制字符），将路径按 shell 单引号转义后经 Attach PTY 写入终端（C3），校验或写入失败时不写任何输入，prompt 文本保持不变并在 header 显示错误。真实 Codex 0.179.0 验证会识别该路径 token 并立即替换为 `[Image #N]`（并把图片复制到 `codex-clipboard-*` 临时文件），因此不需要剪贴板桥。`[Image #N]` 悬停预览经 `tui.image`：Claude 取自身图片目录；Codex 从 rollout 的 `<image name=[Image #N] path=...>` / `local_image` 取 Codex 临时目录内通过共享校验的 `codex-clipboard-*` 文件，越界/非法路径或无法解析的 marker 不显示预览（不报错）。
   - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window` 与可选 `cached_input_tokens`/`reasoning_output_tokens`）解析为 `contextUsage`（可选 `breakdown` 分列 input/output/cached input/reasoning；后两者是子集，不改变总数），由 Session 级轻量查询 `tui.context` 从 adapter reader 缓存提供给 TUI Session header 与 Transcript 面板共用（面板仍是旧 daemon 的唯一来源），仅在 pane 可见/连接时按 Session 查询，随 `transcript.changed`（新回合、压缩、`/clear`）刷新；无可用用量时仪表隐藏，悬停/aria-label 列出已用与窗口 token 数及 breakdown。
 - **Capability gap UI（GH-54）**：UI 只读能力标记（`session.capabilities` 与 `session.list.cliCapabilities`），不按 CLI 名分支；任何 CLI 适配器将来若把某能力标为 unsupported，控件仍按能力隐藏或禁用并显示原因（账号切换按项目生效 CLI 判定、配置对话框禁用相应 palette 行、Generate 禁用并显示原因、TUI pane 不接受粘贴/拖放、`interactiveCommands`/`contextMeter` 列在 Session header、新会话启动块与 Settings › New sessions 的 gap 说明中）。Codex 适配器现在全部 supported，因此真实 Codex Session 不再显示 gap 提示。
 - **默认 CLI 设置**：全局 `sessions.defaultCli`（默认 `claude`）；Project 覆盖 `cli`。新会话启动块提供 CLI 选择并发送解析后的默认值；Settings 与 Project settings 提供对应行。

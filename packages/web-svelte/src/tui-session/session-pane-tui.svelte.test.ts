@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
-import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
+import { TEST_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -217,6 +217,12 @@ const session: SessionInfo = {
   state: "running",
   terminalId: "tui:tui-s1",
 };
+/** A Codex Session whose capability table asks the daemon to validate and quote pasted image paths. */
+const daemonPasteSession: SessionInfo = {
+  ...session,
+  cli: "codex",
+  capabilities: { ...TEST_CAPABILITIES, imagePaste: { supported: true, imagePasteAttach: "daemon" } },
+};
 
 /** Fake client: records requests, answers tui.attach, tui.transcript and tui.context, drives the terminal.output listener.
  *  `context`: a fixed reply, a per-call reply function, or "unsupported" (an older daemon's unknown_type error). */
@@ -224,10 +230,11 @@ const fakeClient = (
   transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] },
   attachDims?: { cols: number; rows: number },
   context?: { contextUsage?: unknown } | (() => Promise<unknown>) | "unsupported",
+  answers: { imagePaste?: (m: { sessionId: string; path: string }) => unknown; image?: (m: { sessionId: string; n: number }) => unknown } = {},
 ) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
-  const request = vi.fn(async (m: { type: string; sessionId?: string; cwd?: string; n?: number; partId?: string; index?: number }) => {
+  const request = vi.fn(async (m: { type: string; sessionId?: string; cwd?: string; path?: string; n?: number; partId?: string; index?: number }) => {
     if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64"), ...(attachDims ?? {}) };
     if (m.type === "tui.transcript") return transcript;
     if (m.type === "tui.context") {
@@ -237,7 +244,8 @@ const fakeClient = (
       return transcript.contextUsage !== undefined ? { contextUsage: transcript.contextUsage } : {};
     }
     sent.push(m);
-    if (m.type === "tui.image") return { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
+    if (m.type === "tui.image") return answers.image ? answers.image(m as { sessionId: string; n: number }) : { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
+    if (m.type === "tui.imagePaste") return answers.imagePaste ? answers.imagePaste(m as { sessionId: string; path: string }) : {};
     if (m.type === "tui.transcriptMedia") return { url: `/media/t/${m.partId}/${m.index}.png`, mime: "image/png", size: 1, mtime: 1 };
     return {};
   });
@@ -1486,6 +1494,65 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
   });
 });
 
+describe("Codex image paste attaches through the daemon", () => {
+  const file = (name = "shot.png") => new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
+  const event = (type: "paste" | "drop", f: File) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { files: [f] } });
+    Object.defineProperty(e, "dataTransfer", { value: { files: [f], types: ["Files"] } });
+    return e;
+  };
+  const pane = () => el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+
+  it("a pasted image asks the daemon to attach the uploaded path instead of typing it", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/Screenshot 2026.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await flush();
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ name: "shot.png" }));
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/Screenshot 2026.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
+  });
+
+  it("a dropped image takes the same daemon attach path", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/dropped.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("drop", file("dropped.png"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/dropped.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+  });
+
+  it("a refused attachment leaves the prompt text unchanged and shows the daemon's error", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/notes.bmp");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => Promise.reject(new Error("Codex can only attach PNG, JPEG, GIF or WebP images: notes.bmp")) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file("notes.bmp"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/notes.bmp" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("PNG, JPEG, GIF or WebP");
+  });
+
+  it("an upload failure shows its error without asking to attach or touching the prompt", async () => {
+    const onUpload = vi.fn(async () => Promise.reject(new Error("too large")));
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("drop", file("big.png"))));
+    await flush();
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("too large");
+  });
+});
+
 it("an external TUI row shows the read-only transcript and never attaches (the terminal owns the PTY)", async () => {
   const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] });
   await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", external: true } });
@@ -1566,5 +1633,38 @@ describe("terminal [Image #N] previews", () => {
     expect(link.dataset.imageN).toBe("1");
     expect(link.style.left).toBe("50px"); // 2 wide cells + 1 space = 5 columns
     expect(link.style.width).toBe("100px"); // 10 columns
+  });
+
+  const hoverFirstImage = async (c: ReturnType<typeof fakeClient>, s: SessionInfo = daemonPasteSession) => {
+    await render(c, "connected", true, { state: "running" }, { s });
+    await flush();
+    const t = xterm.all[0]!;
+    t.lineText = (y) => (y === 0 ? "› [Image #1]" : "");
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240);
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    // Column 4 is inside `[Image #1]`.
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 5, pointerType: "mouse" })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
+  };
+
+  it("shows a Codex pasted-image thumbnail when the daemon resolves a validated image file", async () => {
+    const c = fakeClient();
+    await hoverFirstImage(c);
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1 });
+    const thumb = el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"]');
+    expect(thumb?.querySelector("img")?.getAttribute("src")).toBe("/media/x/1.png");
+  });
+
+  it("shows no thumbnail and no error when the daemon cannot resolve the marker's image", async () => {
+    const c = fakeClient({ parts: [] }, undefined, undefined, { image: () => Promise.reject(new Error("not_found")) });
+    await hoverFirstImage(c);
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1 });
+    expect(el.querySelector('[data-testid="terminal-image-thumb"]')).toBeNull();
+    expect(document.querySelector('[data-testid="image-lightbox"]')).toBeNull();
+    expect(el.querySelector('[data-testid="tui-session-error"]')).toBeNull();
   });
 });
