@@ -1,7 +1,9 @@
 // The Codex CLI adapter (GH-51, spec GH-47): the interactive Codex TUI behind the CliAdapter seam. Verified facts live
-// in docs/terminal-first/codex-cli-spike.md: plain `codex` starts the interactive TUI, `codex resume -C <cwd> <id>`
-// resumes with the recorded cwd, a new session has no id at launch (lock file first, rollout `session_meta` after the
-// first prompt), and rollouts live under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` alongside
+// in docs/terminal-first/codex-cli-spike.md: `codex --no-daemon` starts the interactive TUI without the shared background
+// server (GH-82; verified in 0.179.0), `codex --no-daemon resume -C <cwd> <id>` resumes with the recorded cwd, a new
+// session has no id at launch (lock file first, rollout `session_meta` after the first prompt), and rollouts live under
+// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (or compressed `.jsonl.zst`, read transparently and
+// read-only, GH-80) alongside
 // subagent child rollouts that are excluded from the session list (GH-53 reads them under their parent subagent run).
 // GH-51 never uses a non-TUI Codex driver (no `codex exec --json`, app-server or ACP). Full hook injection is GH-52;
 // the read-only rollout reader, list stamps and incremental patch are GH-53 (`codex-transcript.ts`).
@@ -11,6 +13,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
+import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
@@ -59,8 +62,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const UUID_ANY = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /** Codex's launch command: interactive TUI in the recorded cwd; a resume passes the recorded cwd with `-C` (the spike
- *  verified that a different cwd without `-C` blocks on a modal). Every interpolated value goes through quote(). The
- *  internal command uses no non-TUI driver (`exec`, app-server, ACP). */
+ *  verified that a different cwd without `-C` blocks on a modal). Every launch includes `--no-daemon` (GH-82 baseline
+ *  verified in codex-cli 0.179.0) so concurrent Sessions do not contend on the shared daemon's locks/rollouts; the
+ *  adapter preflight in create/restart enforces `CODEX_MIN_VERSION` (already 0.179.0), so no older CLI can reach here.
+ *  Every interpolated value goes through quote(). The internal command uses no non-TUI driver (`exec`, app-server, ACP). */
 export const codexStartCommand = ({
   cwd,
   bin,
@@ -77,7 +82,7 @@ export const codexStartCommand = ({
 }): string => {
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
-  const script = resumed ? `cd ${quote(cwd)} && exec ${quote(bin)} resume -C ${quote(cwd)} ${quote(target)}` : `cd ${quote(cwd)} && exec ${quote(bin)}`;
+  const script = resumed ? `cd ${quote(cwd)} && exec ${quote(bin)} --no-daemon resume -C ${quote(cwd)} ${quote(target)}` : `cd ${quote(cwd)} && exec ${quote(bin)} --no-daemon`;
   const envPart = env ? Object.entries(env).map(([k, v]) => `export ${k}=${quote(v)}`) : [];
   return loginShellCommand(script, envPart);
 };
@@ -105,6 +110,12 @@ const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
 const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
+  if (isCompressedRollout(file)) {
+    const text = readRolloutPrefix(file, cap);
+    if (!text) return undefined;
+    const nl = text.indexOf("\n");
+    return nl >= 0 ? text.slice(0, nl) : text;
+  }
   let fd: number | undefined;
   try {
     fd = openSync(file, "r");
@@ -214,7 +225,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         const p = join(dir, e.name);
         if (e.isDirectory()) {
           if (depth < 4) walk(p, depth + 1);
-        } else if (e.isFile() && e.name.startsWith("rollout-") && e.name.endsWith(".jsonl")) out.push(p);
+        } else if (e.isFile() && e.name.startsWith("rollout-") && (e.name.endsWith(".jsonl") || e.name.endsWith(".jsonl.zst"))) out.push(p);
       }
     };
     walk(sessionsDir, 0);
