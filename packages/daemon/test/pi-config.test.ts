@@ -2,11 +2,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillRow } from "@claude-ui/protocol";
 import { ConfigError } from "../src/config.ts";
 import type { McpListResult } from "@claude-ui/protocol";
 import { createPiConfig, type PiRunner } from "../src/pi-config.ts";
+import type { PiLoginHandle, PiLoginRunner } from "../src/pi-login.ts";
 
 const dirs: string[] = [];
 const tempDir = (prefix: string) => {
@@ -16,6 +17,7 @@ const tempDir = (prefix: string) => {
 };
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 
 const setup = (res: Record<string, string> = {}) => {
@@ -31,6 +33,58 @@ const setup = (res: Record<string, string> = {}) => {
   };
   const cfg = createPiConfig({ agentDir, home, runner, onChanged: (kind, cwd) => changes.push([kind, cwd]) });
   return { agentDir, home, cwd, calls, changes, cfg };
+};
+
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+type FakePiLoginHandle = {
+  args: string[];
+  cwd: string;
+  submitted: string[];
+  closed: number;
+  resolveUrl(url: string): void;
+  rejectUrl(err: Error): void;
+  finish(result: { code: number; stdout: string; stderr: string }): void;
+};
+const fakeLogin = () => {
+  const handles: FakePiLoginHandle[] = [];
+  const runner: PiLoginRunner = (args, cwd) => {
+    let resolveUrl!: (u: string) => void;
+    let rejectUrl!: (e: Error) => void;
+    let resolveDone!: (r: { code: number; stdout: string; stderr: string }) => void;
+    const authUrl = new Promise<string>((res, rej) => ((resolveUrl = res), (rejectUrl = rej)));
+    void authUrl.catch(() => {});
+    const done = new Promise<{ code: number; stdout: string; stderr: string }>((res) => (resolveDone = res));
+    let urlSettled = false;
+    let doneSettled = false;
+    const h: FakePiLoginHandle = {
+      args,
+      cwd,
+      submitted: [],
+      closed: 0,
+      resolveUrl: (u) => {
+        if (!urlSettled) (urlSettled = true), resolveUrl(u);
+      },
+      rejectUrl: (e) => {
+        if (!urlSettled) (urlSettled = true), rejectUrl(e);
+      },
+      finish: (r) => {
+        if (!doneSettled) (doneSettled = true), resolveDone(r);
+      },
+    };
+    handles.push(h);
+    const handle: PiLoginHandle = {
+      authUrl,
+      submit: (u) => h.submitted.push(u),
+      done,
+      close: () => {
+        h.closed++;
+        if (!urlSettled) (urlSettled = true), rejectUrl(new ConfigError("cli_failed", "pi mcp login exited"));
+        if (!doneSettled) (doneSettled = true), resolveDone({ code: 1, stdout: "", stderr: "" });
+      },
+    };
+    return handle;
+  };
+  return { handles, runner };
 };
 
 describe("Pi config: MCP", () => {
@@ -97,8 +151,6 @@ describe("Pi config: MCP", () => {
 
     await cfg.mcp({ type: "mcp.clearAuth", cwd, name: "sentry" }, cwd);
     expect(calls.at(-1)).toEqual(["mcp", "logout", "sentry"]);
-    await expect(cfg.mcp({ type: "mcp.authenticate", cwd, name: "sentry" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
-    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "sentry", callbackUrl: "http://x" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
   });
 
   it("rejects local and unknown scopes for add, remove and toggle without running pi or writing files", async () => {
@@ -188,6 +240,180 @@ describe("Pi config: MCP", () => {
       ["mcp", cwd],
       ["mcp", cwd],
     ]);
+  });
+
+  it("signs in through a held Pi login process, completes with a pasted callback and refreshes the list", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd, changes } = setup();
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: (kind, c) => changes.push([kind, c]) });
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { remote: { url: "https://mcp.example.com/mcp" } } }));
+    // Pi owns the credential store: claude-ui never writes mcp-auth.json or project trust.
+    writeFileSync(join(agentDir, "mcp-auth.json"), JSON.stringify({ marker: "pi-owned" }));
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd) as Promise<{ authUrl?: string; requiresUserAction: boolean }>;
+    await tick();
+    const h = login.handles[0]!;
+    expect(h.args).toEqual(["mcp", "login", "remote", "-l"]);
+    expect(h.cwd).toBe(cwd);
+    h.resolveUrl("https://auth.example/authorize?state=abc");
+    expect(await pending).toEqual({ authUrl: "https://auth.example/authorize?state=abc", requiresUserAction: true });
+    expect(changes).toEqual([]);
+    const callback = cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "  http://127.0.0.1:1234/callback?code=abc&state=abc  " }, cwd);
+    await tick();
+    expect(h.submitted).toEqual(["http://127.0.0.1:1234/callback?code=abc&state=abc"]);
+    h.finish({ code: 0, stdout: 'Signed in to MCP server "remote" (2 tools).\n', stderr: "" });
+    expect(await callback).toEqual({});
+    expect(changes).toEqual([["mcp", cwd]]);
+    expect(h.closed).toBe(1);
+    expect(readFileSync(join(agentDir, "mcp-auth.json"), "utf8")).toBe(JSON.stringify({ marker: "pi-owned" }));
+    expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("uses the user scope without -l and cancels a waiting sign-in on mcp.cancelAuth", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd } = setup();
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: () => {} });
+    writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { remote: { url: "https://mcp.example.com/mcp" } } }));
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    expect(h.args).toEqual(["mcp", "login", "remote"]);
+    await expect(cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("already waiting") });
+    expect(login.handles).toHaveLength(1);
+    h.resolveUrl("https://auth.example/authorize?state=1");
+    await pending;
+    await cfg.mcp({ type: "mcp.cancelAuth", cwd, name: "remote" }, cwd);
+    expect(h.closed).toBe(1);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+    await expect(cfg.mcp({ type: "mcp.cancelAuth", cwd, name: "remote" }, cwd)).resolves.toEqual({});
+  });
+
+  it("cancels a sign-in still starting before the authorization URL arrives", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd } = setup();
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: () => {} });
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    await cfg.mcp({ type: "mcp.cancelAuth", cwd, name: "remote" }, cwd);
+    await expect(pending).rejects.toMatchObject({ code: "cancelled", message: "Sign-in cancelled" });
+    expect(h.closed).toBe(1);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("terminates a waiting login on flow timeout and clears its flow state", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd } = setup();
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, flowTimeoutMs: 15, onChanged: () => {} });
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    h.resolveUrl("https://auth.example/authorize?state=1");
+    await pending;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(h.closed).toBe(1);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reports login failures, unknown servers and missing CLI without leaving a flow, and never logs callback URLs or tokens", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd, changes } = setup();
+    const logged: string[] = [];
+    for (const k of ["log", "error", "warn", "info", "debug"] as const) vi.spyOn(console, k).mockImplementation((...args) => void logged.push(args.join(" ")));
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: (kind, c) => changes.push([kind, c]) });
+
+    const failed = cfg.mcp({ type: "mcp.authenticate", cwd, name: "unknown" }, cwd);
+    await tick();
+    const h0 = login.handles[0]!;
+    h0.rejectUrl(new ConfigError("cli_failed", 'No MCP server named "unknown". Configured: none. token=SECRET'));
+    await expect(failed).rejects.toMatchObject({ code: "cli_failed", message: expect.not.stringContaining("SECRET") });
+    expect(h0.closed).toBe(1);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "unknown", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[1]!;
+    h.resolveUrl("https://auth.example/authorize?state=abc");
+    await pending;
+    const callbackUrl = "http://127.0.0.1:4321/callback?code=TOP_SECRET&state=abc";
+    const rejected = cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl }, cwd);
+    await tick();
+    expect(h.submitted).toEqual([callbackUrl]);
+    h.finish({ code: 1, stdout: "", stderr: `Error: Invalid OAuth callback URL ${callbackUrl}\n` });
+    const err = (await rejected.catch((e: unknown) => e)) as Error;
+    expect(err).toMatchObject({ code: "cli_failed" });
+    expect(err.message).not.toContain("TOP_SECRET");
+    expect(err.message).not.toContain(callbackUrl);
+    expect(h.closed).toBe(1);
+    expect(changes).toEqual([]);
+    expect(logged.join("\n")).not.toContain("TOP_SECRET");
+    expect(logged.join("\n")).not.toContain(callbackUrl);
+    await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl }, cwd)).rejects.toMatchObject({ code: "not_found" });
+
+    const missing = createPiConfig({
+      agentDir,
+      home: join(agentDir, "home"),
+      runner: async () => ({ code: 0, stdout: "", stderr: "" }),
+      login: () => {
+        throw new ConfigError("cli_missing", "the Pi CLI (pi) is not installed or not on PATH");
+      },
+      onChanged: () => {},
+    });
+    await expect(missing.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd)).rejects.toMatchObject({ code: "cli_missing" });
+  });
+
+  it("signs out with pi mcp logout in the server's scope, drops a waiting login and refreshes", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd, calls, changes } = setup();
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { remote: { url: "https://mcp.example.com/mcp" } } }));
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async (args) => (calls.push(args), { code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: (kind, c) => changes.push([kind, c]) });
+    const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    h.resolveUrl("https://auth.example/authorize?state=1");
+    await pending;
+    await cfg.mcp({ type: "mcp.clearAuth", cwd, name: "remote" }, cwd);
+    expect(h.closed).toBe(1);
+    expect(calls.at(-1)).toEqual(["mcp", "logout", "remote", "-l"]);
+    expect(changes.at(-1)).toEqual(["mcp", cwd]);
+    await cfg.mcp({ type: "mcp.clearAuth", cwd, name: "remote", scope: "project" }, cwd);
+    expect(calls.at(-1)).toEqual(["mcp", "logout", "remote", "-l"]);
+    await cfg.mcp({ type: "mcp.clearAuth", cwd, name: "userone", scope: "user" }, cwd);
+    expect(calls.at(-1)).toEqual(["mcp", "logout", "userone"]);
+    await expect(cfg.mcp({ type: "mcp.clearAuth", cwd, name: "remote", scope: "local" as never }, cwd)).rejects.toMatchObject({ code: "bad_request" });
+  });
+
+  it("rejects local/unknown scopes on authenticate and clearAuth without starting a login", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd, calls } = setup();
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async (args) => (calls.push(args), { code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: () => {} });
+    for (const bad of ["local", "global"]) {
+      await expect(cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote", scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+      await expect(cfg.mcp({ type: "mcp.clearAuth", cwd, name: "remote", scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+    }
+    expect(login.handles).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("reconnect performs a fresh pi mcp list read with no stale state", async () => {
+    const login = fakeLogin();
+    const { agentDir, cwd, calls } = setup();
+    let reads = 0;
+    const runner: PiRunner = async (args) => {
+      calls.push(args);
+      reads++;
+      const state = reads === 1 ? "needs-auth" : "connected";
+      return { code: 0, stdout: JSON.stringify({ servers: [{ name: "remote", scope: "global", enabled: true, state, tools: ["read"] }] }), stderr: "" };
+    };
+    const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner, login: login.runner, onChanged: () => {} });
+    const first = (await cfg.mcp({ type: "mcp.list", cwd }, cwd)) as McpListResult;
+    expect(first.servers[0]?.status).toBe("needs-auth");
+    const reconnected = (await cfg.mcp({ type: "mcp.reconnect", cwd, name: "remote" }, cwd)) as McpListResult;
+    expect(reconnected.servers[0]?.status).toBe("connected");
+    expect(calls.at(-1)).toEqual(["mcp", "list", "--json"]);
+    expect(reads).toBe(2);
   });
 
   it("leaves Pi project trust untouched when writing or toggling project-scope servers", async () => {

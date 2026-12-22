@@ -162,6 +162,21 @@ describe("Codex config dialogs", () => {
     await expect(config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("cancels a waiting Codex sign-in through mcp.cancelAuth and clears its flow", async () => {
+    const login = fakeLogin();
+    const { config, cwd, changes } = setup({}, { login: login.runner });
+    const pending = config.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    h.resolveUrl("https://auth.example/authorize?state=abc");
+    await pending;
+    await expect(config.mcp({ type: "mcp.cancelAuth", cwd, name: "remote" }, cwd)).resolves.toEqual({});
+    expect(h.closed).toBe(1);
+    await expect(config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+    await expect(config.mcp({ type: "mcp.cancelAuth", cwd, name: "remote" }, cwd)).resolves.toEqual({});
+    expect(changes).toEqual([]);
+  });
+
   it("reports a Codex login failure instead of leaving a waiting sign-in behind", async () => {
     const login = fakeLogin();
     const { config, cwd, changes } = setup({}, { login: login.runner });

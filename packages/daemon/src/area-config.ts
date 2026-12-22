@@ -12,7 +12,7 @@ export type ConfigAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots"
 
 export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, "sameHost">): Area<ConfigTypes> {
   const { allowed, missingInRoots, config, plugins, codexConfig, piConfig, commandCache, appSettings } = ctx;
-  const request = async (msg: Msg<"mcp.list" | "mcp.toggle" | "mcp.reconnect" | "mcp.authenticate" | "mcp.oauthCallback" | "mcp.clearAuth" | "mcp.add" | "mcp.remove" | "plugins.list" | "plugins.install" | "plugins.uninstall" | "plugins.setEnabled" | "plugins.update" | "plugins.reload" | "marketplace.list" | "marketplace.add" | "marketplace.remove" | "marketplace.update" | "skills.list" | "skills.setState">, res: Respond) => {
+  const request = async (msg: Msg<"mcp.list" | "mcp.toggle" | "mcp.reconnect" | "mcp.authenticate" | "mcp.oauthCallback" | "mcp.clearAuth" | "mcp.cancelAuth" | "mcp.add" | "mcp.remove" | "plugins.list" | "plugins.install" | "plugins.uninstall" | "plugins.setEnabled" | "plugins.update" | "plugins.reload" | "marketplace.list" | "marketplace.add" | "marketplace.remove" | "marketplace.update" | "skills.list" | "skills.setState">, res: Respond) => {
     if (missingInRoots(msg.cwd))
       return res.fail("bad_cwd", `Working directory not found: ${msg.cwd}. If this session's folder was deleted, re-open the project and try again.`);
     const cwd = allowed(msg.cwd);
@@ -60,6 +60,7 @@ export function createConfigArea(ctx: ConfigAreaContext, conn: Pick<Connection, 
     "mcp.authenticate": request,
     "mcp.oauthCallback": request,
     "mcp.clearAuth": request,
+    "mcp.cancelAuth": request,
     "mcp.add": request,
     "mcp.remove": request,
     "plugins.list": request,

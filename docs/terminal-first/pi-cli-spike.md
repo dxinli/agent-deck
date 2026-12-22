@@ -48,7 +48,7 @@
 
 - 活跃持有者探测依赖 Linux `/proc`；没有 `/proc` 的平台继续把 `continueInTui` 作为 gap。只要有未标记的用户终端 `pi` 进程（任意目录）或不可检查的 Pi 进程，所有外部 Pi 会话都保持只读，直到这些进程退出；这是 Pi 隐藏命令行参数且 `--session` 不 `chdir` 下的保守代价。
 
-- `pi mcp login` 的 OAuth 流程是交互式终端（打开浏览器并等待回调/粘贴重定向 URL）；非 TTY 下无法像 Codex 那样把 authUrl 与回调交给浏览器对话框。首版 MCP 对话框对 `mcp.authenticate`/`mcp.oauthCallback` 返回 `not_supported` 并提示在终端使用 `pi mcp login` 或 Pi 内 `/mcp`，`mcp.logout` 走 `pi mcp logout`。
+- `pi mcp login` 的 OAuth 流程是交互式终端（打开浏览器并等待回调/粘贴重定向 URL）；非 TTY 下无法像 Codex 那样把 authUrl 与回调交给浏览器对话框。GH-90 由 `pi-login.ts` 在托管 PTY 中运行 `pi mcp login <server> [-l]`，读取授权 URL 并把粘贴的回调 URL 写入登录进程；取消/超时/对话框关闭用加法消息 `mcp.cancelAuth` 结束等待进程并清空 flow，凭据只由 Pi 写入 `mcp-auth.json`，`mcp.logout` 走 `pi mcp logout`。
 - `/tree` 仅移动 leaf 且尚未追加新 entry 时，磁盘上的文件仍以旧 leaf 为末条；Transcript 面板按文件读取，需等下一条 entry 才反映新分支。
 - 扩展在 `session_shutdown` 的 POST 可能来不及完成（进程退出）；Session State 的 `exited` 由 daemon 的进程/轮询对账兜底。
 - 真实 Pi 版本更新快；基线按本机验证的 `1.11.0`，升级时需关注扩展事件与 CLI 选项变化。

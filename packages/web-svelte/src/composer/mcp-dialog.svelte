@@ -75,6 +75,11 @@
   let scopes = $state<McpListResult["scopes"]>();
   let scopeNotes = $state<McpListResult["scopeNotes"]>();
 
+  // The server whose sign-in the daemon is preparing or holding (authenticate still starting, or waiting for callback).
+  const pendingAuth = $derived(waiting ?? (busy?.action === "authenticate" ? busy.server : undefined));
+  // Last server cancelled from this dialog: the effect cleanup must not send a duplicate cancel for it.
+  let cancelledAuth = $state<string>();
+
   // A slower older answer must not replace a newer one.
   let sent = 0;
   let shown = 0;
@@ -90,7 +95,7 @@
       scopes = r.scopes;
       scopeNotes = r.scopeNotes;
       const w = r.servers.find((s) => s.name === waiting);
-      if (w?.status === "connected") waiting = undefined;
+      if (w?.status === "connected") ((waiting = undefined), (authUrl = undefined), (callbackUrl = ""));
     } catch (e) {
       if (n < shown) return;
       shown = n;
@@ -102,6 +107,7 @@
 
   $effect(() => {
     if (!open) return;
+    const flowCwd = cwd;
     void [cwd];
     untrack(() => {
       servers = [];
@@ -112,6 +118,9 @@
       success = undefined;
       showTools = false;
       waiting = undefined;
+      authUrl = undefined;
+      callbackUrl = "";
+      cancelledAuth = undefined;
       adding = false;
       filter = "";
       fixedScope = undefined;
@@ -119,10 +128,23 @@
       scopeNotes = undefined;
       void load();
     });
+    return () => {
+      const n = untrack(() => pendingAuth);
+      if (!n || untrack(() => cancelledAuth) === n) return;
+      untrack(() => {
+        if (waiting === n) ((waiting = undefined), (authUrl = undefined), (callbackUrl = ""));
+        cancelledAuth = n;
+      });
+      void Promise.resolve(request({ type: "mcp.cancelAuth", cwd: flowCwd, name: n })).catch(() => {});
+    };
   });
   $effect(() => {
     const s = initialServer;
-    untrack(() => void (open && (selected = s)));
+    untrack(() => {
+      if (!open || selected === s) return;
+      if (pendingAuth && pendingAuth !== s) cancelAuth(pendingAuth);
+      selected = s;
+    });
   });
   // The folder was reloaded (config.changed): refresh the list.
   $effect(() => {
@@ -140,12 +162,27 @@
   });
   // The shown server left the list (removed elsewhere, disabled by a plugin change): back to the list.
   $effect(() => {
-    if (!loading && selected && servers.length && !servers.some((s) => s.name === selected)) ((selected = undefined), (waiting = undefined));
+    if (!loading && selected && servers.length && !servers.some((s) => s.name === selected)) {
+      if (waiting === selected) cancelAuth(waiting);
+      selected = undefined;
+      waiting = undefined;
+    }
+  });
+  // A waiting sign-in's server was removed or its dialog list reloaded without it: end that flow.
+  $effect(() => {
+    if (!loading && waiting && !servers.some((s) => s.name === waiting)) cancelAuth(waiting);
   });
 
   const clear = () => ((error = undefined), (success = undefined));
+  /** Tells the daemon to end a waiting/starting sign-in flow; best effort, the dialog's own state is cleared here. */
+  const cancelAuth = (name: string) => {
+    if (waiting === name) ((waiting = undefined), (authUrl = undefined), (callbackUrl = ""));
+    cancelledAuth = name;
+    void Promise.resolve(request({ type: "mcp.cancelAuth", cwd, name })).catch(() => {});
+  };
   /** Opens a server's detail, or the list (which ends a waiting OAuth block, as the extension's Back does). */
   const show = (name?: string) => {
+    if (pendingAuth && pendingAuth !== name) cancelAuth(pendingAuth);
     clear();
     selected = name;
     showTools = false;
@@ -169,13 +206,27 @@
     }
   };
   /** Back to the whole list after Disable or Remove (a filter would show only part of it). */
-  const toList = () => ((selected = undefined), (waiting = undefined), (filter = ""));
-  const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, cwd, name });
-  const toggle = (name: string, enabled: boolean) => {
-    // Only a CLI with scope metadata gets the scope field; Claude/Codex and older daemons keep the old request shape.
+  const toList = () => {
+    if (pendingAuth) cancelAuth(pendingAuth);
+    selected = undefined;
+    waiting = undefined;
+    filter = "";
+  };
+  // Only a CLI with scope metadata gets the scope field on requests; Claude/Codex and older daemons keep the old shape.
+  const scopeOf = (name: string) => {
     const scope = scopes ? servers.find((s) => s.name === name)?.scope : undefined;
-    const scoped = scope === "local" || scope === "user" || scope === "project";
-    return request({ type: "mcp.toggle", cwd, name, enabled, ...(scoped && { scope }) });
+    return scope === "local" || scope === "user" || scope === "project" ? scope : undefined;
+  };
+  const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => {
+    if (type === "mcp.clearAuth") {
+      const scope = scopeOf(name);
+      return request({ type: "mcp.clearAuth", cwd, name, ...(scope && { scope }) });
+    }
+    return request({ type: "mcp.reconnect", cwd, name });
+  };
+  const toggle = (name: string, enabled: boolean) => {
+    const scope = scopeOf(name);
+    return request({ type: "mcp.toggle", cwd, name, enabled, ...(scope && { scope }) });
   };
   const run: Record<McpAction, (name: string) => unknown> = {
     reconnect: (n) => act(n, "reconnect", () => named("mcp.reconnect", n), resultText.reconnect(n)),
@@ -184,16 +235,21 @@
     enable: (n) => act(n, "enable", () => toggle(n, true), resultText.enable(n)),
     authenticate: (n) => authenticate(n),
   };
-  const checkConnection = (n: string) => ((waiting = undefined), run.reconnect(n));
+  const checkConnection = (n: string) => {
+    if (pendingAuth === n) cancelAuth(n);
+    return run.reconnect(n);
+  };
 
   async function authenticate(name: string) {
     clear();
+    cancelledAuth = undefined;
     busy = { server: name, action: "authenticate" };
     // Opened now, in the click: a tab opened after the reply would be blocked as a popup.
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
     try {
-      const r = await request<McpAuthResult>({ type: "mcp.authenticate", cwd, name });
+      const scope = scopeOf(name);
+      const r = await request<McpAuthResult>({ type: "mcp.authenticate", cwd, name, ...(scope && { scope }) });
       if (r.authUrl && !safeAuthUrl(r.authUrl)) throw new Error(t("session.mcpDialog.signInNotOpened", { url: r.authUrl }));
       if (r.authUrl && tab) tab.location.href = r.authUrl;
       else tab?.close();
@@ -207,7 +263,7 @@
       }
     } catch (e) {
       tab?.close();
-      error = (e as Error).message || actionError("authenticate");
+      if (cancelledAuth !== name) error = (e as Error).message || actionError("authenticate");
     } finally {
       busy = undefined;
     }
@@ -218,19 +274,27 @@
     try {
       await request({ type: "mcp.oauthCallback", cwd, name, callbackUrl: url });
       callbackUrl = "";
-      void checkConnection(name);
+      if (waiting === name) ((waiting = undefined), (authUrl = undefined));
+      void run.reconnect(name);
     } catch (e) {
       error = (e as Error).message || actionError("callback");
     }
   }
-  const remove = (name: string, scope: ConfigScope) =>
-    act(name, "remove", () => request({ type: "mcp.remove", cwd, name, scope }), resultText.remove(name, scope), toList);
+  const remove = (name: string, scope: ConfigScope) => {
+    if (pendingAuth === name) cancelAuth(name);
+    return act(name, "remove", () => request({ type: "mcp.remove", cwd, name, scope }), resultText.remove(name, scope), toList);
+  };
   const add = async (name: string, scope: ConfigScope, config: McpAddConfig) => {
     await request({ type: "mcp.add", cwd, name, scope, config });
     success = resultText.add(name, scope);
     adding = false;
     filter = "";
     void load();
+  };
+
+  const closeDialog = () => {
+    if (pendingAuth) cancelAuth(pendingAuth);
+    onClose();
   };
 
   const current = $derived(servers.find((s) => s.name === selected));
@@ -255,7 +319,7 @@
   </a>
 {/snippet}
 
-<ConfigDialog title={t("session.mcpDialog.title")} {open} {onClose} busy={formBusy || busy?.action === "remove"} testId="mcp-dialog" {footer}>
+<ConfigDialog title={t("session.mcpDialog.title")} {open} onClose={closeDialog} busy={formBusy || busy?.action === "remove"} testId="mcp-dialog" {footer}>
   {#if loading}<p class="text-muted-foreground text-sm">{t("session.mcpDialog.loading")}</p>{/if}
   {#if retrying && !adding}<p class="text-muted-foreground text-sm">{t("session.mcpDialog.retrying")}</p>{/if}
   {#if !loading && !retrying && !adding && empty}

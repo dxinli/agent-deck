@@ -12,6 +12,7 @@ import type {
   ConfigKind,
   InstalledPlugin,
   McpAddConfig,
+  McpAuthResult,
   McpListResult,
   McpScopeOption,
   McpServerInfo,
@@ -23,9 +24,11 @@ import type {
 import { PI_MISSING_HINT, piAgentDir, piBin } from "./pi-bin.ts";
 import { resolvePiPackageResourceFiles, resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
 import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
+import { PI_LOGIN_FLOW_TIMEOUT_MS, piLoginErrorMessage, sanitizePiLoginText, spawnPiLogin, type PiLoginHandle, type PiLoginRunner } from "./pi-login.ts";
 
 export type PiRunResult = { code: number; stdout: string; stderr: string };
 export type PiRunner = (args: string[], cwd: string, timeoutMs?: number, env?: NodeJS.ProcessEnv) => Promise<PiRunResult>;
+export type { PiLoginHandle, PiLoginRunner } from "./pi-login.ts";
 
 const CLI_TIMEOUT_MS = 30_000;
 /** Pi's MCP scopes and project-trust note (ADR-0014): user is <agentDir>/mcp.json, project is <cwd>/.pi/mcp.json; Pi has no local scope. */
@@ -271,8 +274,19 @@ const toolsOf = (raw: unknown): McpServerInfo["tools"] => {
   return out.length ? out : undefined;
 };
 
-export function createPiConfig(o: { agentDir?: string; home?: string; runner?: PiRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
+export function createPiConfig(o: {
+  agentDir?: string;
+  home?: string;
+  runner?: PiRunner;
+  /** Held login process starter (default: `pi mcp login` in a managed PTY; tests inject a fake). */
+  login?: PiLoginRunner;
+  /** How long a waiting sign-in flow is kept before its process is ended (default `PI_LOGIN_FLOW_TIMEOUT_MS`; tests shorten it). */
+  flowTimeoutMs?: number;
+  onChanged: (kind: ConfigKind, cwd: string) => void;
+}) {
   const run = o.runner ?? runPiCli;
+  const startLogin = o.login ?? spawnPiLogin;
+  const flowTimeoutMs = o.flowTimeoutMs ?? PI_LOGIN_FLOW_TIMEOUT_MS;
   const agentDir = o.agentDir ?? piAgentDir(process.env);
   const packageContext = (cwd: string): PiPackageContext => ({ agentDir, cwd, ...(o.home && { home: o.home }) });
 
@@ -294,8 +308,52 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
   type RequestOf<T> = T extends unknown ? Omit<T, "reqId" | "side"> : never;
   type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
 
+  type LoginFlow = { handle: PiLoginHandle; timer: ReturnType<typeof setTimeout>; aborted: Promise<never>; abort: (reason: ConfigError) => void };
+  const flows = new Map<string, LoginFlow>();
+  const flowKey = (cwd: string, name: string) => `${cwd}\0${name}`;
+  const dropFlow = (key: string, flow?: LoginFlow, abort?: ConfigError) => {
+    const cur = flows.get(key);
+    if (!cur || (flow && cur !== flow)) return;
+    flows.delete(key);
+    clearTimeout(cur.timer);
+    // Reject any pending authenticate/oauthCallback wait before the fake or real handle settles `done`.
+    if (abort) cur.abort(abort);
+    try {
+      cur.handle.close();
+    } catch {
+      // The process may already have exited.
+    }
+  };
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms).replace("Claude CLI", "Pi CLI"))), ms);
+        timer.unref?.();
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
+  const loginError = (e: unknown, secrets: readonly string[] = []): ConfigError => {
+    if (e instanceof ConfigError) {
+      if (e.code === "already_signed_in" || e.code === "cancelled") return e;
+      const message = piLoginErrorMessage(e.message, e.message, secrets) || sanitizePiLoginText(e.message, secrets) || e.message;
+      return new ConfigError(e.code, message);
+    }
+    const raw = (e as Error)?.message ?? String(e);
+    return new ConfigError("cli_failed", piLoginErrorMessage(raw, "pi mcp login failed", secrets));
+  };
+
   const globalMcpFile = () => join(agentDir, "mcp.json");
   const projectMcpFile = (cwd: string) => join(cwd, ".pi", "mcp.json");
+  const definesServer = (file: string, name: string) => isObj(mcpServersOf(readJsonFile(file))[name]);
+  /** `-l` when the explicit scope is project, else for older clients whose request omits scope, when the project file defines the server. */
+  const loginLocal = (scope: unknown, name: string, cwd: string): boolean => {
+    if (scope !== undefined) return piMcpScope(scope) === "project";
+    return definesServer(projectMcpFile(cwd), name);
+  };
 
   const mcpConfigOf = (name: string, scope: unknown, cwd: string): McpServerInfo["config"] => {
     const project = scope === "project";
@@ -361,6 +419,7 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
       case "mcp.remove": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         const local = piMcpScope(msg.scope) === "project";
+        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
         await write(["mcp", "remove", msg.name, ...(local ? ["-l"] : [])], cwd, "mcp");
         return {};
       }
@@ -387,12 +446,80 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
       }
       case "mcp.clearAuth": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
-        await write(["mcp", "logout", msg.name], cwd, "mcp");
+        const local = loginLocal(msg.scope, msg.name, cwd);
+        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
+        await write(["mcp", "logout", msg.name, ...(local ? ["-l"] : [])], cwd, "mcp");
         return {};
       }
-      case "mcp.authenticate":
-      case "mcp.oauthCallback":
-        throw new ConfigError("not_supported", "Pi's MCP OAuth sign-in is interactive: run `pi mcp login <server>` in a terminal or use /mcp in a Pi session.");
+      case "mcp.cancelAuth": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
+        return {};
+      }
+      case "mcp.authenticate": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        const local = loginLocal(msg.scope, msg.name, cwd);
+        const key = flowKey(cwd, msg.name);
+        if (flows.has(key)) throw new ConfigError("bad_request", `A sign-in is already waiting for server "${msg.name}". Cancel it first.`);
+        let handle: PiLoginHandle;
+        try {
+          handle = startLogin(["mcp", "login", msg.name, ...(local ? ["-l"] : [])], cwd);
+        } catch (e) {
+          throw loginError(e);
+        }
+        let abortFlow!: (reason: ConfigError) => void;
+        const aborted = new Promise<never>((_, reject) => (abortFlow = reject));
+        void aborted.catch(() => {});
+        // A timeout/cancel may leave a late rejection unobserved; mark both handle promises handled.
+        void handle.authUrl.catch(() => {});
+        void handle.done.catch(() => {});
+        let flow: LoginFlow;
+        const timer = setTimeout(
+          () => dropFlow(key, flow, new ConfigError("cli_timeout", timeoutMessage(flowTimeoutMs).replace("Claude CLI", "Pi CLI"))),
+          flowTimeoutMs,
+        );
+        timer.unref?.();
+        flow = { handle, timer, aborted, abort: abortFlow };
+        flows.set(key, flow);
+        void handle.done.then(() => dropFlow(key, flow));
+        try {
+          const authUrl = await withTimeout(Promise.race([handle.authUrl, aborted]), CLI_TIMEOUT_MS);
+          return { authUrl, requiresUserAction: true } satisfies McpAuthResult;
+        } catch (e) {
+          dropFlow(key, flow);
+          if (e instanceof ConfigError && e.code === "already_signed_in") {
+            o.onChanged("mcp", cwd);
+            return { requiresUserAction: false } satisfies McpAuthResult;
+          }
+          throw loginError(e);
+        }
+      }
+      case "mcp.oauthCallback": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        if (typeof msg.callbackUrl !== "string" || !msg.callbackUrl.trim()) throw new ConfigError("bad_request", "callbackUrl required");
+        const callbackUrl = msg.callbackUrl.trim();
+        if (/[\r\n\0]/.test(callbackUrl)) throw new ConfigError("bad_request", "callbackUrl must be a single line");
+        const key = flowKey(cwd, msg.name);
+        const flow = flows.get(key);
+        if (!flow) throw new ConfigError("not_found", `No sign-in is waiting for server "${msg.name}"`);
+        let result: PiRunResult;
+        try {
+          flow.handle.submit(callbackUrl);
+          result = await withTimeout(Promise.race([flow.handle.done, flow.aborted]), CLI_TIMEOUT_MS);
+        } catch (e) {
+          dropFlow(key, flow);
+          throw loginError(e, [callbackUrl]);
+        }
+        dropFlow(key, flow);
+        if (result.code !== 0) {
+          throw new ConfigError(
+            result.code === 127 ? "cli_missing" : "cli_failed",
+            piLoginErrorMessage(result.stderr || result.stdout, `pi exited with code ${result.code}`, [callbackUrl]),
+          );
+        }
+        o.onChanged("mcp", cwd);
+        return {};
+      }
     }
   }
 
