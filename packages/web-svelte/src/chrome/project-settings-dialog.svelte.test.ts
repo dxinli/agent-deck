@@ -123,6 +123,50 @@ it("the commit message model field saves under commitMessage and keeps the other
   expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "opus" } } } }]);
 });
 
+/** Codex capabilities: commit messages are supported, but Claude model aliases are ignored (`haiku` is not a Codex model). */
+const CODEX_COMMIT_CAPS = { ...TEST_CAPABILITIES, commitMessage: { supported: true, commitMessageModelAliases: false } };
+const CLI_CAPS = { claude: TEST_CAPABILITIES, codex: CODEX_COMMIT_CAPS };
+type SetupOptions = NonNullable<Parameters<typeof setup>[0]>;
+const claudeProjects: { name: string; opts: SetupOptions }[] = [
+  { name: "global default CLI", opts: { defaultCli: "claude" } },
+  { name: "Project CLI override", opts: { defaultCli: "codex", overrides: { local: { "/p": { cli: "claude" } } } } },
+];
+const codexProjects: { name: string; opts: SetupOptions }[] = [
+  { name: "global default CLI", opts: { defaultCli: "codex" } },
+  { name: "Project CLI override", opts: { defaultCli: "claude", overrides: { local: { "/p": { cli: "codex" } } } } },
+];
+
+it.each(claudeProjects)("a Claude project ($name) keeps the Claude commit message model placeholder and hint", async ({ opts }) => {
+  await setup({ ...opts, cliCapabilities: CLI_CAPS });
+  const input = q<HTMLInputElement>("project-commit-model-input")!;
+  expect(input.placeholder).toBe("Global (haiku)");
+  const row = q("project-commit-model")!;
+  expect(row.textContent).toContain("Commit message Claude model");
+  expect(row.textContent).toContain("Claude model alias or id used by Generate in this project.");
+});
+
+it.each(codexProjects)("a Codex project ($name) shows a Codex-default placeholder and Codex hint", async ({ opts }) => {
+  await setup({ ...opts, cliCapabilities: CLI_CAPS });
+  const input = q<HTMLInputElement>("project-commit-model-input")!;
+  expect(input.placeholder).toBe("Codex default");
+  const row = q("project-commit-model")!;
+  expect(row.textContent).toContain("Commit message Codex model");
+  expect(row.textContent).toContain("Model id Codex uses for Generate in this project. Claude aliases such as haiku are ignored; empty lets Codex pick its own default.");
+});
+
+it("a Codex project still saves and resets the commit message model override", async () => {
+  const { q, patches } = await setup({ defaultCli: "codex", cliCapabilities: CLI_CAPS });
+  const input = q<HTMLInputElement>("project-commit-model-input")!;
+  typeInto(input, "gpt-5-codex");
+  await enter("project-commit-model-input");
+  expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "gpt-5-codex" } } } }]);
+  expect(q("project-commit-model-status")!.textContent).toBe("Project");
+  expect(q<HTMLInputElement>("project-commit-model-input")!.placeholder).toBe("Codex default");
+  await click(q("project-commit-model-reset"));
+  expect(patches().at(-1)).toEqual({});
+  expect(q("project-commit-model-status")!.textContent).toBe("Global");
+});
+
 it("a Project on another Side keys its entry by the Side and has no account or CLI row", async () => {
   const { patches } = await setup({ side: "wsl:Ubuntu" });
   expect(q("project-account")).toBeNull();
