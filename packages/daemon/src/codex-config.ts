@@ -23,7 +23,8 @@ import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
 import { redact } from "./plugins.ts";
 
 export type CodexRunResult = { code: number; stdout: string; stderr: string };
-export type CodexRunner = (args: string[], cwd: string, timeoutMs?: number) => Promise<CodexRunResult>;
+/** One-shot Codex CLI call: optional env (the account test's isolated CODEX_HOME/CODEX_API_KEY) and stdin (closed even when absent). */
+export type CodexRunner = (args: string[], cwd: string, timeoutMs?: number, env?: NodeJS.ProcessEnv, stdin?: string) => Promise<CodexRunResult>;
 
 const CLI_TIMEOUT_MS = 30_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
@@ -32,7 +33,7 @@ const isStrings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x)
 const firstLine = (t: string) => t.trim().split("\n")[0]?.trim() ?? "";
 
 /** execFile of the Codex CLI on PATH: 30 s timeout unless asked, 10 MB output. Arguments may hold keys: never logged. */
-export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS) =>
+export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, env = process.env, stdin) =>
   new Promise((resolve, reject) => {
     let bin: string;
     try {
@@ -40,11 +41,14 @@ export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS) 
     } catch (e) {
       return reject(new ConfigError("cli_missing", `${(e as Error).message}. ${CODEX_MISSING_HINT}`));
     }
-    execFile(bin, args, { cwd, env: process.env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile(bin, args, { cwd, env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs).replace("Claude CLI", "Codex CLI")));
-      if (err && typeof err.code !== "string") return reject(new ConfigError("cli_failed", err.message));
+      if (err && typeof err.code !== "number") return reject(new ConfigError("cli_failed", err.message));
       resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
     });
+    // A child that exits before reading stdin makes the pipe emit EPIPE; without a listener that kills the daemon.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(stdin);
   });
 
 const arg = (v: unknown, what: string) => {
