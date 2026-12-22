@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { createSettingsArea, type SettingsAreaContext } from "../src/area-settings.ts";
+import { ConfigError } from "../src/config.ts";
 import type { Respond } from "../src/dispatch.ts";
 import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
@@ -15,9 +16,10 @@ const setup = (sameHost: boolean) => {
     appSettings,
     secrets,
     jira: {} as never,
-    settingsReply: (settings = appSettings.get()) => ({ settings, claudeAccounts: secrets.claudeAccounts() }),
-    broadcastSettings: (settings = appSettings.get()) => void sent.push({ type: "settings_changed", settings, claudeAccounts: secrets.claudeAccounts() } as ServerMessage),
+    settingsReply: (settings = appSettings.get()) => ({ settings, claudeAccounts: secrets.claudeAccounts(), codexAccounts: secrets.codexAccounts() }),
+    broadcastSettings: (settings = appSettings.get()) => void sent.push({ type: "settings_changed", settings, claudeAccounts: secrets.claudeAccounts(), codexAccounts: secrets.codexAccounts() } as ServerMessage),
     testAccount: vi.fn(),
+    testCodexAccount: vi.fn(),
     applyAccountToken: vi.fn(),
     perfMon: { setEnabled: vi.fn() } as never,
     syncRunning: vi.fn(),
@@ -78,6 +80,61 @@ describe("settings area", () => {
     expect(ctx.appSettings.get().projects.overrides).toEqual({});
     expect(ctx.secrets.codexAccounts()).toEqual([]);
     expect(sent.some((m) => m.type === "settings_changed")).toBe(true);
+  });
+
+  it("Codex account Test checks the saved key without changing the active account, overrides or broadcasting", async () => {
+    const { ctx, call, sent } = setup(true);
+    await call("codex.account.add", { name: "Work", token: "sk-codex-abc" });
+    const id = ctx.secrets.codexAccounts()[0]!.id;
+    await call("settings.set", { patch: { codex: { account: id } } });
+    await call("settings.project", { side: "local", cwd: "/a", overrides: { account: id } });
+    sent.length = 0;
+    const settingsBefore = JSON.stringify(ctx.appSettings.get());
+    const accountsBefore = JSON.stringify(ctx.secrets.codexAccounts());
+    vi.mocked(ctx.testCodexAccount).mockResolvedValue({ ok: true });
+    expect(await call("codex.account.test", { id })).toEqual({ type: "reply", reqId: "1", result: {} });
+    expect(ctx.testCodexAccount).toHaveBeenCalledWith(id, "sk-codex-abc", expect.objectContaining({ CODEX_API_KEY: "sk-codex-abc" }));
+    expect(JSON.stringify(ctx.appSettings.get())).toBe(settingsBefore);
+    expect(JSON.stringify(ctx.secrets.codexAccounts())).toBe(accountsBefore);
+    expect(sent).toEqual([]);
+  });
+
+  it("Codex account Test reports the CLI refusal or failure, masks its key and maps a missing CLI", async () => {
+    const { ctx, call, sent } = setup(true);
+    await call("codex.account.add", { name: "Work", token: "sk-codex-secret-123" });
+    const id = ctx.secrets.codexAccounts()[0]!.id;
+    sent.length = 0;
+    const mock = vi.mocked(ctx.testCodexAccount);
+    mock.mockResolvedValueOnce({ ok: false, code: "codex_auth", message: "401 Unauthorized: Incorrect API key provided: ***" });
+    expect(await call("codex.account.test", { id })).toMatchObject({ type: "error", code: "codex_auth", message: "401 Unauthorized: Incorrect API key provided: ***" });
+    mock.mockResolvedValueOnce({ ok: false, code: "codex_test_failed", message: "stream disconnected" });
+    expect(await call("codex.account.test", { id })).toMatchObject({ type: "error", code: "codex_test_failed", message: "stream disconnected" });
+    mock.mockRejectedValueOnce(new ConfigError("cli_timeout", "Codex CLI timed out; key sk-codex-secret-123"));
+    expect(await call("codex.account.test", { id })).toMatchObject({ type: "error", code: "codex_test_failed", message: "Codex CLI timed out; key ***" });
+    mock.mockRejectedValueOnce(new ConfigError("cli_missing", "the Codex CLI (codex) is not installed or not on PATH. Install Codex CLI"));
+    expect(await call("codex.account.test", { id })).toMatchObject({ type: "error", code: "codex_missing", message: expect.stringContaining("Install Codex CLI") });
+    expect(sent).toEqual([]);
+    expect(ctx.appSettings.get().codex.account).toBe("");
+  });
+
+  it("Codex account Test reports an unknown account and a missing key without running Codex", async () => {
+    const { ctx, call } = setup(true);
+    expect(await call("codex.account.test", { id: "nope" })).toMatchObject({ type: "error", code: "bad_settings", message: "Codex account: unknown account" });
+    expect(await call("codex.account.test", { id: 42 })).toMatchObject({ type: "error", code: "bad_settings", message: "Codex account: unknown account" });
+    await call("codex.account.add", { name: "Broken", token: "sk-codex-abc" });
+    const id = ctx.secrets.codexAccounts()[0]!.id;
+    vi.spyOn(ctx.secrets, "codexToken").mockReturnValue(undefined);
+    expect(await call("codex.account.test", { id })).toMatchObject({ type: "error", code: "bad_settings", message: "Codex account: missing API key" });
+    expect(ctx.testCodexAccount).not.toHaveBeenCalled();
+  });
+
+  it("Claude account Test still runs with the account token env and maps its auth refusal", async () => {
+    const { ctx, call } = setup(true);
+    await call("claude.account.add", { name: "Work", token: "sk-ant-oat01-abc" });
+    const id = ctx.secrets.claudeAccounts()[0]!.id;
+    vi.mocked(ctx.testAccount).mockResolvedValueOnce({ ok: false, code: "claude_auth", message: "401" });
+    expect(await call("claude.account.test", { id })).toMatchObject({ type: "error", code: "claude_auth", message: "401" });
+    expect(ctx.testAccount).toHaveBeenCalledWith(id, "sk-ant-oat01-abc", expect.objectContaining({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-abc" }));
   });
 
   it("two clients saving different Projects at the same time both persist; the same Project is last write wins", async () => {
