@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { AvailablePlugin } from "@claude-ui/protocol";
-import { chipOf, failureDialog, filterAvailable, formatInstalls, marketplaceLink, marketplaceText, nextReloadFailed, updateNotice } from "./plugins.ts";
+import { chipOf, failureDialog, filterAvailable, formatInstalls, marketplaceLink, marketplaceText, nextReloadFailed, pluginLabel, showsMarketplaces, updateNotice } from "./plugins.ts";
 
 const avail = (name: string, installCount: number, extra: Partial<AvailablePlugin> = {}): AvailablePlugin => ({ pluginId: `${name}@m`, name, marketplaceName: "m", official: false, installCount, ...extra });
 
@@ -11,6 +11,15 @@ describe("plugins", () => {
     expect([...nextReloadFailed(failed, ["s2", "s3"])].sort()).toEqual(["s2", "s3"]);
     expect([...nextReloadFailed(failed, [])]).toEqual([]);
     expect(nextReloadFailed(failed, undefined)).toBe(failed);
+  });
+
+  it("keeps marketplaces for older/Claude/Codex results and hides them for a no-marketplace CLI, preferring a package name over its source id", () => {
+    expect(showsMarketplaces(undefined)).toBe(true);
+    expect(showsMarketplaces({})).toBe(true);
+    expect(showsMarketplaces({ marketplacesSupported: true })).toBe(true);
+    expect(showsMarketplaces({ marketplacesSupported: false })).toBe(false);
+    expect(pluginLabel({ id: "sample@debug" })).toBe("sample@debug");
+    expect(pluginLabel({ id: "npm:@example/pi-tools@1.2.3", name: "pi-tools" })).toBe("pi-tools");
   });
 
   it("formats install counts like the extension", () => {
