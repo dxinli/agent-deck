@@ -137,6 +137,7 @@ describe("CLI adapter selection and defaults", () => {
     expect(cs).toMatchObject({ cli: "codex", state: "idle", terminalId: expect.stringMatching(/^tui:/) });
     expect(cs.capabilities).toEqual(s.codex.capabilities);
     expect(s.newSessionCmds()[0]).toContain(process.execPath);
+    expect(s.newSessionCmds()[0]).toContain("--no-daemon");
     expect(s.newSessionCmds()[0]).not.toContain(" resume ");
     expect(s.newSessionCmds()[0]).not.toContain("--session-id");
 
@@ -216,7 +217,7 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(session.cliSessionId);
   });
 
-  it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex resume -C`, then deletes", async () => {
+  it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex --no-daemon resume -C`, then deletes", async () => {
     const s = setup();
     const created = await s.manager.create({ cwd: s.cwd, name: "codex" });
     const session = createdSession(created);
@@ -245,6 +246,7 @@ describe("Codex Session lifecycle and discovery", () => {
     const restarted = await s.manager.restart(id);
     expect(restarted).toMatchObject({ resumed: true, session: { id, cli: "codex", state: "idle" } });
     const resumeCmd = s.newSessionCmds().at(-1)!;
+    expect(resumeCmd).toContain("--no-daemon");
     expect(resumeCmd).toContain(" resume -C ");
     expect(resumeCmd).toContain(ID);
     expect(restarted && "session" in restarted && restarted.session.cliSessionId).toBe(ID);
@@ -268,6 +270,7 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cli: "codex", cliSessionId: ID, state: "exited" });
     const restarted = await s.manager.restart(REC);
     expect(restarted).toMatchObject({ resumed: true, session: { cli: "codex", cliSessionId: ID } });
+    expect(s.newSessionCmds().at(-1)).toContain(`--no-daemon`);
     expect(s.newSessionCmds().at(-1)).toContain(`resume -C`);
     expect(s.newSessionCmds().at(-1)).toContain(ID);
   });
@@ -613,7 +616,7 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     return file;
   };
 
-  it("adopts a free external Codex conversation through codex resume -C, records cli codex, and restarts it", async () => {
+  it("adopts a free external Codex conversation through codex --no-daemon resume -C, records cli codex, and restarts it", async () => {
     const s = setup();
     externalRollout(s.codexHome, "00-03-00", EXT, s.cwd, "terminal codex prompt");
     const created = await s.manager.create({ cwd: s.cwd, name: "Adopted", cli: "codex", resumeSessionId: EXT });
@@ -621,6 +624,7 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     const session = createdSession(created);
     expect(session).toMatchObject({ cli: "codex", cliSessionId: EXT, state: "idle" });
     const launch = s.newSessionCmds().at(-1)!;
+    expect(launch).toContain("--no-daemon");
     expect(launch).toContain(" resume -C ");
     expect(launch).toContain(EXT);
     expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: EXT });
