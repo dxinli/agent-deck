@@ -83,9 +83,10 @@ describe("Codex binary resolution", () => {
 });
 
 describe("Codex launch command", () => {
-  it("starts the interactive TUI in the recorded cwd for a new session, with no driver subcommand", () => {
+  it("starts the interactive TUI with --no-daemon in the recorded cwd for a new session, with no driver subcommand", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID });
-    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon")}`);
+    expect(cmd).toContain("--no-daemon");
     expect(cmd).not.toContain("--json");
     expect(cmd).not.toContain("app-server");
     expect(cmd).not.toContain("acp");
@@ -95,7 +96,7 @@ describe("Codex launch command", () => {
 
   it("exports the per-session hook guard env var when the adapter installed hooks (GH-52)", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, env: { CODEX_UI_HOOK_SESSION: ID } });
-    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex'")}`);
+    expect(cmd).toBe(`unset PATH; export CODEX_UI_HOOK_SESSION='${ID}'; exec "$SHELL" -lic ${quote("cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon")}`);
     expect(cmd.indexOf("export CODEX_UI_HOOK_SESSION")).toBeLessThan(cmd.indexOf("exec \"$SHELL\""));
   });
 
@@ -107,14 +108,17 @@ describe("Codex launch command", () => {
     const cmd = adapter.launchCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID });
     expect(cmd).toContain("export CODEX_API_KEY='sk-test'\\''key'");
     expect(cmd).toContain("/usr/local/bin/codex");
+    expect(cmd).toContain("--no-daemon");
     expect(adapter.launchCommand({ cwd: "/p/other", bin: "/usr/local/bin/codex", sessionId: ID, cliSessionId: ID })).not.toContain("CODEX_API_KEY");
   });
 
-  it("resumes with `codex resume -C <recorded-cwd> <id>`", () => {
+  it("resumes with `codex --no-daemon resume -C <recorded-cwd> <id>`", () => {
     const cmd = codexStartCommand({ cwd: "/p/a b", bin: "/usr/local/bin/codex", cliSessionId: ID, resume: true });
-    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' resume -C '/p/a b' '${ID}'`)}`);
-    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID2, resume: ID2 })).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p' && exec 'codex' resume -C '/p' '${ID2}'`)}`);
-    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID, resume: "new" })).not.toContain(" resume ");
+    expect(cmd).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p/a b' && exec '/usr/local/bin/codex' --no-daemon resume -C '/p/a b' '${ID}'`)}`);
+    expect(codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID2, resume: ID2 })).toBe(`unset PATH; exec "$SHELL" -lic ${quote(`cd '/p' && exec 'codex' --no-daemon resume -C '/p' '${ID2}'`)}`);
+    const fresh = codexStartCommand({ cwd: "/p", bin: "codex", cliSessionId: ID, resume: "new" });
+    expect(fresh).toContain("--no-daemon");
+    expect(fresh).not.toContain(" resume ");
   });
 });
 
