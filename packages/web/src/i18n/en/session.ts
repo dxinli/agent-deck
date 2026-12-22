@@ -281,6 +281,7 @@ export default {
   "session.mcp.scopeOption.project": "Project",
   "session.mcp.scopeOption.projectHint": "Everyone on this project, via .mcp.json",
   "session.mcp.projectWarning": "Written to .mcp.json, so everyone who opens this project gets this server. IDE sessions start project servers without asking first. Without an open folder, the file goes to your home directory.",
+  "session.mcp.fixedScopeNote": "Saved in the {scope} configuration, so this server applies to every project.",
   "session.mcp.scopeOption.projectHintOpenCode": "Everyone on this project, via opencode.json",
   "session.mcp.scopeOption.userHintOpenCode": "You, in every project, via ~/.config/opencode/opencode.json",
   "session.mcpDialog.savedLater": "Saved. It applies when the sessions of this folder are idle.",

@@ -69,6 +69,8 @@
   let adding = $state(false);
   let formBusy = $state(false);
   let filter = $state("");
+  // Set when the CLI writes MCP config only in one scope: the add form replaces the scope picker with a note.
+  let fixedScope = $state<ConfigScope>();
 
   // A slower older answer must not replace a newer one.
   let sent = 0;
@@ -81,6 +83,7 @@
       shown = n;
       loadError = undefined;
       servers = r.servers;
+      fixedScope = r.fixedScope;
       const w = r.servers.find((s) => s.name === waiting);
       if (w?.status === "connected") waiting = undefined;
     } catch (e) {
@@ -106,6 +109,7 @@
       waiting = undefined;
       adding = false;
       filter = "";
+      fixedScope = undefined;
       void load();
     });
   });
@@ -315,7 +319,7 @@
     {@render addButton()}
   {/if}
   {#if !loading && adding}
-    <AddServer onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} />
+    <AddServer onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} {fixedScope} />
   {/if}
   {#if !loading && !adding && current}
     {@const cur = current}
