@@ -7,9 +7,9 @@ import type { CliVersionRun } from "./adapter.ts";
 export const RUN_BINARY_TIMEOUT_MS = 5_000;
 
 /** Runs `bin args` with a timeout; resolves `{ status, stdout, stderr }` and never rejects (ENOENT → 127). */
-export const runBinary = (bin: string, args: string[], timeoutMs = RUN_BINARY_TIMEOUT_MS): Promise<CliVersionRun> =>
+export const runBinary = (bin: string, args: string[], timeoutMs = RUN_BINARY_TIMEOUT_MS, env?: NodeJS.ProcessEnv): Promise<CliVersionRun> =>
   new Promise((resolve) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(env && { env: { ...process.env, ...env } }) });
     let stdout = "";
     let stderr = "";
     child.stdout?.setEncoding("utf8");

@@ -1232,6 +1232,45 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
   });
 
+  it("shares the tui.context result between the header and Transcript panel for a Pi Session and hides the meter without usage", async () => {
+    const usage = (totalTokens: number, percentage: number) => ({
+      totalTokens,
+      maxTokens: 10000,
+      percentage,
+      categories: [
+        { name: "Used", tokens: totalTokens, kind: "used" },
+        { name: "Free", tokens: 10000 - totalTokens, kind: "free" },
+      ],
+    });
+    const piSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...TEST_CAPABILITIES, contextMeter: { supported: true, contextMeterQuery: true as const } } };
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    const panelMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
+    const contextSessionIds = (client: ReturnType<typeof fakeClient>) =>
+      (client.request as unknown as { mock: { calls: [{ type: string; sessionId?: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context").map((m) => m.sessionId);
+
+    // The transcript page carries an older value; the shared tui.context answer wins on both surfaces.
+    const transcript = { parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }], contextUsage: usage(1100, 11) };
+    const c = fakeClient(transcript, undefined, { contextUsage: usage(4200, 42) });
+    await render(c, "connected", true, { state: "idle" }, { s: piSession });
+    await flush();
+    expect(headerMeter()?.dataset.percent).toBe("42");
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(panelMeter()?.dataset.percent).toBe("42");
+    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
+    expect(contextSessionIds(c)).toEqual(["tui-s1"]);
+
+    // No trustworthy usage (the query answers empty): both surfaces hide the meter instead of showing zero.
+    const empty = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] }, undefined, {});
+    await render(empty, "connected", true, { state: "idle" }, { s: { ...piSession, id: "tui-s2" } });
+    await settle();
+    await flush();
+    expect(headerMeter()).toBeNull();
+    expect(panelMeter()).toBeNull();
+    expect(contextSessionIds(empty)).toEqual(["tui-s2"]);
+  });
+
   it("shows no header context meter when the CLI capability table lacks contextMeter", async () => {
     const c = fakeClient({
       parts: [],
