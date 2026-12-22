@@ -223,7 +223,7 @@ function windowsInternals(pty: IPty) {
   return { input, output, conout, worker, consoleList, kill, missing };
 }
 
-/** A program to run in the pty instead of the shell (the Claude CLI login); `onExit` gets its exit code. */
+/** A program to run in the pty instead of the shell (a CLI's dedicated login terminal); `onExit` gets its exit code. */
 export type TerminalCommand = { file: string; args: string[]; title: string; onExit?: (code: number) => void };
 
 /** Parameters after `root`: test seams. */
@@ -436,7 +436,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
       const t = terminals.get(id);
       return t && open(t) ? t : undefined;
     },
-    list: (cwd: string): TerminalInfo[] => [...terminals.values()].filter((t) => t.cwd === cwd && open(t)).map(({ id, title }) => ({ id, title })),
+    list: (cwd: string): TerminalInfo[] => [...terminals.values()].filter((t) => t.cwd === cwd && open(t)).map(({ id, title, login }) => ({ id, title, ...(login && { login: true as const }) })),
     /** Every open terminal with its start folder (the agent's terminal tools, agent-terminals.ts, filter by project). */
     all: () => [...terminals.values()].filter(open).map((t) => ({ id: t.id, title: t.title, cwd: t.cwd, login: !!t.login })),
     close: closeTerminal,

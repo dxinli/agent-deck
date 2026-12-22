@@ -78,7 +78,8 @@ export type DaemonContext = {
   testAccount(id: string, token: string, env: NodeJS.ProcessEnv): Promise<ReturnType<typeof testOutcome>>;
   testCodexAccount(id: string, token: string, env: NodeJS.ProcessEnv): Promise<ReturnType<typeof codexTestOutcome>>;
   applyAccountToken(): void;
-  claudeLoginChanged(): void;
+  /** A CLI login terminal exited 0: broadcast settings so clients refresh login-derived state. */
+  loginChanged(): void;
   accountOf(cwd: string): { env: NodeJS.ProcessEnv; global: boolean };
   /** Extra env for Codex processes of `cwd` (the Project's Codex API key account). */
   codexEnvFor(cwd: string): Record<string, string>;

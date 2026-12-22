@@ -113,6 +113,13 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       }
     });
 
+    it("declares the dedicated login terminal command (login args and title; binary from resolveBinary)", () => {
+      const f = make();
+      expect(f.adapter.login.title.length).toBeGreaterThan(0);
+      expect(f.adapter.login.args.length).toBeGreaterThan(0);
+      expect(f.adapter.login.args.every((arg) => typeof arg === "string" && arg.length > 0)).toBe(true);
+    });
+
     it("creates a session through the manager: installs hooks, launches the CLI, and supports attach/input/resize", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "contract" });

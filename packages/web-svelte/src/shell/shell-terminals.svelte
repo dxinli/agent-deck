@@ -1,13 +1,14 @@
 <script lang="ts">
   // The terminal panels (App.tsx 3908-3973, 4805-4807): the dock's (one) and each terminal tab's, built the same way, each portaled into its host.
   // GH-397: one position for the dock terminal and the tab it moved into (`hosts.terminal`), so a move never remounts it.
+  import type { CliName } from "@claude-ui/protocol";
   import { areaOf } from "@web/layout.ts";
   import { ownerOf } from "@web/pane-ref.ts";
   import { useApp } from "./app-context.ts";
   import { sticky } from "./runes.svelte.ts";
   import TerminalSection from "./shell-terminal-section.svelte";
 
-  type TermProps = { run?: { command: string; n: number }; onRunStarted?: () => void; login?: boolean; onLoginStarted?: () => void; shown: boolean; quiet: boolean; ensure: boolean; onEnsured: () => void; newTick: number; focusReq: number; onEmpty: () => void; onTerminals?: (n: number) => void; onSend?: (text: string) => void };
+  type TermProps = { run?: { command: string; n: number }; onRunStarted?: () => void; login?: true | CliName; onLoginStarted?: () => void; shown: boolean; quiet: boolean; ensure: boolean; onEnsured: () => void; newTick: number; focusReq: number; onEmpty: () => void; onTerminals?: (n: number) => void; onSend?: (text: string) => void };
   const app = useApp();
   const pn = app.panels;
   const tm = app.term;
@@ -15,7 +16,7 @@
 
   const dockProps = (cwd: string): TermProps => ({
     login: tm.loginAsk,
-    onLoginStarted: () => (tm.loginAsk = false),
+    onLoginStarted: () => (tm.loginAsk = undefined),
     run: tm.runAsk,
     onRunStarted: () => (tm.runAsk = undefined),
     ensure: tm.spawnFor === cwd,
@@ -44,8 +45,8 @@
     return {
       shown: ref === app.ws.activeId && (app.ws.lg || pn.pane === "session"),
       quiet: tm.termLoud !== ref,
-      login: tm.loginAsk && carry,
-      onLoginStarted: () => (tm.loginAsk = false),
+      login: carry ? tm.loginAsk : undefined,
+      onLoginStarted: () => (tm.loginAsk = undefined),
       run: ref === app.ws.activeId ? tm.runAsk : undefined,
       onRunStarted: () => (tm.runAsk = undefined),
       ensure: tm.termSpawn === ref,

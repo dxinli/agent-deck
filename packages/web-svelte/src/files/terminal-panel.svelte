@@ -4,7 +4,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import type { TerminalCreateResult, TerminalInfo, TerminalListResult } from "@claude-ui/protocol";
+  import type { CliName, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@claude-ui/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import { withKey } from "@web/shortcuts.ts";
   import { inputParts, storage } from "@web/terminal-panel-model.ts";
@@ -39,8 +39,8 @@
     ensure?: boolean;
     onEnsured?: () => void;
     onTerminals?: (n: number) => void;
-    /** A level: start the Claude CLI login terminal once the list loaded (a request made before this mounted is not lost). */
-    login?: boolean;
+    /** A level: start the CLI login terminal once the list loaded (true = the default/Claude login, or a CLI id; a request made before this mounted is not lost). */
+    login?: true | CliName;
     onLoginStarted?: () => void;
     /** A level: type this command in the active shell and press Enter once the list loaded (a shell starts if there is none). `n` tells equal commands apart. */
     run?: { command: string; n: number };
@@ -48,7 +48,7 @@
     /** Add to chat (GH-710): the selected output as a prompt block goes to the prompt box. Without it the menus have no such action. */
     onSend?: (text: string) => void;
   }
-  let { client: clientProp, status: statusProp, connectionEpoch, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login = false, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
+  let { client: clientProp, status: statusProp, connectionEpoch, cwd: cwdProp, onEmpty, newTick = 0, shown = true, focusReq = 0, quiet = false, ensure = false, onEnsured, onTerminals, login, onLoginStarted, run, onRunStarted, onSend }: Props = $props();
 
   // A prop read through a spread (`{...p}` of the shell) tracks everything the spread reads: these deriveds notify only when the value changes (else every notice would list the shells again and re-attach every terminal).
   const client = $derived(clientProp);
@@ -77,12 +77,12 @@
   // Bumped by a click on the tab already selected: its shell takes the focus again.
   let focusTick = $state(0);
 
-  const create = async (focus = true, asLogin?: true) => {
+  const create = async (focus = true, asLogin?: true | CliName) => {
     error = undefined;
     focusShell.current = focus;
     try {
       // The size is fixed by the view's fit right after it attaches.
-      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...(asLogin && { login: true }) });
+      const { terminal } = await client.request<TerminalCreateResult>({ type: "terminal.create", cwd, cols: 80, rows: 24, ...(asLogin && { login: asLogin }) });
       terminals = [...terminals, terminal];
       activeId = terminal.id;
     } catch (e) {
@@ -181,7 +181,7 @@
     const l = loaded;
     if (!g || !l) return;
     untrack(() => {
-      void create(true, true);
+      void create(true, g);
       onLoginStarted?.();
     });
   });

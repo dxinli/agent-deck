@@ -171,11 +171,12 @@ function fakeClient(running: { id: string; title: string; cwd?: string }[] = [],
   const buffers: Record<string, string> = {};
   /** Set: terminal.input fails with it, like the daemon's input_backlog. */
   const inputError: { message?: string } = {};
-  const request = vi.fn(async (m: { type: string; terminalId?: string; cwd?: string }) => {
+  const request = vi.fn(async (m: { type: string; terminalId?: string; cwd?: string; login?: true | string }) => {
     if (m.type === "terminal.list") return { terminals: terminals.filter((t) => t.cwd === m.cwd).map(({ id, title }) => ({ id, title })) };
     if (m.type === "terminal.create") {
       if (createError) throw new Error(createError);
-      const t = { id: `t${++n}`, title: `Terminal ${n}` };
+      const title = m.login === "codex" ? "Codex login" : m.login === true ? "Claude login" : `Terminal ${n + 1}`;
+      const t = { id: `t${++n}`, title };
       terminals.push({ ...t, cwd: m.cwd! });
       return { terminal: t };
     }
@@ -192,7 +193,7 @@ function fakeClient(running: { id: string; title: string; cwd?: string }[] = [],
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 const tabs = () => [...el.querySelectorAll("[data-testid=terminal-tab]")].map((t) => t.textContent);
-const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
+const render = (client: ReturnType<typeof fakeClient>, status: ConnectionStatus = "connected", onEmpty = () => {}, extra: { ensure?: boolean; onEnsured?: () => void; onTerminals?: (n: number) => void; login?: true | "codex"; onLoginStarted?: () => void; run?: { command: string; n: number }; onRunStarted?: () => void; connectionEpoch?: number } = {}) =>
   act(async () => root.render(TerminalPanel, { client: client, status: status, cwd: "/p", onEmpty: onEmpty, ...extra }));
 
 it("opens Terminal 1 in the project when none runs and an open is requested (ensure), streams its output and sends typed input", async () => {
@@ -210,6 +211,17 @@ it("opens Terminal 1 in the project when none runs and an open is requested (ens
   expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: "ls\r" });
   await xterm.all[0]!.resize!({ cols: 100, rows: 30 }); await settle();
   expect(client.sent()).toContainEqual({ type: "terminal.resize", terminalId: "t1", cols: 100, rows: 30 });
+});
+
+it.each([true, "codex"] as const)("a login request %j starts the CLI login terminal with that variant and focuses it", async (login) => {
+  const client = fakeClient();
+  const onLoginStarted = vi.fn();
+  await render(client, "connected", () => {}, { login, onLoginStarted });
+  await flush();
+  expect(client.sent()).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p", cols: 80, rows: 24, login }));
+  expect(onLoginStarted).toHaveBeenCalledTimes(1);
+  expect(tabs()).toEqual([login === "codex" ? "Codex login" : "Claude login"]);
+  expect(xterm.all[0]!.focused).toBeGreaterThan(0);
 });
 
 it("renders through xterm's WebGL addon when WebGL2 is available and reverts to the DOM renderer on context loss", async () => {

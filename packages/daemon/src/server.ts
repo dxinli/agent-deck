@@ -175,7 +175,7 @@ export function createDaemon(opts: {
   listStamp?: { ttlMs?: number; now?: () => number };
   /** Interval of the WebSocket ping that drops a half-open socket (default 15 s; tests use a few hundred ms). */
   pingMs?: number;
-  /** Test seam: the program `terminal.create {login}` runs (default: `claude` on PATH with `auth login`). */
+  /** Test seam: the Claude CLI binary (also what `terminal.create {login: true}` runs). */
   claudeBin?: string;
   hostnames?: string[];
   host?: string;
@@ -1118,8 +1118,8 @@ export function createDaemon(opts: {
   http.once("close", () => tuiManagersAtExit.delete(tui));
 
 
-  const claudeLoginChanged = () => {
-    // New TUI Sessions read the current account at start; no live SDK process holds an old login.
+  const loginChanged = () => {
+    // New TUI Sessions read the current account at start; broadcast settings after a CLI login terminal succeeds.
     broadcastSettings();
   };
   /** What the areas (area-*.ts) reach of this daemon. */
@@ -1160,7 +1160,7 @@ export function createDaemon(opts: {
     testAccount,
     testCodexAccount,
     applyAccountToken: () => setClaudeToken(accountToken()),
-    claudeLoginChanged,
+    loginChanged,
     accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
     codexEnvFor,
     perfMon,
