@@ -1,10 +1,10 @@
 // @module-tag contract
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Part } from "@claude-ui/protocol";
+import { omittedImage, parseOmitted, type Part } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
 
@@ -22,6 +22,10 @@ const PARENT = "55555555-5555-4555-8555-555555555555";
 const CHILD = "66666666-6666-4666-8666-666666666666";
 const TRUNC = "77777777-7777-4777-8777-777777777777";
 const EMPTY = "88888888-8888-4888-8888-888888888888";
+const IMG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const GIF = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+const FIXTURE_IMAGE_PATH = "/tmp/codex-clipboard-AbC123.png";
 const DAY = join("sessions", "2026", "12", "18");
 const rolloutPath = (home: string, id: string, stamp: string) => join(home, DAY, `rollout-2026-12-18T${stamp}-${id}.jsonl`);
 
@@ -277,7 +281,7 @@ describe("Codex rollout reader", () => {
     });
   });
 
-  it("serves media as absent (Codex rollouts carry no images) and drops cached entries", async () => {
+  it("serves media as absent for text-only rollouts and drops cached entries", async () => {
     const adapter = adapterAt(HOME);
     const reader = adapter.transcript.reader!;
     const ref = refOf(HOME, MULTI, "11-05-00");
@@ -287,6 +291,134 @@ describe("Codex rollout reader", () => {
     expect((await reader.page(ref)).parts).toHaveLength(4);
     reader.drop();
     expect((await reader.page(ref)).parts).toHaveLength(4);
+  });
+
+  it("extracts local_image and input_image prompt images and view_image/ImageView Read cards through the media seam", async () => {
+    const home = copyHome();
+    const imageDir = temp("codex-images-");
+    const imagePath = join(imageDir, "codex-clipboard-AbC123.png");
+    const imageBytes = Buffer.from(PNG, "base64");
+    writeFileSync(imagePath, imageBytes);
+    const file = fileOf(home, IMG, "12-00-00");
+    // The sanitized fixture carries the observed /tmp/codex-clipboard-* path; point it at this test's fake image folder.
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll(FIXTURE_IMAGE_PATH, imagePath));
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id: IMG, cwd: CWD };
+    const before = statOf(file);
+    const imageBefore = statOf(imagePath);
+
+    const page = await reader.page(ref);
+    expect(page.title).toBe("[Image #1] describe this");
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "tool_call", "tool_result", "user_text", "assistant_text", "user_text", "user_text"]);
+    const byId = (id: string) => page.parts.find((p) => p.id === id)!;
+    // The paired response_item input_image and item_completed local_image become one prompt image, backed by the validated file.
+    expect(byId("item_img_u1")).toMatchObject({ type: "user_text", text: "[Image #1] describe this", images: [omittedImage("image/png", imageBytes.length)] });
+    expect(byId("msg_img_u2")).toMatchObject({ type: "user_text", text: "second look", images: [`data:image/gif;base64,${GIF}`] });
+    // A path outside Codex's clipboard folder is ignored.
+    expect(byId("item_img_u3")).toMatchObject({ type: "user_text", text: "outside image", images: [] });
+    // An image-only prompt is not dropped.
+    expect(byId("item_img_u4")).toMatchObject({ type: "user_text", text: "", images: [omittedImage("image/png", imageBytes.length)] });
+    // view_image is rendered by the Read tool card with its returned image block, and the paired ImageView item adds no duplicate.
+    expect(byId("call_view_1")).toMatchObject({ type: "tool_call", toolUseId: "call_view_1", tool: "Read", input: { file_path: imagePath }, status: "done" });
+    expect(byId("call_view_1:result")).toMatchObject({
+      type: "tool_result",
+      toolUseId: "call_view_1",
+      output: [{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG } }],
+      isError: false,
+    });
+    expect(page.parts.filter((p) => p.type === "tool_call")).toHaveLength(1);
+
+    expect(await reader.media(ref, "item_img_u1", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_img_u4", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "msg_img_u2", 0)).toEqual({ mime: "image/gif", base64: GIF });
+    expect(await reader.media(ref, "call_view_1:result", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_img_u3", 0)).toBeUndefined();
+    expect(await reader.media(ref, "item_img_u1", 1)).toBeUndefined();
+    expect(statOf(file)).toEqual(before);
+    expect(statOf(imagePath)).toEqual(imageBefore);
+  });
+
+  it("omits large Codex prompt and Read images from pages and serves their original payloads through media()", async () => {
+    const home = temp("codex-big-images-");
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const big = "A".repeat(1024 * 1024 + 8);
+    const out = "B".repeat(20_000);
+    const row = (ordinal: number, type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type, payload });
+    const file = rolloutPath(home, id, "12-10-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        row(0, "session_meta", { id, cwd: CWD, source: "cli", thread_source: "user" }),
+        row(1, "response_item", { type: "message", id: "msg_big_u1", role: "user", content: [{ type: "input_text", text: "big look" }, { type: "input_image", image_url: `data:image/png;base64,${big}`, detail: "high" }] }),
+        row(2, "response_item", { type: "message", id: "msg_big_a1", role: "assistant", content: [{ type: "output_text", text: "ok" }] }),
+        row(3, "response_item", { type: "function_call", name: "view_image", arguments: JSON.stringify({ path: "/repo/demo/big.png" }), call_id: "call_big_view" }),
+        row(4, "response_item", { type: "function_call_output", call_id: "call_big_view", output: [{ type: "input_image", image_url: `data:image/png;base64,${out}`, detail: "high" }] }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const before = statOf(file);
+    const page = await reader.page(ref);
+    const user = page.parts.find((p) => p.id === "msg_big_u1") as Extract<Part, { type: "user_text" }>;
+    const bigBytes = Math.floor((big.length * 3) / 4);
+    expect(parseOmitted(user.images[0]!)).toEqual({ mediaType: "image/png", bytes: bigBytes });
+    const result = page.parts.find((p) => p.id === "call_big_view:result") as Extract<Part, { type: "tool_result" }>;
+    const outBytes = Math.floor((out.length * 3) / 4);
+    expect(result.output).toEqual([{ type: "image", source: { type: "omitted", media_type: "image/png", bytes: outBytes } }]);
+    // The page carries markers only; the full payloads come back through the media seam.
+    expect(JSON.stringify(page)).not.toContain(big.slice(0, 100));
+    expect(await reader.media(ref, "msg_big_u1", 0)).toEqual({ mime: "image/png", base64: big });
+    expect(await reader.media(ref, "call_big_view:result", 0)).toEqual({ mime: "image/png", base64: out });
+    expect(statOf(file)).toEqual(before);
+  });
+
+  it("ignores Codex image paths outside its temp image folder and symlinks that escape it", async () => {
+    const home = temp("codex-bad-images-");
+    const imageDir = temp("codex-images-");
+    const outsideDir = temp("codex-outside-");
+    const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const good = join(imageDir, "codex-clipboard-Ok1234.png");
+    writeFileSync(good, Buffer.from(PNG, "base64"));
+    const secret = join(outsideDir, "secret.png");
+    writeFileSync(secret, Buffer.from(GIF, "base64"));
+    try {
+      symlinkSync(secret, join(imageDir, "codex-clipboard-Link99.png"));
+    } catch {}
+    const row = (ordinal: number, type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type, payload });
+    const file = rolloutPath(home, id, "12-20-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        row(0, "session_meta", { id, cwd: CWD, source: "cli", thread_source: "user" }),
+        row(1, "event_msg", {
+          type: "item_completed",
+          item: {
+            type: "UserMessage",
+            id: "item_checked",
+            content: [
+              { type: "local_image", path: join(outsideDir, "secret.png") },
+              { type: "local_image", path: join(imageDir, "codex-clipboard-Link99.png") },
+              { type: "local_image", path: join(imageDir, "other.png") },
+              { type: "local_image", path: good },
+              { type: "text", text: "checked" },
+            ],
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const page = await reader.page(ref);
+    const part = page.parts[0] as Extract<Part, { type: "user_text" }>;
+    expect(part.text).toBe("checked");
+    expect(part.images).toEqual([omittedImage("image/png", Buffer.from(PNG, "base64").length)]);
+    expect(await reader.media(ref, "item_checked", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_checked", 1)).toBeUndefined();
   });
 });
 
