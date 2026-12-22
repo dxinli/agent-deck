@@ -1,11 +1,11 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  import type { ConfigScope, McpAddConfig } from "@claude-ui/protocol";
+  import type { ConfigScope, McpAddConfig, McpScopeOption } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
-  import { actionError, buildAdd, projectScopeWarning, scopeLabel, SCOPES, TRANSPORTS, type AddForm } from "@web/mcp.ts";
+  import { actionError, buildAdd, scopeLabel, scopeNote, scopeOptions, TRANSPORTS, type AddForm } from "@web/mcp.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import { Button } from "@/components/ui/button";
-  import { t } from "@/lib/runes/i18n.svelte";
+  import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
 
   const field = "flex flex-col gap-1.5";
   const label = "font-medium text-[13px]";
@@ -13,14 +13,24 @@
     "w-full rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:text-base";
 
   /** "Add MCP server" form. `onSubmit` rejects with the daemon's error, shown above the form. */
-  type Props = { onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>; onBack: () => void; onBusy: (b: boolean) => void; fixedScope?: ConfigScope };
-  let { onSubmit, onBack, onBusy, fixedScope }: Props = $props();
+  type Props = {
+    onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>;
+    onBack: () => void;
+    onBusy: (b: boolean) => void;
+    fixedScope?: ConfigScope;
+    scopes?: McpScopeOption[];
+    scopeNotes?: Partial<Record<ConfigScope, string>>;
+  };
+  let { onSubmit, onBack, onBusy, fixedScope, scopes: scopeMeta, scopeNotes }: Props = $props();
 
+  const loc = localeRune();
   let form = $state<AddForm>({ name: "", transport: "stdio", command: "", args: "", env: "", url: "", headers: "" });
-  const scopes = SCOPES;
+  const scopes = $derived((loc.locale, scopeOptions(scopeMeta)));
   const transports = TRANSPORTS;
-  let scope = $state<ConfigScope>(scopes[0].value);
+  let picked = $state<ConfigScope>();
+  const scope = $derived(picked ?? scopes[0]?.value ?? "local");
   const effectiveScope = $derived(fixedScope ?? scope);
+  const note = $derived((loc.locale, scopeNote(effectiveScope, scopeNotes)));
   let busy = $state(false);
   let error = $state<string>();
   const submit = async () => {
@@ -114,9 +124,9 @@
       <p class="rounded-md bg-secondary/60 px-3 py-2 text-sm" data-testid="mcp-scope-fixed">{t("session.mcp.fixedScopeNote", { scope: scopeLabel(fixedScope) })}</p>
     </div>
   {:else}
-    {@render options(t("session.mcpDialog.scope"), scopes, scope, (v) => (scope = v as ConfigScope))}
-    {#if scope === "project"}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm">{projectScopeWarning()}</p>{/if}
+    {@render options(t("session.mcpDialog.scope"), scopes, scope, (v) => (picked = v as ConfigScope))}
   {/if}
+  {#if note}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm" data-testid="mcp-scope-note">{note}</p>{/if}
   <Button class="self-start max-md:h-11" onclick={() => void submit()} disabled={busy} data-testid="mcp-add-submit">
     {busy ? t("session.mcpDialog.adding") : t("session.mcpDialog.addServer")}
   </Button>

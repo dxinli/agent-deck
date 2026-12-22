@@ -62,6 +62,101 @@ it("keeps the scope picker and its default local scope when the daemon sends no 
   expect(sent.find((m) => m.type === "mcp.add")).toMatchObject({ cwd: "/proj", name: "tools", scope: "local" });
 });
 
+const piScopes = [
+  { value: "user", description: "All projects, in Pi's agent mcp.json" },
+  { value: "project", description: "This project only, in .pi/mcp.json" },
+] as const;
+const piNotes = { project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust." };
+const piList = (servers: McpServerInfo[] = []): McpListResult => ({ servers, scopes: [...piScopes], scopeNotes: piNotes });
+const scopeGroup = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Scope"]');
+
+it("offers only the CLI's user and project scopes and adds in the first one by default", async () => {
+  const sent: Request[] = [];
+  await open(async (m) => {
+    sent.push(m);
+    if (m.type === "mcp.list") return piList();
+    return {};
+  });
+  await click(q("mcp-add"));
+  const formText = q("mcp-add-form")!.textContent ?? "";
+  expect(formText).toContain("All projects, in Pi's agent mcp.json");
+  expect(formText).toContain("This project only, in .pi/mcp.json");
+  expect(formText).not.toContain("Only you, only this project");
+  const buttons = [...scopeGroup()!.querySelectorAll("button")].map((b) => b.textContent ?? "");
+  expect(buttons.some((t) => t.startsWith("Local"))).toBe(false);
+  expect(buttons.filter((t) => t.startsWith("User") || t.startsWith("Project"))).toHaveLength(2);
+  expect(q("mcp-scope-note")).toBeNull();
+  await type(document.getElementById("mcp-add-name")!, "tools");
+  await type(document.getElementById("mcp-add-command")!, "npx");
+  await click(q("mcp-add-submit"));
+  await settle();
+  expect(sent.find((m) => m.type === "mcp.add")).toEqual({ type: "mcp.add", cwd: "/proj", name: "tools", scope: "user", config: { transport: "stdio", command: "npx", args: [], env: [] } });
+});
+
+it("shows the project trust note when project scope is selected in the add form and adds to that scope", async () => {
+  const sent: Request[] = [];
+  await open(async (m) => {
+    sent.push(m);
+    if (m.type === "mcp.list") return piList();
+    return {};
+  });
+  await click(q("mcp-add"));
+  const project = [...scopeGroup()!.querySelectorAll("button")].find((b) => b.textContent?.includes("This project only"));
+  await click(project);
+  expect(q("mcp-scope-note")?.textContent).toContain("until you trust the project in Pi");
+  expect(q("mcp-add-form")!.textContent).not.toContain("Written to .mcp.json");
+  await type(document.getElementById("mcp-add-name")!, "tools");
+  await type(document.getElementById("mcp-add-command")!, "npx");
+  await click(q("mcp-add-submit"));
+  await settle();
+  expect(sent.find((m) => m.type === "mcp.add")).toMatchObject({ cwd: "/proj", name: "tools", scope: "project" });
+});
+
+it("shows the project trust note for project-scope servers and sends the server's scope on toggle and remove", async () => {
+  let status = "connected";
+  const sent: Request[] = [];
+  const projectServer: McpServerInfo = { name: "remote", status, scope: "project", source: "pi", config: { type: "http", url: "https://mcp.example.com/mcp" } };
+  await open(async (m) => {
+    sent.push(m);
+    if (m.type === "mcp.list" || m.type === "mcp.reconnect") return piList([{ ...projectServer, status }]);
+    if (m.type === "mcp.toggle") {
+      status = m.enabled ? "connected" : "disabled";
+      return {};
+    }
+    return {};
+  });
+  expect(q("mcp-scope-note")?.textContent).toContain("until you trust the project in Pi");
+  await click(q("mcp-row"));
+  expect(q("mcp-scope-note")?.textContent).toContain("does not approve project trust");
+  expect(q("mcp-detail")!.textContent).not.toContain("Written to .mcp.json");
+  await click(q("mcp-disable"));
+  expect(sent.find((m) => m.type === "mcp.toggle")).toEqual({ type: "mcp.toggle", cwd: "/proj", name: "remote", enabled: false, scope: "project" });
+  expect(sent.filter((m) => m.type === "mcp.list").length).toBeGreaterThanOrEqual(2);
+  await click(q("mcp-row"));
+  await click(q("mcp-enable"));
+  expect(sent.filter((m) => m.type === "mcp.toggle").at(-1)).toEqual({ type: "mcp.toggle", cwd: "/proj", name: "remote", enabled: true, scope: "project" });
+  await click(q("mcp-remove"));
+  const confirm = q("mcp-remove-confirm")!;
+  await click([...confirm.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Confirm remove"));
+  expect(sent.find((m) => m.type === "mcp.remove")).toEqual({ type: "mcp.remove", cwd: "/proj", name: "remote", scope: "project" });
+  expect(sent.some((m) => !m.type.startsWith("mcp."))).toBe(false);
+});
+
+it("shows no scope note on Claude servers and omits the scope on toggle when the daemon sends no scope metadata", async () => {
+  const sent: Request[] = [];
+  await open(async (m) => {
+    sent.push(m);
+    if (m.type === "mcp.list")
+      return { servers: [{ name: "remote", status: "connected", scope: "project", source: "claude", config: { type: "http", url: "https://mcp.example.com/mcp" } }] } satisfies McpListResult;
+    return {};
+  });
+  expect(q("mcp-scope-note")).toBeNull();
+  await click(q("mcp-row"));
+  expect(q("mcp-scope-note")).toBeNull();
+  await click(q("mcp-disable"));
+  expect(sent.find((m) => m.type === "mcp.toggle")).toEqual({ type: "mcp.toggle", cwd: "/proj", name: "remote", enabled: false });
+});
+
 it("starts sign-in, opens the auth URL, accepts a pasted callback and refreshes the server state", async () => {
   let status = "needs-auth";
   const sent: Request[] = [];
