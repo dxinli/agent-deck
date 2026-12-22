@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PermissionCard, SessionInfo, TuiAttachResult, TuiImageResult } from "@claude-ui/protocol";
+  import type { ContextUsage, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@claude-ui/protocol";
   import { tuiTerminalId } from "@claude-ui/protocol";
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ConnectionStatus } from "@web/client.ts";
@@ -64,6 +64,40 @@
   let error = $state<string | undefined>();
   /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
   let transcriptOpen = $state(false);
+  /** The latest context usage shared by the header and Transcript panel. Queried (tui.context) only while this pane is
+   *  on screen and connected, on Session switch and on every transcript.changed tick; hidden tabs never query. */
+  let contextUsage = $state<ContextUsage>();
+  /** false after an older daemon rejects tui.context (unknown_type): the header hides the meter, the panel keeps its own. */
+  let contextSupported = $state(true);
+  let contextFor = "";
+  let contextSeq = 0;
+  $effect(() => {
+    const sid = s.id;
+    const shown = onScreen;
+    const connected = status === "connected";
+    // Read every refetch trigger here so the effect follows them: Session id, transcript.changed tick, a reconnect,
+    // the connection itself, and the client.
+    void transcriptTick;
+    void connectionEpoch;
+    void client;
+    if (!shown || !connected || !contextSupported || !sid) return;
+    if (contextFor !== sid) {
+      contextFor = sid;
+      contextUsage = undefined;
+    }
+    const seq = ++contextSeq;
+    const cwd = s.cwd;
+    client.request<TuiContextResult>({ type: "tui.context", sessionId: sid, cwd }).then(
+      (r) => {
+        if (seq !== contextSeq || contextFor !== sid) return;
+        contextUsage = r?.contextUsage;
+      },
+      (e: Error & { code?: string }) => {
+        if (seq !== contextSeq || contextFor !== sid) return;
+        if (e.code === "unknown_type") contextSupported = false;
+      },
+    );
+  });
   /** The attach sequence the view runs: bumped when an exited session comes back so the same xterm resets and replays it. */
   let reattachTick = $state(0);
   let wasExited = $state(false);
@@ -205,6 +239,7 @@
   target={headerTarget}
   onAction={onHeaderAction}
   {external}
+  contextUsage={contextSupported ? contextUsage : undefined}
 />
 
 <PermissionCardView card={card} />
@@ -231,7 +266,7 @@
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}
     <div class="min-h-0 flex-1">
-      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
     </div>
   </div>
 {:else}
@@ -279,11 +314,11 @@
     {#if isPhone.current}
       <!-- Phone: the panel overlays the terminal, which keeps its size and input behind it. -->
       <div class="absolute inset-0 z-10 flex bg-background" data-testid="tui-transcript-overlay">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
       </div>
     {:else}
       <div class="w-1/2 min-w-0 max-w-[420px] shrink-0 xl:max-w-[520px]">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
       </div>
     {/if}
   {/if}

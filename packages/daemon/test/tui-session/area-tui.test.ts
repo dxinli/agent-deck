@@ -48,7 +48,7 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
   const media = new Map();
   const projects: string[] = [];
   const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd), media: media as never }, conn);
-  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.transcriptMedia" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
+  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.transcriptMedia" | "tui.context" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
     sent.length = 0;
     const r: Respond = {
       reply: (result) => (sent.push({ type: "reply", reqId: "1", result })),
@@ -206,6 +206,18 @@ describe("tui.transcript through the area", () => {
     expect(await call("tui.transcript", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
     expect(await call("tui.transcript", { sessionId, limit: 0 })).toMatchObject([{ type: "error", code: "bad_request" }]);
     expect(await call("tui.transcript", { sessionId, limit: 301 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+  });
+});
+
+describe("tui.context through the area", () => {
+  it("replies the session-scoped context usage and refuses an unknown id", async () => {
+    const { tui, call } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    // A Claude reader has no usage source: an empty result (no error, no parts).
+    expect(await call("tui.context", { sessionId })).toEqual([{ type: "reply", reqId: "1", result: {} }]);
+    expect(await call("tui.context", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+    expect(await call("tui.context", { sessionId: "nope", cwd: REAL })).toMatchObject([{ type: "error", code: "session_not_found" }]);
   });
 });
 

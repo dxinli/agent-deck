@@ -6,7 +6,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { CliName, ServerMessage, SessionListItem, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { CliName, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptResult } from "@claude-ui/protocol";
 import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@claude-ui/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
@@ -157,6 +157,9 @@ export type TuiManager = {
   hook(sessionId: string, token: string, payload: unknown): "ok" | "not_found" | "unauthorized";
   /** M2: the read-only transcript page; fails `session_not_found` / `bad_request` like the wire. */
   transcript(sessionId: string, o?: { before?: string; limit?: number }, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure>;
+  /** The newest context window usage of one Session's conversation from the adapter reader's cache; fails `session_not_found`
+   *  for an unknown record (and an external row without `cwd`); empty when the CLI reports no usage. */
+  context(sessionId: string, cwd?: string): Promise<TuiContextResult | TuiManagerFailure>;
   /** One transcript image a page omitted (partId + payload index); errors: `session_not_found`, `bad_request`, `not_found`. */
   transcriptMedia(sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure>;
   /** The pasted image file of a record's Claude Session (`[Image #N]`): `<base>/<slug>/<cliSessionId>/images/<N>.<ext>`,
@@ -1857,6 +1860,35 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
   };
 
+  /** The newest context window usage of one Session from the adapter reader's cache (no transcript parts, no title
+   *  adoption); resolves an external row by `cwd` like `transcriptOf`. Nothing is written (C5). */
+  const contextOf = async (sessionId: string, cwd?: string): Promise<TuiContextResult | TuiManagerFailure> => {
+    const rec = record(sessionId);
+    if (!rec) {
+      if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const ext = externalRowOf(sessionId, cwd);
+      if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const hit = ext?.hit;
+      if (!hit?.reader.context) return {};
+      try {
+        const contextUsage = await hit.reader.context({ file: hit.file, id: sessionId, cwd });
+        return contextUsage ? { contextUsage } : {};
+      } catch {
+        return {};
+      }
+    }
+    const reader = adapterOf(rec.cli).transcript.reader;
+    if (!reader?.context) return {};
+    const file = resolveTranscriptPath(rec);
+    if (!file) return {};
+    try {
+      const contextUsage = await reader.context({ file, id: rec.cliSessionId, cwd: rec.cwd });
+      return contextUsage ? { contextUsage } : {};
+    } catch {
+      return {};
+    }
+  };
+
   /** One image of a transcript part that `transcriptOf` left out (`omittedImage` / `omitMedia`): the full payload from the
    *  transcript file. An external TUI row answers for its `cwd` like `transcriptOf`; nothing is written (C5). */
   const transcriptMediaOf = async (sessionId: string, partId: string, index: number, cwd?: string): Promise<{ mime: string; base64: string } | TuiManagerFailure> => {
@@ -1977,6 +2009,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     list: () => [...records.values()].map(row),
     hook,
     transcript: transcriptOf,
+    context: contextOf,
     transcriptMedia: transcriptMediaOf,
     image: imageOf,
     hooksReady,

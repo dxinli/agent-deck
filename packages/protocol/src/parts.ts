@@ -63,10 +63,13 @@ export type TokenUsage = {
 };
 
 /**
- * Claude Code `/context` numbers (`getContextUsage()`): `totalTokens` of the `maxTokens` window, `percentage` rounded.
+ * Context window usage: `totalTokens` of the `maxTokens` window, `percentage` rounded.
  * `categories`: what fills the window, deferred ones (not loaded) left out; `kind` `buffer` (autocompact reserve) and `free` are not in `totalTokens`.
+ * `breakdown` (optional): the latest token usage record's split when the CLI reports one (e.g. Codex token_count). `cachedInputTokens` is a
+ * subset of `inputTokens` and `reasoningTokens` a subset of `outputTokens`, so the parts are not additive and never change the totals.
  */
-export type ContextUsage = { totalTokens: number; maxTokens: number; percentage: number; categories: { name: string; tokens: number; kind: "used" | "free" | "buffer" }[] };
+export type ContextTokenBreakdown = { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; reasoningTokens?: number };
+export type ContextUsage = { totalTokens: number; maxTokens: number; percentage: number; categories: { name: string; tokens: number; kind: "used" | "free" | "buffer" }[]; breakdown?: ContextTokenBreakdown };
 
 /**
  * One Claude Code `/usage` plan window as the server sends it (`kind` e.g. session, weekly_all, weekly_scoped; `label` made from kind and scope).

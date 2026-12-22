@@ -342,6 +342,9 @@ describe("transcript request and title", () => {
     // A bad page is refused; an unknown session is session_not_found.
     expect(await s.mgr.transcript(id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.mgr.transcript("nope")).toMatchObject({ code: "session_not_found" });
+    // Claude has no context usage source: the query answers empty, and an unknown session is still session_not_found.
+    expect(await s.mgr.context(id)).toEqual({});
+    expect(await s.mgr.context("nope")).toMatchObject({ code: "session_not_found" });
   });
 
   it("reads the transcript with the incremental file reader when configured for production", async () => {

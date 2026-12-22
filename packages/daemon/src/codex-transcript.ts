@@ -17,6 +17,7 @@ import {
   TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
+  type ContextTokenBreakdown,
   type ContextUsage,
   type Part,
   type TuiTranscriptResult,
@@ -192,6 +193,35 @@ function trimPage(parts: Part[]): Part[] {
   });
 }
 
+/** Normalizes one Codex usage object (`token_count` last/total usage or `token_usage_record.usage`) into ContextUsage.
+ *  Cached input and reasoning output are subsets of input/output; they are reported as the breakdown, not added to totals. */
+export function codexContextUsage(usage: unknown, window: number | undefined): ContextUsage | undefined {
+  if (!isObj(usage) || !window || window <= 0) return undefined;
+  const input = num(usage.input_tokens);
+  const output = num(usage.output_tokens);
+  const total = num(usage.total_tokens) ?? (input ?? 0) + (output ?? 0);
+  if (total <= 0) return undefined;
+  const used = Math.min(total, window);
+  const cached = num(usage.cached_input_tokens);
+  const reasoning = num(usage.reasoning_output_tokens);
+  const breakdown: ContextTokenBreakdown = {
+    ...(input !== undefined && { inputTokens: input }),
+    ...(output !== undefined && { outputTokens: output }),
+    ...(cached !== undefined && { cachedInputTokens: cached }),
+    ...(reasoning !== undefined && { reasoningTokens: reasoning }),
+  };
+  return {
+    totalTokens: used,
+    maxTokens: window,
+    percentage: Math.round((used / window) * 100),
+    categories: [
+      { name: "Used", tokens: used, kind: "used" },
+      { name: "Free", tokens: Math.max(0, window - used), kind: "free" },
+    ],
+    ...(Object.keys(breakdown).length > 0 && { breakdown }),
+  };
+}
+
 /** Harness/context user messages that are not human prompts (`<environment_context>`, `<skills_instructions>`, `<turn_aborted>`, ...). */
 export const isHarnessText = (text: string) => text.startsWith("<");
 
@@ -360,23 +390,9 @@ class CodexConverter {
   contextUsage: ContextUsage | undefined;
 
   private readUsage(usage: unknown, window?: number) {
-    if (this.parentId || !isObj(usage)) return;
-    const max = window ?? this.contextWindow;
-    if (!max || max <= 0) return;
-    const input = num(usage.input_tokens) ?? 0;
-    const output = num(usage.output_tokens) ?? 0;
-    const total = num(usage.total_tokens) ?? input + output;
-    if (total <= 0) return;
-    const used = Math.min(total, max);
-    this.contextUsage = {
-      totalTokens: used,
-      maxTokens: max,
-      percentage: Math.round((used / max) * 100),
-      categories: [
-        { name: "Used", tokens: used, kind: "used" },
-        { name: "Free", tokens: Math.max(0, max - used), kind: "free" },
-      ],
-    };
+    if (this.parentId) return;
+    const next = codexContextUsage(usage, window ?? this.contextWindow);
+    if (next) this.contextUsage = next;
   }
 
   private emitUser(text: string, id: string, images: string[] = []) {
@@ -1054,6 +1070,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
 
   return {
     page,
+    context: async (ref) => (await load(ref)).contextUsage,
     media,
     title: async (ref) => {
       const index = opts.indexTitles().get(ref.id)?.trim();
