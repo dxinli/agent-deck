@@ -199,6 +199,7 @@ describe("generateCodexCommitMessage", () => {
     expect(codexCommitModel("haiku")).toBeUndefined();
     expect(codexCommitModel("claude-sonnet-4")).toBeUndefined();
     expect(codexCommitModel("gpt-5-codex")).toBe("gpt-5-codex");
+    expect(codexCommitArgs("/tmp/o", "haiku")).not.toContain("--model");
     expect(codexCommitArgs("/tmp/o", "gpt-5")).toEqual(expect.arrayContaining(["--model", "gpt-5"]));
     const capture = join(mkdtempSync(join(tmpdir(), "cm-codex-cap-")), "cap.json");
     vi.stubEnv("CAPTURE", capture);
