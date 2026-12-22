@@ -16,6 +16,8 @@ const rows: SkillRow[] = [
   { name: "ship", displayName: "ship", description: "Ship a change", source: "user", state: "on", advertised: true, lockedBy: "cli", kind: "prompt" },
   { name: "review", displayName: "review", description: "Review code", source: "project", state: "on", advertised: true, lockedBy: "cli", kind: "skill" },
   { name: "helper", displayName: "helper", description: "Plugin helper", source: "plugin", state: "on", advertised: true, lockedBy: "cli", kind: "skill" },
+  { name: "pkg-review", displayName: "pkg-review", description: "Package review skill", source: "project", state: "on", advertised: true, lockedBy: "cli", kind: "skill" },
+  { name: "pkg-ship", displayName: "pkg-ship", description: "Package ship prompt", source: "user", state: "on", advertised: true, lockedBy: "cli", kind: "prompt" },
   { name: "claude-skill", displayName: "claude-skill", description: "Claude desc", source: "user", tokens: 100, state: "on", advertised: true, handles: {} },
   { name: "claude-plugin", displayName: "claude-plugin", description: "Claude plugin skill", source: "plugin", state: "on", advertised: true, lockedBy: "plugin" },
 ];
@@ -53,6 +55,19 @@ describe("Skills dialog", () => {
     expect(helper.textContent).toContain("plugin · Plugin helper");
     expect(helper.querySelector('[data-testid="skills-state"]')).toBeNull();
     expect(helper.querySelector('[data-testid="skills-lock"]')!.getAttribute("title")).toBe("Managed by the CLI");
+  });
+
+  it("renders package-bundled skills and prompts with source, description and CLI lock, without a state toggle", async () => {
+    await render();
+    const skill = rowFor("/pkg-review");
+    expect(skill.textContent).toContain("project · Package review skill");
+    expect(skill.querySelector('[data-testid="skills-state"]')).toBeNull();
+    expect(skill.querySelector('[data-testid="skills-lock"]')!.textContent?.trim()).toBe("On · locked");
+    expect(skill.querySelector('[data-testid="skills-lock"]')!.getAttribute("title")).toBe("Managed by the CLI");
+    const prompt = rowFor("/pkg-ship");
+    expect(prompt.textContent).toContain("user · Package ship prompt");
+    expect(prompt.querySelector('[data-testid="skills-state"]')).toBeNull();
+    expect(prompt.querySelector('[data-testid="skills-lock"]')!.getAttribute("title")).toBe("Managed by the CLI");
   });
 
   it("keeps Claude rows unchanged: source and tokens instead of the description, and a state toggle unless locked", async () => {
