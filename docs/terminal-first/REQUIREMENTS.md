@@ -147,7 +147,7 @@ TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中�
 ### R17 外围功能
 
 - **Git commit message 生成**：保留按钮与设置；Project 生效 CLI 为 Claude 时一次性 `claude -p` 调用，为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，`--output-last-message` 取结果）；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku；Codex 忽略 Claude alias）；删除 Engine 选择器、OpenCode model、`commitMessageWarm` 开关/warm 进程；取消时 abort 子进程。
-- **账号切换**：Claude 保留全局与项目账号设置；Codex 有全局 `codex.account` 与项目 `account` 覆盖，保存的 Codex API key 账号以 `CODEX_API_KEY` 注入 Codex Session 启动环境；TUI 启动时向 tmux 注入对应凭据环境变量。
+- **账号切换**：Claude 保留全局与项目账号设置；Codex 有全局 `codex.account` 与项目 `account` 覆盖，保存的 Codex API key 账号以 `CODEX_API_KEY` 注入 Codex Session 启动环境；TUI 启动时向 tmux 注入对应凭据环境变量。保存的 Codex API key 账号可在 Settings 中 Test：一次性隔离 `CODEX_HOME` 中最小 ephemeral 只读 `codex exec`，不写 rollout/session、不改活动账号、不保存/广播结果；未知账号、缺 key 与未安装 Codex 报明确错误。
 - **配置对话框**：MCP / plugins / skills / marketplace 保留；Claude 用自写最小 CLI control 通道 / `claude plugin`；Codex 用 `codex mcp` / `codex plugin` 子命令与只读 skills/插件缓存/自定义 prompt 目录扫描（显示名称、描述与来源，CLI 锁定；不支持的单项动作说明原因）。
 - **删除**：plan usage / usage ring（设置行与标题栏环）、模型列表、slash 命令补全、SDK config 查询。
 - 验收：A8。

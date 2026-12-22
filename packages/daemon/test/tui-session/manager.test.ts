@@ -302,7 +302,8 @@ describe("the persisted registry (M1)", () => {
     expect(session.cli).toBe("claude");
     expect(session.cliSessionId).toEqual(expect.any(String));
     expect(Object.keys(session.capabilities).sort()).toEqual([...CLI_CAPABILITY_KEYS].sort());
-    for (const key of CLI_CAPABILITY_KEYS) expect(session.capabilities[key], key).toEqual({ supported: true });
+    for (const key of CLI_CAPABILITY_KEYS) expect(session.capabilities[key], key).toMatchObject({ supported: true });
+    expect(session.capabilities.commitMessage.commitMessageModelAliases).toBe(true);
     const [row] = JSON.parse(readFileSync(join(dir, "tui-sessions.json"), "utf8")).sessions;
     expect(row).toMatchObject({ cli: "claude", cliSessionId: session.cliSessionId });
     expect(row).not.toHaveProperty("claudeSessionId");

@@ -40,7 +40,8 @@ import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
-import { createCodexConfig } from "./codex-config.ts";
+import { createCodexConfig, runCodexCli } from "./codex-config.ts";
+import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { createClaudeAdapter } from "./cli/claude.ts";
@@ -186,7 +187,7 @@ export function createDaemon(opts: {
   configPollMs?: number;
   /** Test seam: the config control process factory. */
   controlConfig?: Parameters<typeof createConfig>[0]["control"];
-  /** Test seam: the Codex CLI runner for config dialogs. */
+  /** Test seam: the Codex CLI runner (config dialogs and account test). */
   codexRunner?: Parameters<typeof createCodexConfig>[0]["runner"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
@@ -333,6 +334,15 @@ export function createDaemon(opts: {
         accountTests.delete(id);
       });
       accountTests.set(id, p);
+    }
+    return p;
+  };
+  const codexAccountTests = new Map<string, ReturnType<typeof testCodexKey>>();
+  const testCodexAccount = (id: string, token: string, env: NodeJS.ProcessEnv) => {
+    let p = codexAccountTests.get(id);
+    if (!p) {
+      p = testCodexKey({ key: token, runner: opts.codexRunner ?? runCodexCli, env }).finally(() => codexAccountTests.delete(id));
+      codexAccountTests.set(id, p);
     }
     return p;
   };
@@ -1145,6 +1155,7 @@ export function createDaemon(opts: {
     settingsReply,
     broadcastSettings,
     testAccount,
+    testCodexAccount,
     applyAccountToken: () => setClaudeToken(accountToken()),
     claudeLoginChanged,
     accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
