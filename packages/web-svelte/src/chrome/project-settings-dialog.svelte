@@ -135,6 +135,11 @@
   const projectCaps = $derived(cliCapabilities?.[projectCli]);
   const accountSwitchGap = $derived(gapReason(projectCaps, "accountSwitch"));
   const commitMessageGap = $derived(gapReason(projectCaps, "commitMessage"));
+  // A CLI whose commit-message model field ignores Claude aliases (Codex) gets its own label, hint and default placeholder.
+  const commitModelAliases = $derived(projectCaps?.commitMessage.commitMessageModelAliases !== false);
+  const commitModelLabel = $derived(commitModelAliases ? t("projectSettings.commitModel.label") : t("projectSettings.commitModel.cliLabel", { cli: cliLabel(projectCli) }));
+  const commitModelHint = $derived(commitModelAliases ? t("projectSettings.commitModel.hint") : t("projectSettings.commitModel.cliHint", { cli: cliLabel(projectCli) }));
+  const commitModelPlaceholder = $derived(commitModelAliases ? undefined : t("projectSettings.commitModel.cliDefault", { cli: cliLabel(projectCli) }));
   const accountName = (id: string) => (id === "cli" ? t("app.plan.accountCli") : id === "" ? t("app.plan.accountDefault") : (accounts.find((a) => a.id === id)?.name ?? id));
   const accountOptions = $derived([...(envToken ? [{ value: DEFAULT_ACCOUNT, label: t("app.plan.accountDefault") }] : []), { value: "cli", label: t("app.plan.accountCli") }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]);
   const codexAccountOptions = $derived([{ value: DEFAULT_ACCOUNT, label: t("settings.codexAccount.default") }, ...codexAccounts.map((a) => ({ value: a.id, label: a.name }))]);
@@ -214,9 +219,9 @@
         {#if commitMessageGap}
           <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-commit-gap">{commitMessageGap}</p>
         {:else}
-          <Row {ui} id="project-commit-model" label={t("projectSettings.commitModel.label")} hint={t("projectSettings.commitModel.hint")} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
+          <Row {ui} id="project-commit-model" label={commitModelLabel} hint={commitModelHint} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
             {#snippet children(p)}
-              <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />
+              <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} placeholder={commitModelPlaceholder} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />
             {/snippet}
           </Row>
           <InstructionSetting

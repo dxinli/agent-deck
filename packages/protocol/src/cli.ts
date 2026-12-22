@@ -30,6 +30,14 @@ export const CLI_CAPABILITY_KEYS = [
 export type CliCapabilityKey = (typeof CLI_CAPABILITY_KEYS)[number];
 
 /** One capability's support: a supported feature, or a gap with the reason shown in its place. */
-export type CliCapabilitySupport = { supported: boolean; reason?: string };
+export type CliCapabilitySupport = {
+  supported: boolean;
+  reason?: string;
+  /**
+   * `commitMessage`: whether the CLI understands Claude model aliases (`haiku`, `sonnet`, `opus`) in the model field;
+   * `false` means it ignores them and picks its own default model. Absent: `true` (an older daemon).
+   */
+  commitMessageModelAliases?: boolean;
+};
 
 export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;
