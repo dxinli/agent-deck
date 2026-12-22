@@ -1,12 +1,13 @@
 // Pi hooks (ADR-0014, docs/terminal-first/pi-cli-spike.md): Pi has no hook config or hook transport. The adapter writes
 // one small TypeScript extension per TUI Session (`<hooksDir>/pi-<sessionId>.ts`, 0600) and launches Pi with
-// `--extension <file>`. The extension only observes Pi lifecycle events and POSTs compact payloads to the session's
-// loopback endpoint (the same URL/token shape as Claude/Codex). It never edits Pi's config, never registers commands or
-// tools, and never blocks or changes Pi's behavior; every transport failure is swallowed. Pi has no built-in permission
-// prompt, so the normalized hook state has no Permission Card.
+// `--extension <file>`. The extension observes Pi lifecycle events and POSTs compact payloads to the session's loopback
+// endpoint (the same URL/token shape as Claude/Codex). Its one input transform (GH-87) attaches an image path from THIS
+// Session's own uploads folder as Pi image content and leaves every other path/text untouched; it never edits Pi's
+// config, never registers commands or tools and never blocks other input. Every transport failure is swallowed. Pi has
+// no built-in permission prompt, so the normalized hook state has no Permission Card.
 import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ContextTokenBreakdown, ContextUsage } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@claude-ui/protocol";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,12 +41,17 @@ const writeAtomic = (file: string, text: string) => {
   }
 };
 
-/** The generated per-session extension source. Plain JS-in-TS (jiti loads it directly); no imports from Pi's packages. */
-export const piHookExtensionSource = (o: { sessionId: string; token: string; baseUrl: string }): string => {
+/** The generated per-session extension source. Plain JS-in-TS (jiti loads it directly); only Node builtins and no
+ *  imports from Pi's packages. The `input` handler transforms an uploaded image path of THIS Session's uploads folder
+ *  into Pi image content (`{action:"transform", text, images}`); every other path/text stays plain text. */
+export const piHookExtensionSource = (o: { sessionId: string; token: string; baseUrl: string; uploadDir?: string }): string => {
   const url = piHookUrl(o.baseUrl, o.sessionId, o.token);
   return [
+    'import { lstatSync, readFileSync, realpathSync } from "node:fs";',
+    'import { basename, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";',
     `const HOOK_URL = ${JSON.stringify(url)};`,
     `const SID = ${JSON.stringify(o.sessionId)};`,
+    `const UPLOAD_DIR = ${o.uploadDir !== undefined ? JSON.stringify(o.uploadDir) : "null"};`,
     "const TIMEOUT = 2000;",
     "const pending = [];",
     "const flush = () => {",
@@ -117,8 +123,143 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "  }",
     "  return n;",
     "};",
+    "const IMAGE_MIME = { png: \"image/png\", jpg: \"image/jpeg\", jpeg: \"image/jpeg\", gif: \"image/gif\", webp: \"image/webp\" };",
+    `const MAX_IMAGE_BYTES = ${MAX_UPLOAD_BYTES};`,
+    "const CONTROL_CHARS = /[\\x00-\\x1f\\x7f]/;",
+    "const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);",
+    "const UPLOAD_ROOT = typeof UPLOAD_DIR === \"string\" && UPLOAD_DIR ? resolvePath(UPLOAD_DIR) : null;",
+    "const extOf = (p) => { const m = /\\.([^./\\\\]+)$/.exec(basename(p)); return m ? m[1].toLowerCase() : \"\"; };",
+    "const inside = (file, root) => { const rel = relative(root, file); return rel !== \"\" && rel !== \"..\" && !rel.startsWith(\"..\" + sep) && !isAbsolute(rel); };",
+    "const magicMatches = (ext, buf) => {",
+    "  if (ext === \"png\") return buf.length >= 8 && buf.subarray(0, 8).equals(PNG_MAGIC);",
+    "  if (ext === \"jpg\" || ext === \"jpeg\") return buf.length >= 3 && buf[0] === 255 && buf[1] === 216 && buf[2] === 255;",
+    "  if (ext === \"gif\") { const s = buf.subarray(0, 6).toString(\"latin1\"); return s === \"GIF87a\" || s === \"GIF89a\"; }",
+    "  if (ext === \"webp\") return buf.length >= 12 && buf.subarray(0, 4).toString(\"latin1\") === \"RIFF\" && buf.subarray(8, 12).toString(\"latin1\") === \"WEBP\";",
+    "  return false;",
+    "};",
+    "const isCandidate = (p, base) => {",
+    "  if (typeof p !== \"string\" || !p || p.length > 4096 || !isAbsolute(p) || CONTROL_CHARS.test(p)) return false;",
+    "  if (!IMAGE_MIME[extOf(p)]) return false;",
+    "  const resolved = resolvePath(p);",
+    "  return (!!UPLOAD_ROOT && inside(resolved, UPLOAD_ROOT)) || (!!base && inside(resolved, base));",
+    "};",
+    "const uploadBase = () => {",
+    "  if (!UPLOAD_ROOT) return null;",
+    "  try {",
+    "    const st = lstatSync(UPLOAD_ROOT);",
+    "    if (st.isSymbolicLink() || !st.isDirectory()) return null;",
+    "    return realpathSync(UPLOAD_ROOT);",
+    "  } catch { return null; }",
+    "};",
+    "const inspectUpload = (p, base) => {",
+    "  const name = basename(p);",
+    "  const ext = extOf(p);",
+    "  const mimeType = IMAGE_MIME[ext];",
+    "  if (!base) return { ok: false, message: \"this Session's uploads folder is unavailable\" };",
+    "  let st;",
+    "  try { st = lstatSync(p); } catch { return { ok: false, message: \"image file is no longer available: \" + name }; }",
+    "  if (st.isSymbolicLink() || !st.isFile()) return { ok: false, message: \"not a regular image file: \" + name };",
+    "  if (st.size <= 0 || st.size > MAX_IMAGE_BYTES) return { ok: false, message: \"image file is empty or too large: \" + name };",
+    "  try {",
+    "    const real = realpathSync(p);",
+    "    if (!inside(real, base)) return { ok: false, message: \"image path is outside this Session's uploads: \" + name };",
+    "    const buf = readFileSync(real);",
+    "    if (buf.length <= 0 || buf.length > MAX_IMAGE_BYTES) return { ok: false, message: \"image file is empty or too large: \" + name };",
+    "    if (!magicMatches(ext, buf)) return { ok: false, message: \"not a valid PNG, JPEG, GIF or WebP image: \" + name };",
+    "    return { ok: true, mimeType, data: buf.toString(\"base64\") };",
+    "  } catch { return { ok: false, message: \"image file is no longer available: \" + name }; }",
+    "};",
+    "const parseQuotedWord = (text, start) => {",
+    "  let i = start;",
+    "  let value = \"\";",
+    "  const n = text.length;",
+    "  while (i < n && !/\\s/.test(text[i])) {",
+    "    const c = text[i];",
+    "    if (c === \"'\") {",
+    "      i++;",
+    "      let closed = false;",
+    "      while (i < n) {",
+    "        if (text[i] === \"'\") { closed = true; i++; break; }",
+    "        value += text[i++];",
+    "      }",
+    "      if (!closed) return null;",
+    "    } else if (c === \"\\\\\") {",
+    "      i++;",
+    "      if (i >= n) return null;",
+    "      value += text[i++];",
+    "    } else { value += c; i++; }",
+    "  }",
+    "  return { start, end: i, value };",
+    "};",
+    "const findCandidates = (text, base) => {",
+    "  const out = [];",
+    "  const take = (start, end, value) => {",
+    "    if (!isCandidate(value, base)) return false;",
+    "    if (!out.some((x) => start < x.end && end > x.start)) out.push({ start, end, value });",
+    "    return true;",
+    "  };",
+    "  for (let i = 0; i < text.length; i++) {",
+    "    if (text[i] === \"'\") {",
+    "      const q = parseQuotedWord(text, i);",
+    "      if (q && take(q.start, q.end, q.value)) { i = q.end - 1; continue; }",
+    "    }",
+    "  }",
+    "  let j = 0;",
+    "  while (j < text.length) {",
+    "    while (j < text.length && /\\s/.test(text[j])) j++;",
+    "    if (j >= text.length) break;",
+    "    const start = j;",
+    "    while (j < text.length && !/\\s/.test(text[j])) j++;",
+    "    if (text[start] !== \"'\") take(start, j, text.slice(start, j));",
+    "  }",
+    "  out.sort((a, b) => a.start - b.start);",
+    "  return out;",
+    "};",
     "export default function (pi) {",
     "  const summaries = new Map();",
+    "  pi.on(\"input\", async (ev, ctx) => {",
+    "    const fail = (message) => {",
+    "      try { ctx && ctx.ui && ctx.ui.notify && ctx.ui.notify(\"Pi image attachment failed: \" + message, \"error\"); } catch {}",
+    "      try { ctx && ctx.ui && ctx.ui.setEditorText && ctx.ui.setEditorText(ev && ev.text); } catch {}",
+    "      return { action: \"handled\" };",
+    "    };",
+    "    try {",
+    "      if (!UPLOAD_ROOT || !ev || ev.source !== \"interactive\" || typeof ev.text !== \"string\" || !ev.text) return { action: \"continue\" };",
+    "      const base = uploadBase();",
+    "      const candidates = findCandidates(ev.text, base);",
+    "      if (!candidates.length) return { action: \"continue\" };",
+    "      if (!base) return fail(\"this Session's uploads folder is unavailable\");",
+    "      const picked = [];",
+    "      for (const w of candidates) {",
+    "        const res = inspectUpload(w.value, base);",
+    "        if (!res.ok) return fail(res.message);",
+    "        picked.push({ w, res });",
+    "      }",
+    "      const spans = [];",
+    "      for (const { w } of picked) {",
+    "        let s = w.start, e = w.end;",
+    "        if (s > 0 && /\\s/.test(ev.text[s - 1])) s--;",
+    "        else if (e < ev.text.length && /\\s/.test(ev.text[e])) e++;",
+    "        spans.push([s, e]);",
+    "      }",
+    "      spans.sort((a, b) => a[0] - b[0]);",
+    "      const merged = [];",
+    "      for (const sp of spans) {",
+    "        const last = merged[merged.length - 1];",
+    "        if (last && sp[0] <= last[1]) last[1] = Math.max(last[1], sp[1]);",
+    "        else merged.push(sp);",
+    "      }",
+    "      let text = \"\";",
+    "      let pos = 0;",
+    "      for (const [s, e] of merged) { text += ev.text.slice(pos, s); pos = e; }",
+    "      text += ev.text.slice(pos);",
+    "      const prior = ev.images && Array.isArray(ev.images) ? ev.images : [];",
+    "      const images = prior.concat(picked.map(({ res }) => ({ type: \"image\", data: res.data, mimeType: res.mimeType })));",
+    "      return { action: \"transform\", text, images };",
+    "    } catch (e) {",
+    "      return fail(\"unexpected error\");",
+    "    }",
+    "  });",
     "  pi.on(\"project_trust\", async (ev, ctx) => {",
     "    send({ type: \"project_trust\", cwd: str(ev && ev.cwd, 500) || base(ctx).cwd });",
     "    flush();",
@@ -195,7 +336,7 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
 };
 
 /** Writes one session's extension file (0600) and returns its path. */
-export function installPiHookExtension(o: { sessionId: string; token: string; baseUrl: string; hooksDir: string }): { settingsFile: string } {
+export function installPiHookExtension(o: { sessionId: string; token: string; baseUrl: string; hooksDir: string; uploadDir?: string }): { settingsFile: string } {
   const file = piHookFile(o.hooksDir, o.sessionId);
   const source = piHookExtensionSource(o);
   writeAtomic(file, source);

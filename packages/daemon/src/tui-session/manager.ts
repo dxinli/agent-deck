@@ -264,7 +264,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const base = o.hookBase?.();
     if (!base || !r.hookToken) return undefined;
     try {
-      return adapterOf(r.cli).hooks.install({ sessionId: r.sessionId, token: r.hookToken, baseUrl: base, hooksDir });
+      return adapterOf(r.cli).hooks.install({
+        sessionId: r.sessionId,
+        token: r.hookToken,
+        baseUrl: base,
+        hooksDir,
+        ...(o.uploadRoot && { uploadDir: join(o.uploadRoot, r.sessionId) }),
+      });
     } catch (e) {
       if (!settingsWarned) {
         settingsWarned = true;

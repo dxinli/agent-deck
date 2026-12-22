@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type { ContextUsage } from "@claude-ui/protocol";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
+import { inspectPromptImageFile, shellQuote } from "../codex-images.ts";
 import { PI_MIN_VERSION, PI_MISSING_HINT, findPiBin, piAgentDir, piBin } from "../pi-bin.ts";
 import {
   createPiTranscriptReader,
@@ -77,14 +78,16 @@ export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean 
   return !a.pre;
 };
 
-/** The adapter's capability table (ADR-0014): Pi supports every capability except the documented gaps. */
+/** The adapter's capability table (ADR-0014): Pi supports every capability except the documented gaps. `imagePaste` is
+ *  the per-session extension `input` transform scoped to the Session's own uploads folder, supported on the Pi >= 1.11.0
+ *  baseline (preflight refuses older versions). */
 const CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
   continueInTui: { supported: false, reason: "Pi has no session lock or live-holder signal, so claude-ui cannot tell when another pi process holds a session file." },
   subagents: { supported: false, reason: "Pi core has no subagent feature." },
   accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; claude-ui does not switch Pi accounts." },
-  imagePaste: { supported: false, reason: "Pi attaches images from the system clipboard only; a path typed into the terminal stays plain text." },
+  imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: false },
   contextMeter: { supported: true, contextMeterQuery: true },
 };
@@ -393,8 +396,14 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   };
 
   const hooks: CliHooksAdapter = {
-    install: ({ sessionId, token, baseUrl, hooksDir }): CliHookInstallation => {
-      const { settingsFile } = installPiHookExtension({ sessionId, token, baseUrl, hooksDir });
+    install: ({ sessionId, token, baseUrl, hooksDir, uploadDir }): CliHookInstallation => {
+      const { settingsFile } = installPiHookExtension({
+        sessionId,
+        token,
+        baseUrl,
+        hooksDir,
+        ...(uploadDir !== undefined && { uploadDir }),
+      });
       return { ok: true, settingsFile };
     },
     remove: (hooksDir, sessionId) => removePiHookExtension(hooksDir, sessionId),
@@ -478,5 +487,10 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     },
     liveHolders: () => holders(),
     findImage: () => undefined,
+    attachImage: (path) => {
+      const checked = inspectPromptImageFile(path, { label: "Pi" });
+      if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
+      return { input: `${shellQuote(path as string)} ` };
+    },
   };
 }
