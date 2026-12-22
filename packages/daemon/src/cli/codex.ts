@@ -105,8 +105,12 @@ export const meetsCodexBaseline = (version: string, min = CODEX_MIN_VERSION): bo
 };
 
 /** The adapter's capability table: after the gap follow-ups (account switching, config dialogs, commit messages,
- *  interactive commands, image paste, context meter) Codex supports every feature in the app. */
-const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities;
+ *  interactive commands, image paste, context meter) Codex supports every feature in the app. Its commit-message
+ *  model field takes a Codex model id; Claude aliases (`haiku`, ...) are ignored so Codex uses its own default. */
+const CAPABILITIES: CliCapabilities = {
+  ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
+  commitMessage: { supported: true, commitMessageModelAliases: false },
+};
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
 const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
