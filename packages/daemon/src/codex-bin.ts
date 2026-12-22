@@ -44,5 +44,6 @@ export function codexBin(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.
 
 export const CODEX_MISSING_HINT = "Install Codex CLI (npm install -g @openai/codex) and make sure `codex` is on PATH, or set CODEX_UI_CODEX_BIN to its path.";
 
-/** The version baseline verified by the spike: codex-cli >= 0.179.0 with hooks stable and enabled. */
+/** The version baseline verified by the spike: codex-cli >= 0.179.0 with hooks stable and enabled. 0.179.0 also
+ *  supports the `--no-daemon` launch baseline (GH-82), so no separate minimum is needed. */
 export const CODEX_MIN_VERSION = "0.179.0";
