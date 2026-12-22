@@ -1519,6 +1519,29 @@ describe("A5 exited sessions never attach", () => {
     expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeFalsy();
     expect(el.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
     expect(el.querySelector('[data-testid="tui-external-readonly-notice"]')?.textContent).toContain("read-only");
+    expect(el.querySelector('[data-testid="cli-gap-continueInTui"]')?.textContent).toContain("no holder probe");
+  });
+
+  it("an exited external Pi conversation whose holder probe is available offers Continue in TUI", async () => {
+    const onAction = vi.fn();
+    const caps = { ...session.capabilities, continueInTui: { supported: true } };
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true, cli: "pi", capabilities: caps }, onHeaderAction: onAction });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-external-readonly-notice"]')).toBeFalsy();
+    const bar = el.querySelector<HTMLElement>('[data-testid="tui-external-exited"]')!;
+    expect(bar).toBeTruthy();
+    bar.querySelector<HTMLButtonElement>('[data-testid="tui-continue"]')!.click();
+    await settle();
+    expect(onAction).toHaveBeenCalledWith("open-tui");
+  });
+
+  it("a live external Pi conversation (held state) shows the read-only terminal notice without Continue", async () => {
+    const caps = { ...session.capabilities, continueInTui: { supported: true } };
+    await render(fakeClient(), "connected", true, { state: "idle" }, { s: { ...session, external: true, cli: "pi", state: "idle", capabilities: caps } });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
   });
 });
 
