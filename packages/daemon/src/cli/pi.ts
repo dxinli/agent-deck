@@ -94,18 +94,18 @@ export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean 
  *  the per-session extension `input` transform scoped to the Session's own uploads folder, supported on the Pi >= 1.11.0
  *  baseline (preflight refuses older versions). `continueInTui` is replaced per adapter from the live-holder probe's
  *  platform availability. */
+const PI_CONTINUE_GAP = "Live Pi holder detection requires a readable Linux /proc process table; this platform cannot prove another pi process is not holding a conversation, so Continue in TUI stays disabled.";
+
 const BASE_CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
-  continueInTui: { supported: false, reason: "Pi has no session lock or live-holder signal, so claude-ui cannot tell when another pi process holds a session file." },
+  continueInTui: { supported: false, reason: PI_CONTINUE_GAP },
   subagents: { supported: false, reason: "Pi core has no subagent feature." },
   accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; claude-ui does not switch Pi accounts." },
   imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: false },
   contextMeter: { supported: true, contextMeterQuery: true },
 };
-
-const PI_CONTINUE_GAP = "Live Pi holder detection requires a readable Linux /proc process table; this platform cannot prove another pi process is not holding a conversation, so Continue in TUI stays disabled.";
 
 /** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. The
  *  launch exports the conversation id for the live-holder probe (claude-ui-managed processes only; user terminals have
