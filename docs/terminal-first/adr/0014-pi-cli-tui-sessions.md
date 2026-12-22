@@ -78,7 +78,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 ### 6. 配置对话框、提交信息、登录与 C5 例外
 
 - 按 Project 生效 CLI 分派配置对话框后端（Claude 控制通道 / Codex CLI / Pi CLI）。Pi 的映射：
-  - **MCP**：`pi mcp list --json` 读状态/工具，读写 `<agentDir>/mcp.json` 与 `<project>/.pi/mcp.json`；新增/移除走 `pi mcp add/remove`（含 `--env`/`--header`/`--url` 与 `-l`），启停改写定义文件中对应条目的 `enabled`，logout 走 `pi mcp logout`；OAuth `mcp.authenticate`/`mcp.oauthCallback` 返回 `not_supported`（Pi 的登录流程是交互式终端；提示用 `pi mcp login` 或 Pi 内 `/mcp`）。
+  - **MCP**：`pi mcp list --json` 读状态/工具，读写 `<agentDir>/mcp.json` 与 `<project>/.pi/mcp.json`；新增/移除走 `pi mcp add/remove`（含 `--env`/`--header`/`--url` 与 `-l`），启停改写定义文件中对应条目的 `enabled`，logout 走 `pi mcp logout`（项目作用域加 `-l`）；OAuth 登录走 `pi mcp login <server> [-l]` 的托管 PTY 流程（`pi-login.ts`：扫描 `Sign in to MCP server "<name>" in your browser:` 后的授权 URL，把粘贴的重定向 URL 写入等待中的登录进程，成功后广播 `config.changed`/刷新列表）。取消、超时和对话框关闭通过新增的加法消息 `mcp.cancelAuth` 结束等待进程并清空 flow；凭据只由 Pi 写入自己的 `mcp-auth.json`，claude-ui 不记录或存储回调 URL、token 或原始 CLI 输出，错误行会脱敏。reconnect 重新执行 `pi mcp list --json`。
   - **Plugins → Pi packages**：列表读用户/项目 `settings.json` 的 `packages`/`extensions`（`pi list` 的语义），安装 `pi install <source> [-l]`，移除 `pi remove`，更新 `pi update --extension <id>`；不造 marketplace/available 目录；不提供启停开关（存在即启用，`toggleable: false`）；marketplace 消息返回 `not_supported`。
   - **Skills / 自定义 prompts**：只读列出 `<agentDir>/skills`、`~/.agents/skills`、`<project>/.pi/skills`、`.agents/skills`（向祖先到 repo root）、settings 的 `skills` 数组与 packages 的资源，以及 `<agentDir>/prompts`、`<project>/.pi/prompts` 的直接 `.md` 文件；行带 `kind: "skill" | "prompt"`、描述与来源，`lockedBy: "cli"`；`skills.setState` 返回 `not_supported`。
 - **Commit message**：Project 生效 CLI 为 Pi 时一次性运行 `pi --print --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --system-prompt <COMMIT_SYSTEM>`（prompt 走 stdin，忽略 Claude model alias）；取消/超时/错误映射沿用现有 `cancelled`/`timeout`/`generate_auth`/`generate_failed`。
@@ -107,8 +107,8 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 - 协议 `CLI_NAMES` 增加 `pi`；UI 的 CLI 选择、标识、默认 CLI、Project 覆盖与能力 gap 提示自动覆盖 Pi（i18n 增加 `tui.cli.pi` 与新增 gap 的文案）。
 - daemon 新增 `pi-bin.ts`、`cli/pi.ts`、`cli/pi-hooks.ts`、`pi-transcript.ts`、`pi-config.ts`；`server.ts`、`area-config.ts`、`area-git.ts`、`commit-message.ts`、`tui-session/manager.ts`（continueInTui 门控）与新适配器接通；管理器与 UI 仍按 adapters/capabilities 分派，不按 CLI 名写分支。
 - 能力表对 Pi 暴露 5 个 gap（accountSwitch、permissionCard、continueInTui、subagents、imagePaste），其余 supported；`commitMessageModelAliases: false`、`contextMeterQuery: true`。
-- 配置对话框对 Pi 支持 MCP（除 OAuth 登录流）、Pi packages、只读 skills/prompts；OAuth 登录与 marketplace 消息返回 `not_supported`。
-- 已知限制记录在 spike 的「风险与未知」：`/tree` 移动 leaf 后无新 entry 时磁盘仍按旧 leaf；`session_shutdown` 的 POST 可能丢失；MCP OAuth 需终端。
+- 配置对话框对 Pi 支持 MCP（含托管 PTY OAuth 登录流）、Pi packages、只读 skills/prompts；marketplace 消息返回 `not_supported`。
+- 已知限制记录在 spike 的「风险与未知」：`/tree` 移动 leaf 后无新 entry 时磁盘仍按旧 leaf；`session_shutdown` 的 POST 可能丢失。MCP OAuth 在 daemon 主机上尝试打开浏览器（失败不影响流程），远程使用时可粘贴重定向 URL。
 
 ## 备选
 

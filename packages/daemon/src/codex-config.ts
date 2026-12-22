@@ -383,6 +383,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
       }
       case "mcp.remove": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
         await write(["mcp", "remove", msg.name], cwd, "mcp");
         return {};
       }
@@ -411,6 +412,11 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         dropFlow(msg.name);
         await write(["mcp", "logout", msg.name], cwd, "mcp");
+        return {};
+      }
+      case "mcp.cancelAuth": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
         return {};
       }
       case "mcp.authenticate": {

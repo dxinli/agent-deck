@@ -195,7 +195,7 @@ export function createConfig(opts: { cli?: CliRunner; holdMs?: number; pollMs?: 
   const holdMs = opts.holdMs ?? CONFIG_HOLD_MS;
   // One control query per project cwd: OAuth state lives in its CLI process, so a flow's requests must reach the same one.
   const held = new Map<string, { q: ControlClient; timer?: NodeJS.Timeout; token?: string }>();
-  const flows = new Map<string, { q: ControlClient; timer?: NodeJS.Timeout }>();
+  const flows = new Map<string, { q: ControlClient; timer?: NodeJS.Timeout; name?: string }>();
   // Config type of each listed server by cwd and name.
   const types = new Map<string, string>();
   const loginOf = (cwd: string) => (opts.envFor ? opts.envFor(cwd).CLAUDE_CODE_OAUTH_TOKEN : undefined);
@@ -347,7 +347,7 @@ export function createConfig(opts: { cli?: CliRunner; holdMs?: number; pollMs?: 
         if (r.requiresUserAction) {
           const old = flows.get(cwd);
           if (old && old.q !== q && held.get(cwd)?.q !== old.q) drop(cwd, old.q);
-          flows.set(cwd, held.get(cwd) ?? { q });
+          flows.set(cwd, { ...(held.get(cwd) ?? { q }), name: msg.name });
         }
         return { ...(r.authUrl && { authUrl: r.authUrl }), requiresUserAction: !!r.requiresUserAction };
       }
@@ -362,6 +362,12 @@ export function createConfig(opts: { cli?: CliRunner; holdMs?: number; pollMs?: 
         if (type === "claudeai-proxy") throw new ConfigError("not_supported", "Cannot clear authentication for claudeai-proxy servers (uses session cookies)");
         if (type !== "http" && type !== "sse") throw new ConfigError("not_supported", `Server type "${type}" does not support authentication`);
         await call(() => q.request("mcp_clear_auth", { serverName: msg.name }));
+        return {};
+      }
+      case "mcp.cancelAuth": {
+        if (typeof msg.name !== "string" || !msg.name) throw new ConfigError("bad_request", "name required");
+        const waiting = flows.get(cwd);
+        if (waiting && (waiting.name === undefined || waiting.name === msg.name)) drop(cwd, waiting.q);
         return {};
       }
     }

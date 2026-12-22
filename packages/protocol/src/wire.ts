@@ -372,12 +372,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean; scope?: ConfigScope }
   /** Reply McpListResult. */
   | { type: "mcp.reconnect"; cwd: string; name: string }
-  /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
-  | { type: "mcp.authenticate"; cwd: string; name: string }
+  /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. `scope`: Pi user/project (optional; older clients omit and the backend finds the server's file). */
+  | { type: "mcp.authenticate"; cwd: string; name: string; scope?: ConfigScope }
   /** The redirect URL pasted from a browser that could not reach the CLI's callback port. */
   | { type: "mcp.oauthCallback"; cwd: string; name: string; callbackUrl: string }
-  /** HTTP/SSE servers only. */
-  | { type: "mcp.clearAuth"; cwd: string; name: string }
+  /** HTTP/SSE servers only. `scope`: Pi user/project (optional; older clients omit and the backend finds the server's file). */
+  | { type: "mcp.clearAuth"; cwd: string; name: string; scope?: ConfigScope }
+  /** Ends a waiting OAuth sign-in flow (cancel, timeout or dialog close) and its process; reply {}. */
+  | { type: "mcp.cancelAuth"; cwd: string; name: string }
   /** `claude mcp add --scope <scope>`; running sessions do not get it. Broadcasts `config.changed`. */
   | { type: "mcp.add"; cwd: string; name: string; scope: ConfigScope; config: McpAddConfig }
   /** `claude mcp remove --scope <scope>`; running sessions keep it until restarted. Broadcasts `config.changed`. */
