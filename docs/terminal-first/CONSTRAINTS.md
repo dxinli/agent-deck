@@ -40,10 +40,10 @@
 
 ## C5 Transcript 只读
 
-- **约束**：不得改写、删除、迁移或重新生成任何 CLI 的 JSONL Transcript（Claude Code / Codex rollout）；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。Codex 发现只读锁文件（`thread-writer-locks`）与 rollout，不创建、不删除、不改写 transcript、锁文件或 rollout。`$CODEX_HOME` 下获准的写入只有两类：(1) ADR-0012 §8 兜底方案的 `hooks.json` 合并（环境变量守卫、可卸载，见 DESIGN §10.2b）；(2) 用户在配置对话框主动切换 Codex MCP server / plugin 的启用状态时，改写 `$CODEX_HOME/config.toml` 中对应 `[mcp_servers.<name>]` / `[plugins."<id>"]` 表的 `enabled`（已安装但缺表时可插入该表），必须保留注释与其它表/格式（ADR-0012 修订）。两类写入都不得改变普通终端 `codex` 的行为，也不得预置或绕过 hook trust。
+- **约束**：不得改写、删除、迁移或重新生成任何 CLI 的 JSONL Transcript（Claude Code / Codex rollout / Pi session）；只读取。外部终端对话行也不得 rename/delete；TUI 删除只杀 tmux、清记录，不动 transcript。Codex 发现只读锁文件（`thread-writer-locks`）与 rollout，不创建、不删除、不改写 transcript、锁文件或 rollout。`$CODEX_HOME` 下获准的写入只有两类：(1) ADR-0012 §8 兜底方案的 `hooks.json` 合并（环境变量守卫、可卸载，见 DESIGN §10.2b）；(2) 用户在配置对话框主动切换 Codex MCP server / plugin 的启用状态时，改写 `$CODEX_HOME/config.toml` 中对应 `[mcp_servers.<name>]` / `[plugins."<id>"]` 表的 `enabled`（已安装但缺表时可插入该表），必须保留注释与其它表/格式（ADR-0012 修订）。两类写入都不得改变普通终端 `codex` 的行为，也不得预置或绕过 hook trust。Pi 的获准写入只有用户在配置对话框主动新增/移除 MCP server 或 Pi package（以及启停 MCP server 的 `enabled`）时改写其 `mcp.json` / `settings.json`（保留无关内容与结构，ADR-0014）；Pi session JSONL、`auth.json`、`models.json`、`trust.json`、`mcp-auth.json`、`mcp.log` 与 cache 严格只读。
 - **为什么**：Transcript 是 CLI 的持久历史与 resume 依据；写入会破坏 resume、审计和 CLI 兼容。配置文件写入只来自用户主动的配置对话框动作，范围限于 `enabled` 开关，才能在不碰 Transcript/锁文件的前提下完成 MCP/插件管理。
 - **验证**：代码路径只读；文件权限/mtime 检查；测试使用只读 fixture；删除后 transcript 文件仍在；`hooks.json` 仅新增/移除本适配器的环境变量守卫条目；`config.toml` 测试覆盖注释/其它表保留、只改目标表且拒绝未安装插件；transcript/rollout 下载/读取路径无写入。
-- **例外**：ADR-0012 §8 的 `hooks.json` 环境变量守卫合并，以及 ADR-0012 修订记录的用户主动配置对话框 `config.toml` `enabled` 写入（MCP/插件开关）；其余无。
+- **例外**：ADR-0012 §8 的 `hooks.json` 环境变量守卫合并、ADR-0012 修订记录的用户主动配置对话框 `config.toml` `enabled` 写入（MCP/插件开关），以及 ADR-0014 记录的用户主动配置对话框对 Pi `mcp.json` / `settings.json` 的编辑；其余无。
 
 ## C6 Hooks 不得阻塞 TUI
 
@@ -82,9 +82,9 @@
 
 ## C11 测试边界
 
-- **约束**：自动化测试不启动真实 CLI（`claude` / `codex`）；用 fake PTY/tmux 与 fixture JSONL/rollout；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
+- **约束**：自动化测试不启动真实 CLI（`claude` / `codex` / `pi`）；用 fake PTY/tmux 与 fixture JSONL/rollout；真实 TUI 的 `/shi`、`/ship` 只做手工验收。
 - **为什么**：真实 CLI 启动慢、有副作用、依赖登录；CI 不可重复。
-- **验证**：CI 不调用真实 `claude` / `codex`；手工验收清单；测试标记符合上游 `docs/testing.md`。
+- **验证**：CI 不调用真实 `claude` / `codex` / `pi`；手工验收清单；测试标记符合上游 `docs/testing.md`。
 - **例外**：无。
 
 ## C12 平台范围

@@ -2,7 +2,7 @@
 
 A browser UI that drives real Claude Code TUI sessions (tmux + PTY) in a local daemon, with the upstream files/git/worktree shell. Full fork docs: `docs/terminal-first/`.
 
-> **Fork scope（2026-12-16，ADR-0011；2026-12-18，ADR-0012）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。TUI Session 可跑在多个 TUI **CLI** 上（Claude Code CLI / Codex CLI，ADR-0012）；CLI 不是已删除的 Engine。
+> **Fork scope（2026-12-16，ADR-0011；2026-12-18，ADR-0012）**：本 fork 已删除上游的 SDK 会话、OpenCode Engine、composer/聊天时间线、orchestration、inline task、aside、discussion、back marks、fork 子代理、usage ring 等；**TUI Session 是唯一的 Session 形态**。不再有 Session kind、Driver 二态、Handoff、Composer 或 Engine 区分。TUI Session 可跑在多个 TUI **CLI** 上（Claude Code CLI / Codex CLI / Pi CLI，ADR-0012、ADR-0014）；CLI 不是已删除的 Engine。
 >
 > 上游 `docs/spec.md`、`docs/site/`、`docs/adr/` 保留为上游参考文档（其中 SDK/OpenCode/composer 等章节已不适用）；与 fork 不一致处以本文、`docs/terminal-first/` 与 `docs/terminal-first/adr/0011-tui-only-remove-sdk.md`、`docs/terminal-first/adr/0012-multi-cli-tui-sessions.md` 为准。
 
@@ -49,11 +49,11 @@ A `claude-ui <command>` (status, open, sessions, projects) that asks the running
 _Avoid_: CLI session, remote control
 
 **CLI**:
-An interactive command-line agent a Session runs on: **Claude Code CLI** (`claude`) or **Codex CLI** (`codex`). Fixed per Session; a Session never switches CLI. Not an Engine (the removed SDK/OpenCode abstraction, ADR-0011); see ADR-0012.
+An interactive command-line agent a Session runs on: **Claude Code CLI** (`claude`), **Codex CLI** (`codex`) or **Pi CLI** (`pi`). Fixed per Session; a Session never switches CLI. Not an Engine (the removed SDK/OpenCode abstraction, ADR-0011); see ADR-0012 and ADR-0014.
 _Avoid_: engine, agent, harness
 
 **Session**:
-One conversation on one CLI (Claude Code or Codex) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude` or `codex`), and that CLI's transcript is its durable history.
+One conversation on one CLI (Claude Code, Codex or Pi) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude`, `codex` or `pi`), and that CLI's transcript is its durable history.
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
@@ -61,32 +61,32 @@ A Session run by the Daemon in tmux and driven through the web: one Attach PTY f
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude` or `codex`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session. Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
+A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`, `codex` or `pi`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session (Pi lacks a live-holder probe, so Pi external rows stay read-only). Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
 _Avoid_: external TUI, orphan session
 
 **Driver**:
-The CLI process (Claude Code or Codex) that runs a Session at a given moment: inside tmux for a TUI Session, or in the user's own terminal for an external conversation. A Session has at most one live driver. Managers and the UI dispatch through the CLI adapter selected by the record's `cli`; they never branch on a CLI name.
+The CLI process (Claude Code, Codex or Pi) that runs a Session at a given moment: inside tmux for a TUI Session, or in the user's own terminal for an external conversation. A Session has at most one live driver. Managers and the UI dispatch through the CLI adapter selected by the record's `cli`; they never branch on a CLI name.
 _Avoid_: mode, renderer, view
 
 **CLI adapter**:
-The implementation behind `CliAdapter` for one CLI (`claude`, `codex`): binary resolution and version preflight, launch command (interactive TUI only; no `codex exec --json`, app-server or ACP), hooks, transcript location/readers, live holders, image lookup/pasted-image attachment and the capability table. A missing or unsupported Codex binary fails only Codex session creation (`codex_missing`, `codex_version_unsupported`, `codex_hooks_unsupported`), never Claude.
+The implementation behind `CliAdapter` for one CLI (`claude`, `codex`, `pi`): binary resolution and version preflight, launch command (interactive TUI only; no `codex exec --json`, app-server, ACP, or `pi --mode rpc`), hooks, transcript location/readers, live holders, image lookup/pasted-image attachment and the capability table. A missing or unsupported Codex binary fails only Codex session creation (`codex_missing`, `codex_version_unsupported`, `codex_hooks_unsupported`), and a missing or unsupported Pi binary fails only Pi session creation (`pi_missing`, `pi_version_unsupported`), never Claude or Codex.
 
 **Default CLI**:
 The CLI a new TUI Session starts with when `tui.create` sends none: the Project's `cli` override, else global `sessions.defaultCli` (default `claude`), else `claude`. The launch block offers a CLI choice preselected with this value; Settings has a Default CLI row and Project settings has a Session CLI override. Existing rows and old records keep `claude`.
 
 **Transcript**:
-The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`; Codex under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (or the compressed `.jsonl.zst`, read transparently with bounded decompression). Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted, decompressed in place or rewritten. Codex rollout discovery reads `session_meta` and excludes subagent child rollouts; `/clear` or `/new` can change the CLI Session ID. Claude titles come from `custom-title` (user-set) > `ai-title` (CLI-generated) > legacy `summary` > the first human prompt (its first line, capped) > the folder name; `last-prompt` is never a title. Codex titles come from `$CODEX_HOME/session_index.jsonl` (`thread_name`), falling back to the first human prompt (first line, capped) and then the folder name. A TUI Session's `userTitle` is set only by an explicit rename; otherwise its title tracks the current conversation's transcript, and `/clear` or `/new` re-derives it. Codex rollouts carry no permission requests (live hooks only); user prompt images (`local_image` / `input_image`) and `view_image` results replay read-only through the shared media seam, and a truncated or partial rollout degrades to its complete lines.
+The JSONL history a CLI writes: Claude under `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`; Codex under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (or the compressed `.jsonl.zst`, read transparently with bounded decompression); Pi under `<agent-dir>/sessions/--<encoded-cwd>--/<ts>_<id>.jsonl` (or flat under a configured `sessionDir`), as a v3 `id`/`parentId` tree. Read-only in this fork, parsed by its own reader (list/info/messages/subagents/images); never renamed, deleted, decompressed in place or rewritten. Codex rollout discovery reads `session_meta` and excludes subagent child rollouts; `/clear` or `/new` can change the CLI Session ID. Pi discovery reads the `session` header, renders the active branch from the last entry's `parentId` chain, and `/new`, `/fork` and `/clone` change the CLI Session ID (adopted from `session_start`). Claude titles come from `custom-title` (user-set) > `ai-title` (CLI-generated) > legacy `summary` > the first human prompt (its first line, capped) > the folder name; `last-prompt` is never a title. Codex titles come from `$CODEX_HOME/session_index.jsonl` (`thread_name`), falling back to the first human prompt (first line, capped) and then the folder name. Pi titles come from a `session_info` name (`/name` or `--name`), falling back to the first human prompt (first line, capped) and then the folder name. A TUI Session's `userTitle` is set only by an explicit rename; otherwise its title tracks the current conversation's transcript, and `/clear` or `/new` re-derives it. Codex rollouts carry no permission requests (live hooks only); user prompt images (`local_image` / `input_image`) and `view_image` results replay read-only through the shared media seam, and a truncated or partial rollout degrades to its complete lines. Pi sessions store pasted images inline as base64 content blocks.
 _Avoid_: session store, chat log
 
 **Hook Event**:
-A lifecycle callback a CLI emits (Claude Code: SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …; Codex: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SubagentStop, SessionEnd, Notification, PreCompact, PostCompact, SubagentStart, Interrupt; no PostToolUseFailure). Injected per TUI Session by its CLI adapter (Claude via `--settings`, Codex via its env-guarded `hooks.json` entry per ADR-0012 §8) and delivered to the loopback endpoint. Best-effort; never blocks the TUI or session creation.
+A lifecycle callback a CLI emits (Claude Code: SessionStart, PreToolUse, PermissionRequest, UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SubagentStop, SessionEnd, Notification, …; Codex: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SubagentStop, SessionEnd, Notification, PreCompact, PostCompact, SubagentStart, Interrupt; no PostToolUseFailure). Injected per TUI Session by its CLI adapter (Claude via `--settings`, Codex via its env-guarded `hooks.json` entry per ADR-0012 §8) and delivered to the loopback endpoint. Best-effort; never blocks the TUI or session creation. Pi has no hook config: its adapter loads a per-session `--extension <file>` whose events (`session_start`, `session_shutdown`, `before_agent_start`, `tool_call`, `tool_execution_end`, `agent_settled`, `ui_prompt_start`/`ui_prompt_end`, `session_info_changed`, compact events, `project_trust`) are posted to the same loopback endpoint (ADR-0014).
 _Avoid_: SDK event, stream event
 
 **Activity**:
 The state derived from Hook Events and process state: running, needs_input, idle, error; drives the sidebar and tab badges.
 
 **Permission request**:
-A pending tool permission prompt shown by the TUI itself. The Daemon receives a `PermissionRequest` hook and shows a read-only **Permission Card** in the browser; the browser never answers it.
+A pending tool permission prompt shown by the TUI itself. The Daemon receives a `PermissionRequest` hook and shows a read-only **Permission Card** in the browser; the browser never answers it. Pi has no built-in permission prompt (its `permissionCard` capability is a gap); Pi extension UI prompts and the project-trust prompt only mark Needs input.
 _Avoid_: approval, prompt (prompt = user turn text)
 
 **Needs input**:

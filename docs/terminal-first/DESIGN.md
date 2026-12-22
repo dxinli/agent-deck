@@ -26,8 +26,8 @@ Browser
         │ WS：terminal bytes；TUI 请求/事件（session.list / tui.* / …）
         ▼
 Daemon（Node/TS；TUI-only）
-  ├── TuiSessionManager ── CliAdapter registry（claude | codex）── tmux (<stateDir>/tmux.sock) ── CLI TUI
-  │     （Claude：PATH 或 CLAUDE_UI_CLAUDE_BIN；Codex：PATH 或 CODEX_UI_CODEX_BIN）
+  ├── TuiSessionManager ── CliAdapter registry（claude | codex | pi）── tmux (<stateDir>/tmux.sock) ── CLI TUI
+  │     （Claude：PATH 或 CLAUDE_UI_CLAUDE_BIN；Codex：PATH 或 CODEX_UI_CODEX_BIN；Pi：PATH 或 PI_UI_PI_BIN）
   │     ├── Attach PTY（每 Session 一个）
   │     ├── pipe-pane → FIFO → RingBuffer → WS
   │     └── capture-pane → reconcile / replay
@@ -65,7 +65,7 @@ type SessionInfo = {
   id: string;              // TUI Session ID（外部行用 CLI Session ID 作 id）
   cwd: string;
   state: "running" | "needs_input" | "idle" | "exited";
-  cli: "claude" | "codex"; // 该 Session 的 CLI，创建时固定（GH-50）
+  cli: "claude" | "codex" | "pi"; // 该 Session 的 CLI，创建时固定（GH-50、ADR-0014）
   capabilities: Record<CliCapabilityKey, { supported: boolean; reason?: string }>; // 由 adapter 支持表派生
   terminalId?: string;     // 可 Attach 的终端 id（tui:<sessionId>）
   external?: true;         // 外部终端对话：无 claude-ui 记录，只读
@@ -83,7 +83,7 @@ type SessionInfo = {
 
 ```ts
 // client → daemon（TUI）
-{ type: "tui.create"; name, cwd, cli?: "claude" | "codex", resume?: "new" | "last", resumeSessionId? }
+{ type: "tui.create"; name, cwd, cli?: "claude" | "codex" | "pi", resume?: "new" | "last", resumeSessionId? }
 { type: "tui.attach"; sessionId }
 { type: "tui.detach"; sessionId }
 { type: "tui.restart" | "tui.close" | "tui.rename" | "tui.delete"; ... }
@@ -108,7 +108,7 @@ type SessionInfo = {
 
 - `tui.attach` 先注册 listener（期间输出暂存），再取屏幕快照；先发 `tui.attach.result`（含快照的 `cols`/`rows`），再释放并流式发送 `terminal.output` / `terminal.geometry`，不丢帧也不乱序。
 - 输出用 base64；单帧 ≤ 256 KiB；输入帧 ≤ 64 KiB；每 30s ping。
-- 错误码：`tmux_missing`、`claude_missing`、`codex_missing`、`codex_version_unsupported`、`codex_hooks_unsupported`、`port_in_use`、`cwd_not_allowed`、`session_not_found`、`resize_invalid`、`pty_write_failed`、`input_backlog`。
+- 错误码：`tmux_missing`、`claude_missing`、`codex_missing`、`codex_version_unsupported`、`codex_hooks_unsupported`、`pi_missing`、`pi_version_unsupported`、`not_supported`、`port_in_use`、`cwd_not_allowed`、`session_not_found`、`resize_invalid`、`pty_write_failed`、`input_backlog`。
   `already_attached` 保留但**不再发送**：R2 允许多个 Attach，同一连接再次 Attach 只替换它自己的 listener（不制造重连失败）。
 - 删除的 SDK 消息：`session.create/prompt/bash/subscribe/unsubscribe/page/edits/artifacts/media/setModel/setPermissionMode/setEffort/setAgent/interrupt/cancelContinue/enqueue/dequeue/sendQueued/stopSubagent/backgroundShell/allowDenied/localSettingsFile/alwaysAllowDenied/shellOutput/stopShell/quickCompact/rewindPreview/rewind/rename/delete/archive`、`permission.respond`、`question.respond`、`discussion.*`、`aside.*`、`back.*`、`worker.*`、`artifact.preview`、`models.list`、`claude.account.*`、`opencode.*`、`tui.handoff`、`plan_usage`/`account_usage` 事件。`git.commitMessage`/`git.commitMessageCancel` 保留（改走一次性 CLI）。
 - 协议细节随实现更新；本文件是契约的索引。
@@ -139,7 +139,7 @@ create → running ⇄ needs_input → idle
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
 - **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、CLI（`cli`）、名称、cwd、创建时间、状态、CLI Session ID（`cliSessionId`），以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
 - **列表（一段对话一行）**：唯一列表由 `session.list` 提供，来自自写 transcript 读取层。TUI 记录行优先（按其 `cliSessionId` 认领 transcript）；没有 TUI 记录的 transcript 作为**外部终端对话**行（`external: true`）出现。不再有 SDK catalogue 重复行、`linkedSessionId` 或 `transcript-kinds.json`。
-- **外部终端对话行**：没有 claude-ui TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话，以及终端直接运行的 `codex` 留下的 rollout）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（Claude 取 holder 的 `busy`/`waiting`/`idle`，Codex 用 `thread-writer-locks/<id>.lock` 的非阻塞 `flock` 探测，不看文件存在），终端退出后点击该行或 Continue in TUI 可直接接管为 claude-ui TUI（`external` + `state: "exited"` 的只读行）。Codex 外部行由多适配器扫描产生（`cli: "codex"` + Codex capability 标记），过滤子代理 child rollout，cwd 必须位于 allowlist roots 内。
+- **外部终端对话行**：没有 claude-ui TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话，以及终端直接运行的 `codex` 留下的 rollout）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（Claude 取 holder 的 `busy`/`waiting`/`idle`，Codex 用 `thread-writer-locks/<id>.lock` 的非阻塞 `flock` 探测，不看文件存在），终端退出后点击该行或 Continue in TUI 可直接接管为 claude-ui TUI（`external` + `state: "exited"` 的只读行）。Codex 外部行由多适配器扫描产生（`cli: "codex"` + Codex capability 标记），过滤子代理 child rollout，cwd 必须位于 allowlist roots 内。Pi 外部行同样由多适配器扫描产生（`cli: "pi"`），但 Pi 没有会话锁或持有者信号（`continueInTui` 为 gap），因此只读列出、不提供 Continue in TUI。
 - **Continue in TUI**：仅外部终端对话行（未被 live CLI 持有）可用，用 `tui.create { resumeSessionId, cli }` 把已有 transcript 恢复成一个新的 TUI Session；`cli` 取外部行的 CLI，不能被全局默认改写（Codex 走 `codex resume -C <recorded-cwd> <id>`）。另一个活 CLI 持有时拒绝（`session_running`），需先退出它。没有 Continue in SDK，也没有 handoff。
 
 ## 6. 数据流
@@ -381,7 +381,8 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
   - **interactiveCommands**：由 Codex 自己的 TUI slash 命令提供（与 Claude 的 TUI 命令同层），TUI-only 前端无额外控件。
   - **imagePaste**：TUI pane 的粘贴/拖放先 `fs.upload` 上传；Claude 走原有路径输入（能力表无 `daemonImageAttach`），Codex 能力表标 `daemonImageAttach: true`，pane 发 `tui.imagePaste`：adapter 校验上传文件是 PNG/JPEG/GIF/WebP（扩展名与文件头一致、普通文件、无控制字符），将路径按 shell 单引号转义后经 Attach PTY 写入终端（C3），校验或写入失败时不写任何输入，prompt 文本保持不变并在 header 显示错误。真实 Codex 0.179.0 验证会识别该路径 token 并立即替换为 `[Image #N]`（并把图片复制到 `codex-clipboard-*` 临时文件），因此不需要剪贴板桥。`[Image #N]` 悬停预览经 `tui.image`：Claude 取自身图片目录；Codex 从 rollout 的 `<image name=[Image #N] path=...>` / `local_image` 取 Codex 临时目录内通过共享校验的 `codex-clipboard-*` 文件，`occurrence`（可选，0-based）按对话回合顺序消歧复用的 `[Image #N]` 编号；越界/非法路径或无法解析的 marker 不显示预览（不报错）。`tui.imagePaste` 只接受该 Session 自己 `fs.upload` 目录内的文件（C9）。
   - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window` 与可选 `cached_input_tokens`/`reasoning_output_tokens`）解析为 `contextUsage`（可选 `breakdown` 分列 input/output/cached input/reasoning；后两者是子集，不改变总数），由 Session 级轻量查询 `tui.context` 从 adapter reader 缓存提供给 TUI Session header 与 Transcript 面板共用（面板仍是旧 daemon 的唯一来源）；能力表以 `contextMeterQuery: true` 标记支持该查询的 CLI（Codex），Claude 与旧 daemon 不发送 `tui.context`，仅在 pane 可见/连接且能力允许时按 Session 查询，随 `transcript.changed`（新回合、压缩、`/clear`）刷新；无可用用量时仪表隐藏，悬停/aria-label 列出已用与窗口 token 数及 breakdown。
-- **Capability gap UI（GH-54）**：UI 只读能力标记（`session.capabilities` 与 `session.list.cliCapabilities`），不按 CLI 名分支；任何 CLI 适配器将来若把某能力标为 unsupported，控件仍按能力隐藏或禁用并显示原因（账号切换按项目生效 CLI 判定、配置对话框禁用相应 palette 行、Generate 禁用并显示原因、TUI pane 不接受粘贴/拖放、`interactiveCommands`/`contextMeter` 列在 Session header、新会话启动块与 Settings › New sessions 的 gap 说明中）。Codex 适配器现在全部 supported，因此真实 Codex Session 不再显示 gap 提示。
+- **Pi CLI（ADR-0014，`cli/pi.ts`）**：从 `PATH` 解析 `pi`（`PI_UI_PI_BIN` 覆盖），基线 `pi >= 1.11.0`（`pi_missing` / `pi_version_unsupported`）；只启动交互式 TUI（默认 fullscreen）。新建 `pi --extension <hooksDir>/pi-<sessionId>.ts --session-id <uuid>`，resume `pi --extension <file> --session <uuid>`；每会话扩展把事件 POST 到现有 loopback 端点（不改 `~/.pi/agent`）。Session State：`session_start`→idle/adopt、`before_agent_start`→running、`tool_call`/`tool_execution_end`→running activity、`agent_settled`→Stop/Interrupt、`ui_prompt_start/end`（及 `project_trust`）→needs_input/idle、`session_shutdown reason=quit`→exited。只读 v3 树 JSONL 读取层按最后一条 entry 的 `parentId` 链取 active branch，标题 `session_info.name` > 首条 prompt > 目录名；`contextMeter` 由扩展 `ctx.getContextUsage()` 上报（`contextMeterQuery: true`）；commit message 走 `pi --print --no-session`（忽略 Claude alias）；配置对话框 MCP（OAuth 登录流除外）/Pi packages/只读 skills+prompts；`accountSwitch`、`permissionCard`、`continueInTui`、`subagents`、`imagePaste` 为 gap。
+- **Capability gap UI（GH-54）**：UI 只读能力标记（`session.capabilities` 与 `session.list.cliCapabilities`），不按 CLI 名分支；任何 CLI 适配器将来若把某能力标为 unsupported，控件仍按能力隐藏或禁用并显示原因（账号切换按项目生效 CLI 判定、配置对话框禁用相应 palette 行、Generate 禁用并显示原因、TUI pane 不接受粘贴/拖放、`interactiveCommands`/`contextMeter` 列在 Session header、新会话启动块与 Settings › New sessions 的 gap 说明中）。Codex 适配器现在全部 supported，因此真实 Codex Session 不再显示 gap 提示；Pi 显示其 gap。
 - **默认 CLI 设置**：全局 `sessions.defaultCli`（默认 `claude`）；Project 覆盖 `cli`。新会话启动块提供 CLI 选择并发送解析后的默认值；Settings 与 Project settings 提供对应行。
 - **外围功能**：commit message 改一次性 `claude -p`（保留 instruction 全局+项目、model 默认 haiku；删 engine/OpenCode model/warm）；Claude 账号通过 TUI 启动环境注入；MCP/plugins/skills/marketplace 对话框保留，改用自写最小 CLI control 通道或 CLI 子命令；删除 usage ring/plan usage。
 - **协议清理**：见 §4；`mode`/`engine`/model/permission/effort/capabilities 等字段删除，`externalTui`→`external`，`tuiState` 并入 `state`；`tui.handoff`、`session.rename/delete/archive` 删除。

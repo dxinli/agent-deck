@@ -20,7 +20,7 @@
 ## 3. 用户与环境
 
 - 一名操作者；单机。
-- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
+- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。Pi CLI 可选：从 `PATH` 解析（`PI_UI_PI_BIN` 可覆盖），基线 `pi >= 1.11.0`；缺失或版本不合格只阻止 Pi 会话创建并给出明确错误/安装提示，不影响 Claude/Codex。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
 - 客户端：Windows 浏览器、手机浏览器；经 Tailscale 访问。
 - 服务：本 fork 的 daemon（Node/TS，TUI-only），单进程。
 
@@ -57,8 +57,8 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 
 ### R5 语义旁路与只读 Transcript
 
-- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求，权限卡仅由实时 hook 生成；提示图片与 `view_image` 结果经现有 media 通道只读回放）。
-- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。
+- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求，权限卡仅由实时 hook 生成；提示图片与 `view_image` 结果经现有 media 通道只读回放）。Pi 读取 v3 树 JSONL（active branch = 最后一条 entry 的 `parentId` 链；`session_info.name` > 首条 prompt > 目录名；内联 base64 图片经 media 只读回放；不写/改名/删除）。
+- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。Pi 通过每会话 `--extension` 扩展上报 `session_start`/`session_shutdown`/`before_agent_start`/`tool_call`/`tool_execution_end`/`agent_settled`/`ui_prompt_start`/`ui_prompt_end`/`project_trust`/compact/context 事件（无原生 PermissionRequest，`permissionCard` 为 gap）。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
 - 约束：C2、C5、C6。
@@ -99,6 +99,7 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新。
 - `claude` 从 `PATH` 解析（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
 - `codex` 从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 覆盖）；找不到时报 `codex_missing`；启动前检查版本与 hooks baseline；适配器只启动交互式 TUI（无 `codex exec --json`/app-server/ACP）。
+- `pi` 从 `PATH` 解析（`PI_UI_PI_BIN` 覆盖）；找不到时报 `pi_missing`；启动前检查版本 `>= 1.11.0`（`pi_version_unsupported`）；适配器只启动交互式 TUI（无 `--mode rpc`/`--mode json`/SDK）。
 - 验收：A5、A6。
 - 约束：C12。
 
@@ -146,9 +147,9 @@ TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中�
 
 ### R17 外围功能
 
-- **Git commit message 生成**：保留按钮与设置；Project 生效 CLI 为 Claude 时一次性 `claude -p` 调用，为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，`--output-last-message` 取结果）；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku；Codex 忽略 Claude alias）；删除 Engine 选择器、OpenCode model、`commitMessageWarm` 开关/warm 进程；取消时 abort 子进程。
-- **账号切换**：Claude 保留全局与项目账号设置；Codex 有全局 `codex.account` 与项目 `account` 覆盖，保存的 Codex API key 账号以 `CODEX_API_KEY` 注入 Codex Session 启动环境；TUI 启动时向 tmux 注入对应凭据环境变量。保存的 Codex API key 账号可在 Settings 中 Test：一次性隔离 `CODEX_HOME` 中最小 ephemeral 只读 `codex exec`，不写 rollout/session、不改活动账号、不保存/广播结果；未知账号、缺 key 与未安装 Codex 报明确错误。
-- **配置对话框**：MCP / plugins / skills / marketplace 保留；Claude 用自写最小 CLI control 通道 / `claude plugin`；Codex 用 `codex mcp` / `codex plugin` 子命令与只读 skills/插件缓存/自定义 prompt 目录扫描（显示名称、描述与来源，CLI 锁定；不支持的单项动作说明原因）。
+- **Git commit message 生成**：保留按钮与设置；Project 生效 CLI 为 Claude 时一次性 `claude -p` 调用，为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，`--output-last-message` 取结果），为 Pi 时一次性 `pi --print --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp`（prompt 走 stdin，忽略 Claude alias）；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku；Codex/Pi 忽略 Claude alias）；删除 Engine 选择器、OpenCode model、`commitMessageWarm` 开关/warm 进程；取消时 abort 子进程。
+- **账号切换**：Claude 保留全局与项目账号设置；Codex 有全局 `codex.account` 与项目 `account` 覆盖，保存的 Codex API key 账号以 `CODEX_API_KEY` 注入 Codex Session 启动环境；TUI 启动时向 tmux 注入对应凭据环境变量。保存的 Codex API key 账号可在 Settings 中 Test：一次性隔离 `CODEX_HOME` 中最小 ephemeral 只读 `codex exec`，不写 rollout/session、不改活动账号、不保存/广播结果；未知账号、缺 key 与未安装 Codex 报明确错误。Pi 不接入账号切换（`accountSwitch` gap）；`pi --no-session` 登录终端中由用户 `/login`。
+- **配置对话框**：MCP / plugins / skills / marketplace 保留；Claude 用自写最小 CLI control 通道 / `claude plugin`；Codex 用 `codex mcp` / `codex plugin` 子命令与只读 skills/插件缓存/自定义 prompt 目录扫描（显示名称、描述与来源，CLI 锁定；不支持的单项动作说明原因）；Pi 用 `pi mcp` / `pi install|remove` 与只读 skills + prompts 扫描（MCP OAuth 登录流与 marketplace 返回 `not_supported`）。
 - **删除**：plan usage / usage ring（设置行与标题栏环）、模型列表、slash 命令补全、SDK config 查询。
 - 验收：A8。
 - 约束：C13。
