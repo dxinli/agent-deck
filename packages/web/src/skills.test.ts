@@ -13,6 +13,7 @@ describe("state", () => {
     expect(lockText("policy")).toBe("Overridden by a higher-priority setting");
     expect(lockText("flag")).toBe("Overridden by a higher-priority setting");
     expect(lockText("reserved-name")).toBe("This name can't be saved in settings; rename the skill's folder or file to change it");
+    expect(lockText("cli")).toBe("Managed by the CLI");
     expect(lockText("other")).toBe("Overridden by a higher-priority setting");
   });
 });
@@ -23,6 +24,11 @@ describe("meta text", () => {
     expect(tokenText(20)).toBe("~20");
     expect(skillMeta(skill("a", { source: "plugin", tokens: 281 }))).toBe("plugin · ~281 tokens");
     expect(skillMeta(skill("a", { source: "project", tokens: 3 }))).toBe("project · < 20 tokens");
+  });
+  it("shows description next to the source for rows that carry a kind (CLI-managed prompts and skills)", () => {
+    expect(skillMeta(skill("a", { source: "user", kind: "prompt", description: "Ship a change", tokens: undefined }))).toBe("user · Ship a change");
+    expect(skillMeta(skill("b", { source: "plugin", kind: "skill", description: "Plugin helper", tokens: undefined }))).toBe("plugin · Plugin helper");
+    expect(skillMeta(skill("c", { source: "project", kind: "prompt", description: "", tokens: undefined }))).toBe("project");
   });
 });
 

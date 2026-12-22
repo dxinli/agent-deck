@@ -29,8 +29,15 @@ export const noticeSlow = () => t("session.skills.noticeSlow");
 export const noticeUnconfirmed = () => t("session.skills.noticeUnconfirmed");
 
 export const tokenText = (n: number) => (n < 20 ? "< 20" : `~${n}`);
-/** An Engine that reports no token count shows the source alone. */
-export const skillMeta = (s: SkillRow) => (s.tokens === undefined ? s.source : t("session.skills.meta", { source: s.source, tokens: tokenText(s.tokens) }));
+/** A CLI-managed row (`kind`) shows its description next to the source; otherwise an Engine that reports no token count shows the source alone. */
+export const skillMeta = (s: SkillRow) =>
+  s.kind
+    ? s.description
+      ? t("session.skills.metaWithDescription", { source: s.source, description: s.description })
+      : s.source
+    : s.tokens === undefined
+      ? s.source
+      : t("session.skills.meta", { source: s.source, tokens: tokenText(s.tokens) });
 
 /** `command`: the picker's command; `skill`: its get_skills_dialog row. Inert rows have no command. */
 export type Row = { id: string; label: string; description: string; command?: SlashCommand; skill?: SkillRow };
