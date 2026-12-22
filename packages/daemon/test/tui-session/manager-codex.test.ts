@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
@@ -555,6 +555,53 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
       parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "terminal codex prompt" }), expect.objectContaining({ type: "tool_call", tool: "Bash" })]),
     });
     expect(await s.manager.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
+  });
+
+  it("answers the session-scoped context query from the Codex reader cache without transcript parts, and follows turns and compaction", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    // No rollout yet: no usage data.
+    expect(await s.manager.context(session.id)).toEqual({});
+    const usage = (usage: Record<string, number>) =>
+      JSON.stringify({ timestamp: "2026-12-18T11:00:05.000Z", ordinal: 8, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: usage, model_context_window: 10000 } } });
+    const file = writeRolloutAt(s.codexHome, "00-05-00", cliId, [
+      ...rolloutLines(cliId, s.cwd, "context prompt"),
+      JSON.stringify({ timestamp: "2026-12-18T11:00:04.000Z", ordinal: 7, type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", model_context_window: 10000 } }),
+      usage({ input_tokens: 900, cached_input_tokens: 400, output_tokens: 150, reasoning_output_tokens: 25, total_tokens: 1050 }),
+    ]);
+    const before = statSync(file);
+    const first = await s.manager.context(session.id);
+    expect(first).toEqual({
+      contextUsage: expect.objectContaining({
+        totalTokens: 1050,
+        maxTokens: 10000,
+        percentage: 11,
+        breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+      }),
+    });
+    expect(first).not.toHaveProperty("parts");
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
+
+    // A new turn's usage replaces it; compaction keeps the last usage until the next usage row arrives.
+    appendFileSync(file, usage({ input_tokens: 3000, output_tokens: 200, total_tokens: 3200 }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 3200, percentage: 32, breakdown: { inputTokens: 3000, outputTokens: 200 } } });
+    appendFileSync(file, JSON.stringify({ timestamp: "2026-12-18T11:00:07.000Z", ordinal: 10, type: "compacted", payload: { message: "summary", window_id: "window-1" } }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 3200 } });
+    appendFileSync(file, usage({ input_tokens: 500, output_tokens: 50, total_tokens: 550 }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 550, percentage: 6 } });
+
+    // External Codex row by cwd; without cwd it is session_not_found like the transcript.
+    const ext = "eeeeeeee-1111-2222-3333-444444444444";
+    writeRolloutAt(s.codexHome, "00-06-00", ext, [
+      ...rolloutLines(ext, s.cwd, "external context"),
+      JSON.stringify({ timestamp: "2026-12-18T11:00:04.000Z", ordinal: 7, type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", model_context_window: 10000 } }),
+      usage({ input_tokens: 100, output_tokens: 10, total_tokens: 110 }),
+    ]);
+    expect(await s.manager.context(ext, s.cwd)).toMatchObject({ contextUsage: { totalTokens: 110, percentage: 1 } });
+    expect(await s.manager.context(ext)).toMatchObject({ code: "session_not_found" });
   });
 });
 

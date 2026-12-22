@@ -1,7 +1,7 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { CLI_CAPABILITY_KEYS, CLI_NAMES, type CliCapabilities } from "../src/cli.ts";
-import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ListResult, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings } from "../src/wire.ts";
+import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ListResult, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings, type TuiContextResult } from "../src/wire.ts";
 
 // The TUI wire surface (ticket #4, DESIGN section 4.2): the numbers below are the protocol constants the daemon and the web
 // must agree on; the message shapes themselves are pinned by the daemon typecheck (areas.ts satisfies Handlers<DispatchedType>).
@@ -17,6 +17,29 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     const remove: ClientMessage = { reqId: "5", type: "tui.delete", sessionId: "s" };
     expect([rename.type, remove.type]).toEqual(["tui.rename", "tui.delete"]);
     expect(rename.name).toBe("Notes");
+  });
+
+  it("carries tui.context and the optional ContextUsage token breakdown", () => {
+    const ctx: ClientMessage = { reqId: "9", type: "tui.context", sessionId: "s" };
+    const external: ClientMessage = { reqId: "10", type: "tui.context", sessionId: "e", cwd: "/p" };
+    const result: TuiContextResult = {
+      contextUsage: {
+        totalTokens: 1050,
+        maxTokens: 10000,
+        percentage: 11,
+        categories: [
+          { name: "Used", tokens: 1050, kind: "used" },
+          { name: "Free", tokens: 8950, kind: "free" },
+        ],
+        breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+      },
+    };
+    expect([ctx.type, external.type]).toEqual(["tui.context", "tui.context"]);
+    expect(external).toMatchObject({ cwd: "/p" });
+    expect(result.contextUsage?.breakdown).toEqual({ inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 });
+    // Additive: an older daemon or a CLI without usage answers an empty result, and the breakdown fields are optional.
+    expect(({} as TuiContextResult).contextUsage).toBeUndefined();
+    expect(result.contextUsage?.breakdown).not.toHaveProperty("totalTokens");
   });
 
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {

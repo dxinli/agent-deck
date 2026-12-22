@@ -4,7 +4,7 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
-import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
 import { CLI_CAPABILITY_KEYS } from "@claude-ui/protocol";
 
 /** One adapter failure as the wire sees it (the manager answers it directly). */
@@ -157,6 +157,8 @@ export type CliTranscriptMedia = { mime: string; base64: string };
 export type CliTranscriptReader = {
   /** The newest page, or the page before `before` with the oldest part id the client holds. Throws `bad_request`. */
   page(ref: CliTranscriptRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** The newest context window usage of the conversation from the reader's cache (no transcript parts); undefined when it reports none. */
+  context?(ref: CliTranscriptRef): Promise<ContextUsage | undefined>;
   /** One image payload of a part; undefined when absent. */
   media(ref: CliTranscriptRef, partId: string, index: number): Promise<CliTranscriptMedia | undefined>;
   /** The derived title, or undefined. */

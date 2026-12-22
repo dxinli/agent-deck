@@ -1,12 +1,14 @@
 <script lang="ts">
-  import type { SessionInfo } from "@claude-ui/protocol";
+  import type { ContextUsage, SessionInfo } from "@claude-ui/protocol";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import { gapReason } from "@web/cli-capabilities.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
   import CliMarker from "@/components/app/cli-marker.svelte";
   import CliCapabilityGaps from "@/components/app/cli-capability-gaps.svelte";
   import SessionMenu from "@/components/app/session-actions-session-menu.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
+  import ContextMeter from "./context-meter.svelte";
 
   /** The TUI Session's header (DESIGN section 11): the row title, the cwd, the base state only when it needs attention
    *  (Running / Needs input / Closed; idle is the CLI at its prompt, and the terminal itself shows it), a stale-status
@@ -30,8 +32,11 @@
     onAction?: (a: SessionAction) => void;
     /** A terminal CLI outside claude-ui runs this conversation: read-only here, no lifecycle actions. */
     external?: boolean;
+    /** The Session's latest context window usage (tui.context); absent hides the meter. */
+    contextUsage?: ContextUsage;
   }
-  let { session, title, state, hooks, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false }: Props = $props();
+  let { session, title, state, hooks, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false, contextUsage }: Props = $props();
+  const contextMeterGap = $derived(gapReason(session.capabilities, "contextMeter"));
 </script>
 
 <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4" data-testid="tui-session-header">
@@ -56,6 +61,9 @@
     <span class="min-w-0 truncate text-xs text-destructive" title={error} data-testid="tui-session-error">{error}</span>
   {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1">
+    {#if contextUsage && !contextMeterGap}
+      <ContextMeter context={contextUsage} />
+    {/if}
     {#if onToggleTranscript && !external}
       <!-- A control, not a status pill: the border and the icon keep it apart from the state. -->
       <button

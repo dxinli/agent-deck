@@ -235,6 +235,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  claude-ui record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
    *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
+  /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
+   *  without sending transcript parts (`cwd` addresses an external terminal conversation, like `tui.transcript`).
+   *  Reply TuiContextResult. Errors: `session_not_found` (unknown session, or external without `cwd`). */
+  | { type: "tui.context"; sessionId: string; cwd?: string }
   /** The pasted image of one `[Image #N]` placeholder of a TUI Session's terminal: the Claude CLI's own paste file of this
    *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), served through `/media`. Works
    *  for images still in the input line and those already sent (no transcript read). Reply TuiImageResult. Errors:
@@ -783,6 +787,9 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
  *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
 export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+/** tui.context: the newest `ContextUsage` of the conversation, absent when the CLI reports none (or the reader has no usage source).
+ *  Additive query: an older daemon answers `unknown_type`, and the UI hides the header meter. */
+export type TuiContextResult = { contextUsage?: ContextUsage };
 /** tui.image: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.image. */
 export type TuiImageResult = FsMediaResult;
 /** tui.transcriptMedia: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.transcriptMedia. */

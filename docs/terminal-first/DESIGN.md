@@ -75,7 +75,7 @@ type SessionInfo = {
 ```
 
 - 删除字段：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator`/`coordinatorId`/`workerName`、`archived`；`tuiState` 并入 `state`（保留 `exited`）；`externalTui` 更名为 `external`。不再有 `kind` 字段或 `transcript-kinds.json`。GH-50 新增通用 `cli` 与 CLI 能力标记 `capabilities`（键只来自 adapter 支持表）。
-- 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
+- 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；`tui.context` 单独返回某个 Session 对话的最新 `ContextUsage`（无 `parts`，从 adapter reader 缓存读取），供 TUI Session header 与 Transcript 面板共用。实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
 
 ### 4.2 消息
 
@@ -88,6 +88,7 @@ type SessionInfo = {
 { type: "tui.detach"; sessionId }
 { type: "tui.restart" | "tui.close" | "tui.rename" | "tui.delete"; ... }
 { type: "tui.transcript"; sessionId; cwd?; before?; limit? }
+{ type: "tui.context"; sessionId; cwd? }
 { type: "tui.image"; sessionId; n }
 { type: "session.list" } // 唯一列表：TUI 记录 + 外部终端对话
 // 复用 terminal.input / terminal.resize / terminal.close
@@ -378,7 +379,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
   - **commitMessage**：Project 生效 CLI 为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，最后消息写临时 `--output-last-message` 文件）；Claude alias（默认 `haiku`）不传给 `--model`，让 Codex 用自己的默认模型。
   - **interactiveCommands**：由 Codex 自己的 TUI slash 命令提供（与 Claude 的 TUI 命令同层），TUI-only 前端无额外控件。
   - **imagePaste**：TUI pane 的粘贴/拖放上传本地路径并输入终端（Codex TUI 识别本地图片路径）；`[Image #N]` 预览仅 Claude 有对应临时文件。
-  - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window`）解析为 `tui.transcript` 结果上的 `contextUsage`，Transcript 面板标题栏显示环形上下文仪表（悬停/aria-label 列出已用与窗口 token 数）。
+  - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window` 与可选 `cached_input_tokens`/`reasoning_output_tokens`）解析为 `contextUsage`（可选 `breakdown` 分列 input/output/cached input/reasoning；后两者是子集，不改变总数），由 Session 级轻量查询 `tui.context` 从 adapter reader 缓存提供给 TUI Session header 与 Transcript 面板共用（面板仍是旧 daemon 的唯一来源），仅在 pane 可见/连接时按 Session 查询，随 `transcript.changed`（新回合、压缩、`/clear`）刷新；无可用用量时仪表隐藏，悬停/aria-label 列出已用与窗口 token 数及 breakdown。
 - **Capability gap UI（GH-54）**：UI 只读能力标记（`session.capabilities` 与 `session.list.cliCapabilities`），不按 CLI 名分支；任何 CLI 适配器将来若把某能力标为 unsupported，控件仍按能力隐藏或禁用并显示原因（账号切换按项目生效 CLI 判定、配置对话框禁用相应 palette 行、Generate 禁用并显示原因、TUI pane 不接受粘贴/拖放、`interactiveCommands`/`contextMeter` 列在 Session header、新会话启动块与 Settings › New sessions 的 gap 说明中）。Codex 适配器现在全部 supported，因此真实 Codex Session 不再显示 gap 提示。
 - **默认 CLI 设置**：全局 `sessions.defaultCli`（默认 `claude`）；Project 覆盖 `cli`。新会话启动块提供 CLI 选择并发送解析后的默认值；Settings 与 Project settings 提供对应行。
 - **外围功能**：commit message 改一次性 `claude -p`（保留 instruction 全局+项目、model 默认 haiku；删 engine/OpenCode model/warm）；Claude 账号通过 TUI 启动环境注入；MCP/plugins/skills/marketplace 对话框保留，改用自写最小 CLI control 通道或 CLI 子命令；删除 usage ring/plan usage。

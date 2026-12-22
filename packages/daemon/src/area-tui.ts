@@ -79,6 +79,12 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       if ("code" in result) return r.fail(result.code, result.message);
       return r.reply(result);
     },
+    /** The newest context window usage of the Session, from the adapter reader's cache (no transcript parts). */
+    "tui.context": async (msg, r) => {
+      const result = await tui.context(msg.sessionId, msg.cwd);
+      if ("code" in result) return r.fail(result.code, result.message);
+      return r.reply(result);
+    },
     /** The pasted image of a `[Image #N]` placeholder: the manager resolves the CLI's file of this session and N; the
      *  media nonce serves it like fs.media. A missing file is `not_found`; the client treats any failure as no preview. */
     "tui.image": async (msg, r) => {

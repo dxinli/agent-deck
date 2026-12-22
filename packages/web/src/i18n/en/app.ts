@@ -1027,6 +1027,10 @@ export default {
   // CLI capability gaps (GH-54): Claude-only controls hidden or disabled for a CLI whose support table lacks them.
   "tui.contextMeter.label": "Context {percent}%",
   "tui.contextMeter.title": "Context window: {used} of {max} tokens ({percent}%)",
+  "tui.contextMeter.input": "Input {tokens}",
+  "tui.contextMeter.output": "Output {tokens}",
+  "tui.contextMeter.cachedInput": "Cached input {tokens}",
+  "tui.contextMeter.reasoning": "Reasoning {tokens}",
   "tui.capabilityGaps": "Not available with {cli}",
   "tui.capabilityGap.accountSwitch": "Claude account switching",
   "tui.capabilityGap.configDialogs": "Claude configuration dialogs (MCP, plugins, skills)",
