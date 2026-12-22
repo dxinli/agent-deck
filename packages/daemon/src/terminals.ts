@@ -38,11 +38,48 @@ const RETRY_MS = 10;
 
 /** `backlog`: bytes the listener's connection has not sent yet (ws bufferedAmount). */
 type Listener = { output: (data: string) => void; exit: (exitCode: number) => void; backlog?: () => number };
+/** Small chunks merge into one (V8 concatenation is cheap); this caps one chunk's length before a new one starts. */
+const SCROLLBACK_CHUNK_CHARS = 4096;
+/**
+ * Bounded terminal scrollback: chunks are appended and old ones dropped in O(1) from a head cursor, and joined only on
+ * attach. The old `buffer + data` / `trimScrollback` round-trip per output event kept a sliced rope of the history and
+ * re-found the cut on every chunk; this keeps at most `cap` + one chunk alive and copies once per attach.
+ */
+class Scrollback {
+  private chunks: string[] = [];
+  private head = 0;
+  private length = 0;
+  constructor(private readonly cap = BUFFER_CHARS) {}
+  append(data: string) {
+    if (!data) return;
+    const last = this.chunks.length > this.head ? this.chunks[this.chunks.length - 1]! : undefined;
+    if (last !== undefined && last.length + data.length <= SCROLLBACK_CHUNK_CHARS) this.chunks[this.chunks.length - 1] = last + data;
+    else this.chunks.push(data);
+    this.length += data.length;
+    // Drop whole oldest chunks while at least `cap` chars stay (a single chunk may be larger; the attach-time trim cuts
+    // it at a safe newline/ESC boundary).
+    while (this.head < this.chunks.length && this.length - this.chunks[this.head]!.length >= this.cap) {
+      this.length -= this.chunks[this.head]!.length;
+      this.chunks[this.head++] = ""; // release the dropped chunk
+    }
+    if (this.head > 0 && (this.head >= 64 || this.head * 2 >= this.chunks.length)) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
+    }
+  }
+  /** The newest `cap` chars, cut at a safe boundary (same rule as trimScrollback). */
+  toString(): string {
+    if (this.length === 0) return "";
+    const live = this.head === 0 ? this.chunks : this.chunks.slice(this.head);
+    const text = live.length === 1 ? live[0]! : live.join("");
+    return trimScrollback(text, this.cap);
+  }
+}
 type Terminal = TerminalInfo & {
   cwd: string;
   owner: object;
   pty: IPty;
-  buffer: string;
+  buffer: Scrollback;
   listeners: Set<Listener>;
   paused?: NodeJS.Timeout;
   /** The PTY master's fd number. */
@@ -50,6 +87,7 @@ type Terminal = TerminalInfo & {
   /** node-pty's read stream on `fd`: the only thing that closes it. Windows: the output socket. */
   socket: { destroyed: boolean; on?: (event: "error", listener: (err: NodeJS.ErrnoException) => void) => unknown };
   pending: Buffer[];
+  pendingBytes?: number;
   retry?: NodeJS.Timeout;
   /** Windows: node-pty's ConPTY input pipe socket (a net.Socket): its 'error' event, its queued size, and destroy on exit. */
   input?: EventEmitter & { writableLength?: number; destroy?: () => void };
@@ -70,7 +108,14 @@ type Terminal = TerminalInfo & {
 };
 
 /** The PTY master the input queue and the open guard work on (the terminal panel's terminals and a TUI Session's Attach PTY share it). */
-export type PtyMaster = { fd: number; socket: { destroyed: boolean }; pending: Buffer[]; retry?: NodeJS.Timeout };
+export type PtyMaster = { fd: number; socket: { destroyed: boolean }; pending: Buffer[]; retry?: NodeJS.Timeout; /** Queued bytes, kept in step with `pending` when present (avoids summing the queue on every write). */ pendingBytes?: number };
+/** Bytes queued for `t`'s PTY, from the running counter when kept, else summed (a hand-built test master). */
+export const queuedBytes = (t: PtyMaster): number => {
+  if (t.pendingBytes !== undefined) return t.pendingBytes;
+  let n = 0;
+  for (const b of t.pending) n += b.length;
+  return n;
+};
 /**
  * True while `t.fd` is still this PTY's master. node-pty closes the master only by destroying its read stream, and
  * `destroy()` sets `destroyed` in the same synchronous call that closes the fd (uv_close of a stream closes it at once),
@@ -96,13 +141,21 @@ export function flush(
 ) {
   t.retry = undefined;
   while (t.pending.length) {
-    if (!open(t)) return !(t.pending.length = 0);
+    if (!open(t)) {
+      t.pending.length = 0;
+      t.pendingBytes = 0;
+      return false;
+    }
     const chunk = t.pending[0]!;
     let n: number;
     try {
       n = write(t.fd, chunk);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EAGAIN") return !(t.pending.length = 0);
+      if ((err as NodeJS.ErrnoException).code !== "EAGAIN") {
+        t.pending.length = 0;
+        t.pendingBytes = 0;
+        return false;
+      }
       t.retry = schedule(() => flush(t, write, schedule), RETRY_MS);
       return true;
     }
@@ -111,15 +164,22 @@ export function flush(
       t.retry = schedule(() => flush(t, write, schedule), RETRY_MS);
       return true;
     }
-    if (n < chunk.length) t.pending[0] = chunk.subarray(n);
-    else t.pending.shift();
+    if (n < chunk.length) {
+      t.pending[0] = chunk.subarray(n);
+      if (t.pendingBytes !== undefined) t.pendingBytes -= n;
+    } else {
+      t.pending.shift();
+      if (t.pendingBytes !== undefined) t.pendingBytes -= chunk.length;
+    }
   }
+  t.pendingBytes = 0;
   return true;
 }
 
 export function stop(t: PtyMaster) {
   clearTimeout(t.retry);
   t.pending.length = 0;
+  t.pendingBytes = 0;
 }
 
 /** The daemon's own settings (PORT, CLAUDE_UI_*) stay out of the shell: `npm start` there must not bind the daemon's port. The rest is the user's env, like a VS Code terminal. */
@@ -269,7 +329,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
       cwd,
       owner,
       pty,
-      buffer: "",
+      buffer: new Scrollback(),
       listeners: new Set(),
       fd,
       socket,
@@ -300,7 +360,14 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
           }
       },
     };
-    const backlog = () => Math.max(0, ...[...t.listeners].map((l) => l.backlog?.() ?? 0));
+    const backlog = () => {
+      let max = 0;
+      for (const l of t.listeners) {
+        const b = l.backlog?.() ?? 0;
+        if (b > max) max = b;
+      }
+      return max;
+    };
     pty.onData((data) => {
       // node-pty flushes its deferred input into the input socket in this same 'data' emit, right after this listener,
       // so from now on `input.writableLength` counts it. Recheck on a node-pty upgrade (`_defer` in windowsTerminal.js).
@@ -308,7 +375,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
         t.ready = true;
         t.early = 0;
       }
-      t.buffer = trimScrollback(t.buffer + data);
+      t.buffer.append(data);
       t.listeners.forEach((l) => l.output(data));
       // A slow connection: stop reading the shell's output (it blocks on a full PTY) until the socket drained.
       if (t.paused || backlog() <= PAUSE_BYTES) return;
@@ -475,7 +542,9 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
         if (!t.ready) t.early += chunk.length;
         return;
       }
-      if (t.pending.reduce((sum, b) => sum + b.length, chunk.length) > MAX_PENDING_INPUT_BYTES) return "input_backlog";
+      const queued = queuedBytes(t);
+      if (queued + chunk.length > MAX_PENDING_INPUT_BYTES) return "input_backlog";
+      t.pendingBytes = queued + chunk.length;
       t.pending.push(chunk);
       if (t.pending.length === 1 && !flush(t)) return "write_failed";
     },
@@ -488,7 +557,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
     /** Returns the scrollback and the detach function. */
     attach(t: Terminal, l: Listener) {
       t.listeners.add(l);
-      return { buffer: t.buffer, detach: () => void t.listeners.delete(l) };
+      return { buffer: t.buffer.toString(), detach: () => void t.listeners.delete(l) };
     },
   };
 }

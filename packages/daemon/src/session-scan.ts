@@ -3,21 +3,24 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { TranscriptInfo } from "./transcript-reader.ts";
+import { mapLimit } from "./map-limit.ts";
 
 export type TranscriptStamp = ReadonlyMap<string, string> | undefined;
+
+/** Project folders a stamp walk reads at once (one round trip instead of one per folder). */
+const STAMP_WALK_LIMIT = 16;
 
 /** `size:mtime` of every transcript under `projectsDir` by `<project dir>/<file>`, read without blocking the event loop; undefined when unreadable. */
 export async function transcriptStamp(projectsDir: string): Promise<TranscriptStamp> {
   try {
-    const parts = new Map<string, string>();
-    for (const dir of (await readdir(projectsDir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (!dir.isDirectory()) continue;
+    const dirs = (await readdir(projectsDir, { withFileTypes: true })).filter((d) => d.isDirectory());
+    const groups = await mapLimit(dirs, STAMP_WALK_LIMIT, async (dir) => {
       const path = join(projectsDir, dir.name);
-      const names = (await readdir(path).catch(() => [] as string[])).filter((f) => f.endsWith(".jsonl")).sort();
+      const names = (await readdir(path).catch(() => [] as string[])).filter((f) => f.endsWith(".jsonl"));
       const stats = await Promise.all(names.map((f) => stat(join(path, f)).catch(() => undefined)));
-      names.forEach((f, i) => stats[i] && parts.set(`${dir.name}/${f}`, `${stats[i].size}:${stats[i].mtimeMs}`));
-    }
-    return parts;
+      return names.flatMap((f, i): [string, string][] => (stats[i] ? [[`${dir.name}/${f}`, `${stats[i].size}:${stats[i].mtimeMs}`]] : []));
+    });
+    return new Map(groups.flat());
   } catch {
     return undefined;
   }
@@ -102,21 +105,6 @@ export async function lastEntryTime(file: string, tailBytes: number): Promise<{ 
   }
 }
 
-/** `fn` over `items`, at most `limit` at a time. */
-export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i]!);
-      }
-    }),
-  );
-  return out;
-}
-
 export type Scanned = TranscriptInfo[];
 
 /** Tail bytes the metadata probe reads inside a transcript (`listSessions`, `getSessionInfo`). */
@@ -154,21 +142,22 @@ export async function patchScan(
   last: { stamp: ReadonlyMap<string, string>; result: Scanned },
   stamp: ReadonlyMap<string, string>,
   projectsDir: string,
-  getSessionInfo: (id: string) => Promise<TranscriptInfo | undefined>,
+  getSessionInfo: (id: string, file?: string) => Promise<TranscriptInfo | undefined>,
 ): Promise<Scanned | undefined> {
   const idOf = (file: string) => file.slice(file.lastIndexOf("/") + 1, -".jsonl".length);
-  const count = new Map<string, number>();
-  for (const f of stamp.keys()) count.set(idOf(f), (count.get(idOf(f)) ?? 0) + 1);
   const touched = [...stamp].filter(([f, v]) => last.stamp.get(f) !== v).map(([f]) => f);
   const removed = [...last.stamp.keys()].filter((f) => !stamp.has(f));
   if (!touched.length && !removed.length) return last.result;
   if (touched.length > PATCH_LIMIT) return undefined;
+  const count = new Map<string, number>();
+  for (const f of stamp.keys()) count.set(idOf(f), (count.get(idOf(f)) ?? 0) + 1);
   if (touched.some((f) => count.get(idOf(f)) !== 1) || removed.some((f) => count.has(idOf(f)))) return undefined;
   const reads = await mapLimit(touched, 8, async (f) => {
     const id = idOf(f);
+    const full = join(projectsDir, f);
     const [info, continued] = await Promise.all([
-      getSessionInfo(id).then((i) => ({ i }), () => undefined),
-      tailIncludes(join(projectsDir, f), '"type":"continued-in"'),
+      getSessionInfo(id, full).then((i) => ({ i }), () => undefined),
+      tailIncludes(full, '"type":"continued-in"'),
     ]);
     return { id, info: info?.i, failed: !info, continued };
   });

@@ -88,11 +88,17 @@ export function splitFrames(buf: Buffer, maxRaw: number): Buffer[] {
   return frames;
 }
 
+const EMPTY = Buffer.alloc(0);
+/** Dropped head slots compact once this many accumulate (keeps array growth bounded without shifting per append). */
+const COMPACT_AT = 64;
+
 /** The Live Output ring (DESIGN section 8): bounded at `cap` bytes (default 1 MiB), replayed on every attach. */
 export class TuiRingBuffer {
   // Chunks, not one growing Buffer: at the cap the old append copied 1 MiB on every FIFO poll (200/s) just to drop a
-  // few hundred bytes. Appends are O(1) plus the copy of the new chunk; `snapshot` concatenates once, on attach.
+  // few hundred bytes. A head cursor drops old chunks in O(1) and compacts only once a batch of them is dead; `snapshot`
+  // concatenates once, on attach.
   private parts: Buffer[] = [];
+  private head = 0;
   private size = 0;
   constructor(readonly cap = 1024 * 1024) {}
   /** Appends `chunk`, trimming the overflow at a safe boundary. The bytes are copied: the FIFO reader reuses its buffer. */
@@ -100,26 +106,34 @@ export class TuiRingBuffer {
     if (!chunk.length) return;
     this.parts.push(Buffer.from(chunk));
     this.size += chunk.length;
-    while (this.size > this.cap && this.parts.length) {
-      const head = this.parts[0]!;
+    while (this.size > this.cap && this.head < this.parts.length) {
+      const head = this.parts[this.head]!;
       const over = this.size - this.cap;
       if (head.length <= over) {
-        this.parts.shift();
+        this.parts[this.head] = EMPTY;
+        this.head++;
         this.size -= head.length;
       } else {
         // Keep the newest bytes of the head, cut where no escape sequence or code point is split; a safe cut may drop a
         // little more than `over`, which is fine (the ring is a cap, not an exact window).
         const kept = safeTrimStart(head, head.length - over);
         this.size -= head.length - kept.length;
-        if (kept.length) this.parts[0] = kept;
-        else this.parts.shift();
+        if (kept.length) this.parts[this.head] = kept;
+        else (this.parts[this.head] = EMPTY), this.head++;
       }
     }
+    if (this.head > 0 && (this.head >= COMPACT_AT || this.head * 2 >= this.parts.length)) this.compact();
+  }
+  /** Drops the dead prefix; releases dropped chunk references and bounds the array length. */
+  private compact() {
+    this.parts = this.parts.slice(this.head);
+    this.head = 0;
   }
   /** The buffered bytes (empty when nothing was captured yet); the concatenation happens here, not on every append. */
   snapshot(): Buffer {
-    if (this.parts.length === 0) return Buffer.alloc(0);
-    if (this.parts.length === 1) return this.parts[0]!;
-    return Buffer.concat(this.parts, this.size);
+    const live = this.parts.length - this.head;
+    if (live <= 0) return EMPTY;
+    if (live === 1) return this.parts[this.head]!;
+    return Buffer.concat(this.parts.slice(this.head), this.size);
   }
 }

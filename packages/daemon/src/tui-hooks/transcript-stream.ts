@@ -78,12 +78,25 @@ export function createJsonlLineSource(o: JsonlLineSourceOptions) {
   const maxLine = o.maxLineBytes;
   let pos = o.start ?? 0;
   let committed = pos;
-  let pending: Buffer | undefined;
+  /** A line spanning chunks is kept as its copied pieces and joined once at its newline (repeated Buffer.concat per chunk
+   *  copied the growing prefix quadratically for large lines such as inline base64 images). */
+  let pending: Buffer[] | undefined;
+  let pendingLen = 0;
   let pendingStart = pos;
   let skipping = false;
   let stopped = false;
   let t = performance.now();
   let clocked = 0;
+  const takePending = (tail?: Buffer): Buffer | undefined => {
+    if (!pending) return tail && tail.length ? tail : undefined;
+    if (!tail || !tail.length) return pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingLen);
+    return Buffer.concat([...pending, tail], pendingLen + tail.length);
+  };
+  const resetPending = () => {
+    pending = undefined;
+    pendingLen = 0;
+    skipping = false;
+  };
   const emit = (line: Buffer, start: number, end: number): boolean => {
     const parsed = parseJsonlLine(line);
     if (!parsed.ok) return false;
@@ -114,14 +127,17 @@ export function createJsonlLineSource(o: JsonlLineSourceOptions) {
         if (nl < 0) {
           if (!skipping) {
             const part = chunk.subarray(cursor, chunk.length);
-            if (pending) {
-              if (maxLine !== undefined && pending.length + part.length > maxLine) {
-                pending = undefined;
-                skipping = true;
-              } else pending = Buffer.concat([pending, part]);
+            if (maxLine !== undefined && pendingLen + part.length > maxLine) {
+              pending = undefined;
+              pendingLen = 0;
+              skipping = true;
             } else {
-              pending = Buffer.from(part);
-              pendingStart = chunkStart + cursor;
+              if (!pending) {
+                pending = [];
+                pendingStart = chunkStart + cursor;
+              }
+              pending.push(Buffer.from(part));
+              pendingLen += part.length;
             }
           }
           break;
@@ -129,13 +145,12 @@ export function createJsonlLineSource(o: JsonlLineSourceOptions) {
         const lineStart = pending ? pendingStart : chunkStart + cursor;
         let line: Buffer | undefined;
         if (!skipping) {
-          line = pending ? Buffer.concat([pending, chunk.subarray(cursor, nl)]) : chunk.subarray(cursor, nl);
-          if (maxLine !== undefined && line.length > maxLine) line = undefined;
+          line = takePending(chunk.subarray(cursor, nl));
+          if (line && maxLine !== undefined && line.length > maxLine) line = undefined;
         }
-        pending = undefined;
-        skipping = false;
+        resetPending();
         committed = chunkStart + nl + 1;
-        if (line && emit(line, lineStart, committed)) return true;
+        if (line && line.length && emit(line, lineStart, committed)) return true;
         cursor = nl + 1;
         if (sliceMs > 0 && ++clocked >= CLOCK_EVERY) {
           clocked = 0;
@@ -150,8 +165,8 @@ export function createJsonlLineSource(o: JsonlLineSourceOptions) {
     /** Handles a final row without a trailing newline; call once after the last chunk. */
     finish(): { trailingRow: boolean; stopped: boolean } {
       let trailingRow = false;
-      if (!stopped && pending && pending.length && !skipping && (maxLine === undefined || pending.length <= maxLine)) {
-        trailingRow = emit(pending, pendingStart, pos);
+      if (!stopped && pending && pendingLen && !skipping && (maxLine === undefined || pendingLen <= maxLine)) {
+        trailingRow = emit(takePending()!, pendingStart, pos);
         if (stopped) trailingRow = false;
       }
       return { trailingRow: trailingRow && !stopped, stopped };

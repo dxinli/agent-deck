@@ -148,6 +148,15 @@
     for (let x = 0; x < tm.cols; x++) s += line.getCell(x)?.getChars() ?? "";
     return s.trimEnd();
   };
+  const IMAGE_MARKER = "[Image #";
+  /** Fast row prefilter: a marker's cells are printable ASCII, so a row whose text has no `[Image #` cannot hold one.
+   *  Scanning every cell of every row on every render was thousands of getCell calls per frame during streaming. */
+  const rowMayHaveImage = (tm: Terminal, y: number): boolean => {
+    const line = tm.buffer.active.getLine(y);
+    if (!line) return false;
+    const t = line as unknown as { translateToString?: (trim?: boolean) => string };
+    return typeof t.translateToString === "function" ? t.translateToString(true).includes(IMAGE_MARKER) : true;
+  };
   /** The line as cell columns (`imageLineFromCells`): a wide character before `[Image #N]` must not shift its box left. */
   const imageLine = (tm: Terminal, y: number): string => {
     const line = tm.buffer.active.getLine(y);
@@ -167,6 +176,7 @@
   const markerOccurrence = (tm: Terminal, y: number, link: TerminalImageLink): number => {
     let occurrence = 0;
     for (let lineY = 0; lineY <= y; lineY++) {
+      if (!rowMayHaveImage(tm, lineY)) continue;
       for (const other of imageLinksOnLine(imageLine(tm, lineY))) {
         if (other.n !== link.n) continue;
         if (lineY === y && other.start === link.start && other.end === link.end) return occurrence;
@@ -187,6 +197,7 @@
     const viewportY = tm.buffer.active.viewportY;
     for (let row = 0; row < tm.rows; row++) {
       const y = viewportY + row;
+      if (!rowMayHaveImage(tm, y)) continue;
       for (const link of imageLinksOnLine(imageLine(tm, y))) found.push({ row, y, link });
     }
     if (!found.length) {
@@ -232,6 +243,7 @@
     const row = Math.floor(((clientY - screen.top) / screen.height) * tm.rows);
     if (col < 0 || col >= tm.cols || row < 0 || row >= tm.rows) return undefined;
     const y = tm.buffer.active.viewportY + row;
+    if (!rowMayHaveImage(tm, y)) return undefined;
     const link = imageLinkAt(imageLine(tm, y), col);
     if (!link) return undefined;
     const cw = screen.width / tm.cols;

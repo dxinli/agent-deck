@@ -92,27 +92,35 @@ export async function parseJsonl(buf: Buffer, end = buf.length, sliceMs = PARSE_
 /** One parsed line and the offset of its first byte in the file. */
 export type ParsedLine = { entry: unknown; start: number };
 
+/** Lines between clock reads inside the parse loop (performance.now() is not free). */
+const CLOCK_EVERY = 16;
+
 /** `parseJsonl` with each line's start offset, added to `base` (the file offset `buf` was read from). */
 async function parseJsonlAt(buf: Buffer, end: number, sliceMs: number, base = 0): Promise<ParsedLine[]> {
   const out: ParsedLine[] = [];
   let start = 0;
   let t = performance.now();
+  let lines = 0;
   while (start < end) {
     let nl = buf.indexOf(10, start);
     if (nl < 0 || nl > end) nl = end;
-    const text = buf.toString("utf8", start, nl);
     const at = start;
     start = nl + 1;
-    if (text.trim()) {
+    // A blank line has nothing to parse; whitespace-only lines fail JSON.parse as well (no trim copy per line).
+    if (nl > at) {
+      const text = buf.toString("utf8", at, nl);
       try {
         out.push({ entry: JSON.parse(text), start: base + at });
       } catch {
         // Not JSON, or a line cut by a concurrent write.
       }
     }
-    if (performance.now() - t > sliceMs) {
-      await new Promise<void>((r) => setImmediate(r));
-      t = performance.now();
+    if (++lines >= CLOCK_EVERY) {
+      lines = 0;
+      if (performance.now() - t > sliceMs) {
+        await new Promise<void>((r) => setImmediate(r));
+        t = performance.now();
+      }
     }
   }
   return out;

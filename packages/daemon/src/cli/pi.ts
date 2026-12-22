@@ -176,6 +176,12 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const listModelsRun = o.listModelsRun ?? ((bin: string, args: string[], runEnv?: NodeJS.ProcessEnv) => runBinary(bin, args, PI_LIST_MODELS_TIMEOUT_MS, runEnv));
   const headerCache = new Map<string, { mtimeMs: number; size: number; header: ReturnType<typeof piSessionHeader> }>();
   const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
+  /** Both caches are keyed by file version; bound them so a daemon seeing many sessions does not keep every metadata row. */
+  const META_CACHE_MAX = 2048;
+  const remember = <K, V>(map: Map<K, V>, key: K, value: V) => {
+    map.set(key, value);
+    while (map.size > META_CACHE_MAX) map.delete(map.keys().next().value!);
+  };
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
   /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
   const leafHints = new Map<string, PiLeafHint & { file: string }>();
@@ -211,7 +217,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     const cached = headerCache.get(file);
     if (cached && cached.mtimeMs === s.mtimeMs && cached.size === s.size) return cached.header;
     const header = piSessionHeader(file);
-    headerCache.set(file, { ...s, header });
+    remember(headerCache, file, { ...s, header });
     return header;
   };
 
@@ -378,7 +384,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     const cached = metaCache.get(file);
     if (cached && cached.stamp === stamp) return cached.meta;
     const meta = await readPiMeta(file);
-    metaCache.set(file, { stamp, meta });
+    remember(metaCache, file, { stamp, meta });
     return meta;
   };
 

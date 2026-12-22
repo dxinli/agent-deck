@@ -10,10 +10,8 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import {
   MEDIA_INLINE_MAX,
-  omitMedia,
   omittedImage,
   parseOmitted,
-  TUI_TRANSCRIPT_IMAGE_BUDGET,
   TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
@@ -25,6 +23,8 @@ import {
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { streamJsonl } from "./tui-hooks/transcript-stream.ts";
 import { isObj } from "./pi-util.ts";
+import { PartWindow, TargetParts, windowPage, type Sink } from "./transcript-parts.ts";
+import { compactMedia, dataUrlOf, trimPage } from "./transcript-media.ts";
 
 const TITLE_MAX = 80;
 /** Cap of the first-prompt excerpt the session list and title fallback carry. */
@@ -120,39 +120,6 @@ function toolResultOutput(content: unknown, env: ImageEnv): unknown {
   return out;
 }
 
-const dataUrlOf = (src: string) => {
-  const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(src);
-  return m ? { mediaType: m[1]!, base64: m[2]!, bytes: imageBytes(m[2]!) } : undefined;
-};
-
-function mapUserImages(part: Part, map: (src: string, data: { mediaType: string; base64: string; bytes: number } | undefined) => string): Part {
-  if (part.type === "tool_result") return omitMedia(part);
-  if (part.type !== "user_text" || !part.images.length) return part;
-  let changed = false;
-  const images = part.images.map((src) => {
-    const next = map(src, dataUrlOf(src));
-    if (next !== src) changed = true;
-    return next;
-  });
-  return changed ? { ...part, images } : part;
-}
-
-function compactMedia(part: Part): Part {
-  return mapUserImages(part, (src, data) => (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX || !data ? src : omittedImage(data.mediaType, data.bytes)));
-}
-
-function trimPage(parts: Part[]): Part[] {
-  let budget = TUI_TRANSCRIPT_IMAGE_BUDGET;
-  return parts.map((part) =>
-    mapUserImages(part, (src, data) => {
-      if (!data) return src;
-      if (src.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX || src.length > budget) return omittedImage(data.mediaType, data.bytes);
-      budget -= src.length;
-      return src;
-    }),
-  );
-}
-
 /** ContextUsage from one Pi assistant usage object and the model's context window. */
 export function piUsageContext(usage: unknown, window: number | undefined): ContextUsage | undefined {
   if (!isObj(usage) || !window || window <= 0) return undefined;
@@ -183,89 +150,6 @@ export function piUsageContext(usage: unknown, window: number | undefined): Cont
   };
 }
 
-/** Parts deduped by id, keeping the first position but the last value (a later record updates a tool call). */
-class PartWindow {
-  parts: Part[] = [];
-  private index = new Map<string, number>();
-  private seen = new Set<string>();
-  private bytes = 0;
-  dropped = 0;
-  private readonly maxParts: number;
-  private readonly maxBytes: number;
-  private readonly minParts: number;
-
-  constructor(maxParts = 2000, maxBytes = 2 * 1024 * 1024, minParts = TUI_TRANSCRIPT_PARTS_MAX) {
-    this.maxParts = maxParts;
-    this.maxBytes = maxBytes;
-    this.minParts = minParts;
-  }
-
-  add(part: Part) {
-    const i = this.index.get(part.id);
-    if (i !== undefined) {
-      const old = this.parts[i]!;
-      this.bytes += partBytes(part) - partBytes(old);
-      this.parts[i] = part;
-      this.trim();
-      return;
-    }
-    if (this.seen.has(part.id)) return;
-    this.seen.add(part.id);
-    this.index.set(part.id, this.parts.length);
-    this.parts.push(part);
-    this.bytes += partBytes(part);
-    this.trim();
-  }
-
-  private trim() {
-    while (this.parts.length > this.maxParts || (this.bytes > this.maxBytes && this.parts.length > this.minParts)) {
-      if (this.parts.length <= this.minParts) break;
-      let drop = Math.max(0, this.parts.length - this.maxParts);
-      if (this.bytes > this.maxBytes) drop = Math.max(drop, Math.ceil(this.parts.length * 0.25));
-      drop = Math.min(drop, this.parts.length - this.minParts);
-      if (drop <= 0) break;
-      const removed = this.parts.splice(0, drop);
-      for (const r of removed) this.bytes -= partBytes(r);
-      this.dropped += removed.length;
-      this.index = new Map();
-      for (let i = 0; i < this.parts.length; i++) this.index.set(this.parts[i]!.id, i);
-    }
-  }
-
-  indexOf(id: string): number {
-    return this.index.get(id) ?? -1;
-  }
-
-  get(id: string): Part | undefined {
-    const i = this.index.get(id);
-    return i === undefined ? undefined : this.parts[i];
-  }
-}
-
-function valueBytes(v: unknown, depth = 0): number {
-  if (typeof v === "string") return v.length;
-  if (typeof v === "number" || typeof v === "boolean") return 8;
-  if (!v || typeof v !== "object" || depth > 4) return 0;
-  if (Array.isArray(v)) return v.reduce<number>((n, x) => n + valueBytes(x, depth + 1), 0);
-  return Object.values(v as Record<string, unknown>).reduce<number>((n, x) => n + valueBytes(x, depth + 1), 0);
-}
-
-function partBytes(part: Part): number {
-  switch (part.type) {
-    case "user_text":
-      return part.text.length + part.images.reduce((n, s) => n + s.length, 0) + 64;
-    case "assistant_text":
-      return part.text.length + 64;
-    case "tool_result":
-      return 128 + valueBytes(part.output);
-    case "tool_call":
-      return 192 + valueBytes(part.input);
-    default:
-      return 256;
-  }
-}
-
-type Sink = { add(part: Part): void };
 type CallState = { tool: string; input: unknown };
 
 /** Converts one session's active-branch entries into parts, in file order, with Pi-specific filtering and dedupe. */
@@ -401,56 +285,6 @@ export const piFileStamp = (file: string): string | undefined => {
     return undefined;
   }
 };
-
-class TargetParts implements Sink {
-  private seen = new Set<string>();
-  private ring: Part[] = [];
-  private ringIndex = new Map<string, number>();
-  private count = 0;
-  private found = false;
-  private at = 0;
-  constructor(
-    private readonly before: string | undefined,
-    private readonly limit: number,
-  ) {}
-  add(part: Part) {
-    if (!this.found) {
-      if (this.seen.has(part.id)) {
-        const i = this.ringIndex.get(part.id);
-        if (i !== undefined) this.ring[i] = part;
-        return;
-      }
-      this.seen.add(part.id);
-      if (part.id === this.before) {
-        this.found = true;
-        this.at = this.count;
-        return;
-      }
-      this.count++;
-      this.ringIndex.set(part.id, this.ring.length);
-      this.ring.push(part);
-      if (this.ring.length > this.limit) {
-        this.ring.shift();
-        this.ringIndex = new Map();
-        for (let i = 0; i < this.ring.length; i++) this.ringIndex.set(this.ring[i]!.id, i);
-      }
-      return;
-    }
-    const i = this.ringIndex.get(part.id);
-    if (i !== undefined) this.ring[i] = part;
-  }
-  result(): { parts: Part[]; older?: string } | undefined {
-    if (this.before !== undefined) {
-      if (!this.found) return undefined;
-      const parts = this.ring;
-      const start = this.at - parts.length;
-      return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
-    }
-    const parts = this.ring;
-    const start = this.count - parts.length;
-    return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
-  }
-}
 
 /** The header metadata of one Pi session file (`{type:"session", version, id, timestamp, cwd}`), read from line 1. */
 export function piSessionHeader(file: string): { id: string; cwd?: string; createdAt?: number } | undefined {
@@ -741,23 +575,8 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       ...(contextUsage !== undefined && { contextUsage }),
     });
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
-    const w = entry.window;
-    if (o.before === undefined) {
-      const end = w.parts.length;
-      const start = Math.max(0, end - limit);
-      const sliced = w.parts.slice(start, end);
-      if (!sliced.length) return withTitle({ parts: [] });
-      const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ ...(older !== undefined && { older }), parts: trimPage(sliced) });
-    }
-    const at = w.indexOf(o.before);
-    if (at >= 0 && (at >= limit || w.dropped === 0)) {
-      const start = Math.max(0, at - limit);
-      const sliced = w.parts.slice(start, at);
-      if (!sliced.length) return withTitle({ parts: [] });
-      const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ ...(older !== undefined && { older }), parts: trimPage(sliced) });
-    }
+    const cached = windowPage(entry.window, o.before, limit);
+    if (cached) return withTitle({ ...cached, parts: trimPage(cached.parts) });
     const full = await targetPage(ref, o.before, limit);
     if (!full) throw badRequest(`unknown part id: ${o.before}`);
     return withTitle({ ...full, parts: trimPage(full.parts) });

@@ -6,33 +6,54 @@
 // visibility. Live frames then continue on top of the matching screen state.
 import { Buffer } from "node:buffer";
 
+const ESC = 0x1b;
+const CSI = 0x5b;
+const isParamOrIntermediate = (b: number) => (b >= 0x30 && b <= 0x3f) || (b >= 0x20 && b <= 0x2f);
+
+/** ASCII bytes `from..to` (exclusive) of a CSI sequence as a string; sequence bytes are ASCII by grammar. */
+function ascii(data: Uint8Array, from: number, to: number): string {
+  let s = "";
+  for (let i = from; i < to; i++) s += String.fromCharCode(data[i]!);
+  return s;
+}
+
 /** Tracks DEC private modes (`CSI ? Pm h` / `CSI ? Pm l`) across chunks of raw pane output, split sequences included. */
 export class DecModeTracker {
   private modes = new Set<number>();
-  private pending = "";
+  /** An unfinished escape sequence's bytes (from its ESC): at most one short CSI crosses a chunk boundary. */
+  private pending: number[] = [];
 
   feed(chunk: string | Uint8Array): void {
-    const text = typeof chunk === "string" ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("latin1");
-    const s = this.pending + text;
-    this.pending = "";
+    // Work on the raw bytes: every output chunk used to be decoded to a whole latin1 string just to scan for ESC.
+    let data: Uint8Array = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    if (this.pending.length) {
+      const merged = new Uint8Array(this.pending.length + data.length);
+      merged.set(this.pending, 0);
+      merged.set(data, this.pending.length);
+      this.pending.length = 0;
+      data = merged;
+    }
     let i = 0;
-    for (;;) {
-      const esc = s.indexOf("\x1b", i);
+    while (i < data.length) {
+      // Native search over the typed array: skips printable output without per-byte JS work.
+      const esc = data.indexOf(ESC, i);
       if (esc < 0) return;
-      if (esc + 1 >= s.length) return void (this.pending = s.slice(esc));
-      if (s[esc + 1] !== "[") {
+      if (esc + 1 >= data.length) {
+        this.pending.push(ESC);
+        return;
+      }
+      if (data[esc + 1] !== CSI) {
         i = esc + 1;
         continue;
       }
       let j = esc + 2;
-      while (j < s.length) {
-        const c = s.charCodeAt(j);
-        if ((c >= 0x30 && c <= 0x3f) || (c >= 0x20 && c <= 0x2f)) j++;
-        else break;
+      while (j < data.length && isParamOrIntermediate(data[j]!)) j++;
+      if (j >= data.length) {
+        for (let k = esc; k < data.length; k++) this.pending.push(data[k]!);
+        return;
       }
-      if (j >= s.length) return void (this.pending = s.slice(esc));
-      const final = s[j];
-      const body = s.slice(esc + 2, j);
+      const final = String.fromCharCode(data[j]!);
+      const body = ascii(data, esc + 2, j);
       if ((final === "h" || final === "l") && body.startsWith("?")) {
         for (const part of body.slice(1).split(";")) {
           const mode = Number(part);

@@ -187,7 +187,7 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
       info: (cliSessionId, opts) => (projectsDir ? getTranscriptInfo(projectsDir, cliSessionId, opts) : Promise.resolve(undefined)),
       list: (): Promise<CliTranscriptInfo[]> => (projectsDir ? listTranscripts(projectsDir) : Promise.resolve([])),
       stamp: () => (projectsDir ? transcriptStamp(projectsDir) : Promise.resolve(undefined)),
-      patch: (last, stamp) => (projectsDir ? patchScan(last, stamp, projectsDir, (id) => getTranscriptInfo(projectsDir, id)) : Promise.resolve(undefined)),
+      patch: (last, stamp) => (projectsDir ? patchScan(last, stamp, projectsDir, (id, file) => getTranscriptInfo(projectsDir, id, file ? { file } : {})) : Promise.resolve(undefined)),
       find: (cliSessionId, cwd) => (projectsDir ? findTranscriptFile(projectsDir, cliSessionId, cwd) : Promise.resolve(undefined)),
       resumeTarget: (rt) =>
         projectsDir

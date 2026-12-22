@@ -195,6 +195,11 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const sessionsDir = join(codexHome, "sessions");
   const locksDir = join(codexHome, "thread-writer-locks");
   const metaCache = new Map<string, { mtimeMs: number; size: number; meta: RolloutMeta | undefined }>();
+  const META_CACHE_MAX = 2048;
+  const rememberMeta = (file: string, value: { mtimeMs: number; size: number; meta: RolloutMeta | undefined }) => {
+    metaCache.set(file, value);
+    while (metaCache.size > META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value!);
+  };
 
   const resolveBinary = (): { bin: string } | CliFailure => {
     try {
@@ -219,7 +224,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     const cached = metaCache.get(file);
     if (cached && cached.mtimeMs === s.mtimeMs && cached.size === s.size) return cached.meta;
     const meta = parseMeta(file);
-    metaCache.set(file, { ...s, meta });
+    rememberMeta(file, { ...s, meta });
     return meta;
   };
 

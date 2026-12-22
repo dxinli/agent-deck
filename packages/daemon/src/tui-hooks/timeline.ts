@@ -9,11 +9,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import {
   createAdapter,
-  omitMedia,
-  omittedImage,
   parseOmitted,
-  TUI_TRANSCRIPT_IMAGE_BUDGET,
-  TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
   type Part,
@@ -23,6 +19,8 @@ import {
 import { readMainChainOfFile, titleFromPrompt, toTranscriptMessage, TITLE_MAX } from "../transcript-reader.ts";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
 import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";
+import { PartWindow, TargetParts, windowPage } from "../transcript-parts.ts";
+import { compactMedia, dataUrlOf, trimPage } from "../transcript-media.ts";
 
 /** One transcript to read: its path (cache key and stat), and the daemon reader's session id and cwd. */
 export type TimelineRef = CliTranscriptRef;
@@ -52,127 +50,9 @@ const CACHE_MAX = 16;
 /** The derived title cap (shared with the transcript metadata reader). */
 export const TUI_TITLE_MAX = TITLE_MAX;
 
-/**
- * Retained parts per cached transcript: a few newest pages, not the whole history. A 43 MB transcript converts to ~40 MB of
- * part strings; keeping a bounded window makes the cache cost a few MB and lets the older pages be rebuilt from the file
- * when a user scrolls back. The 300-part floor is TUI_TRANSCRIPT_PARTS_MAX, the largest page a request can ask for.
- */
-const WINDOW_MAX_PARTS = 2000;
-const WINDOW_MAX_BYTES = 2 * 1024 * 1024;
-const WINDOW_MIN_PARTS = TUI_TRANSCRIPT_PARTS_MAX;
-
 const badRequest = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 
 const isRow = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** Parts deduped by id, keeping the first position but the last value (the adapter re-emits a tool call on status change). */
-class PartWindow {
-  parts: Part[] = [];
-  private index = new Map<string, number>();
-  private seen = new Set<string>();
-  private bytes = 0;
-  /** Number of older parts (first emitted before the window) no longer held. */
-  dropped = 0;
-
-  add(part: Part) {
-    const i = this.index.get(part.id);
-    if (i !== undefined) {
-      const old = this.parts[i]!;
-      this.bytes += partBytes(part) - partBytes(old);
-      this.parts[i] = part;
-      this.trim();
-      return;
-    }
-    // An update to a part that was already evicted from the window stays outside it (dedupe keeps the first position).
-    if (this.seen.has(part.id)) return;
-    this.seen.add(part.id);
-    this.index.set(part.id, this.parts.length);
-    this.parts.push(part);
-    this.bytes += partBytes(part);
-    this.trim();
-  }
-
-  private trim() {
-    while (this.parts.length > WINDOW_MAX_PARTS || (this.bytes > WINDOW_MAX_BYTES && this.parts.length > WINDOW_MIN_PARTS)) {
-      if (this.parts.length <= WINDOW_MIN_PARTS) break;
-      let drop = Math.max(0, this.parts.length - WINDOW_MAX_PARTS);
-      if (this.bytes > WINDOW_MAX_BYTES) drop = Math.max(drop, Math.ceil(this.parts.length * 0.25));
-      drop = Math.min(drop, this.parts.length - WINDOW_MIN_PARTS);
-      if (drop <= 0) break;
-      const removed = this.parts.splice(0, drop);
-      for (const r of removed) this.bytes -= partBytes(r);
-      this.dropped += removed.length;
-      this.index = new Map();
-      for (let i = 0; i < this.parts.length; i++) this.index.set(this.parts[i]!.id, i);
-    }
-  }
-
-  indexOf(id: string): number {
-    return this.index.get(id) ?? -1;
-  }
-
-  get(id: string): Part | undefined {
-    const i = this.index.get(id);
-    return i === undefined ? undefined : this.parts[i];
-  }
-}
-
-/** Rough retained size of a value (string lengths, shallow object overhead); bounds the cache window without stringifying. */
-function valueBytes(v: unknown, depth = 0): number {
-  if (typeof v === "string") return v.length;
-  if (typeof v === "number" || typeof v === "boolean") return 8;
-  if (!v || typeof v !== "object" || depth > 4) return 0;
-  let n = 0;
-  if (Array.isArray(v)) {
-    for (const x of v) n += valueBytes(x, depth + 1);
-    return n;
-  }
-  for (const x of Object.values(v as Record<string, unknown>)) n += valueBytes(x, depth + 1);
-  return n;
-}
-
-/** Rough retained size of one part (text/base64/payload lengths); only used to bound the cache window. */
-function partBytes(part: Part): number {
-  switch (part.type) {
-    case "user_text":
-      return part.text.length + part.images.reduce((n, s) => n + s.length, 0) + 64;
-    case "assistant_text":
-    case "thinking":
-      return part.text.length + 64;
-    case "tool_result":
-      return 128 + valueBytes(part.output);
-    case "tool_call":
-      return 192 + valueBytes(part.input);
-    case "bash":
-      return 128 + part.command.length + part.stdout.length + part.stderr.length;
-    case "raw":
-      return 128 + valueBytes(part.message);
-    default:
-      return 256;
-  }
-}
-
-/** A data URL's media type, base64 payload and decoded byte count, or undefined when it is not one. */
-const dataUrl = (src: string) => {
-  const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(src);
-  return m ? { mediaType: m[1]!, base64: m[2]!, bytes: Math.floor((m[2]!.length * 3) / 4) } : undefined;
-};
-
-/** Large media payloads already replaced by their omitted markers at conversion time (same markers trimPage sends), so a
- *  cached part never keeps a multi-megabyte base64 string; media() re-reads the file when the original payload is asked. */
-function compactPart(part: Part): Part {
-  if (part.type === "tool_result") return omitMedia(part);
-  if (part.type !== "user_text" || !part.images.length) return part;
-  let changed = false;
-  const images = part.images.map((src) => {
-    if (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return src;
-    const data = dataUrl(src);
-    if (!data) return src;
-    changed = true;
-    return omittedImage(data.mediaType, data.bytes);
-  });
-  return changed ? { ...part, images } : part;
-}
 
 /** Title provenance seen while streaming a transcript: the same precedence as the metadata reader (custom-title,
  *  AI title, legacy summary row, first human prompt). */
@@ -197,7 +77,7 @@ function newEntrySink(compact = true): EntrySink {
   const sink: EntrySink = {
     window,
     add(raw: Part) {
-      const part = compact ? compactPart(raw) : raw;
+      const part = compact ? compactMedia(raw) : raw;
       if (fields.promptTitle === undefined && part.type === "user_text") {
         const title = titleFromPrompt(part.text);
         if (title !== undefined) {
@@ -214,83 +94,7 @@ function newEntrySink(compact = true): EntrySink {
   return sink;
 }
 
-/** One page's media trim: user_text images beyond the inline/budget caps become omitted markers; tool results go through
- *  omitMedia. The budget is per page, so a page never carries more than TUI_TRANSCRIPT_IMAGE_BUDGET of base64. */
-function trimPage(parts: Part[]): Part[] {
-  let budget = TUI_TRANSCRIPT_IMAGE_BUDGET;
-  return parts.map((part) => {
-    if (part.type === "tool_result") return omitMedia(part);
-    if (part.type !== "user_text" || !part.images.length) return part;
-    let changed = false;
-    const images = part.images.map((src) => {
-      const data = dataUrl(src);
-      if (!data) return src;
-      if (src.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX || src.length > budget) {
-        changed = true;
-        return omittedImage(data.mediaType, data.bytes);
-      }
-      budget -= src.length;
-      return src;
-    });
-    return changed ? { ...part, images } : part;
-  });
-}
-
 type PartSink = { add(part: Part): void; /** Observe every raw row (title metadata); absent on one-page scanners. */ onRow?: (row: unknown) => void };
-
-/** The last page before `before` (or the newest page when no `before`): a bounded ring while the whole file streams. */
-class TargetParts implements PartSink {
-  private seen = new Set<string>();
-  private ring: Part[] = [];
-  private ringIndex = new Map<string, number>();
-  private count = 0;
-  private found = false;
-  private at = 0;
-  constructor(
-    private readonly before: string | undefined,
-    private readonly limit: number,
-  ) {}
-
-  add(raw: Part) {
-    const part = compactPart(raw);
-    if (!this.found) {
-      if (this.seen.has(part.id)) {
-        const i = this.ringIndex.get(part.id);
-        if (i !== undefined) this.ring[i] = part;
-        return;
-      }
-      this.seen.add(part.id);
-      if (part.id === this.before) {
-        this.found = true;
-        this.at = this.count;
-        return;
-      }
-      this.count++;
-      this.ringIndex.set(part.id, this.ring.length);
-      this.ring.push(part);
-      if (this.ring.length > this.limit) {
-        this.ring.shift();
-        this.ringIndex = new Map();
-        for (let i = 0; i < this.ring.length; i++) this.ringIndex.set(this.ring[i]!.id, i);
-      }
-      return;
-    }
-    const i = this.ringIndex.get(part.id);
-    if (i !== undefined) this.ring[i] = part;
-  }
-
-  result(): { parts: Part[]; older?: string } | undefined {
-    if (this.before !== undefined) {
-      if (!this.found) return undefined;
-      const parts = this.ring;
-      const start = this.at - parts.length;
-      return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
-    }
-    const parts = this.ring;
-    const start = this.count - parts.length;
-    return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
-  }
-}
 
 /** Collects one part with its original media payload (media() fallback when the cached part was omitted). */
 class FindPart implements PartSink {
@@ -675,17 +479,20 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     });
   };
 
+  /** `TargetParts` plus the cached-part media compaction every page scan applies. */
+  const compactTarget = (target: TargetParts): PartSink => ({ add: (part) => target.add(compactMedia(part)) });
+
   const fileTargetPage = async (file: string, before: string | undefined, limit: number): Promise<{ parts: Part[]; older?: string } | undefined> => {
     const attempt = new TargetParts(before, limit);
     try {
-      const lin = await tryLinearFile(file, attempt);
+      const lin = await tryLinearFile(file, compactTarget(attempt));
       if (lin.ok) return attempt.result();
     } catch {
       return undefined;
     }
     const exact = new TargetParts(before, limit);
     try {
-      await convertFileExact(file, exact);
+      await convertFileExact(file, compactTarget(exact));
     } catch {
       return undefined;
     }
@@ -700,7 +507,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     } catch {
       return undefined;
     }
-    convertMessages(main, attempt);
+    convertMessages(main, compactTarget(attempt));
     return attempt.result();
   };
 
@@ -738,23 +545,8 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     const entry = await load(ref);
     const withTitle = (r: { parts: Part[]; older?: string }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(entry.sink.title !== undefined ? { title: entry.sink.title } : {}) });
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
-    const w = entry.sink.window;
-    if (o.before === undefined) {
-      const end = w.parts.length;
-      const start = Math.max(0, end - limit);
-      const sliced = w.parts.slice(start, end);
-      if (!sliced.length) return withTitle({ parts: [] });
-      const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ parts: trimPage(sliced), ...(older !== undefined && { older }) });
-    }
-    const at = w.indexOf(o.before);
-    if (at >= 0 && (at >= limit || w.dropped === 0)) {
-      const start = Math.max(0, at - limit);
-      const sliced = w.parts.slice(start, at);
-      if (!sliced.length) return withTitle({ parts: [] });
-      const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ parts: trimPage(sliced), ...(older !== undefined && { older }) });
-    }
+    const cached = windowPage(entry.sink.window, o.before, limit);
+    if (cached) return withTitle({ ...cached, parts: trimPage(cached.parts) });
     const full = incremental ? await fileTargetPage(ref.file, o.before, limit) : await messagesTargetPage(ref, o.before, limit);
     if (!full) throw badRequest(`unknown part id: ${o.before}`);
     return withTitle({ parts: trimPage(full.parts), ...(full.older !== undefined && { older: full.older }) });
@@ -777,7 +569,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     if (!part) return undefined;
     if (part.type === "user_text") {
       const src = part.images[index];
-      const data = src && dataUrl(src);
+      const data = src && dataUrlOf(src);
       return data ? { mime: data.mediaType, base64: data.base64 } : undefined;
     }
     if (part.type === "tool_result" && Array.isArray(part.output)) {

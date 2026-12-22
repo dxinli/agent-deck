@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import type { TranscriptMessage } from "@claude-ui/protocol";
 import type { CliTranscriptInfo } from "./cli/adapter.ts";
 import { parseJsonl } from "./transcript.ts";
+import { mapLimit } from "./map-limit.ts";
 
 /** A Claude session id is a UUID: it becomes a transcript file name, so only this shape does. */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,26 +86,17 @@ async function readEnds(file: string): Promise<Ends | undefined> {
   }
 }
 
-/** `fn` over `items`, at most `limit` at a time (bounded buffers while scanning many transcripts). */
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i]!);
-      }
-    }),
-  );
-  return out;
-}
-
-/** Same-time metadata cache keyed by file version within one scan pass. */
+/** Same-time metadata cache keyed by file version within one scan pass; bounded so long-lived daemons never grow it without limit. */
+const META_CACHE_MAX = 2048;
 const metaCache = new Map<string, { version: string; info: TranscriptInfo | null; continuedIn?: string }>();
 
 /** Drops the reader's metadata cache (tests, or after a full rescan). */
 export const clearTranscriptReaderCache = () => metaCache.clear();
+
+function rememberMeta(file: string, value: { version: string; info: TranscriptInfo | null; continuedIn?: string }) {
+  metaCache.set(file, value);
+  while (metaCache.size > META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value!);
+}
 
 /** First line of the file marks a sidechain file. */
 function sidechainFirstLine(head: string): boolean {
@@ -259,7 +251,7 @@ async function infoOfFile(file: string, sessionId: string, cwdFallback?: string)
   const ends = await readEnds(file);
   if (!ends) return { info: null };
   const got = metadataFromEnds(sessionId, file, ends, cwdFallback);
-  metaCache.set(file, { version, info: got.info, ...(got.continuedIn && { continuedIn: got.continuedIn }) });
+  rememberMeta(file, { version, info: got.info, ...(got.continuedIn && { continuedIn: got.continuedIn }) });
   return { ...got, version };
 }
 

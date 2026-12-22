@@ -11,7 +11,8 @@ export interface TokenizedCode {
 
 // Highlighter cache (singleton per language)
 const highlighterCache = new Map<string, Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>>();
-// Token cache
+// Token cache (LRU, bounded: a long session must not retain every code block's tokens)
+const TOKENS_CACHE_MAX = 200;
 const tokensCache = new Map<string, TokenizedCode>();
 // Subscribers for async token updates
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
@@ -42,7 +43,12 @@ export const createRawTokens = (code: string): TokenizedCode => ({
 export const highlightCode = (code: string, language: BundledLanguage, callback?: (result: TokenizedCode) => void): TokenizedCode | null => {
   const key = getTokensCacheKey(code, language);
   const cached = tokensCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    // Refresh its place in the LRU order.
+    tokensCache.delete(key);
+    tokensCache.set(key, cached);
+    return cached;
+  }
 
   if (callback) {
     if (!subscribers.has(key)) subscribers.set(key, new Set());
@@ -55,6 +61,7 @@ export const highlightCode = (code: string, language: BundledLanguage, callback?
       const result = highlighter.codeToTokens(code, { lang: langToUse, themes: { dark: "github-dark", light: "github-light" } });
       const tokenized: TokenizedCode = { bg: result.bg ?? "transparent", fg: result.fg ?? "inherit", tokens: result.tokens };
       tokensCache.set(key, tokenized);
+      if (tokensCache.size > TOKENS_CACHE_MAX) tokensCache.delete(tokensCache.keys().next().value!);
       const subs = subscribers.get(key);
       if (subs) {
         for (const sub of subs) sub(tokenized);

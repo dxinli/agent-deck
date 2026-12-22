@@ -5,7 +5,7 @@
 import { spawn, type IPty } from "node-pty";
 import { writeSync } from "node:fs";
 import { flush as flushMaster, shellEnv } from "../terminals.ts";
-import { open, type PtyMaster, stop as stopQueue } from "../terminals.ts";
+import { open, queuedBytes, type PtyMaster, stop as stopQueue } from "../terminals.ts";
 import { createFifoSource, type FifoSource } from "./fifo.ts";
 import { MAX_RAW_FRAME_BYTES, splitFrames, TuiRingBuffer } from "./ring-buffer.ts";
 import { DecModeTracker } from "./screen-snapshot.ts";
@@ -85,32 +85,27 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   let cols = TUI_INITIAL_COLS;
   let rows = TUI_INITIAL_ROWS;
 
-  /** The staged FIFO bytes: emitted as frames of at most MAX_RAW_FRAME_BYTES once full (Q5). */
-  let staging = Buffer.alloc(0);
   const sendFrame = (frame: Buffer) => {
     const data = frame.toString("base64");
     for (const l of listeners) (l.backlog?.() ?? 0) <= LISTENER_BACKLOG_BYTES && l.onOutput(data);
   };
-  const emit = () => {
-    if (!staging.length) return;
-    if (staging.length <= MAX_RAW_FRAME_BYTES) {
-      const frame = staging;
-      staging = Buffer.alloc(0);
-      sendFrame(frame);
-      return;
-    }
+  /** Emits `chunk` as one frame, or split at safe boundaries when a burst exceeds the raw frame cap (Q5). No copy: the
+   *  frame is encoded before the FIFO reader reuses its buffer. */
+  const emit = (chunk: Buffer) => {
+    if (!chunk.length) return;
+    if (chunk.length <= MAX_RAW_FRAME_BYTES) return sendFrame(chunk);
     // A burst larger than one frame: splitFrames cuts at safe boundaries (never inside an escape sequence or a code
     // point), so every frame stays within the wire's raw cap.
-    const frames = splitFrames(staging, MAX_RAW_FRAME_BYTES);
-    staging = Buffer.alloc(0);
-    for (const frame of frames) sendFrame(frame);
+    for (const frame of splitFrames(chunk, MAX_RAW_FRAME_BYTES)) sendFrame(frame);
   };
-
-  const seedRing = (chunk: Buffer) => {
+  /** The single output path: ring (copies), mode tracking, then fan-out. */
+  const onChunk = (chunk: Buffer) => {
     ring.append(chunk);
     modeTracker.feed(chunk);
-    emit();
+    emit(chunk);
   };
+
+  const seedRing = onChunk;
 
   const respawn = async () => {
     // close() killed the Attach PTY itself: its exit is not a failure to respawn (the tmux session keeps running).
@@ -161,10 +156,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   /** One FIFO reader; `start` opens `<fifoPath>` and streams it into the ring. */
   const startFifo = () => {
     source = makeSource(o.fifoPath);
-    source.start(
-      (chunk) => ((ring.append(chunk), modeTracker.feed(chunk), (staging = Buffer.concat([staging, chunk])), emit())),
-      (why) => onFifoEnd(why),
-    );
+    source.start(onChunk, (why) => onFifoEnd(why));
   };
 
   /** FIFO loss (A6): re-establish the writer once and re-open the reader; a second loss is the session's exit. */
@@ -207,7 +199,9 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
     write(data) {
       if (!open(master)) return "unknown_terminal";
       const chunk = Buffer.from(data);
-      if (master.pending.reduce((sum, b) => sum + b.length, chunk.length) > MAX_PENDING_INPUT_BYTES) return "input_backlog";
+      const queued = queuedBytes(master);
+      if (queued + chunk.length > MAX_PENDING_INPUT_BYTES) return "input_backlog";
+      master.pendingBytes = queued + chunk.length;
       master.pending.push(chunk);
       if (master.pending.length === 1 && !flush()) return "write_failed";
     },
@@ -223,10 +217,7 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
       return { cols, rows };
     },
     onFifoChunk(chunk) {
-      ring.append(chunk);
-      modeTracker.feed(chunk);
-      staging = Buffer.concat([staging, chunk]);
-      emit();
+      onChunk(chunk);
     },
     modes() {
       return modeTracker.enabled();

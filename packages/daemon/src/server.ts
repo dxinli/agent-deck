@@ -378,7 +378,11 @@ export function createDaemon(opts: {
       for (const c of transcriptCaches.values()) c.invalidate();
       if (o.reposChanged) dropRepoCaches();
     }
-    connections.forEach((ws) => send(ws, m));
+    if (!connections.size) return;
+    // One JSON serialization per broadcast, shared by every connection (the old path serialized once per socket).
+    const data = JSON.stringify(m);
+    const bytes = Buffer.byteLength(data);
+    connections.forEach((ws) => sendData(ws, data, bytes));
   };
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
@@ -1116,8 +1120,15 @@ export function createDaemon(opts: {
     const m = process.memoryUsage();
     console.warn(`${new Date().toISOString()} perf: event loop blocked ${Math.round(late)}ms, rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}MB, ${connections.size} sockets`);
   }, LAG_TICK_MS).unref();
-  // Perf log: memory every 10 min, to see a leak over a day.
+  // Perf log: memory every 10 min, to see a leak over a day. Also drops expired media nonces (a preview never fetched
+  // again would otherwise stay in the map until its connection closes).
   const memLog = setInterval(() => {
+    const cutoff = Date.now() - MEDIA_TTL_MS;
+    for (const [nonce, entry] of media) {
+      if (entry.used >= cutoff) continue;
+      entry.live?.forEach((r) => r.destroy());
+      media.delete(nonce);
+    }
     const m = process.memoryUsage();
     console.log(`${new Date().toISOString()} perf: rss ${mb(m.rss)}MB, heap ${mb(m.heapUsed)}/${mb(m.heapTotal)}MB, ${connections.size} sockets, ${tui.list().length} TUI sessions`);
   }, MEM_LOG_MS).unref();
@@ -1414,10 +1425,15 @@ const mbText = (n: number) => `${(n / 2 ** 20).toFixed(1)}MB`;
 const statText = (st: ConnStat, buffered?: string) =>
   `sent ${st.sentMsgs} msgs ${mbText(st.sentBytes)}${buffered ? `, ${buffered}` : ""}, recv ${st.recvMsgs} msgs${buffered ? `, last recv ${st.lastRecvAt === undefined ? "never" : `${Math.round((Date.now() - st.lastRecvAt) / 1000)}s ago`}` : ""}, ua ${JSON.stringify(st.ua)}`;
 
+function sendData(ws: Conn, data: string, bytes: number) {
+  if (ws.readyState !== ws.OPEN) return;
+  ws.send(data);
+  const st = connStats.get(ws);
+  if (st) (st.sentMsgs++, (st.sentBytes += bytes));
+}
+
 function send(ws: Conn, m: ServerMessage) {
   if (ws.readyState !== ws.OPEN) return;
   const data = JSON.stringify(m);
-  ws.send(data);
-  const st = connStats.get(ws);
-  if (st) (st.sentMsgs++, (st.sentBytes += Buffer.byteLength(data)));
+  sendData(ws, data, Buffer.byteLength(data));
 }
