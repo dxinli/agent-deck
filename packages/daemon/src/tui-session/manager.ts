@@ -269,7 +269,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         token: r.hookToken,
         baseUrl: base,
         hooksDir,
-        ...(o.uploadRoot && { uploadDir: join(o.uploadRoot, r.sessionId) }),
+        ...(o.uploadRoot && { uploadDir: resolve(o.uploadRoot, r.sessionId) }),
       });
     } catch (e) {
       if (!settingsWarned) {
