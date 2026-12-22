@@ -1,9 +1,10 @@
 // @module-tag contract
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError } from "../src/config.ts";
+import type { McpListResult } from "@claude-ui/protocol";
 import { createPiConfig, type PiRunner } from "../src/pi-config.ts";
 
 const dirs: string[] = [];
@@ -53,6 +54,13 @@ describe("Pi config: MCP", () => {
         { name: "sentry", status: "needs-auth", scope: "project", source: "pi", error: "login required", config: { type: "http", url: "https://mcp.sentry.dev/mcp" } },
         { name: "off", status: "disabled", scope: "user", source: "pi", config: { type: "http", url: "https://user:***@example.com/mcp" } },
       ],
+      scopes: [
+        { value: "user", description: "All projects, in Pi's agent mcp.json" },
+        { value: "project", description: "This project only, in .pi/mcp.json" },
+      ],
+      scopeNotes: {
+        project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+      },
     });
   });
 
@@ -66,6 +74,8 @@ describe("Pi config: MCP", () => {
 
     await cfg.mcp({ type: "mcp.remove", cwd, name: "tools", scope: "project" }, cwd);
     expect(calls.at(-1)).toEqual(["mcp", "remove", "tools", "-l"]);
+    await cfg.mcp({ type: "mcp.remove", cwd, name: "remote", scope: "user" }, cwd);
+    expect(calls.at(-1)).toEqual(["mcp", "remove", "remote"]);
     expect(changes.some(([k]) => k === "mcp")).toBe(true);
 
     writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { filesystem: { command: "npx" } } }));
@@ -80,7 +90,7 @@ describe("Pi config: MCP", () => {
       runner: async (args) => (args[0] === "mcp" && args[1] === "list" ? { code: 0, stdout: listOut, stderr: "" } : { code: 0, stdout: "", stderr: "" }),
     });
     const toggled = await cfg2.mcp({ type: "mcp.toggle", cwd, name: "filesystem", enabled: false }, cwd);
-    expect(toggled).toEqual({ servers: [] });
+    expect(toggled).toMatchObject({ servers: [] });
     const doc = JSON.parse(readFileSync(join(agentDir, "mcp.json"), "utf8"));
     expect(doc.mcpServers.filesystem).toMatchObject({ command: "npx", enabled: false });
 
@@ -88,6 +98,108 @@ describe("Pi config: MCP", () => {
     expect(calls.at(-1)).toEqual(["mcp", "logout", "sentry"]);
     await expect(cfg.mcp({ type: "mcp.authenticate", cwd, name: "sentry" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
     await expect(cfg.mcp({ type: "mcp.oauthCallback", cwd, name: "sentry", callbackUrl: "http://x" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
+  });
+
+  it("rejects local and unknown scopes for add, remove and toggle without running pi or writing files", async () => {
+    const { agentDir, cwd, calls, changes, cfg } = setup();
+    writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { filesystem: { command: "npx" } } }));
+    const config = { transport: "http" as const, url: "https://example.com/mcp", headers: [] };
+    for (const bad of ["local", "global"]) {
+      await expect(cfg.mcp({ type: "mcp.add", cwd, name: "x", scope: bad as never, config }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+      await expect(cfg.mcp({ type: "mcp.remove", cwd, name: "filesystem", scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+      await expect(cfg.mcp({ type: "mcp.toggle", cwd, name: "filesystem", enabled: false, scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+    }
+    expect(calls).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(JSON.parse(readFileSync(join(agentDir, "mcp.json"), "utf8"))).toEqual({ mcpServers: { filesystem: { command: "npx" } } });
+    expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+  });
+
+  it("reports Pi's own error when adding or removing a server fails", async () => {
+    const agentDir = tempDir("pi-cfg-agent-");
+    const home = tempDir("pi-cfg-home-");
+    const cwd = tempDir("pi-cfg-cwd-");
+    const changes: [string, string][] = [];
+    const runner: PiRunner = async (args) => ({
+      code: 1,
+      stdout: "",
+      stderr: args[1] === "add" ? "Error: invalid MCP server config\nstack" : "Error: server not found",
+    });
+    const cfg = createPiConfig({ agentDir, home, runner, onChanged: (kind, cwd) => changes.push([kind, cwd]) });
+    await expect(cfg.mcp({ type: "mcp.add", cwd, name: "bad", scope: "project", config: { transport: "stdio", command: "npx", args: [], env: [] } }, cwd)).rejects.toMatchObject({
+      code: "cli_failed",
+      message: "Error: invalid MCP server config",
+    });
+    await expect(cfg.mcp({ type: "mcp.remove", cwd, name: "missing", scope: "user" }, cwd)).rejects.toMatchObject({
+      code: "cli_failed",
+      message: "Error: server not found",
+    });
+    expect(changes).toEqual([]);
+  });
+
+  it("toggles only the requested scope's mcp.json and refreshes the list status", async () => {
+    const agentDir = tempDir("pi-cfg-agent-");
+    const home = tempDir("pi-cfg-home-");
+    const cwd = tempDir("pi-cfg-cwd-");
+    const globalFile = join(agentDir, "mcp.json");
+    const projectFile = join(cwd, ".pi", "mcp.json");
+    writeFileSync(globalFile, JSON.stringify({ mcpServers: { shared: { command: "npx" }, onlyuser: { command: "node" } }, other: true }));
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(projectFile, JSON.stringify({ mcpServers: { shared: { command: "project-cmd" }, onlyproject: { url: "https://example.com/mcp" } } }));
+    const calls: string[][] = [];
+    const changes: [string, string][] = [];
+    const runner: PiRunner = async (args) => {
+      calls.push(args);
+      const servers: unknown[] = [];
+      for (const [scope, file] of [["user", globalFile], ["project", projectFile]] as const) {
+        const doc = JSON.parse(readFileSync(file, "utf8"));
+        for (const [name, raw] of Object.entries(doc.mcpServers ?? {}) as [string, Record<string, unknown>][]) {
+          servers.push({ name, scope: scope === "user" ? "global" : "project", enabled: raw.enabled !== false, state: raw.enabled === false ? "disabled" : "connected" });
+        }
+      }
+      return { code: 0, stdout: JSON.stringify({ servers }), stderr: "" };
+    };
+    const cfg = createPiConfig({ agentDir, home, runner, onChanged: (kind, cwd) => changes.push([kind, cwd]) });
+    const listCalls = () => calls.filter((a) => a.join(" ") === "mcp list --json").length;
+    const before = listCalls();
+    const toggledUser = (await cfg.mcp({ type: "mcp.toggle", cwd, name: "onlyuser", enabled: false, scope: "user" }, cwd)) as McpListResult;
+    expect(toggledUser.servers.find((s) => s.name === "onlyuser")).toMatchObject({ scope: "user", status: "disabled" });
+    expect(listCalls()).toBe(before + 1);
+    expect(JSON.parse(readFileSync(globalFile, "utf8")).other).toBe(true);
+    expect(JSON.parse(readFileSync(projectFile, "utf8")).mcpServers.onlyuser).toBeUndefined();
+
+    const toggledProject = (await cfg.mcp({ type: "mcp.toggle", cwd, name: "onlyproject", enabled: false, scope: "project" }, cwd)) as McpListResult;
+    expect(toggledProject.servers.find((s) => s.name === "onlyproject")).toMatchObject({ scope: "project", status: "disabled" });
+    expect(JSON.parse(readFileSync(projectFile, "utf8")).mcpServers.onlyproject).toMatchObject({ url: "https://example.com/mcp", enabled: false });
+    expect(JSON.parse(readFileSync(globalFile, "utf8")).mcpServers.onlyproject).toBeUndefined();
+
+    // The same name in both files: the requested scope picks the file.
+    await cfg.mcp({ type: "mcp.toggle", cwd, name: "shared", enabled: false, scope: "user" }, cwd);
+    expect(JSON.parse(readFileSync(globalFile, "utf8")).mcpServers.shared).toMatchObject({ command: "npx", enabled: false });
+    expect(JSON.parse(readFileSync(projectFile, "utf8")).mcpServers.shared).toEqual({ command: "project-cmd" });
+    await cfg.mcp({ type: "mcp.toggle", cwd, name: "shared", enabled: false, scope: "project" }, cwd);
+    expect(JSON.parse(readFileSync(projectFile, "utf8")).mcpServers.shared).toMatchObject({ command: "project-cmd", enabled: false });
+
+    await expect(cfg.mcp({ type: "mcp.toggle", cwd, name: "onlyuser", enabled: true, scope: "project" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+    expect(changes).toEqual([
+      ["mcp", cwd],
+      ["mcp", cwd],
+      ["mcp", cwd],
+      ["mcp", cwd],
+    ]);
+  });
+
+  it("leaves Pi project trust untouched when writing or toggling project-scope servers", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const trustFile = join(agentDir, "trust.json");
+    const trust = JSON.stringify({ projects: { [cwd]: { trustedAt: 1 } } });
+    writeFileSync(trustFile, trust);
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { p: { command: "npx" } } }));
+    await cfg.mcp({ type: "mcp.add", cwd, name: "new", scope: "project", config: { transport: "stdio", command: "npx", args: [], env: [] } }, cwd);
+    await cfg.mcp({ type: "mcp.toggle", cwd, name: "p", enabled: false, scope: "project" }, cwd);
+    expect(readFileSync(trustFile, "utf8")).toBe(trust);
+    expect(JSON.parse(readFileSync(join(cwd, ".pi", "mcp.json"), "utf8")).mcpServers.p).toMatchObject({ enabled: false });
   });
 });
 

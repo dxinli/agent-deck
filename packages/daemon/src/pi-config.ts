@@ -13,6 +13,7 @@ import type {
   InstalledPlugin,
   McpAddConfig,
   McpListResult,
+  McpScopeOption,
   McpServerInfo,
   PluginUpdateResult,
   PluginWriteResult,
@@ -27,6 +28,20 @@ export type PiRunResult = { code: number; stdout: string; stderr: string };
 export type PiRunner = (args: string[], cwd: string, timeoutMs?: number, env?: NodeJS.ProcessEnv) => Promise<PiRunResult>;
 
 const CLI_TIMEOUT_MS = 30_000;
+/** Pi's MCP scopes and project-trust note (ADR-0014): user is <agentDir>/mcp.json, project is <cwd>/.pi/mcp.json; Pi has no local scope. */
+const PI_MCP_SCOPES: McpScopeOption[] = [
+  { value: "user", description: "All projects, in Pi's agent mcp.json" },
+  { value: "project", description: "This project only, in .pi/mcp.json" },
+];
+const PI_MCP_SCOPE_NOTES: NonNullable<McpListResult["scopeNotes"]> = {
+  project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+};
+type PiMcpScope = "user" | "project";
+const piMcpScope = (scope: unknown): PiMcpScope => {
+  if (scope === "user" || scope === "project") return scope;
+  if (scope === "local") throw new ConfigError("bad_request", "Pi has no local MCP scope; use user or project.");
+  throw new ConfigError("bad_request", "Pi MCP scope must be user or project.");
+};
 const MCP_LIST_TIMEOUT_MS = 90_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
 const NAME = /^[A-Za-z0-9_-]+$/;
@@ -283,13 +298,13 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
             ...(tools && { tools }),
           });
         }
-        return { servers } satisfies McpListResult;
+        return { servers, scopes: PI_MCP_SCOPES, scopeNotes: PI_MCP_SCOPE_NOTES } satisfies McpListResult;
       }
       case "mcp.add": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "Names can only contain letters, numbers, hyphens, and underscores.");
+        const local = piMcpScope(msg.scope) === "project";
         const c = msg.config as McpAddConfig;
         if (!isObj(c)) throw new ConfigError("bad_request", "config required");
-        const local = msg.scope !== "user";
         let args: string[];
         if (c.transport === "stdio") {
           if (typeof c.command !== "string" || !c.command.trim()) throw new ConfigError("bad_request", "Enter a command.");
@@ -307,14 +322,17 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
       }
       case "mcp.remove": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
-        const local = msg.scope !== "user";
+        const local = piMcpScope(msg.scope) === "project";
         await write(["mcp", "remove", msg.name, ...(local ? ["-l"] : [])], cwd, "mcp");
         return {};
       }
       case "mcp.toggle": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         if (typeof msg.enabled !== "boolean") throw new ConfigError("bad_request", "enabled must be a boolean");
-        for (const file of [projectMcpFile(cwd), globalMcpFile()]) {
+        // The requested scope picks its own mcp.json; older clients omit it, and the defining file is found as before.
+        const scope = msg.scope === undefined ? undefined : piMcpScope(msg.scope);
+        const files = scope === "user" ? [globalMcpFile()] : scope === "project" ? [projectMcpFile(cwd)] : [projectMcpFile(cwd), globalMcpFile()];
+        for (const file of files) {
           const doc = readJsonFile(file);
           const servers = mcpServersOf(doc);
           if (!isObj(servers[msg.name])) continue;

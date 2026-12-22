@@ -368,8 +368,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // MCP servers dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
   /** Reply McpListResult. */
   | { type: "mcp.list"; cwd: string }
-  /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. */
-  | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean }
+  /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. `scope`: the config file to change when the CLI has more than one (optional for older clients). */
+  | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean; scope?: ConfigScope }
   /** Reply McpListResult. */
   | { type: "mcp.reconnect"; cwd: string; name: string }
   /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
@@ -1149,8 +1149,14 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-/** `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project. */
-export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope };
+/** One scope the MCP add form offers. `label` and `description` override the dialog's localized defaults when present. */
+export type McpScopeOption = { value: ConfigScope; label?: string; description?: string };
+/**
+ * `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project.
+ * `scopes`: the scopes the add form offers, in order, for a CLI with its own set (Pi: user and project); absent: local, user and project. `fixedScope` takes precedence.
+ * `scopeNotes`: note text per scope, shown in the add form and on servers of that scope instead of the default project warning (Pi: project trust); absent: Claude's project warning.
+ */
+export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope; scopes?: McpScopeOption[]; scopeNotes?: Partial<Record<ConfigScope, string>> };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
 export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
