@@ -61,7 +61,7 @@ A Session run by the Daemon in tmux and driven through the web: one Attach PTY f
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`, `codex` or `pi`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session (Pi lacks a live-holder probe, so Pi external rows stay read-only). Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
+A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`, `codex` or `pi`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session (Codex uses its writer locks; Pi on Linux uses a read-only `/proc` probe that fails closed while any unmarked `pi` process may hold a conversation, and without `/proc` Pi external rows stay read-only). Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
 _Avoid_: external TUI, orphan session
 
 **Driver**:

@@ -190,6 +190,10 @@ export type CliTranscriptProbe = {
   heldBy(cwd: string, cliSessionId: string): Promise<boolean>;
   /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
   heldByAny(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** Conservative adoption gate for Continue in TUI: true when a live CLI holds it or an unidentifiable process may
+   *  hold it (Pi hides its arguments and does not chdir on resume, so an unmarked Pi process anywhere may hold any
+   *  conversation). Absent: the adapter relies on heldByAny (Claude/Codex). */
+  mayHoldAny?(cwd: string, cliSessionId: string): Promise<boolean>;
   /** The conversation the CLI process `pid` holds. Optional (tests, a hookless build). */
   holderOfPid?(pid: number): CliPidHolder | undefined;
   /** The CLI's own turn status (`busy` mid-turn, `waiting` at a dialog, `idle` at its prompt). */

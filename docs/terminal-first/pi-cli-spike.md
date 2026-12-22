@@ -19,7 +19,7 @@
 | TUI 模式 | 默认 `fullscreen` 使用 alternate screen（tmux `#{alternate_on}` = 1）；`--tui-mode regular` 使用普通 scrollback（= 0），两者在 tmux 中均正常运行。 | 用默认 fullscreen；不加 `--tui-mode`；spike 中未发现 Replay/快照障碍。 |
 | 中断/错误 | Esc 中断运行中的工具：`tool_result`/`tool_execution_end` `isError:true`，随后 assistant `message_end` `stopReason:"aborted"`，`agent_end` 后 `agent_settled {aborted:true}`；`agent_end` 在自动重试/压缩/排队继续前就会发，不能当最终 idle。 | `agent_settled` 映射为 Stop/Interrupt；`agent_end` 忽略；错误/中断在 Transcript 中映射为 `notice`/`turn_interrupted`。 |
 | 图片粘贴 | Pi 的 `Ctrl+V` 从系统剪贴板读图（`wl-paste`/`xclip`/PowerShell）；在 TUI 里输入本地图片路径（无论手打还是 `@` 选择后插入）只是普通文本，`before_agent_start.images` 为空，user message 仍是 `[{type:"text",...}]`。 | `imagePaste` 标 gap（浏览器上传的本地路径不能经 PTY 变成 Pi 的图片附件）；Pi 自己在终端粘贴的图片存在 session JSONL 的 `ImageContent`（base64）里，Transcript 读取层仍可按 `media` 回放。 |
-| 活跃持有者 | `pi` 进程把进程标题改成 `pi`，`/proc/<pid>/cmdline` 不含 session id；运行期间不持有 session 文件 fd，也无锁文件；普通终端的 `pi --continue`/`--resume` 更无法从进程信息得到会话 ID。 | 无法可靠检测外部 Pi 进程是否正持有某会话；`continueInTui` 标 gap（外部 Pi 会话只读列出），避免两个进程同时写同一 JSONL。 |
+| 活跃持有者 | `pi` 进程把进程标题/argv 覆盖成 `pi`（`/proc/<pid>/cmdline` 不含 session id）；运行期间不持有 session 文件 fd，也无锁文件；实测 `--session <id>`/`--resume` 从其他目录打开会话时进程 cwd 仍是启动目录（Pi 不 chdir），初始 `/proc/<pid>/environ` 可见 `PI_CODING_AGENT_DIR`/`PI_CODING_AGENT_SESSION_DIR`；`--agent-dir`/`--session-dir` 等 CLI 参数不可见。 | Linux 上用只读 `/proc` 探测（`cli/pi-holders.ts`）：claude-ui 启动的进程带 `PI_UI_CLI_SESSION_ID` 标记精确归属；未标记的用户终端 `pi`（参数不可见、可 `--session <path>` 从任意目录打开任意会话）或无法检查的 Pi 进程存在时 fail closed：所有外部 Pi 行 live/只读、Continue in TUI 拒绝 `session_running`；无 `/proc` 平台 `continueInTui` 为 gap。探针不创建/锁定/修改/删除任何 Pi 文件。 |
 | 标题 | `session_info` entry 的 `name`（来自 `/name` 或 `--name`）是用户显式标题；无 `name` 时回退首条人类 prompt（首行截断）再回退目录名。Pi 没有 AI title。 | 映射为 `customTitle`（session_info）与 `promptTitle`（首条人类 prompt），`summary = customTitle ?? promptTitle ?? 目录名`。 |
 | Context usage | 扩展 `ctx.getContextUsage()` 在 `session_start`（含恢复已有会话）返回 `{tokens,contextWindow,percent}`；`message_end` 的 assistant `usage` 含 `input/output/cacheRead/cacheWrite/reasoning/totalTokens`。 | 扩展在 `session_start`、assistant `message_end`、`agent_settled`、`session_compact` 上报 context；适配器缓存并支持 `transcript.context(ref)`（`contextMeterQuery: true`）；重启后可回退用 transcript 最近 assistant usage + `models.json`/`models-store.json` 的 `contextWindow`。 |
 | 配置命令 | `pi mcp list --json` 输出 `{servers:[{name,scope,source,enabled,exposure,transport,state,tools,error}], errors}`；`pi mcp add <name> [--env K=V] [--header K=V] [--url ...] -- <cmd> ...`、`pi mcp add -l` 写 `<project>/.pi/mcp.json`（项目未信任时会提示被忽略）；`pi mcp remove`、`login`/`logout`；`pi list` 列已装 packages；`pi install <source> [-l]`/`pi remove` 改 `settings.json` 的 `packages`（本地路径存为相对 agentDir 的路径）；`pi update --extensions`/`--extension <source>`。 | `pi-config.ts` 按上述命令与 JSON 文件实现 MCP / Pi packages / 只读 skills+prompts；不支持的单项动作返回 `not_supported` 并说明。 |
@@ -27,7 +27,26 @@
 | 登录 | `pi auth login <provider>` 必须带 provider，不带参数只打印 usage；TUI 内 `/login` 可选择 provider 并保存到 `auth.json`。 | `accountSwitch` 标 gap（不接入账号切换）；必填的 `login` 终端用 `pi --no-session`（不落会话文件的交互 TUI，用户在里面执行 `/login`），标题 "Pi login"。 |
 | 技能/提示模板 | skills 来自 `<agentDir>/skills`、`~/.agents/skills`、项目 `.pi/skills`、`.agents/skills`（向祖先找到 repo root）及 packages；prompt templates 来自 `<agentDir>/prompts` 与 `.pi/prompts` 的直接 `.md` 子文件。 | Skills/Slash commands 对话框对 Pi 只读列出 `kind: "skill" | "prompt"`，`lockedBy: "cli"`；`skills.setState` 返回 `not_supported`。 |
 
+## 活跃持有者探测（GH-88）
+
+2026-12-22 在隔离 `PI_CODING_AGENT_DIR`/`PI_CODING_AGENT_SESSION_DIR` + 独立 tmux 下用真实 `pi 1.11.0` 复查：
+
+- `process.title = "pi"` 同时覆盖 `/proc/<pid>/comm` 与 `cmdline`（原始 argv 区被清零为 `pi\0...`）；session id、cwd 参数（`--session`/`--session-id`/`--resume`）、`--agent-dir`/`--session-dir` 都不可见。
+- 恢复会话时 **Pi 不 `chdir`**：从 `/tmp/.../other` 启动 `pi --session <id>` 打开 header `cwd=/tmp/.../proj` 的会话，进程 `/proc/<pid>/cwd` 仍是 `/tmp/.../other`。因此仅按 cwd 匹配会漏掉跨目录 `--session <path>` 的持有者。
+- 运行期间 `/proc/<pid>/fd` 没有 session JSONL 或目录 fd，也没有锁文件；初始 `environ` 只有启动时的环境（含 `PI_CODING_AGENT_DIR`/`PI_CODING_AGENT_SESSION_DIR` 若用户设置），没有 session id；`process.env.PI_CODING_AGENT` 是运行后设置的，不在初始 environ 中。
+- 结论：无法从进程信息得到具体会话 ID。claude-ui 只为自己的 TUI 启动命令导出 `PI_UI_CLI_SESSION_ID=<CLI Session ID>` 标记，探针读到标记时精确归属该会话；用户自己终端启动的 `pi` 没有标记，视为可能持有任意会话。
+
+探测规则（`packages/daemon/src/cli/pi-holders.ts`，只读 `procRoot`，默认 `/proc`，可注入测试 proc root）：
+
+- 枚举数字 pid，跳过自身；`comm === "pi"`（或启动窗口内 cmdline 含 `pi`/`pi-coding-agent`）识别 Pi 进程；读取 `cwd` 链接与初始 `environ` 中的标记。
+- 任一 Pi 进程的 `comm`/`cmdline`/`cwd`/`environ` 非“进程已退出”错误（如权限不足）→ `uncertain`，fail closed。
+- `mayHoldAny`（Continue in TUI 接管门控）：有 `uncertain`、任一未标记 Pi 进程，或标记进程就是该会话 → 拒绝 `session_running`；只有无 Pi 进程或只有 claude-ui 管理的其他会话进程时放行。`heldBy`/`heldByAny`（生命周期/drift）只按标记 ID 或同 cwd 的未标记进程近似，避免无关终端 `pi` 误删退出记录；外部行 `liveHolders()` 在存在未标记进程或 `uncertain` 时把所有 Pi 外部行标为 live/只读。
+- 平台限制：没有可读 `/proc` 的平台（macOS、Windows 等）`continueInTui` 保持能力 gap，reason 说明需要 Linux `/proc`，UI 隐藏 Continue。容器/hidepid 看不到其他用户进程时只覆盖同一用户（同用户 Pi 仍可见）；不同用户 Pi 通常也无权写本用户会话文件。探针只读：只 `stat`/`readdir`/`readlink`/读文件，不写、不锁、不创建、不删除任何文件，也不发信号。
+- 残余限制：Pi 进程内 `/new`/`/fork`/`/resume` 切换会话后标记仍是启动时的 ID；旧会话会被保守地标为 held，新会话由 TUI 记录的 `cliSessionId` 所有权阻止重复接管；若 hook 丢失可能跟不上新 ID（极窄窗口）。用户终端 Pi 无法精确匹配时一律 fail closed。
+
 ## 风险与未知
+
+- 活跃持有者探测依赖 Linux `/proc`；没有 `/proc` 的平台继续把 `continueInTui` 作为 gap。只要有未标记的用户终端 `pi` 进程（任意目录）或不可检查的 Pi 进程，所有外部 Pi 会话都保持只读，直到这些进程退出；这是 Pi 隐藏命令行参数且 `--session` 不 `chdir` 下的保守代价。
 
 - `pi mcp login` 的 OAuth 流程是交互式终端（打开浏览器并等待回调/粘贴重定向 URL）；非 TTY 下无法像 Codex 那样把 authUrl 与回调交给浏览器对话框。首版 MCP 对话框对 `mcp.authenticate`/`mcp.oauthCallback` 返回 `not_supported` 并提示在终端使用 `pi mcp login` 或 Pi 内 `/mcp`，`mcp.logout` 走 `pi mcp logout`。
 - `/tree` 仅移动 leaf 且尚未追加新 entry 时，磁盘上的文件仍以旧 leaf 为末条；Transcript 面板按文件读取，需等下一条 entry 才反映新分支。

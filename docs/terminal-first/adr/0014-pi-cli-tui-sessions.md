@@ -36,7 +36,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 | `contextMeter` | supported，`contextMeterQuery: true` | 扩展上报 `ctx.getContextUsage()`，适配器提供 `transcript.context(ref)` |
 | `accountSwitch` | gap | Pi 凭证由 Pi 自己的 `/login` / `auth.json` 管理；claude-ui 不做 Pi 账号表单与切换 |
 | `permissionCard` | gap | Pi 没有内置逐工具审批弹窗；不安装会改变 Pi 行为的审批扩展 |
-| `continueInTui` | gap | Pi 没有会话锁/持有者信号，无法可靠判断另一 Pi 进程是否正持有会话文件；外部 Pi 会话只读列出，不接管 |
+| `continueInTui` | supported（Linux `/proc`）；其他平台 gap | 只读扫描 live `pi` 进程，无法证明会话空闲时 fail closed；见第 5 节与 spike |
 | `subagents` | gap | Pi 核心没有子代理；第三方扩展的子会话不在范围 |
 | `imagePaste` | gap | Pi 只接受系统剪贴板图片；经终端输入的本地路径只是普通文本。Pi 自己粘贴产生的图片仍在 Transcript 中只读回放 |
 
@@ -72,7 +72,8 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
   - `compaction` entry → `compaction` part；assistant `stopReason: "error"` → `notice`，`"aborted"` → `turn_interrupted`；
   - 忽略 `system` 消息、`model_change`、`thinking_level_change`、`usage`、`custom`、`custom_message`、`context_edit`、`branch_summary` 等非对话条目；`session_info` 只作标题来源。
 - 标题优先级：`session_info.name`（用户显式 `/name` 或 `--name` → `customTitle`）> 首条人类 prompt（首行截断 80，跳过 `/` 命令等非 prompt）> 目录名；无 AI title。
-- 外部 Pi 会话：扫描 Pi 会话目录（默认 `<agentDir>/sessions`，遵守 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` / settings `sessionDir`）列出只读外部行；因无可靠持有者探测，`continueInTui` 为 gap，不提供接管。
+- 外部 Pi 会话：扫描 Pi 会话目录（默认 `<agentDir>/sessions`，遵守 `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR` / settings `sessionDir`）列出只读外部行。
+- 活跃持有者探测（GH-88，`cli/pi-holders.ts`）：Pi 1.11.0 无会话锁、运行期间不持 session 文件 fd，进程标题/argv 被覆盖为 `pi`；实测 `--session`/`--resume` 不改变进程 cwd（仍是启动目录）。Linux 上以只读方式扫描 `/proc`（`comm`/`cmdline`、`cwd`、初始 `environ`），不创建、锁定、修改或删除任何 Pi 文件或 trust 状态。claude-ui 启动的 Pi 进程在 launch 命令中导出 `PI_UI_CLI_SESSION_ID` 标记其 CLI 会话 ID，可精确报告该会话为 held；未标记的用户终端 `pi` 进程（参数不可见，且可能通过 `--session <path>` 从任意目录打开任意会话）或任一无法检查的 Pi 进程存在时，探针不确定：所有外部 Pi 行保持 live/只读，Continue in TUI 以 `session_running` 拒绝（fail closed）。没有 Pi 进程（或只有 claude-ui 管理的其他会话）时，空闲外部会话可通过现有 manager 接管路径 Continue in TUI。没有可读 `/proc` 的平台，适配器把 `continueInTui` 标为 gap 并给出平台原因，UI 隐藏 Continue 动作。进程内 `/new`/`/fork`/`/resume` 切换由 TUI 记录所有权兜底；旧标记只会把旧会话多标为 held。限制见 spike。
 - Context：适配器缓存扩展上报的 `ContextUsage`，`transcript.context(ref)` 返回它；daemon 重启无缓存时回退为最近 assistant `usage` + Pi 模型配置中的 `contextWindow`（`models.json`/`models-store.json`）；显示在 TUI Session header 与 Transcript 面板。
 
 ### 6. 配置对话框、提交信息、登录与 C5 例外
@@ -90,7 +91,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 1. Spike（完成，见 [pi-cli-spike.md](../pi-cli-spike.md)）。
 2. 文档：本 ADR、GLOSSARY、CONTEXT、DESIGN、REQUIREMENTS、CONSTRAINTS。
 3. 核心适配器：协议 `CLI_NAMES` 加 `pi`；`pi-bin.ts`（PATH/`PI_UI_PI_BIN`/版本）；`cli/pi.ts`（二进制/预检/启动与恢复/会话 ID/能力表/transcript 适配/登录）；`cli/pi-hooks.ts`（扩展生成、payload 解析与状态机）；`pi-transcript.ts`（会话扫描、只读读取、标题、media、context）；server 注册适配器与 Pi 配置后端。
-4. 其余能力：`pi-config.ts`（MCP/Pi packages/只读 skills+prompts）、commit message、context meter、外部会话列表（Continue in TUI 保持 gap）。
+4. 其余能力：`pi-config.ts`（MCP/Pi packages/只读 skills+prompts）、commit message、context meter、外部会话列表与活跃持有者探测（GH-88：Linux `/proc` 上启用 Continue in TUI，其他平台保持 gap）。
 5. 测试与验证：CI 不依赖真实 `pi`；用录制的 Pi v3 session JSONL fixtures、`CliAdapter` 契约测试（三个适配器同一组不变量；无 Permission Card 的适配器走 `needs-input` 语义）、扩展生成/解析/reducer 单测、`pi-config` 单测；真实 Pi 只在本地验证；测试文件按 `docs/testing.md` 打标签。
 
 ## 为什么
@@ -98,17 +99,17 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 - 用户需要真实交互式 Pi TUI（与它自己的扩展、命令、模型配置、项目信任行为一致）；非 TUI 驱动会重蹈 ADR-0011 删除 SDK 引擎的覆辙。
 - 每会话 `-e` 扩展是 Pi 上唯一的零侵入旁路方式：不改用户 `settings.json`、不污染 `~/.pi/agent`、不影响用户自己终端的 `pi`；也避免了 Codex hooks 信任弹窗那类问题。
 - `--session-id` 预先生成 UUID 让新会话 ID 立即可知，不需要 Codex 式的发现延迟；`--session` 恢复会明确失败，避免 `--session-id` 在文件缺失时悄悄新建空会话。
-- 没有锁/持有者信号时开放 Continue in TUI 会让两个进程同时写一个会话文件；宁可把外部 Pi 会话列为只读并保留 `continueInTui` gap。
+- 没有锁/持有者信号时开放 Continue in TUI 会让两个进程同时写一个会话文件；因此只有在只读 `/proc` 探测可用且能证明会话空闲时才开放，无法证明时 fail closed 保持只读；没有 `/proc` 的平台保留 `continueInTui` gap。
 - 原生没有审批弹窗，伪造 Permission Card 或注入会改变行为的审批扩展都不诚实；把 `permissionCard` 标为 gap、`Needs input` 走扩展 UI/信任提示是真实的 Pi 语义。
 - 图片路径在 Pi 中只是文本，强行用扩展改写用户输入属于改变 Pi 行为且范围模糊；`imagePaste` 标 gap，Pi 自己粘贴的图片仍可只读回放。
 
 ## 后果
 
 - 协议 `CLI_NAMES` 增加 `pi`；UI 的 CLI 选择、标识、默认 CLI、Project 覆盖与能力 gap 提示自动覆盖 Pi（i18n 增加 `tui.cli.pi` 与新增 gap 的文案）。
-- daemon 新增 `pi-bin.ts`、`cli/pi.ts`、`cli/pi-hooks.ts`、`pi-transcript.ts`、`pi-config.ts`；`server.ts`、`area-config.ts`、`area-git.ts`、`commit-message.ts`、`tui-session/manager.ts`（continueInTui 门控）与新适配器接通；管理器与 UI 仍按 adapters/capabilities 分派，不按 CLI 名写分支。
-- 能力表对 Pi 暴露 5 个 gap（accountSwitch、permissionCard、continueInTui、subagents、imagePaste），其余 supported；`commitMessageModelAliases: false`、`contextMeterQuery: true`。
+- daemon 新增 `pi-bin.ts`、`cli/pi.ts`、`cli/pi-hooks.ts`、`cli/pi-holders.ts`（GH-88 只读持有者探测）、`pi-transcript.ts`、`pi-config.ts`；`server.ts`、`area-config.ts`、`area-git.ts`、`commit-message.ts`、`tui-session/manager.ts`（continueInTui / mayHoldAny 门控）与新适配器接通；管理器与 UI 仍按 adapters/capabilities 分派，不按 CLI 名写分支。
+- 能力表对 Pi 暴露 4 个固定 gap（accountSwitch、permissionCard、subagents、imagePaste）；`continueInTui` 由持有者探针可用性决定（Linux `/proc` supported，其他平台 gap 带原因）；`commitMessageModelAliases: false`、`contextMeterQuery: true`。
 - 配置对话框对 Pi 支持 MCP（除 OAuth 登录流）、Pi packages、只读 skills/prompts；OAuth 登录与 marketplace 消息返回 `not_supported`。
-- 已知限制记录在 spike 的「风险与未知」：`/tree` 移动 leaf 后无新 entry 时磁盘仍按旧 leaf；`session_shutdown` 的 POST 可能丢失；MCP OAuth 需终端。
+- 已知限制记录在 spike 的「风险与未知」：`/tree` 移动 leaf 后无新 entry 时磁盘仍按旧 leaf；`session_shutdown` 的 POST 可能丢失；MCP OAuth 需终端；Pi 持有者探测只在 Linux `/proc` 可用，任何未标记的用户终端 `pi` 进程或不可读进程都会让外部 Pi 会话保持只读（fail closed）。
 
 ## 备选
 
@@ -116,7 +117,7 @@ claude-ui 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Codex
 - **修改用户 `settings.json` 或装全局扩展做旁路**：影响用户自己终端的 Pi，无法按会话清理，且引入信任/污染问题。
 - **用 `PI_CODING_AGENT_DIR` 隔离受管 home**：`-e` 已零侵入；隔离 home 会丢失用户 auth/models/extensions/skills，且 Pi 会重新下载辅助二进制。
 - **用扩展 `input` 事件把上传路径转成图片附件以实现 imagePaste**：改变 Pi 的用户输入语义，范围不安全；按 gap 处理并在后续需要时单独立项。
-- **开放 Pi 外部会话的 Continue in TUI**：没有持有者探测时会与用户终端的 Pi 并发写同一 JSONL，有数据损坏风险。
+- **在没有持有者探测时开放 Pi 外部会话的 Continue in TUI**：会与用户终端的 Pi 并发写同一 JSONL，有数据损坏风险；GH-88 用只读 `/proc` 探测 + fail-closed 规则解决，无 `/proc` 平台仍保持 gap。
 - **预置 `--approve` 或让扩展代答 `project_trust`**：越过项目信任决定，不可接受。
 
 ## 证据
