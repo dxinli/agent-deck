@@ -22,7 +22,9 @@ export type { CliCapabilities };
 // ---- Hook event model, reducer state and effects ---------------------------------------------------------------------
 
 /** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
- *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure). */
+ *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure);
+ *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage
+ *  and TitleChanged. */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -39,6 +41,10 @@ export const CLI_HOOK_EVENT_KINDS = [
   "SubagentStart",
   "PreCompact",
   "PostCompact",
+  "UiPromptStart",
+  "UiPromptEnd",
+  "ContextUsage",
+  "TitleChanged",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];

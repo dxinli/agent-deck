@@ -16,6 +16,8 @@ export type ContractHookEvent =
   | { kind: "prompt"; cliSessionId: string; prompt?: string }
   | { kind: "permission"; cliSessionId: string; tool: string; input?: Record<string, unknown> }
   | { kind: "tool-done"; cliSessionId: string; tool: string; input?: Record<string, unknown> }
+  | { kind: "needs-input"; cliSessionId: string; title?: string }
+  | { kind: "needs-input-done"; cliSessionId: string }
   | { kind: "stop"; cliSessionId: string }
   | { kind: "session-end"; cliSessionId: string };
 
@@ -108,7 +110,7 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
         if (!cap.supported) expect(typeof cap.reason, key).toBe("string");
       }
       // The contract flow needs these to be supported by the adapter under test.
-      for (const key of ["create", "resume", "hooks", "permissionCard", "transcript", "titles"] as const) {
+      for (const key of ["create", "resume", "hooks", "transcript", "titles"] as const) {
         expect(f.adapter.capabilities[key].supported, key).toBe(true);
       }
     });
@@ -154,15 +156,24 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("running");
 
       f.broadcasts.length = 0;
-      expect(f.manager.hook(session.id, token, f.hook({ kind: "permission", cliSessionId: cliId, tool: "Bash", input: { command: "echo hi" } }))).toBe("ok");
-      const open = f.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string; tool: string; summary: string; input?: unknown } } | undefined;
-      expect(open?.card).toMatchObject({ tool: "Bash", input: { command: "echo hi" } });
-      expect(open?.card.summary.length).toBeGreaterThan(0);
-      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
+      if (f.adapter.capabilities.permissionCard.supported) {
+        expect(f.manager.hook(session.id, token, f.hook({ kind: "permission", cliSessionId: cliId, tool: "Bash", input: { command: "echo hi" } }))).toBe("ok");
+        const open = f.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string; tool: string; summary: string; input?: unknown } } | undefined;
+        expect(open?.card).toMatchObject({ tool: "Bash", input: { command: "echo hi" } });
+        expect(open?.card.summary.length).toBeGreaterThan(0);
+        expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
 
-      f.manager.hook(session.id, token, f.hook({ kind: "tool-done", cliSessionId: cliId, tool: "Bash", input: { command: "echo hi" } }));
-      expect(f.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: session.id, cardId: open!.card.cardId, decision: "allow" });
-      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("running");
+        f.manager.hook(session.id, token, f.hook({ kind: "tool-done", cliSessionId: cliId, tool: "Bash", input: { command: "echo hi" } }));
+        expect(f.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: session.id, cardId: open!.card.cardId, decision: "allow" });
+        expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("running");
+      } else {
+        // A CLI without native permission prompts still reports waiting-for-input (Pi): needs_input, no card.
+        expect(f.manager.hook(session.id, token, f.hook({ kind: "needs-input", cliSessionId: cliId, title: "Confirm" }))).toBe("ok");
+        expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("needs_input");
+        expect(f.broadcasts.some((m) => m.type === "permission")).toBe(false);
+        expect(f.manager.hook(session.id, token, f.hook({ kind: "needs-input-done", cliSessionId: cliId }))).toBe("ok");
+        expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("running");
+      }
 
       f.manager.hook(session.id, token, f.hook({ kind: "stop", cliSessionId: cliId }));
       expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
@@ -230,9 +241,12 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       const created = await f.manager.create({ cwd: f.cwd, name: "owned" });
       const session = (created as { session: { id: string; cliSessionId?: string } }).session;
       const ownedId = session.cliSessionId!;
-      if (f.adapter.capabilities.continueInTui.supported || f.adapter.capabilities.resume.supported) {
+      if (f.adapter.capabilities.continueInTui.supported) {
         const again = await f.manager.create({ cwd: f.cwd, name: "again", resumeSessionId: ownedId });
         expect(again).toMatchObject({ code: "session_owned" });
+      } else {
+        const refused = await f.manager.create({ cwd: f.cwd, name: "again", resumeSessionId: ownedId });
+        expect(refused).toMatchObject({ code: "not_supported", message: expect.any(String) });
       }
 
       if (f.adapter.capabilities.continueInTui.supported) {

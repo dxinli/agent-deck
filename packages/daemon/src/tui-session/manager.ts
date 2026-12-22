@@ -864,6 +864,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${cwd}` };
     }
     if (resumeSessionId !== undefined) {
+      if (!a.capabilities.continueInTui.supported) {
+        return { code: "not_supported", message: a.capabilities.continueInTui.reason ?? `Continue in TUI is not available for ${a.id}` };
+      }
       if (!a.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a CLI Session ID" };
       if ([...records.values()].some((r) => r.cli === cliName && r.cliSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
       // Another CLI (a terminal `claude -r`, an SDK session) drives it: two CLIs on one transcript would corrupt it.

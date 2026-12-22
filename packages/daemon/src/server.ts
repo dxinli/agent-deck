@@ -41,6 +41,8 @@ import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
 import { createCodexConfig, runCodexCli } from "./codex-config.ts";
+import { createPiConfig } from "./pi-config.ts";
+import { createPiAdapter } from "./cli/pi.ts";
 import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
@@ -205,6 +207,15 @@ export function createDaemon(opts: {
   codexAdapter?: CliAdapter;
   codexBin?: string;
   codexHome?: string;
+  /** Test seam: the Pi adapter beside the Claude/Codex ones (default: created from piBin/piAgentDir). */
+  piAdapter?: CliAdapter;
+  piBin?: string;
+  piAgentDir?: string;
+  piSessionDir?: string;
+  /** Test seam: the Pi CLI runner (config dialogs). */
+  piRunner?: Parameters<typeof createPiConfig>[0]["runner"];
+  /** Test seam: the Pi config backend. */
+  piConfig?: ReturnType<typeof createPiConfig>;
   openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
   watchSleep?: { everyMs?: number; now?: () => number };
   onRunning?: (running: boolean) => void;
@@ -314,6 +325,17 @@ export function createDaemon(opts: {
         envFor: codexEnvFor,
       }),
     );
+  if (opts.piAdapter) addCli(opts.piAdapter);
+  else if (opts.cliAdapter || opts.cliAdapters) {
+    // A test registry is complete on its own; no real Pi probe.
+  } else
+    addCli(
+      createPiAdapter({
+        ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
+        ...(opts.piSessionDir && { sessionDir: opts.piSessionDir }),
+        ...(opts.piBin && { piBin: () => opts.piBin! }),
+      }),
+    );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
   /** The adapter for a CLI id (a row's `cli`); an absent/unknown id resolves to the registry's first adapter. */
   const cliFor = (id: CliName | undefined): CliAdapter => clis.find((a) => a.id === id) ?? clis[0]!;
@@ -388,6 +410,16 @@ export function createDaemon(opts: {
       broadcast({ type: "config.changed", kind, cwd });
     },
   });
+  const piConfig =
+    opts.piConfig ??
+    createPiConfig({
+      ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
+      ...(opts.piRunner && { runner: opts.piRunner }),
+      onChanged: (kind, cwd) => {
+        commandCache.clear();
+        broadcast({ type: "config.changed", kind, cwd });
+      },
+    });
   const addons = opts.addonsDir ? createAddons({ dir: opts.addonsDir, file: join(opts.addonsDir, "addons.json"), onChanged: () => broadcast({ type: "config.changed", kind: "addons", cwd: "" }), appVersion: opts.buildInfo?.version }) : undefined;
   const root = resolve(opts.webRoot);
   const focused = new Map<Conn, string>();
@@ -1152,6 +1184,7 @@ export function createDaemon(opts: {
     config,
     plugins,
     codexConfig,
+    piConfig,
     commandCache,
     appSettings,
     secrets,

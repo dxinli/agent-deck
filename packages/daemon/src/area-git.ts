@@ -8,7 +8,7 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
-import { DEFAULT_COMMIT_MODEL, generateCodexCommitMessage, generateCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
+import { DEFAULT_COMMIT_MODEL, generateCodexCommitMessage, generateCommitMessage, generatePiCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
 import { commitMessageModelFor, defaultCliFor } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
 
@@ -169,7 +169,9 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
           const message =
             cli === "codex"
               ? await generateCodexCommitMessage({ cwd, prompt, signal: ctl.signal, env: { ...process.env, ...codexEnvFor(cwd) }, model })
-              : await generateCommitMessage({ cwd, prompt, signal: ctl.signal, env: account.env, model });
+              : cli === "pi"
+                ? await generatePiCommitMessage({ cwd, prompt, signal: ctl.signal, env: process.env, model })
+                : await generateCommitMessage({ cwd, prompt, signal: ctl.signal, env: account.env, model });
           return { message, ...(d.cut ? { truncated: true as const } : {}) };
         } catch (e) {
           if (e instanceof WorktreeError) throw e;

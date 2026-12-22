@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codexCommitArgs, codexCommitModel, DEFAULT_INSTRUCTION, generateCodexCommitMessage, generateCommitMessage, generateConfig, instructionFor, promptFor, unfence } from "../src/commit-message.ts";
+import { codexCommitArgs, codexCommitModel, DEFAULT_INSTRUCTION, generateCodexCommitMessage, generateCommitMessage, generatePiCommitMessage, generateConfig, instructionFor, piCommitArgs, piCommitModel, promptFor, unfence } from "../src/commit-message.ts";
 import { diffConfig, gitCommitDiff } from "../src/git-write.ts";
 
 if (process.platform === "win32") vi.setConfig({ testTimeout: 120_000 });
@@ -225,6 +225,67 @@ describe("generateCodexCommitMessage", () => {
       generateConfig.timeout = 60;
       try {
         await expect(genCodex()).rejects.toMatchObject({ code: "timeout" });
+      } finally {
+        generateConfig.timeout = keep;
+      }
+    });
+  });
+});
+
+function withPi<T>(script: string, fn: (bin: string) => Promise<T>): Promise<T> {
+  const c = fakeCli(script);
+  const prev = process.env.PI_UI_PI_BIN;
+  process.env.PI_UI_PI_BIN = c.bin;
+  return fn(c.bin).finally(() => {
+    if (prev === undefined) delete process.env.PI_UI_PI_BIN;
+    else process.env.PI_UI_PI_BIN = prev;
+    c.cleanup();
+  });
+}
+const piOkScript = (message: string) => `const fs=require("fs"); let input=""; process.stdin.on("data",(d)=>input+=d); process.stdin.on("end",()=>{ fs.writeFileSync(process.env.CAPTURE, JSON.stringify({ argv: process.argv.slice(2), input })); process.stdout.write(${JSON.stringify(message)}); });`;
+const genPi = (signal = new AbortController().signal, extra: Partial<Parameters<typeof generatePiCommitMessage>[0]> = {}) => generatePiCommitMessage({ cwd: tmpdir(), prompt: "p", signal, ...extra });
+
+describe("generatePiCommitMessage", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("runs pi --print --no-session with tools/extensions/context/MCP off, system prompt as an argument and the prompt on stdin", async () => {
+    const capture = join(mkdtempSync(join(tmpdir(), "cm-pi-cap-")), "cap.json");
+    vi.stubEnv("CAPTURE", capture);
+    await withPi(piOkScript("```\nfeat: pi\n\nbody\n```\n"), async () => expect(await genPi()).toBe("feat: pi\n\nbody"));
+    const seen = JSON.parse(readFileSync(capture, "utf8"));
+    expect(seen.argv.slice(0, 8)).toEqual(["--print", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-mcp"]);
+    const i = seen.argv.indexOf("--system-prompt");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(seen.argv[i + 1]).toContain("You write git commit messages");
+    expect(seen.argv).not.toContain("--model");
+    expect(seen.input).toBe("p");
+  });
+  it("ignores Claude model aliases, passes other models, and maps failures", async () => {
+    expect(piCommitModel("haiku")).toBeUndefined();
+    expect(piCommitModel("claude-sonnet-4")).toBeUndefined();
+    expect(piCommitModel("provider/model")).toBe("provider/model");
+    expect(piCommitArgs("haiku")).not.toContain("--model");
+    expect(piCommitArgs("provider/model")).toEqual(expect.arrayContaining(["--model", "provider/model"]));
+    await withPi(`process.stderr.write("Not logged in. Please run /login\\n"); process.exit(1);`, async () => {
+      await expect(genPi()).rejects.toMatchObject({ code: "generate_auth" });
+    });
+    await withPi(`process.stderr.write("model crashed\\n"); process.exit(1);`, async () => {
+      await expect(genPi()).rejects.toMatchObject({ code: "generate_failed", message: expect.stringContaining("model crashed") });
+    });
+    await withPi(`process.exit(0);`, async () => {
+      await expect(genPi()).rejects.toMatchObject({ code: "generate_failed", message: "Pi returned no message" });
+    });
+  });
+  it("cancel and timeout kill the Pi process", async () => {
+    const c = new AbortController();
+    await withPi("setTimeout(() => {}, 10000);", async () => {
+      const p = genPi(c.signal);
+      setTimeout(() => c.abort(), 30);
+      await expect(p).rejects.toMatchObject({ code: "cancelled" });
+      await expect(genPi(AbortSignal.abort())).rejects.toMatchObject({ code: "cancelled" });
+      const keep = generateConfig.timeout;
+      generateConfig.timeout = 60;
+      try {
+        await expect(genPi()).rejects.toMatchObject({ code: "timeout" });
       } finally {
         generateConfig.timeout = keep;
       }

@@ -1,7 +1,8 @@
-// The CLI dimension of a TUI Session (spec GH-47, GH-50): which interactive CLI owns the Session (`claude` or
-// `codex`) and the generic capability flags derived from that CLI adapter's support table. The daemon, protocol and web
-// read these values and never branch on CLI names; a future CLI extends CLI_NAMES and its adapter's table.
-export const CLI_NAMES = ["claude", "codex"] as const;
+// The CLI dimension of a TUI Session (spec GH-47, GH-50; ADR-0014): which interactive CLI owns the Session
+// (`claude`, `codex` or `pi`) and the generic capability flags derived from that CLI adapter's support table. The
+// daemon, protocol and web read these values and never branch on CLI names; a future CLI extends CLI_NAMES and its
+// adapter's table.
+export const CLI_NAMES = ["claude", "codex", "pi"] as const;
 
 export type CliName = (typeof CLI_NAMES)[number];
 

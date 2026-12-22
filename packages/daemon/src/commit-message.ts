@@ -10,6 +10,7 @@ import type { CommitDiff } from "./git-write.ts";
 import { CLAUDE_MISSING_HINT, claudeBin } from "./claude-bin.ts";
 import { claudeEnv } from "./claude-env.ts";
 import { CODEX_MISSING_HINT, codexBin } from "./codex-bin.ts";
+import { PI_MISSING_HINT, piBin } from "./pi-bin.ts";
 import { DEFAULT_COMMIT_INSTRUCTION, type Settings } from "@claude-ui/protocol";
 
 /** The Claude model when none is set (`git.commitMessageModel`): one-shot, cheap and fast. */
@@ -216,4 +217,46 @@ export async function generateCodexCommitMessage(o: { cwd: string; prompt: strin
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** The `--model` value for a Pi run: omitted for an empty value or a Claude alias (Pi picks its own model; ADR-0014). */
+export const piCommitModel = (model?: string): string | undefined => {
+  const m = (model ?? "").trim();
+  return !m || CLAUDE_MODEL_RE.test(m) ? undefined : m;
+};
+
+/** Arguments of the one-shot Pi generator: print mode, no session, no tools/extensions/skills/context/MCP; prompt on stdin. */
+export function piCommitArgs(model?: string): string[] {
+  const args = ["--print", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-mcp", "--system-prompt", COMMIT_SYSTEM];
+  const m = piCommitModel(model);
+  if (m) args.push("--model", m);
+  return args;
+}
+
+/** Asks Pi once through `pi --print --no-session` (one-shot, like `claude -p`): no session file, no tools. Throws WorktreeError cancelled, timeout, generate_auth or generate_failed. */
+export async function generatePiCommitMessage(o: { cwd: string; prompt: string; signal: AbortSignal; model?: string; env?: NodeJS.ProcessEnv }): Promise<string> {
+  if (o.signal.aborted) throw new WorktreeError("cancelled", "cancelled");
+  let bin: string;
+  try {
+    bin = piBin();
+  } catch (e) {
+    throw new WorktreeError("generate_failed", `${(e as Error).message}. ${PI_MISSING_HINT}`);
+  }
+  let r: CliResult;
+  try {
+    r = await runOneShot(piCommitArgs(o.model), o.cwd, o.env ?? process.env, o.signal, generateConfig.timeout, bin, o.prompt);
+  } catch (e) {
+    throw o.signal.aborted ? new WorktreeError("cancelled", "cancelled") : new WorktreeError("generate_failed", (e as Error).message);
+  }
+  if (o.signal.aborted) throw new WorktreeError("cancelled", "cancelled");
+  if (r.timeout) throw new WorktreeError("timeout", "Pi did not answer in time");
+  if (r.signal && r.code === null) throw new WorktreeError("generate_failed", "Pi was stopped before it answered");
+  const detail = [r.stderr, r.stdout].filter(Boolean).join("\n").trim();
+  if (r.code !== 0) {
+    if (LOGIN_RE.test(detail)) throw new WorktreeError("generate_auth", detail.split("\n").find((l) => l.trim())?.slice(0, 400) || LOGIN_TEXT);
+    throw new WorktreeError("generate_failed", detail.split("\n").find((l) => l.trim())?.slice(0, 400) || `Pi failed (exit ${r.code})`);
+  }
+  const msg = unfence(r.stdout);
+  if (!msg) throw new WorktreeError("generate_failed", "Pi returned no message");
+  return msg;
 }
