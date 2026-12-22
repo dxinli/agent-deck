@@ -23,8 +23,8 @@ export type { CliCapabilities };
 
 /** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
  *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure);
- *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage
- *  and TitleChanged. */
+ *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage,
+ *  TitleChanged and SessionTree (Pi /tree leaf navigation). */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -45,6 +45,7 @@ export const CLI_HOOK_EVENT_KINDS = [
   "UiPromptEnd",
   "ContextUsage",
   "TitleChanged",
+  "SessionTree",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
@@ -68,6 +69,10 @@ export type CliHookEvent = {
   notificationType?: string;
   /** The raw PermissionRequest tool_input (already visible in the TUI). */
   toolInput?: unknown;
+  /** SessionTree: the Pi `/tree` leaf the user moved to (null = before any entry, an empty branch). */
+  newLeafId?: string | null;
+  /** SessionTree: the previous Pi `/tree` leaf, when reported. */
+  oldLeafId?: string | null;
 };
 
 export type CliHookLive = "running" | "needs_input" | "idle";
@@ -197,6 +202,10 @@ export type CliTranscriptProbe = {
   heldBy(cwd: string, cliSessionId: string): Promise<boolean>;
   /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
   heldByAny(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** Conservative adoption gate for Continue in TUI: true when a live CLI holds it or an unidentifiable process may
+   *  hold it (Pi hides its arguments and does not chdir on resume, so an unmarked Pi process anywhere may hold any
+   *  conversation). Absent: the adapter relies on heldByAny (Claude/Codex). */
+  mayHoldAny?(cwd: string, cliSessionId: string): Promise<boolean>;
   /** The conversation the CLI process `pid` holds. Optional (tests, a hookless build). */
   holderOfPid?(pid: number): CliPidHolder | undefined;
   /** The CLI's own turn status (`busy` mid-turn, `waiting` at a dialog, `idle` at its prompt). */

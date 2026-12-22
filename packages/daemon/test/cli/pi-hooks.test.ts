@@ -69,9 +69,11 @@ describe("Pi hook extension source", () => {
   it("embeds the loopback URL and subscribes to the lifecycle events without touching Pi config", () => {
     const src = piHookExtensionSource({ sessionId: "11111111-1111-4111-8111-111111111111", token: "a".repeat(64), baseUrl: "http://127.0.0.1:4401/" });
     expect(src).toContain("http://127.0.0.1:4401/api/hooks/11111111-1111-4111-8111-111111111111/" + "a".repeat(64));
-    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_compact", "input"]) {
+    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_tree", "session_compact", "input"]) {
       expect(src).toContain(`pi.on("${ev}"`);
     }
+    expect(src).toContain("newLeafId");
+    expect(src).toContain("oldLeafId");
     expect(src).not.toContain("registerCommand");
     expect(src).not.toContain("registerTool");
   });
@@ -301,6 +303,32 @@ describe("parsePiHook", () => {
     expect(parsePiHook({ type: "session_compact" })).toEqual({ kind: "PostCompact" });
     expect(parsePiHook({ type: "context_usage", sessionId: "s1", tokens: 1, contextWindow: 2 })).toEqual({ kind: "ContextUsage" });
   });
+
+  it("normalizes session_tree leaf movement and rejects malformed leaf ids", () => {
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", sessionFile: "/a/b/s1.jsonl", cwd: "/p", newLeafId: "u2", oldLeafId: "a1" })).toEqual({
+      kind: "SessionTree",
+      sessionId: "s1",
+      transcriptPath: "/a/b/s1.jsonl",
+      cwd: "/p",
+      newLeafId: "u2",
+      oldLeafId: "a1",
+    });
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", newLeafId: null, oldLeafId: null })).toEqual({
+      kind: "SessionTree",
+      sessionId: "s1",
+      newLeafId: null,
+      oldLeafId: null,
+    });
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", newLeafId: "u2" })).toEqual({
+      kind: "SessionTree",
+      sessionId: "s1",
+      newLeafId: "u2",
+    });
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1" })).toBeUndefined();
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", newLeafId: 42 })).toBeUndefined();
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", newLeafId: "" })).toBeUndefined();
+    expect(parsePiHook({ type: "session_tree", sessionId: "s1", newLeafId: "u2", oldLeafId: 7 })).toBeUndefined();
+  });
 });
 
 describe("reducePiHook", () => {
@@ -353,12 +381,17 @@ describe("reducePiHook", () => {
     expect(expirePiCard(s)).toEqual({ next: s, effect: {}, changed: false });
   });
 
-  it("treats context and title updates as transcript refreshes without changing state", () => {
+  it("treats context, title and session tree updates as transcript refreshes without changing state", () => {
     const s = initialPiHookState();
-    for (const p of [{ type: "context_usage", sessionId: "s1", tokens: 1, contextWindow: 10 }, { type: "session_info_changed", name: "N" }]) {
+    for (const p of [
+      { type: "context_usage", sessionId: "s1", tokens: 1, contextWindow: 10 },
+      { type: "session_info_changed", name: "N" },
+      { type: "session_tree", sessionId: "s1", newLeafId: "u2", oldLeafId: "a1" },
+    ]) {
       const r = reducePiHook(s, parsePiHook(p)!, ctx);
       expect(r.next).toBe(s);
       expect(r.effect.transcriptChanged).toBe(true);
+      expect(r.changed).toBe(false);
     }
   });
 });

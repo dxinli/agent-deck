@@ -799,8 +799,10 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
- *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
-export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+ *  merging two conversations); `branchKey`: an opaque key for a non-linear active branch (Pi `/tree` leaf), absent for
+ *  linear transcripts; when it changes, the part set was replaced, so the panel resets instead of merging branches. Errors:
+ *  `session_not_found`, `bad_request` (see the tui.transcript comment). */
+export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; branchKey?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
 /** tui.context: the newest `ContextUsage` of the conversation, absent when the CLI reports none (or the reader has no usage source).
  *  Additive query: an older daemon answers `unknown_type`, and the UI hides the header meter. */
 export type TuiContextResult = { contextUsage?: ContextUsage };

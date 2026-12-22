@@ -875,10 +875,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       if (!a.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a CLI Session ID" };
       if ([...records.values()].some((r) => r.cli === cliName && r.cliSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
-      // Another CLI (a terminal `claude -r`, an SDK session) drives it: two CLIs on one transcript would corrupt it.
+      // Another CLI (a terminal `claude -r`, an SDK session, or an unidentifiable Pi process) drives it: two CLIs on one
+      // transcript would corrupt it. Adapters with a conservative gate (Pi) use mayHoldAny; others use heldByAny.
       let held = false;
       try {
-        held = !!transcript && (await transcript.heldByAny(cwd, resumeSessionId));
+        held = !!transcript && (await (transcript.mayHoldAny ?? transcript.heldByAny).call(transcript, cwd, resumeSessionId));
       } catch {}
       if (held) return { code: "session_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
       if (tx.available && !tx.exists(cwd, resumeSessionId)) return { code: "no_transcript", message: "no transcript of that conversation in this folder" };

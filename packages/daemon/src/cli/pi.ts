@@ -2,8 +2,9 @@
 // docs/terminal-first/pi-cli-spike.md: `pi` starts the interactive TUI (fullscreen by default); `--session-id <uuid>`
 // creates/open a session in the cwd; `--session <uuid>` resumes an existing session or fails loudly; Pi has no native
 // permission prompt and no session lock. The adapter writes one per-session `--extension <file>` that posts Pi lifecycle
-// events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from the last entry's parentId
-// chain) and exposes the capability table. It never uses Pi's non-TUI drivers (`--mode rpc`/`--mode json`/SDK).
+// events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from a stamped `session_tree` leaf
+// hint while current, else the last entry's parentId chain) and exposes the capability table. It never uses Pi's non-TUI
+// drivers (`--mode rpc`/`--mode json`/SDK).
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,12 +16,14 @@ import { createPiContextStore } from "../pi-context-store.ts";
 import {
   createPiTranscriptReader,
   parsePiListModels,
+  piFileStamp,
   piSessionHeader,
   readPiMeta,
   readPiModelWindows,
   type PiTranscriptMeta,
 } from "../pi-transcript.ts";
 import { runBinary } from "./run-binary.ts";
+import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiHolderSnapshot } from "./pi-holders.ts";
 import {
   expirePiCard,
   initialPiHookState,
@@ -55,12 +58,14 @@ export type PiAdapterOptions = {
   sessionDir?: string;
   /** Test seam: the `--version` runner; default spawns `<bin> --version`. */
   versionRun?: (bin: string) => Promise<CliVersionRun>;
+/** Test seam: the live Pi process probe; default is the read-only Linux `/proc` probe at `procRoot`. */
+  holderProbe?: PiHolderProbe;
+  /** Test seam: the process filesystem root for the default probe; default `/proc`. */
+  procRoot?: string;
   /** Test seam: the `--offline --list-models` runner; default spawns `<bin>` in an isolated agent dir. */
   listModelsRun?: (bin: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CliVersionRun>;
   /** Daemon-owned context sidecar file keyed by CLI Session ID; undefined: memory only (direct adapter tests). */
   contextFile?: string;
-  /** Test seam: the active holder map; default empty (Pi exposes no reliable holder signal). */
-  liveHolders?: () => Map<string, CliHolder>;
   now?: () => number;
 };
 
@@ -85,10 +90,11 @@ export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean 
   return !a.pre;
 };
 
-/** The adapter's capability table (ADR-0014): Pi supports every capability except the documented gaps. `imagePaste` is
+/** The adapter's fixed capability table (ADR-0014): Pi supports every capability except the documented gaps. `imagePaste` is
  *  the per-session extension `input` transform scoped to the Session's own uploads folder, supported on the Pi >= 1.11.0
- *  baseline (preflight refuses older versions). */
-const CAPABILITIES: CliCapabilities = {
+ *  baseline (preflight refuses older versions). `continueInTui` is replaced per adapter from the live-holder probe's
+ *  platform availability. */
+const BASE_CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
   continueInTui: { supported: false, reason: "Pi has no session lock or live-holder signal, so claude-ui cannot tell when another pi process holds a session file." },
@@ -99,7 +105,11 @@ const CAPABILITIES: CliCapabilities = {
   contextMeter: { supported: true, contextMeterQuery: true },
 };
 
-/** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. */
+const PI_CONTINUE_GAP = "Live Pi holder detection requires a readable Linux /proc process table; this platform cannot prove another pi process is not holding a conversation, so Continue in TUI stays disabled.";
+
+/** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. The
+ *  launch exports the conversation id for the live-holder probe (claude-ui-managed processes only; user terminals have
+ *  no marker). */
 export const piStartCommand = ({
   cwd,
   bin,
@@ -118,7 +128,7 @@ export const piStartCommand = ({
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const ext = extensionFile ? `--extension ${quote(extensionFile)} ` : "";
   const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed ? `--session ${quote(target)}` : `--session-id ${quote(target)}`}`;
-  return loginShellCommand(script, []);
+  return loginShellCommand(script, [`export ${PI_HOLDER_SESSION_ENV}=${quote(target)}`]);
 };
 
 const readSessionSettingsSessionDir = (agentDir: string): string | undefined => {
@@ -144,16 +154,36 @@ type PiSession = { id: string; file: string; cwd?: string; mtimeMs: number; born
 
 const newer = (a: PiSession, b: PiSession) => b.mtimeMs - a.mtimeMs || b.bornMs - a.bornMs || b.size - a.size || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
+/** The session id of a raw Pi hook payload (used where the parsed SessionEnd shape omits it). */
+const sessionIdFromPayload = (payload: unknown): string | undefined => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
+  const id = (payload as { sessionId?: unknown }).sessionId;
+  return typeof id === "string" && id ? id : undefined;
+};
+
 /** Builds the Pi CLI adapter. */
 export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const env = process.env;
   const agentDir = o.agentDir ?? piAgentDir(env);
   const sessionDir = sessionDirOf(agentDir, env, o.sessionDir);
   const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
+  const holderProbe = o.holderProbe ?? createProcPiHolderProbe({ procRoot: o.procRoot });
+  const capabilities: CliCapabilities = {
+    ...BASE_CAPABILITIES,
+    continueInTui: holderProbe.supported ? { supported: true } : { supported: false, reason: PI_CONTINUE_GAP },
+  };
   const listModelsRun = o.listModelsRun ?? ((bin: string, args: string[], runEnv?: NodeJS.ProcessEnv) => runBinary(bin, args, PI_LIST_MODELS_TIMEOUT_MS, runEnv));
   const headerCache = new Map<string, { mtimeMs: number; size: number; header: ReturnType<typeof piSessionHeader> }>();
   const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
+  /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
+  const leafHints = new Map<string, { file: string; leafId: string | null; stamp: string }>();
+  const LEAF_HINTS_MAX = 64;
+  const setLeafHint = (id: string, hint: { file: string; leafId: string | null; stamp: string }) => {
+    leafHints.delete(id);
+    leafHints.set(id, hint);
+    while (leafHints.size > LEAF_HINTS_MAX) leafHints.delete(leafHints.keys().next().value!);
+  };
   let modelWindowsCache: { key: string; map: Map<string, number> } | undefined;
   let builtinModelsCache: { bin: string; promise: Promise<Map<string, number>> } | undefined;
 
@@ -321,6 +351,16 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const reader = createPiTranscriptReader({
     contextOf: (id) => contextStore.get(id),
     modelWindowOf,
+    leafOf: (ref) => {
+      const hint = leafHints.get(ref.id);
+      if (!hint) return undefined;
+      try {
+        if (resolve(ref.file) !== hint.file) return undefined;
+      } catch {
+        return undefined;
+      }
+      return { leafId: hint.leafId, stamp: hint.stamp };
+    },
   });
 
   const metaOf = async (file: string, st?: { mtimeMs: number; size: number }): Promise<PiTranscriptMeta | undefined> => {
@@ -412,7 +452,47 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     return listInfos();
   };
 
-  const holders = (): Map<string, CliHolder> => (o.liveHolders ? o.liveHolders() : new Map());
+  const scan = (): PiHolderSnapshot => {
+    if (!holderProbe.supported) return { processes: [], uncertain: false };
+    try {
+      return holderProbe.snapshot();
+    } catch {
+      return { processes: [], uncertain: true };
+    }
+  };
+
+  /** Live holders for external row state: managed launches are exact; an unmarked user-terminal Pi process (or an
+   *  unreadable process) makes every Pi conversation unprovable-free, so every external Pi row stays live/read-only. */
+  const holders = (): Map<string, CliHolder> => {
+    const map = new Map<string, CliHolder>();
+    if (!holderProbe.supported) return map;
+    const snap = scan();
+    for (const p of snap.processes) if (p.managedSessionId) map.set(p.managedSessionId, { sdk: false });
+    if (snap.uncertain || snap.processes.some((p) => !p.managedSessionId)) {
+      for (const s of sessions()) map.set(s.id, { sdk: false });
+    }
+    return map;
+  };
+
+  /** Exact holder check for manager lifecycle checks: a managed process for this conversation, or an unmarked terminal
+   *  Pi process sharing its folder (the only association observable when Pi hides its arguments). */
+  const heldExact = (cwd: string, id: string): boolean => {
+    if (!holderProbe.supported) return false;
+    const snap = scan();
+    if (snap.processes.some((p) => p.managedSessionId === id)) return true;
+    return snap.processes.some((p) => !p.managedSessionId && !!p.cwd && sameDir(p.cwd, cwd));
+  };
+
+  /** Fail-closed adoption gate: any unmarked terminal Pi process anywhere may have opened this conversation with hidden
+   *  arguments (Pi does not chdir on `--session`/`--resume`), so only no Pi process (or only claude-ui-managed processes
+   *  for other conversations) proves the conversation free. */
+  const mayHold = (id: string): boolean => {
+    if (!holderProbe.supported) return true;
+    const snap = scan();
+    if (snap.uncertain) return true;
+    if (snap.processes.some((p) => p.managedSessionId === id)) return true;
+    return snap.processes.some((p) => !p.managedSessionId);
+  };
 
   const probe: CliTranscriptProbe = {
     async newestFor(cwd, floorMs) {
@@ -422,11 +502,14 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       const held = holders();
       return sessions().find((s) => sameDir(s.cwd, cwd) && (floorMs === undefined || s.mtimeMs >= floorMs) && held.has(s.id))?.id;
     },
-    async heldBy(_cwd, id) {
-      return holders().has(id);
+    async heldBy(cwd, id) {
+      return heldExact(cwd, id);
     },
-    async heldByAny(_cwd, id) {
-      return holders().has(id);
+    async heldByAny(cwd, id) {
+      return heldExact(cwd, id);
+    },
+    async mayHoldAny(_cwd, id) {
+      return mayHold(id);
     },
   };
 
@@ -456,7 +539,17 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     parse: (payload) => {
       const ctxUpdate = piContextUsageFromHook(payload);
       if (ctxUpdate) contextStore.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
-      return parsePiHook(payload);
+      const ev = parsePiHook(payload);
+      if (ev?.kind === "SessionTree" && ev.sessionId && ev.newLeafId !== undefined) {
+        const file = ev.transcriptPath;
+        const stamp = file ? piFileStamp(file) : undefined;
+        if (file && stamp) setLeafHint(ev.sessionId, { file: resolve(file), leafId: ev.newLeafId, stamp });
+        else leafHints.delete(ev.sessionId);
+      } else if (ev && (ev.kind === "SessionStart" || ev.kind === "SessionEnd")) {
+        const id = ev.sessionId ?? sessionIdFromPayload(payload);
+        if (id) leafHints.delete(id);
+      }
+      return ev;
     },
     initialState: initialPiHookState,
     reduce: reducePiHook,
@@ -465,7 +558,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
 
   return {
     id: "pi",
-    capabilities: CAPABILITIES,
+    capabilities,
     resolveBinary,
     login: { args: ["--no-session"], title: "Pi login" },
     version,

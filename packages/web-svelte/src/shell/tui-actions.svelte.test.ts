@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
 import type { SessionListItem } from "@claude-ui/protocol";
-import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
+import { TEST_CAPABILITIES, TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => {
@@ -221,6 +221,49 @@ describe("External terminal conversation rows", () => {
     await settle();
     await settle();
     expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Codex external", cli: "codex", resumeSessionId: EXTERNAL })]);
+  });
+
+  it("Pi external row: adopts with cli pi when its holder probe is available and no pi process holds it", async () => {
+    const piExt = base(EXTERNAL, "Pi external", {
+      external: true,
+      cli: "pi",
+      cliSessionId: EXTERNAL,
+      state: "exited",
+      transcript: true,
+      terminalId: undefined,
+      capabilities: { ...TEST_CAPABILITIES, continueInTui: { supported: true } },
+    });
+    const created = base(CREATED, "Pi external", { cli: "pi", state: "running" });
+    replies["session.list"] = { sessions: [piExt], projects: ["/p/demo"] };
+    replies["tui.create"] = { session: created };
+    page = renderApp();
+    await settle();
+    clickRow(piExt.id);
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Pi external", cli: "pi", resumeSessionId: EXTERNAL })]);
+  });
+
+  it("Pi external row without a holder probe stays read-only: clicking opens the transcript and never adopts", async () => {
+    const piExt = base(EXTERNAL, "Pi external", {
+      external: true,
+      cli: "pi",
+      cliSessionId: EXTERNAL,
+      state: "exited",
+      transcript: true,
+      terminalId: undefined,
+      capabilities: { ...TEST_CAPABILITIES, continueInTui: { supported: false, reason: "Live Pi holder detection requires Linux /proc" } },
+    });
+    replies["session.list"] = { sessions: [piExt], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    clickRow(piExt.id);
+    await settle();
+    await settle();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    expect(document.querySelector(`[data-tab-id="${piExt.id}"]`)).toBeTruthy();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-external-readonly-notice"]')).toBeTruthy(), { timeout: 3000 });
+    expect(document.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
   });
 
   it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
