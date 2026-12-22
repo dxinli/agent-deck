@@ -1,8 +1,8 @@
 // @module-tag contract
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES, type ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
 import type { CliVersionRun } from "../../src/cli/adapter.ts";
@@ -20,13 +20,17 @@ const MODELS_TABLE = [
   "mock      mock-1   200K     64K      yes       yes",
 ].join("\n") + "\n";
 
-const setup = (o: CliContractSetup = {}): CliContractFixture => {
+type PiFixture = CliContractFixture & { uploadRoot: string; writes: string[] };
+
+const setup = (o: CliContractSetup = {}): PiFixture => {
   const stateDir = mkdtempSync(join(tmpdir(), "pi-contract-"));
   const cwd = mkdtempSync(join(tmpdir(), "pi-contract-cwd-"));
+  const uploadRoot = mkdtempSync(join(tmpdir(), "pi-contract-uploads-"));
   const agentDir = join(stateDir, "agent");
   mkdirSync(join(agentDir, "sessions"), { recursive: true });
   const broadcasts: ServerMessage[] = [];
   const tmuxCalls: string[][] = [];
+  const writes: string[] = [];
   const held = new Map<string, { sdk: boolean; status?: string }>();
   const run: TmuxRunner = async (argv) => {
     tmuxCalls.push(argv);
@@ -55,10 +59,11 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     run,
     broadcast: (m) => broadcasts.push(m),
     spawnPty: vi.fn(() => pty) as never,
-    writeMaster: (_fd, chunk) => chunk.length,
+    writeMaster: (_fd, chunk) => (writes.push(chunk.toString("utf8")), chunk.length),
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
     hookBase: () => "http://127.0.0.1:4401",
     hooksDir: join(stateDir, "hooks"),
+    uploadRoot,
     hookHealthMs: 50_000,
     driftMs: 60_000,
     transcriptPollMs: 20,
@@ -100,6 +105,8 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     manager,
     cwd,
     stateDir,
+    uploadRoot,
+    writes,
     broadcasts,
     tmuxCalls,
     writeTranscript,
@@ -139,16 +146,19 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
       manager.close();
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });
+      rmSync(uploadRoot, { recursive: true, force: true });
     },
   };
 };
 
 runCliAdapterContract({ name: "Pi CLI", setup });
 
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
 describe("Pi adapter capabilities and launch", () => {
   it("declares its gaps and supported capabilities", () => {
     const adapter = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities") });
-    for (const key of ["accountSwitch", "permissionCard", "continueInTui", "subagents", "imagePaste"] as const) {
+    for (const key of ["accountSwitch", "permissionCard", "continueInTui", "subagents"] as const) {
       expect(adapter.capabilities[key].supported, key).toBe(false);
       expect(adapter.capabilities[key].reason, key).toEqual(expect.any(String));
     }
@@ -157,7 +167,99 @@ describe("Pi adapter capabilities and launch", () => {
     }
     expect(adapter.capabilities.commitMessage).toEqual({ supported: true, commitMessageModelAliases: false });
     expect(adapter.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
+    expect(adapter.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
     expect(adapter.login).toEqual({ args: ["--no-session"], title: "Pi login" });
+  });
+
+  it("validates uploaded images and returns single-quoted Pi input only for supported image files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+    try {
+      const png = join(dir, "shot.png");
+      const spaced = join(dir, "Screenshot 2026 'x'.png");
+      const jpeg = join(dir, "photo.jpeg");
+      const gif = join(dir, "anim.gif");
+      const webp = join(dir, "photo.webp");
+      const text = join(dir, "notes.txt");
+      const bmp = join(dir, "image.bmp");
+      const fake = join(dir, "fake.png");
+      const large = join(dir, "large.png");
+      const linked = join(dir, "link.png");
+      writeFileSync(png, PNG_BYTES);
+      writeFileSync(spaced, PNG_BYTES);
+      writeFileSync(jpeg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
+      writeFileSync(gif, Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;", "latin1"));
+      writeFileSync(webp, Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]));
+      writeFileSync(text, "not an image");
+      writeFileSync(bmp, PNG_BYTES);
+      writeFileSync(fake, "not an image");
+      writeFileSync(large, PNG_BYTES);
+      truncateSync(large, MAX_UPLOAD_BYTES + 1);
+      try {
+        symlinkSync(png, linked);
+      } catch {}
+      const adapter = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities") });
+      const attach = adapter.attachImage!;
+      expect(attach(png)).toEqual({ input: `'${png}' ` });
+      expect(attach(spaced)).toEqual({ input: `'${spaced.replaceAll("'", "'\\''")}' ` });
+      expect(attach(jpeg)).toEqual({ input: `'${jpeg}' ` });
+      expect(attach(gif)).toEqual({ input: `'${gif}' ` });
+      expect(attach(webp)).toEqual({ input: `'${webp}' ` });
+      for (const bad of [text, bmp, fake, large, linked]) {
+        expect(attach(bad), bad).toMatchObject({ code: "image_unsupported" });
+        expect("message" in attach(bad) && (attach(bad) as { message: string }).message).toMatch(/PNG, JPEG, GIF or WebP|image/i);
+      }
+      expect(attach(join(dir, "missing.png"))).toMatchObject({ code: "image_unsupported" });
+      expect(attach("relative.png")).toMatchObject({ code: "bad_request" });
+      expect(attach(join(dir, "line\nbreak.png"))).toMatchObject({ code: "bad_request" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("attaches an uploaded image through the manager only when validation passes, and scopes the extension to the Session uploads", async () => {
+    const f = setup();
+    try {
+      const out = await f.manager.create({ cwd: f.cwd, name: "paste" });
+      const sessionId = (out as { session: { id: string } }).session.id;
+      const hookFile = join(f.stateDir, "hooks", `pi-${sessionId}.ts`);
+      expect(readFileSync(hookFile, "utf8")).toContain(JSON.stringify(join(f.uploadRoot, sessionId)));
+      const files = join(f.uploadRoot, sessionId, "u-AbCdEf");
+      mkdirSync(files, { recursive: true });
+      const png = join(files, "Screenshot 2026.png");
+      const fake = join(files, "fake.png");
+      const txt = join(files, "notes.txt");
+      writeFileSync(png, PNG_BYTES);
+      writeFileSync(fake, "not an image");
+      writeFileSync(txt, "hello");
+      const outsideDir = mkdtempSync(join(tmpdir(), "pi-attach-outside-"));
+      const outside = join(outsideDir, "outside.png");
+      writeFileSync(outside, PNG_BYTES);
+      try {
+        expect(f.manager.attachImage(sessionId, outside)).toMatchObject({ code: "path_not_allowed" });
+        expect(f.writes).toEqual([]);
+        const linked = join(files, "link.png");
+        try {
+          symlinkSync(outside, linked);
+          expect(f.manager.attachImage(sessionId, linked)).toMatchObject({ code: "path_not_allowed" });
+        } catch {}
+        for (const bad of [fake, txt]) {
+          expect(f.manager.attachImage(sessionId, bad)).toMatchObject({ code: "image_unsupported" });
+        }
+        expect(f.writes).toEqual([]);
+        expect(f.manager.attachImage(sessionId, png)).toBeUndefined();
+        expect(f.writes.join("")).toBe(`'${png}' `);
+        // The extension file of a second Session names its own uploads folder, never the first's.
+        const second = await f.manager.create({ cwd: f.cwd, name: "paste-2" });
+        const secondId = (second as { session: { id: string } }).session.id;
+        const secondHook = readFileSync(join(f.stateDir, "hooks", `pi-${secondId}.ts`), "utf8");
+        expect(secondHook).toContain(JSON.stringify(join(f.uploadRoot, secondId)));
+        expect(secondHook).not.toContain(JSON.stringify(join(f.uploadRoot, sessionId)));
+      } finally {
+        rmSync(outsideDir, { recursive: true, force: true });
+      }
+    } finally {
+      f.close();
+    }
   });
 
   it("builds the new-session and resume commands without non-TUI drivers", () => {

@@ -43,20 +43,20 @@ const imageMagicMatches = (ext: string, head: Buffer): boolean => {
   return false;
 };
 
-type ImageCheck =
+export type PromptImageCheck =
   | { ok: true; image: { path: string; root?: string; mime: string; size: number } }
   | { ok: false; stage: "path" | "name" | "type" | "size" | "unavailable" | "magic" | "outside"; message: string };
 
-/** One validation path for Codex prompt images (preview/transcript) and uploaded attachment inputs: absolute path,
- *  allowed extension, non-symlink regular file, size cap, magic bytes matching the extension, optionally a clipboard
- *  filename and containment inside one of `bases`. Read-only (C5). */
-function inspectImageFile(path: unknown, o: { clipboardName?: boolean; bases?: string[] } = {}): ImageCheck {
+/** One validation path for prompt images (preview/transcript) and uploaded attachment inputs: absolute path, allowed
+ *  extension, non-symlink regular file, size cap, magic bytes matching the extension, optionally a clipboard filename
+ *  and containment inside one of `bases`. `label` names the CLI in the unsupported-type message. Read-only (C5). */
+export function inspectPromptImageFile(path: unknown, o: { label?: string; clipboardName?: boolean; bases?: string[] } = {}): PromptImageCheck {
   if (typeof path !== "string" || !path || path.length > 4096 || !isAbsolute(path)) return { ok: false, stage: "path", message: "image path must be an absolute path" };
   if (CONTROL_CHARS.test(path)) return { ok: false, stage: "path", message: "image path cannot contain control characters" };
   const name = basename(path);
   const ext = /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   const mime = MIME_BY_EXT[`.${ext}`];
-  if (!mime || !isPromptImage(mime)) return { ok: false, stage: "name", message: `Codex can only attach PNG, JPEG, GIF or WebP images: ${name}` };
+  if (!mime || !isPromptImage(mime)) return { ok: false, stage: "name", message: `${o.label ?? "This CLI"} can only attach PNG, JPEG, GIF or WebP images: ${name}` };
   if (o.clipboardName && !CLIPBOARD_NAME.test(name)) return { ok: false, stage: "name", message: `not a Codex clipboard image: ${name}` };
   let lf: ReturnType<typeof lstatSync>;
   try {
@@ -100,8 +100,9 @@ function inspectImageFile(path: unknown, o: { clipboardName?: boolean; bases?: s
   return { ok: false, stage: "outside", message: `image path is outside the allowed image folder: ${name}` };
 }
 
-/** POSIX single-quote shell word: Codex's TUI parses shell-style quotes before recognizing an image path. */
-const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+/** POSIX single-quote shell word: Codex's TUI parses shell-style quotes before recognizing an image path, and Pi's
+ *  per-session extension parses the same quoted token back into a path. */
+export const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** Validates an uploaded image file for Codex attachment and returns the terminal input that attaches it (the quoted
  *  path plus a space). The Codex TUI recognizes the path token, copies it into its own clipboard temp file and replaces
@@ -109,7 +110,7 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
  *  input so the prompt text stays untouched. Read-only (C5): lstat/read only. The manager also restricts `path` to this
  *  Session's own uploads folder (C9). */
 export function codexAttachmentInput(path: unknown): { input: string } | { code: "bad_request" | "image_unsupported"; message: string } {
-  const checked = inspectImageFile(path);
+  const checked = inspectPromptImageFile(path, { label: "Codex" });
   if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
   return { input: `${shellQuote(path as string)} ` };
 }
@@ -120,7 +121,7 @@ export type CodexImageFile = { path: string; root: string; mime: string; size: n
  *  non-symlink file inside one of `bases`, non-empty and within the upload cap, with magic bytes matching the extension.
  *  Returns its real path, real root and size. */
 export function validateCodexImage(path: unknown, bases: string[]): CodexImageFile | undefined {
-  const checked = inspectImageFile(path, { clipboardName: true, bases });
+  const checked = inspectPromptImageFile(path, { clipboardName: true, bases });
   return checked.ok && checked.image.root ? { path: checked.image.path, root: checked.image.root, mime: checked.image.mime, size: checked.image.size } : undefined;
 }
 

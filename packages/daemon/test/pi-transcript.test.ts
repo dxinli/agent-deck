@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,7 +21,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 const entry = (o: Record<string, unknown>) => JSON.stringify(o);
 
-function sessionLines(o: { withName?: boolean } = {}) {
+function sessionLines(o: { withName?: boolean; laterImage?: boolean } = {}) {
   const lines = [
     entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
     entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
@@ -66,7 +66,15 @@ function sessionLines(o: { withName?: boolean } = {}) {
     entry({ type: "message", id: "aAbandoned", parentId: "uAbandoned", timestamp: "2026-12-22T00:00:05.000Z", message: { role: "assistant", content: [{ type: "text", text: "Abandoned answer" }], stopReason: "stop", timestamp: 6 } }),
     // Active branch continues through compaction and a user message, then fails.
     entry({ type: "compaction", id: "c1", parentId: "tr1", timestamp: "2026-12-22T00:00:06.000Z", summary: "Earlier work", firstKeptEntryId: "tr1" }),
-    entry({ type: "message", id: "u2", parentId: "c1", timestamp: "2026-12-22T00:00:07.000Z", message: { role: "user", content: "Branch B follow-up", timestamp: 7 } }),
+    entry({
+      type: "message",
+      id: "u2",
+      parentId: "c1",
+      timestamp: "2026-12-22T00:00:07.000Z",
+      message: o.laterImage
+        ? { role: "user", content: [{ type: "text", text: "Follow-up screenshot" }, { type: "image", data: PNG, mimeType: "image/png" }], timestamp: 7 }
+        : { role: "user", content: "Branch B follow-up", timestamp: 7 },
+    }),
     entry({
       type: "message",
       id: "a2",
@@ -117,6 +125,18 @@ describe("Pi transcript reader", () => {
 
     const media = await reader.media({ file, id: "sess-1", cwd: "/work/app" }, user.id, 0);
     expect(media).toEqual({ mime: "image/png", base64: PNG });
+  });
+
+  it("keeps a later pasted image in the transcript readable through the read-only media seam", async () => {
+    const file = tempFile(sessionLines({ laterImage: true }));
+    const original = readFileSync(file);
+    const reader = createPiTranscriptReader({ modelWindowOf: () => 100000 });
+    const page = await reader.page({ file, id: "sess-1", cwd: "/work/app" });
+    const later = page.parts.find((p) => p.type === "user_text" && p.text === "Follow-up screenshot");
+    expect(later).toMatchObject({ type: "user_text", images: [`data:image/png;base64,${PNG}`] });
+    expect(await reader.media({ file, id: "sess-1", cwd: "/work/app" }, later!.id, 0)).toEqual({ mime: "image/png", base64: PNG });
+    // Reading the transcript and its media never rewrites the Pi session JSONL (C5).
+    expect(readFileSync(file).equals(original)).toBe(true);
   });
 
   it("prefers the session_info name as the title and reports metadata for the session list", async () => {

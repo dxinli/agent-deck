@@ -1,8 +1,10 @@
 // @module-tag contract
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { MAX_UPLOAD_BYTES } from "@claude-ui/protocol";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   expirePiCard,
   initialPiHookState,
@@ -17,12 +19,57 @@ import {
 } from "../../src/cli/pi-hooks.ts";
 
 const ctx = { now: 1000, newId: () => "id-1" };
+const dirs: string[] = [];
+const tempDir = (prefix: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+const quotePath = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+const SID = "11111111-1111-4111-8111-111111111111";
+
+const inputCtx = () => {
+  const notes: { message: string; type?: string }[] = [];
+  const editor: string[] = [];
+  return {
+    notes,
+    editor,
+    ctx: {
+      ui: {
+        notify: (message: string, type?: string) => void notes.push({ message, type }),
+        setEditorText: (text: string) => void editor.push(text),
+      },
+    },
+  };
+};
+
+/** Loads one generated extension source as an ES module and captures its `input` handler (fake ExtensionAPI; no Pi). */
+const loadExtension = async (o: { sessionId?: string; uploadDir?: string } = {}) => {
+  const source = piHookExtensionSource({
+    sessionId: o.sessionId ?? SID,
+    token: "t",
+    baseUrl: "http://127.0.0.1:4401",
+    ...(o.uploadDir !== undefined && { uploadDir: o.uploadDir }),
+  });
+  const dir = tempDir("pi-ext-");
+  const file = join(dir, "extension.mjs");
+  writeFileSync(file, source);
+  const mod = (await import(pathToFileURL(file).href)) as { default: (pi: { on: (ev: string, fn: unknown) => void }) => void };
+  const handlers = new Map<string, (ev: unknown, ctx: unknown) => Promise<unknown>>();
+  mod.default({ on: (ev, fn) => void handlers.set(ev, fn as never) });
+  return { input: handlers.get("input")! };
+};
 
 describe("Pi hook extension source", () => {
   it("embeds the loopback URL and subscribes to the lifecycle events without touching Pi config", () => {
     const src = piHookExtensionSource({ sessionId: "11111111-1111-4111-8111-111111111111", token: "a".repeat(64), baseUrl: "http://127.0.0.1:4401/" });
     expect(src).toContain("http://127.0.0.1:4401/api/hooks/11111111-1111-4111-8111-111111111111/" + "a".repeat(64));
-    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_compact"]) {
+    for (const ev of ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end", "agent_settled", "ui_prompt_start", "ui_prompt_end", "project_trust", "session_info_changed", "session_compact", "input"]) {
       expect(src).toContain(`pi.on("${ev}"`);
     }
     expect(src).not.toContain("registerCommand");
@@ -51,8 +98,10 @@ describe("Pi hook extension source", () => {
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
     try {
-      const factory = new Function(src.replace("export default function (pi)", "return function (pi)"))() as (pi: { on(name: string, fn: (ev: unknown, ctx: unknown) => unknown): void }) => void;
-      factory({ on: (name, fn) => handlers.set(name, fn) });
+      const file = join(tempDir("pi-ext-"), "extension.mjs");
+      writeFileSync(file, src);
+      const mod = (await import(pathToFileURL(file).href)) as { default: (pi: { on(name: string, fn: (ev: unknown, ctx: unknown) => unknown): void }) => void };
+      mod.default({ on: (name, fn) => handlers.set(name, fn) });
       const extCtx = {
         sessionManager: { getSessionId: () => sid, getSessionFile: () => "/tmp/s.jsonl", getCwd: () => "/work", getBranch: () => [] },
         getContextUsage: () => ({ tokens: 40, contextWindow: 100, percent: 40 }),
@@ -75,6 +124,13 @@ describe("Pi hook extension source", () => {
     expect(posts.some((p) => p.type === "context_usage")).toBe(false);
   });
 
+  it("installs an extension scoped to this Session's uploads folder", () => {
+    const hooksDir = tempDir("pi-hooks-scope-");
+    const uploadDir = join(tempDir("pi-uploads-root-"), SID);
+    const { settingsFile } = installPiHookExtension({ sessionId: SID, token: "t", baseUrl: "http://127.0.0.1:4401", hooksDir, uploadDir });
+    expect(readFileSync(settingsFile, "utf8")).toContain(JSON.stringify(uploadDir));
+  });
+
   it("installs, sweeps and removes extension files per session", () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-hooks-"));
     try {
@@ -90,6 +146,122 @@ describe("Pi hook extension source", () => {
       expect(existsSync(join(dir, `pi-${keep}.ts`))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Pi per-session extension image attachment", () => {
+  const uploaded = (o: { sessionId?: string; name?: string } = {}) => {
+    const root = tempDir("pi-uploads-");
+    const sessionId = o.sessionId ?? SID;
+    const uploadDir = join(root, sessionId);
+    const files = join(uploadDir, "u-AbCdEf");
+    mkdirSync(files, { recursive: true });
+    const file = join(files, o.name ?? "shot.png");
+    writeFileSync(file, PNG);
+    return { root, sessionId, uploadDir, file };
+  };
+
+  it("transforms this Session's uploaded image path into image content and removes the path from the prompt text", async () => {
+    const u = uploaded({ name: "Screenshot 2026 'x'.png" });
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    const { ctx: inputEventCtx, notes, editor } = inputCtx();
+    const existing = { type: "image", data: "existing", mimeType: "image/jpeg" };
+    const out = await ext.input({ type: "input", text: `look at ${quotePath(u.file)} please`, images: [existing], source: "interactive" }, inputEventCtx);
+    expect(out).toEqual({
+      action: "transform",
+      text: "look at please",
+      images: [existing, { type: "image", data: PNG.toString("base64"), mimeType: "image/png" }],
+    });
+    expect(notes).toEqual([]);
+    expect(editor).toEqual([]);
+    // An image-only prompt leaves empty text and still carries the image.
+    const only = await ext.input({ type: "input", text: quotePath(u.file), source: "interactive" }, inputEventCtx);
+    expect(only).toEqual({ action: "transform", text: "", images: [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }] });
+    // Ordinary apostrophes or a path typed right after text keep the prompt text and still attach the image.
+    const apostrophe = await ext.input({ type: "input", text: `don't ${quotePath(u.file)} ok`, source: "interactive" }, inputEventCtx);
+    expect(apostrophe).toMatchObject({ action: "transform", text: "don't ok" });
+    const adjacent = await ext.input({ type: "input", text: `don't${quotePath(u.file)}`, source: "interactive" }, inputEventCtx);
+    expect(adjacent).toMatchObject({ action: "transform", text: "don't", images: [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }] });
+  });
+
+  it("leaves typed paths outside this Session's uploads, other Sessions and ordinary text as plain text", async () => {
+    const u = uploaded();
+    const outsideDir = tempDir("pi-outside-");
+    const outside = join(outsideDir, "outside.png");
+    writeFileSync(outside, PNG);
+    const other = uploaded({ sessionId: "22222222-2222-4222-8222-222222222222" });
+    const txt = join(u.uploadDir, "u-AbCdEf", "notes.txt");
+    writeFileSync(txt, "hello");
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    for (const text of [`see ${outside}`, `see ${quotePath(outside)}`, `see ${quotePath(other.file)}`, `see ${quotePath(txt)}`, "plain words", "see uploads/shot.png"]) {
+      const { ctx: inputEventCtx, notes, editor } = inputCtx();
+      expect(await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx), text).toEqual({ action: "continue" });
+      expect(notes, text).toEqual([]);
+      expect(editor, text).toEqual([]);
+    }
+  });
+
+  it("does not transform paths that came from an extension or rpc, or when no upload folder is configured", async () => {
+    const u = uploaded();
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    for (const source of ["extension", "rpc"] as const) {
+      expect(await ext.input({ type: "input", text: quotePath(u.file), source }, inputCtx().ctx)).toEqual({ action: "continue" });
+    }
+    const plain = await loadExtension();
+    expect(await plain.input({ type: "input", text: quotePath(u.file), source: "interactive" }, inputCtx().ctx)).toEqual({ action: "continue" });
+  });
+
+  it.each([
+    ["missing", (file: string) => unlinkSync(file)],
+    ["invalid bytes", (file: string) => writeFileSync(file, "not an image")],
+    ["oversized", (file: string) => truncateSync(file, MAX_UPLOAD_BYTES + 1)],
+  ])("revalidation failure (%s) handles the input without sending the path as text", async (_name, breakFile) => {
+    const u = uploaded();
+    breakFile(u.file);
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    const { ctx: inputEventCtx, notes, editor } = inputCtx();
+    const text = `describe ${quotePath(u.file)}`;
+    const out = await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx);
+    expect(out).toEqual({ action: "handled" });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ type: "error" });
+    expect(notes[0]!.message).toMatch(/image/i);
+    expect(editor).toEqual([text]);
+  });
+
+  it("refuses a symlink or a symlinked folder escaping this Session's uploads without sending the path as text", async () => {
+    const u = uploaded();
+    const outsideDir = tempDir("pi-outside-link-");
+    const outside = join(outsideDir, "outside.png");
+    writeFileSync(outside, PNG);
+    const linked = join(u.uploadDir, "u-AbCdEf", "linked.png");
+    let made = false;
+    try {
+      symlinkSync(outside, linked);
+      made = true;
+    } catch {}
+    if (made) {
+      const ext = await loadExtension({ uploadDir: u.uploadDir });
+      const { ctx: inputEventCtx, notes, editor } = inputCtx();
+      const text = `describe ${quotePath(linked)}`;
+      expect(await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx)).toEqual({ action: "handled" });
+      expect(notes[0]?.type).toBe("error");
+      expect(editor).toEqual([text]);
+    }
+    const escapeDir = join(u.uploadDir, "u-Escape");
+    try {
+      symlinkSync(outsideDir, escapeDir);
+      made = true;
+    } catch {}
+    if (made) {
+      const escaped = join(escapeDir, "outside.png");
+      const ext = await loadExtension({ uploadDir: u.uploadDir });
+      const { ctx: inputEventCtx, notes, editor } = inputCtx();
+      const text = `describe ${quotePath(escaped)}`;
+      expect(await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx)).toEqual({ action: "handled" });
+      expect(notes[0]?.message).toMatch(/outside|image/i);
+      expect(editor).toEqual([text]);
     }
   });
 });

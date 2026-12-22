@@ -111,7 +111,14 @@ export type CliHookReduceContext = { now: number; newId: () => string };
 /** What a per-session hook installation produced; the adapter's launch command reads its own fields. */
 export type CliHookInstallation = { ok: boolean; settingsFile?: string; /** Env vars exported for this launch only (e.g. Codex's per-session hook guard); never sent to clients. */ env?: Record<string, string> };
 
-export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
+export type CliHookInstallOptions = {
+  sessionId: string;
+  token: string;
+  baseUrl: string;
+  hooksDir: string;
+  /** This Session's own uploads folder (`<uploadRoot>/<sessionId>/...`); Pi scopes its image transform to it. */
+  uploadDir?: string;
+};
 
 export type CliHooksAdapter = {
   /** Writes the per-session hook settings/configuration; throws when the folder cannot be written (manager degrades). */

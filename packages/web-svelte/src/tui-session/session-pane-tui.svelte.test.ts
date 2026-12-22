@@ -226,6 +226,13 @@ const CODEX_CAPABILITIES = {
 /** A Codex Session whose capability table asks the daemon to validate and quote pasted image paths. */
 const daemonPasteSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
 const codexSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
+/** The Pi capability table: image paste attaches through this Session's Pi extension. */
+const PI_CAPABILITIES = {
+  ...TEST_CAPABILITIES,
+  imagePaste: { supported: true, daemonImageAttach: true as const },
+};
+const piPasteSession: SessionInfo = { ...session, cli: "pi", capabilities: PI_CAPABILITIES };
+const piGapSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...PI_CAPABILITIES, imagePaste: { supported: false, reason: "Pi image attach needs Pi >= 1.11.0 on this platform." } } };
 
 /** Fake client: records requests, answers tui.attach, tui.transcript and tui.context, drives the terminal.output listener.
  *  `context`: a fixed reply, a per-call reply function, or "unsupported" (an older daemon's unknown_type error). */
@@ -1642,6 +1649,55 @@ describe("Codex image paste attaches through the daemon", () => {
     expect(onUpload).toHaveBeenCalledTimes(1);
     expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
     expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("too large");
+  });
+});
+
+describe("Pi image paste attaches through the daemon bridge", () => {
+  const file = (name = "shot.png") => new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
+  const event = (type: "paste" | "drop", f: File) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { files: [f] } });
+    Object.defineProperty(e, "dataTransfer", { value: { files: [f], types: ["Files"] } });
+    return e;
+  };
+  const pane = () => el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+
+  it.each(["paste", "drop"] as const)("a Pi session %s asks the daemon to attach the uploaded image instead of typing its path", async (kind) => {
+    const onUpload = vi.fn(async () => `/uploads/session-1/${kind}.png`);
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: piPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event(kind, file(`${kind}.png`))));
+    await flush();
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ name: `${kind}.png` }));
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: `/uploads/session-1/${kind}.png` });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
+  });
+
+  it("a Pi session shows the daemon's validation error without sending terminal input", async () => {
+    const onUpload = vi.fn(async () => "/uploads/session-1/anim.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => Promise.reject(new Error("Pi can only attach PNG, JPEG, GIF or WebP images: fake.png")) });
+    await render(c, "connected", true, { state: "running" }, { s: piPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file("fake.png"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/session-1/anim.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("Pi can only attach PNG, JPEG, GIF or WebP images");
+  });
+
+  it("a Pi session with the imagePaste capability gap blocks paste/drop and shows the gap reason", async () => {
+    const onUpload = vi.fn(async () => "/uploads/session-1/shot.png");
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { s: piGapSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await act(async () => pane().dispatchEvent(event("drop", file("dropped.png"))));
+    await flush();
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("Pi image attach needs Pi >= 1.11.0 on this platform.");
   });
 });
 
