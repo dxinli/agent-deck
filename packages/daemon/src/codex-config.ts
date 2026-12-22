@@ -1,7 +1,7 @@
 // The Codex CLI's config dialogs (follow-up of ADR-0012 §6): MCP servers through `codex mcp …`, plugins and marketplaces
 // through `codex plugin …`, and the Codex skills listed read-only from CODEX_HOME/skills. The Claude control channel and
 // `claude plugin` do not apply to Codex; the dialog wire shapes stay the same so the web UI needs no CLI branch.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -11,6 +11,8 @@ import type {
   InstalledPlugin,
   MarketplaceInfo,
   McpAddConfig,
+  McpAuthResult,
+  McpListResult,
   McpServerInfo,
   PluginUpdateResult,
   PluginWriteResult,
@@ -50,6 +52,114 @@ export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, 
     child.stdin?.end(stdin);
   });
 
+export type CodexLoginHandle = {
+  /** Resolves with the authorization URL printed by `codex mcp login --no-browser`. */
+  authUrl: Promise<string>;
+  /** Writes the pasted redirect URL as the single line the CLI reads from stdin. */
+  submit(callbackUrl: string): void;
+  /** Resolves when the login process exits; never rejects (a spawn error resolves a non-zero result). */
+  done: Promise<CodexRunResult>;
+  /** Ends the login process (replaced, timed out or finished). */
+  close(): void;
+};
+export type CodexLoginRunner = (args: string[], cwd: string) => CodexLoginHandle;
+
+const LOGIN_OUTPUT_LIMIT = 256 * 1024;
+/** A held `codex mcp login` process is ended after this long without a pasted callback. */
+const LOGIN_FLOW_TIMEOUT_MS = 10 * 60_000;
+
+/** The authorization URL of `codex mcp login --no-browser` output: the URL line after its prompt, else the first URL printed. `final` false waits for the line ending when the process is still printing. */
+export function codexLoginAuthUrl(output: string, final = true): string | undefined {
+  const marker = output.indexOf("Authorize the MCP server");
+  const text = marker >= 0 ? output.slice(marker) : output;
+  const ended = /\r?\n$/.test(text);
+  const lines = text.split(/\r?\n/);
+  for (const raw of final || ended ? lines : lines.slice(0, -1)) {
+    const line = raw.trim();
+    if (/^https?:\/\/\S+$/.test(line)) return line;
+  }
+  if (!final && !ended) return undefined;
+  const m = /https?:\/\/[^\s"'<>`]+/.exec(text);
+  return m?.[0]?.replace(/[),.;]+$/, "");
+}
+
+/** Starts `codex mcp login` as a process held open for the pasted callback URL. `submit` writes the line and closes stdin. */
+export const spawnCodexLogin: CodexLoginRunner = (args, cwd) => {
+  let bin: string;
+  try {
+    bin = codexBin();
+  } catch (e) {
+    throw new ConfigError("cli_missing", `${(e as Error).message}. ${CODEX_MISSING_HINT}`);
+  }
+  const child = spawn(bin, args, { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  let settledUrl = false;
+  let resolveUrl!: (u: string) => void;
+  let rejectUrl!: (e: Error) => void;
+  const authUrl = new Promise<string>((res, rej) => ((resolveUrl = res), (rejectUrl = rej)));
+  // The caller awaits authUrl; mark it handled so a late spawn error before that await cannot crash the daemon.
+  void authUrl.catch(() => {});
+  let resolveDone!: (r: CodexRunResult) => void;
+  const done = new Promise<CodexRunResult>((res) => (resolveDone = res));
+  const add = (prev: string, chunk: string) => (prev.length >= LOGIN_OUTPUT_LIMIT ? prev : (prev + chunk).slice(0, LOGIN_OUTPUT_LIMIT));
+  const scan = (final = false) => {
+    if (settledUrl) return;
+    const url = codexLoginAuthUrl(stderr && stdout ? `${stdout}\n${stderr}` : stdout || stderr, final);
+    if (url) (settledUrl = true), resolveUrl(url);
+  };
+  const append = (chunk: string, err: boolean) => {
+    if (err) stderr = add(stderr, chunk);
+    else stdout = add(stdout, chunk);
+    scan();
+  };
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (c: string) => append(c, false));
+  child.stderr?.on("data", (c: string) => append(c, true));
+  child.stdin?.on("error", () => {});
+  child.on("error", (e) => {
+    if (!settledUrl) (settledUrl = true), rejectUrl(new ConfigError("cli_failed", e.message));
+    resolveDone({ code: 127, stdout, stderr: `${stderr}${stderr ? "\n" : ""}${e.message}` });
+  });
+  child.on("close", (code, signal) => {
+    scan(true);
+    const result = { code: code ?? (signal ? 1 : 0), stdout, stderr };
+    if (!settledUrl) {
+      settledUrl = true;
+      rejectUrl(new ConfigError(result.code === 127 ? "cli_missing" : "cli_failed", firstLine(stderr) || firstLine(stdout) || `codex mcp login exited with code ${result.code}`));
+    }
+    resolveDone(result);
+  });
+  let closed = false;
+  return {
+    authUrl,
+    submit(callbackUrl) {
+      try {
+        child.stdin?.write(`${callbackUrl}\n`);
+        child.stdin?.end();
+      } catch {
+        // The process may have exited; `done` carries its result.
+      }
+    },
+    done,
+    close() {
+      if (closed) return;
+      closed = true;
+      try {
+        child.stdin?.end();
+      } catch {
+        // Already closed.
+      }
+      try {
+        child.kill();
+      } catch {
+        // Already exited.
+      }
+    },
+  };
+};
+
 const arg = (v: unknown, what: string) => {
   if (typeof v !== "string" || !v.trim() || /[\n\r\0]/.test(v)) throw new ConfigError("bad_request", `${what} required`);
   return v.trim();
@@ -59,10 +169,13 @@ type RawMcp = { name?: unknown; enabled?: unknown; disabled_reason?: unknown; tr
 const toMcp = (s: RawMcp): McpServerInfo | undefined => {
   if (typeof s?.name !== "string" || !s.name) return undefined;
   const t = s.transport && typeof s.transport === "object" ? s.transport : {};
-  const type = typeof t.type === "string" ? t.type : "stdio";
+  const rawType = typeof t.type === "string" ? t.type : "stdio";
+  // Codex CLI reports HTTP transports as streamable_http; the dialog knows HTTP (and its OAuth actions) as http.
+  const type = rawType === "streamable_http" ? "http" : rawType;
+  const auth = typeof s.auth_status === "string" ? s.auth_status : "";
   return {
     name: s.name,
-    status: s.enabled === false ? "disabled" : "connected",
+    status: s.enabled === false ? "disabled" : auth === "not_logged_in" ? "needs-auth" : "connected",
     scope: "user",
     source: "codex",
     config: {
@@ -187,9 +300,25 @@ export function readCodexSkills(dir: string, source: string, depth = 0): SkillRo
   return out;
 }
 
-export function createCodexConfig(o: { codexHome?: string; runner?: CodexRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
+export function createCodexConfig(o: { codexHome?: string; runner?: CodexRunner; login?: CodexLoginRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
   const run = o.runner ?? runCodexCli;
+  const startLogin = o.login ?? spawnCodexLogin;
   const codexHome = o.codexHome ?? (process.env.CODEX_HOME?.trim() || `${process.env.HOME ?? ""}/.codex`);
+  type LoginFlow = { handle: CodexLoginHandle; timer: ReturnType<typeof setTimeout> };
+  const flows = new Map<string, LoginFlow>();
+  const dropFlow = (name: string, flow?: LoginFlow) => {
+    const cur = flows.get(name);
+    if (!cur || (flow && cur !== flow)) return;
+    flows.delete(name);
+    clearTimeout(cur.timer);
+    cur.handle.close();
+  };
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms).replace("Claude CLI", "Codex CLI"))), ms)))]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
 
   const json = async (args: string[], cwd: string, timeoutMs = CLI_TIMEOUT_MS): Promise<unknown> => {
     const r = await run(args, cwd, timeoutMs);
@@ -213,7 +342,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
       case "mcp.list": {
         const raw = await json(["mcp", "list", "--json"], cwd);
         const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { mcpServers?: unknown }).mcpServers) ? (raw as { mcpServers: unknown[] }).mcpServers : [];
-        return { servers: (list as RawMcp[]).map(toMcp).filter((x): x is McpServerInfo => !!x) };
+        return { servers: (list as RawMcp[]).map(toMcp).filter((x): x is McpServerInfo => !!x), fixedScope: "user" } satisfies McpListResult;
       }
       case "mcp.add": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "Names can only contain letters, numbers, hyphens, and underscores.");
@@ -255,11 +384,57 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         o.onChanged("mcp", cwd);
         return mcp({ type: "mcp.list", cwd }, cwd);
       }
-      case "mcp.reconnect":
-      case "mcp.authenticate":
-      case "mcp.oauthCallback":
-      case "mcp.clearAuth":
-        throw new ConfigError("not_supported", "Codex CLI does not support this MCP action from the app; edit its config.toml or use its TUI.");
+      case "mcp.reconnect": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        // Codex has no per-server reconnect command; a fresh `mcp list --json` reads the CLI's current view.
+        return mcp({ type: "mcp.list", cwd }, cwd);
+      }
+      case "mcp.clearAuth": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
+        await write(["mcp", "logout", msg.name], cwd, "mcp");
+        return {};
+      }
+      case "mcp.authenticate": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
+        let handle: CodexLoginHandle;
+        try {
+          handle = startLogin(["mcp", "login", "--no-browser", msg.name], cwd);
+        } catch (e) {
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+        let flow: LoginFlow;
+        const timer = setTimeout(() => dropFlow(msg.name as string, flow), LOGIN_FLOW_TIMEOUT_MS);
+        timer.unref?.();
+        flow = { handle, timer };
+        flows.set(msg.name, flow);
+        try {
+          const authUrl = await withTimeout(handle.authUrl, CLI_TIMEOUT_MS);
+          return { authUrl, requiresUserAction: true } satisfies McpAuthResult;
+        } catch (e) {
+          dropFlow(msg.name, flow);
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+      }
+      case "mcp.oauthCallback": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        if (typeof msg.callbackUrl !== "string" || !msg.callbackUrl.trim()) throw new ConfigError("bad_request", "callbackUrl required");
+        const flow = flows.get(msg.name);
+        if (!flow) throw new ConfigError("not_found", `No sign-in is waiting for server "${msg.name}"`);
+        let result: CodexRunResult;
+        try {
+          flow.handle.submit(msg.callbackUrl.trim());
+          result = await withTimeout(flow.handle.done, CLI_TIMEOUT_MS);
+        } catch (e) {
+          dropFlow(msg.name, flow);
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+        dropFlow(msg.name, flow);
+        if (result.code !== 0) throw new ConfigError(result.code === 127 ? "cli_missing" : "cli_failed", firstLine(result.stderr) || firstLine(result.stdout) || `codex exited with code ${result.code}`);
+        o.onChanged("mcp", cwd);
+        return {};
+      }
     }
   }
 

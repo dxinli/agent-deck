@@ -189,6 +189,8 @@ export function createDaemon(opts: {
   controlConfig?: Parameters<typeof createConfig>[0]["control"];
   /** Test seam: the Codex CLI runner (config dialogs and account test). */
   codexRunner?: Parameters<typeof createCodexConfig>[0]["runner"];
+  /** Test seam: the held Codex login process starter for MCP sign-in. */
+  codexLogin?: Parameters<typeof createCodexConfig>[0]["login"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   sides?: Sides;
@@ -380,6 +382,7 @@ export function createDaemon(opts: {
   const codexConfig = createCodexConfig({
     ...(opts.codexHome && { codexHome: opts.codexHome }),
     ...(opts.codexRunner && { runner: opts.codexRunner }),
+    ...(opts.codexLogin && { login: opts.codexLogin }),
     onChanged: (kind, cwd) => {
       commandCache.clear();
       broadcast({ type: "config.changed", kind, cwd });

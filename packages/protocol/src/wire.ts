@@ -1139,7 +1139,8 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-export type McpListResult = { servers: McpServerInfo[] };
+/** `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project. */
+export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
 export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */

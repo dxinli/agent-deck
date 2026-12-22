@@ -283,6 +283,7 @@ export default {
   "session.mcp.scopeOption.project": "Dự án",
   "session.mcp.scopeOption.projectHint": "Mọi người trong dự án này, qua .mcp.json",
   "session.mcp.projectWarning": "Được ghi vào .mcp.json, nên mọi người mở dự án này đều có máy chủ này. Phiên IDE khởi động máy chủ của dự án mà không hỏi trước. Khi không có thư mục nào đang mở, tệp được ghi vào thư mục chính của bạn.",
+  "session.mcp.fixedScopeNote": "Được lưu trong cấu hình {scope}, nên máy chủ này áp dụng cho mọi dự án.",
   "session.mcp.scopeOption.projectHintOpenCode": "Mọi người trong dự án này, qua opencode.json",
   "session.mcp.scopeOption.userHintOpenCode": "Bạn, trong mọi dự án, qua ~/.config/opencode/opencode.json",
   "session.mcpDialog.savedLater": "Đã lưu. Thay đổi có hiệu lực khi các phiên của thư mục này rảnh.",

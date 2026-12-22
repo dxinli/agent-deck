@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConfigKind } from "@claude-ui/protocol";
-import { createCodexConfig, setMcpEnabledInConfig, skillFrontmatter, type CodexRunResult } from "../src/codex-config.ts";
+import { ConfigError } from "../src/config.ts";
+import { codexLoginAuthUrl, createCodexConfig, setMcpEnabledInConfig, skillFrontmatter, type CodexLoginRunner, type CodexRunResult } from "../src/codex-config.ts";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => {
@@ -17,7 +18,7 @@ afterEach(() => {
 });
 
 type Call = { args: string[]; cwd: string; timeoutMs?: number };
-const setup = (responses: Record<string, unknown | ((args: string[]) => unknown)> = {}) => {
+const setup = (responses: Record<string, unknown | ((args: string[]) => unknown)> = {}, extra: { login?: CodexLoginRunner } = {}) => {
   const calls: Call[] = [];
   const changes: { kind: ConfigKind; cwd: string }[] = [];
   const codexHome = temp("codex-home-");
@@ -31,21 +32,64 @@ const setup = (responses: Record<string, unknown | ((args: string[]) => unknown)
     if (v && typeof v === "object" && "code" in (v as object)) return v as CodexRunResult;
     return { code: 0, stdout: JSON.stringify(v), stderr: "" };
   };
-  const config = createCodexConfig({ codexHome, runner, onChanged: (kind, c) => changes.push({ kind, cwd: c }) });
+  const config = createCodexConfig({ codexHome, runner, ...(extra.login && { login: extra.login }), onChanged: (kind, c) => changes.push({ kind, cwd: c }) });
   return { config, calls, changes, codexHome, cwd };
 };
+
+type FakeLoginHandle = {
+  args: string[];
+  cwd: string;
+  submitted: string[];
+  closed: number;
+  resolveUrl(url: string): void;
+  rejectUrl(err: Error): void;
+  finish(result: CodexRunResult): void;
+};
+const fakeLogin = () => {
+  const handles: FakeLoginHandle[] = [];
+  const runner: CodexLoginRunner = (args, cwd) => {
+    let resolveUrl!: (u: string) => void;
+    let rejectUrl!: (e: Error) => void;
+    let resolveDone!: (r: CodexRunResult) => void;
+    const authUrl = new Promise<string>((res, rej) => ((resolveUrl = res), (rejectUrl = rej)));
+    const done = new Promise<CodexRunResult>((res) => (resolveDone = res));
+    let settled = false;
+    const h: FakeLoginHandle = {
+      args,
+      cwd,
+      submitted: [],
+      closed: 0,
+      resolveUrl: (u) => {
+        if (!settled) (settled = true), resolveUrl(u);
+      },
+      rejectUrl: (e) => {
+        if (!settled) (settled = true), rejectUrl(e);
+      },
+      finish: (r) => resolveDone(r),
+    };
+    handles.push(h);
+    return { authUrl, submit: (u: string) => h.submitted.push(u), done, close: () => h.closed++ };
+  };
+  return { runner, handles };
+};
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 describe("Codex config dialogs", () => {
   it("lists Codex MCP servers, redacts URL credentials and adds/removes them through `codex mcp`", async () => {
     const { config, calls, changes, cwd } = setup({
       "mcp list": [
-        { name: "local", enabled: true, transport: { type: "stdio", command: "npx", args: ["-y", "tool"], env: { TOKEN: "secret" } } },
-        { name: "remote", enabled: false, disabled_reason: "off", transport: { type: "http", url: "https://user:pw@example.com/mcp?key=secret" } },
+        { name: "local", enabled: true, transport: { type: "stdio", command: "npx", args: ["-y", "tool"], env: { TOKEN: "secret" } }, auth_status: "unsupported" },
+        { name: "remote", enabled: false, disabled_reason: "off", transport: { type: "http", url: "https://user:pw@example.com/mcp?key=secret" }, auth_status: "unsupported" },
+        { name: "oauth", enabled: true, transport: { type: "streamable_http", url: "https://mcp.example.com/mcp" }, auth_status: "not_logged_in" },
+        { name: "signed-in", enabled: true, transport: { type: "streamable_http", url: "https://mcp.example.com/mcp" }, auth_status: "o_auth" },
       ],
     });
-    const listed = (await config.mcp({ type: "mcp.list", cwd }, cwd)) as { servers: { name: string; status: string; config?: { type: string; url?: string } }[] };
+    const listed = (await config.mcp({ type: "mcp.list", cwd }, cwd)) as { servers: { name: string; status: string; config?: { type: string; url?: string } }[]; fixedScope?: string };
+    expect(listed.fixedScope).toBe("user");
     expect(listed.servers).toEqual([
       { name: "local", status: "connected", scope: "user", source: "codex", config: { type: "stdio", command: "npx" } },
       { name: "remote", status: "disabled", scope: "user", source: "codex", error: "off", config: { type: "http", url: expect.not.stringContaining("secret") } },
+      { name: "oauth", status: "needs-auth", scope: "user", source: "codex", config: { type: "http", url: "https://mcp.example.com/mcp" } },
+      { name: "signed-in", status: "connected", scope: "user", source: "codex", config: { type: "http", url: "https://mcp.example.com/mcp" } },
     ]);
     expect(JSON.stringify(listed)).not.toContain("TOKEN");
     await config.mcp({ type: "mcp.add", cwd, name: "new", scope: "user", config: { transport: "stdio", command: "node", args: ["server.js"], env: ["A=1"] } }, cwd);
@@ -60,7 +104,20 @@ describe("Codex config dialogs", () => {
       { kind: "mcp", cwd },
       { kind: "mcp", cwd },
     ]);
-    await expect(config.mcp({ type: "mcp.reconnect", cwd, name: "new" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
+    const reconnected = (await config.mcp({ type: "mcp.reconnect", cwd, name: "new" }, cwd)) as { servers: { name: string }[]; fixedScope?: string };
+    expect(calls.at(-1)!.args).toEqual(["mcp", "list", "--json"]);
+    expect(reconnected.servers.map((s) => s.name)).toEqual(["local", "remote", "oauth", "signed-in"]);
+    expect(reconnected.fixedScope).toBe("user");
+  });
+
+  it("signs out of a Codex MCP server with mcp logout, reports CLI failures and refreshes on success", async () => {
+    const { config, calls, changes, cwd } = setup({ "mcp logout bad": { code: 1, stderr: "Error: failed to delete OAuth credentials\n" } });
+    await expect(config.mcp({ type: "mcp.clearAuth", cwd, name: "bad" }, cwd)).rejects.toMatchObject({ code: "cli_failed", message: "Error: failed to delete OAuth credentials" });
+    expect(calls.at(-1)!.args).toEqual(["mcp", "logout", "bad"]);
+    expect(changes).toEqual([]);
+    await config.mcp({ type: "mcp.clearAuth", cwd, name: "remote" }, cwd);
+    expect(calls.at(-1)!.args).toEqual(["mcp", "logout", "remote"]);
+    expect(changes).toEqual([{ kind: "mcp", cwd }]);
   });
 
   it("toggles an MCP server by editing enabled in its config.toml table and keeps the rest untouched", async () => {
@@ -81,6 +138,68 @@ describe("Codex config dialogs", () => {
     expect(changes.map((c) => c.kind)).toEqual(["mcp", "mcp"]);
     expect(setMcpEnabledInConfig("[mcp_servers.a]\ncommand = \"x\"\n", "missing", true)).toBeUndefined();
     await expect(config.mcp({ type: "mcp.toggle", cwd, name: "missing", enabled: true }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("signs in to a Codex MCP server through the held `mcp login --no-browser` process and pasted callback", async () => {
+    const login = fakeLogin();
+    const { config, calls, changes, cwd } = setup({}, { login: login.runner });
+    const pending = config.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd) as Promise<{ authUrl?: string; requiresUserAction: boolean }>;
+    await tick();
+    const h = login.handles[0]!;
+    expect(h.args).toEqual(["mcp", "login", "--no-browser", "remote"]);
+    expect(h.cwd).toBe(cwd);
+    h.resolveUrl("https://auth.example/authorize?state=abc");
+    expect(await pending).toEqual({ authUrl: "https://auth.example/authorize?state=abc", requiresUserAction: true });
+    expect(changes).toEqual([]);
+    const callback = config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "  http://127.0.0.1:1234/callback?code=abc&state=abc  " }, cwd);
+    await tick();
+    expect(h.submitted).toEqual(["http://127.0.0.1:1234/callback?code=abc&state=abc"]);
+    h.finish({ code: 0, stdout: "Successfully logged in to MCP server 'remote'.\n", stderr: "" });
+    expect(await callback).toEqual({});
+    expect(changes).toEqual([{ kind: "mcp", cwd }]);
+    expect(calls).toEqual([]);
+    await expect(config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reports a Codex login failure instead of leaving a waiting sign-in behind", async () => {
+    const login = fakeLogin();
+    const { config, cwd, changes } = setup({}, { login: login.runner });
+    const pending = config.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    h.rejectUrl(new ConfigError("cli_failed", "Error: No MCP server named 'remote' found in configuration."));
+    await expect(pending).rejects.toMatchObject({ code: "cli_failed", message: "Error: No MCP server named 'remote' found in configuration." });
+    expect(h.closed).toBe(1);
+    expect(changes).toEqual([]);
+    await expect(config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reports a rejected callback and clears the waiting Codex login", async () => {
+    const login = fakeLogin();
+    const { config, cwd, changes } = setup({}, { login: login.runner });
+    const pending = config.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd);
+    await tick();
+    const h = login.handles[0]!;
+    h.resolveUrl("https://auth.example/authorize?state=abc");
+    await pending;
+    const callback = config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "not-a-url" }, cwd);
+    await tick();
+    expect(h.submitted).toEqual(["not-a-url"]);
+    h.finish({ code: 1, stdout: "", stderr: "Error: Invalid OAuth callback URL\n\nCaused by:\n    relative URL without a base\n" });
+    await expect(callback).rejects.toMatchObject({ code: "cli_failed", message: "Error: Invalid OAuth callback URL" });
+    expect(changes).toEqual([]);
+    expect(h.closed).toBe(1);
+    await expect(config.mcp({ type: "mcp.oauthCallback", cwd, name: "remote", callbackUrl: "http://localhost/cb" }, cwd)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("reads the authorization URL from `codex mcp login --no-browser` output", () => {
+    const out =
+      "Authorize the MCP server by opening this URL in your browser:\nhttps://auth.example.com/authorize?response_type=code&state=1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4%2Fcb\n\nAfter signing in, copy the full URL from your browser's address bar.\n";
+    expect(codexLoginAuthUrl(out)).toBe("https://auth.example.com/authorize?response_type=code&state=1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4%2Fcb");
+    // A chunk that ends in the middle of the URL line must wait for the rest, not return a truncated URL.
+    expect(codexLoginAuthUrl(out.slice(0, out.indexOf("&redirect_uri")), false)).toBeUndefined();
+    expect(codexLoginAuthUrl(out.slice(0, out.indexOf("&redirect_uri")), true)).toBe("https://auth.example.com/authorize?response_type=code&state=1");
+    expect(codexLoginAuthUrl("WARNING: proceeding, even though we could not create PATH aliases\n")).toBeUndefined();
   });
 
   it("lists Codex plugins and marketplaces, installs/removes them, and exposes unsupported actions with a reason", async () => {
