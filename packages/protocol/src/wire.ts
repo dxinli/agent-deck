@@ -72,6 +72,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "codex.account.add"; name: string; token: string }
   /** Removes a Codex API key account; when it was the active one the account falls back to Default. Reply SettingsResult; broadcasts `settings_changed`. Hub only. */
   | { type: "codex.account.remove"; id: string }
+  /** Checks a saved Codex API key account with one minimal ephemeral one-shot `codex exec` call (read-only sandbox, no rollout/session) in a throwaway CODEX_HOME with that key as CODEX_API_KEY; never changes the active account, project overrides or any session. Reply {} on success; errors codex_auth (key refused), codex_test_failed (network, timeout, other; message = the CLI's one-line reason), codex_missing (Codex CLI not installed), bad_settings (unknown id, missing key). Hub only. */
+  | { type: "codex.account.test"; id: string }
   /** Test connection with the saved Jira settings and token (with `project`: the Jira settings that Project's overrides replace, and the token of their URL's origin). Reply `{user}` (display name); errors jira_not_configured, jira_auth, jira_unreachable, jira_failed. */
   | { type: "jira.test"; project?: ProjectRef }
   /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). `project`: as `jira.test`. Reply JiraSearchResult; errors as `jira.test`. */

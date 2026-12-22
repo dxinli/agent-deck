@@ -28,6 +28,7 @@ export type SettingsAreaContext = Pick<
   | "settingsReply"
   | "broadcastSettings"
   | "testAccount"
+  | "testCodexAccount"
   | "applyAccountToken"
   | "perfMon"
   | "syncRunning"
@@ -119,6 +120,20 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
       return o.ok ? reply({}) : fail(o.code, o.message);
     } catch (e) {
       if (e instanceof ConfigError) return fail("claude_test_failed", e.message.replaceAll(token, "***"));
+      throw e;
+    }
+  };
+
+  const codexAccountTest = async (msg: Msg<"codex.account.test">, { reply, fail }: Respond) => {
+    const id = typeof msg.id === "string" && secrets.codexAccounts().some((a) => a.id === msg.id) ? msg.id : undefined;
+    if (!id) return fail("bad_settings", "Codex account: unknown account");
+    const token = secrets.codexToken(id);
+    if (!token) return fail("bad_settings", "Codex account: missing API key");
+    try {
+      const o = await ctx.testCodexAccount(id, token, { ...process.env, CODEX_API_KEY: token });
+      return o.ok ? reply({}) : fail(o.code, o.message);
+    } catch (e) {
+      if (e instanceof ConfigError) return fail(e.code === "cli_missing" ? "codex_missing" : "codex_test_failed", e.message.replaceAll(token, "***"));
       throw e;
     }
   };
@@ -231,6 +246,7 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     "codex.account.add": codexAccountAdd,
     "codex.account.remove": codexAccountRemove,
     "claude.account.test": accountTest,
+    "codex.account.test": codexAccountTest,
     "jira.test": jiraRun,
     "jira.search": jiraRun,
     "settings.set": settingsSet,
