@@ -1,13 +1,15 @@
 // The read-only Codex rollout reader (GH-53, spike §4; C5): its own parser over the Codex JSONL rollout layout
-// (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`). It only stats and reads: it never writes, renames,
-// migrates or deletes a rollout (C5). Records map onto the shared Part model — clean user/assistant messages, tool
+// (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl[.zst]`, plain or bounded zstd-compressed). It only stats
+// and reads: it never writes, renames, migrates, decompresses in place or deletes a rollout (C5). Records map onto the
+// shared Part model — clean user/assistant messages, tool
 // calls/results (structured CommandExecution preferred, function_call_output fallback), task errors, turn aborts,
 // compaction, and subagent runs (CollabAgentToolCall + the child rollout's parts under the run's parentId). The file
 // is paged by part id through a bounded cache; title precedence is session_index, then the first human prompt.
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { TUI_TRANSCRIPT_PARTS, TUI_TRANSCRIPT_PARTS_MAX, type ContextUsage, type Part, type TuiTranscriptResult } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
+import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";
 import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
 /** Title cap shared with the Claude timeline (TUI_TITLE_MAX). */
@@ -539,24 +541,8 @@ class TargetParts implements Sink {
 /** Extracts the first real user message from a rollout file (title fallback when session_index has no title and the
  *  list's firstPrompt). Scans at most the first 2 MiB (the first prompt is near the top); never throws. */
 export function firstUserMessage(file: string): string | undefined {
-  let text: string;
-  try {
-    const st = statSync(file);
-    const cap = 2 * 1024 * 1024;
-    if (st.size <= cap) text = readFileSync(file, "utf8");
-    else {
-      const fd = openSync(file, "r");
-      try {
-        const buf = Buffer.alloc(cap);
-        const n = readSync(fd, buf, 0, cap, 0);
-        text = buf.subarray(0, n).toString("utf8");
-      } finally {
-        closeSync(fd);
-      }
-    }
-  } catch {
-    return undefined;
-  }
+  const text = readRolloutPrefix(file);
+  if (text === undefined) return undefined;
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     let row: Record<string, unknown>;
@@ -615,7 +601,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       if (!file) continue;
       const child = new CodexConverter(sink, ref.parentId);
       try {
-        await streamJsonl(file, 0, ({ row }) => {
+        await streamRolloutJsonl(file, ({ row }) => {
           child.add(row);
         });
         child.finish();
@@ -629,7 +615,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
   const convertFile = async (file: string, sink: Sink, parentId?: string): Promise<CodexConverter | undefined> => {
     const converter = new CodexConverter(sink, parentId);
     try {
-      await streamJsonl(file, 0, ({ row }) => {
+      await streamRolloutJsonl(file, ({ row }) => {
         converter.add(row);
       });
     } catch {
@@ -646,7 +632,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     const converter = new CodexConverter(window);
     let stats: StreamStats;
     try {
-      stats = await streamJsonl(ref.file, 0, ({ row }) => {
+      stats = await streamRolloutJsonl(ref.file, ({ row }) => {
         converter.add(row);
       });
     } catch {
@@ -657,7 +643,8 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     const children: ChildWatch[] = [];
     if (converter.children.length) await loadChildren(converter.children, window, children, visited, 0);
     let linear: LinearState | undefined;
-    if (!stats.trailingRow) {
+    // Compressed rollouts cannot be appended by byte offset: a stamp change rebuilds them from scratch under the bounds.
+    if (!stats.trailingRow && !isCompressedRollout(ref.file)) {
       const offset = stats.committed;
       let fingerprint: Buffer<ArrayBufferLike> = Buffer.alloc(0);
       let canAppend = true;
