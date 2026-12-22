@@ -2,7 +2,7 @@
   import { focusOnMount } from "@/lib/focus-on-mount";
   import type { ConfigScope, McpAddConfig } from "@claude-ui/protocol";
   import { cn } from "@web/lib/utils";
-  import { actionError, buildAdd, projectScopeWarning, SCOPES, TRANSPORTS, type AddForm } from "@web/mcp.ts";
+  import { actionError, buildAdd, projectScopeWarning, scopeLabel, SCOPES, TRANSPORTS, type AddForm } from "@web/mcp.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -13,13 +13,14 @@
     "w-full rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:text-base";
 
   /** "Add MCP server" form. `onSubmit` rejects with the daemon's error, shown above the form. */
-  type Props = { onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>; onBack: () => void; onBusy: (b: boolean) => void };
-  let { onSubmit, onBack, onBusy }: Props = $props();
+  type Props = { onSubmit: (name: string, scope: ConfigScope, config: McpAddConfig) => Promise<void>; onBack: () => void; onBusy: (b: boolean) => void; fixedScope?: ConfigScope };
+  let { onSubmit, onBack, onBusy, fixedScope }: Props = $props();
 
   let form = $state<AddForm>({ name: "", transport: "stdio", command: "", args: "", env: "", url: "", headers: "" });
   const scopes = SCOPES;
   const transports = TRANSPORTS;
   let scope = $state<ConfigScope>(scopes[0].value);
+  const effectiveScope = $derived(fixedScope ?? scope);
   let busy = $state(false);
   let error = $state<string>();
   const submit = async () => {
@@ -29,7 +30,7 @@
     busy = true;
     onBusy(true);
     try {
-      await onSubmit(r.name, scope, r.config);
+      await onSubmit(r.name, effectiveScope, r.config);
     } catch (e) {
       error = (e as Error).message || actionError("add");
     } finally {
@@ -107,8 +108,15 @@
       <textarea id="mcp-add-headers" rows={3} class={cn(inputClass, "py-2 font-mono")} bind:value={form.headers} spellcheck={false}></textarea>
     </div>
   {/if}
-  {@render options(t("session.mcpDialog.scope"), scopes, scope, (v) => (scope = v as ConfigScope))}
-  {#if scope === "project"}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm">{projectScopeWarning()}</p>{/if}
+  {#if fixedScope}
+    <div class={field}>
+      <span class={label}>{t("session.mcpDialog.scope")}</span>
+      <p class="rounded-md bg-secondary/60 px-3 py-2 text-sm" data-testid="mcp-scope-fixed">{t("session.mcp.fixedScopeNote", { scope: scopeLabel(fixedScope) })}</p>
+    </div>
+  {:else}
+    {@render options(t("session.mcpDialog.scope"), scopes, scope, (v) => (scope = v as ConfigScope))}
+    {#if scope === "project"}<p class="rounded-md bg-warning/10 px-3 py-2 text-sm">{projectScopeWarning()}</p>{/if}
+  {/if}
   <Button class="self-start max-md:h-11" onclick={() => void submit()} disabled={busy} data-testid="mcp-add-submit">
     {busy ? t("session.mcpDialog.adding") : t("session.mcpDialog.addServer")}
   </Button>

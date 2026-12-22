@@ -72,6 +72,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "codex.account.add"; name: string; token: string }
   /** Removes a Codex API key account; when it was the active one the account falls back to Default. Reply SettingsResult; broadcasts `settings_changed`. Hub only. */
   | { type: "codex.account.remove"; id: string }
+  /** Checks a saved Codex API key account with one minimal ephemeral one-shot `codex exec` call (read-only sandbox, no rollout/session) in a throwaway CODEX_HOME with that key as CODEX_API_KEY; never changes the active account, project overrides or any session. Reply {} on success; errors codex_auth (key refused), codex_test_failed (network, timeout, other; message = the CLI's one-line reason), codex_missing (Codex CLI not installed), bad_settings (unknown id, missing key). Hub only. */
+  | { type: "codex.account.test"; id: string }
   /** Test connection with the saved Jira settings and token (with `project`: the Jira settings that Project's overrides replace, and the token of their URL's origin). Reply `{user}` (display name); errors jira_not_configured, jira_auth, jira_unreachable, jira_failed. */
   | { type: "jira.test"; project?: ProjectRef }
   /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). `project`: as `jira.test`. Reply JiraSearchResult; errors as `jira.test`. */
@@ -165,8 +167,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects. */
-  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true }
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
+   *  `login`: `true` (the legacy Claude login, sent by older clients and kept for older daemons) or a CLI id whose
+   *  adapter runs its dedicated login terminal. */
+  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
   /** The terminals running in `cwd`, oldest first. */
   | { type: "terminal.list"; cwd: string }
   /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream. */
@@ -235,11 +239,23 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  claude-ui record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
    *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
+  /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
+   *  without sending transcript parts (`cwd` addresses an external terminal conversation, like `tui.transcript`).
+   *  Reply TuiContextResult. Errors: `session_not_found` (unknown session, or external without `cwd`). */
+  | { type: "tui.context"; sessionId: string; cwd?: string }
   /** The pasted image of one `[Image #N]` placeholder of a TUI Session's terminal: the Claude CLI's own paste file of this
-   *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), served through `/media`. Works
-   *  for images still in the input line and those already sent (no transcript read). Reply TuiImageResult. Errors:
-   *  `session_not_found`, `not_found`, `bad_request` (n not a positive integer). */
-  | { type: "tui.image"; sessionId: string; n: number }
+   *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), or for Codex the validated
+   *  `codex-clipboard-*` temp file named by the rollout's `<image name=[Image #N] path=...>` wrapper, served through
+   *  `/media`. `occurrence` (optional, 0-based) selects which `[Image #N]` marker of the conversation (in turn order) is
+   *  meant; absent picks the latest (older clients). Reply TuiImageResult. Errors: `session_not_found`, `not_found`,
+   *  `bad_request` (n/occurrence invalid). */
+  | { type: "tui.image"; sessionId: string; n: number; occurrence?: number }
+  /** Attaches an uploaded image (the `fs.upload` path of this Session) to the running CLI prompt: the CLI adapter
+   *  validates the file and formats the reference (Codex shell-quotes the path), then the daemon writes it to the
+   *  session's terminal input. `path` must be a file inside this Session's own uploads folder (C9 allowlist). A failed
+   *  or unsupported attachment writes nothing, so the prompt text is unchanged. Reply `{}`. Errors: `session_not_found`,
+   *  `bad_request`, `path_not_allowed`, `not_running`, `image_unsupported`, `pty_write_failed`, `input_backlog`. */
+  | { type: "tui.imagePaste"; sessionId: string; path: string }
   /** One image payload a `tui.transcript` page left out (`omittedImage` / `omitMedia`): `partId` is the part, `index` the
    *  image's index in `user_text.images` or in a `tool_result`'s output blocks; `cwd` for an external terminal
    *  conversation. The daemon reads the transcript file (never writes it) and serves the bytes through `/media`.
@@ -501,8 +517,8 @@ export type ServerMessage =
    *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
    *  autowrap off and is truncated in any other grid. */
   | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
-  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health. */
-  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" }
+  /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). */
+  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
   | { type: "permission"; sessionId: string; card: PermissionCard }
   /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
@@ -754,8 +770,8 @@ export const TRANSFER_MAX_ENTRIES = 10_000;
 export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
-/** `title`: "Terminal N", the smallest N free in its cwd. */
-/** `login`: runs the Claude CLI login (`claude auth login`), not a shell. */
+/** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. */
 export type TerminalInfo = { id: string; title: string; login?: true };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
@@ -783,6 +799,9 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
  *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
 export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+/** tui.context: the newest `ContextUsage` of the conversation, absent when the CLI reports none (or the reader has no usage source).
+ *  Additive query: an older daemon answers `unknown_type`, and the UI hides the header meter. */
+export type TuiContextResult = { contextUsage?: ContextUsage };
 /** tui.image: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.image. */
 export type TuiImageResult = FsMediaResult;
 /** tui.transcriptMedia: the image's `/media` URL, mime type, byte size and mtime (the shape of FsMediaResult). Errors: see tui.transcriptMedia. */
@@ -1130,7 +1149,8 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-export type McpListResult = { servers: McpServerInfo[] };
+/** `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project. */
+export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
 export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
@@ -1157,6 +1177,8 @@ export type SkillRow = {
   lockedBy?: string;
   advertised: boolean;
   handles?: SkillHandles;
+  /** A CLI-managed entry whose dialog row shows its description next to its source: a SKILL.md skill or a custom prompt file. Absent for Claude rows. */
+  kind?: "skill" | "prompt";
 };
 /** session.shellOutput: `truncated` when the file holds more than `output`. */
 export type ShellOutputResult = { output: string; truncated: boolean };
@@ -1169,19 +1191,20 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  * An installed plugin of this project (user, managed, synced, or project/local scope of `cwd`). `id`: `name@marketplace`.
  * `description`, `mcpServers`: from its `.claude-plugin/plugin.json` and `.mcp.json`. `updatable`: the VS Code extension's rule.
  */
-export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app (Codex); the dialog hides the switch. */ toggleable?: boolean };
+export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */
 export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean };
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[] };
+/** `fixedScope`: the CLI stores every plugin in this scope (e.g. user-wide for Codex); the dialog hides the scope picker and shows the user-level note. */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };
 export type PluginWriteResult = { reload: ReloadResult };
 export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_consent" | "not_installed" | "not_found" | "network" | "other";
-/** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one. */
-export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
+/** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one; `marketplace` = the marketplace that was upgraded (Codex) instead of a single plugin. */
+export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult; marketplace?: string } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
 // Addons (docs/spec.md "Addons", ADR 0006).
 /** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */

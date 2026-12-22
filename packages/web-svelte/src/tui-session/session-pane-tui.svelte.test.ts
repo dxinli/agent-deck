@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
 import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
-import { TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
+import { TEST_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";
 
@@ -217,16 +217,38 @@ const session: SessionInfo = {
   state: "running",
   terminalId: "tui:tui-s1",
 };
+/** The Codex capability table: the daemon validates/quotes pasted image paths and answers tui.context. */
+const CODEX_CAPABILITIES = {
+  ...TEST_CAPABILITIES,
+  imagePaste: { supported: true, daemonImageAttach: true as const },
+  contextMeter: { supported: true, contextMeterQuery: true as const },
+};
+/** A Codex Session whose capability table asks the daemon to validate and quote pasted image paths. */
+const daemonPasteSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
+const codexSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
 
-/** Fake client: records requests, answers tui.attach and tui.transcript, drives the terminal.output listener. */
-const fakeClient = (transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] }, attachDims?: { cols: number; rows: number }) => {
+/** Fake client: records requests, answers tui.attach, tui.transcript and tui.context, drives the terminal.output listener.
+ *  `context`: a fixed reply, a per-call reply function, or "unsupported" (an older daemon's unknown_type error). */
+const fakeClient = (
+  transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] },
+  attachDims?: { cols: number; rows: number },
+  context?: { contextUsage?: unknown } | (() => Promise<unknown>) | "unsupported",
+  answers: { imagePaste?: (m: { sessionId: string; path: string }) => unknown; image?: (m: { sessionId: string; n: number; occurrence?: number }) => unknown } = {},
+) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
-  const request = vi.fn(async (m: { type: string; sessionId?: string; n?: number; partId?: string; index?: number }) => {
+  const request = vi.fn(async (m: { type: string; sessionId?: string; cwd?: string; path?: string; n?: number; occurrence?: number; partId?: string; index?: number }) => {
     if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64"), ...(attachDims ?? {}) };
     if (m.type === "tui.transcript") return transcript;
+    if (m.type === "tui.context") {
+      if (context === "unsupported") throw Object.assign(new Error("unknown message type tui.context"), { code: "unknown_type" });
+      if (typeof context === "function") return context();
+      if (context !== undefined) return context;
+      return transcript.contextUsage !== undefined ? { contextUsage: transcript.contextUsage } : {};
+    }
     sent.push(m);
-    if (m.type === "tui.image") return { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
+    if (m.type === "tui.image") return answers.image ? answers.image(m as { sessionId: string; n: number; occurrence?: number }) : { url: `/media/x/${m.n}.png`, mime: "image/png", size: 1, mtime: 1 };
+    if (m.type === "tui.imagePaste") return answers.imagePaste ? answers.imagePaste(m as { sessionId: string; path: string }) : {};
     if (m.type === "tui.transcriptMedia") return { url: `/media/t/${m.partId}/${m.index}.png`, mime: "image/png", size: 1, mtime: 1 };
     return {};
   });
@@ -247,7 +269,7 @@ const render = (
   client: ReturnType<typeof fakeClient>,
   status: "connected" | "reconnecting" = "connected",
   active = true,
-  tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } = { state: "running", attached: true },
+  tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" } = { state: "running", attached: true },
   extra: {
     s?: SessionInfo;
     title?: string;
@@ -915,10 +937,26 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-session-name]")?.textContent).toBe("Fix the sidebar");
     expect(el.querySelector("[data-testid=tui-session-state]")?.textContent?.trim()).toBe("Needs input");
     expect(el.querySelector("[data-testid=tui-hooks-degraded]")?.getAttribute("aria-label")).toBe("Live status may be stale");
+    expect(el.querySelector("[data-testid=tui-hook-trust-notice]")).toBeFalsy();
     // The header carries no mode badge, attached badge or raw hook activity line: only the state, the warning and controls.
     expect(el.querySelector("[data-testid=tui-session-mode]")).toBeFalsy();
     expect(el.querySelector("[data-testid=tui-session-attached]")).toBeFalsy();
     expect(el.querySelector("[data-testid=tui-session-activity]")).toBeFalsy();
+  });
+
+  it("shows a non-blocking hook-trust notice while hooks await trust and clears it when hooks arrive", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle", hooks: "degraded", hookTrust: "pending" });
+    await flush();
+    const notice = el.querySelector("[data-testid=tui-hook-trust-notice]")!;
+    expect(notice.textContent).toContain("Hooks need review");
+    expect(notice.textContent).toContain("Trust all and continue");
+    expect(notice.querySelectorAll("button")).toHaveLength(0);
+    // The trust-specific notice replaces the generic stale-status warning.
+    expect(el.querySelector("[data-testid=tui-hooks-degraded]")).toBeFalsy();
+    // Hooks start arriving: the notice disappears automatically.
+    await render(fakeClient(), "connected", true, { state: "idle", hooks: "ok" });
+    await flush();
+    expect(el.querySelector("[data-testid=tui-hook-trust-notice]")).toBeFalsy();
   });
 
   it("an idle TUI shows no state pill: the terminal at its prompt is the status", async () => {
@@ -974,17 +1012,242 @@ describe("M2 semantic side channel in the pane", () => {
       parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }],
       contextUsage: { totalTokens: 1050, maxTokens: 10000, percentage: 11, categories: [{ name: "Used", tokens: 1050, kind: "used" }, { name: "Free", tokens: 8950, kind: "free" }] },
     });
-    await render(c, "connected", true, { state: "running" }, { s: { ...session, cli: "codex" } });
+    await render(c, "connected", true, { state: "running" }, { s: codexSession });
     await flush();
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
-    const meter = el.querySelector<HTMLElement>('[data-testid="context-meter"]')!;
+    const meter = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]')!;
     expect(meter).not.toBeNull();
     expect(meter.dataset.percent).toBe("11");
     expect(meter.textContent).toContain("11%");
     expect(meter.getAttribute("aria-label")).toContain("1,050");
     expect(meter.getAttribute("aria-label")).toContain("10,000");
+  });
+
+  it("shows the context meter in the TUI Session header while the Transcript panel is closed, and hides it without usage data", async () => {
+    const usage = {
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      categories: [
+        { name: "Used", tokens: 1050, kind: "used" },
+        { name: "Free", tokens: 8950, kind: "free" },
+      ],
+    };
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    const c = fakeClient({ parts: [], contextUsage: usage });
+    await render(c, "connected", true, { state: "idle" }, { s: codexSession });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-transcript-panel"]')).toBeFalsy();
+    expect(headerMeter()).not.toBeNull();
+    expect(headerMeter()!.dataset.percent).toBe("11");
+    expect(headerMeter()!.textContent).toContain("11%");
+    expect(headerMeter()!.getAttribute("aria-label")).toContain("1,050");
+    expect(headerMeter()!.getAttribute("aria-label")).toContain("10,000");
+
+    // A CLI / rollout without usage data (e.g. Claude): no meter, no error.
+    for (const c2 of [fakeClient({ parts: [] }), fakeClient({ parts: [] }, undefined, {})]) {
+      await render(c2, "connected", true, { state: "idle" }, { s: codexSession });
+      await flush();
+      expect(headerMeter()).toBeNull();
+      expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
+    }
+  });
+
+  it("shows the same latest context usage in the header and Transcript panel and refreshes on transcript.changed", async () => {
+    const usage = (totalTokens: number, percentage: number) => ({
+      totalTokens,
+      maxTokens: 10000,
+      percentage,
+      categories: [
+        { name: "Used", tokens: totalTokens, kind: "used" },
+        { name: "Free", tokens: 10000 - totalTokens, kind: "free" },
+      ],
+    });
+    const transcript = { parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }], contextUsage: usage(1050, 11) };
+    const c = fakeClient(transcript);
+    const codex = codexSession;
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    const panelMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
+    await render(c, "connected", true, { state: "running" }, { s: codex });
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(headerMeter()?.dataset.percent).toBe("11");
+    expect(panelMeter()?.dataset.percent).toBe("11");
+    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
+
+    // A new turn (or compaction followed by usage) updates both surfaces from the same latest value.
+    transcript.contextUsage = usage(3200, 32);
+    await render(c, "connected", true, { state: "running" }, { s: codex, transcriptTick: 1 });
+    await settle();
+    await flush();
+    expect(headerMeter()?.dataset.percent).toBe("32");
+    expect(panelMeter()?.dataset.percent).toBe("32");
+    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
+  });
+
+  it("shows input, output, cached input and reasoning tokens separately in the context meter breakdown", async () => {
+    const usage = {
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      categories: [
+        { name: "Used", tokens: 1050, kind: "used" },
+        { name: "Free", tokens: 8950, kind: "free" },
+      ],
+      breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+    };
+    const c = fakeClient({ parts: [], contextUsage: usage });
+    await render(c, "connected", true, { state: "idle" }, { s: codexSession });
+    await flush();
+    const meter = el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]')!;
+    const label = meter.getAttribute("aria-label") ?? "";
+    expect(meter.getAttribute("title")).toBe(label);
+    expect(label).toContain("Input 900");
+    expect(label).toContain("Output 150");
+    expect(label).toContain("Cached input 400");
+    expect(label).toContain("Reasoning 25");
+    // The breakdown never changes the used/window totals.
+    expect(label).toContain("1,050");
+    expect(label).toContain("10,000");
+  });
+
+  it("queries context usage only for the shown Session and clears it on a Session switch", async () => {
+    const usage = (percentage: number) => ({
+      totalTokens: percentage * 100,
+      maxTokens: 10000,
+      percentage,
+      categories: [
+        { name: "Used", tokens: percentage * 100, kind: "used" },
+        { name: "Free", tokens: 10000 - percentage * 100, kind: "free" },
+      ],
+    });
+    const transcript = { parts: [], contextUsage: usage(11) };
+    const c = fakeClient(transcript);
+    const contextCalls = () =>
+      (c.request as unknown as { mock: { calls: [{ type: string; sessionId?: string; cwd?: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context");
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    const codex = codexSession;
+
+    // Hidden tab: no query, no meter.
+    await render(c, "connected", false, { state: "idle" }, { s: codex });
+    await flush();
+    expect(contextCalls()).toEqual([]);
+
+    // Shown: one query for this Session only.
+    await render(c, "connected", true, { state: "idle" }, { s: codex });
+    await flush();
+    expect(contextCalls()).toEqual([expect.objectContaining({ type: "tui.context", sessionId: "tui-s1", cwd: "/repo" })]);
+    expect(headerMeter()?.dataset.percent).toBe("11");
+
+    // Switching Sessions queries the new shown Session and replaces the old value.
+    transcript.contextUsage = usage(32);
+    await render(c, "connected", true, { state: "idle" }, { s: { ...codex, id: "tui-s2" } });
+    await settle();
+    await flush();
+    expect(contextCalls().map((m) => m.sessionId)).toEqual(["tui-s1", "tui-s2"]);
+    expect(headerMeter()?.dataset.percent).toBe("32");
+
+    // Switching to a hidden Session queries nothing.
+    await render(c, "connected", false, { state: "idle" }, { s: { ...codex, id: "tui-s3" } });
+    await settle();
+    await flush();
+    expect(contextCalls().map((m) => m.sessionId)).toEqual(["tui-s1", "tui-s2"]);
+  });
+
+  it("sends no tui.context for Claude Sessions while Codex queries, and clears the meter when switching", async () => {
+    const usage = {
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      categories: [
+        { name: "Used", tokens: 1050, kind: "used" },
+        { name: "Free", tokens: 8950, kind: "free" },
+      ],
+    };
+    const c = fakeClient({ parts: [], contextUsage: usage });
+    const contextCalls = () =>
+      (c.request as unknown as { mock: { calls: [{ type: string; sessionId?: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context");
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    // A Claude Session (its capability table has no session-scoped context query): no request, no header meter.
+    await render(c, "connected", true, { state: "idle" }, { s: session });
+    await flush();
+    expect(contextCalls()).toEqual([]);
+    expect(headerMeter()).toBeNull();
+    // Codex queries once.
+    await render(c, "connected", true, { state: "idle" }, { s: codexSession });
+    await settle();
+    await flush();
+    expect(contextCalls().map((m) => m.sessionId)).toEqual(["tui-s1"]);
+    expect(headerMeter()?.dataset.percent).toBe("11");
+    // Switching back to a Claude Session clears the meter and adds no request.
+    await render(c, "connected", true, { state: "idle" }, { s: { ...session, id: "tui-claude" } });
+    await settle();
+    await flush();
+    expect(contextCalls().map((m) => m.sessionId)).toEqual(["tui-s1"]);
+    expect(headerMeter()).toBeNull();
+  });
+
+  it("hides the header meter on an older daemon without the query capability and keeps the panel meter", async () => {
+    const usage = {
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      categories: [
+        { name: "Used", tokens: 1050, kind: "used" },
+        { name: "Free", tokens: 8950, kind: "free" },
+      ],
+    };
+    const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }], contextUsage: usage });
+    const legacyCodex = { ...session, cli: "codex" as const };
+    const contextCalls = () =>
+      (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context");
+    await render(c, "connected", true, { state: "idle" }, { s: legacyCodex });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-session-header"] [data-testid="context-meter"]')).toBeNull();
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
+    expect(contextCalls()).toEqual([]);
+    // The Transcript panel still carries the meter from its tui.transcript page on an older daemon.
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    const panelMeter = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
+    expect(panelMeter?.dataset.percent).toBe("11");
+  });
+
+  it("stops querying when a daemon that advertises tui.context rejects it as unknown_type", async () => {
+    const c = fakeClient({ parts: [] }, undefined, "unsupported");
+    const contextCalls = () =>
+      (c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context");
+    await render(c, "connected", true, { state: "idle" }, { s: codexSession });
+    await flush();
+    expect(contextCalls()).toHaveLength(1);
+    await render(c, "connected", true, { state: "idle" }, { s: codexSession, transcriptTick: 2 });
+    await settle();
+    await flush();
+    expect(contextCalls()).toHaveLength(1);
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
+  });
+
+  it("shows no header context meter when the CLI capability table lacks contextMeter", async () => {
+    const c = fakeClient({
+      parts: [],
+      contextUsage: {
+        totalTokens: 1050,
+        maxTokens: 10000,
+        percentage: 11,
+        categories: [
+          { name: "Used", tokens: 1050, kind: "used" },
+          { name: "Free", tokens: 8950, kind: "free" },
+        ],
+      },
+    });
+    await render(c, "connected", true, { state: "idle" }, { s: { ...session, cli: "codex", capabilities: TEST_GAP_CAPABILITIES } });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-session-header"] [data-testid="context-meter"]')).toBeNull();
   });
 
   it("loads a transcript image a page left out from the transcript file (prompt strip and Read card)", async () => {
@@ -1275,6 +1538,65 @@ describe("A3 pasted/dropped files become terminal input paths", () => {
   });
 });
 
+describe("Codex image paste attaches through the daemon", () => {
+  const file = (name = "shot.png") => new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
+  const event = (type: "paste" | "drop", f: File) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { files: [f] } });
+    Object.defineProperty(e, "dataTransfer", { value: { files: [f], types: ["Files"] } });
+    return e;
+  };
+  const pane = () => el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+
+  it("a pasted image asks the daemon to attach the uploaded path instead of typing it", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/Screenshot 2026.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await flush();
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ name: "shot.png" }));
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/Screenshot 2026.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
+  });
+
+  it("a dropped image takes the same daemon attach path", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/dropped.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("drop", file("dropped.png"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/dropped.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+  });
+
+  it("a refused attachment leaves the prompt text unchanged and shows the daemon's error", async () => {
+    const onUpload = vi.fn(async () => "/uploads/u-1/notes.bmp");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => Promise.reject(new Error("Codex can only attach PNG, JPEG, GIF or WebP images: notes.bmp")) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file("notes.bmp"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/u-1/notes.bmp" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("PNG, JPEG, GIF or WebP");
+  });
+
+  it("an upload failure shows its error without asking to attach or touching the prompt", async () => {
+    const onUpload = vi.fn(async () => Promise.reject(new Error("too large")));
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("drop", file("big.png"))));
+    await flush();
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("too large");
+  });
+});
+
 it("an external TUI row shows the read-only transcript and never attaches (the terminal owns the PTY)", async () => {
   const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] });
   await render(c, "connected", true, { state: "idle" }, { s: { ...session, state: "idle", external: true } });
@@ -1313,7 +1635,7 @@ describe("terminal [Image #N] previews", () => {
     // Column 4 is inside `[Image #1]` ("x " is columns 0-1, the placeholder is 2-11).
     await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 5, pointerType: "mouse" })));
     await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
-    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1 });
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 0 });
     const thumb = el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"]');
     expect(thumb).not.toBeNull();
     expect(thumb!.querySelector("img")?.getAttribute("src")).toBe("/media/x/1.png");
@@ -1355,5 +1677,64 @@ describe("terminal [Image #N] previews", () => {
     expect(link.dataset.imageN).toBe("1");
     expect(link.style.left).toBe("50px"); // 2 wide cells + 1 space = 5 columns
     expect(link.style.width).toBe("100px"); // 10 columns
+  });
+
+  const hoverFirstImage = async (c: ReturnType<typeof fakeClient>, s: SessionInfo = daemonPasteSession) => {
+    await render(c, "connected", true, { state: "running" }, { s });
+    await flush();
+    const t = xterm.all[0]!;
+    t.lineText = (y) => (y === 0 ? "› [Image #1]" : "");
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240);
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    // Column 4 is inside `[Image #1]`.
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 5, pointerType: "mouse" })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
+  };
+
+  it("shows a Codex pasted-image thumbnail when the daemon resolves a validated image file", async () => {
+    const c = fakeClient();
+    await hoverFirstImage(c);
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 0 });
+    const thumb = el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"]');
+    expect(thumb?.querySelector("img")?.getAttribute("src")).toBe("/media/x/1.png");
+  });
+
+  it("asks for the hovered marker occurrence when two turns reuse [Image #1]", async () => {
+    const c = fakeClient({ parts: [] }, undefined, undefined, {
+      image: (m) => ({ url: `/media/x/${m.n}-${m.occurrence}.png`, mime: "image/png", size: 1, mtime: 1 }),
+    });
+    await render(c, "connected", true, { state: "running" }, { s: daemonPasteSession });
+    await flush();
+    const t = xterm.all[0]!;
+    t.lineText = (y) => (y === 0 ? "› [Image #1] first" : y === 1 ? "› [Image #1] second" : "");
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const pane = el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+    screen.getBoundingClientRect = () => rect(800, 240);
+    pane.getBoundingClientRect = () => rect(800, 240);
+    await act(async () => t.onRender?.());
+    await frame();
+    // Hover the first marker on row 0: occurrence 0.
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 5, pointerType: "mouse" })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 0 });
+    expect(el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"] img')?.getAttribute("src")).toBe("/media/x/1-0.png");
+    // Hover the second marker on row 1: occurrence 1 resolves its own turn's image.
+    await act(async () => void pane.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 45, clientY: 15, pointerType: "mouse" })));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 180))));
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 1 });
+    expect(el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"] img')?.getAttribute("src")).toBe("/media/x/1-1.png");
+  });
+
+  it("shows no thumbnail and no error when the daemon cannot resolve the marker's image", async () => {
+    const c = fakeClient({ parts: [] }, undefined, undefined, { image: () => Promise.reject(new Error("not_found")) });
+    await hoverFirstImage(c);
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 0 });
+    expect(el.querySelector('[data-testid="terminal-image-thumb"]')).toBeNull();
+    expect(document.querySelector('[data-testid="image-lightbox"]')).toBeNull();
+    expect(el.querySelector('[data-testid="tui-session-error"]')).toBeNull();
   });
 });

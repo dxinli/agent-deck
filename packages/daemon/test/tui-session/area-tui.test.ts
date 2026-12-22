@@ -1,11 +1,12 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createTuiArea, type TuiAreaContext } from "../../src/area-tui.ts";
 import { createTerminalArea } from "../../src/area-terminal.ts";
+import { createCodexAdapter } from "../../src/cli/codex.ts";
 import type { Respond } from "../../src/dispatch.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
@@ -16,6 +17,17 @@ import { withClaudeCli, type ClaudeTestManagerOptions } from "../cli/helpers.ts"
 // the tui.attach.result reply (its own message shape, the snapshot before the live frames), detach and close.
 /** An existing folder the fake allowlist admits (statSync of a real path). */
 const REAL = mkdtempSync(join(tmpdir(), "tui-area-"));
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+/** A Codex adapter whose binary/preflight seams never touch a real codex (C11). */
+const codexAdapter = (codexHome: string, imageBases: string[] = []) =>
+  createCodexAdapter({
+    codexHome,
+    imageBases,
+    codexBin: () => process.execPath,
+    versionRun: async () => ({ status: 0, stdout: "codex-cli 0.179.0\n", stderr: "" }),
+    featuresRun: async () => ({ status: 0, stdout: "hooks stable true\n", stderr: "" }),
+  });
 
 const recording = (stdout = "") => {
   const calls: string[][] = [];
@@ -28,6 +40,8 @@ const recording = (stdout = "") => {
 
 const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => false, claudeBin: () => string = () => process.execPath, imageBases?: string[], extra: ClaudeTestManagerOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tui-area-mgr-"));
+  const uploadRoot = mkdtempSync(join(tmpdir(), "tui-area-uploads-"));
+  const writes: string[] = [];
   const tui: TuiManager = createTuiManager(
     withClaudeCli({
       socket: join(dir, "tmux.sock"),
@@ -36,8 +50,9 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
       allowed: (p) => (p === REAL ? REAL : undefined),
       claudeBin,
       run,
+      uploadRoot,
       spawnPty: vi.fn(() => ({ fd: 9, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} })) as never,
-      writeMaster: () => 0,
+      writeMaster: (_fd, chunk) => (writes.push(chunk.toString("utf8")), chunk.length),
       makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
       ...(imageBases && { imageBases }),
       ...extra,
@@ -48,7 +63,7 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
   const media = new Map();
   const projects: string[] = [];
   const area = createTuiArea({ allowed: (p) => (p === REAL ? REAL : undefined), isRemoving, tui, addProject: (cwd) => projects.push(cwd), media: media as never }, conn);
-  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.transcriptMedia" | "tui.image" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
+  const call = async (type: "tui.create" | "tui.attach" | "tui.detach" | "tui.restart" | "tui.close" | "tui.transcript" | "tui.transcriptMedia" | "tui.context" | "tui.image" | "tui.imagePaste" | "tui.rename" | "tui.delete", msg: Record<string, unknown>) => {
     sent.length = 0;
     const r: Respond = {
       reply: (result) => (sent.push({ type: "reply", reqId: "1", result })),
@@ -57,7 +72,7 @@ const setup = (run: TmuxRunner, isRemoving: (cwd: string) => boolean = () => fal
     await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
     return sent;
   };
-  return { tui, area, call, conn, sent, dir, projects, media };
+  return { tui, area, call, conn, sent, dir, projects, media, writes, uploadRoot };
 };
 
 describe("tui.create through the area", () => {
@@ -209,6 +224,18 @@ describe("tui.transcript through the area", () => {
   });
 });
 
+describe("tui.context through the area", () => {
+  it("replies the session-scoped context usage and refuses an unknown id", async () => {
+    const { tui, call } = setup(recording().run);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    // A Claude reader has no usage source: an empty result (no error, no parts).
+    expect(await call("tui.context", { sessionId })).toEqual([{ type: "reply", reqId: "1", result: {} }]);
+    expect(await call("tui.context", { sessionId: "nope" })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+    expect(await call("tui.context", { sessionId: "nope", cwd: REAL })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+  });
+});
+
 describe("tui.rename and tui.delete through the area (M3)", () => {
   it("renames a session (trimmed, sessions.changed) and refuses a bad or unknown name", async () => {
     const { tui, call } = setup(recording().run);
@@ -237,7 +264,7 @@ describe("the tui: terminal wire codes (A2, DESIGN section 4.2)", () => {
   const areaFor = (write: () => "unknown_terminal" | "input_backlog" | "write_failed" | undefined, resize = vi.fn()) => {
     const tui = { terminal: (id: string) => (id === "tui:s1" ? { sessionId: "s1", write, resize } : undefined) } as never;
     const conn = { ws: { bufferedAmount: 0 } as never, send: () => {}, sameHost: true, sameBrowser: true, fromHub: false, nonceFor: () => "" };
-    return createTerminalArea({ allowed: (p: string) => p, isRemoving: () => false, terminals: {} as never, claudeLoginChanged: () => {}, tui, opts: { claudeBin: "claude" } } as never, conn);
+    return createTerminalArea({ allowed: (p: string) => p, isRemoving: () => false, terminals: {} as never, loginChanged: () => {}, cliFor: () => ({}) as never, tui } as never, conn);
   };
   const ask = async (area: ReturnType<typeof createTerminalArea>, type: "terminal.input" | "terminal.resize", msg: Record<string, unknown>) => {
     const out: { type: string; code?: string }[] = [];
@@ -306,5 +333,100 @@ describe("tui.image through the area", () => {
     expect(await call("tui.image", { sessionId: id, n: 3 })).toMatchObject([{ type: "error", code: "not_found" }]);
     expect(await call("tui.image", { sessionId: "nope", n: 1 })).toMatchObject([{ type: "error", code: "session_not_found" }]);
     expect(await call("tui.image", { sessionId: id, n: 0 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+  });
+});
+
+describe("tui.imagePaste through the area", () => {
+  it("writes the adapter's quoted image input for an uploaded image and refuses outside/escaping, unsupported or inactive attachments without touching the prompt", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tui-area-codex-home-"));
+    const { tui, call, writes, uploadRoot } = setup(recording().run, undefined, undefined, undefined, { cli: codexAdapter(home) });
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const { id, cliSessionId } = (created as { session: { id: string; cliSessionId: string } }).session;
+    const files = join(uploadRoot, id, "u-AbCdEf");
+    mkdirSync(files, { recursive: true });
+    const png = join(files, "Screenshot 2026.png");
+    const txt = join(files, "notes.txt");
+    const fake = join(files, "fake.png");
+    writeFileSync(png, PNG_BYTES);
+    writeFileSync(txt, "hello");
+    writeFileSync(fake, "not an image");
+    // Outside the Session's uploads folder, even with a valid image, is refused by the C9 allowlist.
+    const outsideDir = mkdtempSync(join(tmpdir(), "tui-area-outside-"));
+    const outsidePng = join(outsideDir, "outside.png");
+    writeFileSync(outsidePng, PNG_BYTES);
+    expect(await call("tui.imagePaste", { sessionId: id, path: outsidePng })).toMatchObject([{ type: "error", code: "path_not_allowed" }]);
+    expect(writes).toEqual([]);
+    // A symlink inside the Session folder that escapes it is refused too.
+    const linked = join(files, "link.png");
+    try {
+      symlinkSync(outsidePng, linked);
+      expect(await call("tui.imagePaste", { sessionId: id, path: linked })).toMatchObject([{ type: "error", code: "path_not_allowed" }]);
+      expect(writes).toEqual([]);
+    } catch {}
+    expect(await call("tui.imagePaste", { sessionId: id, path: png })).toEqual([{ type: "reply", reqId: "1", result: {} }]);
+    expect(writes.join("")).toBe(`'${png}' `);
+    const before = writes.length;
+    const bad = await call("tui.imagePaste", { sessionId: id, path: fake });
+    expect(bad).toMatchObject([{ type: "error", code: "image_unsupported" }]);
+    expect(writes.length).toBe(before);
+    expect(await call("tui.imagePaste", { sessionId: id, path: txt })).toMatchObject([{ type: "error", code: "image_unsupported" }]);
+    expect(writes.length).toBe(before);
+    expect(await call("tui.imagePaste", { sessionId: "nope", path: png })).toMatchObject([{ type: "error", code: "session_not_found" }]);
+    expect(await call("tui.imagePaste", { sessionId: id, path: 42 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    // Keep the exited record (a session that produced a rollout is not dropped as empty) and attach fails without input.
+    const day = join(home, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-18T12-00-00-${cliSessionId}.jsonl`), JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id: cliSessionId, cwd: REAL, source: "cli", thread_source: "user" } }) + "\n");
+    await call("tui.close", { sessionId: id });
+    expect(await call("tui.imagePaste", { sessionId: id, path: png })).toMatchObject([{ type: "error", code: "not_running" }]);
+    expect(writes.length).toBe(before);
+  });
+});
+
+describe("tui.image through the area for Codex", () => {
+  it("serves a validated Codex clipboard image for a pasted marker occurrence and rejects paths outside Codex's image storage", async () => {
+    const home = mkdtempSync(join(tmpdir(), "tui-area-codex-home-"));
+    const imageDir = mkdtempSync(join(tmpdir(), "tui-area-codex-img-"));
+    const outsideDir = mkdtempSync(join(tmpdir(), "tui-area-codex-outside-"));
+    const first = join(imageDir, "codex-clipboard-First1.png");
+    const second = join(imageDir, "codex-clipboard-Second2.png");
+    const outside = join(outsideDir, "codex-clipboard-Out999.png");
+    writeFileSync(first, PNG_BYTES);
+    writeFileSync(second, PNG_BYTES);
+    writeFileSync(outside, PNG_BYTES);
+    const { tui, call, media } = setup(recording().run, undefined, undefined, undefined, { cli: codexAdapter(home, [imageDir]) });
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const { id, cliSessionId } = (created as { session: { id: string; cliSessionId: string } }).session;
+    const day = join(home, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-18T12-00-00-${cliSessionId}.jsonl`);
+    const row = (ordinal: number, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type: "response_item", payload });
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id: cliSessionId, cwd: REAL, source: "cli", thread_source: "user" } }),
+        row(1, {
+          type: "message",
+          role: "user",
+          content: [
+            { type: "input_text", text: `<image name=[Image #1] path="${first}">` },
+            { type: "input_text", text: `<image name=[Image #2] path="${outside}">` },
+            { type: "input_text", text: "</image>" },
+          ],
+        }),
+        // Two turns reuse [Image #1]; the occurrence selects the right turn's validated file.
+        row(2, { type: "message", role: "user", content: [{ type: "input_text", text: `<image name=[Image #1] path="${second}">` }] }),
+      ].join("\n") + "\n",
+    );
+    const out = await call("tui.image", { sessionId: id, n: 1, occurrence: 0 });
+    expect(out[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/codex-clipboard-First1\.png\?v=/), mime: "image/png", size: PNG_BYTES.length } });
+    const latest = await call("tui.image", { sessionId: id, n: 1 });
+    expect(latest[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/codex-clipboard-Second2\.png\?v=/) } });
+    const secondOccurrence = await call("tui.image", { sessionId: id, n: 1, occurrence: 1 });
+    expect(secondOccurrence[0]).toMatchObject({ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/codex-clipboard-Second2\.png\?v=/) } });
+    expect(media.size).toBeGreaterThanOrEqual(1);
+    expect(await call("tui.image", { sessionId: id, n: 1, occurrence: 2 })).toMatchObject([{ type: "error", code: "not_found" }]);
+    expect(await call("tui.image", { sessionId: id, n: 1, occurrence: -1 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(await call("tui.image", { sessionId: id, n: 2 })).toMatchObject([{ type: "error", code: "not_found" }]);
   });
 });

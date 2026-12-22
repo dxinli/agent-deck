@@ -30,6 +30,25 @@ export const CLI_CAPABILITY_KEYS = [
 export type CliCapabilityKey = (typeof CLI_CAPABILITY_KEYS)[number];
 
 /** One capability's support: a supported feature, or a gap with the reason shown in its place. */
-export type CliCapabilitySupport = { supported: boolean; reason?: string };
+export type CliCapabilitySupport = {
+  supported: boolean;
+  reason?: string;
+  /**
+   * `commitMessage`: whether the CLI understands Claude model aliases (`haiku`, `sonnet`, `opus`) in the model field;
+   * `false` means it ignores them and picks its own default model. Absent: `true` (an older daemon).
+   */
+  commitMessageModelAliases?: boolean;
+  /**
+   * `imagePaste`: `true` when the daemon validates/formats an uploaded image path itself (`tui.imagePaste`, Codex).
+   * Absent: the pane types the uploaded path into `terminal.input` itself (Claude, older daemons).
+   */
+  daemonImageAttach?: true;
+  /**
+   * `contextMeter`: `true` when the daemon answers the session-scoped `tui.context` query for this CLI (Codex).
+   * Absent: the UI does not send `tui.context` (Claude, older daemons); the Transcript panel's page usage remains the
+   * source.
+   */
+  contextMeterQuery?: true;
+};
 
 export type CliCapabilities = Readonly<Record<CliCapabilityKey, CliCapabilitySupport>>;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PermissionCard, SessionInfo, TuiAttachResult, TuiImageResult } from "@claude-ui/protocol";
+  import type { ContextUsage, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@claude-ui/protocol";
   import { tuiTerminalId } from "@claude-ui/protocol";
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ConnectionStatus } from "@web/client.ts";
@@ -29,7 +29,7 @@
     /** app.conn.connectionEpoch: every real socket open re-attaches, even when `status` stayed "connected". */
     connectionEpoch?: number;
     /** app.conn.tuiStates[s.id]: the state, activity, hook health and the attached overlay (fed by tui.state broadcasts). */
-    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } | undefined;
+    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" } | undefined;
     /** The row title (the first human prompt once the transcript names it). */
     title?: string;
     /** app.conn.tuiCards[s.id]: the display-only permission card. */
@@ -40,7 +40,7 @@
     active: boolean;
     /** On screen; defaults to `active`. A split's other pane is visible without being focused (R12). */
     visible?: boolean;
-    /** Uploads a pasted/dropped file and answers its local path (the pane sends the path into the terminal). */
+    /** Uploads a pasted/dropped file and answers its local path (the pane types it, or asks the daemon to attach it). */
     onUpload?: (file: File) => Promise<string>;
     /** The header's session menu action (lifecycle only; absent on an external row). */
     onHeaderAction?: (a: SessionAction) => void;
@@ -64,6 +64,43 @@
   let error = $state<string | undefined>();
   /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
   let transcriptOpen = $state(false);
+  /** The latest context usage shared by the header and Transcript panel. Queried (tui.context) only while this pane is
+   *  on screen, connected and the CLI's capability table offers a session-scoped context query (Codex); Claude Sessions
+   *  and older daemons send no extra request. Hidden tabs never query. */
+  let contextUsage = $state<ContextUsage>();
+  /** false after a daemon that advertises the query rejects tui.context (unknown_type), or an older daemon has no flag. */
+  let contextSupported = $state(true);
+  const contextQuery = $derived(s.capabilities?.contextMeter?.contextMeterQuery === true);
+  let contextFor = "";
+  let contextSeq = 0;
+  $effect(() => {
+    const sid = s.id;
+    const shown = onScreen;
+    const connected = status === "connected";
+    const query = contextQuery;
+    // Read every refetch trigger here so the effect follows them: Session id, transcript.changed tick, a reconnect,
+    // the connection itself, and the client.
+    void transcriptTick;
+    void connectionEpoch;
+    void client;
+    if (contextFor !== sid) {
+      contextFor = sid;
+      contextUsage = undefined;
+    }
+    if (!query || !shown || !connected || !contextSupported || !sid) return;
+    const seq = ++contextSeq;
+    const cwd = s.cwd;
+    client.request<TuiContextResult>({ type: "tui.context", sessionId: sid, cwd }).then(
+      (r) => {
+        if (seq !== contextSeq || contextFor !== sid) return;
+        contextUsage = r?.contextUsage;
+      },
+      (e: Error & { code?: string }) => {
+        if (seq !== contextSeq || contextFor !== sid) return;
+        if (e.code === "unknown_type") contextSupported = false;
+      },
+    );
+  });
   /** The attach sequence the view runs: bumped when an exited session comes back so the same xterm resets and replays it. */
   let reattachTick = $state(0);
   let wasExited = $state(false);
@@ -119,10 +156,16 @@
       if (m.type !== "terminal.geometry" || m.terminalId !== termId) return;
       listener(m.cols, m.rows);
     });
-  /** `[Image #N]` hover preview: the daemon answers the Claude CLI's pasted image of this session; any failure: no preview. */
-  const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
+  /** `[Image #N]` hover preview: the daemon answers the image of this marker occurrence (turn order) of this session;
+   *  any failure: no preview. */
+  const imageSrc = (n: number, occurrence?: number) =>
+    client
+      .request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n, ...(occurrence !== undefined && { occurrence }) })
+      .then((r) => r.url, () => undefined);
   /** GH-54: image paste (`[Image #N]` and pasted files) is a Claude-only capability; a CLI whose table lacks it gets neither. */
   const imagePasteGap = $derived(gapReason(s.capabilities, "imagePaste"));
+  /** The capability says the daemon validates/formats the uploaded image (`tui.imagePaste`); absent: legacy path typing. */
+  const daemonImageAttach = $derived(s.capabilities?.imagePaste?.daemonImageAttach === true);
   const onImagePreview = $derived(imagePasteGap ? undefined : imageSrc);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
@@ -131,15 +174,19 @@
         (e: Error) => e.message !== "disconnected" && (error = e.message),
       );
   };
-  /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then its LOCAL PATH is typed into the
-   *  terminal input as a Claude Code file reference. The screen is never parsed (C2): the path is the browser's own data. */
+  /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then either the daemon attaches the
+   *  uploaded path for this CLI (`tui.imagePaste`: validate/quote, writing nothing on failure) or its LOCAL PATH is
+   *  typed into the terminal input as a file reference. The screen is never parsed (C2): the path is the browser's own data. */
   const attachFiles = async (files: File[]) => {
     if (imagePasteGap) return; // GH-54: a CLI without image paste takes no pasted/dropped files
     if (!onUpload || !files.length || !running || status !== "connected") return;
     for (const file of files) {
       try {
         const path = await onUpload(file);
-        sendInput(`${path} `);
+        if (daemonImageAttach) {
+          await client.request({ type: "tui.imagePaste", sessionId: s.id, path });
+          error = undefined;
+        } else sendInput(`${path} `);
       } catch (e) {
         error = (e as Error).message;
       }
@@ -198,12 +245,14 @@
   {title}
   state={tuiState?.state}
   hooks={tuiState?.hooks}
+  hookTrust={tuiState?.hookTrust}
   {error}
   transcriptOpen={transcriptOpen}
   onToggleTranscript={() => (transcriptOpen = !transcriptOpen)}
   target={headerTarget}
   onAction={onHeaderAction}
   {external}
+  contextUsage={contextSupported ? contextUsage : undefined}
 />
 
 <PermissionCardView card={card} />
@@ -230,7 +279,7 @@
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}
     <div class="min-h-0 flex-1">
-      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
     </div>
   </div>
 {:else}
@@ -278,11 +327,11 @@
     {#if isPhone.current}
       <!-- Phone: the panel overlays the terminal, which keeps its size and input behind it. -->
       <div class="absolute inset-0 z-10 flex bg-background" data-testid="tui-transcript-overlay">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
       </div>
     {:else}
       <div class="w-1/2 min-w-0 max-w-[420px] shrink-0 xl:max-w-[520px]">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} />
+        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
       </div>
     {/if}
   {/if}

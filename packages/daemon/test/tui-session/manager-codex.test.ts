@@ -1,13 +1,16 @@
 // @module-tag user-visible
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 import type { ServerMessage } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
+import { CODEX_HOOK_EVENTS } from "../../src/cli/codex-hooks.ts";
 import { CODEX_MISSING_HINT } from "../../src/codex-bin.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import { tmuxNameOf } from "../../src/tui-session/reconcile.ts";
@@ -22,6 +25,27 @@ const ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const ID2 = "bbbbbbbb-1111-2222-3333-444444444444";
 const CHILD = "cccccccc-1111-2222-3333-444444444444";
 const REC = "dddddddd-1111-2222-3333-444444444444";
+
+// Recorded /new session from real codex-cli 0.179.0 (docs/terminal-first/codex-cli-spike.md §5): the old thread and the
+// fresh thread started by /new, sanitized (paths replaced) into the Codex fixture home.
+const NEW_THREAD_FIXTURE = fileURLToPath(new URL("../fixtures/codex/new-thread", import.meta.url));
+const NEW_THREAD_OLD = "01a29daa-0bcd-77c1-8682-a7414f808aa5";
+const NEW_THREAD_NEW = "01a29daa-43bd-7291-977f-720c32345dd0";
+const RECORDED_ROLLOUTS = {
+  old: `sessions/2026/12/22/rollout-2026-12-22T20-11-36-${NEW_THREAD_OLD}.jsonl`,
+  new: `sessions/2026/12/22/rollout-2026-12-22T20-11-51-${NEW_THREAD_NEW}.jsonl`,
+} as const;
+const recordedRollout = (codexHome: string, cwd: string, which: "old" | "new", mtime: number) => {
+  const rel = RECORDED_ROLLOUTS[which];
+  const file = join(codexHome, rel);
+  mkdirSync(join(codexHome, "sessions", "2026", "12", "22"), { recursive: true });
+  writeFileSync(file, readFileSync(join(NEW_THREAD_FIXTURE, rel), "utf8").replaceAll("/repo/new-thread", cwd));
+  utimesSync(file, mtime / 1000, mtime / 1000);
+  return { id: which === "old" ? NEW_THREAD_OLD : NEW_THREAD_NEW, file };
+};
+const writeRecordedIndex = (codexHome: string) => {
+  writeFileSync(join(codexHome, "session_index.jsonl"), readFileSync(join(NEW_THREAD_FIXTURE, "session_index.jsonl"), "utf8"));
+};
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -136,6 +160,7 @@ describe("CLI adapter selection and defaults", () => {
     expect(cs).toMatchObject({ cli: "codex", state: "idle", terminalId: expect.stringMatching(/^tui:/) });
     expect(cs.capabilities).toEqual(s.codex.capabilities);
     expect(s.newSessionCmds()[0]).toContain(process.execPath);
+    expect(s.newSessionCmds()[0]).toContain("--no-daemon");
     expect(s.newSessionCmds()[0]).not.toContain(" resume ");
     expect(s.newSessionCmds()[0]).not.toContain("--session-id");
 
@@ -215,7 +240,7 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(session.cliSessionId);
   });
 
-  it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex resume -C`, then deletes", async () => {
+  it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex --no-daemon resume -C`, then deletes", async () => {
     const s = setup();
     const created = await s.manager.create({ cwd: s.cwd, name: "codex" });
     const session = createdSession(created);
@@ -244,6 +269,7 @@ describe("Codex Session lifecycle and discovery", () => {
     const restarted = await s.manager.restart(id);
     expect(restarted).toMatchObject({ resumed: true, session: { id, cli: "codex", state: "idle" } });
     const resumeCmd = s.newSessionCmds().at(-1)!;
+    expect(resumeCmd).toContain("--no-daemon");
     expect(resumeCmd).toContain(" resume -C ");
     expect(resumeCmd).toContain(ID);
     expect(restarted && "session" in restarted && restarted.session.cliSessionId).toBe(ID);
@@ -267,6 +293,7 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cli: "codex", cliSessionId: ID, state: "exited" });
     const restarted = await s.manager.restart(REC);
     expect(restarted).toMatchObject({ resumed: true, session: { cli: "codex", cliSessionId: ID } });
+    expect(s.newSessionCmds().at(-1)).toContain(`--no-daemon`);
     expect(s.newSessionCmds().at(-1)).toContain(`resume -C`);
     expect(s.newSessionCmds().at(-1)).toContain(ID);
   });
@@ -404,6 +431,95 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
   });
 
+  it("a /new SessionStart (recorded source startup and new id) adopts the new thread, resets the title and serves the new transcript", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "first" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    writeRecordedIndex(s.codexHome);
+    const old = recordedRollout(s.codexHome, s.cwd, "old", Date.now() - 5_000);
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: old.id, transcript_path: old.file, source: "startup" }))).toBe("ok");
+    expect(await s.manager.transcript(id)).toMatchObject({
+      transcriptId: old.id,
+      title: "first",
+      parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "first" })]),
+    });
+    expect(s.manager.list().find((r) => r.id === id)?.title).toBe("first");
+
+    // Real /new on 0.179.0: the new thread's UserPromptSubmit may arrive before SessionStart (async command hooks), whose
+    // source is "startup" with the new session id and transcript path (not "clear", and no SessionEnd).
+    const next = recordedRollout(s.codexHome, s.cwd, "new", Date.now());
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("UserPromptSubmit", { session_id: next.id, turn_id: "turn-new", prompt: "second", transcript_path: next.file }))).toBe("ok");
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: next.id, transcript_path: next.file, source: "startup" }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id);
+    expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
+    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
+
+    const page = await s.manager.transcript(id);
+    expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
+    const userTexts = ((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text);
+    expect(userTexts).toContain("second");
+    expect(userTexts).not.toContain("first");
+    expect(s.manager.list().find((r) => r.id === id)?.title).toBe("second");
+  });
+
+  it("discovers a /new rollout from recorded fixtures, never reverting to the old thread across polls", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) }));
+    const id = session.id;
+    writeRecordedIndex(s.codexHome);
+    const old = recordedRollout(s.codexHome, s.cwd, "old", Date.now() - 5_000);
+    s.writeLock(old.id);
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(old.id));
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("first"));
+    expect(await s.manager.transcript(id)).toMatchObject({ transcriptId: old.id, title: "first" });
+
+    s.broadcasts.length = 0;
+    const next = recordedRollout(s.codexHome, s.cwd, "new", Date.now());
+    s.writeLock(next.id);
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id));
+    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    // The old rollout stays on disk and is still outside the launch snapshot; later polls must not adopt it back.
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(next.id);
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("second"));
+    const page = await s.manager.transcript(id);
+    expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
+    expect(((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["second"]);
+  });
+
+  it("keeps a discovered /new lock thread, resets its title, and refetches the transcript when its rollout appears", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) }));
+    const id = session.id;
+    writeRecordedIndex(s.codexHome);
+    const old = recordedRollout(s.codexHome, s.cwd, "old", Date.now() - 5_000);
+    s.writeLock(old.id);
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(old.id));
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("first"));
+
+    // /new creates only the new lock until the first prompt: the old title must not stick.
+    s.broadcasts.length = 0;
+    s.writeLock(NEW_THREAD_NEW);
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW));
+    expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
+    expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    expect(await s.manager.transcript(id)).toEqual({ parts: [], transcriptId: NEW_THREAD_NEW });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW);
+
+    // First prompt: the new rollout appears; the panel gets a refetch trigger and then the new title.
+    s.broadcasts.length = 0;
+    const next = recordedRollout(s.codexHome, s.cwd, "new", Date.now());
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id }), { timeout: 1_500 });
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.title).toBe("second"));
+    const page = await s.manager.transcript(id);
+    expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
+    expect(((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["second"]);
+  });
+
   it("the Permission Card TTL closes the card as timeout but keeps needs_input", async () => {
     const s = setup({ cardTtlMs: 30 });
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "ttl" }));
@@ -425,6 +541,30 @@ describe("Codex hooks through the manager (GH-52)", () => {
     s.broadcasts.length = 0;
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "ok" }));
+  });
+
+  it("surfaces pending Codex hook trust only while hooks are degraded and untrusted, and clears it when hooks arrive", async () => {
+    const s = setup({ hookHealthMs: 25 });
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trust" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "degraded", hookTrust: "pending" })), { timeout: 1_000 });
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
+    const healthy = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === id && m.hooks === "ok") as Record<string, unknown> | undefined;
+    expect(healthy).toBeTruthy();
+    expect(healthy).not.toHaveProperty("hookTrust");
+  });
+
+  it("shows generic degraded hook health without a trust flag when Codex already trusts our hooks", async () => {
+    const s = setup({ hookHealthMs: 25 });
+    const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const trust = CODEX_HOOK_EVENTS.map((event) => `[hooks.state."${join(s.codexHome, "hooks.json")}:${snake(event)}:0:0"]\ntrusted_hash = "sha256:test"`).join("\n");
+    writeFileSync(join(s.codexHome, "config.toml"), `${trust}\n`);
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trusted" }));
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, hooks: "degraded" })), { timeout: 1_000 });
+    const degraded = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === session.id && m.hooks === "degraded") as Record<string, unknown>;
+    expect(degraded).not.toHaveProperty("hookTrust");
   });
 
   it("re-injects hooks on restart and on reconcile/hooksReady, and cleans up the marker and hooks.json on delete", async () => {
@@ -523,18 +663,44 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     expect(await s.manager.transcript(session.id, { before: "nope" })).toMatchObject({ code: "bad_request" });
   });
 
+  it("serves a compressed .jsonl.zst rollout through the manager, adopts its title, and leaves the file untouched", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    const day = join(s.codexHome, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-2026-12-18T00-03-00-${cliId}.jsonl.zst`);
+    writeFileSync(file, zstdCompressSync(Buffer.from(rolloutLines(cliId, s.cwd, "Compressed Codex prompt").join("\n") + "\n")));
+    const before = statSync(file);
+    const page = await s.manager.transcript(session.id);
+    expect(page).toMatchObject({
+      transcriptId: cliId,
+      title: "Compressed Codex prompt",
+      parts: [
+        { type: "user_text", id: "item_u1", text: "Compressed Codex prompt" },
+        { type: "tool_call", id: "call_1", toolUseId: "call_1", tool: "Bash", input: { command: "echo hi", workdir: s.cwd }, status: "done" },
+        { type: "tool_result", id: "call_1:result", toolUseId: "call_1", output: "hi\n", isError: false },
+        { type: "assistant_text", id: "msg_a1", text: "done" },
+      ],
+    });
+    expect(s.manager.list().find((r) => r.id === session.id)).toMatchObject({ title: "Compressed Codex prompt", transcript: true });
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
+  });
+
   it("handles a truncated rollout, an empty rollout and a missing rollout without failing the Session", async () => {
     const s = setup();
     const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
     const session = createdSession(created);
     const cliId = session.cliSessionId!;
-    // Missing rollout: an empty page, the Session stays listed.
-    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    // Missing rollout: an empty page naming the conversation, the Session stays listed.
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [], transcriptId: cliId });
     expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
 
-    // Empty file (no session_meta yet): no crash, an empty page, the Session stays listed.
+    // Empty file (no session_meta yet): no crash, an empty page naming the conversation, the Session stays listed.
     const file = writeRolloutAt(s.codexHome, "00-01-00", cliId, []);
-    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [], transcriptId: cliId });
     expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
 
     // Truncated last JSON line: the complete prefix is served and the title still derives from it.
@@ -555,6 +721,53 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
       parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "terminal codex prompt" }), expect.objectContaining({ type: "tool_call", tool: "Bash" })]),
     });
     expect(await s.manager.transcript(ext, {})).toMatchObject({ code: "session_not_found" });
+  });
+
+  it("answers the session-scoped context query from the Codex reader cache without transcript parts, and follows turns and compaction", async () => {
+    const s = setup();
+    const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
+    const session = createdSession(created);
+    const cliId = session.cliSessionId!;
+    // No rollout yet: no usage data.
+    expect(await s.manager.context(session.id)).toEqual({});
+    const usage = (usage: Record<string, number>) =>
+      JSON.stringify({ timestamp: "2026-12-18T11:00:05.000Z", ordinal: 8, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: usage, model_context_window: 10000 } } });
+    const file = writeRolloutAt(s.codexHome, "00-05-00", cliId, [
+      ...rolloutLines(cliId, s.cwd, "context prompt"),
+      JSON.stringify({ timestamp: "2026-12-18T11:00:04.000Z", ordinal: 7, type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", model_context_window: 10000 } }),
+      usage({ input_tokens: 900, cached_input_tokens: 400, output_tokens: 150, reasoning_output_tokens: 25, total_tokens: 1050 }),
+    ]);
+    const before = statSync(file);
+    const first = await s.manager.context(session.id);
+    expect(first).toEqual({
+      contextUsage: expect.objectContaining({
+        totalTokens: 1050,
+        maxTokens: 10000,
+        percentage: 11,
+        breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+      }),
+    });
+    expect(first).not.toHaveProperty("parts");
+    const after = statSync(file);
+    expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
+
+    // A new turn's usage replaces it; compaction keeps the last usage until the next usage row arrives.
+    appendFileSync(file, usage({ input_tokens: 3000, output_tokens: 200, total_tokens: 3200 }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 3200, percentage: 32, breakdown: { inputTokens: 3000, outputTokens: 200 } } });
+    appendFileSync(file, JSON.stringify({ timestamp: "2026-12-18T11:00:07.000Z", ordinal: 10, type: "compacted", payload: { message: "summary", window_id: "window-1" } }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 3200 } });
+    appendFileSync(file, usage({ input_tokens: 500, output_tokens: 50, total_tokens: 550 }) + "\n");
+    expect(await s.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 550, percentage: 6 } });
+
+    // External Codex row by cwd; without cwd it is session_not_found like the transcript.
+    const ext = "eeeeeeee-1111-2222-3333-444444444444";
+    writeRolloutAt(s.codexHome, "00-06-00", ext, [
+      ...rolloutLines(ext, s.cwd, "external context"),
+      JSON.stringify({ timestamp: "2026-12-18T11:00:04.000Z", ordinal: 7, type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", model_context_window: 10000 } }),
+      usage({ input_tokens: 100, output_tokens: 10, total_tokens: 110 }),
+    ]);
+    expect(await s.manager.context(ext, s.cwd)).toMatchObject({ contextUsage: { totalTokens: 110, percentage: 1 } });
+    expect(await s.manager.context(ext)).toMatchObject({ code: "session_not_found" });
   });
 });
 
@@ -588,7 +801,7 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     return file;
   };
 
-  it("adopts a free external Codex conversation through codex resume -C, records cli codex, and restarts it", async () => {
+  it("adopts a free external Codex conversation through codex --no-daemon resume -C, records cli codex, and restarts it", async () => {
     const s = setup();
     externalRollout(s.codexHome, "00-03-00", EXT, s.cwd, "terminal codex prompt");
     const created = await s.manager.create({ cwd: s.cwd, name: "Adopted", cli: "codex", resumeSessionId: EXT });
@@ -596,6 +809,7 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     const session = createdSession(created);
     expect(session).toMatchObject({ cli: "codex", cliSessionId: EXT, state: "idle" });
     const launch = s.newSessionCmds().at(-1)!;
+    expect(launch).toContain("--no-daemon");
     expect(launch).toContain(" resume -C ");
     expect(launch).toContain(EXT);
     expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: EXT });

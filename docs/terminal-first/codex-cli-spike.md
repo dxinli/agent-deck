@@ -1,6 +1,6 @@
 # Codex CLI 接入事实调查（Spike）
 
-> 状态：完成 · 2026-12-18 · 真实 `codex-cli 0.179.0`（Linux/WSL）· 无生产代码改动  
+> 状态：完成 · 2026-12-18（§5 `/new`、§7 图片粘贴/预览与 §8 手工验证状态 2026-12-22，spec GH-70）· 真实 `codex-cli 0.179.0`（Linux/WSL）· 调查阶段未改生产代码
 > 方法：每次探测都设置隔离 `CODEX_HOME=/tmp/ccspike/codex-home` 与独立 tmux socket；用本地 mock Responses API 驱动真实 `codex` TUI 的 turn、工具调用、审批、中断、压缩和子代理。用户 `~/.codex` 只读，未改动；下文路径、UUID 已脱敏。  
 > 术语按 ADR-0012：CLI / CLI Session ID / Hook Event / Session State / Needs input / Permission Card / Continue in TUI。
 
@@ -14,7 +14,7 @@
 | Resume | `codex resume <uuid>` 同 cwd 正常；异 cwd 不加 `-C` 会弹阻塞的 “Working directory · resume” 选择；加 `-C <recorded-cwd>` 直接打开。不存在 ID 输出 `ERROR: No saved session found with ID ...` 退出码 1。 | 适配器启动 resume/Continue 必须带记录 cwd（`-C` 或进程 cwd），否则会话卡在对话框。 |
 | 活跃持有者 | `thread-writer-locks/<thread-id>.lock` 是零字节文件，活进程持有 **advisory exclusive `flock`**（`flock -n` 返回 BUSY，`/proc/locks` 可见）；正常退出删文件，`kill -9` 留陈旧文件但无锁。Codex 自己的 `resume` 也会识别并显示 “This conversation is open in another app”。 | **Continue in TUI 可以依赖非阻塞 `flock` 探测**（Linux/WSL），不能依赖文件是否存在；探测时不得创建/改写用户 `~/.codex` 下的锁文件。 |
 | Rollout / Part 映射 | JSONL 可映射消息、工具调用/结果、错误；权限请求**不**落 rollout（仅实时 Hook）；子代理可表达（父 `CollabAgentToolCall` + 独立 child rollout + `SubagentStart/Stop`）。标题来自 `session_index.jsonl`。 | 子代理 run 卡可做；Permission Card 只能由 Hook 实时生成，daemon 重启后不可从 rollout 重放。外部列表扫描需过滤 `thread_source:"subagent"` 的 child rollout。 |
-| 生命周期 | `UserPromptSubmit` + `task_started` 开始；`Stop` + `task_complete` 结束；中断是 `Interrupt` + `turn_aborted(reason:"interrupted")`（无 `Stop`）。`/compact` 触发 `PreCompact`/`PostCompact`（`trigger:"manual"`）并写 `compacted` 记录；`/clear` 开新会话线程；`/new` 存在。 | `Needs input` 置位/清除需以 `PermissionRequest` → `PostToolUse`/`Stop`/`Interrupt`/新 `UserPromptSubmit` 推导；`/clear`/`/new` 的线程切换要纳入 Session State 与 ID 更新。 |
+| 生命周期 | `UserPromptSubmit` + `task_started` 开始；`Stop` + `task_complete` 结束；中断是 `Interrupt` + `turn_aborted(reason:"interrupted")`（无 `Stop`）。`/compact` 触发 `PreCompact`/`PostCompact`（`trigger:"manual"`）并写 `compacted` 记录；`/clear` 与 `/new` 都开新会话线程（§5 实测）。 | `Needs input` 置位/清除需以 `PermissionRequest` → `PostToolUse`/`Stop`/`Interrupt`/新 `UserPromptSubmit` 推导；`/clear`/`/new` 的线程切换要纳入 Session State 与 ID 更新。 |
 | 版本基线 | 验证基线 `codex-cli 0.179.0`；`codex features list` 显示 `hooks stable true`，无需 `--enable`，隔离 home 不写 `[features] hooks=true` 也能用。更老版本下限未知。 | 版本检查至少要求 `>= 0.179.0`（解析 `codex-cli <semver>`）并确认 `hooks` 为 stable/enabled；0.176.0-alpha.10 的旧探测不应当作稳定基线。 |
 
 ## 1. Hooks
@@ -159,11 +159,44 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 - 回合：`UserPromptSubmit` 先于 `SessionStart`（新/恢复的首 prompt 除外），随后 `task_started`；正常完成 `Stop` + `task_complete(last_assistant_message)`；Esc 中断 `Interrupt` + `turn_aborted(reason:"interrupted")`，未观察到 `Stop`。
 - `PermissionRequest`：仅在审批弹窗（`exec_command` 带 `sandbox_permissions:"require_escalated"`）时触发，TUI 仍自己弹窗；hook 同步等待决定（模式见 schema；只读 hook 直接 exit 0 不改变弹窗）。Needs input 应以 `PermissionRequest` 置位、以工具结束/回合结束/中断/新 prompt 清除。`Notification` 不存在；Plan 模式 `request_user_input` 工具是否触发 hook 未测（risk）。
 - `/compact`：存在（TUI 描述 “summarize conversation to prevent hitting the context limit”）；触发 `PreCompact`/`PostCompact`（`trigger:"manual"`），TUI 显示 `Context compacted`，rollout 追加顶层 `compacted` 与 `item_completed.ContextCompaction`。自动压缩的 `trigger` 值未测。
-- `/clear`（“clear the terminal and start a new chat”）：实测在已恢复会话中执行后**换新线程 UUID**：新建 `thread-writer-locks/<new-id>.lock`、新 rollout、新 `session_index` 行，后续 hooks 的 `session_id`/`transcript_path` 变为新 ID；旧 rollout 保留，运行中旧锁文件仍在。`/new`（“start a new chat during a conversation”）存在但未验证是否复用/携带上下文。适配器必须在 `/clear`/`/new` 后接收新 `SessionStart`/rollout ID 并更新 Session 的 CLI Session ID（risk）。
+- `/clear`（“clear the terminal and start a new chat”）：实测在已恢复会话中执行后**换新线程 UUID**：新建 `thread-writer-locks/<new-id>.lock`、新 rollout、新 `session_index` 行，后续 hooks 的 `session_id`/`transcript_path` 变为新 ID；旧 rollout 保留，运行中旧锁文件仍在。适配器必须在 `/clear`/`/new` 后接收新 `SessionStart`/rollout ID 并更新 Session 的 CLI Session ID（risk）。
+- `/new`（“start a new chat during a conversation”）：2026-12-22 用隔离 `CODEX_HOME` + 独立 tmux + 本地 mock Responses provider + hooks 日志脚本实测（`codex-cli 0.179.0`，`--no-alt-screen --no-daemon`，未使用真实凭据、未触碰用户 `~/.codex`；hooks 在 TUI 中选 “Trust all and continue”）。结论：
+  - 在已有回合（prompt `first`）的线程里执行 `/new` 后，TUI 立即回到全新 composer，立刻创建新锁 `thread-writer-locks/<new-id>.lock`；旧锁文件仍在；**没有 `SessionEnd`**。首个 prompt（`second`）之前没有新 rollout 或 `session_index` 行。
+  - 新线程首个 prompt 后写入新 `sessions/YYYY/MM/DD/rollout-<ts>-<new-id>.jsonl`（`session_meta.session_id`/`id` 为新 UUID、`cwd` 相同），并追加 `session_index.jsonl` 行 `{"id":"<new-id>","thread_name":"second"}`；旧 rollout 与旧索引行保留，新 rollout 不含旧线程消息。
+  - hooks 继续触发且 `session_id`/`transcript_path` 指向新线程，无需重新信任。该次实测中新线程首个 prompt 的 `UserPromptSubmit`（新 `session_id`、新 `turn_id`）先于 `SessionStart` 到达（两者都是 async command hook）；`SessionStart` payload 的 `session_id`、`transcript_path` 为新线程，**`source` 是 `"startup"`，不是 `"clear"`**。
+  - 同一隔离 home 中对比 `/clear`：同样换新锁/rollout/索引并保留旧文件，但 `SessionStart.source` 为 `"clear"`，且该次 `SessionStart` 先于 `UserPromptSubmit`。
+  - 对实现的含义：`/new` 不能靠 `SessionStart.source` 识别，必须按记录当前 `cliSessionId` 是否变化处理（切换即重置派生标题、广播 Transcript 变更（`transcript.changed`）、刷新 discovery 快照以免旧 rollout 被再次认领）；`UserPromptSubmit` 可能先到，`SessionStart` 同 ID 到达时也要让新 rollout 触发 Transcript 刷新。
 - 退出：`SessionEnd(reason:"other")`；正常退出删除锁文件。
 
 ## 6. 版本基线与负向/意外发现
 
 - 基线：`codex --version` → `codex-cli 0.179.0`；`codex features list | grep hooks` → `hooks stable true`。隔离 home 未写 `[features] hooks=true` 也能用；`multi_agent_v2 stable false`（默认关闭），旧 `multi_agent deprecated true` 且 `spawn_agent` 实际可用（child `multi_agent_version:"v1"`）。更低版本的下限未验证（旧事实来自 0.176.0-alpha.10），适配器版本检查建议以 `>= 0.179.0` 为基线并解析 `codex-cli <semver>`，必要时再校验 `hooks` stage。
-- 0.179 新增后台 shared daemon、app-server、SQLite state/threads、rollout 压缩/迁移等；本调查全部加 `--no-daemon`。生产是否加 `--no-daemon`、共享 daemon 对锁/rollout/多会话的影响未测（risk）。
+- 0.179 新增后台 shared daemon、app-server、SQLite state/threads、rollout 压缩/迁移等；本调查全部加 `--no-daemon`。**已核对**（2026-12-22，隔离 `CODEX_HOME`）：`codex --no-daemon --help` 明确列出 `--no-daemon  Run without the shared background server, even if it is already running`，`codex --no-daemon --version` 输出 `codex-cli 0.179.0`；启动参数测试覆盖新建/resume。**仍未验证（owner 手工）**：完整 claude-ui 下并发多个真实 Codex Session（各自创建、重启、resume）时的锁/rollout 无争用行为；共享 daemon 自身的影响未在本机多会话实测，生产启动固定 `--no-daemon` 规避。
 - 需要调整后续范围的点：① 零侵入 hooks 注入不成立，先定注入策略；② 无 `Notification`/HTTP hook；③ 新会话 ID 启动期只在锁文件名、`SessionStart` 在首 prompt、`/clear` 换 ID；④ 权限请求无 rollout 持久化/无答复 hook；⑤ 子代理 child rollout 混在 sessions 目录且 `session_meta.session_id` 指向父，扫描/外部列表必须过滤；⑥ rollout 格式/存储正在演进（paginated、压缩、迁移），reader 要按 0.179.0 fixture 容错并用隔离真实会话录制 fixtures。
+
+## 7. 图片粘贴/拖放验证（GH-73）
+
+> 2026-12-22 · 真实 `codex-cli 0.179.0` · 隔离 `CODEX_HOME=/tmp/...`（不读写用户 `~/.codex`）· 假 `OPENAI_API_KEY` + 本地 mock Responses API（返回 500，只记录请求与 rollout）· tmux 运行 `codex --no-daemon --no-alt-screen`。
+
+- **路径输入会附加图片**：在 composer 输入本地图片绝对路径即被 Codex 识别并立即显示 `[Image #1]`（无需回车或尾部空格）。输入 `/tmp/codex-clipboard-*` 之外的绝对路径同样有效：提交后 Codex 把文件复制到自己的 `codex-clipboard-<随机>.png`（0600），rollout 的 `response_item` 记录 `<image name=[Image #1] path="/tmp/codex-clipboard-<随机>.png">` + `input_image` data URL，`item_completed` 记录 `local_image` 同路径；模型请求 `input` 也包含该 `input_image`。因此 **不需要** 实现剪贴板桥（Codex 自己的 `ctrl+alt+v` Paste image 快捷键未使用）。
+- **带空格/特殊字符路径**：无引号路径含空格不会被识别（保持普通文本）；shell 风格的引号/转义有效——双引号 `"/tmp/a b/x.png"`、单引号 `'/tmp/a b/x.png'`、反斜杠转义、`file:///...` URL 都转为 `[Image #1]`；带 `'` / `"` 的路径经单引号转义（`'it'\''s.png'`）或双引号转义也可识别。适配器因此总是输出 POSIX 单引号转义的路径 token + 空格。
+- **多个图片**：依次输入两个路径（各自带尾随空格）得到 `[Image #1] [Image #2]`。注意 Codex 的 marker 编号按单条 prompt 从 `#1` 开始（两次独立提交的单图 prompt 都记录 `[Image #1]`），rollout 里不同 turn 复用同一编号；`tui.image` 已增加可选 `occurrence`（0-based，按对话回合顺序）并由终端 marker 在缓冲区中的同号出现次序解析，daemon 单测覆盖两回合复用 `#1` 的区分，缺省仍取最新以兼容旧客户端。
+- **非图片**：普通文本文件路径及内容是文本的伪装 `.png` 都保持文本输入，不出现 marker；适配器在写入终端前校验扩展名与 PNG/JPEG/GIF/WebP 文件头，失败返回 `image_unsupported` 且不写终端（prompt 文本不变）。
+- **预览**：对探测会话的真实 rollout 调用共享 `findCodexPromptImage(file, 1, ["/tmp"])` 返回 `{ path: "/tmp/codex-clipboard-…png", root: "/tmp" }`；rollout 尚未写入（未提交的输入行 marker）时无映射，`tui.image` 为 `not_found`，UI 不显示预览也不报错。
+- **未验证（owner 手工）**：真实浏览器拖放/粘贴事件到完整 claude-ui daemon（含 `fs.upload` → `tui.imagePaste` 全链路与悬停缩略图）、真实模型回复（mock API 只验证到 rollout/请求 payload）。Web 端 drop 与 paste 共用同一 `fs.upload` + `tui.imagePaste` 路径（且都受 Session 上传目录 allowlist 限制），组件测试覆盖 paste 与 drop 两种事件。
+## 8. 手工验证状态（spec GH-70 follow-ups，2026-12-22）
+
+> 环境：`codex-cli 0.179.0`，所有探测使用隔离 `CODEX_HOME=/tmp/...`（不读写 `~/.codex`），无真实凭据；未启动真实 claude-ui 浏览器会话的项明确列在右列。
+> 说明：自动化测试一律不启动真实 CLI（C11）；下表左列是本次实际对真实 `codex` 二进制/隔离 home 的核对结果，右列是仍需 owner 用真实账号/浏览器/交互完成的手工验收。
+
+| 项目 | 已核对（真实 0.179.0 / 隔离 CODEX_HOME / mock 或 CLI 帮助） | 仍需 owner 手工 |
+|---|---|---|
+| Codex 登录终端（GH-78） | 隔离 home 执行 `codex login`：启动本地登录服务器 `http://localhost:1455` 并打印 `auth.openai.com` 授权 URL，进程等待浏览器回调；`codex login --help` 列出 `--device-auth`/`--with-api-key`。本次仅做非交互探测（stdin 关闭，5 s 后结束），未完成真实登录；终端标题/参数/标记由组件与 daemon 测试覆盖。 | 从 Settings 打开 "Codex login" 终端，在真实浏览器/账号完成授权并确认终端焦点、尺寸与退出后设置刷新。 |
+| MCP 登录/登出（GH-74） | 用本地 mock OAuth MCP server（隔离 `CODEX_HOME`、单条 HTTP MCP 配置）实测 `codex mcp login --no-browser demo`：完成 protected-resource/authorization-server 发现与动态注册，打印 `Authorize the MCP server...` + 授权 URL，并在 stdin 等待 `Callback URL`；stdin 关闭时以 `No OAuth callback URL received before input closed` 退出。`codex mcp login/logout --help` 与空 home 的 `mcp list --json` 也已核对；held-process 授权 URL/回调粘贴流程由 fake login runner 测试覆盖。 | 在真实 OAuth MCP server 上用真实浏览器完成一次回调粘贴登录与 `mcp logout`，确认 token 缓存写入/清除与列表状态。 |
+| API-key 账号 Test / ephemeral exec（GH-77） | 隔离 home 执行 `codex exec --ephemeral --sandbox read-only --color never --skip-git-repo-check --ignore-user-config -`：无 key 时退出码 1 并报 `Not logged in. Run codex login or set CODEX_API_KEY.`；带假 `CODEX_API_KEY` 时启动但本环境访问模型端点超时，未生成 `sessions/` rollout；确认一次性执行不落持久 session/rollout。成功回复路径由 fake one-shot runner 测试覆盖。 | 用真实 Codex API key（或可用 mock provider）在 Settings 点 Test 看到成功回复，以及无效 key 的拒绝反馈。 |
+| 插件安装/启停/更新（GH-75） | 隔离 home 建本地 `.claude-plugin/marketplace.json` 后：`codex plugin marketplace add <dir>`、`codex plugin add sample@debug` 成功，`config.toml` 写入 `[plugins."sample@debug"] enabled = true`；`plugin list --json --available` 会反映 `enabled = true/false`；移除该表后插件显示为未安装（说明启停表由 Codex 持久化，缺表时只为已列出的已安装插件插入）。远程 marketplace 升级未联网实测；Update 的升级命令/错误分类由 fake runner 测试覆盖。 | 真实远程 Git marketplace 安装、启用/禁用开关往返、Update 升级与失败反馈；确认对话框在真实 Codex 项目显示用户级说明。 |
+| 压缩 `.jsonl.zst` rollout 回放（GH-80） | 自动化测试用真实 zstd 压缩 fixture 覆盖拼接 frame、字节/行上限、截断与损坏降级；真实 Codex 0.179 默认未开启 rollout 压缩，本次未让 Codex 产出 `.zst` 文件。 | 若真实 Codex 启用压缩/迁移，用其实际 `.jsonl.zst` rollout 打开 Transcript 与上下文仪表复核。 |
+| Hook trust 提示（GH-83） | spike §1 与 §5 的真实 0.179 会话已观察到首次/变更 hook 的阻塞式 "Hooks need review" 提示和信任后 `hooks.state` 写入；信任状态只读解析、提示出现/清除由单元与组件测试覆盖。 | 在完整 claude-ui 中用真实 Codex Session 看到提示、在 TUI 信任 hooks 后提示自动消失且侧栏恢复。 |
+| `--no-daemon` 基线（GH-82） | 见 §6：0.179 帮助与 `--no-daemon --version`、spike 全部探测与 launch-command 测试均已使用该参数。 | 完整 claude-ui 中并发两个真实 Codex Session 的创建/重启/resume，确认无锁/rollout 争用。 |
+| 粘贴路径与 `/new`（GH-73/GH-81） | §7 的真实 0.179 + 本地 mock Responses provider 实测确认路径输入附加图片、rollout wrapper/`codex-clipboard-*` 与预览解析；§5 的 mock provider + tmux 实测确认 `/new` 新锁/新 rollout/`SessionStart.source:"startup"`；两回合复用 `#1` 的 occurrence 消歧由 daemon 测试覆盖。 | 真实浏览器拖放/粘贴到完整 daemon（同一上传+attach 路径，组件测试已覆盖事件）、真实账号多回合图片悬停预览、`/new` 后在真实 TUI 中继续对话与刷新。 |
+| Claude Sessions 不受影响 | 自动化测试覆盖 Claude 不发 `tui.context`、图片粘贴仍走原有路径输入、登录终端仍发送 legacy `login: true`、配置/技能对话框行为不变。 | 如需，随真实 Claude 会话做一次回归冒烟。 |

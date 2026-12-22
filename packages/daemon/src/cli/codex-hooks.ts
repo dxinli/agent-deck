@@ -7,7 +7,7 @@
 // and daemon ports (the per-session part lives in env/marker) so Codex's hook trust hash stays stable.
 // This module is Codex-only: no Claude settings, event names or payload fields are assumed here.
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { PermissionCard } from "@claude-ui/protocol";
 import { quote } from "../tui-session/quote.ts";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
@@ -210,6 +210,108 @@ const stripHooksDoc = (codexHome: string, script: string) => {
   }
   writeAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, false);
 };
+
+const snakeEvent = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+
+/** Parses the `[hooks.state."<key>"]` tables of config.toml (read-only, no writes); undefined on a malformed header. */
+const parseTrustEntries = (text: string): Map<string, string> | undefined => {
+  const out = new Map<string, string>();
+  let key: string | undefined;
+  let hash: string | undefined;
+  const flush = () => {
+    if (key !== undefined && hash) out.set(key, hash);
+  };
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("[")) {
+      flush();
+      key = undefined;
+      hash = undefined;
+      const m = /^\[\s*hooks\s*\.\s*state\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*\]\s*(?:#.*)?$/.exec(line);
+      if (m) key = m[1] !== undefined ? m[1].replace(/\\(["\\])/g, "$1") : m[2];
+      else if (/^\[\s*hooks\s*\.\s*state\b/.test(line)) return undefined;
+      continue;
+    }
+    if (key === undefined) continue;
+    const h = /^trusted_hash\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+    if (h) hash = h[1] ?? h[2];
+  }
+  flush();
+  return out;
+};
+
+/** Splits a Codex trust key `<hooks.json path>:<event_snake>:<group>:<handler>` into its parts. */
+const splitTrustKey = (raw: string): { file: string; event: string; group: number; index: number } | undefined => {
+  const parts = raw.split(":");
+  if (parts.length < 4) return undefined;
+  const index = Number(parts.pop());
+  const group = Number(parts.pop());
+  const event = parts.pop()!;
+  const file = parts.join(":");
+  if (!Number.isInteger(index) || !Number.isInteger(group) || index < 0 || group < 0) return undefined;
+  return { file, event, group, index };
+};
+
+/**
+ * Read-only check whether Codex still awaits the first trust confirmation for our static handlers: true when
+ * `$CODEX_HOME/hooks.json` holds ours but `config.toml` has no trusted_hash for every one of their
+ * `hooks.state."<hooks.json>:<event>:<group>:<index>"` tables; false when all are present or the inputs are
+ * missing/unreadable/malformed (generic degraded guidance). Never writes config.toml and never trusts or bypasses anything.
+ */
+export function codexHooksPendingTrust(codexHome: string, script: string): boolean {
+  const hooksFile = join(codexHome, "hooks.json");
+  let doc: HooksDoc;
+  try {
+    ({ doc } = readHooksDoc(hooksFile));
+  } catch {
+    return false;
+  }
+  const hooks = doc.hooks;
+  if (!hooks) return false;
+  const positions: { event: string; group: number; index: number }[] = [];
+  for (const event of CODEX_HOOK_EVENTS) {
+    const groups = hooks[event];
+    if (!Array.isArray(groups)) return false;
+    let found: { event: string; group: number; index: number } | undefined;
+    for (let gi = 0; gi < groups.length && !found; gi++) {
+      const handlers = groups[gi]?.hooks;
+      if (!Array.isArray(handlers)) continue;
+      for (let hi = 0; hi < handlers.length; hi++) {
+        const h = handlers[hi];
+        if (h && typeof h === "object" && typeof (h as { command?: unknown }).command === "string" && (h as { command: string }).command.includes(script)) {
+          found = { event: snakeEvent(event), group: gi, index: hi };
+          break;
+        }
+      }
+    }
+    if (!found) return false;
+    positions.push(found);
+  }
+  let toml: string;
+  try {
+    toml = readFileSync(join(codexHome, "config.toml"), "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  const entries = parseTrustEntries(toml);
+  if (!entries) return false;
+  const hooksReal = resolve(hooksFile);
+  const trusted = new Set<string>();
+  for (const [rawKey, hash] of entries) {
+    if (!hash) continue;
+    const p = splitTrustKey(rawKey);
+    if (!p) continue;
+    let same = p.file === hooksFile;
+    if (!same) {
+      try {
+        same = resolve(p.file) === hooksReal;
+      } catch {}
+    }
+    if (same) trusted.add(`${p.event}:${p.group}:${p.index}`);
+  }
+  return !positions.every((p) => trusted.has(`${p.event}:${p.group}:${p.index}`));
+}
 
 const markerFile = (hooksDir: string, sessionId: string) => join(hooksDir, `codex-${sessionId}.json`);
 

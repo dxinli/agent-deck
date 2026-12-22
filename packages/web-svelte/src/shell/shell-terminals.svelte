@@ -6,8 +6,7 @@
   import { useApp } from "./app-context.ts";
   import { sticky } from "./runes.svelte.ts";
   import TerminalSection from "./shell-terminal-section.svelte";
-
-  type TermProps = { run?: { command: string; n: number }; onRunStarted?: () => void; login?: boolean; onLoginStarted?: () => void; shown: boolean; quiet: boolean; ensure: boolean; onEnsured: () => void; newTick: number; focusReq: number; onEmpty: () => void; onTerminals?: (n: number) => void; onSend?: (text: string) => void };
+  import type { TermProps } from "./terminal-props.ts";
   const app = useApp();
   const pn = app.panels;
   const tm = app.term;
@@ -15,7 +14,7 @@
 
   const dockProps = (cwd: string): TermProps => ({
     login: tm.loginAsk,
-    onLoginStarted: () => (tm.loginAsk = false),
+    onLoginStarted: () => (tm.loginAsk = undefined),
     run: tm.runAsk,
     onRunStarted: () => (tm.runAsk = undefined),
     ensure: tm.spawnFor === cwd,
@@ -44,8 +43,8 @@
     return {
       shown: ref === app.ws.activeId && (app.ws.lg || pn.pane === "session"),
       quiet: tm.termLoud !== ref,
-      login: tm.loginAsk && carry,
-      onLoginStarted: () => (tm.loginAsk = false),
+      login: carry ? tm.loginAsk : undefined,
+      onLoginStarted: () => (tm.loginAsk = undefined),
       run: ref === app.ws.activeId ? tm.runAsk : undefined,
       onRunStarted: () => (tm.runAsk = undefined),
       ensure: tm.termSpawn === ref,

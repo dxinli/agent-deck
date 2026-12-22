@@ -145,3 +145,7 @@ commit：<sha>
 证据：<录屏路径>、<截图路径>、<日志片段>
 备注：是否执行了 /ship；副作用；跳过项及原因
 ```
+
+## Codex follow-ups（spec GH-70）手工验收记录
+
+真实 `codex-cli 0.179.0` 隔离 `CODEX_HOME`/mock provider 的探测与仍需 owner 真实账号、浏览器、交互会话完成的项见 [codex-cli-spike.md](codex-cli-spike.md) §8；不在此重复声称未执行的验收。

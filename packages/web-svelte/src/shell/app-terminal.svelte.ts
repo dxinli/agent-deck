@@ -1,7 +1,7 @@
 // Terminal slice: availability per folder, the dock terminal's mount rules, terminal tabs (home = main), loud and quiet opens, login and run requests
 // (App.tsx 431, 2537-2578 (terminal part), 2579-2636 (termHome, termKeep, termMounted), 2637-2687, 2946-2969, 3236-3240, 3588-3615, 3708-3718).
 import { pre } from "./app-pre.svelte.ts";
-import type { TerminalListResult } from "@claude-ui/protocol";
+import type { CliName, TerminalListResult } from "@claude-ui/protocol";
 import { paneLabel, areaOf, loadPaneTabs, type DockArea } from "@web/layout.ts";
 import { kindOf, ownerOf, paneTabFor } from "@web/pane-ref.ts";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -14,8 +14,8 @@ export function createTerm(app: App): TermSlice {
   let hasShells = $state.raw<Record<string, boolean>>({});
   let termWanted = $state.raw<ReadonlySet<string>>(new Set());
   let spawnFor = $state<string>();
-  /** The Claude login terminal was asked for (RawPart's button, Settings > Claude account): the terminal panel starts it once it shows. */
-  let loginAsk = $state(false);
+  /** A CLI login terminal was asked for (RawPart's button, Settings): the terminal panel starts its adapter's login once it shows. */
+  let loginAsk = $state<CliName | undefined>(undefined);
   /** A shell fence's "Run in terminal": the terminal panel types the command once it shows. */
   let runAsk = $state.raw<{ command: string; n: number }>();
   let terminalTick = $state(0);
@@ -200,10 +200,10 @@ export function createTerm(app: App): TermSlice {
     if (app.panels.shows("terminal")) termFocusReq++;
     app.panels.reveal("terminal");
   };
-  /** Log in to Claude: reveals the terminal pane and starts `claude auth login` in it (the daemon of the shown project runs it). */
-  const openLogin = () => {
+  /** Log in to a CLI (`cli` undefined = the default Claude login): reveals the terminal pane and starts that CLI's login terminal in it. */
+  const openLogin = (cli?: CliName) => {
     if (!panelCwd()) return app.ui.setToast(t("app.login.noProject"));
-    loginAsk = true;
+    loginAsk = cli ?? "claude";
     revealFor();
   };
   /** Run a command in the shown project's terminal: reveals the pane like the login does, the panel types the command. */

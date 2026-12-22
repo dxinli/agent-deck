@@ -40,7 +40,8 @@ import { createTuiManager, type TuiManager } from "./tui-session/manager.ts";
 import { createHookEndpoint, type HookEndpoint } from "./tui-hooks/endpoint.ts";
 import { ConfigError, createConfig, runCli, timed, type CliRunner } from "./config.ts";
 import { createPlugins } from "./plugins.ts";
-import { createCodexConfig } from "./codex-config.ts";
+import { createCodexConfig, runCodexCli } from "./codex-config.ts";
+import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { createClaudeAdapter } from "./cli/claude.ts";
@@ -174,7 +175,7 @@ export function createDaemon(opts: {
   listStamp?: { ttlMs?: number; now?: () => number };
   /** Interval of the WebSocket ping that drops a half-open socket (default 15 s; tests use a few hundred ms). */
   pingMs?: number;
-  /** Test seam: the program `terminal.create {login}` runs (default: `claude` on PATH with `auth login`). */
+  /** Test seam: the Claude CLI binary (also what `terminal.create {login: true}` runs). */
   claudeBin?: string;
   hostnames?: string[];
   host?: string;
@@ -186,8 +187,10 @@ export function createDaemon(opts: {
   configPollMs?: number;
   /** Test seam: the config control process factory. */
   controlConfig?: Parameters<typeof createConfig>[0]["control"];
-  /** Test seam: the Codex CLI runner for config dialogs. */
+  /** Test seam: the Codex CLI runner (config dialogs and account test). */
   codexRunner?: Parameters<typeof createCodexConfig>[0]["runner"];
+  /** Test seam: the held Codex login process starter for MCP sign-in. */
+  codexLogin?: Parameters<typeof createCodexConfig>[0]["login"];
   /** Longest wait for one media piece from a side before its GET is cut (default 30 s; tests shorten it). */
   sideCallTimeoutMs?: number;
   sides?: Sides;
@@ -336,6 +339,15 @@ export function createDaemon(opts: {
     }
     return p;
   };
+  const codexAccountTests = new Map<string, ReturnType<typeof testCodexKey>>();
+  const testCodexAccount = (id: string, token: string, env: NodeJS.ProcessEnv) => {
+    let p = codexAccountTests.get(id);
+    if (!p) {
+      p = testCodexKey({ key: token, runner: opts.codexRunner ?? runCodexCli, env }).finally(() => codexAccountTests.delete(id));
+      codexAccountTests.set(id, p);
+    }
+    return p;
+  };
   const broadcast = (m: ServerMessage, o: { reposChanged?: boolean } = {}) => {
     if (m.type === "sessions.changed") {
       for (const c of transcriptCaches.values()) c.invalidate();
@@ -370,6 +382,7 @@ export function createDaemon(opts: {
   const codexConfig = createCodexConfig({
     ...(opts.codexHome && { codexHome: opts.codexHome }),
     ...(opts.codexRunner && { runner: opts.codexRunner }),
+    ...(opts.codexLogin && { login: opts.codexLogin }),
     onChanged: (kind, cwd) => {
       commandCache.clear();
       broadcast({ type: "config.changed", kind, cwd });
@@ -1086,6 +1099,7 @@ export function createDaemon(opts: {
       allowed,
       broadcast,
       addProject,
+      uploadRoot: uploads.parent,
       hookBase: () => {
         const a = http.address();
         return a && typeof a === "object" ? `http://127.0.0.1:${a.port}` : undefined;
@@ -1105,8 +1119,8 @@ export function createDaemon(opts: {
   http.once("close", () => tuiManagersAtExit.delete(tui));
 
 
-  const claudeLoginChanged = () => {
-    // New TUI Sessions read the current account at start; no live SDK process holds an old login.
+  const loginChanged = () => {
+    // New TUI Sessions read the current account at start; broadcast settings after a CLI login terminal succeeds.
     broadcastSettings();
   };
   /** What the areas (area-*.ts) reach of this daemon. */
@@ -1145,8 +1159,9 @@ export function createDaemon(opts: {
     settingsReply,
     broadcastSettings,
     testAccount,
+    testCodexAccount,
     applyAccountToken: () => setClaudeToken(accountToken()),
-    claudeLoginChanged,
+    loginChanged,
     accountOf: (cwd: string) => ({ env: claudeEnvFor(cwd), global: accountKeyOf(cwd) === globalAccount() }),
     codexEnvFor,
     perfMon,

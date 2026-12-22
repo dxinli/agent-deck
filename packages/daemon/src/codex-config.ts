@@ -11,7 +11,10 @@ import type {
   InstalledPlugin,
   MarketplaceInfo,
   McpAddConfig,
+  McpAuthResult,
+  McpListResult,
   McpServerInfo,
+  PluginUpdateFailure,
   PluginUpdateResult,
   PluginWriteResult,
   SkillRow,
@@ -19,10 +22,12 @@ import type {
 } from "@claude-ui/protocol";
 import { codexBin, CODEX_MISSING_HINT } from "./codex-bin.ts";
 import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
+import { CODEX_LOGIN_FLOW_TIMEOUT_MS, spawnCodexLogin, type CodexLoginHandle, type CodexLoginRunner } from "./codex-login.ts";
 import { redact } from "./plugins.ts";
 
 export type CodexRunResult = { code: number; stdout: string; stderr: string };
-export type CodexRunner = (args: string[], cwd: string, timeoutMs?: number) => Promise<CodexRunResult>;
+/** One-shot Codex CLI call: optional env (the account test's isolated CODEX_HOME/CODEX_API_KEY) and stdin (closed even when absent). */
+export type CodexRunner = (args: string[], cwd: string, timeoutMs?: number, env?: NodeJS.ProcessEnv, stdin?: string) => Promise<CodexRunResult>;
 
 const CLI_TIMEOUT_MS = 30_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
@@ -31,7 +36,7 @@ const isStrings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x)
 const firstLine = (t: string) => t.trim().split("\n")[0]?.trim() ?? "";
 
 /** execFile of the Codex CLI on PATH: 30 s timeout unless asked, 10 MB output. Arguments may hold keys: never logged. */
-export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS) =>
+export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, env = process.env, stdin) =>
   new Promise((resolve, reject) => {
     let bin: string;
     try {
@@ -39,11 +44,14 @@ export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS) 
     } catch (e) {
       return reject(new ConfigError("cli_missing", `${(e as Error).message}. ${CODEX_MISSING_HINT}`));
     }
-    execFile(bin, args, { cwd, env: process.env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile(bin, args, { cwd, env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs).replace("Claude CLI", "Codex CLI")));
-      if (err && typeof err.code !== "string") return reject(new ConfigError("cli_failed", err.message));
+      if (err && typeof err.code !== "number") return reject(new ConfigError("cli_failed", err.message));
       resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
     });
+    // A child that exits before reading stdin makes the pipe emit EPIPE; without a listener that kills the daemon.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(stdin);
   });
 
 const arg = (v: unknown, what: string) => {
@@ -55,10 +63,13 @@ type RawMcp = { name?: unknown; enabled?: unknown; disabled_reason?: unknown; tr
 const toMcp = (s: RawMcp): McpServerInfo | undefined => {
   if (typeof s?.name !== "string" || !s.name) return undefined;
   const t = s.transport && typeof s.transport === "object" ? s.transport : {};
-  const type = typeof t.type === "string" ? t.type : "stdio";
+  const rawType = typeof t.type === "string" ? t.type : "stdio";
+  // Codex CLI reports HTTP transports as streamable_http; the dialog knows HTTP (and its OAuth actions) as http.
+  const type = rawType === "streamable_http" ? "http" : rawType;
+  const auth = typeof s.auth_status === "string" ? s.auth_status : "";
   return {
     name: s.name,
-    status: s.enabled === false ? "disabled" : "connected",
+    status: s.enabled === false ? "disabled" : auth === "not_logged_in" ? "needs-auth" : "connected",
     scope: "user",
     source: "codex",
     config: {
@@ -80,8 +91,10 @@ type RawPlugin = {
   enabled?: unknown;
   description?: unknown;
   source?: { source?: unknown; path?: unknown; url?: unknown };
+  marketplaceSource?: RawMarketSource;
 };
-type RawMarket = { name?: unknown; root?: unknown; path?: unknown };
+type RawMarketSource = { sourceType?: unknown; source?: unknown };
+type RawMarket = { name?: unknown; root?: unknown; path?: unknown; marketplaceSource?: RawMarketSource };
 
 const pluginIdOf = (p: RawPlugin): string | undefined => {
   if (typeof p.pluginId === "string" && p.pluginId) return p.pluginId;
@@ -95,31 +108,53 @@ const sourceUrlOf = (source: RawPlugin["source"]): string | undefined => {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? redact(url) : undefined;
 };
 
+const sourceTypeOf = (s: RawMarketSource | undefined): string | undefined =>
+  s && typeof s === "object" && typeof s.sourceType === "string" && s.sourceType ? s.sourceType : undefined;
+
 const toMarket = (m: RawMarket): MarketplaceInfo | undefined => {
   if (typeof m?.name !== "string" || !m.name) return undefined;
   const root = typeof m.root === "string" ? m.root : typeof m.path === "string" ? m.path : undefined;
+  const sourceType = sourceTypeOf(m.marketplaceSource);
+  const origin = typeof m.marketplaceSource?.source === "string" ? m.marketplaceSource.source : undefined;
+  if (sourceType && sourceType !== "local" && origin) return { name: m.name, source: "git", url: redactUrl(redact(origin)), official: m.name === "openai-curated" };
   return { name: m.name, source: "directory", ...(root && { path: root }), official: m.name === "openai-curated" };
 };
 
-/** Frontmatter `name` and `description` of a Codex SKILL.md (plain `key: value` lines between --- markers). */
-export function skillFrontmatter(text: string): { name?: string; description?: string } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!m) return {};
-  const out: { name?: string; description?: string } = {};
+const updateFailureKind = (message: string): PluginUpdateFailure =>
+  /could not resolve host|failed to (?:fetch|clone|download)|fetch failed|getaddrinfo|connect E[A-Z]+|network unreachable|connection (?:refused|reset|timed out)/i.test(message) ? "network" : "other";
+
+/** The CLI's error line from a run that failed (`execFile` puts the command line first), redacted. */
+const updateErrorMessage = (raw: string): string => {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => !/^Command failed:/i.test(l)) ?? lines[0] ?? "";
+  return redact(line.replace(/^Error:\s*/i, ""));
+};
+
+type Frontmatter = { name?: string; description?: string };
+/** Frontmatter of a Codex markdown file (plain `key: value` lines between --- markers). `ok`: false when an opening `---` has no closing line. */
+function parseFrontmatter(text: string): { ok: boolean; fields: Frontmatter; body: string } {
+  const src = text.replace(/^\uFEFF/, "");
+  const m = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(src);
+  if (!m) return { ok: !/^---(?:\r?\n|$)/.test(src), fields: {}, body: src };
+  const fields: Frontmatter = {};
   for (const line of m[1]!.split(/\r?\n/)) {
     const kv = /^(name|description):\s*(.*)$/.exec(line);
     if (!kv) continue;
     const value = kv[2]!.trim().replace(/^(['"])([\s\S]*)\1$/, "$2");
-    if (value) out[kv[1] as "name" | "description"] = value;
+    if (value) fields[kv[1] as "name" | "description"] = value;
   }
-  return out;
+  return { ok: true, fields, body: src.slice(m[0].length) };
 }
 
-/** Updates (or inserts) `enabled = true|false` in the `[mcp_servers.<name>]` table of config.toml; undefined when the table is absent. Comments and other tables stay untouched. */
-export function setMcpEnabledInConfig(text: string, name: string, enabled: boolean): string | undefined {
+/** Frontmatter `name` and `description` of a Codex SKILL.md. */
+export function skillFrontmatter(text: string): { name?: string; description?: string } {
+  return parseFrontmatter(text).fields;
+}
+
+/** Updates (or inserts) `enabled = true|false` in the TOML table whose trimmed header matches; undefined when the table is absent. Comments and other tables stay untouched. */
+function setTableEnabledInConfig(text: string, isHeader: (trimmed: string) => boolean, enabled: boolean): string | undefined {
   const lines = text.split(/\r?\n/);
-  const header = `[mcp_servers.${name}]`;
-  const start = lines.findIndex((l) => l.trim() === header || l.trim().startsWith(`${header} `) || l.trim().startsWith(`${header}#`));
+  const start = lines.findIndex((l) => isHeader(l.trim()));
   if (start < 0) return undefined;
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
@@ -137,6 +172,35 @@ export function setMcpEnabledInConfig(text: string, name: string, enabled: boole
   }
   lines.splice(start + 1, 0, line);
   return lines.join("\n");
+}
+
+const headerMatches = (header: string) => (t: string) => t === header || t.startsWith(`${header} `) || t.startsWith(`${header}#`) || t.startsWith(`${header}\t`);
+
+/** Updates (or inserts) `enabled = true|false` in the `[mcp_servers.<name>]` table of config.toml; undefined when the table is absent. */
+export function setMcpEnabledInConfig(text: string, name: string, enabled: boolean): string | undefined {
+  return setTableEnabledInConfig(text, headerMatches(`[mcp_servers.${name}]`), enabled);
+}
+
+/** Escapes a TOML basic-string key component. */
+const tomlBasic = (value: string): string => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
+/** Updates (or inserts) `enabled = true|false` in the `[plugins."<id>"]` table of config.toml; undefined when the table is absent. */
+export function setPluginEnabledInConfig(text: string, pluginId: string, enabled: boolean): string | undefined {
+  const quoted = `[plugins."${tomlBasic(pluginId)}"]`;
+  const headers = [quoted, `[plugins.'${pluginId.replaceAll("'", "''")}']`];
+  if (/^[A-Za-z0-9_-]+$/.test(pluginId)) headers.push(`[plugins.${pluginId}]`);
+  const matchers = headers.map(headerMatches);
+  return setTableEnabledInConfig(text, (t) => matchers.some((h) => h(t)), enabled);
+}
+
+/** Updates `enabled = true|false` in the `[plugins."<id>"]` table of config.toml, appending that table when it is absent
+ *  (an installed Codex plugin can predate the table); comments and other tables stay untouched. */
+export function upsertPluginEnabledInConfig(text: string, pluginId: string, enabled: boolean): string {
+  const updated = setPluginEnabledInConfig(text, pluginId, enabled);
+  if (updated !== undefined) return updated;
+  const block = `[plugins."${tomlBasic(pluginId)}"]\nenabled = ${enabled ? "true" : "false"}\n`;
+  if (!text) return block;
+  return `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}`;
 }
 
 /** Every SKILL.md under a skills folder (depth-bounded), as the dialog lists them. `source`: "system" under `.system`, else the given source. */
@@ -172,6 +236,7 @@ export function readCodexSkills(dir: string, source: string, depth = 0): SkillRo
             state: "on",
             advertised: true,
             lockedBy: "cli",
+            kind: "skill",
           });
         } catch {
           // An unreadable skill is skipped; the dialog still lists the others.
@@ -183,9 +248,95 @@ export function readCodexSkills(dir: string, source: string, depth = 0): SkillRo
   return out;
 }
 
-export function createCodexConfig(o: { codexHome?: string; runner?: CodexRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
+/** Skills shipped by installed Codex plugins under CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills. */
+export function readCodexPluginSkills(dir: string, depth = 0): SkillRow[] {
+  if (depth > 5) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const out: SkillRow[] = [];
+  for (const entry of entries) {
+    const path = join(dir, entry);
+    let st: ReturnType<typeof statSync>;
+    try {
+      st = statSync(path);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    if (entry === "skills") out.push(...readCodexSkills(path, "plugin"));
+    else out.push(...readCodexPluginSkills(path, depth + 1));
+  }
+  return out;
+}
+
+/** Custom prompt files (`*.md`) directly in a Codex prompts folder: name from the filename, description from frontmatter. Unreadable or malformed files are skipped. */
+export function readCodexPrompts(dir: string, source: string): SkillRow[] {
+  let dirStat: ReturnType<typeof statSync>;
+  try {
+    dirStat = statSync(dir);
+  } catch {
+    return [];
+  }
+  if (!dirStat.isDirectory()) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const out: SkillRow[] = [];
+  for (const entry of entries) {
+    if (entry.startsWith(".") || !/\.md$/i.test(entry)) continue;
+    const name = entry.slice(0, -3);
+    if (!name.trim()) continue;
+    let text: string;
+    try {
+      const path = join(dir, entry);
+      if (!statSync(path).isFile()) continue;
+      text = readFileSync(path, "utf8");
+    } catch {
+      continue;
+    }
+    if (text.includes("\0")) continue;
+    const fm = parseFrontmatter(text);
+    if (!fm.ok || !fm.body.trim()) continue;
+    out.push({
+      name,
+      displayName: name,
+      description: fm.fields.description ?? "",
+      source,
+      state: "on",
+      advertised: true,
+      lockedBy: "cli",
+      kind: "prompt",
+    });
+  }
+  return out;
+}
+
+export function createCodexConfig(o: { codexHome?: string; runner?: CodexRunner; login?: CodexLoginRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
   const run = o.runner ?? runCodexCli;
+  const startLogin = o.login ?? spawnCodexLogin;
   const codexHome = o.codexHome ?? (process.env.CODEX_HOME?.trim() || `${process.env.HOME ?? ""}/.codex`);
+  type LoginFlow = { handle: CodexLoginHandle; timer: ReturnType<typeof setTimeout> };
+  const flows = new Map<string, LoginFlow>();
+  const dropFlow = (name: string, flow?: LoginFlow) => {
+    const cur = flows.get(name);
+    if (!cur || (flow && cur !== flow)) return;
+    flows.delete(name);
+    clearTimeout(cur.timer);
+    cur.handle.close();
+  };
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms).replace("Claude CLI", "Codex CLI"))), ms)))]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
 
   const json = async (args: string[], cwd: string, timeoutMs = CLI_TIMEOUT_MS): Promise<unknown> => {
     const r = await run(args, cwd, timeoutMs);
@@ -209,7 +360,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
       case "mcp.list": {
         const raw = await json(["mcp", "list", "--json"], cwd);
         const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { mcpServers?: unknown }).mcpServers) ? (raw as { mcpServers: unknown[] }).mcpServers : [];
-        return { servers: (list as RawMcp[]).map(toMcp).filter((x): x is McpServerInfo => !!x) };
+        return { servers: (list as RawMcp[]).map(toMcp).filter((x): x is McpServerInfo => !!x), fixedScope: "user" } satisfies McpListResult;
       }
       case "mcp.add": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "Names can only contain letters, numbers, hyphens, and underscores.");
@@ -251,18 +402,70 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         o.onChanged("mcp", cwd);
         return mcp({ type: "mcp.list", cwd }, cwd);
       }
-      case "mcp.reconnect":
-      case "mcp.authenticate":
-      case "mcp.oauthCallback":
-      case "mcp.clearAuth":
-        throw new ConfigError("not_supported", "Codex CLI does not support this MCP action from the app; edit its config.toml or use its TUI.");
+      case "mcp.reconnect": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        // Codex has no per-server reconnect command; a fresh `mcp list --json` reads the CLI's current view.
+        return mcp({ type: "mcp.list", cwd }, cwd);
+      }
+      case "mcp.clearAuth": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
+        await write(["mcp", "logout", msg.name], cwd, "mcp");
+        return {};
+      }
+      case "mcp.authenticate": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
+        let handle: CodexLoginHandle;
+        try {
+          handle = startLogin(["mcp", "login", "--no-browser", msg.name], cwd);
+        } catch (e) {
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+        let flow: LoginFlow;
+        const timer = setTimeout(() => dropFlow(msg.name as string, flow), CODEX_LOGIN_FLOW_TIMEOUT_MS);
+        timer.unref?.();
+        flow = { handle, timer };
+        flows.set(msg.name, flow);
+        try {
+          const authUrl = await withTimeout(handle.authUrl, CLI_TIMEOUT_MS);
+          return { authUrl, requiresUserAction: true } satisfies McpAuthResult;
+        } catch (e) {
+          dropFlow(msg.name, flow);
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+      }
+      case "mcp.oauthCallback": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        if (typeof msg.callbackUrl !== "string" || !msg.callbackUrl.trim()) throw new ConfigError("bad_request", "callbackUrl required");
+        const flow = flows.get(msg.name);
+        if (!flow) throw new ConfigError("not_found", `No sign-in is waiting for server "${msg.name}"`);
+        let result: CodexRunResult;
+        try {
+          flow.handle.submit(msg.callbackUrl.trim());
+          result = await withTimeout(flow.handle.done, CLI_TIMEOUT_MS);
+        } catch (e) {
+          dropFlow(msg.name, flow);
+          throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);
+        }
+        dropFlow(msg.name, flow);
+        if (result.code !== 0) throw new ConfigError(result.code === 127 ? "cli_missing" : "cli_failed", firstLine(result.stderr) || firstLine(result.stdout) || `codex exited with code ${result.code}`);
+        o.onChanged("mcp", cwd);
+        return {};
+      }
     }
   }
 
   type SkillsMsg = RequestOf<Extract<ClientMessage, { type: `skills.${string}` }>>;
   async function skills(msg: SkillsMsg, cwd: string): Promise<unknown> {
     if (msg.type === "skills.setState") throw new ConfigError("not_supported", "Codex CLI manages skill state itself; change it in Codex.");
-    const rows = [...readCodexSkills(join(codexHome, "skills"), "user"), ...readCodexSkills(join(cwd, ".codex", "skills"), "project")];
+    const rows = [
+      ...readCodexSkills(join(codexHome, "skills"), "user"),
+      ...readCodexSkills(join(cwd, ".codex", "skills"), "project"),
+      ...readCodexPluginSkills(join(codexHome, "plugins", "cache")),
+      ...readCodexPrompts(join(codexHome, "prompts"), "user"),
+      ...readCodexPrompts(join(cwd, ".codex", "prompts"), "project"),
+    ];
     const seen = new Set<string>();
     const unique = rows.filter((r) => (seen.has(r.name) ? false : (seen.add(r.name), true))).sort((a, b) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
     return { skills: unique } satisfies SkillsResult;
@@ -273,7 +476,15 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
     const marketList = async () => {
       const raw = await json(["plugin", "marketplace", "list", "--json"], cwd);
       const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { marketplaces?: unknown }).marketplaces) ? (raw as { marketplaces: unknown[] }).marketplaces : [];
-      return (list as RawMarket[]).map(toMarket).filter((x): x is MarketplaceInfo => !!x);
+      const sourceTypes = new Map<string, string>();
+      const marketplaces = (list as RawMarket[])
+        .map((m) => {
+          const type = sourceTypeOf(m.marketplaceSource);
+          if (typeof m?.name === "string" && m.name && type) sourceTypes.set(m.name, type);
+          return toMarket(m);
+        })
+        .filter((x): x is MarketplaceInfo => !!x);
+      return { marketplaces, sourceTypes };
     };
     const done = (): PluginWriteResult => ({ reload: { reloaded: 0, failed: [], errorCount: 0 } });
     switch (msg.type) {
@@ -285,6 +496,8 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         const installed: InstalledPlugin[] = installedRaw.flatMap((p) => {
           const id = pluginIdOf(p);
           if (!id) return [];
+          const marketplaceName = typeof p.marketplaceName === "string" && p.marketplaceName ? p.marketplaceName : id.includes("@") ? id.slice(id.lastIndexOf("@") + 1) : "";
+          const sourceType = sourceTypeOf(p.marketplaceSource) ?? markets.sourceTypes.get(marketplaceName);
           return [
             {
               id,
@@ -292,8 +505,8 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
               scope: "user",
               enabled: p.enabled !== false,
               ...(typeof p.description === "string" && p.description && { description: p.description }),
-              updatable: false,
-              toggleable: false,
+              updatable: !!sourceType && sourceType !== "local",
+              toggleable: true,
             },
           ];
         });
@@ -316,10 +529,10 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
             },
           ];
         });
-        return { installed, available, marketplaces: markets };
+        return { installed, available, marketplaces: markets.marketplaces, fixedScope: "user" };
       }
       case "marketplace.list":
-        return { marketplaces: await marketList() };
+        return { marketplaces: (await marketList()).marketplaces };
       case "plugins.install": {
         const id = arg(msg.pluginId, "pluginId");
         await write(["plugin", "add", id], cwd, "plugins", FETCH_TIMEOUT_MS);
@@ -330,10 +543,54 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         await write(["plugin", "remove", id], cwd, "plugins");
         return done();
       }
-      case "plugins.setEnabled":
-        throw new ConfigError("not_supported", "Codex CLI does not support enabling or disabling a plugin from the app; use its TUI or config.toml.");
-      case "plugins.update":
-        throw new ConfigError("not_supported", "Codex CLI does not support updating a single plugin from the app; upgrade its marketplace instead.");
+      case "plugins.setEnabled": {
+        if (typeof msg.enabled !== "boolean") throw new ConfigError("bad_request", "enabled must be a boolean");
+        const id = arg(msg.pluginId, "pluginId");
+        const file = join(codexHome, "config.toml");
+        let text = "";
+        let configReadable = true;
+        try {
+          text = readFileSync(file, "utf8");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") configReadable = false;
+        }
+        let next = configReadable ? setPluginEnabledInConfig(text, id, msg.enabled) : undefined;
+        if (next === undefined) {
+          // Codex treats an installed plugin as the row of its `[plugins."<id>"]` table: never create one for a plugin
+          // Codex does not actually list as installed.
+          const raw = await json(["plugin", "list", "--json"], cwd);
+          const installedRaw = raw && typeof raw === "object" && Array.isArray((raw as { installed?: unknown }).installed) ? (raw as { installed: unknown[] }).installed : [];
+          const installed = (installedRaw as RawPlugin[]).some((p) => pluginIdOf(p) === id);
+          if (!configReadable || !installed) throw new ConfigError("not_found", `Plugin "${id}" not found`);
+          next = upsertPluginEnabledInConfig(text, id, msg.enabled);
+        }
+        writeFileSync(file, next, "utf8");
+        o.onChanged("plugins", cwd);
+        return done();
+      }
+      case "plugins.update": {
+        const id = arg(msg.pluginId, "pluginId");
+        const at = id.lastIndexOf("@");
+        if (at <= 0 || at === id.length - 1) throw new ConfigError("bad_request", "pluginId must be name@marketplace");
+        const marketplace = id.slice(at + 1);
+        let r: CodexRunResult;
+        try {
+          r = await run(["plugin", "marketplace", "upgrade", marketplace], cwd, FETCH_TIMEOUT_MS);
+        } catch (e) {
+          if (e instanceof ConfigError && e.code === "cli_timeout") return { outcome: "failed", kind: "timeout", message: e.message } satisfies PluginUpdateResult;
+          if (e instanceof ConfigError && e.code === "cli_failed") {
+            const message = updateErrorMessage(e.message);
+            return { outcome: "failed", kind: updateFailureKind(message), message } satisfies PluginUpdateResult;
+          }
+          throw e;
+        }
+        if (r.code !== 0) {
+          const message = updateErrorMessage(r.stderr || r.stdout || `codex exited with code ${r.code}`);
+          return { outcome: "failed", kind: updateFailureKind(message), message } satisfies PluginUpdateResult;
+        }
+        o.onChanged("plugins", cwd);
+        return { outcome: "ok", marketplace } satisfies PluginUpdateResult;
+      }
       case "plugins.reload":
         return { reloaded: 0, failed: [], errorCount: 0 };
       case "marketplace.add": {

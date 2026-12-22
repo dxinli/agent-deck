@@ -1,10 +1,11 @@
 // @module-tag contract
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Part } from "@claude-ui/protocol";
+import { zstdCompressSync } from "node:zlib";
+import { omittedImage, parseOmitted, type Part } from "@claude-ui/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
 
@@ -22,6 +23,10 @@ const PARENT = "55555555-5555-4555-8555-555555555555";
 const CHILD = "66666666-6666-4666-8666-666666666666";
 const TRUNC = "77777777-7777-4777-8777-777777777777";
 const EMPTY = "88888888-8888-4888-8888-888888888888";
+const IMG = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const GIF = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+const FIXTURE_IMAGE_PATH = "/tmp/codex-clipboard-AbC123.png";
 const DAY = join("sessions", "2026", "12", "18");
 const rolloutPath = (home: string, id: string, stamp: string) => join(home, DAY, `rollout-2026-12-18T${stamp}-${id}.jsonl`);
 
@@ -206,6 +211,41 @@ describe("Codex rollout reader", () => {
     expect(await bad.transcript.list()).toEqual([]);
   });
 
+  it("degrades on corrupt or non-rollout compressed files without breaking the list or reader", async () => {
+    const home = copyHome();
+    const multi = fileOf(home, MULTI, "11-05-00");
+    const multiZst = `${multi}.zst`;
+    writeFileSync(multiZst, zstdCompressSync(readFileSync(multi)));
+    rmSync(multi);
+    const day = join(home, DAY);
+    const GARBAGE = "99999999-9999-4999-8999-999999999999";
+    const TRUNC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const NOTJSON = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const garbage = join(day, `rollout-2026-12-18T12-00-00-${GARBAGE}.jsonl.zst`);
+    const truncated = join(day, `rollout-2026-12-18T12-01-00-${TRUNC}.jsonl.zst`);
+    const notJson = join(day, `rollout-2026-12-18T12-02-00-${NOTJSON}.jsonl.zst`);
+    writeFileSync(garbage, "not zstd at all");
+    writeFileSync(truncated, zstdCompressSync(Buffer.from(JSON.stringify({ type: "session_meta", payload: { id: TRUNC, cwd: CWD } }) + "\n" + "x".repeat(500) + "\n")).subarray(0, 10));
+    writeFileSync(notJson, zstdCompressSync(Buffer.from("not json\n")));
+
+    const adapter = adapterAt(home);
+    const listed = await adapter.transcript.list();
+    expect(listed.some((t) => t.sessionId === MULTI && t.filePath === multiZst)).toBe(true);
+    expect(listed.some((t) => t.sessionId === META)).toBe(true);
+    expect(listed.some((t) => t.filePath === garbage || t.filePath === truncated || t.filePath === notJson)).toBe(false);
+
+    const reader = adapter.transcript.reader!;
+    for (const [file, id] of [
+      [garbage, GARBAGE],
+      [truncated, TRUNC],
+      [notJson, NOTJSON],
+    ] as const) {
+      expect(await reader.page({ file, id, cwd: CWD })).toMatchObject({ parts: [], transcriptId: id });
+      expect(await reader.title({ file, id, cwd: CWD })).toBeUndefined();
+    }
+    await expect(reader.page({ file: garbage, id: GARBAGE, cwd: CWD }, { before: "p" })).rejects.toMatchObject({ code: "bad_request" });
+  });
+
   it("follows appends incrementally (including a split line), reloads on a rewrite, and reads session_index title changes", async () => {
     const home = copyHome();
     const adapter = adapterAt(home);
@@ -250,12 +290,69 @@ describe("Codex rollout reader", () => {
     expect(await reader.title(ref)).toBe("Second rename");
   });
 
+  it("reloads a compressed rollout on stamp change and follows appended rows and rewrites", async () => {
+    const home = copyHome();
+    const multi = fileOf(home, MULTI, "11-05-00");
+    const raw = readFileSync(multi);
+    const multiZst = `${multi}.zst`;
+    writeFileSync(multiZst, zstdCompressSync(raw));
+    rmSync(multi);
+    const adapter = adapterAt(home);
+    const reader = adapter.transcript.reader!;
+    const ref = { file: multiZst, id: MULTI, cwd: CWD };
+    const bump = () => utimesSync(multiZst, new Date(Date.now() + 2_000), new Date(Date.now() + 2_000));
+
+    let page = await reader.page(ref);
+    expect(page.parts).toHaveLength(4);
+    expect(page.contextUsage).toMatchObject({ totalTokens: 2, maxTokens: 258400 });
+
+    // Recompress the rollout with a new assistant row and a new context window usage. The stamp change rebuilds the
+    // compressed rollout from scratch (no byte-offset append) and the new parts/usage appear.
+    const extra = [
+      JSON.stringify({ timestamp: "2026-12-18T11:06:00.000Z", ordinal: 30, type: "response_item", payload: { type: "message", id: "msg_a3", role: "assistant", content: [{ type: "output_text", text: "compressed answer" }] } }),
+      JSON.stringify({ timestamp: "2026-12-18T11:07:00.000Z", ordinal: 31, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1000, output_tokens: 50, total_tokens: 1050 }, model_context_window: 10000 } } }),
+    ].join("\n") + "\n";
+    writeFileSync(multiZst, zstdCompressSync(Buffer.concat([raw, Buffer.from(extra)])));
+    bump();
+    page = await reader.page(ref);
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "user_text", "assistant_text", "assistant_text"]);
+    expect(page.parts.at(-1)).toMatchObject({ id: "msg_a3", text: "compressed answer" });
+    expect(page.contextUsage).toMatchObject({ totalTokens: 1050, maxTokens: 10000, percentage: 11 });
+    expect(page.title).toBe("say hi");
+
+    // A rewrite to a shorter compressed rollout reloads rather than keeping stale parts.
+    const one = [
+      JSON.stringify({ type: "session_meta", payload: { id: MULTI, cwd: CWD, source: "cli", thread_source: "user" } }),
+      JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "only_user", content: [{ type: "text", text: "rewritten compressed prompt" }] } } }),
+    ].join("\n") + "\n";
+    writeFileSync(multiZst, zstdCompressSync(one));
+    bump();
+    page = await reader.page(ref);
+    expect(types(page.parts)).toEqual(["user_text"]);
+    expect(page.parts[0]).toMatchObject({ id: "only_user", text: "rewritten compressed prompt" });
+    expect(page.title).toBe("rewritten compressed prompt");
+    expect(page.contextUsage).toBeUndefined();
+  });
+
+  it("attaches compressed child rollout parts to a parent subagent run", async () => {
+    const plain = adapterAt(HOME);
+    const home = copyHome();
+    const child = fileOf(home, CHILD, "11-21-00");
+    writeFileSync(`${child}.zst`, zstdCompressSync(readFileSync(child)));
+    rmSync(child);
+    const page = await adapterAt(home).transcript.reader!.page(refOf(home, PARENT, "11-20-00"));
+    expect(page).toEqual(await plain.transcript.reader!.page(refOf(HOME, PARENT, "11-20-00")));
+    expect(page.parts.filter((p) => p.parentId === "call_spawn_1").map((p) => p.type)).toEqual(["user_text", "tool_call", "tool_result", "assistant_text"]);
+  });
+
   it("reports the newest context window usage from token_count / token_usage_record, and follows appends", async () => {
     const home = copyHome();
     const adapter = adapterAt(home);
     const reader = adapter.transcript.reader!;
     const file = fileOf(home, MULTI, "11-05-00");
     const ref = { file, id: MULTI, cwd: CWD };
+    // A rollout with no usable usage or window has no context.
+    expect(await reader.context?.(refOf(HOME, META, "11-00-00"))).toBeUndefined();
     // The fixture has a token_usage_record (2 tokens) under the task's model_context_window (258400).
     expect((await reader.page(ref)).contextUsage).toMatchObject({ totalTokens: 2, maxTokens: 258400 });
     const row = JSON.stringify({
@@ -275,9 +372,79 @@ describe("Codex rollout reader", () => {
         { name: "Free", tokens: 8950, kind: "free" },
       ],
     });
+    // The lightweight context query reads the same cached usage without returning transcript parts.
+    expect(await reader.context?.(ref)).toMatchObject({ totalTokens: 1050, maxTokens: 10000, percentage: 11 });
+
+    // Cached input and reasoning tokens are reported separately (subsets of input/output, not added to the total).
+    const withBreakdown = JSON.stringify({
+      timestamp: "2026-12-18T11:00:31.000Z",
+      ordinal: 41,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: 900, cached_input_tokens: 400, output_tokens: 150, reasoning_output_tokens: 25, total_tokens: 1050 },
+          model_context_window: 10000,
+        },
+      },
+    });
+    appendFileSync(file, withBreakdown + "\n");
+    expect(await reader.context?.(ref)).toMatchObject({
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+    });
+
+    // Compaction keeps the last usage until the next usage row; a lower row after compaction replaces it without stale fields.
+    appendFileSync(file, JSON.stringify({ timestamp: "2026-12-18T11:00:32.000Z", ordinal: 42, type: "compacted", payload: { message: "summary", window_id: "window-1" } }) + "\n");
+    expect(await reader.context?.(ref)).toMatchObject({ totalTokens: 1050, breakdown: { inputTokens: 900, cachedInputTokens: 400 } });
+    appendFileSync(
+      file,
+      JSON.stringify({ timestamp: "2026-12-18T11:00:33.000Z", ordinal: 43, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 300, output_tokens: 20, total_tokens: 320 }, model_context_window: 10000 } } }) + "\n",
+    );
+    const after = await reader.context?.(ref);
+    expect(after).toMatchObject({ totalTokens: 320, maxTokens: 10000, percentage: 3, breakdown: { inputTokens: 300, outputTokens: 20 } });
+    expect(after?.breakdown).not.toHaveProperty("cachedInputTokens");
+    expect(after?.breakdown).not.toHaveProperty("reasoningTokens");
+    expect((await reader.page(ref)).contextUsage).toEqual(after);
   });
 
-  it("serves media as absent (Codex rollouts carry no images) and drops cached entries", async () => {
+it("reads compressed .jsonl.zst rollouts with the same titles, parts and context usage as plain JSONL", async () => {
+    const plain = adapterAt(HOME);
+    const home = copyHome();
+    const multi = fileOf(home, MULTI, "11-05-00");
+    const tools = fileOf(home, TOOLS, "11-10-00");
+    const multiZst = `${multi}.zst`;
+    const toolsZst = `${tools}.zst`;
+    writeFileSync(multiZst, zstdCompressSync(readFileSync(multi)));
+    writeFileSync(toolsZst, zstdCompressSync(readFileSync(tools)));
+    rmSync(multi);
+    rmSync(tools);
+
+    const before = statOf(multiZst);
+    const adapter = adapterAt(home);
+    const reader = adapter.transcript.reader!;
+    const multiRef = { file: multiZst, id: MULTI, cwd: CWD };
+    const page = await reader.page(multiRef);
+    expect(page).toEqual(await plain.transcript.reader!.page(refOf(HOME, MULTI, "11-05-00")));
+    expect(page.title).toBe("say hi");
+    expect(page.contextUsage).toMatchObject({ totalTokens: 2, maxTokens: 258400 });
+    expect(await reader.title(multiRef)).toBe("say hi");
+
+    const toolsRef = { file: toolsZst, id: TOOLS, cwd: CWD };
+    expect(await reader.page(toolsRef)).toEqual(await plain.transcript.reader!.page(refOf(HOME, TOOLS, "11-10-00")));
+
+    const listed = await adapter.transcript.list();
+    expect(listed.find((t) => t.sessionId === MULTI)).toMatchObject({ summary: "say hi", firstPrompt: "say hi", filePath: multiZst });
+    expect(listed.find((t) => t.sessionId === TOOLS)).toMatchObject({ summary: "Tool demo", filePath: toolsZst });
+    expect(adapter.transcript.file(CWD, MULTI)).toBe(multiZst);
+    expect(adapter.transcript.ownsPath(multiZst, CWD, MULTI)).toBe(true);
+    expect(await adapter.transcript.find(MULTI, CWD)).toEqual({ file: multiZst, cwd: CWD });
+    expect(statOf(multiZst)).toEqual(before);
+  });
+
+  it("serves media as absent for text-only rollouts and drops cached entries", async () => {
     const adapter = adapterAt(HOME);
     const reader = adapter.transcript.reader!;
     const ref = refOf(HOME, MULTI, "11-05-00");
@@ -287,6 +454,162 @@ describe("Codex rollout reader", () => {
     expect((await reader.page(ref)).parts).toHaveLength(4);
     reader.drop();
     expect((await reader.page(ref)).parts).toHaveLength(4);
+  });
+
+  it("extracts local_image and input_image prompt images and view_image/ImageView Read cards through the media seam", async () => {
+    const home = copyHome();
+    const imageDir = temp("codex-images-");
+    const imagePath = join(imageDir, "codex-clipboard-AbC123.png");
+    const imageBytes = Buffer.from(PNG, "base64");
+    writeFileSync(imagePath, imageBytes);
+    const file = fileOf(home, IMG, "12-00-00");
+    // The sanitized fixture carries the observed /tmp/codex-clipboard-* path; point it at this test's fake image folder.
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll(FIXTURE_IMAGE_PATH, imagePath));
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id: IMG, cwd: CWD };
+    const before = statOf(file);
+    const imageBefore = statOf(imagePath);
+
+    const page = await reader.page(ref);
+    expect(page.title).toBe("[Image #1] describe this");
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "tool_call", "tool_result", "user_text", "assistant_text", "user_text", "user_text"]);
+    const byId = (id: string) => page.parts.find((p) => p.id === id)!;
+    // The paired response_item input_image and item_completed local_image become one prompt image, backed by the validated file.
+    expect(byId("item_img_u1")).toMatchObject({ type: "user_text", text: "[Image #1] describe this", images: [omittedImage("image/png", imageBytes.length)] });
+    expect(byId("msg_img_u2")).toMatchObject({ type: "user_text", text: "second look", images: [`data:image/gif;base64,${GIF}`] });
+    // A path outside Codex's clipboard folder is ignored.
+    expect(byId("item_img_u3")).toMatchObject({ type: "user_text", text: "outside image", images: [] });
+    // An image-only prompt is not dropped.
+    expect(byId("item_img_u4")).toMatchObject({ type: "user_text", text: "", images: [omittedImage("image/png", imageBytes.length)] });
+    // view_image is rendered by the Read tool card with its returned image block, and the paired ImageView item adds no duplicate.
+    expect(byId("call_view_1")).toMatchObject({ type: "tool_call", toolUseId: "call_view_1", tool: "Read", input: { file_path: imagePath }, status: "done" });
+    expect(byId("call_view_1:result")).toMatchObject({
+      type: "tool_result",
+      toolUseId: "call_view_1",
+      output: [{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG } }],
+      isError: false,
+    });
+    expect(page.parts.filter((p) => p.type === "tool_call")).toHaveLength(1);
+
+    expect(await reader.media(ref, "item_img_u1", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_img_u4", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "msg_img_u2", 0)).toEqual({ mime: "image/gif", base64: GIF });
+    expect(await reader.media(ref, "call_view_1:result", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_img_u3", 0)).toBeUndefined();
+    expect(await reader.media(ref, "item_img_u1", 1)).toBeUndefined();
+    expect(statOf(file)).toEqual(before);
+    expect(statOf(imagePath)).toEqual(imageBefore);
+  });
+
+  it("serves prompt and Read images from compressed .jsonl.zst rollouts through the same media seam", async () => {
+    const home = copyHome();
+    const imageDir = temp("codex-images-");
+    const imagePath = join(imageDir, "codex-clipboard-AbC123.png");
+    const imageBytes = Buffer.from(PNG, "base64");
+    writeFileSync(imagePath, imageBytes);
+    const plain = fileOf(home, IMG, "12-00-00");
+    writeFileSync(plain, readFileSync(plain, "utf8").replaceAll(FIXTURE_IMAGE_PATH, imagePath));
+    const zst = `${plain}.zst`;
+    writeFileSync(zst, zstdCompressSync(readFileSync(plain)));
+    rmSync(plain);
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file: zst, id: IMG, cwd: CWD };
+    const before = statOf(zst);
+    const page = await reader.page(ref);
+    expect(page.title).toBe("[Image #1] describe this");
+    expect(types(page.parts)).toEqual(["user_text", "assistant_text", "tool_call", "tool_result", "user_text", "assistant_text", "user_text", "user_text"]);
+    const first = page.parts.find((p) => p.id === "item_img_u1") as Extract<Part, { type: "user_text" }>;
+    expect(first.images).toEqual([omittedImage("image/png", imageBytes.length)]);
+    const result = page.parts.find((p) => p.id === "call_view_1:result") as Extract<Part, { type: "tool_result" }>;
+    expect(result.output).toEqual([{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG } }]);
+    // Omitted media is re-read through bounded decompression like plain rollouts; the compressed file stays untouched.
+    expect(await reader.media(ref, "item_img_u1", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "call_view_1:result", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(statOf(zst)).toEqual(before);
+  });
+
+  it("omits large Codex prompt and Read images from pages and serves their original payloads through media()", async () => {
+    const home = temp("codex-big-images-");
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const big = "A".repeat(1024 * 1024 + 8);
+    const out = "B".repeat(20_000);
+    const row = (ordinal: number, type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type, payload });
+    const file = rolloutPath(home, id, "12-10-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        row(0, "session_meta", { id, cwd: CWD, source: "cli", thread_source: "user" }),
+        row(1, "response_item", { type: "message", id: "msg_big_u1", role: "user", content: [{ type: "input_text", text: "big look" }, { type: "input_image", image_url: `data:image/png;base64,${big}`, detail: "high" }] }),
+        row(2, "response_item", { type: "message", id: "msg_big_a1", role: "assistant", content: [{ type: "output_text", text: "ok" }] }),
+        row(3, "response_item", { type: "function_call", name: "view_image", arguments: JSON.stringify({ path: "/repo/demo/big.png" }), call_id: "call_big_view" }),
+        row(4, "response_item", { type: "function_call_output", call_id: "call_big_view", output: [{ type: "input_image", image_url: `data:image/png;base64,${out}`, detail: "high" }] }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const before = statOf(file);
+    const page = await reader.page(ref);
+    const user = page.parts.find((p) => p.id === "msg_big_u1") as Extract<Part, { type: "user_text" }>;
+    const bigBytes = Math.floor((big.length * 3) / 4);
+    expect(parseOmitted(user.images[0]!)).toEqual({ mediaType: "image/png", bytes: bigBytes });
+    const result = page.parts.find((p) => p.id === "call_big_view:result") as Extract<Part, { type: "tool_result" }>;
+    const outBytes = Math.floor((out.length * 3) / 4);
+    expect(result.output).toEqual([{ type: "image", source: { type: "omitted", media_type: "image/png", bytes: outBytes } }]);
+    // The page carries markers only; the full payloads come back through the media seam.
+    expect(JSON.stringify(page)).not.toContain(big.slice(0, 100));
+    expect(await reader.media(ref, "msg_big_u1", 0)).toEqual({ mime: "image/png", base64: big });
+    expect(await reader.media(ref, "call_big_view:result", 0)).toEqual({ mime: "image/png", base64: out });
+    expect(statOf(file)).toEqual(before);
+  });
+
+  it("ignores Codex image paths outside its temp image folder and symlinks that escape it", async () => {
+    const home = temp("codex-bad-images-");
+    const imageDir = temp("codex-images-");
+    const outsideDir = temp("codex-outside-");
+    const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const good = join(imageDir, "codex-clipboard-Ok1234.png");
+    writeFileSync(good, Buffer.from(PNG, "base64"));
+    const secret = join(outsideDir, "secret.png");
+    writeFileSync(secret, Buffer.from(GIF, "base64"));
+    try {
+      symlinkSync(secret, join(imageDir, "codex-clipboard-Link99.png"));
+    } catch {}
+    const row = (ordinal: number, type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal, type, payload });
+    const file = rolloutPath(home, id, "12-20-00");
+    mkdirSync(join(home, DAY), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        row(0, "session_meta", { id, cwd: CWD, source: "cli", thread_source: "user" }),
+        row(1, "event_msg", {
+          type: "item_completed",
+          item: {
+            type: "UserMessage",
+            id: "item_checked",
+            content: [
+              { type: "local_image", path: join(outsideDir, "secret.png") },
+              { type: "local_image", path: join(imageDir, "codex-clipboard-Link99.png") },
+              { type: "local_image", path: join(imageDir, "other.png") },
+              { type: "local_image", path: good },
+              { type: "text", text: "checked" },
+            ],
+          },
+        }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    const reader = adapter.transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    const page = await reader.page(ref);
+    const part = page.parts[0] as Extract<Part, { type: "user_text" }>;
+    expect(part.text).toBe("checked");
+    expect(part.images).toEqual([omittedImage("image/png", Buffer.from(PNG, "base64").length)]);
+    expect(await reader.media(ref, "item_checked", 0)).toEqual({ mime: "image/png", base64: PNG });
+    expect(await reader.media(ref, "item_checked", 1)).toBeUndefined();
   });
 });
 

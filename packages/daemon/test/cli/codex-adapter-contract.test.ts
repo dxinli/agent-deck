@@ -10,7 +10,7 @@ import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
 
 // The Codex CLI implementation through the shared CliAdapter contract suite (GH-51): binary/version baseline
-// preflight, create (plain `codex` in tmux), resume (`codex resume -C <cwd> <id>`), capabilities, ownership/holders,
+// preflight, create (`codex --no-daemon` in tmux), resume (`codex --no-daemon resume -C <cwd> <id>`), capabilities, ownership/holders,
 // the env-guarded hooks.json + marker injection and Codex hook payloads (GH-52), and the read-only rollout
 // transcript/title flow (GH-53). Everything is exercised against a temporary CODEX_HOME with no real codex.
 
@@ -104,8 +104,8 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
       const raw = readFileSync(join(codexHome, "hooks.json"), "utf8");
       return raw.includes("codex-hook.mjs") && raw.includes("SessionStart");
     },
-    launchedNew: () => newSessionCommand((cmd) => cmd.includes(process.execPath) && !cmd.includes(" resume ")),
-    launchedResume: (cliSessionId) => newSessionCommand((cmd) => cmd.includes(" resume -C ") && cmd.includes(cliSessionId)),
+    launchedNew: () => newSessionCommand((cmd) => cmd.includes(process.execPath) && cmd.includes("--no-daemon") && !cmd.includes(" resume ")),
+    launchedResume: (cliSessionId) => newSessionCommand((cmd) => cmd.includes("--no-daemon") && cmd.includes(" resume -C ") && cmd.includes(cliSessionId)),
     close: () => {
       manager.close();
       rmSync(stateDir, { recursive: true, force: true });
@@ -117,11 +117,14 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
 runCliAdapterContract({ name: "Codex CLI", setup });
 
 describe("Codex adapter capabilities", () => {
-  it("supports every capability after the gap follow-ups (no Claude-only gaps remain)", () => {
+  it("supports every capability after the gap follow-ups (no Claude-only gaps remain) and ignores Claude commit-message model aliases", () => {
     const adapter = createCodexAdapter({ codexHome: join(tmpdir(), "codex-capabilities") });
     for (const [key, cap] of Object.entries(adapter.capabilities)) {
       expect(cap.supported, key).toBe(true);
       expect(cap.reason, key).toBeUndefined();
     }
+    expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(false);
+    expect(adapter.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(adapter.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
   });
 });

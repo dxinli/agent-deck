@@ -4,7 +4,7 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
-import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
 import { CLI_CAPABILITY_KEYS } from "@claude-ui/protocol";
 
 /** One adapter failure as the wire sees it (the manager answers it directly). */
@@ -122,6 +122,9 @@ export type CliHooksAdapter = {
   reduce(prev: CliHookState, ev: CliHookEvent, ctx: CliHookReduceContext): CliHookReduceResult;
   /** Closes an open permission card after its display TTL. */
   expireCard(prev: CliHookState): CliHookReduceResult;
+  /** Optional read-only hook-trust check (Codex first-run review): true while hooks await the user's trust confirmation;
+   *  false when trusted, unknown, or the CLI has no trust prompt (absent). */
+  trustPending?(o: { hooksDir: string }): boolean;
 };
 
 // ---- Transcript location, reader, active holders and resume ----------------------------------------------------------
@@ -157,6 +160,8 @@ export type CliTranscriptMedia = { mime: string; base64: string };
 export type CliTranscriptReader = {
   /** The newest page, or the page before `before` with the oldest part id the client holds. Throws `bad_request`. */
   page(ref: CliTranscriptRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** The newest context window usage of the conversation from the reader's cache (no transcript parts); undefined when it reports none. */
+  context?(ref: CliTranscriptRef): Promise<ContextUsage | undefined>;
   /** One image payload of a part; undefined when absent. */
   media(ref: CliTranscriptRef, partId: string, index: number): Promise<CliTranscriptMedia | undefined>;
   /** The derived title, or undefined. */
@@ -273,6 +278,9 @@ export type CliDiscoveryAdapter = {
   find(o: CliDiscoveryOptions): Promise<CliDiscoveryResult | undefined>;
 };
 
+/** The dedicated login terminal of a CLI: the login subcommand args (run with `resolveBinary()`'s binary) and its title. */
+export type CliLoginCommand = { args: string[]; title: string };
+
 export type CliAdapter = {
   /** Stable adapter id persisted as the Session's `cli` and exposed on the wire. */
   readonly id: CliName;
@@ -280,6 +288,8 @@ export type CliAdapter = {
   readonly capabilities: CliCapabilities;
   /** Resolves the installed CLI binary or a typed failure (`*_missing` with an install hint). */
   resolveBinary(): { bin: string } | CliFailure;
+  /** The dedicated login terminal command (`terminal.create {login: <id>}`), never a shell. */
+  login: CliLoginCommand;
   /** The installed CLI version, or undefined when it cannot be queried. */
   version(bin: string): Promise<string | undefined>;
   /** Optional launch gate (version/feature baseline); a failure is answered directly and never starts tmux. */
@@ -298,6 +308,11 @@ export type CliAdapter = {
   transcript: CliTranscriptAdapter;
   /** Every conversation a live CLI process holds (for external conversation row states). */
   liveHolders(): Map<string, CliHolder>;
-  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder). */
-  findImage(cwd: string, cliSessionId: string, n: number): { path: string; root: string } | undefined;
+  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder); `occurrence`
+   *  (0-based) picks which `[Image #n]` marker of the conversation when the CLI reuses numbers across turns. */
+  findImage(cwd: string, cliSessionId: string, n: number, occurrence?: number): { path: string; root: string } | undefined;
+  /** Validates an uploaded image (`fs.upload` path of the Session) and returns the terminal input that attaches it to
+   *  the CLI prompt (`tui.imagePaste`), or a failure; nothing is written until this returns an input. Optional: absent
+   *  means the pane types the uploaded path itself (legacy/older behavior). */
+  attachImage?(path: string): { input: string } | CliFailure;
 };

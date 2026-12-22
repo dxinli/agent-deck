@@ -128,6 +128,8 @@ describe("node-pty spawn-helper (GH-84)", () => {
       { id: a.id, title: "Terminal 1", cwd: "/repo", login: false },
       { id: b.id, title: "Claude login", cwd: "/other", login: true },
     ]);
+    expect(terms.list("/repo")).toEqual([{ id: a.id, title: "Terminal 1" }]);
+    expect(terms.list("/other")).toEqual([{ id: b.id, title: "Claude login", login: true }]);
   });
 
   it.runIf(posix)("a spawn error names the chmod command when a helper stays broken", () => {

@@ -227,6 +227,50 @@ describe("Codex hook configuration contract", () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it("reports pending hook trust until config.toml trusts every installed handler, reading it read-only", () => {
+    const s = setup();
+    s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
+    const trust = () => s.adapter.hooks.trustPending!({ hooksDir: s.hooksDir });
+    expect(trust()).toBe(true);
+    const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const key = (event: string, group = 0, index = 0) => `[hooks.state."${join(s.home, "hooks.json")}:${snake(event)}:${group}:${index}"]\ntrusted_hash = "sha256:test"`;
+    const config = join(s.home, "config.toml");
+    writeFileSync(config, `${CODEX_HOOK_EVENTS.map((e) => key(e)).join("\n")}\n`);
+    const before = readFileSync(config, "utf8");
+    const mtime = statSync(config).mtimeMs;
+    expect(trust()).toBe(false);
+    expect(readFileSync(config, "utf8")).toBe(before);
+    expect(statSync(config).mtimeMs).toBe(mtime);
+    // One missing trust entry (a new or changed hook) is still pending.
+    writeFileSync(config, `${CODEX_HOOK_EVENTS.slice(1).map((e) => key(e)).join("\n")}\n`);
+    expect(trust()).toBe(true);
+  });
+
+  it("maps trust keys to our group/handler index after user hook groups and falls back to not pending when unreadable", () => {
+    const s = setup();
+    writeFileSync(join(s.home, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ matcher: "user", hooks: [{ type: "command", command: "/bin/true" }] }] } }));
+    s.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: s.hooksDir });
+    const trust = () => s.adapter.hooks.trustPending!({ hooksDir: s.hooksDir });
+    const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const key = (event: string, group: number) => `[hooks.state."${join(s.home, "hooks.json")}:${snake(event)}:${group}:0"]\ntrusted_hash = "sha256:test"`;
+    const config = join(s.home, "config.toml");
+    // SessionStart's user group comes first: trusting index 0 must not trust our handler at index 1.
+    writeFileSync(config, `${CODEX_HOOK_EVENTS.map((e) => key(e, 0)).join("\n")}\n`);
+    expect(trust()).toBe(true);
+    writeFileSync(config, `${CODEX_HOOK_EVENTS.map((e) => key(e, e === "SessionStart" ? 1 : 0)).join("\n")}\n`);
+    expect(trust()).toBe(false);
+
+    // Unreadable/malformed trust inputs are not pending (fall back to generic degraded guidance).
+    const unreadable = setup();
+    unreadable.adapter.hooks.install({ sessionId: ID, token: TOKEN, baseUrl: BASE, hooksDir: unreadable.hooksDir });
+    mkdirSync(join(unreadable.home, "config.toml"));
+    expect(unreadable.adapter.hooks.trustPending!({ hooksDir: unreadable.hooksDir })).toBe(false);
+    rmSync(join(s.home, "hooks.json"));
+    expect(trust()).toBe(false);
+    writeFileSync(join(s.home, "hooks.json"), "{ not json");
+    expect(trust()).toBe(false);
+  });
+
   it("sweeps orphan Codex markers only, leaving Claude files and active sessions alone", () => {
     const s = setup();
     const file = join(s.home, "hooks.json");
@@ -380,6 +424,9 @@ describe("Codex hook state reducer", () => {
     const clear = run(initialCodexHookState(), ev("SessionStart", { source: "clear", sessionId: ID2, cwd: "/repo/slug" }));
     expect(clear.next).toMatchObject({ live: "idle", activity: "cleared" });
     expect(clear.effect).toMatchObject({ adopt: { cliSessionId: ID2 }, titleReset: "slug", transcriptChanged: true });
+    // Real Codex 0.179 /new (spike §5) reuses source "startup" with the new thread's id/transcript (not "clear").
+    const renewed = run(initialCodexHookState(), ev("SessionStart", { source: "startup", sessionId: ID2, transcriptPath: "/t2.jsonl" }));
+    expect(renewed.effect.adopt).toEqual({ cliSessionId: ID2, transcriptPath: "/t2.jsonl" });
     // A late SessionStart must not hide a turn already running.
     const running = run({ live: "running", turn: true }, ev("SessionStart", { source: "startup", sessionId: ID }));
     expect(running.next.live).toBe("running");

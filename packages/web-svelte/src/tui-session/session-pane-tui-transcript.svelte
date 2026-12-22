@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TuiTranscriptMediaResult } from "@claude-ui/protocol";
+  import type { ContextUsage, TuiTranscriptMediaResult } from "@claude-ui/protocol";
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { MediaContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -9,8 +9,8 @@
   import { resultOf } from "@/transcript/timeline.ts";
   import { timelineKey } from "@/transcript/timeline.ts";
   import VirtualTimeline from "@/transcript/virtual-timeline.svelte";
-  import { full, RING_C, RING_R, ringOffset } from "@web/context-meter-logic.ts";
   import { timeline, type TimelineItem } from "@web/store.ts";
+  import ContextMeter from "./context-meter.svelte";
   import { TuiTranscript } from "./tui-transcript.svelte.ts";
 
   /** The read-only Transcript side panel of a TUI Session (GH-7 plan §2.6, DESIGN §9): request/reply pages from the
@@ -24,13 +24,16 @@
     tick: number;
     /** An external TUI row: the daemon reads the transcript from this cwd (no record). */
     cwd?: string;
+    /** The pane's shared latest context usage (tui.context), so the header and this meter show the same value; when
+     *  absent (an older daemon without tui.context), the Transcript page's own usage stays the panel's source. */
+    contextUsage?: ContextUsage;
   }
-  let { client, sessionId, tick, cwd }: Props = $props();
+  let { client, sessionId, tick, cwd, contextUsage }: Props = $props();
   const store = new TuiTranscript();
   const view = $derived(store.view);
   const imageItems = $derived(store.imageItems);
-  /** The newest context window usage a CLI reported in the transcript (Codex `token_count`), if any. */
-  const context = $derived(store.contextUsage);
+  /** The newest context window usage a CLI reported (shared with the header; the store covers an older daemon's page). */
+  const context = $derived(contextUsage ?? store.contextUsage);
   // Images a transcript page left out (large prompt images, Read screenshots) load on demand from the transcript file.
   MediaContext.set((partId, index) =>
     client
@@ -73,18 +76,7 @@
       <span class="min-w-0 truncate text-muted-foreground" title={store.title} data-testid="tui-transcript-title">{store.title}</span>
     {/if}
     {#if context}
-      <span
-        class="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-        data-testid="context-meter"
-        data-percent={context.percentage}
-        title={t("tui.contextMeter.title", { used: full.format(context.totalTokens), max: full.format(context.maxTokens), percent: context.percentage })}
-        aria-label={t("tui.contextMeter.title", { used: full.format(context.totalTokens), max: full.format(context.maxTokens), percent: context.percentage })}>
-        <svg viewBox="0 0 16 16" class="-rotate-90 size-4" aria-hidden="true">
-          <circle cx="8" cy="8" r={RING_R} fill="none" stroke="var(--faint)" stroke-width="1.5" />
-          <circle cx="8" cy="8" r={RING_R} fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray={RING_C} stroke-dashoffset={ringOffset(context.percentage)} />
-        </svg>
-        <span>{t("tui.contextMeter.label", { percent: context.percentage })}</span>
-      </span>
+      <span class="ml-auto flex shrink-0"><ContextMeter {context} /></span>
     {/if}
     <span class="{context ? '' : 'ml-auto '}text-xs text-muted-foreground" data-testid="tui-transcript-count">{store.parts.length}</span>
   </header>

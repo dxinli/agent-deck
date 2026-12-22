@@ -79,10 +79,16 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       if ("code" in result) return r.fail(result.code, result.message);
       return r.reply(result);
     },
+    /** The newest context window usage of the Session, from the adapter reader's cache (no transcript parts). */
+    "tui.context": async (msg, r) => {
+      const result = await tui.context(msg.sessionId, msg.cwd);
+      if ("code" in result) return r.fail(result.code, result.message);
+      return r.reply(result);
+    },
     /** The pasted image of a `[Image #N]` placeholder: the manager resolves the CLI's file of this session and N; the
      *  media nonce serves it like fs.media. A missing file is `not_found`; the client treats any failure as no preview. */
     "tui.image": async (msg, r) => {
-      const found = tui.image(msg.sessionId, msg.n);
+      const found = tui.image(msg.sessionId, msg.n, msg.occurrence);
       if ("code" in found) return r.fail(found.code, found.message);
       try {
         const st = statSync(found.path);
@@ -94,6 +100,12 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
       } catch {
         return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
       }
+    },
+    /** Attach an uploaded image to the running CLI prompt: the adapter validates/formats the path and the manager
+     *  writes it; a failure leaves the prompt text untouched. */
+    "tui.imagePaste": async (msg, r) => {
+      const failed = tui.attachImage(msg.sessionId, msg.path);
+      return failed ? r.fail(failed.code, failed.message) : r.reply({});
     },
     /** A transcript image a page omitted: the full payload from the transcript file, served through `/media` like fs.media. */
     "tui.transcriptMedia": async (msg, r) => {

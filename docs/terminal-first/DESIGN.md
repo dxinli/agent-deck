@@ -75,7 +75,7 @@ type SessionInfo = {
 ```
 
 - 删除字段：`mode`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、旧 Engine 的 `capabilities`、`linkedSessionId`、`coordinator`/`coordinatorId`/`workerName`、`archived`；`tuiState` 并入 `state`（保留 `exited`）；`externalTui` 更名为 `external`。不再有 `kind` 字段或 `transcript-kinds.json`。GH-50 新增通用 `cli` 与 CLI 能力标记 `capabilities`（键只来自 adapter 支持表）。
-- 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
+- 只读 Transcript 渲染继续使用 `Part` 模型与 `tui.transcript`（`parts: Part[]`、`older`、`title`、`transcriptId`）；`tui.context` 单独返回某个 Session 对话的最新 `ContextUsage`（无 `parts`，从 adapter reader 缓存读取），供 TUI Session header 与 Transcript 面板共用。实时 SDK 的 `Event`/`snapshot`/`session.subscribe` 模型删除。
 
 ### 4.2 消息
 
@@ -88,14 +88,16 @@ type SessionInfo = {
 { type: "tui.detach"; sessionId }
 { type: "tui.restart" | "tui.close" | "tui.rename" | "tui.delete"; ... }
 { type: "tui.transcript"; sessionId; cwd?; before?; limit? }
+{ type: "tui.context"; sessionId; cwd? }
 { type: "tui.image"; sessionId; n }
+{ type: "tui.imagePaste"; sessionId; path } // adapter 校验/转义后写入 Attach PTY；失败不写（prompt 不变）
 { type: "session.list" } // 唯一列表：TUI 记录 + 外部终端对话
 // 复用 terminal.input / terminal.resize / terminal.close
 
 // daemon → client
 { type: "tui.attach.result"; sessionId, terminalId, scrollback: string, cols, rows }
 { type: "terminal.geometry"; terminalId, cols, rows }           // 任一视图 resize 后广播给所有订阅者
-{ type: "tui.state"; sessionId, state, attached?, activity? }
+{ type: "tui.state"; sessionId, state, attached?, activity?, hooks?, hookTrust? }
 { type: "permission"; sessionId, card: PermissionCard }        // 只读
 { type: "permission.resolved"; sessionId, cardId, decision }
 { type: "transcript.changed"; sessionId }
@@ -232,7 +234,7 @@ Codex  新建: unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <codex>'
 - 分页/缓存；文件 mtime 变化 → `transcript.changed`；前端按需刷新。
 - 标题：Claude：`custom-title`（用户显式）> `ai-title`（CLI 生成）> 旧 `summary` 行 > 首条人类 prompt（首行、截断 80）；找不到 → 目录名。Codex：`$CODEX_HOME/session_index.jsonl` 的 `thread_name` > 首条人类 prompt（首行、截断 80）> 目录名。`last-prompt` 不作标题；来源字段分开保存（`customTitle` vs `aiTitle`），派生标题可随当前对话更新。
 - 不写、不迁移、不删除。
-- **Codex rollout 映射**（GH-53，`codex-transcript.ts`）：`session_meta` 提供 `session_id`/`id`；`response_item` 的 `message`（user/assistant）与 `event_msg` 的 `task_started`/`task_complete`/`turn_aborted`/`item_completed`/`token_count` 等映射到共享 `Part` 模型。用户消息按 `item_completed`/`response_item` 去重，过滤 `<environment_context>`、`<skills_instructions>`、`<turn_aborted>`、`<subagent_notification>` 等 harness/内部文本；assistant `AgentMessage` 与 `response_item.message` 按 item id 去重。工具调用优先取 `item_completed` 的 `CommandExecution` 结构化字段（command、aggregated_output、exit_code、status、duration），回退 `function_call`/`function_call_output`。错误与中断映射为 `notice`/`turn_interrupted`，压缩映射为 `compaction`。子代理由父 rollout 的 `CollabAgentToolCall`（`spawn_agent`）加 child rollout（`thread_source:"subagent"`、`parent_thread_id`）构成 `subagent` Part，child parts 带 `parentId`；child rollout 不进入顶层列表或外部行。权限请求**不**落在 rollout 中（只有实时 `PermissionRequest` hook，见 §10），rollout 无图片/媒体（`media` 为空）；这两项是已知缺口，不伪造 Part。增量读取按 offset + fingerprint 追加，文件重写或形状变化回退整读；截断的最后一行、空文件、缺失目录/文件均按已有完整行优雅降级，不使 daemon 或 Session 失败。
+- **Codex rollout 映射**（GH-53，`codex-transcript.ts`）：`session_meta` 提供 `session_id`/`id`；`response_item` 的 `message`（user/assistant）与 `event_msg` 的 `task_started`/`task_complete`/`turn_aborted`/`item_completed`/`token_count` 等映射到共享 `Part` 模型。用户消息按 `item_completed`/`response_item` 去重，过滤 `<environment_context>`、`<skills_instructions>`、`<turn_aborted>`、`<subagent_notification>` 等 harness/内部文本；assistant `AgentMessage` 与 `response_item.message` 按 item id 去重。工具调用优先取 `item_completed` 的 `CommandExecution` 结构化字段（command、aggregated_output、exit_code、status、duration），回退 `function_call`/`function_call_output`。错误与中断映射为 `notice`/`turn_interrupted`，压缩映射为 `compaction`。子代理由父 rollout 的 `CollabAgentToolCall`（`spawn_agent`）加 child rollout（`thread_source:"subagent"`、`parent_thread_id`）构成 `subagent` Part，child parts 带 `parentId`；child rollout 不进入顶层列表或外部行。权限请求**不**落在 rollout 中（只有实时 `PermissionRequest` hook，见 §10），不伪造 Part；用户消息的 `local_image`/`input_image` 映射为 prompt 图片，`view_image`/`ImageView` 映射为 Read 工具卡与图片块，经现有 `media` 通道只读回放（路径仅接受 Codex 自己的剪贴板临时图片，非法或越界路径忽略）。增量读取按 offset + fingerprint 追加，文件重写或形状变化回退整读；截断的最后一行、空文件、缺失目录/文件均按已有完整行优雅降级，不使 daemon 或 Session 失败。
 
 ## 10. Hooks 旁路
 
@@ -272,7 +274,7 @@ M2 的补充（实现事实，不改变上述契约）：
 
 ### 10.2b Codex hooks（GH-52）
 
-Codex 没有 HTTP hook transport，也没有 `Notification`/`PostToolUseFailure`；按 ADR-0012 兜底方案，在 `$CODEX_HOME/hooks.json` 合并一条**环境变量守卫**的静态 command（12 个 Codex 事件；`SessionEnd` 同步，其余 async，`SessionEnd`/`Interrupt` timeout 3 s，见 `codex-cli-spike.md`），由共享 `codex-hook.mjs` 桥 POST 到同一个 `POST /api/hooks/<sessionId>/<token>`（相同 loopback/token 规则）。每次启动导出 `CODEX_UI_HOOK_SESSION=<sessionId>`，标记文件 `<hooksDir>/codex-<sessionId>.json`（0600）保存 URL/token；普通终端 `codex` 没有该环境变量，桥直接 exit 0。首次需用户在 Codex 的 “Hooks need review” 里信任一次；未信任只降级侧栏，不阻塞 TUI。删除/清理会移除标记与仅属于本适配器的 hooks.json 条目。
+Codex 没有 HTTP hook transport，也没有 `Notification`/`PostToolUseFailure`；按 ADR-0012 兜底方案，在 `$CODEX_HOME/hooks.json` 合并一条**环境变量守卫**的静态 command（12 个 Codex 事件；`SessionEnd` 同步，其余 async，`SessionEnd`/`Interrupt` timeout 3 s，见 `codex-cli-spike.md`），由共享 `codex-hook.mjs` 桥 POST 到同一个 `POST /api/hooks/<sessionId>/<token>`（相同 loopback/token 规则）。每次启动导出 `CODEX_UI_HOOK_SESSION=<sessionId>`，标记文件 `<hooksDir>/codex-<sessionId>.json`（0600）保存 URL/token；普通终端 `codex` 没有该环境变量，桥直接 exit 0。首次需用户在 Codex 的 “Hooks need review” 里信任一次；未信任只降级侧栏，不阻塞 TUI。适配器只读 `$CODEX_HOME/config.toml` 的 `hooks.state` 信任条目来区分“等待信任”与一般降级（`tui.state` 的可选 `hookTrust: "pending"`）：降级时 TUI 头部显示非阻塞信任提示，hook 到达后自动清除；不写入、不预置也不绕过信任。删除/清理会移除标记与仅属于本适配器的 hooks.json 条目。
 
 Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id）→ `idle`（晚到不覆盖进行中的回合；`/clear` 采纳新 id 并重置标题/transcript）；`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`SubagentStart`/`PreCompact`/`PostCompact` → `running` + Activity；`PermissionRequest` → `needs_input` + 只读 Permission Card（无 `tool_use_id`，按工具+输入摘要匹配）；`PostToolUse` 同工具/输入以 `allow` 清卡；`Stop`/`Interrupt`（Esc）→ `idle` 并记 `stoppedPromptId` 防迟到 `PreToolUse`；`SubagentStop` → `idle` + `subagent done`；`SessionEnd reason=other` → `exited`。没有 `PermissionDenied`：拒绝/超时由 `PostToolUse`/`Stop`/`Interrupt`/新 prompt 或卡片 TTL 以 `timeout` 关闭。Codex 失败信号（`PostToolUse` 失败、`PostModelRequest.status=failed`）不新增协议状态：协议自 GH-42 起 `SessionState` 只有 `running`/`needs_input`/`idle`/`exited`，失败仍归 `running`/`idle` 的 Activity。
 
@@ -373,12 +375,12 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 可覆盖）；版本显示/更新使用该二进制；找不到报 `claude_missing`。
 - **Codex CLI**：从 `PATH` 解析 `codex`（`CODEX_UI_CODEX_BIN` 可覆盖）；找不到报 `codex_missing` 并给出安装提示，不影响 Claude。启动前校验 `codex-cli >= 0.179.0` 且 `codex features list` 的 `hooks` 为 stable/enabled（`codex_version_unsupported` / `codex_hooks_unsupported`）。
 - **Capability 表**：`session.list` 另带 `cliCapabilities`（每个 CLI 的能力表），使 UI 在任何 Session 创建前就能按 CLI 门控控件；能力缺失时 UI 显示原因。Codex 只读 transcript 读取与标题（GH-53）、Codex hook 注入/payload（GH-52）、外部 Codex 行/Continue in TUI（GH-55，持有者探测经非阻塞 `flock` 验证可靠）均已实现。六个原 Claude 专属能力（GH-58..GH-63 / GH-68）已补齐，两个 CLI 的能力表现在都全部 supported：
-  - **accountSwitch**：全局 `codex.account` + Project `account` 覆盖，保存的 Codex API key 在启动 Codex Session 时作为 `CODEX_API_KEY` 注入（Settings › Accounts 与 Project settings 可切换）；Default 用 Codex 自己的登录/环境，Settings 提供 `codex login` 入口。
-  - **configDialogs**：Codex 项目的 MCP 走 `codex mcp list/add/remove --json`（toggle 通过改写 `config.toml` 中 `[mcp_servers.<name>]` 的 `enabled`），plugins/marketplace 走 `codex plugin … --json`；skills 只读列出自 `$CODEX_HOME/skills` 与 `<project>/.codex/skills`（状态由 Codex 管理，UI 标为 CLI 锁定）；Codex 不支持的单项动作（MCP reconnect/auth、插件启停/单插件更新等）返回 `not_supported` 或隐藏控件（插件 `toggleable: false`）并说明原因。
+  - **accountSwitch**：全局 `codex.account` + Project `account` 覆盖，保存的 Codex API key 在启动 Codex Session 时作为 `CODEX_API_KEY` 注入（Settings › Accounts 与 Project settings 可切换）；Default 用 Codex 自己的登录/环境，Settings 提供 `codex login` 入口。每个保存的 Codex API key 账号行有 Test：在一次性隔离 `CODEX_HOME` 中运行最小 ephemeral 只读 `codex exec`（该 key 作 `CODEX_API_KEY`，无 rollout/session），不改活动账号或项目覆盖，结果只留在对话框内、不保存不广播；成功/拒绝/缺 key/未安装 Codex 均给出明确反馈（与 Claude token 账号 Test 同模式）。
+  - **configDialogs**：Codex 项目的 MCP 走 `codex mcp list/add/remove --json`（toggle 通过改写 `config.toml` 中 `[mcp_servers.<name>]` 的 `enabled`），plugins/marketplace 走 `codex plugin … --json`（插件启停通过改写 `config.toml` 中 `[plugins."<id>"]` 的 `enabled`，已安装但缺表时插入该表并保留注释/其它表；列表标记 `toggleable: true`；Update 升级插件所属的 Git marketplace 后刷新列表与版本；列表带 `fixedScope: "user"`，安装对话框隐藏 scope 选择并说明设置为用户级）。这些用户主动的 `enabled` 写入是 C5 对 `$CODEX_HOME/config.toml` 的唯一例外（见 ADR-0012 修订）；transcript、rollout、锁文件与 `hooks.state` 仍严格只读。skills 只读列出自 `$CODEX_HOME/skills`、`<project>/.codex/skills`、插件缓存 `$CODEX_HOME/plugins/cache/*/*/*/skills` 以及自定义 prompt 目录 `$CODEX_HOME/prompts` 与 `<project>/.codex/prompts`（名称取自文件名/SKILL.md，描述取自 frontmatter，`SkillRow.kind` 使行内显示描述与来源；状态由 Codex 管理，UI 标为 CLI 锁定；不可读或畸形的 prompt 跳过，不伪造内置命令）；Codex 不支持的单项动作（MCP reconnect/auth 等）返回 `not_supported`，没有启停能力的插件（`toggleable: false`）隐藏开关并说明原因。
   - **commitMessage**：Project 生效 CLI 为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，最后消息写临时 `--output-last-message` 文件）；Claude alias（默认 `haiku`）不传给 `--model`，让 Codex 用自己的默认模型。
   - **interactiveCommands**：由 Codex 自己的 TUI slash 命令提供（与 Claude 的 TUI 命令同层），TUI-only 前端无额外控件。
-  - **imagePaste**：TUI pane 的粘贴/拖放上传本地路径并输入终端（Codex TUI 识别本地图片路径）；`[Image #N]` 预览仅 Claude 有对应临时文件。
-  - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window`）解析为 `tui.transcript` 结果上的 `contextUsage`，Transcript 面板标题栏显示环形上下文仪表（悬停/aria-label 列出已用与窗口 token 数）。
+  - **imagePaste**：TUI pane 的粘贴/拖放先 `fs.upload` 上传；Claude 走原有路径输入（能力表无 `daemonImageAttach`），Codex 能力表标 `daemonImageAttach: true`，pane 发 `tui.imagePaste`：adapter 校验上传文件是 PNG/JPEG/GIF/WebP（扩展名与文件头一致、普通文件、无控制字符），将路径按 shell 单引号转义后经 Attach PTY 写入终端（C3），校验或写入失败时不写任何输入，prompt 文本保持不变并在 header 显示错误。真实 Codex 0.179.0 验证会识别该路径 token 并立即替换为 `[Image #N]`（并把图片复制到 `codex-clipboard-*` 临时文件），因此不需要剪贴板桥。`[Image #N]` 悬停预览经 `tui.image`：Claude 取自身图片目录；Codex 从 rollout 的 `<image name=[Image #N] path=...>` / `local_image` 取 Codex 临时目录内通过共享校验的 `codex-clipboard-*` 文件，`occurrence`（可选，0-based）按对话回合顺序消歧复用的 `[Image #N]` 编号；越界/非法路径或无法解析的 marker 不显示预览（不报错）。`tui.imagePaste` 只接受该 Session 自己 `fs.upload` 目录内的文件（C9）。
+  - **contextMeter**：Codex rollout 的 `token_count` / `token_usage_record`（含 `model_context_window` 与可选 `cached_input_tokens`/`reasoning_output_tokens`）解析为 `contextUsage`（可选 `breakdown` 分列 input/output/cached input/reasoning；后两者是子集，不改变总数），由 Session 级轻量查询 `tui.context` 从 adapter reader 缓存提供给 TUI Session header 与 Transcript 面板共用（面板仍是旧 daemon 的唯一来源）；能力表以 `contextMeterQuery: true` 标记支持该查询的 CLI（Codex），Claude 与旧 daemon 不发送 `tui.context`，仅在 pane 可见/连接且能力允许时按 Session 查询，随 `transcript.changed`（新回合、压缩、`/clear`）刷新；无可用用量时仪表隐藏，悬停/aria-label 列出已用与窗口 token 数及 breakdown。
 - **Capability gap UI（GH-54）**：UI 只读能力标记（`session.capabilities` 与 `session.list.cliCapabilities`），不按 CLI 名分支；任何 CLI 适配器将来若把某能力标为 unsupported，控件仍按能力隐藏或禁用并显示原因（账号切换按项目生效 CLI 判定、配置对话框禁用相应 palette 行、Generate 禁用并显示原因、TUI pane 不接受粘贴/拖放、`interactiveCommands`/`contextMeter` 列在 Session header、新会话启动块与 Settings › New sessions 的 gap 说明中）。Codex 适配器现在全部 supported，因此真实 Codex Session 不再显示 gap 提示。
 - **默认 CLI 设置**：全局 `sessions.defaultCli`（默认 `claude`）；Project 覆盖 `cli`。新会话启动块提供 CLI 选择并发送解析后的默认值；Settings 与 Project settings 提供对应行。
 - **外围功能**：commit message 改一次性 `claude -p`（保留 instruction 全局+项目、model 默认 haiku；删 engine/OpenCode model/warm）；Claude 账号通过 TUI 启动环境注入；MCP/plugins/skills/marketplace 对话框保留，改用自写最小 CLI control 通道或 CLI 子命令；删除 usage ring/plan usage。

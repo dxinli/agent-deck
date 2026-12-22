@@ -67,8 +67,24 @@ const fake = () => {
     list: () => [row as unknown as TuiSessionRow, exitedRow() as unknown as TuiSessionRow],
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
+    context: async (sessionId) =>
+      sessionId === "tui-session-1"
+        ? {
+            contextUsage: {
+              totalTokens: 1050,
+              maxTokens: 10000,
+              percentage: 11,
+              categories: [
+                { name: "Used", tokens: 1050, kind: "used" },
+                { name: "Free", tokens: 8950, kind: "free" },
+              ],
+              breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+            },
+          }
+        : { code: "session_not_found", message: `no TUI session ${sessionId}` },
     transcriptMedia: async () => ({ code: "not_found", message: "no image" }),
     image: () => ({ code: "not_found", message: "no image" }),
+    attachImage: () => undefined,
     hooksReady: () => {},
     sessionCwd: (sessionId) => (sessionId === "tui-session-1" ? webRoot : undefined),
     start: async () => void calls.push("start"),
@@ -257,6 +273,18 @@ describe("the M2 hook endpoint and transcript request in the real daemon ladder"
     expect(out.find((m) => m.type === "reply")).toMatchObject({ result: { parts: [] } });
     ws.close();
   });
+
+  it("tui.context is a session-scoped request/reply on the socket, with the usage breakdown and no transcript parts", async () => {
+    const ws = await open();
+    const out = await ask(ws, { type: "tui.context", sessionId: "tui-session-1" });
+    const reply = out.find((m) => m.type === "reply") as { result: Record<string, unknown> } | undefined;
+    expect(reply?.result).toMatchObject({
+      contextUsage: { totalTokens: 1050, maxTokens: 10000, percentage: 11, breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 } },
+    });
+    expect(reply?.result).not.toHaveProperty("parts");
+    expect((await ask(ws, { type: "tui.context", sessionId: "nope" })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    ws.close();
+  });
 });
 
 describe("external Codex conversations through the daemon (GH-55)", () => {
@@ -267,15 +295,19 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
   const codexHome = realpathSync(mkdtempSync(join(tmpdir(), "tui-codex-home-")));
   const day = join(codexHome, "sessions", "2026", "12", "18");
   mkdirSync(day, { recursive: true });
-  const rollout = (id: string, cwd: string, prompt: string, child = false) =>
+  const rollout = (id: string, cwd: string, prompt: string, child = false, extra: Record<string, unknown>[] = []) =>
     writeFileSync(
       join(day, `rollout-2026-12-18T00-00-00-${id}.jsonl`),
       [
         JSON.stringify({ timestamp: "2026-12-18T11:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id, session_id: id, cwd, source: "cli", thread_source: child ? "subagent" : "user" } }),
         JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 1, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item_u1", content: [{ type: "text", text: prompt }] } } }),
+        ...extra.map((r, i) => JSON.stringify({ timestamp: "2026-12-18T11:00:02.000Z", ordinal: i + 2, ...r })),
       ].join("\n") + "\n",
     );
-  rollout(EXT, EXT_CWD, "external codex prompt");
+  rollout(EXT, EXT_CWD, "external codex prompt", false, [
+    { type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", model_context_window: 10000 } },
+    { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 900, cached_input_tokens: 400, output_tokens: 150, reasoning_output_tokens: 25, total_tokens: 1050 } } } },
+  ]);
   rollout(CHILD, EXT_CWD, "child prompt", true);
   rollout("dddddddd-1111-2222-3333-444444444444", OUTSIDE_CWD, "outside prompt");
   const projects = createProjects();
@@ -309,13 +341,21 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
     const rows = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
     const row = rows.find((s) => s.id === EXT);
     expect(row).toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "codex", cliSessionId: EXT, title: "external codex prompt", transcript: true, state: "exited" });
-    expect(row?.capabilities?.imagePaste).toEqual({ supported: true });
+    expect(row?.capabilities?.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(row?.capabilities?.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
     // Subagent child rollouts and rollouts outside the allowlisted roots never become external rows.
     expect(rows.some((s) => s.id === CHILD)).toBe(false);
     expect(rows.some((s) => s.cwd === OUTSIDE_CWD)).toBe(false);
 
     const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
     expect(page.find((m) => m.type === "reply")).toMatchObject({ result: { title: "external codex prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external codex prompt" })]) } });
+    const ctx = await ask(ws, { type: "tui.context", sessionId: EXT, cwd: EXT_CWD });
+    const ctxReply = ctx.find((m) => m.type === "reply") as { result: Record<string, unknown> } | undefined;
+    expect(ctxReply?.result).toMatchObject({
+      contextUsage: { totalTokens: 1050, maxTokens: 10000, percentage: 11, breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 } },
+    });
+    expect(ctxReply?.result).not.toHaveProperty("parts");
+    expect((await ask(ws, { type: "tui.context", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     // External rows are read-only: no rename/delete/close/restart through the manager.
     expect((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     expect((await ask(ws, { type: "tui.delete", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });

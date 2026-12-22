@@ -302,6 +302,9 @@ describe("hook-driven state", () => {
     const s = setup({ hookHealthMs: 20 });
     const { id, token } = await created(s);
     await vi.waitFor(() => expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded")).toBe(true), { timeout: 1_000 });
+    // Claude has no hook-trust prompt: its degraded frames never carry the Codex-only trust flag.
+    const degraded = s.broadcasts.find((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "degraded") as Record<string, unknown>;
+    expect(degraded).not.toHaveProperty("hookTrust");
     s.mgr.hook(id, token, payload("Stop"));
     expect(s.broadcasts.some((m) => m.type === "tui.state" && (m as { hooks?: string }).hooks === "ok")).toBe(true);
   });
@@ -339,6 +342,9 @@ describe("transcript request and title", () => {
     // A bad page is refused; an unknown session is session_not_found.
     expect(await s.mgr.transcript(id, { limit: 0 })).toMatchObject({ code: "bad_request" });
     expect(await s.mgr.transcript("nope")).toMatchObject({ code: "session_not_found" });
+    // Claude has no context usage source: the query answers empty, and an unknown session is still session_not_found.
+    expect(await s.mgr.context(id)).toEqual({});
+    expect(await s.mgr.context("nope")).toMatchObject({ code: "session_not_found" });
   });
 
   it("reads the transcript with the incremental file reader when configured for production", async () => {

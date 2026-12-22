@@ -1,7 +1,7 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
 import { CLI_CAPABILITY_KEYS, CLI_NAMES, type CliCapabilities } from "../src/cli.ts";
-import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ListResult, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings } from "../src/wire.ts";
+import { MAX_TERMINAL_INPUT_BYTES, MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES, type ClientMessage, type ListResult, type ProjectOverrides, type ServerMessage, type SessionInfo, type SessionListItem, type Settings, type TuiContextResult } from "../src/wire.ts";
 
 // The TUI wire surface (ticket #4, DESIGN section 4.2): the numbers below are the protocol constants the daemon and the web
 // must agree on; the message shapes themselves are pinned by the daemon typecheck (areas.ts satisfies Handlers<DispatchedType>).
@@ -19,6 +19,29 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     expect(rename.name).toBe("Notes");
   });
 
+  it("carries tui.context and the optional ContextUsage token breakdown", () => {
+    const ctx: ClientMessage = { reqId: "9", type: "tui.context", sessionId: "s" };
+    const external: ClientMessage = { reqId: "10", type: "tui.context", sessionId: "e", cwd: "/p" };
+    const result: TuiContextResult = {
+      contextUsage: {
+        totalTokens: 1050,
+        maxTokens: 10000,
+        percentage: 11,
+        categories: [
+          { name: "Used", tokens: 1050, kind: "used" },
+          { name: "Free", tokens: 8950, kind: "free" },
+        ],
+        breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+      },
+    };
+    expect([ctx.type, external.type]).toEqual(["tui.context", "tui.context"]);
+    expect(external).toMatchObject({ cwd: "/p" });
+    expect(result.contextUsage?.breakdown).toEqual({ inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 });
+    // Additive: an older daemon or a CLI without usage answers an empty result, and the breakdown fields are optional.
+    expect(({} as TuiContextResult).contextUsage).toBeUndefined();
+    expect(result.contextUsage?.breakdown).not.toHaveProperty("totalTokens");
+  });
+
   it("carries tui.create / tui.attach / tui.detach and the TUI server messages in the unions", () => {
     const client: ClientMessage = { reqId: "1", type: "tui.create", name: "n", cwd: "/p", resume: "new" };
     expect(client.type).toBe("tui.create");
@@ -32,6 +55,7 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     const result: ServerMessage = { type: "tui.attach.result", reqId: "2", sessionId: "s", terminalId: "t", scrollback: "", cols: 120, rows: 36 };
     const geometry: ServerMessage = { type: "terminal.geometry", terminalId: "t", cols: 100, rows: 40 };
     const state: ServerMessage = { type: "tui.state", sessionId: "s", state: "running", attached: true, activity: "SessionStart" };
+    const trust: ServerMessage = { type: "tui.state", sessionId: "s2", state: "idle", hooks: "degraded", hookTrust: "pending" };
     const permission: ServerMessage = { type: "permission", sessionId: "s", card: { cardId: "c", tool: "Bash", summary: "ls" } };
     const resolved: ServerMessage = { type: "permission.resolved", sessionId: "s", cardId: "c", decision: "allow" };
     const changed: ServerMessage = { type: "transcript.changed", sessionId: "s" };
@@ -46,6 +70,7 @@ describe("TUI wire surface (DESIGN section 4.2, ADR-0007)", () => {
     expect(result.cols).toBe(120);
     expect(geometry).toMatchObject({ cols: 100, rows: 40 });
     expect(state.attached).toBe(true);
+    expect(trust).toMatchObject({ hookTrust: "pending", hooks: "degraded" });
     expect(resolved.decision).toBe("allow");
   });
 });
