@@ -351,6 +351,8 @@ describe("Codex rollout reader", () => {
     const reader = adapter.transcript.reader!;
     const file = fileOf(home, MULTI, "11-05-00");
     const ref = { file, id: MULTI, cwd: CWD };
+    // A rollout with no usable usage or window has no context.
+    expect(await reader.context?.(refOf(HOME, META, "11-00-00"))).toBeUndefined();
     // The fixture has a token_usage_record (2 tokens) under the task's model_context_window (258400).
     expect((await reader.page(ref)).contextUsage).toMatchObject({ totalTokens: 2, maxTokens: 258400 });
     const row = JSON.stringify({
@@ -370,6 +372,42 @@ describe("Codex rollout reader", () => {
         { name: "Free", tokens: 8950, kind: "free" },
       ],
     });
+    // The lightweight context query reads the same cached usage without returning transcript parts.
+    expect(await reader.context?.(ref)).toMatchObject({ totalTokens: 1050, maxTokens: 10000, percentage: 11 });
+
+    // Cached input and reasoning tokens are reported separately (subsets of input/output, not added to the total).
+    const withBreakdown = JSON.stringify({
+      timestamp: "2026-12-18T11:00:31.000Z",
+      ordinal: 41,
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          last_token_usage: { input_tokens: 900, cached_input_tokens: 400, output_tokens: 150, reasoning_output_tokens: 25, total_tokens: 1050 },
+          model_context_window: 10000,
+        },
+      },
+    });
+    appendFileSync(file, withBreakdown + "\n");
+    expect(await reader.context?.(ref)).toMatchObject({
+      totalTokens: 1050,
+      maxTokens: 10000,
+      percentage: 11,
+      breakdown: { inputTokens: 900, outputTokens: 150, cachedInputTokens: 400, reasoningTokens: 25 },
+    });
+
+    // Compaction keeps the last usage until the next usage row; a lower row after compaction replaces it without stale fields.
+    appendFileSync(file, JSON.stringify({ timestamp: "2026-12-18T11:00:32.000Z", ordinal: 42, type: "compacted", payload: { message: "summary", window_id: "window-1" } }) + "\n");
+    expect(await reader.context?.(ref)).toMatchObject({ totalTokens: 1050, breakdown: { inputTokens: 900, cachedInputTokens: 400 } });
+    appendFileSync(
+      file,
+      JSON.stringify({ timestamp: "2026-12-18T11:00:33.000Z", ordinal: 43, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 300, output_tokens: 20, total_tokens: 320 }, model_context_window: 10000 } } }) + "\n",
+    );
+    const after = await reader.context?.(ref);
+    expect(after).toMatchObject({ totalTokens: 320, maxTokens: 10000, percentage: 3, breakdown: { inputTokens: 300, outputTokens: 20 } });
+    expect(after?.breakdown).not.toHaveProperty("cachedInputTokens");
+    expect(after?.breakdown).not.toHaveProperty("reasoningTokens");
+    expect((await reader.page(ref)).contextUsage).toEqual(after);
   });
 
 it("reads compressed .jsonl.zst rollouts with the same titles, parts and context usage as plain JSONL", async () => {

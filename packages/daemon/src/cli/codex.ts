@@ -18,6 +18,8 @@ import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
+  CODEX_HOOK_SCRIPT_NAME,
+  codexHookTrustStatus,
   expireCodexCard,
   initialCodexHookState,
   installCodexHooks,
@@ -621,6 +623,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       initialState: initialCodexHookState,
       reduce: reduceCodexHook,
       expireCard: expireCodexCard,
+      trustStatus: ({ hooksDir }) => codexHookTrustStatus(codexHome, join(hooksDir, CODEX_HOOK_SCRIPT_NAME)),
     },
     transcript: {
       available: !!codexHome,

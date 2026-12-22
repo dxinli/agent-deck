@@ -1013,6 +1013,7 @@ export default {
   "tui.transcript.images": "Images",
   "tui.statusStale": "Live status may be stale",
   "tui.statusStaleHint": "Hook events are not arriving, so Running and Needs input may be out of date. The terminal is unaffected.",
+  "tui.hookTrustPending": "Hooks need review: Codex is waiting for you to trust its hooks. Choose \"Trust all and continue\" in that prompt so Running and Needs input update. The terminal is unaffected.",
   "tui.permission.title": "Permission request",
   "tui.permission.answerInTerminal": "Answer in the terminal",
   "tui.state.running": "Running",
@@ -1027,6 +1028,10 @@ export default {
   // CLI capability gaps (GH-54): Claude-only controls hidden or disabled for a CLI whose support table lacks them.
   "tui.contextMeter.label": "Context {percent}%",
   "tui.contextMeter.title": "Context window: {used} of {max} tokens ({percent}%)",
+  "tui.contextMeter.input": "Input {tokens}",
+  "tui.contextMeter.output": "Output {tokens}",
+  "tui.contextMeter.cachedInput": "Cached input {tokens}",
+  "tui.contextMeter.reasoning": "Reasoning {tokens}",
   "tui.capabilityGaps": "Not available with {cli}",
   "tui.capabilityGap.accountSwitch": "Claude account switching",
   "tui.capabilityGap.configDialogs": "Claude configuration dialogs (MCP, plugins, skills)",
