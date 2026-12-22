@@ -71,6 +71,9 @@
   let filter = $state("");
   // Set when the CLI writes MCP config only in one scope: the add form replaces the scope picker with a note.
   let fixedScope = $state<ConfigScope>();
+  // CLI scope metadata (Pi: only user and project, with a project-trust note); absent: Claude's default scopes.
+  let scopes = $state<McpListResult["scopes"]>();
+  let scopeNotes = $state<McpListResult["scopeNotes"]>();
 
   // A slower older answer must not replace a newer one.
   let sent = 0;
@@ -84,6 +87,8 @@
       loadError = undefined;
       servers = r.servers;
       fixedScope = r.fixedScope;
+      scopes = r.scopes;
+      scopeNotes = r.scopeNotes;
       const w = r.servers.find((s) => s.name === waiting);
       if (w?.status === "connected") waiting = undefined;
     } catch (e) {
@@ -110,6 +115,8 @@
       adding = false;
       filter = "";
       fixedScope = undefined;
+      scopes = undefined;
+      scopeNotes = undefined;
       void load();
     });
   });
@@ -164,7 +171,12 @@
   /** Back to the whole list after Disable or Remove (a filter would show only part of it). */
   const toList = () => ((selected = undefined), (waiting = undefined), (filter = ""));
   const named = (type: "mcp.reconnect" | "mcp.clearAuth", name: string) => request({ type, cwd, name });
-  const toggle = (name: string, enabled: boolean) => request({ type: "mcp.toggle", cwd, name, enabled });
+  const toggle = (name: string, enabled: boolean) => {
+    // Only a CLI with scope metadata gets the scope field; Claude/Codex and older daemons keep the old request shape.
+    const scope = scopes ? servers.find((s) => s.name === name)?.scope : undefined;
+    const scoped = scope === "local" || scope === "user" || scope === "project";
+    return request({ type: "mcp.toggle", cwd, name, enabled, ...(scoped && { scope }) });
+  };
   const run: Record<McpAction, (name: string) => unknown> = {
     reconnect: (n) => act(n, "reconnect", () => named("mcp.reconnect", n), resultText.reconnect(n)),
     clearAuth: (n) => act(n, "clearAuth", () => named("mcp.clearAuth", n), resultText.clearAuth(n)),
@@ -289,10 +301,12 @@
     {#if !groups.length}<p class="py-6 text-center text-muted-foreground text-sm">{t("session.mcpDialog.noMatch")}</p>{/if}
     <div class="flex flex-col gap-4" data-testid="mcp-list">
       {#each groups as [scope, list] (scope)}
+        {@const groupNote = scopeNotes?.[scope as ConfigScope]}
         <div class="flex flex-col gap-px">
           <p class="my-1.5 px-3 text-[13px] text-muted-foreground leading-4" data-testid="mcp-scope">
             {(loc.locale, scopeLabel(scope))} ({list.length})
           </p>
+          {#if groupNote}<p class="mb-1.5 rounded-md bg-warning/10 px-3 py-2 text-sm" data-testid="mcp-scope-note">{groupNote}</p>{/if}
           {#each list as s (s.name)}
             <div
               role="button"
@@ -319,10 +333,11 @@
     {@render addButton()}
   {/if}
   {#if !loading && adding}
-    <AddServer onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} {fixedScope} />
+    <AddServer onSubmit={add} onBack={() => (adding = false)} onBusy={(b) => (formBusy = b)} {fixedScope} {scopes} {scopeNotes} />
   {/if}
   {#if !loading && !adding && current}
     {@const cur = current}
+    {@const detailNote = cur.scope ? (scopeNotes as Record<string, string | undefined> | undefined)?.[cur.scope] : undefined}
     <div class="flex flex-col items-start gap-3" data-testid="mcp-detail">
       <Button
         variant="ghost"
@@ -340,6 +355,7 @@
         <h3 class="min-w-0 truncate font-medium text-[15px]">{cur.name}</h3>
         <StatusBadge status={cur.status} />
       </div>
+      {#if detailNote}<p class="w-full rounded-md bg-warning/10 px-3 py-2 text-sm" data-testid="mcp-scope-note">{(loc.locale, detailNote)}</p>{/if}
       <div class="flex flex-wrap items-center gap-2">
         {#each actionsFor(cur, waiting === cur.name) as a (a)}
           <Button

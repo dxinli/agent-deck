@@ -1,5 +1,5 @@
 // MCP servers dialog logic, same behaviour as the Claude Code VS Code extension, own texts.
-import type { ConfigScope, McpAddConfig, McpServerInfo } from "@claude-ui/protocol";
+import type { ConfigScope, McpAddConfig, McpScopeOption, McpServerInfo } from "@claude-ui/protocol";
 /** The config capabilities an Engine may lack (Claude has none). */
 type ConfigCapabilities = { mcpScopes: ConfigScope[]; gaps: Partial<Record<"mcpAuth" | "mcpRemoveScope", string>> };
 import { t } from "./i18n.ts";
@@ -102,6 +102,27 @@ export const SCOPES = [
   { value: "project", get label() { return t("session.mcp.scopeOption.project"); }, get description() { return t("session.mcp.scopeOption.projectHint"); } },
 ] as const satisfies readonly { value: ConfigScope; label: string; description: string }[];
 export const projectScopeWarning = () => t("session.mcp.projectWarning");
+
+export type ScopeOption = { value: ConfigScope; label: string; description: string };
+
+/** The add form's scope choices: the CLI's own metadata when sent (Pi: user and project), else Claude's local/user/project. */
+export function scopeOptions(scopes?: readonly McpScopeOption[]): ScopeOption[] {
+  const defaults = () => SCOPES.map((o) => ({ value: o.value, label: o.label, description: o.description }));
+  if (!scopes) return defaults();
+  const out: ScopeOption[] = [];
+  for (const meta of scopes) {
+    const base = SCOPES.find((o) => o.value === meta.value);
+    if (!base) continue;
+    out.push({ value: meta.value, label: meta.label ?? base.label, description: meta.description ?? base.description });
+  }
+  return out.length ? out : defaults();
+}
+
+/** The note under a scope choice: the CLI's note when sent, else Claude's project warning for the project scope. */
+export function scopeNote(scope: string, notes?: Partial<Record<ConfigScope, string>>): string | undefined {
+  if (notes) return (notes as Record<string, string | undefined>)[scope];
+  return scope === "project" ? projectScopeWarning() : undefined;
+}
 
 export type AddForm = { name: string; transport: Transport; command: string; args: string; env: string; url: string; headers: string };
 

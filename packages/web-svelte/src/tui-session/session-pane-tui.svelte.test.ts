@@ -226,6 +226,13 @@ const CODEX_CAPABILITIES = {
 /** A Codex Session whose capability table asks the daemon to validate and quote pasted image paths. */
 const daemonPasteSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
 const codexSession: SessionInfo = { ...session, cli: "codex", capabilities: CODEX_CAPABILITIES };
+/** The Pi capability table: image paste attaches through this Session's Pi extension. */
+const PI_CAPABILITIES = {
+  ...TEST_CAPABILITIES,
+  imagePaste: { supported: true, daemonImageAttach: true as const },
+};
+const piPasteSession: SessionInfo = { ...session, cli: "pi", capabilities: PI_CAPABILITIES };
+const piGapSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...PI_CAPABILITIES, imagePaste: { supported: false, reason: "Pi image attach needs Pi >= 1.11.0 on this platform." } } };
 
 /** Fake client: records requests, answers tui.attach, tui.transcript and tui.context, drives the terminal.output listener.
  *  `context`: a fixed reply, a per-call reply function, or "unsupported" (an older daemon's unknown_type error). */
@@ -1232,6 +1239,45 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
   });
 
+  it("shares the tui.context result between the header and Transcript panel for a Pi Session and hides the meter without usage", async () => {
+    const usage = (totalTokens: number, percentage: number) => ({
+      totalTokens,
+      maxTokens: 10000,
+      percentage,
+      categories: [
+        { name: "Used", tokens: totalTokens, kind: "used" },
+        { name: "Free", tokens: 10000 - totalTokens, kind: "free" },
+      ],
+    });
+    const piSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...TEST_CAPABILITIES, contextMeter: { supported: true, contextMeterQuery: true as const } } };
+    const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
+    const panelMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
+    const contextSessionIds = (client: ReturnType<typeof fakeClient>) =>
+      (client.request as unknown as { mock: { calls: [{ type: string; sessionId?: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context").map((m) => m.sessionId);
+
+    // The transcript page carries an older value; the shared tui.context answer wins on both surfaces.
+    const transcript = { parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }], contextUsage: usage(1100, 11) };
+    const c = fakeClient(transcript, undefined, { contextUsage: usage(4200, 42) });
+    await render(c, "connected", true, { state: "idle" }, { s: piSession });
+    await flush();
+    expect(headerMeter()?.dataset.percent).toBe("42");
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(panelMeter()?.dataset.percent).toBe("42");
+    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
+    expect(contextSessionIds(c)).toEqual(["tui-s1"]);
+
+    // No trustworthy usage (the query answers empty): both surfaces hide the meter instead of showing zero.
+    const empty = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] }, undefined, {});
+    await render(empty, "connected", true, { state: "idle" }, { s: { ...piSession, id: "tui-s2" } });
+    await settle();
+    await flush();
+    expect(headerMeter()).toBeNull();
+    expect(panelMeter()).toBeNull();
+    expect(contextSessionIds(empty)).toEqual(["tui-s2"]);
+  });
+
   it("shows no header context meter when the CLI capability table lacks contextMeter", async () => {
     const c = fakeClient({
       parts: [],
@@ -1626,6 +1672,55 @@ describe("Codex image paste attaches through the daemon", () => {
     expect(onUpload).toHaveBeenCalledTimes(1);
     expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
     expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("too large");
+  });
+});
+
+describe("Pi image paste attaches through the daemon bridge", () => {
+  const file = (name = "shot.png") => new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
+  const event = (type: "paste" | "drop", f: File) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { files: [f] } });
+    Object.defineProperty(e, "dataTransfer", { value: { files: [f], types: ["Files"] } });
+    return e;
+  };
+  const pane = () => el.querySelector<HTMLElement>('[data-testid="terminal-view"]')!;
+
+  it.each(["paste", "drop"] as const)("a Pi session %s asks the daemon to attach the uploaded image instead of typing its path", async (kind) => {
+    const onUpload = vi.fn(async () => `/uploads/session-1/${kind}.png`);
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => ({}) });
+    await render(c, "connected", true, { state: "running" }, { s: piPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event(kind, file(`${kind}.png`))));
+    await flush();
+    expect(onUpload).toHaveBeenCalledWith(expect.objectContaining({ name: `${kind}.png` }));
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: `/uploads/session-1/${kind}.png` });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")).toBeFalsy();
+  });
+
+  it("a Pi session shows the daemon's validation error without sending terminal input", async () => {
+    const onUpload = vi.fn(async () => "/uploads/session-1/anim.png");
+    const c = fakeClient({ parts: [] }, undefined, undefined, { imagePaste: () => Promise.reject(new Error("Pi can only attach PNG, JPEG, GIF or WebP images: fake.png")) });
+    await render(c, "connected", true, { state: "running" }, { s: piPasteSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file("fake.png"))));
+    await flush();
+    expect(c.sent()).toContainEqual({ type: "tui.imagePaste", sessionId: "tui-s1", path: "/uploads/session-1/anim.png" });
+    expect(c.sent().some((m) => m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector("[data-testid=tui-session-error]")?.textContent).toContain("Pi can only attach PNG, JPEG, GIF or WebP images");
+  });
+
+  it("a Pi session with the imagePaste capability gap blocks paste/drop and shows the gap reason", async () => {
+    const onUpload = vi.fn(async () => "/uploads/session-1/shot.png");
+    const c = fakeClient();
+    await render(c, "connected", true, { state: "running" }, { s: piGapSession, onUpload });
+    await flush();
+    await act(async () => pane().dispatchEvent(event("paste", file())));
+    await act(async () => pane().dispatchEvent(event("drop", file("dropped.png"))));
+    await flush();
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(c.sent().some((m) => m.type === "tui.imagePaste" || m.type === "terminal.input")).toBe(false);
+    expect(el.querySelector('[data-testid="cli-gap-imagePaste"]')?.textContent).toContain("Pi image attach needs Pi >= 1.11.0 on this platform.");
   });
 });
 

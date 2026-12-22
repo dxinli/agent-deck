@@ -380,10 +380,10 @@ class PiConverter {
     }
   }
 
-  /** Context usage derived from the last assistant usage and Pi's model window config. */
-  contextFromTranscript(windowOf?: (provider: string | undefined, model: string | undefined) => number | undefined): ContextUsage | undefined {
+  /** Context usage derived from the last assistant usage and the model's context window (sync config or async catalog). */
+  async contextFromTranscript(windowOf?: PiModelWindowOf): Promise<ContextUsage | undefined> {
     if (!this.lastUsage) return undefined;
-    const window = windowOf?.(this.lastUsage.provider, this.lastUsage.model);
+    const window = await windowOf?.(this.lastUsage.provider, this.lastUsage.model);
     return piUsageContext(this.lastUsage.usage, window);
   }
 }
@@ -565,11 +565,14 @@ export async function readPiMeta(file: string): Promise<PiTranscriptMeta | undef
   };
 }
 
+/** Pi model context-window lookup: precise models.json/models-store.json first, then async built-in catalog fallback. */
+export type PiModelWindowOf = (provider: string | undefined, model: string | undefined) => number | undefined | Promise<number | undefined>;
+
 export type PiTranscriptReaderOptions = {
-  /** Extension-reported context usage (freshest while Pi runs); falls back to transcript usage when absent. */
+  /** Settled extension-reported context usage (in-memory/sidecar); falls back to transcript usage when absent. */
   contextOf?: (cliSessionId: string) => ContextUsage | undefined;
-  /** Pi's model window lookup from its models.json / models-store.json (fallback context usage). */
-  modelWindowOf?: (provider: string | undefined, model: string | undefined) => number | undefined;
+  /** Pi's model window lookup (models.json/models-store.json, then Pi's --list-models catalog). */
+  modelWindowOf?: PiModelWindowOf;
 };
 
 type Entry = { stamp: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage };
@@ -633,7 +636,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string): Promise<Entry> => {
     const window = new PartWindow();
     const converter = await convertBranch(ref.file, window, false);
-    const contextUsage = converter.contextFromTranscript(opts.modelWindowOf);
+    // A settled extension value (memory/sidecar) wins; only read the transcript fallback when it is absent.
+    const settled = opts.contextOf?.(ref.id);
+    const contextUsage = settled ?? (await converter.contextFromTranscript(opts.modelWindowOf));
     return {
       stamp,
       window,
@@ -770,6 +775,35 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       else cache.delete(file);
     },
   };
+}
+
+/** Parses one human-readable token count from Pi's `--list-models` table (`200K`, `1M`, `1.0M`; 1000-based) or a raw integer. */
+export function parsePiTokenCount(text: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)([KkMm]?)$/.exec(text.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const unit = m[2]?.toLowerCase();
+  const value = Math.round(n * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1));
+  return value > 0 ? value : undefined;
+}
+
+/** Parses the `provider model context max-out thinking images` table printed by `pi --offline --list-models`. */
+export function parsePiListModels(output: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cols = line.split(/\s+/);
+    if (cols.length < 3) continue;
+    const [provider, model, context] = cols;
+    if (!provider || !model) continue;
+    if (provider.toLowerCase() === "provider" && model.toLowerCase() === "model") continue;
+    const window = parsePiTokenCount(context!);
+    if (window === undefined) continue;
+    out.set(`${provider}/${model}`, window);
+  }
+  return out;
 }
 
 /** Reads a Pi model context window map from `models.json` and `models-store.json` (provider/id -> contextWindow). */

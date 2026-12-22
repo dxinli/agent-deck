@@ -5,13 +5,16 @@
 // events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from the last entry's parentId
 // chain) and exposes the capability table. It never uses Pi's non-TUI drivers (`--mode rpc`/`--mode json`/SDK).
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import type { ContextUsage } from "@claude-ui/protocol";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
+import { inspectPromptImageFile, shellQuote } from "../codex-images.ts";
 import { PI_MIN_VERSION, PI_MISSING_HINT, findPiBin, piAgentDir, piBin } from "../pi-bin.ts";
+import { createPiContextStore } from "../pi-context-store.ts";
 import {
   createPiTranscriptReader,
+  parsePiListModels,
   piSessionHeader,
   readPiMeta,
   readPiModelWindows,
@@ -53,15 +56,20 @@ export type PiAdapterOptions = {
   sessionDir?: string;
   /** Test seam: the `--version` runner; default spawns `<bin> --version`. */
   versionRun?: (bin: string) => Promise<CliVersionRun>;
-  /** Test seam: the live Pi process probe; default is the read-only Linux `/proc` probe at `procRoot`. */
+/** Test seam: the live Pi process probe; default is the read-only Linux `/proc` probe at `procRoot`. */
   holderProbe?: PiHolderProbe;
   /** Test seam: the process filesystem root for the default probe; default `/proc`. */
   procRoot?: string;
+  /** Test seam: the `--offline --list-models` runner; default spawns `<bin>` in an isolated agent dir. */
+  listModelsRun?: (bin: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CliVersionRun>;
+  /** Daemon-owned context sidecar file keyed by CLI Session ID; undefined: memory only (direct adapter tests). */
+  contextFile?: string;
   now?: () => number;
 };
 
 /** Pi session IDs accept letters, numbers, `.`, `_`, `-` and must start/end with a letter or number. */
 const PI_SESSION_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,198}[A-Za-z0-9])?$/;
+const PI_LIST_MODELS_TIMEOUT_MS = 10_000;
 
 const parseSemver = (v: string): { nums: [number, number, number]; pre: boolean } | undefined => {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
@@ -80,15 +88,17 @@ export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean 
   return !a.pre;
 };
 
-/** The adapter's fixed capability table (ADR-0014): Pi supports every capability except the documented gaps.
- *  `continueInTui` is replaced per adapter from the live-holder probe's platform availability. */
+/** The adapter's fixed capability table (ADR-0014): Pi supports every capability except the documented gaps. `imagePaste` is
+ *  the per-session extension `input` transform scoped to the Session's own uploads folder, supported on the Pi >= 1.11.0
+ *  baseline (preflight refuses older versions). `continueInTui` is replaced per adapter from the live-holder probe's
+ *  platform availability. */
 const BASE_CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
   continueInTui: { supported: false, reason: "Pi has no session lock or live-holder signal, so claude-ui cannot tell when another pi process holds a session file." },
   subagents: { supported: false, reason: "Pi core has no subagent feature." },
   accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; claude-ui does not switch Pi accounts." },
-  imagePaste: { supported: false, reason: "Pi attaches images from the system clipboard only; a path typed into the terminal stays plain text." },
+  imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: false },
   contextMeter: { supported: true, contextMeterQuery: true },
 };
@@ -153,10 +163,12 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     ...BASE_CAPABILITIES,
     continueInTui: holderProbe.supported ? { supported: true } : { supported: false, reason: PI_CONTINUE_GAP },
   };
+  const listModelsRun = o.listModelsRun ?? ((bin: string, args: string[], runEnv?: NodeJS.ProcessEnv) => runBinary(bin, args, PI_LIST_MODELS_TIMEOUT_MS, runEnv));
   const headerCache = new Map<string, { mtimeMs: number; size: number; header: ReturnType<typeof piSessionHeader> }>();
   const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
-  const contextCache = new Map<string, ContextUsage>();
+  const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
   let modelWindowsCache: { key: string; map: Map<string, number> } | undefined;
+  let builtinModelsCache: { bin: string; promise: Promise<Map<string, number>> } | undefined;
 
   const resolveBinary = (): { bin: string } | CliFailure => {
     try {
@@ -272,9 +284,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     return map;
   };
 
-  const modelWindowOf = (provider: string | undefined, model: string | undefined): number | undefined => {
-    if (!model) return undefined;
-    const map = modelWindows();
+  const modelWindowIn = (map: Map<string, number>, provider: string | undefined, model: string): number | undefined => {
     if (provider) {
       const hit = map.get(`${provider}/${model}`);
       if (hit) return hit;
@@ -283,8 +293,46 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     return undefined;
   };
 
+  /** Pi's own built-in model catalog through `pi --offline --list-models`, cached once per binary. The CLI runs with a
+   *  throwaway `PI_CODING_AGENT_DIR` so it neither reads nor writes the user's Pi state (C5); custom models still come
+   *  from models.json/models-store.json above. */
+  const builtinModelWindows = (bin: string): Promise<Map<string, number>> => {
+    if (builtinModelsCache?.bin === bin) return builtinModelsCache.promise;
+    const promise = (async () => {
+      let isolatedDir: string | undefined;
+      try {
+        isolatedDir = mkdtempSync(join(tmpdir(), "claude-ui-pi-models-"));
+        const res = await listModelsRun(bin, ["--offline", "--list-models"], {
+          PI_CODING_AGENT_DIR: isolatedDir,
+          PI_CODING_AGENT_SESSION_DIR: join(isolatedDir, "sessions"),
+        });
+        return res.status === 0 ? parsePiListModels(res.stdout) : new Map<string, number>();
+      } catch {
+        return new Map<string, number>();
+      } finally {
+        if (isolatedDir) {
+          try {
+            rmSync(isolatedDir, { recursive: true, force: true });
+          } catch {}
+        }
+      }
+    })();
+    builtinModelsCache = { bin, promise };
+    return promise;
+  };
+
+  const modelWindowOf = async (provider: string | undefined, model: string | undefined): Promise<number | undefined> => {
+    if (!model) return undefined;
+    // Precise user-configured windows (models.json / models-store.json) always win over the built-in CLI catalog.
+    const custom = modelWindowIn(modelWindows(), provider, model);
+    if (custom !== undefined) return custom;
+    const resolved = resolveBinary();
+    if ("code" in resolved) return undefined;
+    return modelWindowIn(await builtinModelWindows(resolved.bin), provider, model);
+  };
+
   const reader = createPiTranscriptReader({
-    contextOf: (id) => contextCache.get(id),
+    contextOf: (id) => contextStore.get(id),
     modelWindowOf,
   });
 
@@ -449,15 +497,21 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   };
 
   const hooks: CliHooksAdapter = {
-    install: ({ sessionId, token, baseUrl, hooksDir }): CliHookInstallation => {
-      const { settingsFile } = installPiHookExtension({ sessionId, token, baseUrl, hooksDir });
+    install: ({ sessionId, token, baseUrl, hooksDir, uploadDir }): CliHookInstallation => {
+      const { settingsFile } = installPiHookExtension({
+        sessionId,
+        token,
+        baseUrl,
+        hooksDir,
+        ...(uploadDir !== undefined && { uploadDir }),
+      });
       return { ok: true, settingsFile };
     },
     remove: (hooksDir, sessionId) => removePiHookExtension(hooksDir, sessionId),
     sweep: (hooksDir, keep) => sweepPiHookExtensions(hooksDir, keep),
     parse: (payload) => {
       const ctxUpdate = piContextUsageFromHook(payload);
-      if (ctxUpdate) contextCache.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
+      if (ctxUpdate) contextStore.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
       return parsePiHook(payload);
     },
     initialState: initialPiHookState,
@@ -534,5 +588,10 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     },
     liveHolders: () => holders(),
     findImage: () => undefined,
+    attachImage: (path) => {
+      const checked = inspectPromptImageFile(path, { label: "Pi" });
+      if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
+      return { input: `${shellQuote(path as string)} ` };
+    },
   };
 }

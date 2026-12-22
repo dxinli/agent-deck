@@ -1,9 +1,9 @@
 // @module-tag user-visible
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPiTranscriptReader, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
+import { createPiTranscriptReader, parsePiListModels, piTitleFromText, readPiMeta, readPiModelWindows } from "../src/pi-transcript.ts";
 
 const dirs: string[] = [];
 const tempFile = (lines: string[]): string => {
@@ -21,7 +21,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 const entry = (o: Record<string, unknown>) => JSON.stringify(o);
 
-function sessionLines(o: { withName?: boolean } = {}) {
+function sessionLines(o: { withName?: boolean; laterImage?: boolean } = {}) {
   const lines = [
     entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
     entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
@@ -66,7 +66,15 @@ function sessionLines(o: { withName?: boolean } = {}) {
     entry({ type: "message", id: "aAbandoned", parentId: "uAbandoned", timestamp: "2026-12-22T00:00:05.000Z", message: { role: "assistant", content: [{ type: "text", text: "Abandoned answer" }], stopReason: "stop", timestamp: 6 } }),
     // Active branch continues through compaction and a user message, then fails.
     entry({ type: "compaction", id: "c1", parentId: "tr1", timestamp: "2026-12-22T00:00:06.000Z", summary: "Earlier work", firstKeptEntryId: "tr1" }),
-    entry({ type: "message", id: "u2", parentId: "c1", timestamp: "2026-12-22T00:00:07.000Z", message: { role: "user", content: "Branch B follow-up", timestamp: 7 } }),
+    entry({
+      type: "message",
+      id: "u2",
+      parentId: "c1",
+      timestamp: "2026-12-22T00:00:07.000Z",
+      message: o.laterImage
+        ? { role: "user", content: [{ type: "text", text: "Follow-up screenshot" }, { type: "image", data: PNG, mimeType: "image/png" }], timestamp: 7 }
+        : { role: "user", content: "Branch B follow-up", timestamp: 7 },
+    }),
     entry({
       type: "message",
       id: "a2",
@@ -119,6 +127,18 @@ describe("Pi transcript reader", () => {
     expect(media).toEqual({ mime: "image/png", base64: PNG });
   });
 
+  it("keeps a later pasted image in the transcript readable through the read-only media seam", async () => {
+    const file = tempFile(sessionLines({ laterImage: true }));
+    const original = readFileSync(file);
+    const reader = createPiTranscriptReader({ modelWindowOf: () => 100000 });
+    const page = await reader.page({ file, id: "sess-1", cwd: "/work/app" });
+    const later = page.parts.find((p) => p.type === "user_text" && p.text === "Follow-up screenshot");
+    expect(later).toMatchObject({ type: "user_text", images: [`data:image/png;base64,${PNG}`] });
+    expect(await reader.media({ file, id: "sess-1", cwd: "/work/app" }, later!.id, 0)).toEqual({ mime: "image/png", base64: PNG });
+    // Reading the transcript and its media never rewrites the Pi session JSONL (C5).
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+
   it("prefers the session_info name as the title and reports metadata for the session list", async () => {
     const file = tempFile(sessionLines({ withName: true }));
     const meta = await readPiMeta(file);
@@ -126,6 +146,19 @@ describe("Pi transcript reader", () => {
     const reader = createPiTranscriptReader();
     expect(await reader.title({ file, id: "sess-1", cwd: "/work/app" })).toBe("Named Session");
     expect((await reader.page({ file, id: "sess-1", cwd: "/work/app" })).title).toBe("Named Session");
+  });
+
+  it("awaits an async built-in model window resolver and leaves the meter hidden when the model is unresolved", async () => {
+    const file = tempFile(sessionLines());
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader({ modelWindowOf: async (_p, model) => (model === "mock-1" ? 200_000 : undefined) });
+    const page = await reader.page(ref);
+    expect(page.contextUsage).toMatchObject({ totalTokens: 18, maxTokens: 200_000, percentage: 0 });
+    expect((await reader.context!(ref))?.maxTokens).toBe(200_000);
+
+    const unresolved = createPiTranscriptReader({ modelWindowOf: async () => undefined });
+    expect((await unresolved.page(ref)).contextUsage).toBeUndefined();
+    expect(await unresolved.context!(ref)).toBeUndefined();
   });
 
   it("degrades a truncated trailing line and external context overrides", async () => {
@@ -153,5 +186,25 @@ describe("Pi transcript reader", () => {
     const map = readPiModelWindows([a, b]);
     expect(map.get("mock/mock-1")).toBe(100000);
     expect(map.get("vendor/big")).toBe(1048576);
+  });
+
+  it("parses Pi's --list-models table into provider/model context windows", () => {
+    const table = [
+      "provider              model                      context  max-out  thinking  images",
+      "anthropic             claude-haiku-4-5           200K     64K      yes       yes",
+      "anthropic             claude-sonnet-5-6          1M       128K     yes       yes",
+      "qianwen               deepseek-v4.1-flash-1214   1.0M     384K     yes       yes",
+      "xiaomi-token-plan-cn  mimo-v2.6-flash            131.1K   131.1K   yes       yes",
+      "custom                raw                        32768    4096     no        no",
+      "",
+      'No models matching "zzz"',
+    ].join("\n");
+    const map = parsePiListModels(table);
+    expect(map.get("anthropic/claude-haiku-4-5")).toBe(200_000);
+    expect(map.get("anthropic/claude-sonnet-5-6")).toBe(1_000_000);
+    expect(map.get("qianwen/deepseek-v4.1-flash-1214")).toBe(1_000_000);
+    expect(map.get("xiaomi-token-plan-cn/mimo-v2.6-flash")).toBe(131_100);
+    expect(map.get("custom/raw")).toBe(32768);
+    expect(map.size).toBe(5);
   });
 });
