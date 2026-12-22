@@ -13,7 +13,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
-import { codexImageBases, findCodexPromptImage } from "../codex-images.ts";
+import { codexAttachmentInput, codexImageBases, findCodexPromptImage } from "../codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
@@ -113,6 +113,7 @@ export const meetsCodexBaseline = (version: string, min = CODEX_MIN_VERSION): bo
 const CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
   commitMessage: { supported: true, commitMessageModelAliases: false },
+  imagePaste: { supported: true, imagePasteAttach: "daemon" },
 };
 
 /** The first line of a file, read incrementally (session_meta lines can be large). */
@@ -669,6 +670,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       const file = fileInCwd(cwd, cliSessionId)?.file;
       return file ? findCodexPromptImage(file, n, imageBases) : undefined;
     },
+    attachImage: (path) => codexAttachmentInput(path),
     discover,
   };
 }

@@ -116,6 +116,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tui.delete": HUB,
   "tui.transcript": HUB,
   "tui.image": HUB,
+  "tui.imagePaste": HUB,
   "tui.transcriptMedia": HUB,
   "git.status": PATH,
   "git.refs": PATH,

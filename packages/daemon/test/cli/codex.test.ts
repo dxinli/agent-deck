@@ -1,6 +1,6 @@
 // @module-tag contract
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,6 +34,7 @@ afterEach(async () => {
 const ID = "aaaaaaaa-1111-2222-3333-444444444444";
 const ID2 = "bbbbbbbb-1111-2222-3333-444444444444";
 const CHILD = "cccccccc-1111-2222-3333-444444444444";
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 const ok = (stdout: string): Promise<CliVersionRun> => Promise.resolve({ status: 0, stdout, stderr: "" });
 
@@ -361,5 +362,45 @@ describe("Codex rollouts, titles and holders", () => {
     expect(adapter.findImage(cwd, ID, 3)).toBeUndefined();
     expect(adapter.findImage(cwd, ID, 4)).toBeUndefined();
     expect(adapter.findImage(cwd, ID2, 1)).toBeUndefined();
+  });
+
+  it("prepares an uploaded image path for Codex with shell quoting and refuses unsupported files", () => {
+    const dir = temp("codex-attach-");
+    const plain = join(dir, "shot.png");
+    const spaced = join(dir, "Screenshot 2026 'x'.png");
+    const jpeg = join(dir, "photo.jpeg");
+    const gif = join(dir, "anim.gif");
+    const webp = join(dir, "photo.webp");
+    const linked = join(dir, "link.png");
+    writeFileSync(plain, PNG_BYTES);
+    writeFileSync(spaced, PNG_BYTES);
+    writeFileSync(jpeg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
+    writeFileSync(gif, Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;", "latin1"));
+    writeFileSync(webp, Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]));
+    try {
+      symlinkSync(plain, linked);
+    } catch {}
+    const text = join(dir, "notes.txt");
+    const bmp = join(dir, "image.bmp");
+    const fake = join(dir, "fake.png");
+    writeFileSync(text, "not an image");
+    writeFileSync(bmp, PNG_BYTES);
+    writeFileSync(fake, "not an image");
+    const adapter = createCodexAdapter({ codexHome: temp("codex-home-") });
+    const attach = adapter.attachImage!;
+    // Codex's TUI parses shell-style quotes; always quoting handles spaces and quotes (verified against real 0.179.0).
+    expect(attach(plain)).toEqual({ input: `'${plain}' ` });
+    expect(attach(spaced)).toEqual({ input: `'${spaced.replaceAll("'", "'\\''")}' ` });
+    expect(attach(jpeg)).toEqual({ input: `'${jpeg}' ` });
+    expect(attach(gif)).toEqual({ input: `'${gif}' ` });
+    expect(attach(webp)).toEqual({ input: `'${webp}' ` });
+    for (const bad of [text, bmp, fake, linked]) {
+      const out = attach(bad);
+      expect(out).toMatchObject({ code: "image_unsupported" });
+      expect("message" in out && out.message).toMatch(/PNG, JPEG, GIF or WebP|image/i);
+    }
+    expect(attach(join(dir, "missing.png"))).toMatchObject({ code: "image_unsupported" });
+    expect(attach("relative.png")).toMatchObject({ code: "bad_request" });
+    expect(attach(join(dir, "line\nbreak.png"))).toMatchObject({ code: "bad_request" });
   });
 });

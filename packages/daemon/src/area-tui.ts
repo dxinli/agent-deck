@@ -95,6 +95,12 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
         return r.fail("not_found", `no image ${msg.n} for TUI session ${msg.sessionId}`);
       }
     },
+    /** Attach an uploaded image to the running CLI prompt: the adapter validates/formats the path and the manager
+     *  writes it; a failure leaves the prompt text untouched. */
+    "tui.imagePaste": async (msg, r) => {
+      const failed = tui.attachImage(msg.sessionId, msg.path);
+      return failed ? r.fail(failed.code, failed.message) : r.reply({});
+    },
     /** A transcript image a page omitted: the full payload from the transcript file, served through `/media` like fs.media. */
     "tui.transcriptMedia": async (msg, r) => {
       const found = await tui.transcriptMedia(msg.sessionId, msg.partId, msg.index, msg.cwd);

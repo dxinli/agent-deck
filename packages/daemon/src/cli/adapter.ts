@@ -300,4 +300,8 @@ export type CliAdapter = {
   liveHolders(): Map<string, CliHolder>;
   /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder). */
   findImage(cwd: string, cliSessionId: string, n: number): { path: string; root: string } | undefined;
+  /** Validates an uploaded image (`fs.upload` path) and returns the terminal input that attaches it to the CLI prompt
+   *  (`tui.imagePaste`), or a failure; nothing is written until this returns an input. Optional: absent means the pane
+   *  types the uploaded path itself (legacy/older behavior). */
+  attachImage?(path: string): { input: string } | CliFailure;
 };

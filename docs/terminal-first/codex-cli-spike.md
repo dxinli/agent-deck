@@ -1,6 +1,6 @@
 # Codex CLI 接入事实调查（Spike）
 
-> 状态：完成 · 2026-12-18 · 真实 `codex-cli 0.179.0`（Linux/WSL）· 无生产代码改动  
+> 状态：完成 · 2026-12-18（§7 图片粘贴验证 2026-12-22，GH-73）· 真实 `codex-cli 0.179.0`（Linux/WSL）· 调查阶段未改生产代码  
 > 方法：每次探测都设置隔离 `CODEX_HOME=/tmp/ccspike/codex-home` 与独立 tmux socket；用本地 mock Responses API 驱动真实 `codex` TUI 的 turn、工具调用、审批、中断、压缩和子代理。用户 `~/.codex` 只读，未改动；下文路径、UUID 已脱敏。  
 > 术语按 ADR-0012：CLI / CLI Session ID / Hook Event / Session State / Needs input / Permission Card / Continue in TUI。
 
@@ -167,3 +167,14 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 - 基线：`codex --version` → `codex-cli 0.179.0`；`codex features list | grep hooks` → `hooks stable true`。隔离 home 未写 `[features] hooks=true` 也能用；`multi_agent_v2 stable false`（默认关闭），旧 `multi_agent deprecated true` 且 `spawn_agent` 实际可用（child `multi_agent_version:"v1"`）。更低版本的下限未验证（旧事实来自 0.176.0-alpha.10），适配器版本检查建议以 `>= 0.179.0` 为基线并解析 `codex-cli <semver>`，必要时再校验 `hooks` stage。
 - 0.179 新增后台 shared daemon、app-server、SQLite state/threads、rollout 压缩/迁移等；本调查全部加 `--no-daemon`。生产是否加 `--no-daemon`、共享 daemon 对锁/rollout/多会话的影响未测（risk）。
 - 需要调整后续范围的点：① 零侵入 hooks 注入不成立，先定注入策略；② 无 `Notification`/HTTP hook；③ 新会话 ID 启动期只在锁文件名、`SessionStart` 在首 prompt、`/clear` 换 ID；④ 权限请求无 rollout 持久化/无答复 hook；⑤ 子代理 child rollout 混在 sessions 目录且 `session_meta.session_id` 指向父，扫描/外部列表必须过滤；⑥ rollout 格式/存储正在演进（paginated、压缩、迁移），reader 要按 0.179.0 fixture 容错并用隔离真实会话录制 fixtures。
+
+## 7. 图片粘贴/拖放验证（GH-73）
+
+> 2026-12-22 · 真实 `codex-cli 0.179.0` · 隔离 `CODEX_HOME=/tmp/...`（不读写用户 `~/.codex`）· 假 `OPENAI_API_KEY` + 本地 mock Responses API（返回 500，只记录请求与 rollout）· tmux 运行 `codex --no-daemon --no-alt-screen`。
+
+- **路径输入会附加图片**：在 composer 输入本地图片绝对路径即被 Codex 识别并立即显示 `[Image #1]`（无需回车或尾部空格）。输入 `/tmp/codex-clipboard-*` 之外的绝对路径同样有效：提交后 Codex 把文件复制到自己的 `codex-clipboard-<随机>.png`（0600），rollout 的 `response_item` 记录 `<image name=[Image #1] path="/tmp/codex-clipboard-<随机>.png">` + `input_image` data URL，`item_completed` 记录 `local_image` 同路径；模型请求 `input` 也包含该 `input_image`。因此 **不需要** 实现剪贴板桥（Codex 自己的 `ctrl+alt+v` Paste image 快捷键未使用）。
+- **带空格/特殊字符路径**：无引号路径含空格不会被识别（保持普通文本）；shell 风格的引号/转义有效——双引号 `"/tmp/a b/x.png"`、单引号 `'/tmp/a b/x.png'`、反斜杠转义、`file:///...` URL 都转为 `[Image #1]`；带 `'` / `"` 的路径经单引号转义（`'it'\''s.png'`）或双引号转义也可识别。适配器因此总是输出 POSIX 单引号转义的路径 token + 空格。
+- **多个图片**：依次输入两个路径（各自带尾随空格）得到 `[Image #1] [Image #2]`。注意 Codex 的 marker 编号按单条 prompt 从 `#1` 开始（两次独立提交的单图 prompt 都记录 `[Image #1]`），rollout 里不同 turn 复用同一编号；现有 `findCodexPromptImage` 按最新 `[Image #N]` wrapper 解析（预览早期 turn 的 marker 可能指向最新图片，属既有共享查找的边界，改动需把 turn/part 上下文带进查询）。
+- **非图片**：普通文本文件路径及内容是文本的伪装 `.png` 都保持文本输入，不出现 marker；适配器在写入终端前校验扩展名与 PNG/JPEG/GIF/WebP 文件头，失败返回 `image_unsupported` 且不写终端（prompt 文本不变）。
+- **预览**：对探测会话的真实 rollout 调用共享 `findCodexPromptImage(file, 1, ["/tmp"])` 返回 `{ path: "/tmp/codex-clipboard-…png", root: "/tmp" }`；rollout 尚未写入（未提交的输入行 marker）时无映射，`tui.image` 为 `not_found`，UI 不显示预览也不报错。
+- **未验证**：真实浏览器拖放事件到完整 claude-ui daemon、真实模型回复（mock API 只验证到 rollout/请求 payload）。Web 端 drop 与 paste 共用同一 `fs.upload` + `tui.imagePaste` 路径，组件测试覆盖两种事件。

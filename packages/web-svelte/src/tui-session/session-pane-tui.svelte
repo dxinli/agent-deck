@@ -40,7 +40,7 @@
     active: boolean;
     /** On screen; defaults to `active`. A split's other pane is visible without being focused (R12). */
     visible?: boolean;
-    /** Uploads a pasted/dropped file and answers its local path (the pane sends the path into the terminal). */
+    /** Uploads a pasted/dropped file and answers its local path (the pane types it, or asks the daemon to attach it). */
     onUpload?: (file: File) => Promise<string>;
     /** The header's session menu action (lifecycle only; absent on an external row). */
     onHeaderAction?: (a: SessionAction) => void;
@@ -123,6 +123,8 @@
   const imageSrc = (n: number) => client.request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n }).then((r) => r.url, () => undefined);
   /** GH-54: image paste (`[Image #N]` and pasted files) is a Claude-only capability; a CLI whose table lacks it gets neither. */
   const imagePasteGap = $derived(gapReason(s.capabilities, "imagePaste"));
+  /** The capability says the daemon validates/formats the uploaded image (`tui.imagePaste`); absent: legacy path typing. */
+  const daemonImageAttach = $derived(s.capabilities?.imagePaste?.imagePasteAttach === "daemon");
   const onImagePreview = $derived(imagePasteGap ? undefined : imageSrc);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
@@ -131,15 +133,19 @@
         (e: Error) => e.message !== "disconnected" && (error = e.message),
       );
   };
-  /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then its LOCAL PATH is typed into the
-   *  terminal input as a Claude Code file reference. The screen is never parsed (C2): the path is the browser's own data. */
+  /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then either the daemon attaches the
+   *  uploaded path for this CLI (`tui.imagePaste`: validate/quote, writing nothing on failure) or its LOCAL PATH is
+   *  typed into the terminal input as a file reference. The screen is never parsed (C2): the path is the browser's own data. */
   const attachFiles = async (files: File[]) => {
     if (imagePasteGap) return; // GH-54: a CLI without image paste takes no pasted/dropped files
     if (!onUpload || !files.length || !running || status !== "connected") return;
     for (const file of files) {
       try {
         const path = await onUpload(file);
-        sendInput(`${path} `);
+        if (daemonImageAttach) {
+          await client.request({ type: "tui.imagePaste", sessionId: s.id, path });
+          error = undefined;
+        } else sendInput(`${path} `);
       } catch (e) {
         error = (e as Error).message;
       }
