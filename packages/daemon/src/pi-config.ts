@@ -20,6 +20,7 @@ import type {
   SkillsResult,
 } from "@claude-ui/protocol";
 import { PI_MISSING_HINT, piAgentDir, piBin } from "./pi-bin.ts";
+import { resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
 import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
 
 export type PiRunResult = { code: number; stdout: string; stderr: string };
@@ -220,6 +221,7 @@ const toolsOf = (raw: unknown): McpServerInfo["tools"] => {
 export function createPiConfig(o: { agentDir?: string; home?: string; runner?: PiRunner; onChanged: (kind: ConfigKind, cwd: string) => void }) {
   const run = o.runner ?? runPiCli;
   const agentDir = o.agentDir ?? piAgentDir(process.env);
+  const packageContext = (cwd: string): PiPackageContext => ({ agentDir, cwd, ...(o.home && { home: o.home }) });
 
   const runRaw = async (args: string[], cwd: string, timeoutMs = CLI_TIMEOUT_MS): Promise<PiRunResult> => {
     try {
@@ -384,21 +386,16 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
           }
         }
       };
-      const packages = (pkgList: unknown) => {
-        if (!Array.isArray(pkgList)) return;
-        for (const item of pkgList) {
-          if (typeof item !== "string") continue;
-          const raw = item.trim();
-          if (!raw || /^(npm:|git:|https?:|ssh:)/i.test(raw)) continue;
-          const dir = raw.startsWith("~/") ? join(home, raw.slice(2)) : raw.startsWith("/") ? raw : resolve(base, raw);
-          if (!existsSync(dir)) continue;
+      const packages = (file: string, scope: "user" | "project") => {
+        for (const pkg of resolvePiSettingsPackages(file, scope, packageContext(cwd))) {
+          const dir = pkg.dir;
+          if (!dir || !existsSync(dir)) continue;
           try {
             if (!statSync(dir).isDirectory()) continue;
           } catch {
             continue;
           }
-          const manifest = readJsonFile(join(dir, "package.json"));
-          const pi = isObj(manifest?.pi) ? manifest.pi : undefined;
+          const pi = pkg.manifest?.pi;
           const pick = (declared: unknown, fallback: string): string[] => {
             if (Array.isArray(declared)) return declared.filter((x): x is string => typeof x === "string").map((x) => resolve(dir, x.replace(/^!/, "").replace(/^\+/, "")));
             return [join(dir, fallback)];
@@ -419,7 +416,7 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
       };
       scan(doc?.skills, "skills");
       scan(doc?.prompts, "prompts");
-      packages(doc?.packages);
+      packages(file, source === "project" ? "project" : "user");
       return { dirs, promptRows: prompts };
     };
     // Project `.agents/skills` directories from the working directory up to the repository root (or `/`).
@@ -459,21 +456,24 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
     const done = (): PluginWriteResult => ({ reload: { reloaded: 0, failed: [], errorCount: 0 } });
     const globalSettings = () => join(agentDir, "settings.json");
     const projectSettings = () => join(cwd, ".pi", "settings.json");
-    const entriesOf = (file: string, scope: "user" | "project"): { id: string; scope: "user" | "project" }[] => {
-      const doc = readJsonFile(file);
-      if (!Array.isArray(doc?.packages)) return [];
-      return doc!.packages.filter((x): x is string => typeof x === "string" && !!x.trim()).map((id) => ({ id, scope }));
-    };
+    const entriesOf = (file: string, scope: "user" | "project"): { id: string; scope: "user" | "project" }[] =>
+      resolvePiSettingsPackages(file, scope, packageContext(cwd)).map(({ source, scope }) => ({ id: source, scope }));
     switch (msg.type) {
       case "plugins.list": {
-        const installed: InstalledPlugin[] = [...entriesOf(globalSettings(), "user"), ...entriesOf(projectSettings(), "project")].map(({ id, scope }) => ({
+        const installed: InstalledPlugin[] = [
+          ...resolvePiSettingsPackages(globalSettings(), "user", packageContext(cwd)),
+          ...resolvePiSettingsPackages(projectSettings(), "project", packageContext(cwd)),
+        ].map(({ source: id, scope, kind, manifest }) => ({
           id,
           scope,
           enabled: true,
-          updatable: /^(npm:|git:|https?:|ssh:)/.test(id),
+          updatable: kind !== "local",
           toggleable: false,
+          ...(manifest?.name && { name: manifest.name }),
+          ...(manifest?.description && { description: manifest.description }),
+          ...(manifest?.version && { version: manifest.version }),
         }));
-        return { installed, available: [], marketplaces: [], sourceInstall: true };
+        return { installed, available: [], marketplaces: [], sourceInstall: true, marketplacesSupported: false };
       }
       case "plugins.install": {
         const source = arg(msg.pluginId, "pluginId");
