@@ -21,7 +21,7 @@
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";
-  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
+  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, pluginName, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import Switch from "@/components/app/switch.svelte";
@@ -53,6 +53,7 @@
   let available = $state.raw<AvailablePlugin[]>([]);
   let marketplaces = $state.raw<MarketplaceInfo[]>([]);
   let servers = $state.raw<McpServerInfo[]>([]);
+  let fixedScope = $state<ConfigScope>();
   let refreshing = $state(false);
   let search = $state("");
   let picking = $state<string>();
@@ -77,6 +78,7 @@
       installed = r.installed;
       available = r.available;
       marketplaces = r.marketplaces;
+      fixedScope = r.fixedScope;
       loadError = undefined;
     } catch (e) {
       if (n === sent) loadError = (e as Error).message;
@@ -102,6 +104,7 @@
       available = [];
       marketplaces = [];
       servers = [];
+      fixedScope = undefined;
       search = "";
       picking = undefined;
       notice = undefined;
@@ -177,6 +180,7 @@
         return;
       }
       if (r.message) notice = updateNotice(p.id, r.message);
+      else if (r.marketplace) notice = t("session.pluginsDialog.marketplaceUpgraded", { plugin: pluginName(p.id), marketplace: r.marketplace });
       await refresh();
     } catch (e) {
       failure = { plugin: p, kind: "other", message: (e as Error).message };
@@ -354,22 +358,35 @@
                 </p>
               {/if}
               {#if picking === p.pluginId}
-                <div class="mt-1 flex flex-col gap-1.5" data-testid="plugin-scopes">
-                  <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, trustWarning())}</p>
-                  {#each INSTALL_SCOPES as s (s.scope)}
-                    <button
-                      type="button"
-                      onclick={() => void install(p, s.scope)}
-                      class="flex min-h-11 flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left outline-none ring-1 ring-border hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span class="font-medium text-[13px]">{s.label}</span>
-                      <span class="text-muted-foreground text-xs">{s.description}</span>
+                {#if fixedScope}
+                  <div class="mt-1 flex flex-col items-start gap-1.5" data-testid="plugin-fixed-scope">
+                    <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, trustWarning())}</p>
+                    <p class="rounded-md bg-secondary/60 px-3 py-2 text-xs leading-4" data-testid="plugin-fixed-scope-note">{t("session.pluginsDialog.fixedScopeNote")}</p>
+                    <Button size="sm" class="max-md:h-11" disabled={working} onclick={() => void install(p, fixedScope!)}>
+                      {t("session.plugins.scope.user")}
+                    </Button>
+                    <button type="button" onclick={() => (picking = undefined)} class="self-start text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline max-md:min-h-11">
+                      {t("session.pluginsDialog.cancel")}
                     </button>
-                  {/each}
-                  <button type="button" onclick={() => (picking = undefined)} class="self-start text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline max-md:min-h-11">
-                    {t("session.pluginsDialog.cancel")}
-                  </button>
-                </div>
+                  </div>
+                {:else}
+                  <div class="mt-1 flex flex-col gap-1.5" data-testid="plugin-scopes">
+                    <p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4">{(loc.locale, trustWarning())}</p>
+                    {#each INSTALL_SCOPES as s (s.scope)}
+                      <button
+                        type="button"
+                        onclick={() => void install(p, s.scope)}
+                        class="flex min-h-11 flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left outline-none ring-1 ring-border hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span class="font-medium text-[13px]">{s.label}</span>
+                        <span class="text-muted-foreground text-xs">{s.description}</span>
+                      </button>
+                    {/each}
+                    <button type="button" onclick={() => (picking = undefined)} class="self-start text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline max-md:min-h-11">
+                      {t("session.pluginsDialog.cancel")}
+                    </button>
+                  </div>
+                {/if}
               {/if}
             </div>
             {#if picking !== p.pluginId}

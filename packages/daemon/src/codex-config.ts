@@ -12,6 +12,7 @@ import type {
   MarketplaceInfo,
   McpAddConfig,
   McpServerInfo,
+  PluginUpdateFailure,
   PluginUpdateResult,
   PluginWriteResult,
   SkillRow,
@@ -80,8 +81,10 @@ type RawPlugin = {
   enabled?: unknown;
   description?: unknown;
   source?: { source?: unknown; path?: unknown; url?: unknown };
+  marketplaceSource?: RawMarketSource;
 };
-type RawMarket = { name?: unknown; root?: unknown; path?: unknown };
+type RawMarketSource = { sourceType?: unknown; source?: unknown };
+type RawMarket = { name?: unknown; root?: unknown; path?: unknown; marketplaceSource?: RawMarketSource };
 
 const pluginIdOf = (p: RawPlugin): string | undefined => {
   if (typeof p.pluginId === "string" && p.pluginId) return p.pluginId;
@@ -95,10 +98,26 @@ const sourceUrlOf = (source: RawPlugin["source"]): string | undefined => {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? redact(url) : undefined;
 };
 
+const sourceTypeOf = (s: RawMarketSource | undefined): string | undefined =>
+  s && typeof s === "object" && typeof s.sourceType === "string" && s.sourceType ? s.sourceType : undefined;
+
 const toMarket = (m: RawMarket): MarketplaceInfo | undefined => {
   if (typeof m?.name !== "string" || !m.name) return undefined;
   const root = typeof m.root === "string" ? m.root : typeof m.path === "string" ? m.path : undefined;
+  const sourceType = sourceTypeOf(m.marketplaceSource);
+  const origin = typeof m.marketplaceSource?.source === "string" ? m.marketplaceSource.source : undefined;
+  if (sourceType && sourceType !== "local" && origin) return { name: m.name, source: "git", url: redactUrl(redact(origin)), official: m.name === "openai-curated" };
   return { name: m.name, source: "directory", ...(root && { path: root }), official: m.name === "openai-curated" };
+};
+
+const updateFailureKind = (message: string): PluginUpdateFailure =>
+  /could not resolve host|failed to (?:fetch|clone|download)|fetch failed|getaddrinfo|connect E[A-Z]+|network unreachable|connection (?:refused|reset|timed out)/i.test(message) ? "network" : "other";
+
+/** The CLI's error line from a run that failed (`execFile` puts the command line first), redacted. */
+const updateErrorMessage = (raw: string): string => {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => !/^Command failed:/i.test(l)) ?? lines[0] ?? "";
+  return redact(line.replace(/^Error:\s*/i, ""));
 };
 
 /** Frontmatter `name` and `description` of a Codex SKILL.md (plain `key: value` lines between --- markers). */
@@ -115,11 +134,10 @@ export function skillFrontmatter(text: string): { name?: string; description?: s
   return out;
 }
 
-/** Updates (or inserts) `enabled = true|false` in the `[mcp_servers.<name>]` table of config.toml; undefined when the table is absent. Comments and other tables stay untouched. */
-export function setMcpEnabledInConfig(text: string, name: string, enabled: boolean): string | undefined {
+/** Updates (or inserts) `enabled = true|false` in the TOML table whose trimmed header matches; undefined when the table is absent. Comments and other tables stay untouched. */
+function setTableEnabledInConfig(text: string, isHeader: (trimmed: string) => boolean, enabled: boolean): string | undefined {
   const lines = text.split(/\r?\n/);
-  const header = `[mcp_servers.${name}]`;
-  const start = lines.findIndex((l) => l.trim() === header || l.trim().startsWith(`${header} `) || l.trim().startsWith(`${header}#`));
+  const start = lines.findIndex((l) => isHeader(l.trim()));
   if (start < 0) return undefined;
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
@@ -137,6 +155,19 @@ export function setMcpEnabledInConfig(text: string, name: string, enabled: boole
   }
   lines.splice(start + 1, 0, line);
   return lines.join("\n");
+}
+
+const headerMatches = (header: string) => (t: string) => t === header || t.startsWith(`${header} `) || t.startsWith(`${header}#`) || t.startsWith(`${header}\t`);
+
+/** Updates (or inserts) `enabled = true|false` in the `[mcp_servers.<name>]` table of config.toml; undefined when the table is absent. */
+export function setMcpEnabledInConfig(text: string, name: string, enabled: boolean): string | undefined {
+  return setTableEnabledInConfig(text, headerMatches(`[mcp_servers.${name}]`), enabled);
+}
+
+/** Updates (or inserts) `enabled = true|false` in the `[plugins."<id>"]` table of config.toml; undefined when the table is absent. */
+export function setPluginEnabledInConfig(text: string, pluginId: string, enabled: boolean): string | undefined {
+  const headers = [`[plugins."${pluginId}"]`, `[plugins.'${pluginId}']`, `[plugins.${pluginId}]`].map(headerMatches);
+  return setTableEnabledInConfig(text, (t) => headers.some((h) => h(t)), enabled);
 }
 
 /** Every SKILL.md under a skills folder (depth-bounded), as the dialog lists them. `source`: "system" under `.system`, else the given source. */
@@ -273,7 +304,15 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
     const marketList = async () => {
       const raw = await json(["plugin", "marketplace", "list", "--json"], cwd);
       const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { marketplaces?: unknown }).marketplaces) ? (raw as { marketplaces: unknown[] }).marketplaces : [];
-      return (list as RawMarket[]).map(toMarket).filter((x): x is MarketplaceInfo => !!x);
+      const sourceTypes = new Map<string, string>();
+      const marketplaces = (list as RawMarket[])
+        .map((m) => {
+          const type = sourceTypeOf(m.marketplaceSource);
+          if (typeof m?.name === "string" && m.name && type) sourceTypes.set(m.name, type);
+          return toMarket(m);
+        })
+        .filter((x): x is MarketplaceInfo => !!x);
+      return { marketplaces, sourceTypes };
     };
     const done = (): PluginWriteResult => ({ reload: { reloaded: 0, failed: [], errorCount: 0 } });
     switch (msg.type) {
@@ -285,6 +324,8 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         const installed: InstalledPlugin[] = installedRaw.flatMap((p) => {
           const id = pluginIdOf(p);
           if (!id) return [];
+          const marketplaceName = typeof p.marketplaceName === "string" && p.marketplaceName ? p.marketplaceName : id.includes("@") ? id.slice(id.lastIndexOf("@") + 1) : "";
+          const sourceType = sourceTypeOf(p.marketplaceSource) ?? markets.sourceTypes.get(marketplaceName);
           return [
             {
               id,
@@ -292,8 +333,8 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
               scope: "user",
               enabled: p.enabled !== false,
               ...(typeof p.description === "string" && p.description && { description: p.description }),
-              updatable: false,
-              toggleable: false,
+              updatable: !!sourceType && sourceType !== "local",
+              toggleable: true,
             },
           ];
         });
@@ -316,10 +357,10 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
             },
           ];
         });
-        return { installed, available, marketplaces: markets };
+        return { installed, available, marketplaces: markets.marketplaces, fixedScope: "user" };
       }
       case "marketplace.list":
-        return { marketplaces: await marketList() };
+        return { marketplaces: (await marketList()).marketplaces };
       case "plugins.install": {
         const id = arg(msg.pluginId, "pluginId");
         await write(["plugin", "add", id], cwd, "plugins", FETCH_TIMEOUT_MS);
@@ -330,10 +371,45 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         await write(["plugin", "remove", id], cwd, "plugins");
         return done();
       }
-      case "plugins.setEnabled":
-        throw new ConfigError("not_supported", "Codex CLI does not support enabling or disabling a plugin from the app; use its TUI or config.toml.");
-      case "plugins.update":
-        throw new ConfigError("not_supported", "Codex CLI does not support updating a single plugin from the app; upgrade its marketplace instead.");
+      case "plugins.setEnabled": {
+        if (typeof msg.enabled !== "boolean") throw new ConfigError("bad_request", "enabled must be a boolean");
+        const id = arg(msg.pluginId, "pluginId");
+        const file = join(codexHome, "config.toml");
+        let text = "";
+        try {
+          text = readFileSync(file, "utf8");
+        } catch {
+          throw new ConfigError("not_found", `Plugin "${id}" not found`);
+        }
+        const next = setPluginEnabledInConfig(text, id, msg.enabled);
+        if (next === undefined) throw new ConfigError("not_found", `Plugin "${id}" not found`);
+        writeFileSync(file, next, "utf8");
+        o.onChanged("plugins", cwd);
+        return done();
+      }
+      case "plugins.update": {
+        const id = arg(msg.pluginId, "pluginId");
+        const at = id.lastIndexOf("@");
+        if (at <= 0 || at === id.length - 1) throw new ConfigError("bad_request", "pluginId must be name@marketplace");
+        const marketplace = id.slice(at + 1);
+        let r: CodexRunResult;
+        try {
+          r = await run(["plugin", "marketplace", "upgrade", marketplace], cwd, FETCH_TIMEOUT_MS);
+        } catch (e) {
+          if (e instanceof ConfigError && e.code === "cli_timeout") return { outcome: "failed", kind: "timeout", message: e.message } satisfies PluginUpdateResult;
+          if (e instanceof ConfigError && e.code === "cli_failed") {
+            const message = updateErrorMessage(e.message);
+            return { outcome: "failed", kind: updateFailureKind(message), message } satisfies PluginUpdateResult;
+          }
+          throw e;
+        }
+        if (r.code !== 0) {
+          const message = updateErrorMessage(r.stderr || r.stdout || `codex exited with code ${r.code}`);
+          return { outcome: "failed", kind: updateFailureKind(message), message } satisfies PluginUpdateResult;
+        }
+        o.onChanged("plugins", cwd);
+        return { outcome: "ok", marketplace } satisfies PluginUpdateResult;
+      }
       case "plugins.reload":
         return { reloaded: 0, failed: [], errorCount: 0 };
       case "marketplace.add": {
