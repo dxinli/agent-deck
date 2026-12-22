@@ -101,18 +101,25 @@ const toMarket = (m: RawMarket): MarketplaceInfo | undefined => {
   return { name: m.name, source: "directory", ...(root && { path: root }), official: m.name === "openai-curated" };
 };
 
-/** Frontmatter `name` and `description` of a Codex SKILL.md (plain `key: value` lines between --- markers). */
-export function skillFrontmatter(text: string): { name?: string; description?: string } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!m) return {};
-  const out: { name?: string; description?: string } = {};
+type Frontmatter = { name?: string; description?: string };
+/** Frontmatter of a Codex markdown file (plain `key: value` lines between --- markers). `ok`: false when an opening `---` has no closing line. */
+function parseFrontmatter(text: string): { ok: boolean; fields: Frontmatter; body: string } {
+  const src = text.replace(/^\uFEFF/, "");
+  const m = /^---\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(src);
+  if (!m) return { ok: !/^---(?:\r?\n|$)/.test(src), fields: {}, body: src };
+  const fields: Frontmatter = {};
   for (const line of m[1]!.split(/\r?\n/)) {
     const kv = /^(name|description):\s*(.*)$/.exec(line);
     if (!kv) continue;
     const value = kv[2]!.trim().replace(/^(['"])([\s\S]*)\1$/, "$2");
-    if (value) out[kv[1] as "name" | "description"] = value;
+    if (value) fields[kv[1] as "name" | "description"] = value;
   }
-  return out;
+  return { ok: true, fields, body: src.slice(m[0].length) };
+}
+
+/** Frontmatter `name` and `description` of a Codex SKILL.md. */
+export function skillFrontmatter(text: string): { name?: string; description?: string } {
+  return parseFrontmatter(text).fields;
 }
 
 /** Updates (or inserts) `enabled = true|false` in the `[mcp_servers.<name>]` table of config.toml; undefined when the table is absent. Comments and other tables stay untouched. */
@@ -172,6 +179,7 @@ export function readCodexSkills(dir: string, source: string, depth = 0): SkillRo
             state: "on",
             advertised: true,
             lockedBy: "cli",
+            kind: "skill",
           });
         } catch {
           // An unreadable skill is skipped; the dialog still lists the others.
@@ -179,6 +187,76 @@ export function readCodexSkills(dir: string, source: string, depth = 0): SkillRo
       }
       out.push(...readCodexSkills(path, childSource, depth + 1));
     }
+  }
+  return out;
+}
+
+/** Skills shipped by installed Codex plugins under CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills. */
+export function readCodexPluginSkills(dir: string, depth = 0): SkillRow[] {
+  if (depth > 5) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const out: SkillRow[] = [];
+  for (const entry of entries) {
+    const path = join(dir, entry);
+    let st: ReturnType<typeof statSync>;
+    try {
+      st = statSync(path);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) continue;
+    if (entry === "skills") out.push(...readCodexSkills(path, "plugin"));
+    else out.push(...readCodexPluginSkills(path, depth + 1));
+  }
+  return out;
+}
+
+/** Custom prompt files (`*.md`) directly in a Codex prompts folder: name from the filename, description from frontmatter. Unreadable or malformed files are skipped. */
+export function readCodexPrompts(dir: string, source: string): SkillRow[] {
+  let dirStat: ReturnType<typeof statSync>;
+  try {
+    dirStat = statSync(dir);
+  } catch {
+    return [];
+  }
+  if (!dirStat.isDirectory()) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+  const out: SkillRow[] = [];
+  for (const entry of entries) {
+    if (entry.startsWith(".") || !/\.md$/i.test(entry)) continue;
+    const name = entry.slice(0, -3);
+    if (!name.trim()) continue;
+    let text: string;
+    try {
+      const path = join(dir, entry);
+      if (!statSync(path).isFile()) continue;
+      text = readFileSync(path, "utf8");
+    } catch {
+      continue;
+    }
+    if (text.includes("\0")) continue;
+    const fm = parseFrontmatter(text);
+    if (!fm.ok || !fm.body.trim()) continue;
+    out.push({
+      name,
+      displayName: name,
+      description: fm.fields.description ?? "",
+      source,
+      state: "on",
+      advertised: true,
+      lockedBy: "cli",
+      kind: "prompt",
+    });
   }
   return out;
 }
@@ -262,7 +340,13 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
   type SkillsMsg = RequestOf<Extract<ClientMessage, { type: `skills.${string}` }>>;
   async function skills(msg: SkillsMsg, cwd: string): Promise<unknown> {
     if (msg.type === "skills.setState") throw new ConfigError("not_supported", "Codex CLI manages skill state itself; change it in Codex.");
-    const rows = [...readCodexSkills(join(codexHome, "skills"), "user"), ...readCodexSkills(join(cwd, ".codex", "skills"), "project")];
+    const rows = [
+      ...readCodexSkills(join(codexHome, "skills"), "user"),
+      ...readCodexSkills(join(cwd, ".codex", "skills"), "project"),
+      ...readCodexPluginSkills(join(codexHome, "plugins", "cache")),
+      ...readCodexPrompts(join(codexHome, "prompts"), "user"),
+      ...readCodexPrompts(join(cwd, ".codex", "prompts"), "project"),
+    ];
     const seen = new Set<string>();
     const unique = rows.filter((r) => (seen.has(r.name) ? false : (seen.add(r.name), true))).sort((a, b) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
     return { skills: unique } satisfies SkillsResult;

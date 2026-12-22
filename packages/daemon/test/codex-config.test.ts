@@ -114,20 +114,36 @@ describe("Codex config dialogs", () => {
     expect(await config.plugins({ type: "plugins.reload", cwd }, cwd)).toEqual({ reloaded: 0, failed: [], errorCount: 0 });
   });
 
-  it("lists Codex skills read-only from CODEX_HOME/skills and the project's .codex/skills", async () => {
-    const { config, cwd, codexHome } = setup();
+  it("lists Codex skills, plugin skills and custom prompts read-only from fixture directories and skips malformed prompt files", async () => {
+    const { config, cwd, codexHome, calls } = setup();
     mkdirSync(join(codexHome, "skills", "review"), { recursive: true });
     writeFileSync(join(codexHome, "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Review code\n---\n# Review\n");
     mkdirSync(join(codexHome, "skills", ".system", "docs"), { recursive: true });
     writeFileSync(join(codexHome, "skills", ".system", "docs", "SKILL.md"), "---\nname: docs\ndescription: Read docs\n---\n");
     mkdirSync(join(cwd, ".codex", "skills", "project-skill"), { recursive: true });
     writeFileSync(join(cwd, ".codex", "skills", "project-skill", "SKILL.md"), "---\nname: project-skill\ndescription: Local\n---\n");
-    const r = (await config.skills({ type: "skills.list", cwd }, cwd)) as { skills: { name: string; description: string; source: string; lockedBy?: string }[] };
-    expect(r.skills.map((s) => [s.name, s.description, s.source, s.lockedBy])).toEqual([
-      ["project-skill", "Local", "project", "cli"],
-      ["docs", "Read docs", "system", "cli"],
-      ["review", "Review code", "user", "cli"],
+    mkdirSync(join(codexHome, "plugins", "cache", "openai-curated", "tool", "1.0.0", "skills", "helper"), { recursive: true });
+    writeFileSync(join(codexHome, "plugins", "cache", "openai-curated", "tool", "1.0.0", "skills", "helper", "SKILL.md"), "---\nname: helper\ndescription: Plugin helper\n---\n");
+    mkdirSync(join(codexHome, "prompts"), { recursive: true });
+    writeFileSync(join(codexHome, "prompts", "ship.md"), "---\ndescription: Ship a change\n---\nShip it.\n");
+    writeFileSync(join(codexHome, "prompts", "broken.md"), "---\ndescription: unclosed\nShip it.\n");
+    writeFileSync(join(codexHome, "prompts", "empty.md"), "");
+    writeFileSync(join(codexHome, "prompts", "binary.md"), "\u0000\u0001");
+    writeFileSync(join(codexHome, "prompts", "notes.txt"), "not a prompt");
+    mkdirSync(join(codexHome, "prompts", "folder.md"), { recursive: true });
+    mkdirSync(join(cwd, ".codex", "prompts"), { recursive: true });
+    writeFileSync(join(cwd, ".codex", "prompts", "deploy.md"), "---\ndescription: Deploy app\n---\nDeploy it.\n");
+    const r = (await config.skills({ type: "skills.list", cwd }, cwd)) as { skills: { name: string; displayName: string; description: string; source: string; lockedBy?: string; advertised: boolean; kind?: string; tokens?: number }[] };
+    expect(r.skills.map((s) => [s.name, s.description, s.source, s.lockedBy, s.kind])).toEqual([
+      ["helper", "Plugin helper", "plugin", "cli", "skill"],
+      ["deploy", "Deploy app", "project", "cli", "prompt"],
+      ["project-skill", "Local", "project", "cli", "skill"],
+      ["docs", "Read docs", "system", "cli", "skill"],
+      ["review", "Review code", "user", "cli", "skill"],
+      ["ship", "Ship a change", "user", "cli", "prompt"],
     ]);
+    expect(r.skills.every((s) => s.advertised && s.lockedBy === "cli" && s.tokens === undefined && s.displayName === s.name)).toBe(true);
+    expect(calls).toEqual([]);
     await expect(config.skills({ type: "skills.setState", cwd, name: "review", state: "off" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
     expect(skillFrontmatter("---\r\nname: \"quoted\"\r\ndescription: 'Desc'\r\n---\r\nbody")).toEqual({ name: "quoted", description: "Desc" });
   });

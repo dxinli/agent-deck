@@ -1157,6 +1157,8 @@ export type SkillRow = {
   lockedBy?: string;
   advertised: boolean;
   handles?: SkillHandles;
+  /** A CLI-managed entry whose dialog row shows its description next to its source: a SKILL.md skill or a custom prompt file. Absent for Claude rows. */
+  kind?: "skill" | "prompt";
 };
 /** session.shellOutput: `truncated` when the file holds more than `output`. */
 export type ShellOutputResult = { output: string; truncated: boolean };

@@ -451,6 +451,7 @@ export default {
   "session.skills.noticeSlow": "No confirmation from Claude Code in time; this session still has the old state. Retry, or reopen the dialog to check.",
   "session.skills.noticeUnconfirmed": "Saved. This session still has the old state and may not have reloaded yet; reopen the dialog to check.",
   "session.skills.meta": "{source} · {tokens} tokens",
+  "session.skills.metaWithDescription": "{source} · {description}",
   // skills-dialog.tsx
   "session.skillsDialog.title": "Slash commands",
   "session.skillsDialog.filter": "Filter commands…",

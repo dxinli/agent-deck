@@ -453,6 +453,7 @@ export default {
   "session.skills.noticeSlow": "Claude Code không xác nhận kịp thời; phiên này vẫn giữ trạng thái cũ. Hãy thử lại, hoặc mở lại hộp thoại để kiểm tra.",
   "session.skills.noticeUnconfirmed": "Đã lưu. Phiên này vẫn giữ trạng thái cũ và có thể chưa tải lại; hãy mở lại hộp thoại để kiểm tra.",
   "session.skills.meta": "{source} · {tokens} token",
+  "session.skills.metaWithDescription": "{source} · {description}",
   // skills-dialog.tsx
   "session.skillsDialog.title": "Lệnh slash",
   "session.skillsDialog.filter": "Lọc lệnh…",
