@@ -90,8 +90,12 @@ export const claudeStartCommand = ({
 /** The Claude `--version` runner: bounded, never throws (a missing binary answers status 127 like a shell). */
 const spawnVersionRun = (bin: string): Promise<CliVersionRun> => runBinary(bin, ["--version"]);
 
-/** The adapter's capability table: Claude Code currently supports every feature in the app. */
-const CAPABILITIES: CliCapabilities = Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities;
+/** The adapter's capability table: Claude Code currently supports every feature in the app, and its commit-message
+ *  model field accepts Claude model aliases (`haiku`, `sonnet`, ...). */
+const CAPABILITIES: CliCapabilities = {
+  ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
+  commitMessage: { supported: true, commitMessageModelAliases: true },
+};
 
 /** Builds the Claude Code CLI adapter. Every Claude-specific path/format lives here or in the Claude helper modules it
  *  composes; callers see only the CliAdapter interface. */
