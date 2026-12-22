@@ -9,7 +9,7 @@ import { TuiTranscript } from "./tui-transcript.svelte.ts";
 const user = (id: string, text: string, images: string[] = []) => ({ type: "user_text" as const, id, text, images });
 const assistant = (id: string, text: string) => ({ type: "assistant_text" as const, id, text, streaming: false });
 
-const fake = (pages: Record<string, { parts: unknown[]; older?: string; title?: string; transcriptId?: string }>) => {
+const fake = (pages: Record<string, { parts: unknown[]; older?: string; title?: string; transcriptId?: string; branchKey?: string }>) => {
   const requests: { type: string; sessionId: string; before?: string }[] = [];
   const client = {
     request: vi.fn(async (m: { type: string; sessionId: string; before?: string }) => {
@@ -131,6 +131,60 @@ describe("TuiTranscript", () => {
     await store.load(client, "s2").catch(() => {});
     expect(store.sessionId).toBe("s2");
     expect(store.parts).toEqual([]);
+  });
+
+  it("resets to the selected branch when branchKey changes (Pi /tree), instead of merging old branch parts", async () => {
+    const pages: Record<string, { parts: unknown[]; older?: string; transcriptId?: string; branchKey?: string }> = {
+      newest: {
+        parts: [user("u1", "root"), assistant("a1", "root reply"), user("u2", "main question"), assistant("a2", "main reply")],
+        older: "u1",
+        transcriptId: "A",
+      },
+    };
+    const { client } = fake(pages);
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u2", "a2"]);
+
+    // /tree moves the leaf to a branch sharing u1/a1: the old branch's u2/a2 must disappear.
+    pages.newest = {
+      parts: [user("u1", "root"), assistant("a1", "root reply"), user("uAlt", "alt question"), assistant("aAlt", "alt reply")],
+      older: "u1",
+      transcriptId: "A",
+      branchKey: "leaf:aAlt",
+    };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "uAlt", "aAlt"]);
+    expect(store.older).toBe("u1");
+
+    // A same-branch refetch still merges normally.
+    pages.newest = {
+      parts: [user("u1", "root"), assistant("a1", "root reply"), user("uAlt", "alt question"), assistant("aAlt", "alt reply"), assistant("a3", "alt new")],
+      older: "u1",
+      transcriptId: "A",
+      branchKey: "leaf:aAlt",
+    };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "uAlt", "aAlt", "a3"]);
+
+    // Moving again to another leaf resets to that branch's parts.
+    pages.newest = {
+      parts: [user("u1", "root"), assistant("a1", "root reply"), user("u2", "main question"), assistant("a2", "main reply"), assistant("a4", "main later")],
+      older: "u1",
+      transcriptId: "A",
+      branchKey: "leaf:a4",
+    };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u2", "a2", "a4"]);
+
+    // When a new entry invalidates the hint (branchKey disappears), the view returns to the file branch.
+    pages.newest = {
+      parts: [user("u1", "root"), assistant("a1", "root reply"), user("u2", "main question"), assistant("a2", "main reply"), assistant("a4", "main later"), user("u5", "new")],
+      older: "u1",
+      transcriptId: "A",
+    };
+    await store.load(client, "s1", { merge: true });
+    expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1", "u2", "a2", "a4", "u5"]);
   });
 
   it("only ever requests tui.transcript (no session.subscribe, no event feed)", async () => {

@@ -23,8 +23,8 @@ export type { CliCapabilities };
 
 /** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
  *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure);
- *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage
- *  and TitleChanged. */
+ *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage,
+ *  TitleChanged and SessionTree (Pi /tree leaf navigation). */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -45,6 +45,7 @@ export const CLI_HOOK_EVENT_KINDS = [
   "UiPromptEnd",
   "ContextUsage",
   "TitleChanged",
+  "SessionTree",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
@@ -68,6 +69,10 @@ export type CliHookEvent = {
   notificationType?: string;
   /** The raw PermissionRequest tool_input (already visible in the TUI). */
   toolInput?: unknown;
+  /** SessionTree: the Pi `/tree` leaf the user moved to (null = before any entry, an empty branch). */
+  newLeafId?: string | null;
+  /** SessionTree: the previous Pi `/tree` leaf, when reported. */
+  oldLeafId?: string | null;
 };
 
 export type CliHookLive = "running" | "needs_input" | "idle";

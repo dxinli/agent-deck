@@ -138,7 +138,7 @@ const setup = (o: CliContractSetup = {}): PiFixture => {
       const file = join(stateDir, "hooks", `pi-${sessionId}.ts`);
       if (!existsSync(file)) return false;
       const raw = readFileSync(file, "utf8");
-      return raw.includes("session_start") && raw.includes("tool_execution_end") && raw.includes("/api/hooks/");
+      return raw.includes("session_start") && raw.includes("tool_execution_end") && raw.includes("session_tree") && raw.includes("/api/hooks/");
     },
     launchedNew: (cliSessionId) => newSessionCommand((cmd) => cmd.includes("--extension") && cmd.includes("--session-id") && cmd.includes(cliSessionId)),
     launchedResume: (cliSessionId) => newSessionCommand((cmd) => cmd.includes("--extension") && cmd.includes("--session ") && !cmd.includes("--session-id") && cmd.includes(cliSessionId)),
@@ -154,6 +154,25 @@ const setup = (o: CliContractSetup = {}): PiFixture => {
 runCliAdapterContract({ name: "Pi CLI", setup });
 
 const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+const hookTokenOf = (f: CliContractFixture, sessionId: string): string => {
+  const data = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] };
+  const token = data.sessions.find((s) => s.sessionId === sessionId)?.hookToken;
+  if (!token) throw new Error(`no hook token for ${sessionId}`);
+  return token;
+};
+
+const treeLines = (cliSessionId: string, cwd: string, extra: Record<string, unknown>[] = []): Record<string, unknown>[] => [
+  { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+  { type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" },
+  { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: [{ type: "text", text: "Root prompt" }] } },
+  { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Root reply" }], stopReason: "stop" } },
+  { type: "message", id: "uAlt", parentId: "a1", message: { role: "user", content: [{ type: "text", text: "Alt prompt" }] } },
+  { type: "message", id: "aAlt", parentId: "uAlt", message: { role: "assistant", content: [{ type: "text", text: "Alt reply" }], stopReason: "stop" } },
+  { type: "message", id: "u2", parentId: "a1", message: { role: "user", content: [{ type: "text", text: "Main follow-up" }] } },
+  { type: "message", id: "a2", parentId: "u2", message: { role: "assistant", content: [{ type: "text", text: "Main reply" }], stopReason: "stop" } },
+  ...extra,
+];
 
 describe("Pi adapter capabilities and launch", () => {
   it("declares its gaps and supported capabilities", () => {
@@ -296,6 +315,75 @@ describe("Pi adapter capabilities and launch", () => {
       expect(adopted).toMatchObject({ code: "not_supported", message: expect.stringContaining("no session lock") });
       const listed = await f.adapter.transcript.list();
       expect(listed.some((x) => x.sessionId === id && x.summary === "External Pi chat")).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("follows session_tree leaf hints through the manager and invalidates them on new entries", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "tree" });
+      expect(created).not.toHaveProperty("code");
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      const token = hookTokenOf(f, session.id);
+      const dir = join(f.stateDir, "agent", "sessions", `--${f.cwd.replace(/[\\/:]/g, "-")}--`);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `2026-12-22T00-00-09Z_${cliId}.jsonl`);
+      const writeLines = (lines: Record<string, unknown>[]) => writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+      writeLines(treeLines(cliId, f.cwd));
+      const beforeBytes = readFileSync(file);
+      const beforeStat = statSync(file);
+      const texts = async (): Promise<string[]> => {
+        const page = await f.manager.transcript(session.id);
+        expect(page).not.toHaveProperty("code");
+        return (page as { parts: { type: string; text?: string }[] }).parts.flatMap((p) => (p.type === "user_text" || p.type === "assistant_text" ? [p.text!] : []));
+      };
+
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply"]);
+
+      // The first hook marks the channel healthy (a baseline state frame); the session_tree broadcast itself must only
+      // request a transcript refetch, with no state or Permission Card side effects.
+      f.manager.hook(session.id, token, { type: "session_info_changed", name: "tree" });
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a2" })).toBe("ok");
+      expect(f.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: session.id });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+      expect(f.broadcasts.some((m) => m.type === "permission" || m.type === "tui.state")).toBe(false);
+      expect(readFileSync(file)).toEqual(beforeBytes);
+      expect(statSync(file).mtimeMs).toBe(beforeStat.mtimeMs);
+      const branchPage = (await f.manager.transcript(session.id)) as { branchKey?: string };
+      expect(typeof branchPage.branchKey).toBe("string");
+
+      // A malformed session_tree payload is ignored without state or branch side effects.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, newLeafId: 42 })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+
+      // A new entry appended after the hint is authoritative; the stale leaf never hides it.
+      writeLines(
+        treeLines(cliId, f.cwd, [
+          { type: "message", id: "u3", parentId: "a2", message: { role: "user", content: [{ type: "text", text: "After tree" }] } },
+          { type: "message", id: "a3", parentId: "u3", message: { role: "assistant", content: [{ type: "text", text: "After reply" }], stopReason: "stop" } },
+        ]),
+      );
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+
+      // A new /tree event replaces the hint for the current file and selects its branch again.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a3" })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+
+      // Exiting the Pi process drops the in-memory hint, so the exited row reads the file's leaf (C5: no file write).
+      f.adapter.hooks.parse({ type: "session_shutdown", reason: "quit", sessionId: cliId, sessionFile: file, cwd: f.cwd });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+
+      // A /tree after that selects a new leaf again; starting/resuming the session drops it and Pi's file leaf wins.
+      f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a3" });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, sessionFile: file, cwd: f.cwd });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
     } finally {
       f.close();
     }

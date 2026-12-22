@@ -2,8 +2,9 @@
 // docs/terminal-first/pi-cli-spike.md: `pi` starts the interactive TUI (fullscreen by default); `--session-id <uuid>`
 // creates/open a session in the cwd; `--session <uuid>` resumes an existing session or fails loudly; Pi has no native
 // permission prompt and no session lock. The adapter writes one per-session `--extension <file>` that posts Pi lifecycle
-// events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from the last entry's parentId
-// chain) and exposes the capability table. It never uses Pi's non-TUI drivers (`--mode rpc`/`--mode json`/SDK).
+// events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from a stamped `session_tree` leaf
+// hint while current, else the last entry's parentId chain) and exposes the capability table. It never uses Pi's non-TUI
+// drivers (`--mode rpc`/`--mode json`/SDK).
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import { createPiContextStore } from "../pi-context-store.ts";
 import {
   createPiTranscriptReader,
   parsePiListModels,
+  piFileStamp,
   piSessionHeader,
   readPiMeta,
   readPiModelWindows,
@@ -144,6 +146,13 @@ type PiSession = { id: string; file: string; cwd?: string; mtimeMs: number; born
 
 const newer = (a: PiSession, b: PiSession) => b.mtimeMs - a.mtimeMs || b.bornMs - a.bornMs || b.size - a.size || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
+/** The session id of a raw Pi hook payload (used where the parsed SessionEnd shape omits it). */
+const sessionIdFromPayload = (payload: unknown): string | undefined => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return undefined;
+  const id = (payload as { sessionId?: unknown }).sessionId;
+  return typeof id === "string" && id ? id : undefined;
+};
+
 /** Builds the Pi CLI adapter. */
 export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const env = process.env;
@@ -154,6 +163,14 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const headerCache = new Map<string, { mtimeMs: number; size: number; header: ReturnType<typeof piSessionHeader> }>();
   const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
+  /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
+  const leafHints = new Map<string, { file: string; leafId: string | null; stamp: string }>();
+  const LEAF_HINTS_MAX = 64;
+  const setLeafHint = (id: string, hint: { file: string; leafId: string | null; stamp: string }) => {
+    leafHints.delete(id);
+    leafHints.set(id, hint);
+    while (leafHints.size > LEAF_HINTS_MAX) leafHints.delete(leafHints.keys().next().value!);
+  };
   let modelWindowsCache: { key: string; map: Map<string, number> } | undefined;
   let builtinModelsCache: { bin: string; promise: Promise<Map<string, number>> } | undefined;
 
@@ -321,6 +338,16 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const reader = createPiTranscriptReader({
     contextOf: (id) => contextStore.get(id),
     modelWindowOf,
+    leafOf: (ref) => {
+      const hint = leafHints.get(ref.id);
+      if (!hint) return undefined;
+      try {
+        if (resolve(ref.file) !== hint.file) return undefined;
+      } catch {
+        return undefined;
+      }
+      return { leafId: hint.leafId, stamp: hint.stamp };
+    },
   });
 
   const metaOf = async (file: string, st?: { mtimeMs: number; size: number }): Promise<PiTranscriptMeta | undefined> => {
@@ -456,7 +483,17 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     parse: (payload) => {
       const ctxUpdate = piContextUsageFromHook(payload);
       if (ctxUpdate) contextStore.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
-      return parsePiHook(payload);
+      const ev = parsePiHook(payload);
+      if (ev?.kind === "SessionTree" && ev.sessionId && ev.newLeafId !== undefined) {
+        const file = ev.transcriptPath;
+        const stamp = file ? piFileStamp(file) : undefined;
+        if (file && stamp) setLeafHint(ev.sessionId, { file: resolve(file), leafId: ev.newLeafId, stamp });
+        else leafHints.delete(ev.sessionId);
+      } else if (ev && (ev.kind === "SessionStart" || ev.kind === "SessionEnd")) {
+        const id = ev.sessionId ?? sessionIdFromPayload(payload);
+        if (id) leafHints.delete(id);
+      }
+      return ev;
     },
     initialState: initialPiHookState,
     reduce: reducePiHook,
