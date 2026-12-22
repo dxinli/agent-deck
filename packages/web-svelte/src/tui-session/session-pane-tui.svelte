@@ -29,7 +29,7 @@
     /** app.conn.connectionEpoch: every real socket open re-attaches, even when `status` stayed "connected". */
     connectionEpoch?: number;
     /** app.conn.tuiStates[s.id]: the state, activity, hook health and the attached overlay (fed by tui.state broadcasts). */
-    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } | undefined;
+    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" } | undefined;
     /** The row title (the first human prompt once the transcript names it). */
     title?: string;
     /** app.conn.tuiCards[s.id]: the display-only permission card. */
@@ -198,6 +198,7 @@
   {title}
   state={tuiState?.state}
   hooks={tuiState?.hooks}
+  hookTrust={tuiState?.hookTrust}
   {error}
   transcriptOpen={transcriptOpen}
   onToggleTranscript={() => (transcriptOpen = !transcriptOpen)}

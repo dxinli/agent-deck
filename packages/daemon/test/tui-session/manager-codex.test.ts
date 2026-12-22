@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { createClaudeAdapter } from "../../src/cli/claude.ts";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
+import { CODEX_HOOK_EVENTS } from "../../src/cli/codex-hooks.ts";
 import { CODEX_MISSING_HINT } from "../../src/codex-bin.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import { tmuxNameOf } from "../../src/tui-session/reconcile.ts";
@@ -425,6 +426,30 @@ describe("Codex hooks through the manager (GH-52)", () => {
     s.broadcasts.length = 0;
     expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "ok" }));
+  });
+
+  it("surfaces pending Codex hook trust only while hooks are degraded and untrusted, and clears it when hooks arrive", async () => {
+    const s = setup({ hookHealthMs: 25 });
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trust" }));
+    const id = session.id;
+    const token = s.hookTokenOf(id);
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: id, hooks: "degraded", hookTrust: "pending" })), { timeout: 1_000 });
+    s.broadcasts.length = 0;
+    expect(s.manager.hook(id, token, s.codexPayload("SessionStart", { session_id: ID, source: "startup" }))).toBe("ok");
+    const healthy = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === id && m.hooks === "ok") as Record<string, unknown> | undefined;
+    expect(healthy).toBeTruthy();
+    expect(healthy).not.toHaveProperty("hookTrust");
+  });
+
+  it("shows generic degraded hook health without a trust flag when Codex already trusts our hooks", async () => {
+    const s = setup({ hookHealthMs: 25 });
+    const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const trust = CODEX_HOOK_EVENTS.map((event) => `[hooks.state."${join(s.codexHome, "hooks.json")}:${snake(event)}:0:0"]\ntrusted_hash = "sha256:test"`).join("\n");
+    writeFileSync(join(s.codexHome, "config.toml"), `${trust}\n`);
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trusted" }));
+    await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, hooks: "degraded" })), { timeout: 1_000 });
+    const degraded = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === session.id && m.hooks === "degraded") as Record<string, unknown>;
+    expect(degraded).not.toHaveProperty("hookTrust");
   });
 
   it("re-injects hooks on restart and on reconcile/hooksReady, and cleans up the marker and hooks.json on delete", async () => {

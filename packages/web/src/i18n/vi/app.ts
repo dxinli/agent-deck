@@ -1015,6 +1015,7 @@ export default {
   "tui.transcript.images": "Hình ảnh",
   "tui.statusStale": "Trạng thái trực tiếp có thể không cập nhật",
   "tui.statusStaleHint": "Sự kiện hook không đến, nên Đang chạy và Cần nhập có thể đã cũ. Terminal không bị ảnh hưởng.",
+  "tui.hookTrustPending": "Hooks need review: Codex đang chờ bạn tin cậy hook của nó. Chọn \"Trust all and continue\" trong hộp thoại đó để Đang chạy và Cần nhập được cập nhật. Terminal không bị ảnh hưởng.",
   "tui.permission.title": "Yêu cầu quyền",
   "tui.permission.answerInTerminal": "Trả lời trong terminal",
   "tui.state.running": "Đang chạy",

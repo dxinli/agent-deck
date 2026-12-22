@@ -20,6 +20,8 @@
     state?: "running" | "needs_input" | "idle" | "exited";
     /** The hook channel's health: "unknown" before the first event, "degraded" when no hook arrives. */
     hooks?: "ok" | "degraded" | "unknown";
+    /** Optional first-run hook-trust flag from the CLI adapter: "pending" while hooks await the user's trust. */
+    hookTrust?: "pending";
     error: string | undefined;
     /** The read-only transcript panel is open. */
     transcriptOpen?: boolean;
@@ -31,7 +33,9 @@
     /** A terminal CLI outside claude-ui runs this conversation: read-only here, no lifecycle actions. */
     external?: boolean;
   }
-  let { session, title, state, hooks, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false }: Props = $props();
+  let { session, title, state, hooks, hookTrust, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false }: Props = $props();
+  /** A trust-specific, non-blocking notice replaces the generic stale-status warning while hooks await first-run trust. */
+  const trustPending = $derived(hooks === "degraded" && hookTrust === "pending" && state !== "exited" && !external);
 </script>
 
 <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4" data-testid="tui-session-header">
@@ -46,7 +50,7 @@
   {#if external}
     <span class="shrink-0 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground" data-testid="tui-session-external">{t("tui.external")}</span>
   {/if}
-  {#if hooks === "degraded"}
+  {#if hooks === "degraded" && !trustPending}
     <span class="shrink-0 text-amber-600" title={t("tui.statusStaleHint")} role="img" aria-label={t("tui.statusStale")} data-testid="tui-hooks-degraded">
       <TriangleAlertIcon class="size-4" aria-hidden="true" />
     </span>
@@ -75,3 +79,9 @@
     {/if}
   </div>
 </header>
+{#if trustPending}
+  <div class="flex shrink-0 items-start gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-400" role="status" data-testid="tui-hook-trust-notice">
+    <TriangleAlertIcon class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+    <p>{t("tui.hookTrustPending")}</p>
+  </div>
+{/if}

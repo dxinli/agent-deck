@@ -1013,6 +1013,7 @@ export default {
   "tui.transcript.images": "Images",
   "tui.statusStale": "Live status may be stale",
   "tui.statusStaleHint": "Hook events are not arriving, so Running and Needs input may be out of date. The terminal is unaffected.",
+  "tui.hookTrustPending": "Hooks need review: Codex is waiting for you to trust its hooks. Choose \"Trust all and continue\" in that prompt so Running and Needs input update. The terminal is unaffected.",
   "tui.permission.title": "Permission request",
   "tui.permission.answerInTerminal": "Answer in the terminal",
   "tui.state.running": "Running",

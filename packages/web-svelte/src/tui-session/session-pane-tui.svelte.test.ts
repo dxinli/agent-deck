@@ -247,7 +247,7 @@ const render = (
   client: ReturnType<typeof fakeClient>,
   status: "connected" | "reconnecting" = "connected",
   active = true,
-  tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown" } = { state: "running", attached: true },
+  tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" } = { state: "running", attached: true },
   extra: {
     s?: SessionInfo;
     title?: string;
@@ -915,10 +915,26 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-session-name]")?.textContent).toBe("Fix the sidebar");
     expect(el.querySelector("[data-testid=tui-session-state]")?.textContent?.trim()).toBe("Needs input");
     expect(el.querySelector("[data-testid=tui-hooks-degraded]")?.getAttribute("aria-label")).toBe("Live status may be stale");
+    expect(el.querySelector("[data-testid=tui-hook-trust-notice]")).toBeFalsy();
     // The header carries no mode badge, attached badge or raw hook activity line: only the state, the warning and controls.
     expect(el.querySelector("[data-testid=tui-session-mode]")).toBeFalsy();
     expect(el.querySelector("[data-testid=tui-session-attached]")).toBeFalsy();
     expect(el.querySelector("[data-testid=tui-session-activity]")).toBeFalsy();
+  });
+
+  it("shows a non-blocking hook-trust notice while hooks await trust and clears it when hooks arrive", async () => {
+    await render(fakeClient(), "connected", true, { state: "idle", hooks: "degraded", hookTrust: "pending" });
+    await flush();
+    const notice = el.querySelector("[data-testid=tui-hook-trust-notice]")!;
+    expect(notice.textContent).toContain("Hooks need review");
+    expect(notice.textContent).toContain("Trust all and continue");
+    expect(notice.querySelectorAll("button")).toHaveLength(0);
+    // The trust-specific notice replaces the generic stale-status warning.
+    expect(el.querySelector("[data-testid=tui-hooks-degraded]")).toBeFalsy();
+    // Hooks start arriving: the notice disappears automatically.
+    await render(fakeClient(), "connected", true, { state: "idle", hooks: "ok" });
+    await flush();
+    expect(el.querySelector("[data-testid=tui-hook-trust-notice]")).toBeFalsy();
   });
 
   it("an idle TUI shows no state pill: the terminal at its prompt is the status", async () => {
