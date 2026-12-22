@@ -273,6 +273,9 @@ export type CliDiscoveryAdapter = {
   find(o: CliDiscoveryOptions): Promise<CliDiscoveryResult | undefined>;
 };
 
+/** The dedicated login terminal of a CLI: the login subcommand args (run with `resolveBinary()`'s binary) and its title. */
+export type CliLoginCommand = { args: string[]; title: string };
+
 export type CliAdapter = {
   /** Stable adapter id persisted as the Session's `cli` and exposed on the wire. */
   readonly id: CliName;
@@ -280,6 +283,8 @@ export type CliAdapter = {
   readonly capabilities: CliCapabilities;
   /** Resolves the installed CLI binary or a typed failure (`*_missing` with an install hint). */
   resolveBinary(): { bin: string } | CliFailure;
+  /** The dedicated login terminal command (`terminal.create {login: <id>}`), never a shell. */
+  login: CliLoginCommand;
   /** The installed CLI version, or undefined when it cannot be queried. */
   version(bin: string): Promise<string | undefined>;
   /** Optional launch gate (version/feature baseline); a failure is answered directly and never starts tmux. */

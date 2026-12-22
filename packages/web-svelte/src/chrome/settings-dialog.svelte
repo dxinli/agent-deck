@@ -72,7 +72,7 @@
     onProjectSettings?: () => void;
     /** Opens the Claude login terminal (none: no project is open). */
     onLogin?: () => void;
-    /** Opens the terminal pane and runs `codex login`. */
+    /** Opens the Codex login terminal (none: no project is open). */
     onCodexLogin?: () => void;
     push?: PushUi;
     sides?: SideInfo[];

@@ -121,6 +121,7 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
     id: "claude",
     capabilities: CAPABILITIES,
     resolveBinary,
+    login: { args: ["auth", "login"], title: "Claude login" },
     async version(bin: string): Promise<string | undefined> {
       try {
         const res = await versionRun(bin);

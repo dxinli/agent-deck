@@ -237,7 +237,7 @@ describe("the tui: terminal wire codes (A2, DESIGN section 4.2)", () => {
   const areaFor = (write: () => "unknown_terminal" | "input_backlog" | "write_failed" | undefined, resize = vi.fn()) => {
     const tui = { terminal: (id: string) => (id === "tui:s1" ? { sessionId: "s1", write, resize } : undefined) } as never;
     const conn = { ws: { bufferedAmount: 0 } as never, send: () => {}, sameHost: true, sameBrowser: true, fromHub: false, nonceFor: () => "" };
-    return createTerminalArea({ allowed: (p: string) => p, isRemoving: () => false, terminals: {} as never, claudeLoginChanged: () => {}, tui, opts: { claudeBin: "claude" } } as never, conn);
+    return createTerminalArea({ allowed: (p: string) => p, isRemoving: () => false, terminals: {} as never, loginChanged: () => {}, cliFor: () => ({}) as never, tui } as never, conn);
   };
   const ask = async (area: ReturnType<typeof createTerminalArea>, type: "terminal.input" | "terminal.resize", msg: Record<string, unknown>) => {
     const out: { type: string; code?: string }[] = [];

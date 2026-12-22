@@ -4,15 +4,14 @@ import { statSync } from "node:fs";
 import type { TerminalTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { claudeBin } from "./claude-bin.ts";
-import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
+import { isCliName, MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
 
-export type TerminalAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "terminals" | "claudeLoginChanged" | "tui"> & { opts: Pick<DaemonContext["opts"], "claudeBin"> };
+export type TerminalAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "terminals" | "loginChanged" | "cliFor" | "tui">;
 
 const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 export function createTerminalArea(ctx: TerminalAreaContext, conn: Connection): Area<TerminalTypes> {
-  const { allowed, isRemoving, terminals, claudeLoginChanged, opts, tui } = ctx;
+  const { allowed, isRemoving, terminals, loginChanged, cliFor, tui } = ctx;
   // Attached terminals: ID → detach.
   const attached = new Map<string, () => void>();
 
@@ -21,12 +20,27 @@ export function createTerminalArea(ctx: TerminalAreaContext, conn: Connection): 
     if (!cwd || !statSync(cwd).isDirectory()) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
     if (isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
     if (!isSize(msg.cols) || !isSize(msg.rows)) return r.fail("bad_size", "cols and rows must be integers from 1 to 1000");
-    if (msg.login !== undefined && msg.login !== true) return r.fail("bad_request", "login must be true");
+    if (msg.login !== undefined && msg.login !== true && !isCliName(msg.login)) return r.fail("bad_request", "login must be true or a CLI id");
+    let command: { file: string; args: string[]; title: string; onExit: (code: number) => void } | undefined;
+    if (msg.login !== undefined) {
+      // `true` keeps the legacy default (Claude) login; a CLI id picks that CLI's adapter.
+      const adapter = cliFor(msg.login === true ? undefined : msg.login);
+      if (msg.login !== true && adapter.id !== msg.login) return r.fail("bad_request", `no CLI adapter for login ${msg.login}`);
+      const resolved = adapter.resolveBinary();
+      if ("code" in resolved) return r.fail(resolved.code, resolved.message);
+      command = {
+        file: resolved.bin,
+        args: adapter.login.args,
+        title: adapter.login.title,
+        onExit: (code: number) => {
+          if (code === 0) loginChanged();
+        },
+      };
+    }
     const full = terminals.limit(conn.ws);
     if (full) return r.fail("too_many_terminals", full);
     try {
-      const login = msg.login && { file: opts.claudeBin ?? claudeBin(), args: ["auth", "login"], title: "Claude login", onExit: (code: number) => code === 0 && claudeLoginChanged() };
-      return r.reply({ terminal: terminals.create(cwd, msg.cols, msg.rows, conn.ws, login || undefined) });
+      return r.reply({ terminal: terminals.create(cwd, msg.cols, msg.rows, conn.ws, command) });
     } catch (err) {
       return r.fail("spawn_failed", String(err));
     }

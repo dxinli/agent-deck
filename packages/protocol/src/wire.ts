@@ -165,8 +165,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.duplicate"; path: string }
   /** Replaces this connection's watched files; each change on disk sends `fs.changed`. */
   | { type: "fs.watch"; paths: string[] }
-  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects. */
-  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true }
+  /** Starts the user's shell in a PTY in `cwd` (inside the roots). It runs until closed or its shell exits, across reconnects.
+   *  `login`: `true` (the default/Claude CLI login, older clients) or a CLI id whose adapter runs its dedicated login terminal. */
+  | { type: "terminal.create"; cwd: string; cols: number; rows: number; login?: true | CliName }
   /** The terminals running in `cwd`, oldest first. */
   | { type: "terminal.list"; cwd: string }
   /** Replies the scrollback, then streams `terminal.output` to this connection. Attaching again is a no-op for the stream. */
@@ -754,8 +755,8 @@ export const TRANSFER_MAX_ENTRIES = 10_000;
 export const CHUNK_BYTES = 1024 * 1024;
 /** Entries below the folder (none for a file or link); `more`: the count stopped at 10 000 entries or 2 s. */
 export type FsDeleteResult = { files: number; folders: number; more?: boolean };
-/** `title`: "Terminal N", the smallest N free in its cwd. */
-/** `login`: runs the Claude CLI login (`claude auth login`), not a shell. */
+/** `title`: "Terminal N", the smallest N free in its cwd (a login terminal uses its CLI's title, e.g. "Codex login"). */
+/** `login`: runs a CLI's dedicated login terminal, not a shell; kept by `terminal.list`. */
 export type TerminalInfo = { id: string; title: string; login?: true };
 export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };

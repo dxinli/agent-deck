@@ -553,6 +553,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     id: "codex",
     capabilities: CAPABILITIES,
     resolveBinary,
+    login: { args: ["login"], title: "Codex login" },
     version,
     async preflight(bin: string): Promise<CliFailure | undefined> {
       const ver = await version(bin);

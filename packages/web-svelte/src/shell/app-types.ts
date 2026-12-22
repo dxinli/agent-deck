@@ -201,14 +201,14 @@ export interface PaneTabSlice {
 }
 
 export interface TermSlice {
-  terminalTick: number; termFocusReq: number; loginAsk: boolean; runAsk: { command: string; n: number } | undefined;
+  terminalTick: number; termFocusReq: number; loginAsk: true | CliName | undefined; runAsk: { command: string; n: number } | undefined;
   hasShells: Record<string, boolean>; termWanted: ReadonlySet<string>; spawnFor: string | undefined; readonly termAvail: boolean;
   readonly termHome: Area; readonly termDock: DockArea; readonly termMounted: boolean; readonly termTabs: string[]; readonly carryRef: string | undefined;
   termCarry: string | undefined; termSpawn: string | undefined; readonly termSeen: ReadonlySet<string>; readonly termLoud: string | undefined;
   readonly termReq: Record<string, { add: number; focus: number }>; moving: boolean; readonly termMoveShow: boolean;
   hostOf(ref: string): HTMLDivElement; wantTerminal(cwd: string): void; askTerminal(): void;
   focusTerminal(ref: string): void; loudTerminal(ref: string, o?: { spawn?: boolean; add?: boolean }): void; showTerminal(add?: boolean): void;
-  openLogin(): void; runInTerminal(command: string): void; toggleTerminal(): void; newTerminal(): void;
+  openLogin(cli?: CliName): void; runInTerminal(command: string): void; toggleTerminal(): void; newTerminal(): void;
 }
 
 export interface DocksSlice {

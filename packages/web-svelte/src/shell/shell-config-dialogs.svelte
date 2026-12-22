@@ -128,7 +128,7 @@
   props={{
     open: cmds.settingsOpen,
     onLogin: () => ((cmds.settingsOpen = false), app.term.openLogin()),
-    onCodexLogin: () => ((cmds.settingsOpen = false), app.term.runInTerminal("codex login")),
+    onCodexLogin: () => ((cmds.settingsOpen = false), app.term.openLogin("codex")),
     onProjectSettings: root ? () => ((cmds.settingsOpen = false), (act.projectSettings = { open: true, cwd: root })) : undefined,
     project: root ? { cwd: root, name: projectName(root), side: sideOfCwdOf(app.conn.cwdSides, root) } : undefined,
     cliCapabilities: app.conn.cliCapabilities,

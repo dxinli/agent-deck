@@ -81,4 +81,27 @@ describe("terminal dock", () => {
     expect(b().getAttribute("aria-pressed")).toBe("false");
     expect(q("terminal-panel")).toBeNull();
   });
+
+  it("Settings › Accounts › Codex Log in opens the dedicated Codex login terminal (login: 'codex')", async () => {
+    replies["settings.get"] = {
+      settings: { claude: { account: "" }, codex: { account: "" }, projects: { overrides: {} } },
+      claudeAccounts: [],
+      codexAccounts: [],
+      daemon: { host: "box" },
+    };
+    let seq = 0;
+    replies["terminal.create"] = (m: { login?: true | string }) => ({
+      terminal: { id: `t${++seq}`, title: m.login === "codex" ? "Codex login" : "Terminal 1", ...(m.login ? { login: true as const } : {}) },
+    });
+    const dq = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    q("open-settings")!.click();
+    await vi.waitFor(() => expect(dq("settings-dialog")).not.toBeNull(), { timeout: 20_000 });
+    dq("settings-group-engines")!.click();
+    await settle();
+    await vi.waitFor(() => expect(dq("settings-codex-login")).not.toBeNull());
+    dq("settings-codex-login")!.click();
+    await settle();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p/demo", login: "codex" })), { timeout: 20_000 });
+    expect(sent.some((m) => m.type === "terminal.input" && String(m.data).includes("codex login"))).toBe(false);
+  });
 });
