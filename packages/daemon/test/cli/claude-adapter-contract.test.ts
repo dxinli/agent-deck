@@ -112,11 +112,12 @@ runCliAdapterContract({ name: "Claude Code", setup });
 
 // Claude-only capability facts: every current feature is supported (the UI hides controls by these flags).
 describe("Claude adapter capabilities", () => {
-  it("declares every current capability supported", () => {
+  it("declares every current capability supported and accepts Claude commit-message model aliases", () => {
     const adapter = createClaudeAdapter({ claudeBin: () => process.execPath });
     for (const [name, cap] of Object.entries(adapter.capabilities)) {
       expect(cap.supported, name).toBe(true);
       expect(cap.reason, name).toBeUndefined();
     }
+    expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(true);
   });
 });

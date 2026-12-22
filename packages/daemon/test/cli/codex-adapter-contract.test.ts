@@ -117,11 +117,12 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
 runCliAdapterContract({ name: "Codex CLI", setup });
 
 describe("Codex adapter capabilities", () => {
-  it("supports every capability after the gap follow-ups (no Claude-only gaps remain)", () => {
+  it("supports every capability after the gap follow-ups (no Claude-only gaps remain) and ignores Claude commit-message model aliases", () => {
     const adapter = createCodexAdapter({ codexHome: join(tmpdir(), "codex-capabilities") });
     for (const [key, cap] of Object.entries(adapter.capabilities)) {
       expect(cap.supported, key).toBe(true);
       expect(cap.reason, key).toBeUndefined();
     }
+    expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(false);
   });
 });

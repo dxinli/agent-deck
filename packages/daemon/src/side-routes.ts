@@ -55,6 +55,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "claude.account.test": HUB,
   "codex.account.add": HUB,
   "codex.account.remove": HUB,
+  "codex.account.test": HUB,
   "jira.test": HUB,
   "jira.search": HUB,
   "perf.report": HUB,
