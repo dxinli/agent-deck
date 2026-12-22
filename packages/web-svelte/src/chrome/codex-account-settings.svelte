@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { CodexAccountInfo, SettingsResult } from "@claude-ui/protocol";
   import CheckIcon from "@lucide/svelte/icons/check";
-  import type { Request } from "@web/client.ts";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import type { Request, RequestError } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -23,6 +24,21 @@
   let name = $state("");
   let key = $state("");
   let busy = $state(false);
+  // Test results live here only: gone when Settings closes, never stored or broadcast.
+  let tests = $state<Record<string, { busy: true } | { ok: boolean; text: string }>>({});
+  const test = async (id: string) => {
+    tests = { ...tests, [id]: { busy: true } };
+    let r: { ok: boolean; text: string };
+    try {
+      await request({ type: "codex.account.test", id });
+      r = { ok: true, text: t("settings.codexAccount.testOk") };
+    } catch (e) {
+      const { message, code } = e as RequestError;
+      r = { ok: false, text: code === "codex_auth" ? t("settings.codexAccount.testRefused", { message }) : message };
+    }
+    tests = { ...tests, [id]: r };
+  };
+  const isBusy = (id: string) => !!tests[id] && "busy" in tests[id];
   const run = async (msg: Request, done?: () => void) => {
     busy = true;
     try {
@@ -45,6 +61,7 @@
     {#each choices as c (c.id || "default")}
       {@const on = c.id === active}
       {@const own = accounts.some((a) => a.id === c.id)}
+      {@const res = tests[c.id]}
       <div class={`${ROW} flex-wrap`}>
         <button
           type="button"
@@ -60,7 +77,14 @@
           {#if on}<CheckIcon class="size-3.5 shrink-0" aria-hidden="true" />{/if}
         </button>
         {#if own}
+          <Button variant="outline" size="sm" class={btn} disabled={isBusy(c.id)} aria-busy={isBusy(c.id)} onclick={() => void test(c.id)} data-testid="settings-codex-account-test">
+            {#if isBusy(c.id)}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />{/if}
+            {t("settings.codexAccount.test")}
+          </Button>
           <Button variant="destructive" size="sm" class={btn} disabled={busy} onclick={() => void run({ type: "codex.account.remove", id: c.id })} data-testid="settings-codex-account-remove">{t("settings.account.remove")}</Button>
+        {/if}
+        {#if res && !("busy" in res)}
+          <span role={res.ok ? "status" : "alert"} title={res.text} class={`min-w-0 basis-full truncate px-1 text-xs ${res.ok ? "text-muted-foreground" : "text-destructive"}`} data-testid="settings-codex-account-test-result" data-ok={res.ok}>{res.text}</span>
         {/if}
       </div>
     {/each}
