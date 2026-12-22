@@ -1,4 +1,4 @@
-// @module-tag contract
+// @module-tag user-visible
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -446,6 +446,13 @@ describe("Pi config: packages and skills", () => {
       marketplaces: [],
       sourceInstall: true,
       marketplacesSupported: false,
+      scopes: [
+        { value: "user", description: "All projects, in Pi's agent settings.json" },
+        { value: "project", description: "This project only, in .pi/settings.json" },
+      ],
+      scopeNotes: {
+        project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+      },
     });
     await cfg.plugins({ type: "plugins.install", cwd, pluginId: "npm:@example/other", scope: "project" }, cwd);
     expect(calls.at(-1)).toEqual(["install", "npm:@example/other", "-l"]);
@@ -456,6 +463,25 @@ describe("Pi config: packages and skills", () => {
     await expect(cfg.plugins({ type: "plugins.setEnabled", cwd, pluginId: "npm:@example/pi-tools@1.0.0", enabled: false }, cwd)).rejects.toBeInstanceOf(ConfigError);
     await expect(cfg.plugins({ type: "marketplace.list", cwd }, cwd)).resolves.toEqual({ marketplaces: [] });
     await expect(cfg.plugins({ type: "marketplace.add", cwd, source: "x", scope: "user" } as never, cwd)).rejects.toMatchObject({ code: "not_supported" });
+  });
+
+  it("rejects local and unknown package scopes before running pi or writing, while omitted uninstall scope keeps the legacy scope lookup", async () => {
+    const { agentDir, cwd, calls, changes, cfg } = setup();
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: ["npm:@example/user-pack"] }));
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: ["./project-pack"] }));
+    for (const bad of ["local", "global"]) {
+      await expect(cfg.plugins({ type: "plugins.install", cwd, pluginId: "npm:@example/other", scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+      await expect(cfg.plugins({ type: "plugins.uninstall", cwd, pluginId: "./project-pack", scope: bad as never }, cwd)).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("user or project") });
+    }
+    expect(calls).toEqual([]);
+    expect(changes).toEqual([]);
+    expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+    // Older clients may omit uninstall scope: the project entry still removes with -l, a user entry without it.
+    await cfg.plugins({ type: "plugins.uninstall", cwd, pluginId: "./project-pack" } as never, cwd);
+    expect(calls.at(-1)).toEqual(["remove", "./project-pack", "-l"]);
+    await cfg.plugins({ type: "plugins.uninstall", cwd, pluginId: "npm:@example/user-pack" } as never, cwd);
+    expect(calls.at(-1)).toEqual(["remove", "npm:@example/user-pack"]);
   });
 
   it("enriches installed Pi packages with readable metadata and degrades gracefully for unreadable manifests", async () => {
@@ -513,7 +539,7 @@ describe("Pi config: packages and skills", () => {
     writeFileSync(join(npmPkg, "skills", "npmskill", "SKILL.md"), "---\nname: npmskill\ndescription: From an npm package\n---\nBody");
     mkdirSync(join(npmPkg, "custom-prompts"), { recursive: true });
     writeFileSync(join(npmPkg, "custom-prompts", "npmprompt.md"), "Do the npm thing");
-    writeFileSync(join(npmPkg, "package.json"), JSON.stringify({ name: "skill-pack", pi: { prompts: ["./custom-prompts"] } }));
+    writeFileSync(join(npmPkg, "package.json"), JSON.stringify({ name: "skill-pack", pi: { skills: ["./skills/npmskill/SKILL.md"], prompts: ["./custom-prompts"] } }));
     const gitPkg = join(agentDir, "git", "github.com", "example", "git-pack");
     mkdirSync(join(gitPkg, "skills", "gitskill"), { recursive: true });
     writeFileSync(join(gitPkg, "skills", "gitskill", "SKILL.md"), "---\nname: gitskill\ndescription: From a git package\n---\nBody");
@@ -688,6 +714,107 @@ describe("Pi config: packages and skills", () => {
       ["messy-prompt", "prompt", "user"],
       ["messy-skill", "skill", "user"],
       ["no-prompt-skill", "skill", "user"],
+    ]);
+  });
+
+  it("resolves project autoload deltas against the matching user package identity, removing disabled rows and enabling overridden ones", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const writePkg = (dir: string, pkg: Record<string, unknown>) => write(join(dir, "package.json"), JSON.stringify(pkg));
+
+    // Same npm package identity, user entry narrows skills away, project delta re-enables one and disables another.
+    const base = join(agentDir, "npm", "node_modules", "@example", "base-pack");
+    writePkg(base, { name: "base-pack" });
+    write(join(base, "skills", "base-keep", "SKILL.md"), "---\nname: base-keep\ndescription: Keep skill\n---\nBody");
+    write(join(base, "skills", "base-drop", "SKILL.md"), "---\nname: base-drop\ndescription: Drop skill\n---\nBody");
+    write(join(base, "prompts", "base-prompt.md"), "Base prompt");
+    // Equivalent git sources (https vs git: shorthand) must match as the same package identity for a delta.
+    const gitPack = join(agentDir, "git", "github.com", "example", "delta-pack");
+    writePkg(gitPack, { name: "delta-pack" });
+    write(join(gitPack, "skills", "delta-keep", "SKILL.md"), "---\nname: delta-keep\ndescription: Kept git skill\n---\nBody");
+    write(join(gitPack, "skills", "delta-drop", "SKILL.md"), "---\nname: delta-drop\ndescription: Dropped git skill\n---\nBody");
+
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: [
+          { source: "npm:@example/base-pack@1.0.0", skills: [] },
+          "https://github.com/example/delta-pack",
+        ],
+      }),
+    );
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".pi", "settings.json"),
+      JSON.stringify({
+        packages: [
+          { source: "npm:@example/base-pack@2.0.0", autoload: false, skills: ["+skills/base-keep", "!base-drop"], prompts: [] },
+          { source: "git:github.com/example/delta-pack", autoload: false, skills: ["!delta-drop"] },
+        ],
+      }),
+    );
+
+    const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(r.skills.map((s) => [s.name, s.kind, s.source])).toEqual([
+      ["base-keep", "skill", "project"],
+      ["base-prompt", "prompt", "user"],
+      ["delta-keep", "skill", "user"],
+    ]);
+  });
+
+  it("matches Pi's conventional-folder fallback and object-form filter semantics with manifest resource fields", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const writePkg = (dir: string, pkg: Record<string, unknown>) => write(join(dir, "package.json"), JSON.stringify(pkg));
+
+    // Any declared resource field is explicit: conventional skills/ and prompts/ are not auto-discovered for other types.
+    const explicit = join(agentDir, "npm", "node_modules", "@example", "explicit-pack");
+    writePkg(explicit, { name: "explicit-pack", pi: { prompts: ["./declared-prompts/*.md"] } });
+    write(join(explicit, "declared-prompts", "declared.md"), "Declared prompt");
+    write(join(explicit, "skills", "hidden", "SKILL.md"), "---\nname: hidden\ndescription: Hidden skill\n---\nBody");
+    write(join(explicit, "prompts", "hidden.md"), "Hidden prompt");
+    // A pi object with only metadata still uses conventional folders.
+    const metadata = join(agentDir, "npm", "node_modules", "@example", "metadata-pack");
+    writePkg(metadata, { name: "metadata-pack", pi: { changelogPath: "CHANGELOG.md" } });
+    write(join(metadata, "skills", "conv", "SKILL.md"), "---\nname: conv\ndescription: Conventional skill\n---\nBody");
+    // Object filter for one type falls back to conventional markers per Pi's collectManifestFiles.
+    const filtered = join(agentDir, "npm", "node_modules", "@example", "filtered-pack");
+    writePkg(filtered, { name: "filtered-pack", pi: { prompts: [] } });
+    write(join(filtered, "prompts", "one.md"), "Filtered one");
+    write(join(filtered, "prompts", "two.md"), "Filtered two");
+    // Without a filter pattern, an explicit empty manifest array disables that type.
+    const disabled = join(agentDir, "npm", "node_modules", "@example", "disabled-pack");
+    writePkg(disabled, { name: "disabled-pack", pi: { prompts: [] } });
+    write(join(disabled, "skills", "kept", "SKILL.md"), "---\nname: kept\ndescription: Kept skill\n---\nBody");
+    write(join(disabled, "prompts", "gone.md"), "Disabled prompt");
+
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: [
+          "npm:@example/explicit-pack",
+          "npm:@example/metadata-pack",
+          { source: "npm:@example/filtered-pack", prompts: ["./prompts/*.md"] },
+          { source: "npm:@example/disabled-pack" },
+        ],
+      }),
+    );
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: [] }));
+
+    const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(r.skills.map((s) => [s.name, s.kind, s.source])).toEqual([
+      ["conv", "skill", "user"],
+      ["declared", "prompt", "user"],
+      ["kept", "skill", "user"],
+      ["one", "prompt", "user"],
+      ["two", "prompt", "user"],
     ]);
   });
 

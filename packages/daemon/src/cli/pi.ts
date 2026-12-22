@@ -20,6 +20,7 @@ import {
   piSessionHeader,
   readPiMeta,
   readPiModelWindows,
+  type PiLeafHint,
   type PiTranscriptMeta,
 } from "../pi-transcript.ts";
 import { runBinary } from "./run-binary.ts";
@@ -177,9 +178,9 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const metaCache = new Map<string, { stamp: string; meta: PiTranscriptMeta | undefined }>();
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
   /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
-  const leafHints = new Map<string, { file: string; leafId: string | null; stamp: string }>();
+  const leafHints = new Map<string, PiLeafHint & { file: string }>();
   const LEAF_HINTS_MAX = 64;
-  const setLeafHint = (id: string, hint: { file: string; leafId: string | null; stamp: string }) => {
+  const setLeafHint = (id: string, hint: PiLeafHint & { file: string }) => {
     leafHints.delete(id);
     leafHints.set(id, hint);
     while (leafHints.size > LEAF_HINTS_MAX) leafHints.delete(leafHints.keys().next().value!);

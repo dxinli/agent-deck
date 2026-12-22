@@ -24,6 +24,7 @@ import {
 } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { streamJsonl } from "./tui-hooks/transcript-stream.ts";
+import { isObj } from "./pi-util.ts";
 
 const TITLE_MAX = 80;
 /** Cap of the first-prompt excerpt the session list and title fallback carry. */
@@ -41,7 +42,6 @@ export function piTitleFromText(text: string): string | undefined {
 
 const badRequest = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 
-const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
@@ -648,6 +648,12 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string, leaf: string | null | undefined): Promise<Entry> => {
     const window = new PartWindow();
     const converter = await convertBranch(ref.file, window, false, leaf);
+    // A /tree leaf hint moves the visible branch only: the session title stays derived from the file's last-entry
+    // branch (the same branch readPiMeta uses), so moving the leaf never renames the session.
+    const titleConverter =
+      leaf === undefined
+        ? converter
+        : await convertBranch(ref.file, { add() {} }, false, undefined);
     // A settled extension value (memory/sidecar) wins; only read the transcript fallback when it is absent.
     const settled = opts.contextOf?.(ref.id);
     const contextUsage = settled ?? (await converter.contextFromTranscript(opts.modelWindowOf));
@@ -657,8 +663,8 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       ...(leaf !== undefined && { leaf }),
       ...(branchKey !== undefined && { branchKey }),
       window,
-      ...(converter.promptTitle !== undefined && { promptTitle: converter.promptTitle }),
-      ...(converter.customTitle !== undefined && { customTitle: converter.customTitle }),
+      ...(titleConverter.promptTitle !== undefined && { promptTitle: titleConverter.promptTitle }),
+      ...(titleConverter.customTitle !== undefined && { customTitle: titleConverter.customTitle }),
       ...(contextUsage !== undefined && { contextUsage }),
     };
   };

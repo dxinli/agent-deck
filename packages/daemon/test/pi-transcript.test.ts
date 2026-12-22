@@ -246,6 +246,35 @@ describe("Pi transcript reader", () => {
     expect(switched.parts.some((p) => p.type === "assistant_text" && p.text === "After answer")).toBe(false);
   });
 
+  it("keeps the file-last-branch title when a /tree leaf hint selects a branch with a different first prompt", async () => {
+    const lines = [
+      entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+      entry({ type: "model_change", id: "m1", parentId: null, provider: "mock", modelId: "mock-1" }),
+      entry({ type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "Main first prompt" } }),
+      entry({ type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Main answer" }], stopReason: "stop" } }),
+      // An older branch with its own first prompt; it is not the file's last-entry branch.
+      entry({ type: "message", id: "uAlt", parentId: "m1", message: { role: "user", content: "Alt first prompt" } }),
+      entry({ type: "message", id: "aAlt", parentId: "uAlt", message: { role: "assistant", content: [{ type: "text", text: "Alt answer" }], stopReason: "stop" } }),
+      // The file's last entry continues the main branch.
+      entry({ type: "message", id: "u2", parentId: "a1", message: { role: "user", content: "Main follow-up" } }),
+      entry({ type: "message", id: "a2", parentId: "u2", message: { role: "assistant", content: [{ type: "text", text: "Main follow-up answer" }], stopReason: "stop" } }),
+    ];
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const linear = createPiTranscriptReader();
+    const before = await linear.page(ref);
+    expect(before.title).toBe("Main first prompt");
+    expect(before.branchKey).toBeUndefined();
+
+    const reader = createPiTranscriptReader({ leafOf: () => ({ leafId: "aAlt", stamp: piFileStamp(file)! }) });
+    const alt = await reader.page(ref);
+    expect(alt.parts.map((p) => (p.type === "user_text" || p.type === "assistant_text" ? p.text : p.type))).toEqual(["Alt first prompt", "Alt answer"]);
+    expect(typeof alt.branchKey).toBe("string");
+    // The branch moves, but the session title stays the file-last-branch title.
+    expect(alt.title).toBe("Main first prompt");
+    expect(await reader.title(ref)).toBe("Main first prompt");
+  });
+
   it("falls back safely for unknown leaf ids and malformed/truncated lines", async () => {
     const file = tempFile([
       ...sessionLines(),

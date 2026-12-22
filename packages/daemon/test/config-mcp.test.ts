@@ -1,4 +1,4 @@
-// @module-tag contract
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { ControlClient } from "../src/config-control.ts";
 import { createConfig } from "../src/config.ts";

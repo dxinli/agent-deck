@@ -5,13 +5,13 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { dirname } from "node:path";
 import type { ContextUsage } from "@claude-ui/protocol";
 import { piContextUsage } from "./cli/pi-hooks.ts";
+import { isObj } from "./pi-util.ts";
 
 const MAX_ENTRIES = 200;
 const MAX_ID_LEN = 200;
 
 type StoredEntry = { usage: ContextUsage; updatedAt: number };
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /** Rebuilds a trusted ContextUsage from the stored fields (recomputing percentage/categories; rejects zero/invalid). */
@@ -49,15 +49,13 @@ export function createPiContextStore(file: string | undefined, o: { now?: () => 
     } catch {
       return;
     }
-    if (!isObj(raw)) return;
-    const container = isObj(raw.sessions) ? raw.sessions : isObj(raw.entries) ? raw.entries : raw;
-    for (const [id, value] of Object.entries(container)) {
-      if (!id || id.length > MAX_ID_LEN) continue;
-      const nested = isObj(value) && "usage" in value;
-      const usage = normalizeUsage(nested ? (value as Record<string, unknown>).usage : value);
+    // Only the written shape ({ version: 1, sessions: { id: { usage, updatedAt } } }) is trusted; anything else is ignored.
+    if (!isObj(raw) || !isObj(raw.sessions)) return;
+    for (const [id, value] of Object.entries(raw.sessions)) {
+      if (!id || id.length > MAX_ID_LEN || !isObj(value)) continue;
+      const usage = normalizeUsage(value.usage);
       if (!usage) continue;
-      const updatedAt = nested ? (num((value as Record<string, unknown>).updatedAt) ?? 0) : 0;
-      entries.set(id, { usage, updatedAt });
+      entries.set(id, { usage, updatedAt: num(value.updatedAt) ?? 0 });
     }
     prune();
   };

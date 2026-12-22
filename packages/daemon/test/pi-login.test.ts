@@ -1,4 +1,4 @@
-// @module-tag contract
+// @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { piLoginAuthUrl, piLoginErrorMessage, sanitizePiLoginText } from "../src/pi-login.ts";
 

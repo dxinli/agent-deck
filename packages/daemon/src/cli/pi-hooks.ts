@@ -9,6 +9,7 @@ import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@claude-ui/protocol";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
+import { isObj } from "../pi-util.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXT_RE = /^pi-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.ts$/i;
@@ -219,7 +220,10 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "  const summaries = new Map();",
     "  pi.on(\"input\", async (ev, ctx) => {",
     "    const fail = (message) => {",
-    "      try { ctx && ctx.ui && ctx.ui.notify && ctx.ui.notify(\"Pi image attachment failed: \" + message, \"error\"); } catch {}",
+    "      const safe = String(message || \"image attachment failed\").replace(/[\\r\\n\\0]+/g, \" \").trim().slice(0, 300) || \"image attachment failed\";",
+    "      send({ type: \"image_attach_failed\", message: safe, ...base(ctx) });",
+    "      flush();",
+    "      try { ctx && ctx.ui && ctx.ui.notify && ctx.ui.notify(\"Pi image attachment failed: \" + safe, \"error\"); } catch {}",
     "      try { ctx && ctx.ui && ctx.ui.setEditorText && ctx.ui.setEditorText(ev && ev.text); } catch {}",
     "      return { action: \"handled\" };",
     "    };",
@@ -370,7 +374,6 @@ export function sweepPiHookExtensions(hooksDir: string, keep: (sessionId: string
   }
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, cap = 2000): string | undefined => (typeof v === "string" ? (v.length > cap ? v.slice(0, cap) : v) : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -515,6 +518,13 @@ export function parsePiHook(payload: unknown): CliHookEvent | undefined {
       set("ContextUsage");
       return event;
     }
+    case "image_attach_failed": {
+      set("AttachFailed");
+      common();
+      const safe = (str(payload.message, 300) ?? "").replace(/[\r\n\0]+/g, " ").trim();
+      event.message = safe || "Image attachment failed";
+      return event;
+    }
     case "session_tree": {
       const rawNew = payload.newLeafId;
       if (rawNew !== null && (typeof rawNew !== "string" || !rawNew || rawNew.length > 200)) return undefined;
@@ -533,7 +543,7 @@ export function parsePiHook(payload: unknown): CliHookEvent | undefined {
 
 export const initialPiHookState = (): CliHookState => ({ live: "idle" });
 
-const same = (a: CliHookState, b: CliHookState) => a.live === b.live && a.activity === b.activity && a.card?.cardId === b.card?.cardId && !!a.turn === !!b.turn;
+const same = (a: CliHookState, b: CliHookState) => a.live === b.live && a.activity === b.activity && a.card?.cardId === b.card?.cardId && !!a.turn === !!b.turn && a.error === b.error;
 
 /** Pi reports `session_shutdown.reason === "quit"` when the TUI exits; new/resume/fork/reload switch within the process. */
 export const isPiExitReason = (reason: string | undefined): boolean => reason === "quit" || reason === "other";
@@ -544,13 +554,13 @@ export function reducePiHook(prev: CliHookState, ev: CliHookEvent, _ctx: CliHook
     case "SessionStart": {
       const live: CliHookLive = prev.turn ? "running" : "idle";
       const activity = ev.source === "clear" ? "cleared" : "started";
-      const next: CliHookState = { ...prev, live, activity };
+      const next: CliHookState = { ...prev, live, activity, error: undefined };
       const effect: CliHookEffect = { state: live, activity };
       if (ev.sessionId) effect.adopt = { cliSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) };
       return { next, effect, changed: !same(prev, next) || !!effect.adopt };
     }
     case "UserPromptSubmit": {
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "prompt" };
+      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "prompt", error: undefined };
       return { next, effect: { state: "running", activity: "prompt" }, changed: !same(prev, next) };
     }
     case "PreToolUse": {
@@ -596,6 +606,10 @@ export function reducePiHook(prev: CliHookState, ev: CliHookEvent, _ctx: CliHook
     case "SessionEnd": {
       if (!isPiExitReason(ev.reason)) return { next: prev, effect: {}, changed: false };
       return { next: prev, effect: { state: "exited", exited: true }, changed: true };
+    }
+    case "AttachFailed": {
+      const next: CliHookState = { ...prev, error: ev.message ?? "Image attachment failed" };
+      return { next, effect: {}, changed: !same(prev, next) };
     }
     case "ContextUsage":
     case "TitleChanged":

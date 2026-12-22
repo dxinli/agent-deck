@@ -520,7 +520,7 @@ export type ServerMessage =
    *  autowrap off and is truncated in any other grid. */
   | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
   /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). */
-  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" }
+  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
   | { type: "permission"; sessionId: string; card: PermissionCard }
   /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
@@ -1209,7 +1209,8 @@ export type MarketplaceInfo = { name: string; source: string; repo?: string; url
 /** `fixedScope`: the CLI stores every plugin in this scope (e.g. user-wide for Codex); the dialog hides the scope picker and shows the user-level note. */
 /** `sourceInstall`: the CLI installs plugins from a plain source string (Pi packages: npm:, git: or a path) instead of a marketplace catalogue. */
 /** `marketplacesSupported`: false when the CLI has no marketplace catalogues (Pi); the dialog hides the Marketplaces tab and marketplace-only controls. Absent = true (Claude, Codex, older daemons). */
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true; marketplacesSupported?: boolean };
+/** `scopes`: the scopes a source install offers, in order (Pi: user and project); absent: the dialog's default user and project scopes. `scopeNotes`: note text per scope, shown when that scope is selected or for installed packages of that scope (Pi: project trust); absent: no note. */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true; marketplacesSupported?: boolean; scopes?: McpScopeOption[]; scopeNotes?: Partial<Record<ConfigScope, string>> };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };

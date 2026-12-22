@@ -1,9 +1,9 @@
-// @module-tag contract
+// @module-tag user-visible
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parsePiPackageSource, resolvePiPackageDir, resolvePiSettingsPackages } from "../src/pi-packages.ts";
+import { parsePiPackageSource, resolvePiPackageDir, resolvePiPackageResourceFiles, resolvePiSettingsPackages } from "../src/pi-packages.ts";
 
 const dirs: string[] = [];
 const tempDir = (prefix: string) => {
@@ -32,6 +32,23 @@ describe("Pi package source parsing and layout resolution", () => {
     expect(parsePiPackageSource("/abs/pkg")).toMatchObject({ kind: "local", path: "/abs/pkg" });
     // Pi treats a bare host/path shorthand without a git: prefix or protocol as a local path.
     expect(parsePiPackageSource("github.com/example/pi-tools")).toMatchObject({ kind: "local" });
+    // hosted-git-info shorthands Pi accepts after `git:`.
+    expect(parsePiPackageSource("git:github:owner/repo")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo" });
+    expect(parsePiPackageSource("git:github:owner/repo@v1")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo", ref: "v1" });
+    expect(parsePiPackageSource("git:gitlab:group/sub/repo@dev")).toMatchObject({ kind: "git", host: "gitlab.com", path: "group/sub/repo", ref: "dev" });
+    expect(parsePiPackageSource("git:bitbucket:owner/repo")).toMatchObject({ kind: "git", host: "bitbucket.org", path: "owner/repo" });
+    expect(parsePiPackageSource("git:sourcehut:user/repo")).toMatchObject({ kind: "git", host: "git.sr.ht", path: "user/repo" });
+    expect(parsePiPackageSource("git:owner/repo")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo" });
+    expect(parsePiPackageSource("git:owner/repo@v2")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo", ref: "v2" });
+    expect(parsePiPackageSource("git:example.com/owner/repo")).toMatchObject({ kind: "git", host: "example.com", path: "owner/repo" });
+    expect(parsePiPackageSource("git:gist:abc")).toMatchObject({ kind: "git", host: "gist.github.com", path: "null/abc" });
+    expect(parsePiPackageSource("https://github.com/owner/repo.git#v2")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo", ref: "v2" });
+    expect(parsePiPackageSource("https://github.com/owner/repo/tree/main")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo", ref: "main" });
+    expect(parsePiPackageSource("git:git@github.com:owner/repo#v2")).toMatchObject({ kind: "git", host: "github.com", path: "owner/repo", ref: "v2" });
+    // Without git: or a protocol Pi's parseSource falls back to a local path for github: and builtin:.
+    expect(parsePiPackageSource("github:owner/repo")).toMatchObject({ kind: "local", path: "github:owner/repo" });
+    expect(parsePiPackageSource("builtin:foo")).toMatchObject({ kind: "local", path: "builtin:foo" });
+    expect(parsePiPackageSource("git:codeberg:owner/repo")).toMatchObject({ kind: "local", path: "git:codeberg:owner/repo" });
     // Path traversal in a git source is rejected as a git source, never escaping the install root.
     expect(parsePiPackageSource("git:github.com/example/../../escape")?.kind).not.toBe("git");
   });
@@ -43,6 +60,8 @@ describe("Pi package source parsing and layout resolution", () => {
     ["project", "./local-pkg", [".pi", "local-pkg"]],
     ["user", "git:github.com/example/pi-tools@v1", ["git", "github.com", "example", "pi-tools"]],
     ["project", "https://github.com/example/pi-tools", [".pi", "git", "github.com", "example", "pi-tools"]],
+    ["user", "git:github:owner/repo@v1", ["git", "github.com", "owner", "repo"]],
+    ["user", "git:gitlab:group/sub/repo@dev", ["git", "gitlab.com", "group", "sub", "repo"]],
   ] as const)("resolves a %s %s source to Pi's install directory", (scope, source, parts) => {
     const agentDir = tempDir("pi-pkg-agent-");
     const cwd = tempDir("pi-pkg-cwd-");
@@ -97,6 +116,41 @@ describe("Pi installed package resolution from settings", () => {
     expect(existsSync(join(agentDir, "npm", "node_modules", "@example", "missing"))).toBe(false);
   });
 
+  it("matches Pi manifest precedence: any declared resource field skips conventional folders for every type", () => {
+    const agentDir = tempDir("pi-pkg-agent-");
+    const cwd = tempDir("pi-pkg-cwd-");
+    const home = tempDir("pi-pkg-home-");
+    const explicit = join(agentDir, "explicit");
+    writePkg(explicit, { name: "explicit", pi: { prompts: ["./manifest-prompts/*.md"] } });
+    mkdirSync(join(explicit, "manifest-prompts"), { recursive: true });
+    writeFileSync(join(explicit, "manifest-prompts", "declared.md"), "Declared prompt");
+    mkdirSync(join(explicit, "prompts"), { recursive: true });
+    writeFileSync(join(explicit, "prompts", "conventional-prompt.md"), "Ignored conventional prompt");
+    mkdirSync(join(explicit, "skills", "conventional-skill"), { recursive: true });
+    writeFileSync(join(explicit, "skills", "conventional-skill", "SKILL.md"), "---\nname: conventional-skill\ndescription: Ignored\n---\nBody");
+    const metadataOnly = join(agentDir, "metadata-only");
+    writePkg(metadataOnly, { name: "metadata-only", pi: { changelogPath: "CHANGELOG.md" } });
+    mkdirSync(join(metadataOnly, "skills", "conv"), { recursive: true });
+    writeFileSync(join(metadataOnly, "skills", "conv", "SKILL.md"), "---\nname: conv\ndescription: Conventional\n---\nBody");
+    mkdirSync(join(metadataOnly, "prompts"), { recursive: true });
+    writeFileSync(join(metadataOnly, "prompts", "conv-prompt.md"), "Conventional prompt");
+    const malformedManifest = join(agentDir, "malformed-manifest");
+    writePkg(malformedManifest, { name: "malformed-manifest", pi: { skills: ["ok", 42] } });
+    mkdirSync(join(malformedManifest, "skills", "fallback"), { recursive: true });
+    writeFileSync(join(malformedManifest, "skills", "fallback", "SKILL.md"), "---\nname: fallback\ndescription: Fallback\n---\nBody");
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ packages: ["./explicit", "./metadata-only", "./malformed-manifest"] }),
+    );
+    const packages = resolvePiSettingsPackages(join(agentDir, "settings.json"), "user", { agentDir, cwd, home });
+    const find = (source: string) => packages.find((p) => p.source === source)!;
+    expect(resolvePiPackageResourceFiles(find("./explicit"), "skills")).toEqual([]);
+    expect(resolvePiPackageResourceFiles(find("./explicit"), "prompts")).toEqual([join(explicit, "manifest-prompts", "declared.md")]);
+    expect(resolvePiPackageResourceFiles(find("./metadata-only"), "skills")).toEqual([join(metadataOnly, "skills", "conv", "SKILL.md")]);
+    expect(resolvePiPackageResourceFiles(find("./metadata-only"), "prompts")).toEqual([join(metadataOnly, "prompts", "conv-prompt.md")]);
+    expect(resolvePiPackageResourceFiles(find("./malformed-manifest"), "skills")).toEqual([join(malformedManifest, "skills", "fallback", "SKILL.md")]);
+  });
+
   it("extracts object-form resource filters from settings entries and ignores malformed ones", () => {
     const agentDir = tempDir("pi-pkg-agent-");
     const cwd = tempDir("pi-pkg-cwd-");
@@ -113,7 +167,8 @@ describe("Pi installed package resolution from settings", () => {
     const resolved = resolvePiSettingsPackages(join(agentDir, "settings.json"), "user", { agentDir, cwd, home });
     expect(resolved.map((p) => [p.source, p.filter])).toEqual([
       ["npm:@example/pi-tools@1.2.3", { skills: ["!./skills/skip"], prompts: [], autoload: false }],
-      ["./bad", undefined],
+      // Pi treats any object-form entry as a filter; malformed filter fields are ignored safely.
+      ["./bad", {}],
     ]);
   });
 });

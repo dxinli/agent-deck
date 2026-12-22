@@ -21,7 +21,7 @@
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";
-  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, pluginLabel, pluginName, showsMarketplaces, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
+  import { chipOf, failureDialog, filterAvailable, formatInstalls, INSTALL_SCOPES, marketplaceLink, marketplaceOf, marketplaceText, pluginLabel, pluginName, pluginScopeNote, pluginScopeOptions, showsMarketplaces, trustWarning, updateNotice, type FailureAction } from "@web/plugins.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import Switch from "@/components/app/switch.svelte";
@@ -56,6 +56,8 @@
   let fixedScope = $state<ConfigScope>();
   let sourceInstall = $state(false);
   let marketplacesSupported = $state(true);
+  let scopes = $state<PluginsListResult["scopes"]>();
+  let scopeNotes = $state<PluginsListResult["scopeNotes"]>();
   let pkgSource = $state("");
   let pkgScope = $state<ConfigScope>("user");
   let refreshing = $state(false);
@@ -85,6 +87,10 @@
       fixedScope = r.fixedScope;
       sourceInstall = r.sourceInstall === true;
       marketplacesSupported = showsMarketplaces(r);
+      scopes = r.scopes;
+      scopeNotes = r.scopeNotes;
+      const choices = pluginScopeOptions(r.scopes);
+      if (!choices.some((s) => s.scope === pkgScope)) pkgScope = choices[0]?.scope ?? "user";
       if (!marketplacesSupported && tab === "marketplaces") tab = "plugins";
       loadError = undefined;
     } catch (e) {
@@ -114,6 +120,9 @@
       fixedScope = undefined;
       sourceInstall = false;
       marketplacesSupported = true;
+      scopes = undefined;
+      scopeNotes = undefined;
+      pkgScope = "user";
       search = "";
       picking = undefined;
       notice = undefined;
@@ -171,6 +180,9 @@
   let pending = $state.raw<Pending[]>([]);
   const pendingOf = (id: string) => pending.find((x) => x.id === id)?.what;
   const loc = localeRune(); // the @web/plugins.ts helpers read the language without a rune: the template re-runs them on a change
+  const scopeChoices = $derived((loc.locale, pluginScopeOptions(scopes)));
+  const pkgScopeNote = $derived((loc.locale, pluginScopeNote(pkgScope, scopeNotes)));
+  const projectScopeNote = $derived((loc.locale, pluginScopeNote("project", scopeNotes)));
   const PENDING_TEXT = $derived({ enabling: t("session.pluginsDialog.enabling"), disabling: t("session.pluginsDialog.disabling"), uninstalling: t("session.pluginsDialog.uninstalling") });
   const pend = async (id: string, what: Pending["what"], msg: Request) => {
     if (busy.has(id)) return;
@@ -306,13 +318,15 @@
             data-testid="plugins-package-source"
           />
           <select bind:value={pkgScope} aria-label={t("session.pluginsDialog.install")} class="h-9 rounded-md bg-secondary/60 px-2 text-sm outline-none max-md:h-11" data-testid="plugins-package-scope">
-            <option value="user">{t("session.plugins.scope.user")}</option>
-            <option value="project">{t("session.plugins.scope.project")}</option>
+            {#each scopeChoices as s (s.scope)}
+              <option value={s.scope}>{s.label}</option>
+            {/each}
           </select>
           <Button size="sm" class="max-md:h-11" disabled={working || !pkgSource.trim()} onclick={() => void installFromSource()} data-testid="plugins-package-install">
             {t("session.pluginsDialog.packageInstall")}
           </Button>
         </div>
+        {#if pkgScopeNote}<p class="rounded-md bg-warning/10 px-3 py-2 text-xs leading-4" data-testid="plugins-scope-note">{pkgScopeNote}</p>{/if}
         <p class="text-muted-foreground text-xs leading-4">{t("session.pluginsDialog.packageHint")}</p>
       </div>
     {/if}
@@ -344,6 +358,7 @@
               </div>
               {#if p.name && p.name !== p.id}<p class="min-w-0 [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4" data-testid="plugin-source">{p.id}</p>{/if}
               {#if p.description}<p class="text-muted-foreground text-xs leading-4">{p.description}</p>{/if}
+              {#if p.scope === "project" && projectScopeNote}<p class="rounded-md bg-warning/10 px-2 py-1 text-xs leading-4" data-testid="plugin-project-note">{projectScopeNote}</p>{/if}
               {#if p.mcpServers?.length}
                 <div class="flex flex-wrap gap-1">
                   {#each p.mcpServers as s (s)}

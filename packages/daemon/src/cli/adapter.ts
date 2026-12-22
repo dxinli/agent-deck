@@ -24,7 +24,7 @@ export type { CliCapabilities };
 /** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
  *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure);
  *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage,
- *  TitleChanged and SessionTree (Pi /tree leaf navigation). */
+ *  TitleChanged, SessionTree (Pi /tree leaf navigation) and AttachFailed (extension-side image attachment errors). */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -46,6 +46,7 @@ export const CLI_HOOK_EVENT_KINDS = [
   "ContextUsage",
   "TitleChanged",
   "SessionTree",
+  "AttachFailed",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
@@ -73,6 +74,8 @@ export type CliHookEvent = {
   newLeafId?: string | null;
   /** SessionTree: the previous Pi `/tree` leaf, when reported. */
   oldLeafId?: string | null;
+  /** AttachFailed: the user-safe error line from the Pi image attachment extension. */
+  message?: string;
 };
 
 export type CliHookLive = "running" | "needs_input" | "idle";
@@ -90,6 +93,8 @@ export type CliHookState = {
   stoppedPromptId?: string;
   /** A turn of this runtime is under way (UserPromptSubmit/PreToolUse sets it, Stop/idle_prompt clears it). */
   turn?: boolean;
+  /** A non-blocking error line shown in the Session header until the next prompt/session start (Pi image attach failure). */
+  error?: string;
 };
 
 /** What the manager does after a reduction besides storing `next`. */

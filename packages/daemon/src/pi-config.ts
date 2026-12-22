@@ -22,8 +22,9 @@ import type {
   SkillsResult,
 } from "@claude-ui/protocol";
 import { PI_MISSING_HINT, piAgentDir, piBin } from "./pi-bin.ts";
-import { resolvePiPackageResourceFiles, resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
-import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
+import { isObj } from "./pi-util.ts";
+import { resolvePiSettingsPackageResources, resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
+import { ConfigError, redactUrl, timeoutMessage, withCliTimeout } from "./config.ts";
 import { PI_LOGIN_FLOW_TIMEOUT_MS, piLoginErrorMessage, sanitizePiLoginText, spawnPiLogin, type PiLoginHandle, type PiLoginRunner } from "./pi-login.ts";
 
 export type PiRunResult = { code: number; stdout: string; stderr: string };
@@ -39,18 +40,30 @@ const PI_MCP_SCOPES: McpScopeOption[] = [
 const PI_MCP_SCOPE_NOTES: NonNullable<McpListResult["scopeNotes"]> = {
   project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
 };
+/** Pi package scopes and project-trust note (ADR-0014): user is <agentDir>/settings.json, project is <cwd>/.pi/settings.json; Pi has no local scope. */
+const PI_PACKAGE_SCOPES: McpScopeOption[] = [
+  { value: "user", description: "All projects, in Pi's agent settings.json" },
+  { value: "project", description: "This project only, in .pi/settings.json" },
+];
+const PI_PACKAGE_SCOPE_NOTES: NonNullable<McpListResult["scopeNotes"]> = {
+  project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+};
 type PiMcpScope = "user" | "project";
 const piMcpScope = (scope: unknown): PiMcpScope => {
   if (scope === "user" || scope === "project") return scope;
   if (scope === "local") throw new ConfigError("bad_request", "Pi has no local MCP scope; use user or project.");
   throw new ConfigError("bad_request", "Pi MCP scope must be user or project.");
 };
+const piPackageScope = (scope: unknown): PiMcpScope => {
+  if (scope === "user" || scope === "project") return scope;
+  if (scope === "local") throw new ConfigError("bad_request", "Pi has no local package scope; use user or project.");
+  throw new ConfigError("bad_request", "Pi package scope must be user or project.");
+};
 const MCP_LIST_TIMEOUT_MS = 90_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
 const NAME = /^[A-Za-z0-9_-]+$/;
 const isStrings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === "string");
 const firstLine = (t: string) => t.trim().split("\n")[0]?.trim() ?? "";
-const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** execFile of the Pi CLI on PATH: 30 s timeout unless asked, 10 MB output. Arguments may hold keys: never logged. */
 export const runPiCli: PiRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, env = process.env) =>
@@ -62,7 +75,7 @@ export const runPiCli: PiRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, env = 
       return reject(new ConfigError("cli_missing", `${(e as Error).message}. ${PI_MISSING_HINT}`));
     }
     const child = execFile(bin, args, { cwd, env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs).replace("Claude CLI", "Pi CLI")));
+      if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs, "Pi CLI")));
       if (err && typeof err.code !== "number") return reject(new ConfigError("cli_failed", err.message));
       resolvePromise({ code: err ? (err.code as number) : 0, stdout, stderr });
     });
@@ -311,31 +324,30 @@ export function createPiConfig(o: {
   type LoginFlow = { handle: PiLoginHandle; timer: ReturnType<typeof setTimeout>; aborted: Promise<never>; abort: (reason: ConfigError) => void };
   const flows = new Map<string, LoginFlow>();
   const flowKey = (cwd: string, name: string) => `${cwd}\0${name}`;
-  const dropFlow = (key: string, flow?: LoginFlow, abort?: ConfigError) => {
+  /** Removes the matching flow state and clears its timeout; returns it when this call removed it. */
+  const detachFlow = (key: string, flow?: LoginFlow): LoginFlow | undefined => {
     const cur = flows.get(key);
-    if (!cur || (flow && cur !== flow)) return;
+    if (!cur || (flow && cur !== flow)) return undefined;
     flows.delete(key);
     clearTimeout(cur.timer);
-    // Reject any pending authenticate/oauthCallback wait before the fake or real handle settles `done`.
-    if (abort) cur.abort(abort);
+    return cur;
+  };
+  const closeFlowHandle = (handle: PiLoginHandle) => {
     try {
-      cur.handle.close();
+      handle.close();
     } catch {
       // The process may already have exited.
     }
   };
-  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([
-      p,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms).replace("Claude CLI", "Pi CLI"))), ms);
-        timer.unref?.();
-      }),
-    ]).finally(() => {
-      if (timer) clearTimeout(timer);
-    });
+  /** Ends the matching flow: removes it, aborts any pending wait, then closes its process handle. */
+  const closeFlow = (key: string, flow?: LoginFlow, abort?: ConfigError) => {
+    const cur = detachFlow(key, flow);
+    if (!cur) return;
+    // Reject any pending authenticate/oauthCallback wait before the fake or real handle settles `done`.
+    if (abort) cur.abort(abort);
+    closeFlowHandle(cur.handle);
   };
+  const cancelSignIn = (cwd: string, name: string) => closeFlow(flowKey(cwd, name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
   const loginError = (e: unknown, secrets: readonly string[] = []): ConfigError => {
     if (e instanceof ConfigError) {
       if (e.code === "already_signed_in" || e.code === "cancelled") return e;
@@ -419,7 +431,7 @@ export function createPiConfig(o: {
       case "mcp.remove": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         const local = piMcpScope(msg.scope) === "project";
-        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
+        cancelSignIn(cwd, msg.name);
         await write(["mcp", "remove", msg.name, ...(local ? ["-l"] : [])], cwd, "mcp");
         return {};
       }
@@ -447,13 +459,13 @@ export function createPiConfig(o: {
       case "mcp.clearAuth": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         const local = loginLocal(msg.scope, msg.name, cwd);
-        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
+        cancelSignIn(cwd, msg.name);
         await write(["mcp", "logout", msg.name, ...(local ? ["-l"] : [])], cwd, "mcp");
         return {};
       }
       case "mcp.cancelAuth": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
-        dropFlow(flowKey(cwd, msg.name), undefined, new ConfigError("cancelled", "Sign-in cancelled"));
+        cancelSignIn(cwd, msg.name);
         return {};
       }
       case "mcp.authenticate": {
@@ -475,18 +487,18 @@ export function createPiConfig(o: {
         void handle.done.catch(() => {});
         let flow: LoginFlow;
         const timer = setTimeout(
-          () => dropFlow(key, flow, new ConfigError("cli_timeout", timeoutMessage(flowTimeoutMs).replace("Claude CLI", "Pi CLI"))),
+          () => closeFlow(key, flow, new ConfigError("cli_timeout", timeoutMessage(flowTimeoutMs, "Pi CLI"))),
           flowTimeoutMs,
         );
         timer.unref?.();
         flow = { handle, timer, aborted, abort: abortFlow };
         flows.set(key, flow);
-        void handle.done.then(() => dropFlow(key, flow));
+        void handle.done.then(() => closeFlow(key, flow));
         try {
-          const authUrl = await withTimeout(Promise.race([handle.authUrl, aborted]), CLI_TIMEOUT_MS);
+          const authUrl = await withCliTimeout(Promise.race([handle.authUrl, aborted]), CLI_TIMEOUT_MS, "Pi CLI");
           return { authUrl, requiresUserAction: true } satisfies McpAuthResult;
         } catch (e) {
-          dropFlow(key, flow);
+          closeFlow(key, flow);
           if (e instanceof ConfigError && e.code === "already_signed_in") {
             o.onChanged("mcp", cwd);
             return { requiresUserAction: false } satisfies McpAuthResult;
@@ -505,12 +517,12 @@ export function createPiConfig(o: {
         let result: PiRunResult;
         try {
           flow.handle.submit(callbackUrl);
-          result = await withTimeout(Promise.race([flow.handle.done, flow.aborted]), CLI_TIMEOUT_MS);
+          result = await withCliTimeout(Promise.race([flow.handle.done, flow.aborted]), CLI_TIMEOUT_MS, "Pi CLI");
         } catch (e) {
-          dropFlow(key, flow);
+          closeFlow(key, flow);
           throw loginError(e, [callbackUrl]);
         }
-        dropFlow(key, flow);
+        closeFlow(key, flow);
         if (result.code !== 0) {
           throw new ConfigError(
             result.code === 127 ? "cli_missing" : "cli_failed",
@@ -569,21 +581,8 @@ export function createPiConfig(o: {
           }
         }
       };
-      const packages = (file: string, scope: "user" | "project") => {
-        for (const pkg of resolvePiSettingsPackages(file, scope, packageContext(cwd))) {
-          for (const p of resolvePiPackageResourceFiles(pkg, "skills")) {
-            const row = skillRowFromFile(p, source);
-            if (row) dirs.push(row);
-          }
-          for (const p of resolvePiPackageResourceFiles(pkg, "prompts")) {
-            const row = promptRowFromFile(p, source);
-            if (row) prompts.push(row);
-          }
-        }
-      };
       scan(doc?.skills, "skills");
       scan(doc?.prompts, "prompts");
-      packages(file, source === "project" ? "project" : "user");
       return { dirs, promptRows: prompts };
     };
     // Project `.agents/skills` directories from the working directory up to the repository root (or `/`).
@@ -601,17 +600,34 @@ export function createPiConfig(o: {
     };
     const userSettings = settingsSkills(join(agentDir, "settings.json"), "user");
     const projectSettings = settingsSkills(join(cwd, ".pi", "settings.json"), "project");
+    const packageResources = resolvePiSettingsPackageResources(
+      { user: join(agentDir, "settings.json"), project: join(cwd, ".pi", "settings.json") },
+      packageContext(cwd),
+    );
+    const packageRows = (type: "skills" | "prompts", scope: "user" | "project"): SkillRow[] => {
+      const out: SkillRow[] = [];
+      for (const resource of packageResources[type]) {
+        if (resource.scope !== scope) continue;
+        const row = type === "skills" ? skillRowFromFile(resource.file, scope) : promptRowFromFile(resource.file, scope);
+        if (row) out.push(row);
+      }
+      return out;
+    };
     const rows: SkillRow[] = [
       ...readPiSkills(join(agentDir, "skills"), "user"),
       ...readPiSkills(join(home, ".agents", "skills"), "user"),
       ...userSettings.dirs,
+      ...packageRows("skills", "user"),
       ...readPiPrompts(join(agentDir, "prompts"), "user"),
       ...userSettings.promptRows,
+      ...packageRows("prompts", "user"),
       ...readPiSkills(join(cwd, ".pi", "skills"), "project"),
       ...agentsSkillsDirs(cwd).flatMap((d) => (existsSync(d) ? readPiSkills(d, "project") : [])),
       ...projectSettings.dirs,
+      ...packageRows("skills", "project"),
       ...readPiPrompts(join(cwd, ".pi", "prompts"), "project"),
       ...projectSettings.promptRows,
+      ...packageRows("prompts", "project"),
     ];
     const seen = new Set<string>();
     const unique = rows.filter((r) => (seen.has(r.name) ? false : (seen.add(r.name), true))).sort((a, b) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
@@ -640,18 +656,25 @@ export function createPiConfig(o: {
           ...(manifest?.description && { description: manifest.description }),
           ...(manifest?.version && { version: manifest.version }),
         }));
-        return { installed, available: [], marketplaces: [], sourceInstall: true, marketplacesSupported: false };
+        return {
+          installed,
+          available: [],
+          marketplaces: [],
+          sourceInstall: true,
+          marketplacesSupported: false,
+          scopes: PI_PACKAGE_SCOPES,
+          scopeNotes: PI_PACKAGE_SCOPE_NOTES,
+        };
       }
       case "plugins.install": {
         const source = arg(msg.pluginId, "pluginId");
-        const local = msg.scope !== "user";
+        const local = piPackageScope(msg.scope) === "project";
         await write(["install", source, ...(local ? ["-l"] : [])], cwd, "plugins", FETCH_TIMEOUT_MS);
         return done();
       }
       case "plugins.uninstall": {
         const source = arg(msg.pluginId, "pluginId");
-        const scope = msg.scope;
-        const local = scope === "user" ? false : scope === "project" || scope === "local" ? true : entriesOf(projectSettings(), "project").some((e) => e.id === source);
+        const local = msg.scope === undefined ? entriesOf(projectSettings(), "project").some((e) => e.id === source) : piPackageScope(msg.scope) === "project";
         await write(["remove", source, ...(local ? ["-l"] : [])], cwd, "plugins");
         return done();
       }

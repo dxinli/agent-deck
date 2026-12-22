@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, PluginUpdateResult } from "@claude-ui/protocol";
+import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, PluginUpdateResult } from "@claude-ui/protocol";
 import type { Request } from "@web/client.ts";
 import { createRoot, type Root } from "@/lib/test-root.svelte.ts";
 import { all, click, q, settle } from "./dialog-test-utils.ts";
@@ -13,6 +13,8 @@ type State = {
   fixedScope?: ConfigScope;
   sourceInstall?: true;
   marketplacesSupported?: boolean;
+  scopes?: McpScopeOption[];
+  scopeNotes?: Partial<Record<ConfigScope, string>>;
   updateResult?: PluginUpdateResult;
 };
 
@@ -43,6 +45,8 @@ async function open(state: State) {
         ...(state.fixedScope && { fixedScope: state.fixedScope }),
         ...(state.sourceInstall && { sourceInstall: true }),
         ...(state.marketplacesSupported !== undefined && { marketplacesSupported: state.marketplacesSupported }),
+        ...(state.scopes && { scopes: state.scopes }),
+        ...(state.scopeNotes && { scopeNotes: state.scopeNotes }),
       };
     if (msg.type === "plugins.setEnabled") {
       state.installed = state.installed.map((p) => (p.id === msg.pluginId ? { ...p, enabled: msg.enabled } : p));
@@ -184,6 +188,11 @@ it("hides marketplaces and marketplace-only controls for a CLI without them, sho
     marketplaces: [],
     sourceInstall: true,
     marketplacesSupported: false,
+    scopes: [
+      { value: "user", description: "All projects, in Pi's agent settings.json" },
+      { value: "project", description: "This project only, in .pi/settings.json" },
+    ],
+    scopeNotes: { project: "Pi ignores this project's packages and package settings until you trust the project in Pi." },
   };
   const { calls } = await open(state);
   expect(q("plugins-tab-plugins")).not.toBeNull();
@@ -202,6 +211,14 @@ it("hides marketplaces and marketplace-only controls for a CLI without them, sho
   expect(rows[0]!.querySelector('[data-testid="plugin-toggle-unavailable"]')?.textContent?.trim()).toBe("On");
   expect(rows[1]!.textContent).toContain("./broken-pkg");
   expect(rows[1]!.querySelector('[data-testid="plugin-switch"]')).toBeNull();
+  // Project-scoped installed packages carry the backend's project-trust note.
+  expect(rows[1]!.querySelector('[data-testid="plugin-project-note"]')?.textContent).toContain("trust the project");
+  expect(rows[0]!.querySelector('[data-testid="plugin-project-note"]')).toBeNull();
+  // The source-install scope picker is driven by the backend scopes (user and project, default user).
+  const select = q("plugins-package-scope") as HTMLSelectElement;
+  expect([...select.options].map((o) => o.value)).toEqual(["user", "project"]);
+  expect(select.value).toBe("user");
+  expect(q("plugins-scope-note")).toBeNull();
 
   const listsBefore = calls.filter((c) => c.type === "plugins.list").length;
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="Update plugin"]'));
@@ -215,10 +232,10 @@ it("hides marketplaces and marketplace-only controls for a CLI without them, sho
   const input = q("plugins-package-source") as HTMLInputElement;
   input.value = "git:github.com/example/tools";
   input.dispatchEvent(new Event("input", { bubbles: true }));
-  const select = q("plugins-package-scope") as HTMLSelectElement;
   select.value = "project";
   select.dispatchEvent(new Event("change", { bubbles: true }));
   await settle();
+  expect(q("plugins-scope-note")?.textContent).toContain("trust the project");
   await click(q("plugins-package-install"));
   await settle();
   expect(calls.filter((c) => c.type === "plugins.install")).toEqual([{ type: "plugins.install", cwd: "/p", pluginId: "git:github.com/example/tools", scope: "project" }]);

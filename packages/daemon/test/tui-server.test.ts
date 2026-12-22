@@ -423,24 +423,24 @@ describe("external Pi conversations through the daemon (GH-88)", () => {
   it("lists an external Pi conversation with probe-gated capabilities and reflects held/idle state", async () => {
     const ws = await dopen();
     const free = await listedRow(ws);
-    expect(free).toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "pi", cliSessionId: EXT, title: "external pi prompt", transcript: true, state: "exited" });
-    expect(free?.capabilities?.continueInTui).toEqual({ supported: true });
+    expect.soft(free, "free external row fields").toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "pi", cliSessionId: EXT, title: "external pi prompt", transcript: true, state: "exited" });
+    expect.soft(free?.capabilities?.continueInTui, "supported holder probe enables Continue in TUI").toEqual({ supported: true });
     // A user-terminal Pi process (unmarked) may hold any Pi conversation because its arguments are hidden: the row stays
     // live/read-only, even when the process was launched from a different folder (Pi does not chdir on --session).
     probeState.processes = [{ pid: 8100, cwd: EXT_CWD }];
-    expect((await listedRow(ws))?.state).toBe("idle");
+    expect.soft((await listedRow(ws))?.state, "unmarked process in the same folder holds the row").toBe("idle");
     probeState.processes = [{ pid: 8101, cwd: join(EXT_CWD, "elsewhere") }];
-    expect((await listedRow(ws))?.state).toBe("idle");
+    expect.soft((await listedRow(ws))?.state, "unmarked process elsewhere still makes rows unprovable").toBe("idle");
     // An unreadable Pi process is uncertain, not free.
     probeState.processes = [];
     probeState.uncertain = true;
-    expect((await listedRow(ws))?.state).toBe("idle");
+    expect.soft((await listedRow(ws))?.state, "uncertain probe fails closed").toBe("idle");
     // Once no Pi process remains, the row is exited and its transcript stays read-only.
     probeState.uncertain = false;
-    expect((await listedRow(ws))?.state).toBe("exited");
+    expect.soft((await listedRow(ws))?.state, "no Pi process leaves the row exited").toBe("exited");
     const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
-    expect(page.find((m) => m.type === "reply")).toMatchObject({ result: { title: "external pi prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external pi prompt" })]) } });
-    expect((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    expect.soft(page.find((m) => m.type === "reply"), "transcript page for the external row").toMatchObject({ result: { title: "external pi prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external pi prompt" })]) } });
+    expect.soft((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error"), "rename refuses an external row").toMatchObject({ code: "session_not_found" });
     ws.close();
   });
 });

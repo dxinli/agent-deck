@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { AvailablePlugin } from "@claude-ui/protocol";
-import { chipOf, failureDialog, filterAvailable, formatInstalls, marketplaceLink, marketplaceText, nextReloadFailed, pluginLabel, showsMarketplaces, updateNotice } from "./plugins.ts";
+import type { AvailablePlugin, McpScopeOption } from "@claude-ui/protocol";
+import { chipOf, failureDialog, filterAvailable, formatInstalls, marketplaceLink, marketplaceText, nextReloadFailed, pluginLabel, pluginScopeNote, pluginScopeOptions, showsMarketplaces, updateNotice } from "./plugins.ts";
 
 const avail = (name: string, installCount: number, extra: Partial<AvailablePlugin> = {}): AvailablePlugin => ({ pluginId: `${name}@m`, name, marketplaceName: "m", official: false, installCount, ...extra });
 
@@ -20,6 +20,27 @@ describe("plugins", () => {
     expect(showsMarketplaces({ marketplacesSupported: false })).toBe(false);
     expect(pluginLabel({ id: "sample@debug" })).toBe("sample@debug");
     expect(pluginLabel({ id: "npm:@example/pi-tools@1.2.3", name: "pi-tools" })).toBe("pi-tools");
+  });
+
+  it("derives plugin source scopes and project notes from backend metadata, keeping the default user/project scopes and no note when absent", () => {
+    expect(pluginScopeOptions()).toEqual([
+      { scope: "user", label: "Install for you" },
+      { scope: "project", label: "Install for this project" },
+    ]);
+    const scopes: McpScopeOption[] = [
+      { value: "user", description: "All projects, in Pi's agent settings.json" },
+      { value: "project", description: "This project only, in .pi/settings.json" },
+    ];
+    expect(pluginScopeOptions(scopes)).toEqual([
+      { scope: "user", label: "Install for you", description: "All projects, in Pi's agent settings.json" },
+      { scope: "project", label: "Install for this project", description: "This project only, in .pi/settings.json" },
+    ]);
+    expect(pluginScopeOptions([{ value: "project", label: "Project only" }]).map((s) => [s.scope, s.label])).toEqual([["project", "Project only"]]);
+    // Unknown metadata values are ignored; an empty result falls back to the default scopes.
+    expect(pluginScopeOptions([{ value: "bogus" as never }]).map((s) => s.scope)).toEqual(["user", "project"]);
+    expect(pluginScopeNote("project", { project: "Pi ignores project packages until trusted." })).toBe("Pi ignores project packages until trusted.");
+    expect(pluginScopeNote("user", { project: "Pi ignores project packages until trusted." })).toBeUndefined();
+    expect(pluginScopeNote("project")).toBeUndefined();
   });
 
   it("formats install counts like the extension", () => {

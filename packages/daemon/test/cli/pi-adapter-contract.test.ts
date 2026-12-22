@@ -186,6 +186,9 @@ const hookTokenOf = (f: CliContractFixture, sessionId: string): string => {
 const treeLines = (cliSessionId: string, cwd: string, extra: Record<string, unknown>[] = []): Record<string, unknown>[] => [
   { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
   { type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" },
+  // A branch with a different first prompt: switching to it must not rename the session.
+  { type: "message", id: "uOther", parentId: "m1", message: { role: "user", content: [{ type: "text", text: "Other root prompt" }] } },
+  { type: "message", id: "aOther", parentId: "uOther", message: { role: "assistant", content: [{ type: "text", text: "Other root reply" }], stopReason: "stop" } },
   { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: [{ type: "text", text: "Root prompt" }] } },
   { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Root reply" }], stopReason: "stop" } },
   { type: "message", id: "uAlt", parentId: "a1", message: { role: "user", content: [{ type: "text", text: "Alt prompt" }] } },
@@ -475,6 +478,15 @@ describe("Pi adapter capabilities and launch", () => {
       const branchPage = (await f.manager.transcript(session.id)) as { branchKey?: string };
       expect(typeof branchPage.branchKey).toBe("string");
 
+      // A branch with a different first prompt shows its own parts but keeps the file-last-branch title.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aOther", oldLeafId: "aAlt" })).toBe("ok");
+      expect(await texts()).toEqual(["Other root prompt", "Other root reply"]);
+      const otherPage = (await f.manager.transcript(session.id)) as { title?: string };
+      expect(otherPage.title).toBe("Root prompt");
+      expect(f.manager.list().find((r) => r.id === session.id)?.title).toBe("Root prompt");
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "aOther" })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+
       // A malformed session_tree payload is ignored without state or branch side effects.
       expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, newLeafId: 42 })).toBe("ok");
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
@@ -502,6 +514,39 @@ describe("Pi adapter capabilities and launch", () => {
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
       f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, sessionFile: file, cwd: f.cwd });
       expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("carries an extension image attachment failure in tui.state and clears it on the next prompt or session start", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "attach" });
+      expect(created).not.toHaveProperty("code");
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      const token = hookTokenOf(f, session.id);
+      // Mark the channel healthy first so the error frame is not confused with the baseline frame.
+      f.manager.hook(session.id, token, { type: "session_info_changed", name: "attach" });
+      f.broadcasts.length = 0;
+      const message = "Pi image attachment failed: image file is no longer available: shot.png";
+      expect(f.manager.hook(session.id, token, { type: "image_attach_failed", message, sessionId: cliId, cwd: f.cwd, sessionFile: join(f.stateDir, "missing.jsonl") })).toBe("ok");
+      const withError = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(withError).toMatchObject({ type: "tui.state", sessionId: session.id, error: message });
+      expect(JSON.stringify(f.broadcasts)).not.toContain("missing.jsonl");
+
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "before_agent_start", prompt: "next", sessionId: cliId, cwd: f.cwd })).toBe("ok");
+      const cleared = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(cleared).toMatchObject({ type: "tui.state", sessionId: session.id, state: "running" });
+      expect(cleared).not.toHaveProperty("error");
+
+      f.manager.hook(session.id, token, { type: "image_attach_failed", message, sessionId: cliId, cwd: f.cwd });
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, cwd: f.cwd })).toBe("ok");
+      const restarted = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(restarted).not.toHaveProperty("error");
     } finally {
       f.close();
     }

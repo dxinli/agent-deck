@@ -246,6 +246,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     sessionId: r.sessionId,
     state: stateOf(r),
     ...(r.state !== "exited" && r.live.activity !== undefined && { activity: r.live.activity }),
+    ...(r.state !== "exited" && r.live.error !== undefined && { error: r.live.error }),
     hooks: r.hooks,
     ...(r.state !== "exited" && r.hookTrust !== undefined && { hookTrust: r.hookTrust }),
     attached,
@@ -701,7 +702,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     if (effect.transcriptChanged || conversationChanged) broadcast({ type: "transcript.changed", sessionId: r.sessionId });
     // Broadcast the base state only when it (or the card/activity) actually changed, and after a card frame.
-    if (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId)) broadcastState(r);
+    if (next !== prev && (next.live !== prev.live || next.activity !== prev.activity || next.card?.cardId !== prev.card?.cardId || next.error !== prev.error)) broadcastState(r);
     if (effect.exited) {
       onHookExit(r);
       return;

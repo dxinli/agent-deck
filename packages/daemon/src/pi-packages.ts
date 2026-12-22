@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isObj } from "./pi-util.ts";
 
 export type PiPackageScope = "user" | "project";
 export type PiPackageKind = "local" | "npm" | "git";
@@ -48,11 +49,10 @@ export type PiInstalledPackage = {
   dir?: string;
   /** Readable package.json metadata; absent when the manifest is missing or unreadable. */
   manifest?: PiPackageManifest;
-  /** Resource narrowing from an object-form settings entry; absent for string entries and malformed filters. */
+  /** Resource narrowing from an object-form settings entry; absent for string entries. Malformed fields are ignored. */
   filter?: PiPackageResourceFilter;
 };
 
-const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const decodePart = (value: string): string | undefined => {
   try {
@@ -101,8 +101,6 @@ function splitGitRef(value: string): { repo: string; ref?: string } {
       const at = pathname.indexOf("@");
       if (at > 0 && at < pathname.length - 1) {
         url.pathname = `/${pathname.slice(0, at)}`;
-        url.search = "";
-        url.hash = "";
         return { repo: url.toString().replace(/\/$/, ""), ref: pathname.slice(at + 1) };
       }
     } catch {
@@ -119,40 +117,227 @@ function splitGitRef(value: string): { repo: string; ref?: string } {
   return { repo: value };
 }
 
-function parsePiGitSource(source: string): Extract<ParsedPiPackageSource, { kind: "git" }> | undefined {
-  const hasGitPrefix = source.startsWith("git:");
-  const candidate = (hasGitPrefix ? source.slice("git:".length) : source).trim();
-  if (!candidate) return undefined;
-  // Pi only treats explicit protocol URLs as git without the `git:` prefix; bare host/path is a local path.
-  if (!hasGitPrefix && !/^(https?|ssh|git):\/\//i.test(candidate)) return undefined;
-  const { repo: repoWithoutRef, ref } = splitGitRef(candidate);
-  let host: string;
-  let path: string;
+/** hosted-git-info's GitHub shorthand rule (owner/repo, optional #ref), as Pi uses it. */
+function isGitHubShorthand(arg: string): boolean {
+  const firstHash = arg.indexOf("#");
+  const firstSlash = arg.indexOf("/");
+  const secondSlash = arg.indexOf("/", firstSlash + 1);
+  const firstColon = arg.indexOf(":");
+  const firstSpace = /\s/.exec(arg);
+  const firstAt = arg.indexOf("@");
+  const spaceOnlyAfterHash = !firstSpace || (firstHash > -1 && firstSpace.index > firstHash);
+  const atOnlyAfterHash = firstAt === -1 || (firstHash > -1 && firstAt > firstHash);
+  const colonOnlyAfterHash = firstColon === -1 || (firstHash > -1 && firstColon > firstHash);
+  const secondSlashOnlyAfterHash = secondSlash === -1 || (firstHash > -1 && secondSlash > firstHash);
+  const hasSlash = firstSlash > 0;
+  const doesNotEndWithSlash = firstHash > -1 ? arg[firstHash - 1] !== "/" : !arg.endsWith("/");
+  const doesNotStartWithDot = !arg.startsWith(".");
+  return spaceOnlyAfterHash && hasSlash && doesNotEndWithSlash && doesNotStartWithDot && atOnlyAfterHash && colonOnlyAfterHash && secondSlashOnlyAfterHash;
+}
+
+type HostedGitInfo = { domain: string; user: string | null; project: string; committish?: string };
+
+const HOSTED_SHORTCUT_DOMAINS: Record<string, string> = {
+  github: "github.com",
+  gitlab: "gitlab.com",
+  bitbucket: "bitbucket.org",
+  gist: "gist.github.com",
+  sourcehut: "git.sr.ht",
+};
+const HOSTED_PROTOCOLS: Record<string, readonly string[]> = {
+  "github.com": ["git:", "http:", "git+ssh:", "git+https:", "ssh:", "https:"],
+  "bitbucket.org": ["git+ssh:", "git+https:", "ssh:", "https:"],
+  "gitlab.com": ["git+ssh:", "git+https:", "ssh:", "https:"],
+  "gist.github.com": ["git:", "git+ssh:", "git+https:", "ssh:", "https:"],
+  "git.sr.ht": ["git+ssh:", "https:"],
+};
+
+const hostedCommittish = (hash: string): string | undefined => {
+  const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (!raw) return undefined;
+  return decodePart(raw);
+};
+
+function hostedShortcut(input: string): HostedGitInfo | undefined {
+  const colon = input.indexOf(":");
+  if (colon <= 0) return undefined;
+  const type = input.slice(0, colon);
+  const domain = HOSTED_SHORTCUT_DOMAINS[type];
+  if (!domain) return undefined;
+  let pathname = input.slice(colon + 1);
+  let hash = "";
+  const hashAt = pathname.indexOf("#");
+  if (hashAt >= 0) {
+    hash = pathname.slice(hashAt);
+    pathname = pathname.slice(0, hashAt);
+  }
+  const queryAt = pathname.indexOf("?");
+  if (queryAt >= 0) pathname = pathname.slice(0, queryAt);
+  if (pathname.startsWith("/")) pathname = pathname.slice(1);
+  const firstAt = pathname.indexOf("@");
+  if (firstAt > -1) pathname = pathname.slice(firstAt + 1);
+  const lastSlash = pathname.lastIndexOf("/");
+  let user: string | null = null;
+  let projectRaw: string;
+  if (lastSlash > -1) {
+    const decodedUser = decodePart(pathname.slice(0, lastSlash));
+    if (decodedUser === undefined) return undefined;
+    user = decodedUser || null;
+    const decodedProject = decodePart(pathname.slice(lastSlash + 1));
+    if (decodedProject === undefined) return undefined;
+    projectRaw = decodedProject;
+  } else {
+    const decodedProject = decodePart(pathname);
+    if (decodedProject === undefined) return undefined;
+    projectRaw = decodedProject;
+  }
+  const project = projectRaw.endsWith(".git") ? projectRaw.slice(0, -4) : projectRaw;
+  if (!project) return undefined;
+  const committish = hostedCommittish(hash);
+  if (hash && committish === undefined) return undefined;
+  return { domain, user, project, ...(committish !== undefined && { committish }) };
+}
+
+function hostedUrl(input: string): HostedGitInfo | undefined {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return undefined;
+  }
+  const hostname = url.hostname.replace(/^www\./, "");
+  const protocols = HOSTED_PROTOCOLS[hostname];
+  if (!protocols || !protocols.includes(url.protocol.toLowerCase())) return undefined;
+  let user: string | null = null;
+  let projectRaw = "";
+  let committishRaw: string | undefined;
+  if (hostname === "github.com") {
+    let [, u, p, type, commit] = url.pathname.split("/", 5);
+    if (type && type !== "tree") return undefined;
+    if (!type) commit = url.hash.slice(1);
+    if (p?.endsWith(".git")) p = p.slice(0, -4);
+    if (!u || !p) return undefined;
+    user = u;
+    projectRaw = p;
+    committishRaw = commit;
+  } else if (hostname === "bitbucket.org") {
+    let [, u, p, aux] = url.pathname.split("/", 4);
+    if (aux === "get") return undefined;
+    if (p?.endsWith(".git")) p = p.slice(0, -4);
+    if (!u || !p) return undefined;
+    user = u;
+    projectRaw = p;
+    committishRaw = url.hash.slice(1);
+  } else if (hostname === "gitlab.com") {
+    const path = url.pathname.slice(1);
+    if (path.includes("/-/") || path.includes("/archive.tar.gz")) return undefined;
+    const segments = path.split("/");
+    let p = segments.pop() ?? "";
+    if (p.endsWith(".git")) p = p.slice(0, -4);
+    const u = segments.join("/");
+    if (!u || !p) return undefined;
+    user = u;
+    projectRaw = p;
+    committishRaw = url.hash.slice(1);
+  } else if (hostname === "gist.github.com") {
+    let [, u, p, aux] = url.pathname.split("/", 4);
+    if (aux === "raw") return undefined;
+    if (!p) {
+      if (!u) return undefined;
+      p = u;
+      u = "";
+    }
+    if (p.endsWith(".git")) p = p.slice(0, -4);
+    user = u ? (decodePart(u) ?? null) : null;
+    projectRaw = p;
+    committishRaw = url.hash.slice(1);
+  } else if (hostname === "git.sr.ht") {
+    let [, u, p, aux] = url.pathname.split("/", 4);
+    if (aux === "archive") return undefined;
+    if (p?.endsWith(".git")) p = p.slice(0, -4);
+    if (!u || !p) return undefined;
+    user = u;
+    projectRaw = p;
+    committishRaw = url.hash.slice(1);
+  } else {
+    return undefined;
+  }
+  const decodedUser = user === null ? null : decodePart(user);
+  const decodedProject = decodePart(projectRaw);
+  if (decodedUser === undefined || decodedProject === undefined) return undefined;
+  const committish = committishRaw ? decodePart(committishRaw) : undefined;
+  if (committishRaw && committish === undefined) return undefined;
+  return { domain: hostname, user: decodedUser, project: decodedProject, ...(committish !== undefined && committish !== "" && { committish }) };
+}
+
+function hostedFromUrl(input: string): HostedGitInfo | undefined {
+  const candidate = isGitHubShorthand(input) ? `github:${input}` : input;
+  const shortcut = hostedShortcut(candidate);
+  if (shortcut) return shortcut;
+  const scp = /^git@([^:]+):(.+)$/.exec(input);
+  if (scp && HOSTED_PROTOCOLS[scp[1]!.replace(/^www\./, "")]) {
+    const normalized = `https://${scp[1]}/${scp[2]}`;
+    return hostedUrl(normalized);
+  }
+  if (/^(?:https?|ssh|git|git\+ssh|git\+https):\/\//i.test(input)) return hostedUrl(input);
+  return undefined;
+}
+
+function genericGitSource(source: string, url: string): Extract<ParsedPiPackageSource, { kind: "git" }> | undefined {
+  const { repo: repoWithoutRef, ref } = splitGitRef(url);
+  let host = "";
+  let path = "";
   const scp = /^git@([^:]+):(.+)$/.exec(repoWithoutRef);
   if (scp) {
     host = scp[1]!;
     path = scp[2]!;
   } else if (/^(https?|ssh|git):\/\//i.test(repoWithoutRef)) {
     try {
-      const url = new URL(repoWithoutRef);
-      host = url.hostname;
-      path = url.pathname.replace(/^\/+/, "");
+      const parsed = new URL(repoWithoutRef);
+      host = parsed.hostname;
+      path = parsed.pathname.replace(/^\/+/, "");
     } catch {
       return undefined;
     }
-  } else if (hasGitPrefix) {
+  } else {
     const slash = repoWithoutRef.indexOf("/");
-    if (slash <= 0) return undefined;
+    if (slash < 0) return undefined;
     host = repoWithoutRef.slice(0, slash);
     path = repoWithoutRef.slice(slash + 1);
     if (!host.includes(".") && host !== "localhost") return undefined;
-  } else {
-    return undefined;
   }
-  const normalizedPath = path.replace(/\.git$/, "").replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!host || hasUnsafeInstallPart(host, false)) return undefined;
-  if (normalizedPath.split("/").length < 2 || hasUnsafeInstallPart(normalizedPath, true)) return undefined;
+  const normalizedPath = path.replace(/\.git$/, "").replace(/^\/+/, "");
+  if (!host || !normalizedPath || normalizedPath.split("/").length < 2) return undefined;
+  if (hasUnsafeInstallPart(host, false) || hasUnsafeInstallPart(normalizedPath, true)) return undefined;
   return { kind: "git", raw: source, host, path: normalizedPath, ...(ref ? { ref } : {}) };
+}
+
+function parsePiGitSource(source: string): Extract<ParsedPiPackageSource, { kind: "git" }> | undefined {
+  const hasGitPrefix = source.startsWith("git:");
+  const url = (hasGitPrefix ? source.slice("git:".length) : source).trim();
+  if (!url) return undefined;
+  // Pi only treats explicit protocol URLs as git without the `git:` prefix; bare host/path is a local path.
+  if (!hasGitPrefix && !/^(https?|ssh|git):\/\//i.test(url)) return undefined;
+  const split = splitGitRef(url);
+  const hostedCandidate = (info: HostedGitInfo | undefined): Extract<ParsedPiPackageSource, { kind: "git" }> | undefined => {
+    if (!info || (split.ref && info.project.includes("@"))) return undefined;
+    const infoPath = `${info.user ?? "null"}/${info.project}`;
+    const ref = info.committish || split.ref || undefined;
+    const normalizedPath = infoPath.replace(/^\/+/, "");
+    if (!info.domain || normalizedPath.split("/").length < 2 || hasUnsafeInstallPart(info.domain, false) || hasUnsafeInstallPart(normalizedPath, true)) return undefined;
+    return { kind: "git", raw: source, host: info.domain, path: normalizedPath, ...(ref ? { ref } : {}) };
+  };
+  const hostedCandidates = [split.ref ? `${split.repo}#${split.ref}` : undefined, url].filter((v): v is string => !!v);
+  for (const candidate of hostedCandidates) {
+    const hit = hostedCandidate(hostedFromUrl(candidate));
+    if (hit) return hit;
+  }
+  const httpsCandidates = [split.ref ? `https://${split.repo}#${split.ref}` : undefined, `https://${url}`].filter((v): v is string => !!v);
+  for (const candidate of httpsCandidates) {
+    const hit = hostedCandidate(hostedFromUrl(candidate));
+    if (hit) return hit;
+  }
+  return genericGitSource(source, url);
 }
 
 const NON_LOCAL_SOURCE = /^(npm:|git:|github:|https?:|ssh:|builtin:)/;
@@ -255,7 +440,8 @@ function resourceFilterOf(entry: unknown): PiPackageResourceFilter | undefined {
     if (Array.isArray(value) && value.every((x) => typeof x === "string")) filter[key] = value;
   }
   if (typeof entry.autoload === "boolean") filter.autoload = entry.autoload;
-  return Object.keys(filter).length > 0 ? filter : undefined;
+  // Pi treats any object-form settings entry as a filter object, even when it sets no field.
+  return filter;
 }
 
 /** Read a settings.json file and resolve every installed package entry in it, read-only. */
@@ -402,9 +588,9 @@ function applyPatterns(allPaths: string[], patterns: string[], baseDir: string):
   return new Set(result);
 }
 
-/** `autoload: false` project delta: plain patterns enable matched files, `!`/`-` disable them. */
-function applyAutoloadDelta(allPaths: string[], patterns: string[], baseDir: string): Set<string> {
-  const enabled = new Set<string>();
+/** `autoload: false` project delta: each pattern sets matched files enabled/disabled (later patterns win). */
+function applyAutoloadDisabledPatterns(allPaths: string[], patterns: string[], baseDir: string): Map<string, boolean> {
+  const result = new Map<string, boolean>();
   for (const raw of patterns) {
     const pattern = raw.trim();
     if (!pattern) continue;
@@ -414,12 +600,11 @@ function applyAutoloadDelta(allPaths: string[], patterns: string[], baseDir: str
     if (!target) continue;
     for (const filePath of allPaths) {
       if (exact ? matchesAnyExactPattern(filePath, [target], baseDir) : matchesAnyPattern(filePath, [target], baseDir)) {
-        if (disabled) enabled.delete(filePath);
-        else enabled.add(filePath);
+        result.set(filePath, !disabled);
       }
     }
   }
-  return enabled;
+  return result;
 }
 
 function readDirEntries(dir: string): { name: string; full: string; isDir: boolean; isFile: boolean }[] {
@@ -511,17 +696,110 @@ function collectResourceFilesAt(path: string, type: PiPackageResourceType): stri
   return type === "skills" ? collectSkillFilesFromDir(path, path) : collectPromptFilesFromDir(path);
 }
 
-function manifestResourceEntries(manifest: PiPackageManifest | undefined, type: PiPackageResourceType): string[] | undefined {
+const MANIFEST_RESOURCE_TYPES = ["extensions", "skills", "prompts", "themes"] as const;
+type PiManifestResourceType = (typeof MANIFEST_RESOURCE_TYPES)[number];
+
+/** Pi's readPiManifest rule: a resource field counts only when it is an array of strings (including an empty array). */
+function manifestResourceEntries(manifest: PiPackageManifest | undefined, type: PiManifestResourceType): string[] | undefined {
   if (!isObj(manifest?.pi)) return undefined;
   const entries = manifest.pi[type];
-  if (!Array.isArray(entries)) return undefined;
-  return entries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean);
+  if (!Array.isArray(entries) || !entries.every((entry): entry is string => typeof entry === "string")) return undefined;
+  return entries;
+}
+
+function hasManifestResourceFields(manifest: PiPackageManifest | undefined): boolean {
+  return MANIFEST_RESOURCE_TYPES.some((type) => manifestResourceEntries(manifest, type) !== undefined);
+}
+
+function collectFilesFromManifestEntries(entries: string[], root: string, type: PiPackageResourceType): string[] {
+  const collected: string[] = [];
+  for (const raw of entries) {
+    if (isOverridePattern(raw)) continue;
+    const entry = raw.trim();
+    if (!entry) continue;
+    const normalized = normalizePattern(entry);
+    if (isUnsafeEntryPattern(normalized)) continue;
+    if (hasGlobPattern(normalized)) {
+      for (const match of expandPackageGlob(root, normalized)) collected.push(...collectResourceFilesAt(match, type));
+    } else {
+      const target = resolveWithin(root, normalized);
+      if (target) collected.push(...collectResourceFilesAt(target, type));
+    }
+  }
+  return collected;
+}
+
+function manifestEnabledFiles(entries: string[], root: string, type: PiPackageResourceType): string[] {
+  const allFiles = collectFilesFromManifestEntries(entries, root, type);
+  const patterns = entries.filter(isOverridePattern);
+  const enabled = patterns.length > 0 ? applyPatterns(allFiles, patterns, root) : new Set(allFiles);
+  return uniqueSorted(allFiles.filter((filePath) => enabled.has(filePath)));
+}
+
+function conventionalResourceFiles(root: string, type: PiPackageResourceType): string[] {
+  const dir = resolveWithin(root, type);
+  return dir ? uniqueSorted(collectResourceFilesAt(dir, type)) : [];
+}
+
+/** Pi's collectDefaultResources: the manifest array when present (even []), else the conventional folder. */
+function defaultResourceFiles(root: string, manifest: PiPackageManifest | undefined, type: PiPackageResourceType): string[] {
+  const entries = manifestResourceEntries(manifest, type);
+  if (entries !== undefined) return manifestEnabledFiles(entries, root, type);
+  return conventionalResourceFiles(root, type);
+}
+
+/**
+ * Pi's collectManifestFiles: manifest entries when non-empty (and enabled by their own override patterns),
+ * else the conventional folder. Used by object-form filters and project deltas.
+ */
+function collectManifestFiles(root: string, manifest: PiPackageManifest | undefined, type: PiPackageResourceType): string[] {
+  const entries = manifestResourceEntries(manifest, type);
+  if (entries && entries.length > 0) return manifestEnabledFiles(entries, root, type);
+  return conventionalResourceFiles(root, type);
+}
+
+type PackageResourceSet = { enabled: string[]; disabled: string[] };
+
+/** Files Pi loads/ignores for one package resource type, including filter and delta semantics. */
+function collectPackageResourceSet(
+  root: string,
+  manifest: PiPackageManifest | undefined,
+  filter: PiPackageResourceFilter | undefined,
+  type: PiPackageResourceType,
+): PackageResourceSet {
+  if (filter) {
+    const patterns = filter[type];
+    if (filter.autoload === false) {
+      if (!patterns || patterns.length === 0) return { enabled: [], disabled: [] };
+      const allFiles = collectManifestFiles(root, manifest, type);
+      const delta = applyAutoloadDisabledPatterns(allFiles, patterns, root);
+      const enabled: string[] = [];
+      const disabled: string[] = [];
+      for (const [filePath, on] of delta) (on ? enabled : disabled).push(filePath);
+      return { enabled: uniqueSorted(enabled), disabled: uniqueSorted(disabled) };
+    }
+    if (patterns !== undefined) {
+      const allFiles = collectManifestFiles(root, manifest, type);
+      if (patterns.length === 0) return { enabled: [], disabled: uniqueSorted(allFiles) };
+      const allowed = applyPatterns(allFiles, patterns, root);
+      const enabled: string[] = [];
+      const disabled: string[] = [];
+      for (const filePath of allFiles) (allowed.has(filePath) ? enabled : disabled).push(filePath);
+      return { enabled: uniqueSorted(enabled), disabled: uniqueSorted(disabled) };
+    }
+    return { enabled: defaultResourceFiles(root, manifest, type), disabled: [] };
+  }
+  if (hasManifestResourceFields(manifest)) {
+    const entries = manifestResourceEntries(manifest, type);
+    return { enabled: entries ? manifestEnabledFiles(entries, root, type) : [], disabled: [] };
+  }
+  return { enabled: conventionalResourceFiles(root, type), disabled: [] };
 }
 
 /**
  * Files that Pi loads as `skills` or `prompts` resources from one installed package, sorted and deduplicated.
- * Mirrors Pi's manifest entries (paths, globs, `!`/`+`/`-` overrides), conventional `skills/` / `prompts/`
- * folders when the manifest has no entry for that type, and object-form settings filters. Read-only.
+ * Mirrors Pi 1.11's manifest precedence (any declared resource field skips conventional folders for every type),
+ * manifest entries (paths, globs, `!`/`+`/`-` overrides) and object-form settings filters. Read-only.
  */
 export function resolvePiPackageResourceFiles(pkg: PiInstalledPackage, type: PiPackageResourceType): string[] {
   if (!pkg.dir) return [];
@@ -531,40 +809,92 @@ export function resolvePiPackageResourceFiles(pkg: PiInstalledPackage, type: PiP
   } catch {
     return [];
   }
-  const declared = manifestResourceEntries(pkg.manifest, type);
-  let files: string[];
-  if (declared) {
-    const sources = declared.filter((entry) => !isOverridePattern(entry));
-    const overrides = declared.filter(isOverridePattern);
-    const collected: string[] = [];
-    for (const entry of sources) {
-      const normalized = normalizePattern(entry);
-      if (isUnsafeEntryPattern(normalized)) continue;
-      if (hasGlobPattern(normalized)) {
-        for (const match of expandPackageGlob(root, normalized)) collected.push(...collectResourceFilesAt(match, type));
-      } else {
-        const target = resolveWithin(root, normalized);
-        if (target) collected.push(...collectResourceFilesAt(target, type));
+  return collectPackageResourceSet(root, pkg.manifest, pkg.filter, type).enabled;
+}
+
+function packageIdentity(parsed: ParsedPiPackageSource, scope: PiPackageScope, ctx: PiPackageContext): string | undefined {
+  if (parsed.kind === "npm") return `npm:${parsed.name}`;
+  if (parsed.kind === "git") return `git:${parsed.host}/${parsed.path}`;
+  const dir = resolvePiPackageDir(parsed, scope, ctx);
+  if (!dir) return undefined;
+  const key = resolve(dir);
+  return `local:${process.platform === "win32" ? key.toLowerCase() : key}`;
+}
+
+export type PiResolvedPackageResourceFile = { file: string; scope: PiPackageScope };
+export type PiResolvedPackageResources = { skills: PiResolvedPackageResourceFile[]; prompts: PiResolvedPackageResourceFile[] };
+
+type SettingsPackageEntry = { pkg: PiInstalledPackage; identity?: string };
+
+/**
+ * Resolves skills/prompts from Pi's user and project settings `packages` as `pi` does: project entries come first,
+ * dedupe by package identity (project wins; a project `autoload: false` delta is kept next to its user base and
+ * overrides enabled/disabled base rows), then each package's manifest/conventional/filter resources. Read-only.
+ */
+export function resolvePiSettingsPackageResources(files: { user: string; project: string }, ctx: PiPackageContext): PiResolvedPackageResources {
+  const toEntry = (pkg: PiInstalledPackage): SettingsPackageEntry => {
+    const parsed = parsePiPackageSource(pkg.source);
+    return { pkg, ...(parsed && { identity: packageIdentity(parsed, pkg.scope, ctx) }) };
+  };
+  const all = [
+    ...resolvePiSettingsPackages(files.project, "project", ctx).map(toEntry),
+    ...resolvePiSettingsPackages(files.user, "user", ctx).map(toEntry),
+  ];
+  // Pi's dedupePackages: project wins over user for the same identity; a project autoload=false delta keeps both.
+  const deduped: SettingsPackageEntry[] = [];
+  const seen = new Map<string, number>();
+  let fallback = 0;
+  for (const entry of all) {
+    const id = entry.identity ?? `unresolved:${fallback++}`;
+    const index = seen.get(id);
+    if (index === undefined) {
+      seen.set(id, deduped.length);
+      deduped.push(entry);
+      continue;
+    }
+    const existing = deduped[index]!;
+    if (existing.pkg.scope === "project" && entry.pkg.scope === "user") {
+      if (existing.pkg.filter?.autoload === false) deduped.push(entry);
+    } else if (entry.pkg.scope === "project") {
+      deduped[index] = entry;
+    }
+  }
+  const accum: Record<PiPackageResourceType, Map<string, { enabled: boolean; scope: PiPackageScope }>> = {
+    skills: new Map(),
+    prompts: new Map(),
+  };
+  const add = (type: PiPackageResourceType, file: string, enabled: boolean, scope: PiPackageScope) => {
+    if (!accum[type].has(file)) accum[type].set(file, { enabled, scope });
+  };
+  for (const entry of deduped) {
+    const pkg = entry.pkg;
+    let target = pkg;
+    let scope = pkg.scope;
+    if (pkg.scope === "project" && pkg.filter?.autoload === false && entry.identity) {
+      const base = deduped.find((other) => other.pkg.scope === "user" && other.identity === entry.identity);
+      if (base) {
+        target = base.pkg;
+        // Metadata scope stays the project delta entry's scope, as in Pi.
+        scope = "project";
       }
     }
-    const unique = uniqueSorted(collected);
-    const allowed = applyPatterns(unique, overrides, root);
-    files = unique.filter((filePath) => allowed.has(filePath));
-  } else {
-    const conventional = resolveWithin(root, type);
-    if (!conventional) return [];
-    files = uniqueSorted(collectResourceFilesAt(conventional, type));
-  }
-  const filter = pkg.filter;
-  if (filter) {
-    const patterns = filter[type];
-    if (patterns) {
-      if (patterns.length === 0) return [];
-      const allowed = filter.autoload === false ? applyAutoloadDelta(files, patterns, root) : applyPatterns(files, patterns, root);
-      files = files.filter((filePath) => allowed.has(filePath));
-    } else if (filter.autoload === false) {
-      return [];
+    if (!target.dir) continue;
+    const root = resolve(target.dir);
+    try {
+      if (!statSync(root).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    for (const type of ["skills", "prompts"] as const) {
+      const set = collectPackageResourceSet(root, target.manifest, pkg.filter, type);
+      for (const file of set.enabled) add(type, file, true, scope);
+      for (const file of set.disabled) add(type, file, false, scope);
     }
   }
-  return files;
+  const list = (type: PiPackageResourceType): PiResolvedPackageResourceFile[] => {
+    const out: PiResolvedPackageResourceFile[] = [];
+    for (const [file, value] of accum[type]) if (value.enabled) out.push({ file, scope: value.scope });
+    return out;
+  };
+  return { skills: list("skills"), prompts: list("prompts") };
 }

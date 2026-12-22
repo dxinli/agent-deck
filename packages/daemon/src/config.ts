@@ -35,7 +35,21 @@ export class ConfigError extends Error {
   }
 }
 
-export const timeoutMessage = (ms: number) => `Claude CLI timed out after ${ms >= 60_000 ? `${ms / 60_000} min` : `${ms / 1000} s`}`;
+export const timeoutMessage = (ms: number, cli = "Claude CLI") => `${cli} timed out after ${ms >= 60_000 ? `${ms / 60_000} min` : `${ms / 1000} s`}`;
+
+/** Rejects with a cli_timeout ConfigError when `p` does not settle within `ms`; the timer is cleared and unref'd. */
+export const withCliTimeout = <T,>(p: Promise<T>, ms: number, cli = "Claude CLI"): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms, cli))), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+};
 
 /** execFile of the CLI on PATH without API keys (ADR 0002), 30 s timeout unless asked, 10 MB output. Arguments may hold secrets: never logged. */
 export const runCli: CliRunner = (args, cwd, stdin, timeoutMs = CLI_TIMEOUT_MS, envOverride) =>

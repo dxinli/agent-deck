@@ -232,6 +232,31 @@ describe("Pi per-session extension image attachment", () => {
     expect(editor).toEqual([text]);
   });
 
+  it("posts a compact image_attach_failed hook payload on revalidation failure without rewriting the prompt or leaking the upload path", async () => {
+    const u = uploaded();
+    unlinkSync(u.file);
+    const posts: Record<string, unknown>[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
+      if (typeof init?.body === "string") posts.push(JSON.parse(init.body) as Record<string, unknown>);
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const ext = await loadExtension({ uploadDir: u.uploadDir });
+      const { ctx: inputEventCtx, notes, editor } = inputCtx();
+      const text = `describe ${quotePath(u.file)}`;
+      expect(await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx)).toEqual({ action: "handled" });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toMatchObject({ type: "image_attach_failed", sessionId: SID, message: expect.stringMatching(/no longer available: shot\.png/) });
+      expect(JSON.stringify(posts[0])).not.toContain(u.uploadDir);
+      expect(notes[0]?.type).toBe("error");
+      expect(editor).toEqual([text]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("refuses a symlink or a symlinked folder escaping this Session's uploads without sending the path as text", async () => {
     const u = uploaded();
     const outsideDir = tempDir("pi-outside-link-");
@@ -302,6 +327,18 @@ describe("parsePiHook", () => {
     expect(parsePiHook({ type: "session_before_compact" })).toEqual({ kind: "PreCompact" });
     expect(parsePiHook({ type: "session_compact" })).toEqual({ kind: "PostCompact" });
     expect(parsePiHook({ type: "context_usage", sessionId: "s1", tokens: 1, contextWindow: 2 })).toEqual({ kind: "ContextUsage" });
+  });
+
+  it("normalizes image_attach_failed payloads with a safe single-line message", () => {
+    expect(parsePiHook({ type: "image_attach_failed", message: "Pi image attachment failed: image file is no longer available: shot.png", sessionId: "s1", cwd: "/p" })).toEqual({
+      kind: "AttachFailed",
+      message: "Pi image attachment failed: image file is no longer available: shot.png",
+      sessionId: "s1",
+      cwd: "/p",
+    });
+    expect(parsePiHook({ type: "image_attach_failed", message: "bad\r\nline\0x" })).toEqual({ kind: "AttachFailed", message: "bad line x" });
+    expect(parsePiHook({ type: "image_attach_failed" })).toEqual({ kind: "AttachFailed", message: "Image attachment failed" });
+    expect(parsePiHook({ type: "image_attach_failed", message: "x".repeat(400) })?.message).toHaveLength(300);
   });
 
   it("normalizes session_tree leaf movement and rejects malformed leaf ids", () => {
@@ -379,6 +416,24 @@ describe("reducePiHook", () => {
     expect(reducePiHook(s, parsePiHook({ type: "session_shutdown", reason: "quit" })!, ctx).effect.exited).toBe(true);
 
     expect(expirePiCard(s)).toEqual({ next: s, effect: {}, changed: false });
+  });
+
+  it("stores an image attachment failure and clears it on the next prompt or session start", () => {
+    let s = initialPiHookState();
+    let r = reducePiHook(s, parsePiHook({ type: "image_attach_failed", message: "Pi image attachment failed: not a valid image: shot.png" })!, ctx);
+    s = r.next;
+    expect(s.error).toBe("Pi image attachment failed: not a valid image: shot.png");
+    expect(r.changed).toBe(true);
+    r = reducePiHook(s, parsePiHook({ type: "session_start", reason: "startup", sessionId: "s1", cwd: "/p" })!, ctx);
+    s = r.next;
+    expect(s.error).toBeUndefined();
+    expect(s.live).toBe("idle");
+    r = reducePiHook(s, parsePiHook({ type: "image_attach_failed", message: "Pi image attachment failed: too large" })!, ctx);
+    s = r.next;
+    r = reducePiHook(s, parsePiHook({ type: "before_agent_start", prompt: "try again" })!, ctx);
+    s = r.next;
+    expect(s.error).toBeUndefined();
+    expect(s.live).toBe("running");
   });
 
   it("treats context, title and session tree updates as transcript refreshes without changing state", () => {
