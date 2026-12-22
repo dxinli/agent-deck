@@ -1001,12 +1001,15 @@ export default {
   "tui.external": "Terminal",
   "tui.externalNotice": "Cuộc trò chuyện này đang chạy trong terminal ngoài claude-ui. Ở đây chỉ xem được; hãy thoát nó trước để tiếp tục trong phiên TUI.",
   "tui.externalExited": "Cuộc trò chuyện trong terminal này đã thoát. Tiếp tục trong TUI sẽ chạy tiếp nó tại đây.",
+  "tui.externalReadOnly": "Cuộc trò chuyện trong terminal này chỉ được xem; Tiếp tục trong TUI không khả dụng với {cli}.",
+  "tui.resumeUnsupported": "Tiếp tục trong TUI không khả dụng với CLI này.",
   "tui.startSession": "Bắt đầu phiên TUI",
   "tui.launchTitle": "Phiên TUI mới",
   "tui.launchHint": "Chỉ chạy trên máy này, trong {place}.",
   "tui.cliLabel": "CLI",
   "tui.cli.claude": "Claude Code",
   "tui.cli.codex": "Codex",
+  "tui.cli.pi": "Pi",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Bản ghi",
   "tui.transcript.unavailable": "Không có bản ghi; terminal không bị ảnh hưởng.",
@@ -1040,6 +1043,9 @@ export default {
   "tui.capabilityGap.interactiveCommands": "Lệnh tương tác",
   "tui.capabilityGap.imagePaste": "Dán ảnh",
   "tui.capabilityGap.contextMeter": "Đồng hồ ngữ cảnh",
+  "tui.capabilityGap.permissionCard": "Thẻ quyền",
+  "tui.capabilityGap.continueInTui": "Tiếp tục trong TUI",
+  "tui.capabilityGap.subagents": "Tác nhân con",
   "tui.capabilityGapGeneric": "Không khả dụng với CLI này",
 } satisfies Partial<Messages>;
 

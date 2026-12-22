@@ -997,6 +997,7 @@ export default {
   "tui.cliLabel": "CLI",
   "tui.cli.claude": "Claude Code",
   "tui.cli.codex": "Codex",
+  "tui.cli.pi": "Pi",
   "tui.closed": "Session closed; Resume continues it.",
     "tui.resumeBusy": "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI.",
   "tui.resumeMissing": "No transcript of that conversation in this folder.",
@@ -1004,6 +1005,8 @@ export default {
   "tui.external": "Terminal",
   "tui.externalNotice": "This conversation is running in a terminal outside claude-ui. It is shown read-only here; exit it first to continue in a TUI session.",
   "tui.externalExited": "This terminal conversation has exited. Continue in TUI resumes it here.",
+  "tui.externalReadOnly": "This terminal conversation is shown read-only; Continue in TUI is not available for {cli}.",
+  "tui.resumeUnsupported": "Continue in TUI is not available for this CLI.",
   "tui.startSession": "Start TUI session",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Transcript",
@@ -1039,5 +1042,8 @@ export default {
   "tui.capabilityGap.interactiveCommands": "Interactive commands",
   "tui.capabilityGap.imagePaste": "Image paste",
   "tui.capabilityGap.contextMeter": "Context meter",
+  "tui.capabilityGap.permissionCard": "Permission cards",
+  "tui.capabilityGap.continueInTui": "Continue in TUI",
+  "tui.capabilityGap.subagents": "Subagents",
   "tui.capabilityGapGeneric": "Not available for this CLI",
 } as const;

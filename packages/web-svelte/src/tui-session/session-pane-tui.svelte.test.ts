@@ -1465,6 +1465,15 @@ describe("A5 exited sessions never attach", () => {
     expect(onAction).toHaveBeenCalledWith("open-tui");
     expect(c.sent().some((m) => m.type === "tui.create")).toBe(false);
   });
+
+  it("an exited external conversation whose CLI lacks continueInTui is shown read-only without a Continue button", async () => {
+    const caps = { ...session.capabilities, continueInTui: { supported: false, reason: "no holder probe" } };
+    await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true, cli: "pi", capabilities: caps } });
+    await flush();
+    expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-external-readonly-notice"]')?.textContent).toContain("read-only");
+  });
 });
 
 describe("A3 pasted/dropped files become terminal input paths", () => {

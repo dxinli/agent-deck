@@ -11,6 +11,7 @@ type State = {
   available: AvailablePlugin[];
   marketplaces: MarketplaceInfo[];
   fixedScope?: ConfigScope;
+  sourceInstall?: true;
   updateResult?: PluginUpdateResult;
 };
 
@@ -33,7 +34,7 @@ async function open(state: State) {
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
     if (msg.type === "mcp.list") return { servers: [] };
-    if (msg.type === "plugins.list") return { installed: state.installed, available: state.available, marketplaces: state.marketplaces, ...(state.fixedScope && { fixedScope: state.fixedScope }) };
+    if (msg.type === "plugins.list") return { installed: state.installed, available: state.available, marketplaces: state.marketplaces, ...(state.fixedScope && { fixedScope: state.fixedScope }), ...(state.sourceInstall && { sourceInstall: true }) };
     if (msg.type === "plugins.setEnabled") {
       state.installed = state.installed.map((p) => (p.id === msg.pluginId ? { ...p, enabled: msg.enabled } : p));
       return { reload: { reloaded: 0, failed: [], errorCount: 0 } };
@@ -151,4 +152,20 @@ it("shows the update failure dialog when the marketplace upgrade fails", async (
   expect(dialog).not.toBeNull();
   expect(dialog?.textContent).toContain("Could not update sample");
   expect(dialog?.textContent).toContain("The marketplace is unreachable.");
+});
+
+it("a source-install CLI shows the package source form and installs with the chosen scope", async () => {
+  const state: State = { installed: [], available: [], marketplaces: [], sourceInstall: true };
+  const { calls } = await open(state);
+  expect(q("plugins-install-source")).not.toBeNull();
+  const input = q("plugins-package-source") as HTMLInputElement;
+  input.value = "npm:@example/pi-tools@1.0.0";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const select = q("plugins-package-scope") as HTMLSelectElement;
+  select.value = "project";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+  await click(q("plugins-package-install"));
+  await settle();
+  expect(calls.filter((c) => c.type === "plugins.install")).toEqual([{ type: "plugins.install", cwd: "/p", pluginId: "npm:@example/pi-tools@1.0.0", scope: "project" }]);
 });
