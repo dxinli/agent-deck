@@ -287,6 +287,38 @@ describe("session menus", () => {
     expect(document.querySelector('[data-testid="action-open-tui"]')).toBeNull();
     expect(document.querySelector('[data-testid="action-copy-id"]')).toBeTruthy();
   });
+
+  it("an exited external Pi row whose holder probe is available offers Continue in TUI; a held (live) row does not", async () => {
+    const extId = "tttttttt-tttt-tttt-tttt-tttttttttttt";
+    const free = item(extId, "/home/u/web", "External Pi", 1, "exited", {
+      external: true,
+      cli: "pi",
+      cliSessionId: extId,
+      terminalId: undefined,
+      capabilities: { ...TEST_CLI_FIELDS.capabilities, continueInTui: { supported: true } },
+    });
+    const first = render({ list: [free], projects: ["/home/u/web"] });
+    open(first.q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
+    await wait();
+    expect(menuItem("action-open-tui")).toBeTruthy();
+    expect(document.querySelector('[data-testid="action-rename"]')).toBeNull();
+    menuItem("action-open-tui").click();
+    expect(first.onAction).toHaveBeenCalledWith(extId, "open-tui");
+    unmount(app!);
+    app = undefined;
+    document.body.innerHTML = "";
+    const held = item(extId, "/home/u/web", "External Pi", 1, "idle", {
+      external: true,
+      cli: "pi",
+      cliSessionId: extId,
+      terminalId: undefined,
+      capabilities: { ...TEST_CLI_FIELDS.capabilities, continueInTui: { supported: true } },
+    });
+    const second = render({ list: [held], projects: ["/home/u/web"] });
+    open(second.q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
+    await wait();
+    expect(document.querySelector('[data-testid="action-open-tui"]')).toBeNull();
+  });
 });
 
 describe("worktrees", () => {

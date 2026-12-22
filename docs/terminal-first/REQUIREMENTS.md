@@ -57,8 +57,8 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 
 ### R5 语义旁路与只读 Transcript
 
-- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求，权限卡仅由实时 hook 生成；提示图片与 `view_image` 结果经现有 media 通道只读回放）。Pi 读取 v3 树 JSONL（active branch = 最后一条 entry 的 `parentId` 链；`session_info.name` > 首条 prompt > 目录名；内联 base64 图片经 media 只读回放；不写/改名/删除）。
-- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。Pi 通过每会话 `--extension` 扩展上报 `session_start`/`session_shutdown`/`before_agent_start`/`tool_call`/`tool_execution_end`/`agent_settled`/`ui_prompt_start`/`ui_prompt_end`/`project_trust`/compact/context 事件（无原生 PermissionRequest，`permissionCard` 为 gap）。
+- **Transcript**：由自写的只读本地读取层读取消息、工具调用、结果、图片（不依赖 Agent SDK）；提供时间线/图片条 API。Claude 读取 Claude JSONL；Codex 读取 `$CODEX_HOME/sessions/.../rollout-*.jsonl`（只读，不写/改名/删除，容忍截断与空文件；子代理由父 rollout 加 child rollout 组合，child 不入顶层列表；Codex rollout 不含权限请求，权限卡仅由实时 hook 生成；提示图片与 `view_image` 结果经现有 media 通道只读回放）。Pi 读取 v3 树 JSONL（active branch 默认 = 最后一条 entry 的 `parentId` 链，进程内 `session_tree` stamped leaf hint 可立即跟随 `/tree`，新 entry 失效、重启回退文件末条、非线形分支带 `branchKey`；`session_info.name` > 首条 prompt > 目录名；内联 base64 图片与经每会话扩展 `input` 转换的上传图片经 media 只读回放；不写/改名/删除）。
+- **Hooks**：接收 `SessionStart`、`PreToolUse`、`PermissionRequest`、`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 等事件；驱动 Activity、Permission Card、Session State。Codex 用同一 loopback 端点/令牌，经 `$CODEX_HOME/hooks.json` 的环境变量守卫 command 桥（`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PermissionRequest`、`Stop`、`Interrupt`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`；无 `Notification`/`PostToolUseFailure`/`PermissionDenied`）；普通终端 `codex` 无该环境变量直接跳过。Pi 通过每会话 `--extension` 扩展上报 `session_start`/`session_shutdown`/`before_agent_start`/`tool_call`/`tool_execution_end`/`agent_settled`/`ui_prompt_start`/`ui_prompt_end`/`session_info_changed`/`session_tree`/`project_trust`/compact 事件，并在 settled 边界（`session_start`/`agent_settled`/`session_compact`/`session_shutdown`）携带 `contextUsage`；同一扩展还把本 Session uploads 内的图片路径经受限 `input` 事件转成 image content block（无原生 PermissionRequest，`permissionCard` 为 gap）。
 - **禁止**解析终端屏幕生成上述语义。
 - 验收：A2。
 - 约束：C2、C5、C6。
@@ -124,7 +124,7 @@ Session 标题来自只读 Transcript，并统一用于外部行、TUI 行与 Tr
 
 ### R14 图片与附件
 
-TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中的图片；图片预览/hover 缩略图/点击放大沿用现有实现；上传接口沿用上游。
+TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中的图片；图片预览/hover 缩略图/点击放大沿用现有实现；上传接口沿用上游。Claude/Codex 由 adapter 校验后把路径写入 Attach PTY；Pi 由每会话扩展的受限 `input` 转换把本 Session uploads 内的上传图片路径转成 Pi 图片内容块（普通输入路径仍是文本，不读写系统剪贴板，失败不写终端并显示错误）。
 - 验收：A2。
 - 约束：C5、C9。
 
@@ -149,7 +149,7 @@ TUI 支持粘贴/拖拽图片；图片条从 Transcript 读取人类 prompt 中�
 
 - **Git commit message 生成**：保留按钮与设置；Project 生效 CLI 为 Claude 时一次性 `claude -p` 调用，为 Codex 时一次性 `codex exec --ephemeral --sandbox read-only`（prompt 走 stdin，`--output-last-message` 取结果），为 Pi 时一次性 `pi --print --no-session --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp`（prompt 走 stdin，忽略 Claude alias）；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku；Codex/Pi 忽略 Claude alias）；删除 Engine 选择器、OpenCode model、`commitMessageWarm` 开关/warm 进程；取消时 abort 子进程。
 - **账号切换**：Claude 保留全局与项目账号设置；Codex 有全局 `codex.account` 与项目 `account` 覆盖，保存的 Codex API key 账号以 `CODEX_API_KEY` 注入 Codex Session 启动环境；TUI 启动时向 tmux 注入对应凭据环境变量。保存的 Codex API key 账号可在 Settings 中 Test：一次性隔离 `CODEX_HOME` 中最小 ephemeral 只读 `codex exec`，不写 rollout/session、不改活动账号、不保存/广播结果；未知账号、缺 key 与未安装 Codex 报明确错误。Pi 不接入账号切换（`accountSwitch` gap）；`pi --no-session` 登录终端中由用户 `/login`。
-- **配置对话框**：MCP / plugins / skills / marketplace 保留；Claude 用自写最小 CLI control 通道 / `claude plugin`；Codex 用 `codex mcp` / `codex plugin` 子命令与只读 skills/插件缓存/自定义 prompt 目录扫描（显示名称、描述与来源，CLI 锁定；不支持的单项动作说明原因）；Pi 用 `pi mcp` / `pi install|remove` 与只读 skills + prompts 扫描（MCP OAuth 登录流与 marketplace 返回 `not_supported`）。
+- **配置对话框**：MCP / plugins / skills / marketplace 保留；Claude 用自写最小 CLI control 通道 / `claude plugin`；Codex 用 `codex mcp` / `codex plugin` 子命令与只读 skills/插件缓存/自定义 prompt 目录扫描（显示名称、描述与来源，CLI 锁定；不支持的单项动作说明原因）；Pi 用 `pi mcp`（仅 user/project scope，项目作用域带信任说明，OAuth 登录/登出来自 Pi 自己的 `pi mcp login`/`logout` 托管 PTY 流程，取消/超时/关闭终止等待进程；不提供 local）与 `pi install|remove|update`（仅 user/project scope，项目作用域带信任说明；列表带 package 元数据、`marketplacesSupported: false` 隐藏 marketplace UI、无启停开关）以及只读 skills + prompts 扫描（含 local/npm/git packages 的 manifest 与常规目录资源，CLI 锁定）；仅不支持的单项动作返回 `not_supported`。
 - **删除**：plan usage / usage ring（设置行与标题栏环）、模型列表、slash 命令补全、SDK config 查询。
 - 验收：A8。
 - 约束：C13。

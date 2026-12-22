@@ -123,6 +123,20 @@ describe("TUI state follows the row", () => {
     expect(tab().querySelector("svg.animate-spin")).toBeNull();
   });
 
+  it("shows a Pi extension image attachment failure from tui.state in the header and clears it with the next state frame", async () => {
+    location.hash = `#${TUI}`;
+    page = renderApp();
+    await frames();
+    const message = "Pi image attachment failed: image file is no longer available: shot.png";
+    tuiState({ type: "tui.state", sessionId: TUI, state: "running", error: message });
+    const error = () => document.querySelector<HTMLElement>('[data-testid="tui-session-error"]');
+    await vi.waitFor(() => expect(error()?.textContent).toBe(message), { timeout: 3000 });
+    expect(error()?.getAttribute("title")).toBe(message);
+    // The next prompt's state frame carries no error, so the header clears it.
+    tuiState({ type: "tui.state", sessionId: TUI, state: "running", activity: "prompt" });
+    await vi.waitFor(() => expect(error()).toBeNull(), { timeout: 3000 });
+  });
+
   it("a deleted session's tui.state is forgotten: reopening it shows no stale state", async () => {
     location.hash = `#${TUI}`;
     page = renderApp();

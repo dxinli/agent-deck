@@ -46,7 +46,7 @@ export function createConn(app: App): ConnSlice {
   let docker = $state.raw<ListResult["docker"]>();
   let ssh = $state.raw<ListResult["ssh"]>();
   /** TUI Session state per session id (fed by the tui.state broadcasts). Deep proxy: the handler writes in place. */
-  let tuiStates = $state<Record<string, { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" }>>({});
+  let tuiStates = $state<Record<string, { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }>>({});
   let tuiCards = $state<Record<string, PermissionCard>>({});
   let transcriptTicks = $state<Record<string, number>>({});
   let cwdSides = $state.raw<Record<string, string>>({});
@@ -231,7 +231,7 @@ export function createConn(app: App): ConnSlice {
       onTui: (m) => {
         if (m.type === "tui.state") {
           const prev = tuiStates[m.sessionId];
-          tuiStates[m.sessionId] = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks, hookTrust: m.hookTrust };
+          tuiStates[m.sessionId] = { state: m.state, attached: m.attached ?? prev?.attached, activity: m.activity, hooks: m.hooks, hookTrust: m.hookTrust, ...(m.error !== undefined && { error: m.error }) };
           if (m.state === "exited" && tuiCards[m.sessionId]) {
             const { [m.sessionId]: _closed, ...rest } = tuiCards;
             tuiCards = rest;

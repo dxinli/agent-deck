@@ -1,6 +1,12 @@
 // Manage Plugins dialog logic and texts, same behaviour as the Claude Code VS Code extension (own texts) (docs/spec.md "Config dialogs: plugins").
-import type { AvailablePlugin, ConfigScope, MarketplaceInfo, McpServerInfo, PluginUpdateFailure } from "@claude-ui/protocol";
+import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, McpServerInfo, PluginUpdateFailure } from "@claude-ui/protocol";
 import { t } from "./i18n.ts";
+
+/** True unless the result explicitly says the CLI has no marketplace catalogues (older/Claude/Codex results omit the field). */
+export const showsMarketplaces = (result: { marketplacesSupported?: boolean } | undefined) => result?.marketplacesSupported !== false;
+
+/** Readable plugin title: a resolved manifest name when present, otherwise the installed id. */
+export const pluginLabel = (plugin: Pick<InstalledPlugin, "id" | "name">) => plugin.name || plugin.id;
 
 /** `name` of `name@marketplace`. */
 /** The sessions whose last plugin reload failed, after a `config.changed`: one that reloaded replaces the set (a success clears the banner); `undefined`: no reload ran. */
@@ -104,3 +110,21 @@ export const INSTALL_SCOPES: { scope: ConfigScope; label: string; description: s
   { scope: "project", get label() { return t("session.plugins.scope.project"); }, get description() { return t("session.plugins.scope.projectHint"); } },
   { scope: "local", get label() { return t("session.plugins.scope.local"); }, get description() { return t("session.plugins.scope.localHint"); } },
 ];
+const PLUGIN_SCOPE_LABEL = (scope: ConfigScope) => t(`session.plugins.scope.${scope}`);
+const SOURCE_SCOPES: ConfigScope[] = ["user", "project"];
+
+/** The source-install scope choices: the backend's scope metadata when sent (Pi: user and project), else user and project. */
+export function pluginScopeOptions(scopes?: readonly McpScopeOption[]): { scope: ConfigScope; label: string; description?: string }[] {
+  const fallback = () => SOURCE_SCOPES.map((scope) => ({ scope, label: PLUGIN_SCOPE_LABEL(scope) }));
+  if (!scopes?.length) return fallback();
+  const out: { scope: ConfigScope; label: string; description?: string }[] = [];
+  for (const meta of scopes) {
+    if (meta.value !== "local" && meta.value !== "user" && meta.value !== "project") continue;
+    if (out.some((x) => x.scope === meta.value)) continue;
+    out.push({ scope: meta.value, label: meta.label ?? PLUGIN_SCOPE_LABEL(meta.value), ...(meta.description && { description: meta.description }) });
+  }
+  return out.length ? out : fallback();
+}
+
+/** The trust/scope note for a scope from backend metadata; undefined when absent (Claude/Codex unchanged). */
+export const pluginScopeNote = (scope: ConfigScope | undefined, notes?: Partial<Record<ConfigScope, string>>) => (scope ? notes?.[scope] : undefined);

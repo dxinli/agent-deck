@@ -214,6 +214,8 @@ export function createDaemon(opts: {
   piSessionDir?: string;
   /** Test seam: the Pi CLI runner (config dialogs). */
   piRunner?: Parameters<typeof createPiConfig>[0]["runner"];
+  /** Test seam: the held Pi login process starter for MCP sign-in. */
+  piLogin?: Parameters<typeof createPiConfig>[0]["login"];
   /** Test seam: the Pi config backend. */
   piConfig?: ReturnType<typeof createPiConfig>;
   openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
@@ -334,6 +336,7 @@ export function createDaemon(opts: {
         ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
         ...(opts.piSessionDir && { sessionDir: opts.piSessionDir }),
         ...(opts.piBin && { piBin: () => opts.piBin! }),
+        contextFile: join(dataDir, "pi-context.json"),
       }),
     );
   if (!clis.length) throw new Error("createDaemon needs at least one CLI adapter");
@@ -415,6 +418,7 @@ export function createDaemon(opts: {
     createPiConfig({
       ...(opts.piAgentDir && { agentDir: opts.piAgentDir }),
       ...(opts.piRunner && { runner: opts.piRunner }),
+      ...(opts.piLogin && { login: opts.piLogin }),
       onChanged: (kind, cwd) => {
         commandCache.clear();
         broadcast({ type: "config.changed", kind, cwd });

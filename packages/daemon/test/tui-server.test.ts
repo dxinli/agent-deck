@@ -9,6 +9,8 @@ import WebSocket from "ws";
 import type { ServerMessage, SessionListItem } from "@claude-ui/protocol";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
 import { createCodexAdapter } from "../src/cli/codex.ts";
+import { createPiAdapter } from "../src/cli/pi.ts";
+import type { PiHolderProbe, PiLiveProcess } from "../src/cli/pi-holders.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
@@ -361,6 +363,84 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
     expect((await ask(ws, { type: "tui.delete", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     expect((await ask(ws, { type: "tui.close", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     expect((await ask(ws, { type: "tui.restart", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    ws.close();
+  });
+});
+
+describe("external Pi conversations through the daemon (GH-88)", () => {
+  const EXT = "abababab-1111-4222-8333-444444444444";
+  const EXT_CWD = realpathSync(mkdtempSync(join(tmpdir(), "tui-pi-ext-")));
+  const piAgentDir = realpathSync(mkdtempSync(join(tmpdir(), "tui-pi-agent-")));
+  const sessionDir = join(piAgentDir, "sessions");
+  const dir = join(sessionDir, `--${EXT_CWD.replace(/[\\/:]/g, "-")}--`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, `2026-12-22T00-00-00Z_${EXT}.jsonl`),
+    [
+      { type: "session", version: 3, id: EXT, timestamp: "2026-12-22T00:00:00.000Z", cwd: EXT_CWD },
+      { type: "message", id: "u1", parentId: null, timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "external pi prompt" }], timestamp: 1 } },
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n") + "\n",
+  );
+  const probeState = { processes: [] as PiLiveProcess[], uncertain: false };
+  const holderProbe: PiHolderProbe = {
+    supported: true,
+    snapshot: () => ({ processes: probeState.processes.map((p) => ({ ...p })), uncertain: probeState.uncertain }),
+  };
+  const piAdapter = createPiAdapter({ agentDir: piAgentDir, sessionDir, piBin: () => process.execPath, holderProbe });
+  const projects = createProjects();
+  projects.open(EXT_CWD);
+  const daemon = createDaemon({
+    webRoot,
+    roots: [EXT_CWD],
+    token: "tui-server-test-token-abcdefghij",
+    cliAdapters: [piAdapter],
+    piAgentDir,
+    piSessionDir: sessionDir,
+    projects,
+    appSettings: createSettings(),
+    projectsDir: realpathSync(mkdtempSync(join(tmpdir(), "tui-pi-projects-"))),
+    claudeDir: realpathSync(mkdtempSync(join(tmpdir(), "tui-pi-claude-"))),
+  });
+  let dport = 0;
+  const ready = new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", () => ((dport = (daemon.address() as AddressInfo).port), resolve())));
+  const dopen = async () => {
+    await ready;
+    return new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${dport}` });
+      ws.on("open", () => resolve(ws));
+      ws.on("error", reject);
+    });
+  };
+  afterAll(() => void daemon.close());
+  const listedRow = async (ws: WebSocket) => {
+    const listed = await ask(ws, { type: "session.list" });
+    const rows = (listed.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
+    return rows.find((s) => s.id === EXT);
+  };
+
+  it("lists an external Pi conversation with probe-gated capabilities and reflects held/idle state", async () => {
+    const ws = await dopen();
+    const free = await listedRow(ws);
+    expect.soft(free, "free external row fields").toMatchObject({ id: EXT, cwd: EXT_CWD, external: true, cli: "pi", cliSessionId: EXT, title: "external pi prompt", transcript: true, state: "exited" });
+    expect.soft(free?.capabilities?.continueInTui, "supported holder probe enables Continue in TUI").toEqual({ supported: true });
+    // A user-terminal Pi process (unmarked) may hold any Pi conversation because its arguments are hidden: the row stays
+    // live/read-only, even when the process was launched from a different folder (Pi does not chdir on --session).
+    probeState.processes = [{ pid: 8100, cwd: EXT_CWD }];
+    expect.soft((await listedRow(ws))?.state, "unmarked process in the same folder holds the row").toBe("idle");
+    probeState.processes = [{ pid: 8101, cwd: join(EXT_CWD, "elsewhere") }];
+    expect.soft((await listedRow(ws))?.state, "unmarked process elsewhere still makes rows unprovable").toBe("idle");
+    // An unreadable Pi process is uncertain, not free.
+    probeState.processes = [];
+    probeState.uncertain = true;
+    expect.soft((await listedRow(ws))?.state, "uncertain probe fails closed").toBe("idle");
+    // Once no Pi process remains, the row is exited and its transcript stays read-only.
+    probeState.uncertain = false;
+    expect.soft((await listedRow(ws))?.state, "no Pi process leaves the row exited").toBe("exited");
+    const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
+    expect.soft(page.find((m) => m.type === "reply"), "transcript page for the external row").toMatchObject({ result: { title: "external pi prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external pi prompt" })]) } });
+    expect.soft((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error"), "rename refuses an external row").toMatchObject({ code: "session_not_found" });
     ws.close();
   });
 });

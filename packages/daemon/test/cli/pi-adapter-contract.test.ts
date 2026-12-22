@@ -1,10 +1,12 @@
 // @module-tag contract
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES, type ServerMessage } from "@claude-ui/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
+import { PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiLiveProcess } from "../../src/cli/pi-holders.ts";
+import type { CliVersionRun } from "../../src/cli/adapter.ts";
 import { createTuiManager } from "../../src/tui-session/manager.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
 import { runCliAdapterContract, type CliContractFixture, type CliContractSetup } from "./adapter-contract.ts";
@@ -13,14 +15,35 @@ import { runCliAdapterContract, type CliContractFixture, type CliContractSetup }
 // (`pi --extension <file> --session-id <uuid>`), resume (`pi --extension <file> --session <uuid>`), capabilities/gaps,
 // the per-session extension hook path, and the read-only v3 tree transcript/title flow. No real pi binary is used.
 
-const setup = (o: CliContractSetup = {}): CliContractFixture => {
+/** The `pi --offline --list-models` table fixture with a built-in model (`mock/mock-1`). */
+const MODELS_TABLE = [
+  "provider  model    context  max-out  thinking  images",
+  "mock      mock-1   200K     64K      yes       yes",
+].join("\n") + "\n";
+
+type PiSetupOptions = CliContractSetup & { holderProbe?: PiHolderProbe; procRoot?: string };
+type PiFixture = CliContractFixture & {
+  uploadRoot: string;
+  writes: string[];
+  setProcesses(processes: PiLiveProcess[]): void;
+  setUncertain(uncertain: boolean): void;
+};
+
+const setup = (o: PiSetupOptions = {}): PiFixture => {
   const stateDir = mkdtempSync(join(tmpdir(), "pi-contract-"));
   const cwd = mkdtempSync(join(tmpdir(), "pi-contract-cwd-"));
+  const uploadRoot = mkdtempSync(join(tmpdir(), "pi-contract-uploads-"));
   const agentDir = join(stateDir, "agent");
   mkdirSync(join(agentDir, "sessions"), { recursive: true });
   const broadcasts: ServerMessage[] = [];
   const tmuxCalls: string[][] = [];
-  const held = new Map<string, { sdk: boolean; status?: string }>();
+  const writes: string[] = [];
+  const probeState = { processes: [] as PiLiveProcess[], uncertain: false };
+  const holderProbe: PiHolderProbe | undefined =
+    o.holderProbe ??
+    (o.procRoot
+      ? undefined
+      : { supported: true, snapshot: () => ({ processes: probeState.processes.map((p) => ({ ...p })), uncertain: probeState.uncertain }) });
   const run: TmuxRunner = async (argv) => {
     tmuxCalls.push(argv);
     if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
@@ -32,9 +55,11 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
   const adapter = createPiAdapter({
     agentDir,
+    contextFile: join(stateDir, "pi-context.json"),
     piBin: () => (o.missingBinary ? join(stateDir, "no-such-pi") : process.execPath),
     versionRun: async () => ({ status: 0, stdout: `${o.versionOutput ?? "1.11.0"}\n`, stderr: "" }),
-    liveHolders: () => held,
+    listModelsRun: async () => ({ status: 0, stdout: MODELS_TABLE, stderr: "" }),
+    ...(holderProbe ? { holderProbe } : { procRoot: o.procRoot! }),
   });
   const manager = createTuiManager({
     socket: join(stateDir, "tmux.sock"),
@@ -46,10 +71,11 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     run,
     broadcast: (m) => broadcasts.push(m),
     spawnPty: vi.fn(() => pty) as never,
-    writeMaster: (_fd, chunk) => chunk.length,
+    writeMaster: (_fd, chunk) => (writes.push(chunk.toString("utf8")), chunk.length),
     makeSource: () => ({ start: () => {}, stop: () => {} }) as never,
     hookBase: () => "http://127.0.0.1:4401",
     hooksDir: join(stateDir, "hooks"),
+    uploadRoot,
     hookHealthMs: 50_000,
     driftMs: 60_000,
     transcriptPollMs: 20,
@@ -91,11 +117,22 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     manager,
     cwd,
     stateDir,
+    uploadRoot,
+    writes,
     broadcasts,
     tmuxCalls,
     writeTranscript,
-    hold: (cliSessionId, status) => {
-      held.set(cliSessionId, { sdk: false, ...(status && { status }) });
+    hold: (cliSessionId) => {
+      probeState.processes = [
+        ...probeState.processes.filter((p) => p.managedSessionId !== cliSessionId),
+        { pid: 9000 + probeState.processes.length, cwd, managedSessionId: cliSessionId },
+      ];
+    },
+    setProcesses: (processes) => {
+      probeState.processes = processes.map((p) => ({ ...p }));
+    },
+    setUncertain: (uncertain) => {
+      probeState.uncertain = uncertain;
     },
     hook: (event) => {
       const base = { sessionId: event.cliSessionId, cwd };
@@ -122,7 +159,7 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
       const file = join(stateDir, "hooks", `pi-${sessionId}.ts`);
       if (!existsSync(file)) return false;
       const raw = readFileSync(file, "utf8");
-      return raw.includes("session_start") && raw.includes("tool_execution_end") && raw.includes("/api/hooks/");
+      return raw.includes("session_start") && raw.includes("tool_execution_end") && raw.includes("session_tree") && raw.includes("/api/hooks/");
     },
     launchedNew: (cliSessionId) => newSessionCommand((cmd) => cmd.includes("--extension") && cmd.includes("--session-id") && cmd.includes(cliSessionId)),
     launchedResume: (cliSessionId) => newSessionCommand((cmd) => cmd.includes("--extension") && cmd.includes("--session ") && !cmd.includes("--session-id") && cmd.includes(cliSessionId)),
@@ -130,36 +167,183 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
       manager.close();
       rmSync(stateDir, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });
+      rmSync(uploadRoot, { recursive: true, force: true });
     },
   };
 };
 
 runCliAdapterContract({ name: "Pi CLI", setup });
 
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+const hookTokenOf = (f: CliContractFixture, sessionId: string): string => {
+  const data = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] };
+  const token = data.sessions.find((s) => s.sessionId === sessionId)?.hookToken;
+  if (!token) throw new Error(`no hook token for ${sessionId}`);
+  return token;
+};
+
+const treeLines = (cliSessionId: string, cwd: string, extra: Record<string, unknown>[] = []): Record<string, unknown>[] => [
+  { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+  { type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" },
+  // A branch with a different first prompt: switching to it must not rename the session.
+  { type: "message", id: "uOther", parentId: "m1", message: { role: "user", content: [{ type: "text", text: "Other root prompt" }] } },
+  { type: "message", id: "aOther", parentId: "uOther", message: { role: "assistant", content: [{ type: "text", text: "Other root reply" }], stopReason: "stop" } },
+  { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: [{ type: "text", text: "Root prompt" }] } },
+  { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Root reply" }], stopReason: "stop" } },
+  { type: "message", id: "uAlt", parentId: "a1", message: { role: "user", content: [{ type: "text", text: "Alt prompt" }] } },
+  { type: "message", id: "aAlt", parentId: "uAlt", message: { role: "assistant", content: [{ type: "text", text: "Alt reply" }], stopReason: "stop" } },
+  { type: "message", id: "u2", parentId: "a1", message: { role: "user", content: [{ type: "text", text: "Main follow-up" }] } },
+  { type: "message", id: "a2", parentId: "u2", message: { role: "assistant", content: [{ type: "text", text: "Main reply" }], stopReason: "stop" } },
+  ...extra,
+];
+
 describe("Pi adapter capabilities and launch", () => {
-  it("declares its gaps and supported capabilities", () => {
-    const adapter = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities") });
-    for (const key of ["accountSwitch", "permissionCard", "continueInTui", "subagents", "imagePaste"] as const) {
-      expect(adapter.capabilities[key].supported, key).toBe(false);
-      expect(adapter.capabilities[key].reason, key).toEqual(expect.any(String));
+  const filesUnder = (dir: string): string[] => {
+    const out: string[] = [];
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, e.name);
+        out.push(p);
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(dir);
+    return out.sort();
+  };
+
+  it("declares its fixed gaps and computes continueInTui from the holder probe availability", () => {
+    const supported = createPiAdapter({
+      agentDir: join(tmpdir(), "pi-capabilities"),
+      holderProbe: { supported: true, snapshot: () => ({ processes: [], uncertain: false }) },
+    });
+    for (const key of ["accountSwitch", "permissionCard", "subagents"] as const) {
+      expect(supported.capabilities[key].supported, key).toBe(false);
+      expect(supported.capabilities[key].reason, key).toEqual(expect.any(String));
     }
-    for (const key of ["create", "resume", "hooks", "transcript", "titles", "externalConversations", "configDialogs", "interactiveCommands"] as const) {
-      expect(adapter.capabilities[key].supported, key).toBe(true);
+    expect(supported.capabilities.continueInTui).toEqual({ supported: true });
+    for (const key of ["create", "resume", "hooks", "transcript", "titles", "externalConversations", "continueInTui", "configDialogs", "interactiveCommands"] as const) {
+      expect(supported.capabilities[key].supported, key).toBe(true);
     }
-    expect(adapter.capabilities.commitMessage).toEqual({ supported: true, commitMessageModelAliases: false });
-    expect(adapter.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
-    expect(adapter.login).toEqual({ args: ["--no-session"], title: "Pi login" });
+    expect(supported.capabilities.commitMessage).toEqual({ supported: true, commitMessageModelAliases: false });
+    expect(supported.capabilities.contextMeter).toEqual({ supported: true, contextMeterQuery: true });
+    expect(supported.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
+    expect(supported.login).toEqual({ args: ["--no-session"], title: "Pi login" });
+
+    const temp = mkdtempSync(join(tmpdir(), "pi-no-proc-"));
+    try {
+      const unavailable = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities"), procRoot: join(temp, "missing") });
+      expect(unavailable.capabilities.continueInTui.supported).toBe(false);
+      expect(unavailable.capabilities.continueInTui.reason).toMatch(/proc|Linux/i);
+      expect(unavailable.capabilities.permissionCard.supported).toBe(false);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
 
-  it("builds the new-session and resume commands without non-TUI drivers", () => {
-    const fresh = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: "11111111-1111-4111-8111-111111111111", extensionFile: "/state/hooks/pi-x.ts" });
+  it("validates uploaded images and returns single-quoted Pi input only for supported image files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+    try {
+      const png = join(dir, "shot.png");
+      const spaced = join(dir, "Screenshot 2026 'x'.png");
+      const jpeg = join(dir, "photo.jpeg");
+      const gif = join(dir, "anim.gif");
+      const webp = join(dir, "photo.webp");
+      const text = join(dir, "notes.txt");
+      const bmp = join(dir, "image.bmp");
+      const fake = join(dir, "fake.png");
+      const large = join(dir, "large.png");
+      const linked = join(dir, "link.png");
+      writeFileSync(png, PNG_BYTES);
+      writeFileSync(spaced, PNG_BYTES);
+      writeFileSync(jpeg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
+      writeFileSync(gif, Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;", "latin1"));
+      writeFileSync(webp, Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]));
+      writeFileSync(text, "not an image");
+      writeFileSync(bmp, PNG_BYTES);
+      writeFileSync(fake, "not an image");
+      writeFileSync(large, PNG_BYTES);
+      truncateSync(large, MAX_UPLOAD_BYTES + 1);
+      try {
+        symlinkSync(png, linked);
+      } catch {}
+      const adapter = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities") });
+      const attach = adapter.attachImage!;
+      expect(attach(png)).toEqual({ input: `'${png}' ` });
+      expect(attach(spaced)).toEqual({ input: `'${spaced.replaceAll("'", "'\\''")}' ` });
+      expect(attach(jpeg)).toEqual({ input: `'${jpeg}' ` });
+      expect(attach(gif)).toEqual({ input: `'${gif}' ` });
+      expect(attach(webp)).toEqual({ input: `'${webp}' ` });
+      for (const bad of [text, bmp, fake, large, linked]) {
+        expect(attach(bad), bad).toMatchObject({ code: "image_unsupported" });
+        expect("message" in attach(bad) && (attach(bad) as { message: string }).message).toMatch(/PNG, JPEG, GIF or WebP|image/i);
+      }
+      expect(attach(join(dir, "missing.png"))).toMatchObject({ code: "image_unsupported" });
+      expect(attach("relative.png")).toMatchObject({ code: "bad_request" });
+      expect(attach(join(dir, "line\nbreak.png"))).toMatchObject({ code: "bad_request" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("attaches an uploaded image through the manager only when validation passes, and scopes the extension to the Session uploads", async () => {
+    const f = setup();
+    try {
+      const out = await f.manager.create({ cwd: f.cwd, name: "paste" });
+      const sessionId = (out as { session: { id: string } }).session.id;
+      const hookFile = join(f.stateDir, "hooks", `pi-${sessionId}.ts`);
+      expect(readFileSync(hookFile, "utf8")).toContain(JSON.stringify(join(f.uploadRoot, sessionId)));
+      const files = join(f.uploadRoot, sessionId, "u-AbCdEf");
+      mkdirSync(files, { recursive: true });
+      const png = join(files, "Screenshot 2026.png");
+      const fake = join(files, "fake.png");
+      const txt = join(files, "notes.txt");
+      writeFileSync(png, PNG_BYTES);
+      writeFileSync(fake, "not an image");
+      writeFileSync(txt, "hello");
+      const outsideDir = mkdtempSync(join(tmpdir(), "pi-attach-outside-"));
+      const outside = join(outsideDir, "outside.png");
+      writeFileSync(outside, PNG_BYTES);
+      try {
+        expect(f.manager.attachImage(sessionId, outside)).toMatchObject({ code: "path_not_allowed" });
+        expect(f.writes).toEqual([]);
+        const linked = join(files, "link.png");
+        try {
+          symlinkSync(outside, linked);
+          expect(f.manager.attachImage(sessionId, linked)).toMatchObject({ code: "path_not_allowed" });
+        } catch {}
+        for (const bad of [fake, txt]) {
+          expect(f.manager.attachImage(sessionId, bad)).toMatchObject({ code: "image_unsupported" });
+        }
+        expect(f.writes).toEqual([]);
+        expect(f.manager.attachImage(sessionId, png)).toBeUndefined();
+        expect(f.writes.join("")).toBe(`'${png}' `);
+        // The extension file of a second Session names its own uploads folder, never the first's.
+        const second = await f.manager.create({ cwd: f.cwd, name: "paste-2" });
+        const secondId = (second as { session: { id: string } }).session.id;
+        const secondHook = readFileSync(join(f.stateDir, "hooks", `pi-${secondId}.ts`), "utf8");
+        expect(secondHook).toContain(JSON.stringify(join(f.uploadRoot, secondId)));
+        expect(secondHook).not.toContain(JSON.stringify(join(f.uploadRoot, sessionId)));
+      } finally {
+        rmSync(outsideDir, { recursive: true, force: true });
+      }
+    } finally {
+      f.close();
+    }
+  });
+
+  it("builds the new-session and resume commands without non-TUI drivers and marks the managed conversation", () => {
+    const ID = "11111111-1111-4111-8111-111111111111";
+    const fresh = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, extensionFile: "/state/hooks/pi-x.ts" });
     expect(fresh).toContain("--extension");
     expect(fresh).toContain("--session-id");
     expect(fresh).not.toContain("--mode");
-    const resumed = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: "11111111-1111-4111-8111-111111111111", resume: true, extensionFile: "/state/hooks/pi-x.ts" });
+    expect(fresh).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
+    const resumed = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, resume: true, extensionFile: "/state/hooks/pi-x.ts" });
     expect(resumed).toContain("--session");
-    expect(resumed).toContain("11111111-1111-4111-8111-111111111111");
+    expect(resumed).toContain(ID);
     expect(resumed).not.toContain("--session-id");
+    expect(resumed).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
   });
 
   it("enforces the 1.11.0 baseline and refuses older versions at preflight", async () => {
@@ -176,15 +360,442 @@ describe("Pi adapter capabilities and launch", () => {
     }
   });
 
-  it("rejects Continue in TUI for Pi external conversations (no holder probe)", async () => {
+  it("keeps Continue in TUI a capability gap with a platform reason when the holder probe is unavailable", async () => {
+    const f = setup({ holderProbe: { supported: false, snapshot: () => ({ processes: [], uncertain: false }) } });
+    try {
+      expect(f.adapter.capabilities.continueInTui.supported).toBe(false);
+      expect(f.adapter.capabilities.continueInTui.reason).toMatch(/proc|Linux/i);
+      const id = f.adapter.newSessionId();
+      f.writeTranscript(id, "External Pi chat");
+      const refused = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });
+      expect(refused).toMatchObject({ code: "not_supported", message: expect.stringContaining(f.adapter.capabilities.continueInTui.reason!) });
+      const listed = await f.adapter.transcript.list();
+      expect(listed.some((x) => x.sessionId === id && x.summary === "External Pi chat")).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("fails closed while an unmarked terminal pi process may hold the conversation, and adopts once it exits", async () => {
     const f = setup();
     try {
       const id = f.adapter.newSessionId();
       f.writeTranscript(id, "External Pi chat");
+      // Any user-terminal pi process could have opened this conversation through hidden --session args, even from
+      // another launch directory (Pi does not chdir on --session/--resume): all Pi rows stay live/held and adoption refuses.
+      f.setProcesses([{ pid: 7100, cwd: join(f.cwd, "elsewhere") }]);
+      expect(f.adapter.liveHolders().get(id)).toBeDefined();
+      const blocked = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });
+      expect(blocked).toMatchObject({ code: "session_running" });
+      expect(f.tmuxCalls.some((c) => c.includes("new-session"))).toBe(false);
+
+      // A managed Pi process launched by claude-ui for another conversation does not block this free one.
+      f.setProcesses([{ pid: 7101, cwd: f.cwd, managedSessionId: f.adapter.newSessionId() }]);
+      expect(f.adapter.liveHolders().get(id)).toBeUndefined();
       const adopted = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });
-      expect(adopted).toMatchObject({ code: "not_supported", message: expect.stringContaining("no session lock") });
-      const listed = await f.adapter.transcript.list();
-      expect(listed.some((x) => x.sessionId === id && x.summary === "External Pi chat")).toBe(true);
+      expect(adopted).toMatchObject({ session: { cli: "pi", cliSessionId: id, state: "idle" } });
+      expect(f.launchedResume(id)).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("fails closed when a visible Pi process cannot be inspected", async () => {
+    const f = setup();
+    try {
+      const id = f.adapter.newSessionId();
+      f.writeTranscript(id, "Uncertain Pi chat");
+      f.setUncertain(true);
+      expect(f.adapter.liveHolders().get(id)).toBeDefined();
+      expect(await f.manager.create({ cwd: f.cwd, name: "Uncertain", cli: "pi", resumeSessionId: id })).toMatchObject({ code: "session_running" });
+      f.setProcesses([{ pid: 7200, cwd: f.cwd, managedSessionId: id }]);
+      f.setUncertain(false);
+      expect(f.adapter.liveHolders().get(id)).toBeDefined();
+      expect(await f.manager.create({ cwd: f.cwd, name: "Held", cli: "pi", resumeSessionId: id })).toMatchObject({ code: "session_running" });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("probe, holder listing and refused adoption never create, lock or modify any Pi file", async () => {
+    const f = setup();
+    try {
+      const id = f.adapter.newSessionId();
+      const { file } = await f.writeTranscript(id, "Read-only probe");
+      const agentDir = join(f.stateDir, "agent");
+      const beforeTree = filesUnder(agentDir);
+      const before = statSync(file);
+      f.setProcesses([{ pid: 7300, cwd: f.cwd }]);
+      const probe = f.adapter.transcript.probe!;
+      expect(await probe.heldByAny(f.cwd, id)).toBe(true);
+      expect(await probe.mayHoldAny?.(f.cwd, id)).toBe(true);
+      expect(f.adapter.liveHolders().get(id)).toBeDefined();
+      const refused = await f.manager.create({ cwd: f.cwd, name: "Read-only", cli: "pi", resumeSessionId: id });
+      expect(refused).toMatchObject({ code: "session_running" });
+      expect(filesUnder(agentDir)).toEqual(beforeTree);
+      const after = statSync(file);
+      expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
+      expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("follows session_tree leaf hints through the manager and invalidates them on new entries", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "tree" });
+      expect(created).not.toHaveProperty("code");
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      const token = hookTokenOf(f, session.id);
+      const dir = join(f.stateDir, "agent", "sessions", `--${f.cwd.replace(/[\\/:]/g, "-")}--`);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `2026-12-22T00-00-09Z_${cliId}.jsonl`);
+      const writeLines = (lines: Record<string, unknown>[]) => writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+      writeLines(treeLines(cliId, f.cwd));
+      const beforeBytes = readFileSync(file);
+      const beforeStat = statSync(file);
+      const texts = async (): Promise<string[]> => {
+        const page = await f.manager.transcript(session.id);
+        expect(page).not.toHaveProperty("code");
+        return (page as { parts: { type: string; text?: string }[] }).parts.flatMap((p) => (p.type === "user_text" || p.type === "assistant_text" ? [p.text!] : []));
+      };
+
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply"]);
+
+      // The first hook marks the channel healthy (a baseline state frame); the session_tree broadcast itself must only
+      // request a transcript refetch, with no state or Permission Card side effects.
+      f.manager.hook(session.id, token, { type: "session_info_changed", name: "tree" });
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a2" })).toBe("ok");
+      expect(f.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: session.id });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+      expect(f.broadcasts.some((m) => m.type === "permission" || m.type === "tui.state")).toBe(false);
+      expect(readFileSync(file)).toEqual(beforeBytes);
+      expect(statSync(file).mtimeMs).toBe(beforeStat.mtimeMs);
+      const branchPage = (await f.manager.transcript(session.id)) as { branchKey?: string };
+      expect(typeof branchPage.branchKey).toBe("string");
+
+      // A branch with a different first prompt shows its own parts but keeps the file-last-branch title.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aOther", oldLeafId: "aAlt" })).toBe("ok");
+      expect(await texts()).toEqual(["Other root prompt", "Other root reply"]);
+      const otherPage = (await f.manager.transcript(session.id)) as { title?: string };
+      expect(otherPage.title).toBe("Root prompt");
+      expect(f.manager.list().find((r) => r.id === session.id)?.title).toBe("Root prompt");
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "aOther" })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+
+      // A malformed session_tree payload is ignored without state or branch side effects.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, newLeafId: 42 })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      expect(f.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
+
+      // A new entry appended after the hint is authoritative; the stale leaf never hides it.
+      writeLines(
+        treeLines(cliId, f.cwd, [
+          { type: "message", id: "u3", parentId: "a2", message: { role: "user", content: [{ type: "text", text: "After tree" }] } },
+          { type: "message", id: "a3", parentId: "u3", message: { role: "assistant", content: [{ type: "text", text: "After reply" }], stopReason: "stop" } },
+        ]),
+      );
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+
+      // A new /tree event replaces the hint for the current file and selects its branch again.
+      expect(f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a3" })).toBe("ok");
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+
+      // Exiting the Pi process drops the in-memory hint, so the exited row reads the file's leaf (C5: no file write).
+      f.adapter.hooks.parse({ type: "session_shutdown", reason: "quit", sessionId: cliId, sessionFile: file, cwd: f.cwd });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+
+      // A /tree after that selects a new leaf again; starting/resuming the session drops it and Pi's file leaf wins.
+      f.manager.hook(session.id, token, { type: "session_tree", sessionId: cliId, sessionFile: file, cwd: f.cwd, newLeafId: "aAlt", oldLeafId: "a3" });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Alt prompt", "Alt reply"]);
+      f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, sessionFile: file, cwd: f.cwd });
+      expect(await texts()).toEqual(["Root prompt", "Root reply", "Main follow-up", "Main reply", "After tree", "After reply"]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("carries an extension image attachment failure in tui.state and clears it on the next prompt or session start", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "attach" });
+      expect(created).not.toHaveProperty("code");
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      const token = hookTokenOf(f, session.id);
+      // Mark the channel healthy first so the error frame is not confused with the baseline frame.
+      f.manager.hook(session.id, token, { type: "session_info_changed", name: "attach" });
+      f.broadcasts.length = 0;
+      const message = "Pi image attachment failed: image file is no longer available: shot.png";
+      expect(f.manager.hook(session.id, token, { type: "image_attach_failed", message, sessionId: cliId, cwd: f.cwd, sessionFile: join(f.stateDir, "missing.jsonl") })).toBe("ok");
+      const withError = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(withError).toMatchObject({ type: "tui.state", sessionId: session.id, error: message });
+      expect(JSON.stringify(f.broadcasts)).not.toContain("missing.jsonl");
+
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "before_agent_start", prompt: "next", sessionId: cliId, cwd: f.cwd })).toBe("ok");
+      const cleared = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(cleared).toMatchObject({ type: "tui.state", sessionId: session.id, state: "running" });
+      expect(cleared).not.toHaveProperty("error");
+
+      f.manager.hook(session.id, token, { type: "image_attach_failed", message, sessionId: cliId, cwd: f.cwd });
+      f.broadcasts.length = 0;
+      expect(f.manager.hook(session.id, token, { type: "session_start", reason: "resume", sessionId: cliId, cwd: f.cwd })).toBe("ok");
+      const restarted = f.broadcasts.filter((m) => m.type === "tui.state").at(-1);
+      expect(restarted).not.toHaveProperty("error");
+    } finally {
+      f.close();
+    }
+  });
+});
+
+const contextRoot = () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-context-"));
+  const agentDir = join(root, "agent");
+  mkdirSync(join(agentDir, "sessions"), { recursive: true });
+  return { root, agentDir, contextFile: join(root, "pi-context.json") };
+};
+
+const writePiTranscript = (agentDir: string, cliSessionId: string, cwd: string, o: { provider?: string; model?: string } = {}) => {
+  const file = join(agentDir, "sessions", `--${cwd.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-00Z_${cliSessionId}.jsonl`);
+  mkdirSync(dirname(file), { recursive: true });
+  const lines = [
+    { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+    { type: "message", id: "u1", parentId: null, timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "context prompt" }], timestamp: 1 } },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      timestamp: "2026-12-22T00:00:02.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Hi" }],
+        api: "openai-completions",
+        provider: o.provider ?? "mock",
+        model: o.model ?? "mock-1",
+        usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "stop",
+        timestamp: 2,
+      },
+    },
+  ];
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return file;
+};
+
+const snapshotTree = (dir: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  const walk = (d: string, prefix: string) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = join(d, e.name);
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(p, rel);
+      else out[rel] = readFileSync(p, "utf8");
+    }
+  };
+  walk(dir, "");
+  return out;
+};
+
+const piAdapter = (o: { agentDir: string; contextFile?: string; listModelsRun?: (bin: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<CliVersionRun> }) =>
+  createPiAdapter({
+    agentDir: o.agentDir,
+    ...(o.contextFile && { contextFile: o.contextFile }),
+    piBin: () => process.execPath,
+    versionRun: async () => ({ status: 0, stdout: "1.11.0\n", stderr: "" }),
+    listModelsRun: o.listModelsRun ?? (async () => ({ status: 0, stdout: MODELS_TABLE, stderr: "" })),
+    holderProbe: { supported: true, snapshot: () => ({ processes: [], uncertain: false }) },
+  });
+
+describe("Pi context meter (GH-94)", () => {
+  it("resolves built-in model context windows through --offline --list-models, caches them, and uses an isolated agent dir", async () => {
+    const t = contextRoot();
+    try {
+      const calls: string[][] = [];
+      const envs: (NodeJS.ProcessEnv | undefined)[] = [];
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async (_bin, args, env) => {
+          calls.push(args);
+          envs.push(env);
+          return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+        },
+      });
+      const file = writePiTranscript(t.agentDir, "sess-builtin", t.root);
+      const ref = { file, id: "sess-builtin", cwd: t.root };
+      const ctx = await adapter.transcript.reader!.context!(ref);
+      expect(ctx).toMatchObject({ totalTokens: 12, maxTokens: 200_000, percentage: 0 });
+      expect((await adapter.transcript.reader!.page(ref)).contextUsage).toMatchObject({ totalTokens: 12, maxTokens: 200_000 });
+      expect(calls).toEqual([["--offline", "--list-models"]]);
+      // The CLI catalog probe runs against a throwaway agent dir, never the user's Pi state dir (C5), and cleans it up.
+      const isolated = envs[0]?.PI_CODING_AGENT_DIR;
+      expect(isolated).toBeTruthy();
+      expect(isolated).not.toBe(t.agentDir);
+      expect(existsSync(isolated!)).toBe(false);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps models.json/model-store.json precedence over the built-in catalog", async () => {
+    const t = contextRoot();
+    try {
+      writeFileSync(join(t.agentDir, "models.json"), JSON.stringify({ providers: { mock: { models: [{ id: "mock-1", contextWindow: 100_000 }] } } }));
+      let calls = 0;
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => {
+          calls++;
+          return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+        },
+      });
+      const file = writePiTranscript(t.agentDir, "sess-custom", t.root);
+      const ctx = await adapter.transcript.reader!.context!({ file, id: "sess-custom", cwd: t.root });
+      expect(ctx).toMatchObject({ totalTokens: 12, maxTokens: 100_000, percentage: 0 });
+      expect(calls).toBe(0);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves the meter hidden when a model's context window is unresolved (never a fabricated zero)", async () => {
+    const t = contextRoot();
+    try {
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => ({ status: 0, stdout: "provider  model  context  max-out  thinking  images\n", stderr: "" }),
+      });
+      const file = writePiTranscript(t.agentDir, "sess-unresolved", t.root, { model: "not-in-catalog" });
+      const ref = { file, id: "sess-unresolved", cwd: t.root };
+      expect(await adapter.transcript.reader!.context!(ref)).toBeUndefined();
+      expect((await adapter.transcript.reader!.page(ref)).contextUsage).toBeUndefined();
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("persists the last settled usage in a daemon-owned sidecar across adapter restarts and leaves Pi files untouched", async () => {
+    const t = contextRoot();
+    try {
+      const id = "sess-persist";
+      const file = writePiTranscript(t.agentDir, id, t.root);
+      const before = readFileSync(file, "utf8");
+      const stBefore = statSync(file);
+      const treeBefore = snapshotTree(t.agentDir);
+      let catalogCalls = 0;
+      const make = () =>
+        piAdapter({
+          agentDir: t.agentDir,
+          contextFile: t.contextFile,
+          listModelsRun: async () => {
+            catalogCalls++;
+            return { status: 0, stdout: MODELS_TABLE, stderr: "" };
+          },
+        });
+      const first = make();
+      expect(first.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5500, contextWindow: 10000 } })).toMatchObject({ kind: "Stop" });
+      expect(existsSync(t.contextFile)).toBe(true);
+      expect(readFileSync(t.contextFile, "utf8")).toContain(id);
+
+      // A restarted adapter loads the sidecar at startup: the idle conversation keeps its settled meter without the transcript fallback.
+      const second = make();
+      const ctx = await second.transcript.reader!.context!({ file, id, cwd: t.root });
+      expect(ctx).toMatchObject({ totalTokens: 5500, maxTokens: 10000, percentage: 55 });
+      expect(catalogCalls).toBe(0);
+      expect(snapshotTree(t.agentDir)).toEqual(treeBefore);
+      expect(readFileSync(file, "utf8")).toBe(before);
+      expect(statSync(file).mtimeMs).toBe(stBefore.mtimeMs);
+      expect(existsSync(join(t.agentDir, "auth.json"))).toBe(false);
+      expect(existsSync(join(t.agentDir, "models-store.json"))).toBe(false);
+      expect(statSync(t.contextFile).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("never replaces the settled value with an intermediate turn estimate; the next settled boundary updates it", async () => {
+    const t = contextRoot();
+    try {
+      const id = "sess-intermediate";
+      const file = writePiTranscript(t.agentDir, id, t.root);
+      const adapter = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
+      const ref = { file, id, cwd: t.root };
+      adapter.hooks.parse({ type: "agent_settled", aborted: false, sessionId: id, cwd: t.root, contextUsage: { tokens: 5000, contextWindow: 10000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(5000);
+
+      // Intermediate mid-turn estimates (the old message_end context_usage payload) never overwrite the settled cache.
+      adapter.hooks.parse({ type: "context_usage", sessionId: id, cwd: t.root, tokens: 100, contextWindow: 10000 });
+      adapter.hooks.parse({ type: "context_usage", sessionId: id, cwd: t.root, tokens: 9900, contextWindow: 10000 });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(5000);
+      expect(readFileSync(t.contextFile, "utf8")).toContain("5000");
+      expect(readFileSync(t.contextFile, "utf8")).not.toContain("9900");
+
+      // A settled session_compact event updates both memory and sidecar.
+      adapter.hooks.parse({ type: "session_compact", sessionId: id, cwd: t.root, contextUsage: { tokens: 7000, contextWindow: 10000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
+      const restarted = piAdapter({ agentDir: t.agentDir, contextFile: t.contextFile });
+      expect((await restarted.transcript.reader!.context!(ref))?.totalTokens).toBe(7000);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("tolerates a corrupt or missing context sidecar and rewrites it on the next settled update", async () => {
+    const t = contextRoot();
+    try {
+      writeFileSync(t.contextFile, "{not json");
+      const adapter = piAdapter({
+        agentDir: t.agentDir,
+        contextFile: t.contextFile,
+        listModelsRun: async () => ({ status: 0, stdout: "provider  model  context  max-out  thinking  images\n", stderr: "" }),
+      });
+      const id = "sess-corrupt";
+      const file = writePiTranscript(t.agentDir, id, t.root, { model: "unknown" });
+      const ref = { file, id, cwd: t.root };
+      expect(await adapter.transcript.reader!.context!(ref)).toBeUndefined();
+      adapter.hooks.parse({ type: "session_start", reason: "resume", sessionId: id, cwd: t.root, contextUsage: { tokens: 500, contextWindow: 1000 } });
+      expect((await adapter.transcript.reader!.context!(ref))?.totalTokens).toBe(500);
+      expect(() => JSON.parse(readFileSync(t.contextFile, "utf8"))).not.toThrow();
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
+  it("answers tui.context from the settled extension value and ignores intermediate payloads through the manager", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "context" });
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const cliId = session.cliSessionId;
+      f.writeTranscript(cliId, "context prompt");
+      const token = String((JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] }).sessions.find((s) => s.sessionId === session.id)?.hookToken);
+      expect(token).toBeTruthy();
+
+      // Before any settled hook, the read-only transcript fallback resolves the built-in model window.
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 12, maxTokens: 200_000, percentage: 0 } });
+
+      expect(f.manager.hook(session.id, token, { type: "agent_settled", aborted: false, sessionId: cliId, cwd: f.cwd, contextUsage: { tokens: 5000, contextWindow: 10000 } })).toBe("ok");
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 5000, maxTokens: 10000, percentage: 50 } });
+
+      expect(f.manager.hook(session.id, token, { type: "context_usage", sessionId: cliId, cwd: f.cwd, tokens: 9900, contextWindow: 10000 })).toBe("ok");
+      expect(await f.manager.context(session.id)).toMatchObject({ contextUsage: { totalTokens: 5000, maxTokens: 10000, percentage: 50 } });
+
+      // No trustworthy usage at all: the query replies empty so the header and panel hide the meter.
+      const empty = await f.manager.context("unknown-session");
+      expect(empty).toMatchObject({ code: "session_not_found" });
     } finally {
       f.close();
     }

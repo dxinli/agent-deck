@@ -21,7 +21,7 @@ import type {
   SkillsResult,
 } from "@claude-ui/protocol";
 import { codexBin, CODEX_MISSING_HINT } from "./codex-bin.ts";
-import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
+import { ConfigError, redactUrl, timeoutMessage, withCliTimeout } from "./config.ts";
 import { CODEX_LOGIN_FLOW_TIMEOUT_MS, spawnCodexLogin, type CodexLoginHandle, type CodexLoginRunner } from "./codex-login.ts";
 import { redact } from "./plugins.ts";
 
@@ -45,7 +45,7 @@ export const runCodexCli: CodexRunner = (args, cwd, timeoutMs = CLI_TIMEOUT_MS, 
       return reject(new ConfigError("cli_missing", `${(e as Error).message}. ${CODEX_MISSING_HINT}`));
     }
     const child = execFile(bin, args, { cwd, env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs).replace("Claude CLI", "Codex CLI")));
+      if (err?.killed) return reject(new ConfigError("cli_timeout", timeoutMessage(timeoutMs, "Codex CLI")));
       if (err && typeof err.code !== "number") return reject(new ConfigError("cli_failed", err.message));
       resolve({ code: err ? (err.code as number) : 0, stdout, stderr });
     });
@@ -331,12 +331,6 @@ export function createCodexConfig(o: { codexHome?: string; runner?: CodexRunner;
     clearTimeout(cur.timer);
     cur.handle.close();
   };
-  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new ConfigError("cli_timeout", timeoutMessage(ms).replace("Claude CLI", "Codex CLI"))), ms)))]).finally(() => {
-      if (timer) clearTimeout(timer);
-    });
-  };
 
   const json = async (args: string[], cwd: string, timeoutMs = CLI_TIMEOUT_MS): Promise<unknown> => {
     const r = await run(args, cwd, timeoutMs);
@@ -383,6 +377,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
       }
       case "mcp.remove": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
         await write(["mcp", "remove", msg.name], cwd, "mcp");
         return {};
       }
@@ -413,6 +408,11 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         await write(["mcp", "logout", msg.name], cwd, "mcp");
         return {};
       }
+      case "mcp.cancelAuth": {
+        if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
+        dropFlow(msg.name);
+        return {};
+      }
       case "mcp.authenticate": {
         if (typeof msg.name !== "string" || !NAME.test(msg.name)) throw new ConfigError("bad_request", "invalid server name");
         dropFlow(msg.name);
@@ -428,7 +428,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         flow = { handle, timer };
         flows.set(msg.name, flow);
         try {
-          const authUrl = await withTimeout(handle.authUrl, CLI_TIMEOUT_MS);
+          const authUrl = await withCliTimeout(handle.authUrl, CLI_TIMEOUT_MS, "Codex CLI");
           return { authUrl, requiresUserAction: true } satisfies McpAuthResult;
         } catch (e) {
           dropFlow(msg.name, flow);
@@ -443,7 +443,7 @@ type McpMsg = RequestOf<Extract<ClientMessage, { type: `mcp.${string}` }>>;
         let result: CodexRunResult;
         try {
           flow.handle.submit(msg.callbackUrl.trim());
-          result = await withTimeout(flow.handle.done, CLI_TIMEOUT_MS);
+          result = await withCliTimeout(flow.handle.done, CLI_TIMEOUT_MS, "Codex CLI");
         } catch (e) {
           dropFlow(msg.name, flow);
           throw e instanceof ConfigError ? e : new ConfigError("cli_failed", (e as Error).message);

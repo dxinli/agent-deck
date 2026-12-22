@@ -30,7 +30,7 @@
     /** app.conn.connectionEpoch: every real socket open re-attaches, even when `status` stayed "connected". */
     connectionEpoch?: number;
     /** app.conn.tuiStates[s.id]: the state, activity, hook health and the attached overlay (fed by tui.state broadcasts). */
-    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" } | undefined;
+    tuiState: { state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string } | undefined;
     /** The row title (the first human prompt once the transcript names it). */
     title?: string;
     /** app.conn.tuiCards[s.id]: the display-only permission card. */
@@ -169,6 +169,8 @@
   /** The capability says the daemon validates/formats the uploaded image (`tui.imagePaste`); absent: legacy path typing. */
   const daemonImageAttach = $derived(s.capabilities?.imagePaste?.daemonImageAttach === true);
   const onImagePreview = $derived(imagePasteGap ? undefined : imageSrc);
+  /** A hook-reported error (Pi extension image attachment failure) shares the header's inline error line. */
+  const headerError = $derived(error ?? tuiState?.error);
   const sendInput = (data: string) => {
     for (const part of inputParts(data))
       client.request({ type: "terminal.input", terminalId: termId, data: part }).then(
@@ -248,7 +250,7 @@
   state={tuiState?.state}
   hooks={tuiState?.hooks}
   hookTrust={tuiState?.hookTrust}
-  {error}
+  error={headerError}
   transcriptOpen={transcriptOpen}
   onToggleTranscript={() => (transcriptOpen = !transcriptOpen)}
   target={headerTarget}

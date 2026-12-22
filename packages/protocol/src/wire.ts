@@ -368,16 +368,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
   // MCP servers dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
   /** Reply McpListResult. */
   | { type: "mcp.list"; cwd: string }
-  /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. */
-  | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean }
+  /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. `scope`: the config file to change when the CLI has more than one (optional for older clients). */
+  | { type: "mcp.toggle"; cwd: string; name: string; enabled: boolean; scope?: ConfigScope }
   /** Reply McpListResult. */
   | { type: "mcp.reconnect"; cwd: string; name: string }
-  /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. */
-  | { type: "mcp.authenticate"; cwd: string; name: string }
+  /** Reply McpAuthResult; the CLI then waits for the OAuth redirect on its callback port. `scope`: Pi user/project (optional; older clients omit and the backend finds the server's file). */
+  | { type: "mcp.authenticate"; cwd: string; name: string; scope?: ConfigScope }
   /** The redirect URL pasted from a browser that could not reach the CLI's callback port. */
   | { type: "mcp.oauthCallback"; cwd: string; name: string; callbackUrl: string }
-  /** HTTP/SSE servers only. */
-  | { type: "mcp.clearAuth"; cwd: string; name: string }
+  /** HTTP/SSE servers only. `scope`: Pi user/project (optional; older clients omit and the backend finds the server's file). */
+  | { type: "mcp.clearAuth"; cwd: string; name: string; scope?: ConfigScope }
+  /** Ends a waiting OAuth sign-in flow (cancel, timeout or dialog close) and its process; reply {}. */
+  | { type: "mcp.cancelAuth"; cwd: string; name: string }
   /** `claude mcp add --scope <scope>`; running sessions do not get it. Broadcasts `config.changed`. */
   | { type: "mcp.add"; cwd: string; name: string; scope: ConfigScope; config: McpAddConfig }
   /** `claude mcp remove --scope <scope>`; running sessions keep it until restarted. Broadcasts `config.changed`. */
@@ -518,7 +520,7 @@ export type ServerMessage =
    *  autowrap off and is truncated in any other grid. */
   | { type: "tui.attach.result"; reqId: string; sessionId: string; terminalId: string; scrollback: string; cols: number; rows: number }
   /** The TUI session's state (R13). `attached`: this session has subscribers now (overlay badge only); `activity`: latest hook event summary; `hooks`: hook channel health; `hookTrust`: optional first-run hook-trust flag ("pending" when the CLI waits for the user to trust its hooks). */
-  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" }
+  | { type: "tui.state"; sessionId: string; state: "running" | "needs_input" | "idle" | "exited"; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }
   /** A Permission Card from the PermissionRequest hook: read-only display. `permission.resolved` follows with the outcome. */
   | { type: "permission"; sessionId: string; card: PermissionCard }
   /** The outcome of one permission request: `decision` "allow", "deny" or "timeout". Closes the matching card. */
@@ -797,8 +799,10 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
 /** tui.transcript: `parts` whole converted parts, oldest first; `older`: the id of the oldest part in this page, absent at
  *  the start (the next request's `before`); `title`: the title derived from the first human prompt, absent when none or
  *  unreadable; `transcriptId`: the Claude Session ID of the file read (a `/clear` changes it, so the panel resets instead of
- *  merging two conversations). Errors: `session_not_found`, `bad_request` (see the tui.transcript comment). */
-export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+ *  merging two conversations); `branchKey`: an opaque key for a non-linear active branch (Pi `/tree` leaf), absent for
+ *  linear transcripts; when it changes, the part set was replaced, so the panel resets instead of merging branches. Errors:
+ *  `session_not_found`, `bad_request` (see the tui.transcript comment). */
+export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; branchKey?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
 /** tui.context: the newest `ContextUsage` of the conversation, absent when the CLI reports none (or the reader has no usage source).
  *  Additive query: an older daemon answers `unknown_type`, and the UI hides the header meter. */
 export type TuiContextResult = { contextUsage?: ContextUsage };
@@ -1149,8 +1153,14 @@ export type McpServerInfo = {
   config?: { type: string; command?: string; url?: string };
   tools?: { name: string; readOnly?: boolean; destructive?: boolean }[];
 };
-/** `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project. */
-export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope };
+/** One scope the MCP add form offers. `label` and `description` override the dialog's localized defaults when present. */
+export type McpScopeOption = { value: ConfigScope; label?: string; description?: string };
+/**
+ * `fixedScope`: the only config scope this CLI writes MCP servers to (user for Codex CLI); absent for Claude, whose add form offers local, user and project.
+ * `scopes`: the scopes the add form offers, in order, for a CLI with its own set (Pi: user and project); absent: local, user and project. `fixedScope` takes precedence.
+ * `scopeNotes`: note text per scope, shown in the add form and on servers of that scope instead of the default project warning (Pi: project trust); absent: Claude's project warning.
+ */
+export type McpListResult = { servers: McpServerInfo[]; fixedScope?: ConfigScope; scopes?: McpScopeOption[]; scopeNotes?: Partial<Record<ConfigScope, string>> };
 /** `requiresUserAction`: the user signs in at `authUrl`; the server connects once the CLI got the redirect. */
 export type McpAuthResult = { authUrl?: string; requiresUserAction: boolean };
 /** Add form values as `claude mcp add` takes them: `env` "KEY=value", `headers` "Header-Name: value". */
@@ -1191,14 +1201,16 @@ export type PluginScope = ConfigScope | "managed" | "synced" | (string & {});
  * An installed plugin of this project (user, managed, synced, or project/local scope of `cwd`). `id`: `name@marketplace`.
  * `description`, `mcpServers`: from its `.claude-plugin/plugin.json` and `.mcp.json`. `updatable`: the VS Code extension's rule.
  */
-export type InstalledPlugin = { id: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
+export type InstalledPlugin = { id: string; /** Readable package name when the CLI can resolve a manifest (Pi packages); `id` stays the source/settings string. */ name?: string; version?: string; scope: PluginScope; enabled: boolean; projectPath?: string; description?: string; mcpServers?: string[]; updatable: boolean; /** false: the CLI cannot enable or disable this plugin from the app; the dialog hides the switch. */ toggleable?: boolean };
 /** A marketplace plugin not installed in this project. `official`: from `anthropics/claude-plugins-official`. */
 export type AvailablePlugin = { pluginId: string; name: string; description?: string; marketplaceName: string; official: boolean; sourceUrl?: string; installCount: number };
 /** `claude plugin marketplace list --json` row. `source`: github (repo), git / url (url), directory / file (path), npm (package). */
 export type MarketplaceInfo = { name: string; source: string; repo?: string; url?: string; path?: string; package?: string; official: boolean };
 /** `fixedScope`: the CLI stores every plugin in this scope (e.g. user-wide for Codex); the dialog hides the scope picker and shows the user-level note. */
 /** `sourceInstall`: the CLI installs plugins from a plain source string (Pi packages: npm:, git: or a path) instead of a marketplace catalogue. */
-export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true };
+/** `marketplacesSupported`: false when the CLI has no marketplace catalogues (Pi); the dialog hides the Marketplaces tab and marketplace-only controls. Absent = true (Claude, Codex, older daemons). */
+/** `scopes`: the scopes a source install offers, in order (Pi: user and project); absent: the dialog's default user and project scopes. `scopeNotes`: note text per scope, shown when that scope is selected or for installed packages of that scope (Pi: project trust); absent: no note. */
+export type PluginsListResult = { installed: InstalledPlugin[]; available: AvailablePlugin[]; marketplaces: MarketplaceInfo[]; fixedScope?: ConfigScope; sourceInstall?: true; marketplacesSupported?: boolean; scopes?: McpScopeOption[]; scopeNotes?: Partial<Record<ConfigScope, string>> };
 export type MarketplacesResult = { marketplaces: MarketplaceInfo[] };
 /** `failed`: sessions whose `reloadPlugins()` threw (restart them); `errorCount`: plugin load errors summed. */
 export type ReloadResult = { reloaded: number; failed: string[]; errorCount: number };

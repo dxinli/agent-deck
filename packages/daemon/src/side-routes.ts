@@ -175,6 +175,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "mcp.authenticate": PATH,
   "mcp.oauthCallback": PATH,
   "mcp.clearAuth": PATH,
+  "mcp.cancelAuth": PATH,
   "mcp.add": PATH,
   "mcp.remove": PATH,
   "skills.list": PATH,

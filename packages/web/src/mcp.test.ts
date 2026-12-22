@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { McpServerInfo } from "@claude-ui/protocol";
-import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, safeAuthUrl, scopeLabel, type AddForm } from "./mcp.ts";
+import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, safeAuthUrl, scopeLabel, scopeNote, scopeOptions, type AddForm } from "./mcp.ts";
 
 const s = (name: string, status: string, scope?: string, type = "stdio", extra: Partial<McpServerInfo> = {}): McpServerInfo => ({ name, status, scope, config: { type }, ...extra });
 
@@ -59,6 +59,33 @@ describe("MCP servers dialog logic", () => {
     expect(buildAdd(h)).toEqual({ name: "tools", config: { transport: "http", url: "https://x/mcp", headers: ["Authorization: Bearer t"] } });
     expect(buildAdd({ ...h, transport: "sse", url: "" })).toEqual({ error: "Enter a URL." });
     expect(buildAdd({ ...h, headers: "ok: 1\n: no" })).toEqual({ error: 'Line 2: write headers as Name: value.' });
+  });
+
+  it("offers Claude's local, user and project scopes when the daemon sends no scope metadata", () => {
+    expect(scopeOptions().map((o) => [o.value, o.label, o.description])).toEqual([
+      ["local", "Local", "Only you, only this project"],
+      ["user", "User", "You, in every project"],
+      ["project", "Project", "Everyone on this project, via .mcp.json"],
+    ]);
+  });
+
+  it("uses the CLI's scope metadata in order, with localized labels and description overrides", () => {
+    const opts = scopeOptions([
+      { value: "user", description: "All projects, in Pi's agent mcp.json" },
+      { value: "project", label: "Workspace", description: "This project only, in .pi/mcp.json" },
+    ]);
+    expect(opts).toEqual([
+      { value: "user", label: "User", description: "All projects, in Pi's agent mcp.json" },
+      { value: "project", label: "Workspace", description: "This project only, in .pi/mcp.json" },
+    ]);
+    expect(opts.map((o) => o.value)).not.toContain("local");
+  });
+
+  it("uses backend scope notes in place of Claude's project warning only when notes are sent", () => {
+    expect(scopeNote("project")).toContain("Written to .mcp.json");
+    expect(scopeNote("user")).toBeUndefined();
+    expect(scopeNote("project", { project: "Trust the project in Pi." })).toBe("Trust the project in Pi.");
+    expect(scopeNote("user", { project: "Trust the project in Pi." })).toBeUndefined();
   });
 
   it("orders palette rows needs-auth first", () => {

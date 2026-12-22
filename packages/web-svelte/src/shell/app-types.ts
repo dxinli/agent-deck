@@ -74,7 +74,7 @@ export interface ConnSlice {
   readonly claudeAccount: string; readonly claudeAccounts: NonNullable<SettingsView["claudeAccounts"]>; readonly claudeEnvToken: boolean; readonly appEditors: SettingsView["appEditors"];
   readonly settingsChanged: number; readonly configChanged: Record<string, number>; reloadFailed: Set<string>; reposSeq: number;
   /** TUI Session state per session id, fed by the tui.state broadcasts. */
-  readonly tuiStates: Record<string, { state: SessionState; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending" }>;
+  readonly tuiStates: Record<string, { state: SessionState; attached?: boolean; activity?: string; hooks?: "ok" | "degraded" | "unknown"; hookTrust?: "pending"; error?: string }>;
   /** The display-only permission card per TUI Session (M2): the web never answers it. */
   readonly tuiCards: Record<string, PermissionCard>;
   /** transcript.changed counters per TUI Session: the read-only panel refetches on a bump. */

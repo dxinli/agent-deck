@@ -23,8 +23,8 @@ export type { CliCapabilities };
 
 /** The normalized hook event kinds known to the manager. Each adapter's parser accepts only its own CLI's kinds:
  *  Claude uses the first eleven; Codex adds the turn/compaction/subagent kinds below (no Notification/PostToolUseFailure);
- *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage
- *  and TitleChanged. */
+ *  Pi adds UiPromptStart/UiPromptEnd (extension UI prompts and project trust, without a Permission Card), ContextUsage,
+ *  TitleChanged, SessionTree (Pi /tree leaf navigation) and AttachFailed (extension-side image attachment errors). */
 export const CLI_HOOK_EVENT_KINDS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -45,6 +45,8 @@ export const CLI_HOOK_EVENT_KINDS = [
   "UiPromptEnd",
   "ContextUsage",
   "TitleChanged",
+  "SessionTree",
+  "AttachFailed",
 ] as const;
 
 export type CliHookEventKind = (typeof CLI_HOOK_EVENT_KINDS)[number];
@@ -68,6 +70,12 @@ export type CliHookEvent = {
   notificationType?: string;
   /** The raw PermissionRequest tool_input (already visible in the TUI). */
   toolInput?: unknown;
+  /** SessionTree: the Pi `/tree` leaf the user moved to (null = before any entry, an empty branch). */
+  newLeafId?: string | null;
+  /** SessionTree: the previous Pi `/tree` leaf, when reported. */
+  oldLeafId?: string | null;
+  /** AttachFailed: the user-safe error line from the Pi image attachment extension. */
+  message?: string;
 };
 
 export type CliHookLive = "running" | "needs_input" | "idle";
@@ -85,6 +93,8 @@ export type CliHookState = {
   stoppedPromptId?: string;
   /** A turn of this runtime is under way (UserPromptSubmit/PreToolUse sets it, Stop/idle_prompt clears it). */
   turn?: boolean;
+  /** A non-blocking error line shown in the Session header until the next prompt/session start (Pi image attach failure). */
+  error?: string;
 };
 
 /** What the manager does after a reduction besides storing `next`. */
@@ -111,7 +121,14 @@ export type CliHookReduceContext = { now: number; newId: () => string };
 /** What a per-session hook installation produced; the adapter's launch command reads its own fields. */
 export type CliHookInstallation = { ok: boolean; settingsFile?: string; /** Env vars exported for this launch only (e.g. Codex's per-session hook guard); never sent to clients. */ env?: Record<string, string> };
 
-export type CliHookInstallOptions = { sessionId: string; token: string; baseUrl: string; hooksDir: string };
+export type CliHookInstallOptions = {
+  sessionId: string;
+  token: string;
+  baseUrl: string;
+  hooksDir: string;
+  /** This Session's own uploads folder (`<uploadRoot>/<sessionId>/...`); Pi scopes its image transform to it. */
+  uploadDir?: string;
+};
 
 export type CliHooksAdapter = {
   /** Writes the per-session hook settings/configuration; throws when the folder cannot be written (manager degrades). */
@@ -190,6 +207,10 @@ export type CliTranscriptProbe = {
   heldBy(cwd: string, cliSessionId: string): Promise<boolean>;
   /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
   heldByAny(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** Conservative adoption gate for Continue in TUI: true when a live CLI holds it or an unidentifiable process may
+   *  hold it (Pi hides its arguments and does not chdir on resume, so an unmarked Pi process anywhere may hold any
+   *  conversation). Absent: the adapter relies on heldByAny (Claude/Codex). */
+  mayHoldAny?(cwd: string, cliSessionId: string): Promise<boolean>;
   /** The conversation the CLI process `pid` holds. Optional (tests, a hookless build). */
   holderOfPid?(pid: number): CliPidHolder | undefined;
   /** The CLI's own turn status (`busy` mid-turn, `waiting` at a dialog, `idle` at its prompt). */

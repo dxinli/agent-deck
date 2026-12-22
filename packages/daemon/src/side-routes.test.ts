@@ -15,6 +15,9 @@ describe("Hub routing table", () => {
   it("every ClientMessage type has a routing class", () => {
     expect(clientTypes().sort()).toEqual(Object.keys(ROUTES).sort());
   });
+  it("mcp.cancelAuth routes to the project's Side like the other MCP dialog messages", () => {
+    expect(routeOf("mcp.cancelAuth")).toEqual({ by: "path" });
+  });
   it("fs.outside stays on the Hub: a forwarded request would look local to a Side (GH-1112)", () => {
     expect(routeOf("fs.outside")).toEqual({ by: "hub" });
   });

@@ -1,6 +1,7 @@
 // The read-only Pi session reader (ADR-0014, docs/terminal-first/pi-cli-spike.md; C5): its own parser over Pi's v3
 // session JSONL (`<agent-dir>/sessions/--<encoded-cwd>--/<ts>_<id>.jsonl` or a flat configured sessionDir). Pi stores
-// entries as an `id`/`parentId` tree; the active branch is the path from the last entry in the file to a root. The reader
+// entries as an `id`/`parentId` tree; the active branch is the path from the cached `/tree` leaf (a stamped in-memory
+// hint, ignored once a new entry changes the file) or the last entry in the file to a root. The reader
 // only stats and reads: it never writes, renames, migrates or deletes a session file. Records map onto the shared Part
 // model — user/assistant text and thinking, tool calls/results (exiting codes from tool details), assistant errors and
 // aborts, compactions, inline base64 prompt images through the shared media seam and context usage from the latest
@@ -23,6 +24,7 @@ import {
 } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { streamJsonl } from "./tui-hooks/transcript-stream.ts";
+import { isObj } from "./pi-util.ts";
 
 const TITLE_MAX = 80;
 /** Cap of the first-prompt excerpt the session list and title fallback carry. */
@@ -40,7 +42,6 @@ export function piTitleFromText(text: string): string | undefined {
 
 const badRequest = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 
-const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
@@ -380,10 +381,10 @@ class PiConverter {
     }
   }
 
-  /** Context usage derived from the last assistant usage and Pi's model window config. */
-  contextFromTranscript(windowOf?: (provider: string | undefined, model: string | undefined) => number | undefined): ContextUsage | undefined {
+  /** Context usage derived from the last assistant usage and the model's context window (sync config or async catalog). */
+  async contextFromTranscript(windowOf?: PiModelWindowOf): Promise<ContextUsage | undefined> {
     if (!this.lastUsage) return undefined;
-    const window = windowOf?.(this.lastUsage.provider, this.lastUsage.model);
+    const window = await windowOf?.(this.lastUsage.provider, this.lastUsage.model);
     return piUsageContext(this.lastUsage.usage, window);
   }
 }
@@ -392,7 +393,8 @@ function stampOf(st: { ino: number | bigint; size: number; mtimeMs: number }) {
   return `${Number(st.ino ?? 0)}:${st.size}:${st.mtimeMs}`;
 }
 
-const fileStamp = (file: string): string | undefined => {
+/** The reader's content stamp of a session file; hook leaf hints carry the stamp they were captured at. */
+export const piFileStamp = (file: string): string | undefined => {
   try {
     return stampOf(statSync(file));
   } catch {
@@ -565,18 +567,29 @@ export async function readPiMeta(file: string): Promise<PiTranscriptMeta | undef
   };
 }
 
+/** A Pi `/tree` active-leaf hint captured by the adapter hook: valid only while `stamp` matches the session file. */
+export type PiLeafHint = { leafId: string | null; stamp: string };
+/** Pi model context-window lookup: precise models.json/models-store.json first, then async built-in catalog fallback. */
+export type PiModelWindowOf = (provider: string | undefined, model: string | undefined) => number | undefined | Promise<number | undefined>;
+
 export type PiTranscriptReaderOptions = {
-  /** Extension-reported context usage (freshest while Pi runs); falls back to transcript usage when absent. */
+  /** Settled extension-reported context usage (in-memory/sidecar); falls back to transcript usage when absent. */
   contextOf?: (cliSessionId: string) => ContextUsage | undefined;
-  /** Pi's model window lookup from its models.json / models-store.json (fallback context usage). */
-  modelWindowOf?: (provider: string | undefined, model: string | undefined) => number | undefined;
+  /** Pi's model window lookup (models.json/models-store.json, then Pi's --list-models catalog). */
+  modelWindowOf?: PiModelWindowOf;
+  /** Active-leaf hint from Pi's `session_tree` hook; ignored once the file stamp changes (a new entry is authoritative). */
+  leafOf?: (ref: CliTranscriptRef) => PiLeafHint | undefined;
 };
 
-type Entry = { stamp: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage };
+type Entry = { stamp: string; leaf?: string | null; branchKey?: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage };
 type BranchResult = { ids: Set<string>; leaf?: string };
 
-/** Pass 1: collect parent links and the leaf (the last entry with an id). */
-async function branchOf(file: string): Promise<BranchResult> {
+/** An opaque key naming the branch a leaf hint selects; undefined when the reader follows the file's last entry. */
+const branchKeyOf = (leafOverride: string | null | undefined): string | undefined =>
+  leafOverride === undefined ? undefined : leafOverride === null ? "root" : `leaf:${leafOverride}`;
+
+/** Pass 1: collect parent links and the leaf (the last entry with an id); a valid leaf override selects its chain. */
+async function branchOf(file: string, leafOverride?: string | null): Promise<BranchResult> {
   const parents = new Map<string, string | undefined>();
   let leaf: string | undefined;
   try {
@@ -591,8 +604,10 @@ async function branchOf(file: string): Promise<BranchResult> {
     // Degrade to whatever complete entries were seen.
   }
   const ids = new Set<string>();
+  if (leafOverride === null) return { ids, ...(leaf !== undefined && { leaf }) };
+  const start = typeof leafOverride === "string" && parents.has(leafOverride) ? leafOverride : leaf;
   const seen = new Set<string>();
-  let cur = leaf;
+  let cur = start;
   while (cur !== undefined && !seen.has(cur)) {
     seen.add(cur);
     ids.add(cur);
@@ -602,8 +617,8 @@ async function branchOf(file: string): Promise<BranchResult> {
 }
 
 /** Pass 2: convert only the active-branch entries, in file order. */
-async function convertBranch(file: string, sink: Sink, fullMedia: boolean): Promise<PiConverter> {
-  const { ids } = await branchOf(file);
+async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafOverride?: string | null): Promise<PiConverter> {
+  const { ids } = await branchOf(file, leafOverride);
   const converter = new PiConverter(sink, fullMedia);
   if (!ids.size) return converter;
   try {
@@ -630,17 +645,43 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   };
 
-  const buildEntry = async (ref: CliTranscriptRef, stamp: string): Promise<Entry> => {
+  const buildEntry = async (ref: CliTranscriptRef, stamp: string, leaf: string | null | undefined): Promise<Entry> => {
     const window = new PartWindow();
-    const converter = await convertBranch(ref.file, window, false);
-    const contextUsage = converter.contextFromTranscript(opts.modelWindowOf);
+    const converter = await convertBranch(ref.file, window, false, leaf);
+    // A /tree leaf hint moves the visible branch only: the session title stays derived from the file's last-entry
+    // branch (the same branch readPiMeta uses), so moving the leaf never renames the session.
+    const titleConverter =
+      leaf === undefined
+        ? converter
+        : await convertBranch(ref.file, { add() {} }, false, undefined);
+    // A settled extension value (memory/sidecar) wins; only read the transcript fallback when it is absent.
+    const settled = opts.contextOf?.(ref.id);
+    const contextUsage = settled ?? (await converter.contextFromTranscript(opts.modelWindowOf));
+    const branchKey = branchKeyOf(leaf);
     return {
       stamp,
+      ...(leaf !== undefined && { leaf }),
+      ...(branchKey !== undefined && { branchKey }),
       window,
-      ...(converter.promptTitle !== undefined && { promptTitle: converter.promptTitle }),
-      ...(converter.customTitle !== undefined && { customTitle: converter.customTitle }),
+      ...(titleConverter.promptTitle !== undefined && { promptTitle: titleConverter.promptTitle }),
+      ...(titleConverter.customTitle !== undefined && { customTitle: titleConverter.customTitle }),
       ...(contextUsage !== undefined && { contextUsage }),
     };
+  };
+
+  /** The hint's leaf only while its stamp still matches the current file; a changed file makes new entries authoritative. */
+  const leafFor = (ref: CliTranscriptRef, stamp?: string): string | null | undefined => {
+    const hint = opts.leafOf?.(ref);
+    if (!hint) return undefined;
+    let current = stamp;
+    if (current === undefined) {
+      try {
+        current = stampOf(statSync(ref.file));
+      } catch {
+        return undefined;
+      }
+    }
+    return hint.stamp === current ? hint.leafId : undefined;
   };
 
   const loadNow = async (ref: CliTranscriptRef): Promise<Entry> => {
@@ -652,12 +693,13 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       return { stamp: "", window: new PartWindow() };
     }
     const stamp = stampOf(st);
+    const leaf = leafFor(ref, stamp);
     const hit = cache.get(ref.file);
-    if (hit && hit.stamp === stamp) {
+    if (hit && hit.stamp === stamp && hit.leaf === leaf) {
       touch(ref.file, hit);
       return hit;
     }
-    const entry = await buildEntry(ref, stamp);
+    const entry = await buildEntry(ref, stamp, leaf);
     if (entry.stamp) touch(ref.file, entry);
     return entry;
   };
@@ -680,7 +722,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
 
   const targetPage = async (ref: CliTranscriptRef, before: string | undefined, limit: number): Promise<{ parts: Part[]; older?: string } | undefined> => {
     const target = new TargetParts(before, limit);
-    await convertBranch(ref.file, target, false);
+    await convertBranch(ref.file, target, false, leafFor(ref));
     return target.result();
   };
 
@@ -694,6 +736,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     const withTitle = (r: { parts: Part[]; older?: string }): TuiTranscriptResult => ({
       ...r,
       transcriptId: ref.id,
+      ...(entry.branchKey !== undefined && { branchKey: entry.branchKey }),
       ...(title !== undefined ? { title } : {}),
       ...(contextUsage !== undefined && { contextUsage }),
     });
@@ -727,7 +770,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         if (part.id === partId) found = part;
       },
     };
-    await convertBranch(ref.file, sink, true);
+    await convertBranch(ref.file, sink, true, leafFor(ref));
     return found;
   };
 
@@ -770,6 +813,35 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       else cache.delete(file);
     },
   };
+}
+
+/** Parses one human-readable token count from Pi's `--list-models` table (`200K`, `1M`, `1.0M`; 1000-based) or a raw integer. */
+export function parsePiTokenCount(text: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)([KkMm]?)$/.exec(text.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const unit = m[2]?.toLowerCase();
+  const value = Math.round(n * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1));
+  return value > 0 ? value : undefined;
+}
+
+/** Parses the `provider model context max-out thinking images` table printed by `pi --offline --list-models`. */
+export function parsePiListModels(output: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cols = line.split(/\s+/);
+    if (cols.length < 3) continue;
+    const [provider, model, context] = cols;
+    if (!provider || !model) continue;
+    if (provider.toLowerCase() === "provider" && model.toLowerCase() === "model") continue;
+    const window = parsePiTokenCount(context!);
+    if (window === undefined) continue;
+    out.set(`${provider}/${model}`, window);
+  }
+  return out;
 }
 
 /** Reads a Pi model context window map from `models.json` and `models-store.json` (provider/id -> contextWindow). */
