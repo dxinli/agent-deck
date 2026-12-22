@@ -96,4 +96,24 @@ describe("Pi installed package resolution from settings", () => {
     // Resolution only reads: a missing package directory is not created.
     expect(existsSync(join(agentDir, "npm", "node_modules", "@example", "missing"))).toBe(false);
   });
+
+  it("extracts object-form resource filters from settings entries and ignores malformed ones", () => {
+    const agentDir = tempDir("pi-pkg-agent-");
+    const cwd = tempDir("pi-pkg-cwd-");
+    const home = tempDir("pi-pkg-home-");
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: [
+          { source: "npm:@example/pi-tools@1.2.3", skills: ["!./skills/skip"], prompts: [], extensions: ["x"], autoload: false },
+          { source: "./bad", skills: "oops", prompts: [1] },
+        ],
+      }),
+    );
+    const resolved = resolvePiSettingsPackages(join(agentDir, "settings.json"), "user", { agentDir, cwd, home });
+    expect(resolved.map((p) => [p.source, p.filter])).toEqual([
+      ["npm:@example/pi-tools@1.2.3", { skills: ["!./skills/skip"], prompts: [], autoload: false }],
+      ["./bad", undefined],
+    ]);
+  });
 });

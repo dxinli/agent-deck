@@ -1,8 +1,9 @@
 // @module-tag contract
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { SkillRow } from "@claude-ui/protocol";
 import { ConfigError } from "../src/config.ts";
 import { createPiConfig, type PiRunner } from "../src/pi-config.ts";
 
@@ -203,5 +204,199 @@ describe("Pi config: packages and skills", () => {
     expect(r.skills.find((s) => s.name === "commit")?.description).toBe("Write a commit");
     expect(r.skills.find((s) => s.name === "ship")?.description).toBe("Ship it");
     await expect(cfg.skills({ type: "skills.setState", cwd, name: "review", state: "off" }, cwd)).rejects.toMatchObject({ code: "not_supported" });
+  });
+
+  it("discovers bundled skills and prompts from npm, git and local packages using manifest globs, exclusions and conventional folders", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const writePkg = (dir: string, pkg: Record<string, unknown>) => write(join(dir, "package.json"), JSON.stringify(pkg));
+
+    const npmPkg = join(agentDir, "npm", "node_modules", "@example", "skill-pack");
+    writePkg(npmPkg, {
+      name: "skill-pack",
+      pi: {
+        skills: ["./resources/skills/*/SKILL.md", "!./resources/skills/skip/SKILL.md", "./extra-skills", "./standalone/notes.md"],
+        prompts: ["./resources/prompts/*.md", "!./resources/prompts/draft.md", "./extra-prompts/**/*.md"],
+      },
+    });
+    write(join(npmPkg, "resources", "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: Alpha skill\n---\nBody");
+    write(join(npmPkg, "resources", "skills", "skip", "SKILL.md"), "---\nname: skip\ndescription: Skip skill\n---\nBody");
+    write(join(npmPkg, "extra-skills", "extra", "SKILL.md"), "---\ndescription: Extra skill\n---\nBody");
+    write(join(npmPkg, "standalone", "notes.md"), "---\nname: notes\ndescription: Notes skill\n---\nBody");
+    write(join(npmPkg, "skills", "conventional", "SKILL.md"), "---\nname: conventional\ndescription: Ignored conventional skill\n---\nBody");
+    write(join(npmPkg, "resources", "prompts", "review.md"), "---\ndescription: Review prompt\n---\nReview it");
+    write(join(npmPkg, "resources", "prompts", "draft.md"), "---\ndescription: Draft prompt\n---\nDraft");
+    write(join(npmPkg, "extra-prompts", "nested", "deep.md"), "---\ndescription: Deep prompt\n---\nDeep");
+    write(join(npmPkg, "prompts", "conventional.md"), "Ignored conventional prompt");
+
+    const gitPkg = join(agentDir, "git", "github.com", "example", "git-pack");
+    writePkg(gitPkg, { name: "git-pack" });
+    write(join(gitPkg, "skills", "gitskill", "SKILL.md"), "---\nname: gitskill\ndescription: Git skill\n---\nBody");
+    write(join(gitPkg, "prompts", "gitprompt.md"), "Git prompt body");
+    write(join(gitPkg, "prompts", "nested", "nestedprompt.md"), "Nested git prompt");
+
+    const localPkg = join(cwd, ".pi", "local-pack");
+    writePkg(localPkg, { name: "local-pack", pi: { skills: ["./skills/local-one/SKILL.md"], prompts: [] } });
+    write(join(localPkg, "skills", "local-one", "SKILL.md"), "---\nname: local-one\ndescription: Local skill\n---\nBody");
+    write(join(localPkg, "skills", "unused", "SKILL.md"), "---\nname: unused\ndescription: Unused skill\n---\nBody");
+    write(join(localPkg, "prompts", "ignored.md"), "Ignored prompt");
+
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: ["npm:@example/skill-pack", "git:github.com/example/git-pack"] }));
+    writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: ["./local-pack"] }));
+
+    const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(r.skills.map((s) => [s.name, s.kind, s.source, s.lockedBy, s.state, s.advertised, s.description])).toEqual([
+      ["local-one", "skill", "project", "cli", "on", true, "Local skill"],
+      ["alpha", "skill", "user", "cli", "on", true, "Alpha skill"],
+      ["deep", "prompt", "user", "cli", "on", true, "Deep prompt"],
+      ["extra", "skill", "user", "cli", "on", true, "Extra skill"],
+      ["gitprompt", "prompt", "user", "cli", "on", true, "Git prompt body"],
+      ["gitskill", "skill", "user", "cli", "on", true, "Git skill"],
+      ["nestedprompt", "prompt", "user", "cli", "on", true, "Nested git prompt"],
+      ["notes", "skill", "user", "cli", "on", true, "Notes skill"],
+      ["review", "prompt", "user", "cli", "on", true, "Review prompt"],
+    ]);
+    expect(r.skills.find((s) => s.name === "alpha")?.displayName).toBe("alpha");
+  });
+
+  it("skips malformed package resources, invalid entries and unreadable packages without failing the list", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const messy = join(agentDir, "npm", "node_modules", "@example", "messy-pack");
+    write(
+      join(messy, "package.json"),
+      JSON.stringify({
+        name: "messy-pack",
+        pi: {
+          skills: ["./skills/good-skill/SKILL.md", "../escape/SKILL.md", "", 42, null, "./skills/no-desc/SKILL.md", "./missing/SKILL.md"],
+          prompts: ["./prompts/valid-prompt.md", "./prompts/empty.md", "./prompts/binary.md", "./missing.md", 7],
+        },
+      }),
+    );
+    write(join(messy, "skills", "good-skill", "SKILL.md"), "---\nname: good-skill\ndescription: Valid skill\n---\nBody");
+    write(join(messy, "skills", "no-desc", "SKILL.md"), "---\nname: no-desc\n---\nBody");
+    write(join(messy, "prompts", "valid-prompt.md"), "---\ndescription: Valid prompt\n---\nBody");
+    write(join(messy, "prompts", "empty.md"), "---\ndescription: Empty\n---\n   \n");
+    write(join(messy, "prompts", "binary.md"), "text\0binary");
+    const broken = join(agentDir, "git", "github.com", "example", "broken-pack");
+    write(join(broken, "package.json"), "{not json");
+    const filePkg = join(agentDir, "file-pkg");
+    write(filePkg, "not a directory");
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ packages: ["npm:@example/messy-pack", "git:github.com/example/broken-pack", "./file-pkg", "npm:missing-pack", 5, null, { source: 4 }] }),
+    );
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "settings.json"), "{bad json");
+
+    const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(r.skills.map((s) => [s.name, s.kind, s.source, s.lockedBy, s.description])).toEqual([
+      ["good-skill", "skill", "user", "cli", "Valid skill"],
+      ["valid-prompt", "prompt", "user", "cli", "Valid prompt"],
+    ]);
+  });
+
+  it("applies object-form package resource filters and ignores malformed filters", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const writePkg = (dir: string, pkg: Record<string, unknown>) => write(join(dir, "package.json"), JSON.stringify(pkg));
+
+    const filterPkg = join(agentDir, "npm", "node_modules", "@example", "filter-pack");
+    writePkg(filterPkg, { name: "filter-pack" });
+    write(join(filterPkg, "skills", "keep-skill", "SKILL.md"), "---\nname: keep-skill\ndescription: Keep skill\n---\nBody");
+    write(join(filterPkg, "skills", "skip-skill", "SKILL.md"), "---\nname: skip-skill\ndescription: Skip skill\n---\nBody");
+    write(join(filterPkg, "prompts", "keep-prompt.md"), "Keep prompt");
+    write(join(filterPkg, "prompts", "drop.md"), "Drop prompt");
+
+    const noPrompts = join(agentDir, "npm", "node_modules", "@example", "no-prompts");
+    writePkg(noPrompts, { name: "no-prompts" });
+    write(join(noPrompts, "skills", "no-prompt-skill", "SKILL.md"), "---\nname: no-prompt-skill\ndescription: Only skill\n---\nBody");
+    write(join(noPrompts, "prompts", "hidden.md"), "Hidden prompt");
+
+    const messyFilter = join(agentDir, "npm", "node_modules", "@example", "messy-filter");
+    writePkg(messyFilter, { name: "messy-filter" });
+    write(join(messyFilter, "skills", "messy-skill", "SKILL.md"), "---\nname: messy-skill\ndescription: Messy skill\n---\nBody");
+    write(join(messyFilter, "prompts", "messy-prompt.md"), "Messy prompt");
+
+    const deltaPkg = join(cwd, ".pi", "delta-pack");
+    writePkg(deltaPkg, { name: "delta-pack" });
+    write(join(deltaPkg, "skills", "delta-skill", "SKILL.md"), "---\nname: delta-skill\ndescription: Delta skill\n---\nBody");
+
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: [
+          { source: "npm:@example/filter-pack", skills: ["./skills/*/SKILL.md", "!./skills/skip-skill/SKILL.md"], prompts: ["!./prompts/drop.md"] },
+          { source: "npm:@example/no-prompts", prompts: [] },
+          { source: "npm:@example/messy-filter", skills: "oops", prompts: [1] },
+        ],
+      }),
+    );
+    writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: "./delta-pack", autoload: false }] }));
+
+    const r = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(r.skills.map((s) => [s.name, s.kind, s.source])).toEqual([
+      ["keep-prompt", "prompt", "user"],
+      ["keep-skill", "skill", "user"],
+      ["messy-prompt", "prompt", "user"],
+      ["messy-skill", "skill", "user"],
+      ["no-prompt-skill", "skill", "user"],
+    ]);
+  });
+
+  it("keeps package resource listing deterministic, deduped and read-only", async () => {
+    const { agentDir, cwd, cfg } = setup();
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    const writePkg = (dir: string, pkg: Record<string, unknown>) => write(join(dir, "package.json"), JSON.stringify(pkg));
+    const userPkg = join(agentDir, "npm", "node_modules", "@example", "shared-pack");
+    writePkg(userPkg, { name: "shared-pack" });
+    write(join(userPkg, "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: User alpha\n---\nBody");
+    write(join(userPkg, "skills", "shared", "SKILL.md"), "---\nname: shared\ndescription: From user package\n---\nBody");
+    const projectPkg = join(cwd, ".pi", "project-pack");
+    writePkg(projectPkg, { name: "project-pack" });
+    write(join(projectPkg, "skills", "beta", "SKILL.md"), "---\nname: beta\ndescription: Project beta\n---\nBody");
+    write(join(projectPkg, "skills", "shared", "SKILL.md"), "---\nname: shared\ndescription: From project package\n---\nBody");
+    write(join(agentDir, "settings.json"), JSON.stringify({ packages: ["npm:@example/shared-pack", "npm:@example/not-installed"] }));
+    write(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: ["./project-pack"] }));
+
+    const snapshot = (dir: string): string[] => {
+      const out: string[] = [];
+      const visit = (current: string) => {
+        for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          const full = join(current, entry.name);
+          if (entry.isDirectory()) {
+            out.push(`d:${full}`);
+            visit(full);
+          } else if (entry.isFile()) {
+            out.push(`f:${full}:${statSync(full).mode}:${readFileSync(full, "utf8")}`);
+          }
+        }
+      };
+      visit(dir);
+      return out;
+    };
+    const before = [snapshot(agentDir), snapshot(cwd)];
+    const first = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    const second = (await cfg.skills({ type: "skills.list", cwd }, cwd)) as { skills: SkillRow[] };
+    expect(second).toEqual(first);
+    expect(first.skills.map((s) => [s.name, s.source, s.description])).toEqual([
+      ["beta", "project", "Project beta"],
+      ["alpha", "user", "User alpha"],
+      ["shared", "user", "From user package"],
+    ]);
+    expect([snapshot(agentDir), snapshot(cwd)]).toEqual(before);
+    expect(existsSync(join(agentDir, "npm", "node_modules", "@example", "not-installed"))).toBe(false);
   });
 });

@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type {
   ClientMessage,
   ConfigKind,
@@ -20,7 +20,7 @@ import type {
   SkillsResult,
 } from "@claude-ui/protocol";
 import { PI_MISSING_HINT, piAgentDir, piBin } from "./pi-bin.ts";
-import { resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
+import { resolvePiPackageResourceFiles, resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
 import { ConfigError, redactUrl, timeoutMessage } from "./config.ts";
 
 export type PiRunResult = { code: number; stdout: string; stderr: string };
@@ -87,6 +87,44 @@ function parseFrontmatter(text: string): { fields: Frontmatter; body: string } {
     if (m[1] === "description") fields.description = value;
   }
   return { fields, body };
+}
+
+/** One CLI-managed skill file (SKILL.md or a standalone markdown skill); malformed or description-less files are skipped. */
+function skillRowFromFile(file: string, source: string): SkillRow | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  if (text.includes("\0")) return undefined;
+  const fm = parseFrontmatter(text).fields;
+  const description = fm.description ?? "";
+  if (!description.trim()) return undefined;
+  const base = basename(file);
+  const fallback = base === "SKILL.md" ? basename(dirname(file)) : base.replace(/\.md$/i, "");
+  const name = fm.name?.trim() || fallback;
+  if (!name.trim()) return undefined;
+  return { name, displayName: name, description, source, state: "on", advertised: true, lockedBy: "cli", kind: "skill" };
+}
+
+/** One CLI-managed prompt template file; unreadable, binary or empty-body files are skipped. */
+function promptRowFromFile(file: string, source: string): SkillRow | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  if (text.includes("\0")) return undefined;
+  const base = basename(file);
+  if (base.startsWith(".") || !/\.md$/i.test(base)) return undefined;
+  const name = base.slice(0, -3);
+  if (!name.trim()) return undefined;
+  const fm = parseFrontmatter(text);
+  if (!fm.body.trim()) return undefined;
+  const description = fm.fields.description ?? fm.body.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+  return { name, displayName: name, description, source, state: "on", advertised: true, lockedBy: "cli", kind: "prompt" };
 }
 
 /** Every SKILL.md under a skills folder (depth-bounded), as the dialog lists them. */
@@ -388,29 +426,13 @@ export function createPiConfig(o: { agentDir?: string; home?: string; runner?: P
       };
       const packages = (file: string, scope: "user" | "project") => {
         for (const pkg of resolvePiSettingsPackages(file, scope, packageContext(cwd))) {
-          const dir = pkg.dir;
-          if (!dir || !existsSync(dir)) continue;
-          try {
-            if (!statSync(dir).isDirectory()) continue;
-          } catch {
-            continue;
+          for (const p of resolvePiPackageResourceFiles(pkg, "skills")) {
+            const row = skillRowFromFile(p, source);
+            if (row) dirs.push(row);
           }
-          const pi = pkg.manifest?.pi;
-          const pick = (declared: unknown, fallback: string): string[] => {
-            if (Array.isArray(declared)) return declared.filter((x): x is string => typeof x === "string").map((x) => resolve(dir, x.replace(/^!/, "").replace(/^\+/, "")));
-            return [join(dir, fallback)];
-          };
-          for (const p of pick(pi?.skills, "skills")) {
-            if (!existsSync(p)) continue;
-            try {
-              if (statSync(p).isDirectory()) dirs.push(...readPiSkills(p, source));
-            } catch {}
-          }
-          for (const p of pick(pi?.prompts, "prompts")) {
-            if (!existsSync(p)) continue;
-            try {
-              if (statSync(p).isDirectory()) prompts.push(...readPiPrompts(p, source));
-            } catch {}
+          for (const p of resolvePiPackageResourceFiles(pkg, "prompts")) {
+            const row = promptRowFromFile(p, source);
+            if (row) prompts.push(row);
           }
         }
       };
