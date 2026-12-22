@@ -1,6 +1,6 @@
 // @module-tag contract
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -327,5 +327,39 @@ describe("Codex rollouts, titles and holders", () => {
     expect(adapter.transcript.ownsPath(file, cwd, ID)).toBe(true);
     expect(adapter.transcript.ownsPath(file, cwd, ID2)).toBe(false);
     expect(await adapter.transcript.probe!.heldByAny(cwd, ID)).toBe(false);
+  });
+
+  it("locates a validated Codex clipboard image for a pasted-image marker and rejects paths outside its image storage", async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const imageDir = temp("codex-images-");
+    const img = join(imageDir, "codex-clipboard-AbC123.png");
+    const other = join(imageDir, "not-a-clipboard-image.png");
+    const outside = join(temp("codex-outside-"), "codex-clipboard-Out999.png");
+    for (const p of [img, other, outside]) writeFileSync(p, "fake-png");
+    const file = writeRollout(home, ID, cwd, { firstPrompt: "look" });
+    const row = (ordinal: number, payload: unknown) => JSON.stringify({ timestamp: "2026-12-18T00:00:00.000Z", ordinal, type: "response_item", payload });
+    appendFileSync(
+      file,
+      [
+        row(1, {
+          type: "message",
+          id: "msg_img",
+          role: "user",
+          content: [
+            { type: "input_text", text: `<image name=[Image #1] path="${img}">` },
+            { type: "input_text", text: `<image name=[Image #2] path="${other}">` },
+            { type: "input_text", text: `<image name=[Image #3] path="${outside}">` },
+            { type: "input_text", text: "</image>" },
+          ],
+        }),
+      ].join("\n") + "\n",
+    );
+    const adapter = createCodexAdapter({ codexHome: home, imageBases: [imageDir] });
+    expect(adapter.findImage(cwd, ID, 1)).toEqual({ path: realpathSync(img), root: realpathSync(imageDir) });
+    expect(adapter.findImage(cwd, ID, 2)).toBeUndefined();
+    expect(adapter.findImage(cwd, ID, 3)).toBeUndefined();
+    expect(adapter.findImage(cwd, ID, 4)).toBeUndefined();
+    expect(adapter.findImage(cwd, ID2, 1)).toBeUndefined();
   });
 });

@@ -13,6 +13,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
+import { codexImageBases, findCodexPromptImage } from "../codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
@@ -45,6 +46,8 @@ export type CodexAdapterOptions = {
   codexBin?: () => string;
   /** The Codex home folder (`$CODEX_HOME` or `~/.codex`); undefined: transcript features answer empty. */
   codexHome?: string;
+  /** Where Codex's clipboard images live (default: the system temp folder; tests pass a fake folder). */
+  imageBases?: string[];
   /** Test seam: the `--version` runner; default spawns `<bin> --version`. */
   versionRun?: (bin: string) => Promise<CliVersionRun>;
   /** Test seam: the `features list` runner; default spawns `<bin> features list`. */
@@ -182,6 +185,7 @@ const newer = (a: Rollout, b: Rollout) => b.mtimeMs - a.mtimeMs || b.bornMs - a.
 /** Builds the Codex CLI adapter. */
 export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   const codexHome = o.codexHome ?? (process.env.CODEX_HOME?.trim() || `${process.env.HOME ?? ""}/.codex`);
+  const imageBases = codexImageBases(o.imageBases);
   const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
   const featuresRun = o.featuresRun ?? ((bin: string) => runBinary(bin, ["features", "list"]));
   const sessionsDir = join(codexHome, "sessions");
@@ -384,7 +388,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return out.sort(infoOrder);
   };
 
-  const reader = codexHome ? createCodexTranscriptReader({ indexTitles, findRolloutFile: rolloutFileById }) : undefined;
+  const reader = codexHome ? createCodexTranscriptReader({ indexTitles, findRolloutFile: rolloutFileById, imageBases }) : undefined;
 
   const infoOf = (r: Rollout, titles = indexTitles()): CliTranscriptInfo => {
     const first = firstUserMessage(r.file);
@@ -660,7 +664,11 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       },
     },
     liveHolders: () => holders(),
-    findImage: () => undefined,
+    findImage: (cwd, cliSessionId, n) => {
+      if (!Number.isInteger(n) || n < 1) return undefined;
+      const file = fileInCwd(cwd, cliSessionId)?.file;
+      return file ? findCodexPromptImage(file, n, imageBases) : undefined;
+    },
     discover,
   };
 }

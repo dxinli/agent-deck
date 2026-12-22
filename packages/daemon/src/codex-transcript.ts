@@ -3,12 +3,26 @@
 // and reads: it never writes, renames, migrates, decompresses in place or deletes a rollout (C5). Records map onto the
 // shared Part model — clean user/assistant messages, tool
 // calls/results (structured CommandExecution preferred, function_call_output fallback), task errors, turn aborts,
-// compaction, and subagent runs (CollabAgentToolCall + the child rollout's parts under the run's parentId). The file
-// is paged by part id through a bounded cache; title precedence is session_index, then the first human prompt.
+// compaction, subagent runs (CollabAgentToolCall + the child rollout's parts under the run's parentId), and
+// `local_image`/`input_image` prompt images plus `view_image` Read-tool images through the shared media seam (GH-72).
+// The file is paged by part id through a bounded cache; title precedence is session_index, then the first human prompt.
 import { statSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { TUI_TRANSCRIPT_PARTS, TUI_TRANSCRIPT_PARTS_MAX, type ContextUsage, type Part, type TuiTranscriptResult } from "@claude-ui/protocol";
+import {
+  MEDIA_INLINE_MAX,
+  omitMedia,
+  omittedImage,
+  parseOmitted,
+  TUI_TRANSCRIPT_IMAGE_BUDGET,
+  TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
+  TUI_TRANSCRIPT_PARTS,
+  TUI_TRANSCRIPT_PARTS_MAX,
+  type ContextUsage,
+  type Part,
+  type TuiTranscriptResult,
+} from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
+import { codexImageBases, parseCodexImageDataUrl, readCodexImageDataUrl, validateCodexImage } from "./codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";
 import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
@@ -29,18 +43,153 @@ export function codexTitleFromText(text: string): string | undefined {
 
 const badRequest = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 
+const safeDecode = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
-/** Text of a Codex message/item content array (`{type:"text"|"Text"|"input_text"|"output_text", text}`), or a plain string. */
+/** The `<image name=[Image #N] path="...">` / `</image>` wrappers Codex puts around an inline prompt image. */
+const IMAGE_WRAPPER_TEXT = /^\s*<\/?image(?:\s[^>]*)?>\s*$/;
+
+/** Text of a Codex message/item content array (`{type:"text"|"Text"|"input_text"|"output_text", text}`), or a plain
+ *  string. Image blocks contribute no text and Codex's `<image ...>` / `</image>` wrapper blocks are dropped. */
 export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content
-    .map((c) => (isObj(c) && typeof c.text === "string" ? c.text : ""))
+    .map((c) => (isObj(c) && typeof c.text === "string" && !IMAGE_WRAPPER_TEXT.test(c.text) ? c.text : ""))
     .join("")
     .trim();
+}
+
+/** How prompt/tool images are represented while converting: compact markers for cached pages, full data for media(). */
+type ImageEnv = { bases: string[]; full: boolean };
+
+const imageDataUrlOf = (src: unknown, env: ImageEnv): string | undefined => {
+  const data = parseCodexImageDataUrl(src);
+  if (!data) return undefined;
+  const url = `data:${data.mime};base64,${data.base64}`;
+  if (!env.full && url.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return omittedImage(data.mime, data.bytes);
+  return url;
+};
+
+const imageFromPath = (raw: unknown, env: ImageEnv): string | undefined => {
+  const found = validateCodexImage(raw, env.bases);
+  if (!found) return undefined;
+  if (!env.full) return omittedImage(found.mime, found.size);
+  return readCodexImageDataUrl(found);
+};
+
+/** The prompt images of a Codex user message/item content array (`local_image` paths, `input_image` data URLs). */
+function contentImages(content: unknown, env: ImageEnv): string[] {
+  if (!Array.isArray(content)) return [];
+  const out: string[] = [];
+  for (const block of content) {
+    if (!isObj(block)) continue;
+    if (block.type === "input_image") {
+      const src = imageDataUrlOf(block.image_url, env);
+      if (src) out.push(src);
+    } else if (block.type === "local_image") {
+      const src = imageFromPath(block.path, env);
+      if (src) out.push(src);
+    }
+  }
+  return out;
+}
+
+const contentParts = (content: unknown, env: ImageEnv): { text: string; images: string[] } => ({
+  text: contentText(content),
+  images: contentImages(content, env),
+});
+
+const imageBlockOf = (data: { mime: string; base64: string; bytes: number }, env: ImageEnv) =>
+  !env.full && data.base64.length > MEDIA_INLINE_MAX
+    ? { type: "image", source: { type: "omitted", media_type: data.mime, bytes: data.bytes } }
+    : { type: "image", source: { type: "base64", media_type: data.mime, data: data.base64 } };
+
+/** Normalizes Codex tool content-block arrays (e.g. `view_image`'s `input_image` list) into protocol image blocks, so no
+ *  multi-megabyte data URL is JSON-stringified into tool_result.output and Read cards load it through media(). */
+function toolOutput(output: unknown, env: ImageEnv): unknown {
+  if (!Array.isArray(output)) return output;
+  const blocks: unknown[] = [];
+  for (const b of output) {
+    if (!isObj(b)) {
+      blocks.push(b);
+      continue;
+    }
+    if (b.type === "input_image") {
+      const data = parseCodexImageDataUrl(b.image_url);
+      if (data) blocks.push(imageBlockOf(data, env));
+      continue;
+    }
+    if (b.type === "local_image") {
+      const found = validateCodexImage(b.path, env.bases);
+      if (!found) continue;
+      if (!env.full && Math.ceil((found.size * 4) / 3) > MEDIA_INLINE_MAX) {
+        blocks.push({ type: "image", source: { type: "omitted", media_type: found.mime, bytes: found.size } });
+        continue;
+      }
+      const url = readCodexImageDataUrl(found);
+      const data = url ? parseCodexImageDataUrl(url) : undefined;
+      if (data) blocks.push(imageBlockOf(data, env));
+      continue;
+    }
+    if ((b.type === "input_text" || b.type === "output_text" || b.type === "text") && typeof b.text === "string") {
+      blocks.push({ type: "text", text: b.text });
+      continue;
+    }
+    blocks.push(b);
+  }
+  return blocks;
+}
+
+/** A data URL's media type, base64 payload and decoded byte count, or undefined when it is not one. */
+const dataUrlOf = (src: string) => {
+  const m = /^data:([^;,]+);base64,([\s\S]*)$/.exec(src);
+  return m ? { mediaType: m[1]!, base64: m[2]!, bytes: Math.floor((m[2]!.length * 3) / 4) } : undefined;
+};
+
+/** Large prompt images become the omitted markers pages already send; media() re-reads the rollout for them. */
+function compactMedia(part: Part): Part {
+  if (part.type === "tool_result") return omitMedia(part);
+  if (part.type !== "user_text" || !part.images.length) return part;
+  let changed = false;
+  const images = part.images.map((src) => {
+    if (src.length <= TUI_TRANSCRIPT_IMAGE_INLINE_MAX) return src;
+    const data = dataUrlOf(src);
+    if (!data) return src;
+    changed = true;
+    return omittedImage(data.mediaType, data.bytes);
+  });
+  return changed ? { ...part, images } : part;
+}
+
+/** One page's image budget: inline prompt images beyond the per-image/budget caps become omitted markers. */
+function trimPage(parts: Part[]): Part[] {
+  let budget = TUI_TRANSCRIPT_IMAGE_BUDGET;
+  return parts.map((part) => {
+    if (part.type === "tool_result") return omitMedia(part);
+    if (part.type !== "user_text" || !part.images.length) return part;
+    let changed = false;
+    const images = part.images.map((src) => {
+      const data = dataUrlOf(src);
+      if (!data) return src;
+      if (src.length > TUI_TRANSCRIPT_IMAGE_INLINE_MAX || src.length > budget) {
+        changed = true;
+        return omittedImage(data.mediaType, data.bytes);
+      }
+      budget -= src.length;
+      return src;
+    });
+    return changed ? { ...part, images } : part;
+  });
 }
 
 /** Harness/context user messages that are not human prompts (`<environment_context>`, `<skills_instructions>`, `<turn_aborted>`, ...). */
@@ -145,6 +294,11 @@ class PartWindow {
   indexOf(id: string): number {
     return this.index.get(id) ?? -1;
   }
+
+  get(id: string): Part | undefined {
+    const i = this.index.get(id);
+    return i === undefined ? undefined : this.parts[i];
+  }
 }
 
 function valueBytes(v: unknown, depth = 0): number {
@@ -158,7 +312,7 @@ function valueBytes(v: unknown, depth = 0): number {
 function partBytes(part: Part): number {
   switch (part.type) {
     case "user_text":
-      return part.text.length + 64;
+      return part.text.length + part.images.reduce((n, s) => n + s.length, 0) + 64;
     case "assistant_text":
       return part.text.length + 64;
     case "tool_result":
@@ -179,21 +333,27 @@ type CallState = { tool: string; input: unknown; status: string; structured: boo
 class CodexConverter {
   readonly children: ChildRef[] = [];
   promptTitle: string | undefined;
-  private pendingUser: { text: string; id: string; ordinal: number } | undefined;
+  private pendingUser: { text: string; images: string[]; id: string; ordinal: number } | undefined;
   private lastUser: { text: string; ordinal: number } | undefined;
   private readonly assistantIds = new Set<string>();
   private readonly calls = new Map<string, CallState>();
   private readonly subagentCalls = new Set<string>();
   private compactedEmitted = false;
   private contextWindow: number | undefined;
+  private readonly env: ImageEnv;
 
   constructor(
     private readonly sink: Sink,
     private readonly parentId?: string,
-  ) {}
+    imageBases: string[] = codexImageBases(),
+    fullMedia = false,
+  ) {
+    this.env = { bases: imageBases, full: fullMedia };
+  }
 
   private emit(part: Part) {
-    this.sink.add(this.parentId ? { ...part, parentId: this.parentId } : part);
+    const next = this.env.full ? part : compactMedia(part);
+    this.sink.add(this.parentId ? { ...next, parentId: this.parentId } : next);
   }
 
   /** The newest context-window usage a `token_count` / `token_usage_record` reported (never from a child rollout). */
@@ -219,8 +379,8 @@ class CodexConverter {
     };
   }
 
-  private emitUser(text: string, id: string) {
-    this.emit({ type: "user_text", id, text, images: [] });
+  private emitUser(text: string, id: string, images: string[] = []) {
+    this.emit({ type: "user_text", id, text, images });
     if (!this.parentId && this.promptTitle === undefined) {
       const title = codexTitleFromText(text);
       if (title !== undefined) this.promptTitle = title;
@@ -231,7 +391,7 @@ class CodexConverter {
     const p = this.pendingUser;
     if (!p) return;
     this.pendingUser = undefined;
-    this.emitUser(p.text, p.id);
+    this.emitUser(p.text, p.id, p.images);
     this.lastUser = { text: p.text, ordinal: p.ordinal };
   }
 
@@ -249,27 +409,28 @@ class CodexConverter {
     // The user prompt appears twice in a real rollout: a response_item user message and an item_completed UserMessage
     // with different ids. Buffer the response_item text until the clean item_completed arrives, then emit one part.
     if (type === "response_item" && payload.type === "message" && payload.role === "user") {
-      const text = contentText(payload.content);
-      if (!text || isHarnessText(text)) return;
+      const { text, images } = contentParts(payload.content, this.env);
+      if ((!text && !images.length) || (text && isHarnessText(text))) return;
       this.flushPending();
       if (this.lastUser && this.lastUser.text === text && ordinal - this.lastUser.ordinal <= 2) return;
-      this.pendingUser = { text, id: str(payload.id) ?? `user:${ordinal}`, ordinal };
+      this.pendingUser = { text, images, id: str(payload.id) ?? `user:${ordinal}`, ordinal };
       return;
     }
     if (type === "event_msg" && payload.type === "item_completed" && isObj(payload.item) && payload.item.type === "UserMessage") {
       const item = payload.item;
-      const text = contentText(item.content);
-      if (!text) return;
+      const { text, images } = contentParts(item.content, this.env);
+      if (!text && !images.length) return;
       const id = str(item.id) ?? this.pendingUser?.id ?? `user:${ordinal}`;
       if (this.pendingUser && this.pendingUser.text === text) {
+        const pending = this.pendingUser.images;
         this.pendingUser = undefined;
-        this.emitUser(text, id);
+        this.emitUser(text, id, images.length ? images : pending);
         this.lastUser = { text, ordinal };
         return;
       }
       if (this.lastUser && this.lastUser.text === text && ordinal - this.lastUser.ordinal <= 2) return;
       this.flushPending();
-      this.emitUser(text, id);
+      this.emitUser(text, id, images);
       this.lastUser = { text, ordinal };
       return;
     }
@@ -330,6 +491,17 @@ class CodexConverter {
           case "CommandExecution":
             this.onCommandExecution(payload, item);
             return;
+          case "ImageView": {
+            const callId = str(item.id) ?? str(payload.call_id);
+            if (!callId || this.calls.has(callId)) return;
+            const rawPath = str(item.path);
+            const filePath = rawPath?.startsWith("file://") ? safeDecode(rawPath.slice("file://".length)) : rawPath;
+            if (!filePath) return;
+            const state: CallState = { tool: "Read", input: { file_path: filePath }, status: "done", structured: false };
+            this.calls.set(callId, state);
+            this.emit({ type: "tool_call", id: callId, toolUseId: callId, tool: "Read", input: state.input, status: "done" });
+            return;
+          }
           case "ContextCompaction":
             if (this.compactedEmitted) {
               this.compactedEmitted = false;
@@ -388,6 +560,10 @@ class CodexConverter {
         tool = "Bash";
         input = { command, ...(str(parsed.workdir) && { workdir: parsed.workdir }) };
       }
+    } else if (name === "view_image" && isObj(parsed)) {
+      const filePath = str(parsed.path) ?? str(parsed.file_path);
+      tool = "Read";
+      input = filePath ? { file_path: filePath } : parsed;
     }
     if (existing) return;
     const state: CallState = { tool, input, status: "running", structured: false };
@@ -434,10 +610,20 @@ class CodexConverter {
     if (this.subagentCalls.has(callId)) return; // a subagent run's result is its child rollout, not a JSON blob
     const call = this.calls.get(callId);
     if (call?.structured) return; // CommandExecution was the structured source
-    const output = str(payload.output) ?? (payload.output === undefined ? "" : JSON.stringify(payload.output));
-    const exitMatch = /Process exited with code (-?\d+)/.exec(output);
+    const output =
+      typeof payload.output === "string"
+        ? payload.output
+        : payload.output === undefined
+          ? ""
+          : Array.isArray(payload.output)
+            ? toolOutput(payload.output, this.env)
+            : JSON.stringify(payload.output);
+    const textOutput = typeof output === "string" ? output : "";
+    const exitMatch = /Process exited with code (-?\d+)/.exec(textOutput);
     const exitCode = exitMatch ? Number(exitMatch[1]) : undefined;
-    const isError = (exitCode !== undefined && exitCode !== 0) || /^unsupported call:/m.test(output) || /^Error:/m.test(output);
+    const isError =
+      typeof output === "string" &&
+      ((exitCode !== undefined && exitCode !== 0) || /^unsupported call:/m.test(textOutput) || /^Error:/m.test(textOutput));
     const status = isError ? "error" : "done";
     const next: CallState = { tool: call?.tool ?? "tool", input: call?.input ?? {}, status, structured: false, ...(exitCode !== undefined && { exitCode }) };
     this.calls.set(callId, next);
@@ -575,6 +761,8 @@ export type CodexTranscriptReaderOptions = {
   indexTitles: () => Map<string, string>;
   /** Locate any rollout file by conversation id (child rollouts included) for subagent runs. */
   findRolloutFile: (id: string) => string | undefined;
+  /** Where Codex's clipboard images live (default: the system temp folder; tests pass a fake folder). */
+  imageBases?: string[];
 };
 
 /** The read-only Codex rollout reader: a stamp-keyed cache, paged by part id, title from session_index then prompt. */
@@ -582,6 +770,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
   const cache = new Map<string, Entry>();
   const locks = new Map<string, Promise<void>>();
   const CACHE_MAX = 16;
+  const imageBases = codexImageBases(opts.imageBases);
 
   const touch = (file: string, entry: Entry) => {
     cache.delete(file);
@@ -599,7 +788,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       const stamp = file ? fileStamp(file) : undefined;
       watch.push({ id: ref.id, parentId: ref.parentId, file, stamp });
       if (!file) continue;
-      const child = new CodexConverter(sink, ref.parentId);
+      const child = new CodexConverter(sink, ref.parentId, imageBases);
       try {
         await streamRolloutJsonl(file, ({ row }) => {
           child.add(row);
@@ -613,7 +802,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
   };
 
   const convertFile = async (file: string, sink: Sink, parentId?: string): Promise<CodexConverter | undefined> => {
-    const converter = new CodexConverter(sink, parentId);
+    const converter = new CodexConverter(sink, parentId, imageBases);
     try {
       await streamRolloutJsonl(file, ({ row }) => {
         converter.add(row);
@@ -629,7 +818,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string): Promise<Entry> => {
     const window = new PartWindow();
-    const converter = new CodexConverter(window);
+    const converter = new CodexConverter(window, undefined, imageBases);
     let stats: StreamStats;
     try {
       stats = await streamRolloutJsonl(ref.file, ({ row }) => {
@@ -791,7 +980,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       const sliced = w.parts.slice(start, end);
       if (!sliced.length) return withTitle({ parts: [] });
       const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ ...(older !== undefined && { older }), parts: sliced });
+      return withTitle({ ...(older !== undefined && { older }), parts: trimPage(sliced) });
     }
     const at = w.indexOf(o.before);
     if (at >= 0 && (at >= limit || w.dropped === 0)) {
@@ -799,14 +988,69 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       const sliced = w.parts.slice(start, at);
       if (!sliced.length) return withTitle({ parts: [] });
       const older = start > 0 || w.dropped > 0 ? sliced[0]!.id : undefined;
-      return withTitle({ ...(older !== undefined && { older }), parts: sliced });
+      return withTitle({ ...(older !== undefined && { older }), parts: trimPage(sliced) });
     }
     const full = await targetPage(ref, o.before, limit);
     if (!full) throw badRequest(`unknown part id: ${o.before}`);
-    return withTitle(full);
+    return withTitle({ ...full, parts: trimPage(full.parts) });
   };
 
-  const media = async (_ref: CliTranscriptRef, _partId: string, _index: number): Promise<CliTranscriptMedia | undefined> => undefined;
+  /** Re-converts rollout files with full media, to serve an image a cached page left out (never writes, C5). */
+  const findFullPart = async (ref: CliTranscriptRef, partId: string, entry: Entry): Promise<Part | undefined> => {
+    const files: string[] = [ref.file];
+    for (const c of entry.children) {
+      const file = c.file ?? opts.findRolloutFile(c.id);
+      if (file && !files.includes(file)) files.push(file);
+    }
+    for (const file of files) {
+      let found: Part | undefined;
+      const sink: Sink = {
+        add(part) {
+          if (part.id === partId) found = part;
+        },
+      };
+      const converter = new CodexConverter(sink, undefined, imageBases, true);
+      try {
+        await streamRolloutJsonl(file, ({ row }) => {
+          converter.add(row);
+        });
+        converter.finish();
+      } catch {
+        continue;
+      }
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  const media = async (ref: CliTranscriptRef, partId: string, index: number): Promise<CliTranscriptMedia | undefined> => {
+    if (typeof partId !== "string" || !partId || typeof index !== "number" || !Number.isInteger(index) || index < 0) return undefined;
+    const entry = await load(ref);
+    let part = entry.window.get(partId);
+    const omitted =
+      part?.type === "user_text"
+        ? part.images[index] !== undefined && parseOmitted(part.images[index]!) !== undefined
+        : part?.type === "tool_result" && Array.isArray(part.output)
+          ? (part.output[index] as { source?: { type?: unknown } } | undefined)?.source?.type === "omitted"
+          : false;
+    if (!part || omitted) {
+      const full = await findFullPart(ref, partId, entry);
+      if (full) part = full;
+    }
+    if (!part) return undefined;
+    if (part.type === "user_text") {
+      const src = part.images[index];
+      const data = src ? dataUrlOf(src) : undefined;
+      return data ? { mime: data.mediaType, base64: data.base64 } : undefined;
+    }
+    if (part.type === "tool_result" && Array.isArray(part.output)) {
+      const block = part.output[index] as { type?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } } | undefined;
+      if (block?.type !== "image" || block.source?.type !== "base64") return undefined;
+      if (typeof block.source.media_type !== "string" || typeof block.source.data !== "string") return undefined;
+      return { mime: block.source.media_type, base64: block.source.data };
+    }
+    return undefined;
+  };
 
   return {
     page,
