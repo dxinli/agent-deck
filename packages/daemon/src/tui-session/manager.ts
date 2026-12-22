@@ -1821,7 +1821,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const reader = a.transcript.reader;
     if (!reader) return { parts: [] };
     const file = resolveTranscriptPath(rec);
-    if (!file) return { parts: [] };
+    // No rollout file yet (a new thread before its first prompt): still name the conversation so a panel switching from
+    // an older thread clears it instead of merging an empty page into the old parts.
+    if (!file) return { parts: [], transcriptId: rec.cliSessionId };
     try {
       const result = await reader.page({ file, id: rec.cliSessionId, cwd: rec.cwd }, opts);
       // The title is only ever taken from this record's own conversation.

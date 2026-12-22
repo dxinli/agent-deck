@@ -504,6 +504,7 @@ describe("Codex hooks through the manager (GH-52)", () => {
     await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW));
     expect(s.manager.list().find((r) => r.id === id)?.title).toBe(basename(s.cwd));
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
+    expect(await s.manager.transcript(id)).toEqual({ parts: [], transcriptId: NEW_THREAD_NEW });
     await new Promise((r) => setTimeout(r, 60));
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW);
 
@@ -641,13 +642,13 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     const created = await s.manager.create({ cwd: s.cwd, name: basename(s.cwd) });
     const session = createdSession(created);
     const cliId = session.cliSessionId!;
-    // Missing rollout: an empty page, the Session stays listed.
-    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    // Missing rollout: an empty page naming the conversation, the Session stays listed.
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [], transcriptId: cliId });
     expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
 
-    // Empty file (no session_meta yet): no crash, an empty page, the Session stays listed.
+    // Empty file (no session_meta yet): no crash, an empty page naming the conversation, the Session stays listed.
     const file = writeRolloutAt(s.codexHome, "00-01-00", cliId, []);
-    expect(await s.manager.transcript(session.id)).toEqual({ parts: [] });
+    expect(await s.manager.transcript(session.id)).toEqual({ parts: [], transcriptId: cliId });
     expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
 
     // Truncated last JSON line: the complete prefix is served and the title still derives from it.
