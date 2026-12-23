@@ -11,8 +11,9 @@ export const RESIZE_STEP = 32;
 /** A pane tab key of the narrow tab row: "session" or a dock pane. */
 export type PaneTabKey = "session" | PaneId;
 
-/** The app command a pane tab runs (the guided tour spotlights it); only the Files, Changes and Graph panes have one. */
-export const paneCommand = (p: PaneTabKey): string | undefined => (p === "files" || p === "changes" || p === "graph" ? `pane.${p}` : undefined);
+/** The app command a pane tab runs (the guided tour spotlights it); every built-in dock pane has one. */
+const PANE_COMMANDS: readonly PaneTabKey[] = ["files", "changes", "graph", "plan", "tickets", "artifacts"];
+export const paneCommand = (p: PaneTabKey): string | undefined => (PANE_COMMANDS.includes(p) ? `pane.${p}` : undefined);
 
 /** Side panel width: 280 px up to the window minus 480 px for the session. */
 export const clampPanelWidth = (w: number, viewport: number) => Math.round(Math.max(280, Math.min(w, viewport - 480)));

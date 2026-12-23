@@ -28,11 +28,12 @@ describe("pane refs", () => {
     expect(paneTabFor([`terminal:${U}`], "terminal", V, cwd)).toBe(`terminal:${U}`);
     expect(paneTabFor([`terminal:${U}`], "terminal", W, cwd)).toBe(`terminal:${W}`);
   });
-  it("identityOf is <kind>@<cwd> for files and graph, the ref for plan and for an unknown cwd", () => {
+  it("identityOf is <kind>@<cwd> for per-folder kinds, the ref for an unknown cwd", () => {
     const cwd = (o: string) => (o === U ? "/p/demo" : undefined);
     expect(identityOf(`files:${U}`, cwd)).toBe("files@/p/demo");
     expect(identityOf(`graph:${U}`, cwd)).toBe("graph@/p/demo");
-    expect(identityOf(`plan:${U}`, cwd)).toBe(`plan:${U}`);
+    expect(identityOf(`plan:${U}`, cwd)).toBe("plan@/p/demo");
+    expect(identityOf(`tickets:${U}`, cwd)).toBe("tickets@/p/demo");
     const V = U.replace("0f8e", "1f8e");
     expect(identityOf(`files:${V}`, cwd)).toBe(`files:${V}`);
     expect(identityOf(U, cwd)).toBe(U);
@@ -44,10 +45,13 @@ describe("pane refs", () => {
     expect(paneTabFor([U, `files:${U}`], "files", V, cwd)).toBe(`files:${U}`);
     expect(paneTabFor([U, `files:${U}`], "graph", V, cwd)).toBe(`graph:${V}`);
     expect(paneTabFor([U, `files:${U}`], "files", W, cwd)).toBe(`files:${W}`);
-    expect(paneTabFor([`plan:${U}`], "plan", V, cwd)).toBe(`plan:${V}`);
+    expect(paneTabFor([`plan:${U}`], "plan", V, cwd)).toBe(`plan:${U}`);
+    expect(paneTabFor([`plan:${U}`], "plan", W, cwd)).toBe(`plan:${W}`);
+    expect(paneTabFor([`tickets:${U}`], "tickets", V, cwd)).toBe(`tickets:${U}`);
   });
   it("paneTabTitle gives \"Files · demo\" and \"Git graph · demo · feature\"", () => {
-    expect(paneTabTitle("plan", "Fix bug")).toBe("Plan · Fix bug");
+    expect(paneTabTitle("plan", "Fix bug")).toBe("Spec · Fix bug");
+    expect(paneTabTitle("tickets", "Fix bug")).toBe("Tickets · Fix bug");
     expect(paneTabTitle("files", "demo")).toBe("Files · demo");
     expect(paneTabTitle("graph", "demo · feature")).toBe("Git graph · demo · feature");
   });

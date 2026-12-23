@@ -1,0 +1,119 @@
+// @module-tag user-visible
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  claimGithubTicket,
+  closeGithubTicket,
+  detectTracker,
+  listGithubTickets,
+  readGithubTicket,
+  repoFromUrl,
+  setGithubTicketStatus,
+  type GhRunner,
+} from "../src/work-tracker.ts";
+
+const dirs: string[] = [];
+const temp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-ui-tracker-"));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const fakeGh = (handler: (args: string[]) => { ok: boolean; stdout: string; stderr: string }): GhRunner => async (args) => {
+  const r = handler(args);
+  return { ...r, code: r.ok ? 0 : 1 };
+};
+
+describe("work-tracker detection", () => {
+  it("detects GitHub and local Markdown trackers from docs/agents/issue-tracker.md", () => {
+    const cwd = temp();
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use the `gh` CLI. `gh issue list`");
+    expect(detectTracker(cwd)).toBe("github");
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Issues live as markdown files in `.scratch/`.");
+    expect(detectTracker(cwd)).toBe("local");
+    rmSync(join(cwd, "docs"), { recursive: true, force: true });
+    expect(detectTracker(cwd)).toBe("none");
+  });
+
+  it("parses owner/repo from GitHub HTTPS, SSH and scp-like remotes, and ignores other hosts", () => {
+    expect(repoFromUrl("https://github.com/acme/widgets.git")).toBe("acme/widgets");
+    expect(repoFromUrl("https://github.com/acme/widgets/")).toBe("acme/widgets");
+    expect(repoFromUrl("git@github.com:acme/widgets.git")).toBe("acme/widgets");
+    expect(repoFromUrl("ssh://git@github.com/acme/widgets")).toBe("acme/widgets");
+    expect(repoFromUrl("git://github.com/acme/widgets.git")).toBe("acme/widgets");
+    expect(repoFromUrl("https://example.com/not/github")).toBeUndefined();
+    expect(repoFromUrl("git@gitlab.com:acme/widgets.git")).toBeUndefined();
+  });
+
+  it("resolves the origin repository from the checkout, never hardcoded", async () => {
+    const cwd = temp();
+    const listed = await listGithubTickets(cwd, fakeGh(() => ({ ok: true, stdout: "[]", stderr: "" })), async () => "acme/widgets");
+    expect(listed).toMatchObject({ ok: true, repo: "acme/widgets" });
+    const none = await listGithubTickets(cwd, fakeGh(() => ({ ok: true, stdout: "[]", stderr: "" })), async () => undefined);
+    expect(none).toMatchObject({ ok: false, reason: expect.stringContaining("origin") });
+  });
+});
+
+describe("work-tracker GitHub provider", () => {
+  it("uses native dependencies and falls back to Blocked by when they are unavailable", async () => {
+    const cwd = temp();
+    const issues = [
+      { number: 1, title: "First", body: "", labels: [{ name: "ready-for-agent" }], assignees: [], state: "OPEN", issue_dependencies_summary: { blocked_by: 0 } },
+      { number: 2, title: "Second", body: "**Blocked by:** 3", labels: [], assignees: [], state: "OPEN", issue_dependencies_summary: { blocked_by: 0 } },
+      { number: 3, title: "Third", body: "", labels: [], assignees: [], state: "OPEN", issue_dependencies_summary: { blocked_by: 1 } },
+    ];
+    const calls: string[][] = [];
+    const gh = fakeGh((args) => {
+      calls.push(args);
+      if (args.some((a) => a.includes("issue_dependencies_summary"))) return { ok: false, stdout: "", stderr: "unknown JSON field" };
+      return { ok: true, stdout: JSON.stringify(issues.map(({ issue_dependencies_summary: _, ...rest }) => rest)), stderr: "" };
+    });
+    const res = await listGithubTickets(cwd, gh, async () => "acme/widgets");
+    expect(calls).toHaveLength(2);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.tickets[0]).toMatchObject({ id: "1", frontier: true, status: "ready-for-agent" });
+    expect(res.tickets[1]).toMatchObject({ id: "2", blockers: ["3"], blocked: true });
+    expect(res.tickets[2]).toMatchObject({ id: "3", blocked: false });
+  });
+
+  it("reports unavailable when gh fails or the checkout has no origin", async () => {
+    const cwd = temp();
+    const noOrigin = await listGithubTickets(cwd, fakeGh(() => ({ ok: true, stdout: "[]", stderr: "" })), async () => undefined);
+    expect(noOrigin).toMatchObject({ ok: false, reason: expect.stringContaining("origin") });
+    const failed = await listGithubTickets(cwd, fakeGh(() => ({ ok: false, stdout: "", stderr: "not logged in" })), async () => "acme/widgets");
+    expect(failed).toMatchObject({ ok: false, reason: "not logged in" });
+  });
+
+  it("reads a ticket body and checkboxes", async () => {
+    const gh = fakeGh(() => ({
+      ok: true,
+      stdout: JSON.stringify({ number: 7, title: "Seven", body: "- [ ] A\n- [x] B", labels: [], assignees: [], state: "OPEN" }),
+      stderr: "",
+    }));
+    const t = await readGithubTicket("/tmp", "7", gh);
+    expect(t).toMatchObject({ id: "7", acceptance: [{ index: 0, text: "A", checked: false }, { index: 1, text: "B", checked: true }] });
+  });
+
+  it("sends only claim, close and triage label writes", async () => {
+    const calls: string[][] = [];
+    const gh = fakeGh((args) => {
+      calls.push(args);
+      return { ok: true, stdout: "", stderr: "" };
+    });
+    expect(await claimGithubTicket("/tmp", "7", "acme/widgets", gh)).toEqual({ ok: true });
+    expect(await closeGithubTicket("/tmp", "7", "acme/widgets", gh)).toEqual({ ok: true });
+    expect(await setGithubTicketStatus("/tmp", "7", "ready-for-agent", "acme/widgets", gh)).toEqual({ ok: true });
+    expect(calls[0]).toEqual(["issue", "edit", "7", "--add-assignee", "@me", "--repo", "acme/widgets"]);
+    expect(calls[1]).toEqual(["issue", "close", "7", "--repo", "acme/widgets"]);
+    expect(calls[2]).toContain("--add-label");
+    expect(calls[2]).toContain("ready-for-agent");
+    expect(calls[2]).toContain("--remove-label");
+  });
+});

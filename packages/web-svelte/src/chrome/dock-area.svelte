@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
+  import { paneCommand } from "@web/app-layout.ts";
   import { AREA_LABEL, canMain, paneLabel, paneTabText, type Area, type DockArea, type DockSide, type PaneId } from "@web/layout.ts";
   import { MENU_BUTTON } from "@web/menu-keyboard.ts";
   import { ITEM, POPUP } from "@web/session-action.ts";
@@ -68,7 +69,6 @@
   const keys = $derived([...panes, ...(sessions ?? []).map((s) => `s:${s.id}`)]);
   const selected = $derived(activeSession ? `s:${activeSession}` : active);
   const sessionOf = (k: string) => (k.startsWith("s:") ? sessions?.find((s) => `s:${s.id}` === k) : undefined);
-  const paneCommand = (p: PaneId) => (p === "files" || p === "changes" || p === "graph" ? `pane.${p}` : undefined);
   const menuItem = (k: string) => {
     const tab = sessionOf(k);
     if (tab) return { onSelect: () => onSelectSession?.(tab.id), testId: "docked-tab" };

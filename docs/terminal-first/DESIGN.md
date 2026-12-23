@@ -386,3 +386,12 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **默认 CLI 设置**：全局 `sessions.defaultCli`（默认 `claude`）；Project 覆盖 `cli`。新会话启动块提供 CLI 选择并发送解析后的默认值；Settings 与 Project settings 提供对应行。
 - **外围功能**：commit message 改一次性 `claude -p`（保留 instruction 全局+项目、model 默认 haiku；删 engine/OpenCode model/warm）；Claude 账号通过 TUI 启动环境注入；MCP/plugins/skills/marketplace 对话框保留，改用自写最小 CLI control 通道或 CLI 子命令；删除 usage ring/plan usage。
 - **协议清理**：见 §4；`mode`/`engine`/model/permission/effort/capabilities 等字段删除，`externalTui`→`external`，`tuiState` 并入 `state`；`tui.handoff`、`session.rename/delete/archive` 删除。
+
+## 20. Skills 产物：Spec / Tickets / Artifacts（ADR-0016）
+
+流程唯一来源是 Matt Pocock skills：`grill-with-docs` → `to-spec` → `to-tickets` → `implement-spec`。Daemon 不解析 CLI 私有的 plan、transcript 或云端 Artifact，只读写通用产物。
+
+- **Spec**：`.scratch/<feature-slug>/spec.md`。UI 的 `plan` pane 可见文案改为 **Spec**，内部 id 与已保存布局不变；CLI 的 `plan mode` / `ExitPlanMode` 名称不变。协议：`spec.list { cwd }`、`spec.read { cwd, path }`。
+- **Tickets**：`.scratch/<feature-slug>/issues/<NN>-<slug>.md`，或按 `docs/agents/issue-tracker.md` 使用 GitHub issue。`docs/agents/triage-labels.md` 映射五类 triage 角色；GitHub 仓库从 `origin` 运行时解析，绝不硬编码。frontier = 未完成、无未完成 blocker、未 claim。协议：`tickets.list`、`tickets.read`、`tickets.update`（claim / close / status / 仅 `.scratch` 的验收勾选）。GitHub 写操作只允许 assign @me、close 与 triage 标签增删。tracker 不可用时返回 `available:false` + 原因并回退 `.scratch`（`source:"scratch"`、`fallback:true`）。
+- **Artifacts**：Claude Artifact 与本地 `.scratch/**/*.html` 在 Artifacts pane 共存并标明来源；本地页复用现有 `fs.htmlPreview`（allowlist / realpath / symlink 校验、16 MiB 上限、CSP、sandbox iframe），不新增 `artifact.preview`，不做云端存储。协议：`artifact.list { cwd }`。
+- **作用域**：三者均按 Project cwd，不按 Session 过滤，不跨 worktree 合并；新协议消息走 `PATH` 路由到拥有该 cwd 的 Side。`.scratch` 目录与文件拒绝符号链接，文本上限 1 MiB、Ticket 上限 1000。

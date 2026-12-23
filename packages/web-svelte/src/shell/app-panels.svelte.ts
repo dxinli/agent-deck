@@ -196,7 +196,7 @@ export function createPanels(app: App): PanelsSlice {
     if (a === "main") {
       const id = app.ws.currentId;
       if (isAddonPane(p)) return void (lgOf() && id && isSession(id) && app.paneTab.openPaneTab(refOf({ kind: p, owner: id })));
-      return void ((p === "files" || p === "graph") && app.paneTab.showKind(p));
+      return void ((p === "files" || p === "graph" || p === "plan" || p === "tickets" || p === "artifacts") && app.paneTab.showKind(p));
     }
     if (!lgOf()) return;
     if (a === "side") bottomMax = false;
@@ -219,12 +219,12 @@ export function createPanels(app: App): PanelsSlice {
         const m = app.paneTab.mainTab(p);
         return void (m && app.paneTab.openPaneTab(m));
       }
-      return p === "terminal" ? app.term.showTerminal() : app.paneTab.showKind(p as "files" | "graph");
+      return p === "terminal" ? app.term.showTerminal() : app.paneTab.showKind(p as "files" | "graph" | "plan" | "tickets" | "artifacts");
     }
     if (p === "session" && ref) return app.ws.open(ref.owner);
     selectPane(p);
   }
-  const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", ...addonPanes]);
+  const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", "plan", "tickets", "artifacts", ...addonPanes]);
   const narrowValue = $derived.by<Pane>(() => {
     const ref = app.ws.paneRef;
     return ref && pane === "session" ? (ref.kind === "file" ? "session" : (ref.kind as Pane)) : pane === "graph" && !isGit ? "files" : pane;

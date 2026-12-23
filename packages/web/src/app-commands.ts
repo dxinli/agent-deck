@@ -56,8 +56,8 @@ export type CommandContext = {
   toggleSidePanel: () => void;
   toggleFileTree: () => void;
   toggleTerminal: () => void;
-  /** Shows the side panel pane (files, changes, git graph); where it already shows, focus goes back to the prompt. */
-  showPane: (pane: "files" | "changes" | "graph") => void;
+  /** Shows the pane (files, changes, git graph, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
+  showPane: (pane: "files" | "changes" | "graph" | "plan" | "tickets" | "artifacts") => void;
   /** Reveals the Changes tab's commit box and focuses its message (`push`: opens the push dialog of HEAD's branch there). */
   commitBox: (what: "commit" | "push") => void;
   /** Adds a terminal to the terminal panel (opens the panel or the terminal tab first). */
@@ -73,9 +73,9 @@ export type CommandContext = {
   openShortcuts: () => void;
   /** GH-399: the file the Files editor shows becomes a main-area tab. Absent unless a Files editor shows a file inside the owner's folder. */
   openFileTab?: () => void;
-  /** Where the Files, Git graph and terminal panes live, and the move to another home; absent: no move rows. Changes never moves. */
-  homes?: Partial<Record<"files" | "graph" | "terminal", Area>>;
-  moveKind?: (p: "files" | "graph" | "terminal", to: Area) => void;
+  /** Where the Files, Git graph, terminal, Spec, Tickets and Artifacts panes live, and the move to another home; absent: no move rows. Changes never moves. */
+  homes?: Partial<Record<"files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", Area>>;
+  moveKind?: (p: "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", to: Area) => void;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
@@ -179,6 +179,9 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.panels && cmd("pane.files", t("app.cmd.paneFiles"), () => c.showPane("files")),
     c.panels && cmd("pane.changes", t("app.cmd.paneChanges"), () => c.showPane("changes")),
     c.panels && c.isGit && cmd("pane.graph", t("app.cmd.paneGraph"), () => c.showPane("graph")),
+    c.panels && cmd("pane.plan", t("app.cmd.paneSpec"), () => c.showPane("plan")),
+    c.panels && cmd("pane.tickets", t("app.cmd.paneTickets"), () => c.showPane("tickets")),
+    c.panels && cmd("pane.artifacts", t("app.cmd.paneArtifacts"), () => c.showPane("artifacts")),
     c.panels && c.isGit && cmd("git.commit", t("app.cmd.gitCommit"), () => c.commitBox("commit")),
     c.panels && c.isGit && cmd("git.push", t("app.cmd.gitPush"), () => c.commitBox("push")),
     // GH-722: no default key; each shows only while its callback is set (App sets them by their conditions).
@@ -193,7 +196,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.revealFile && cmd("file.reveal", t("app.cmd.fileReveal"), c.revealFile),
     c.sendSelection && cmd("changes.sendSelection", t("app.cmd.changesSendSelection"), c.sendSelection),
     c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
-    ...(c.moveKind && c.homes ? (["files", "graph", "terminal"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
+    ...(c.moveKind && c.homes ? (["files", "graph", "terminal", "plan", "tickets", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),
     c.toggleComputerAwake && cmd("computerAwake.toggle", t("app.cmd.computerAwakeToggle"), c.toggleComputerAwake),

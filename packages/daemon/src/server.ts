@@ -31,6 +31,7 @@ import { createSecrets, type Secrets } from "./secrets.ts";
 import { createWorktree, gitDirsOf, gitEscapes, gitStatus, gitTopOf, limiter, listRepos, listWorktrees, originKeyOf, removeWorktree, WorktreeError, markRepoStale, markWorktreeStale, type CreateWorktreeOptions } from "./git.ts";
 import type { Push } from "./push.ts";
 import { createSettings, type AppSettings } from "./settings.ts";
+import { runGh, type GhRunner } from "./work-tracker.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
 import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
 import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
@@ -218,6 +219,8 @@ export function createDaemon(opts: {
   piLogin?: Parameters<typeof createPiConfig>[0]["login"];
   /** Test seam: the Pi config backend. */
   piConfig?: ReturnType<typeof createPiConfig>;
+  /** Test seam: the GitHub CLI runner for tracker Tickets (never called with the real network in tests). */
+  ghRunner?: GhRunner;
   openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
   watchSleep?: { everyMs?: number; now?: () => number };
   onRunning?: (running: boolean) => void;
@@ -1233,6 +1236,7 @@ export function createDaemon(opts: {
     sessionMediaFile,
     within,
     broadcast,
+    ghRunner: opts.ghRunner ?? runGh,
     opts,
   };
 

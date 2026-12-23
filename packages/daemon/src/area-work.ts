@@ -1,0 +1,175 @@
+// Area: Matt Pocock skills artifacts for a Project (CONTEXT.md "Spec", "Ticket", "Artifact").
+// Specs and local Tickets come from `.scratch` in the Project's checkout; Tickets use the recognized issue tracker
+// (`docs/agents/issue-tracker.md`) when available and fall back to `.scratch`. No CLI transcript is parsed.
+import type { TicketDetail, TicketUpdateAction } from "@claude-ui/protocol";
+import type { DaemonContext } from "./daemon-context.ts";
+import type { Area, Msg, Respond } from "./dispatch.ts";
+import { listScratchArtifacts } from "./work-artifacts.ts";
+import {
+  claimGithubTicket,
+  closeGithubTicket,
+  detectTracker,
+  listGithubTickets,
+  originRepo,
+  readGithubTicket,
+  setGithubTicketStatus,
+  trackerState,
+  type OriginResolver,
+} from "./work-tracker.ts";
+import {
+  listSpecs,
+  readSpec,
+  scratchRootOf,
+  scratchTicketDetail,
+  scratchTicketSummaries,
+  setTicketCheckbox,
+  setTicketStatus,
+  writeScratchFile,
+} from "./work-scratch.ts";
+
+export type WorkTypes = "spec.list" | "spec.read" | "tickets.list" | "tickets.read" | "tickets.update" | "artifact.list";
+
+export type WorkAreaContext = Pick<DaemonContext, "allowed" | "missingInRoots" | "ghRunner"> & {
+  /** Test seam: resolves the GitHub `origin` without starting a git process. */
+  originRepo?: OriginResolver;
+};
+
+const str = (v: unknown, max = 4096) => typeof v === "string" && v !== "" && v.length <= max && !v.includes("\0");
+
+export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
+  const { allowed, missingInRoots, ghRunner } = ctx;
+  const resolveOrigin = ctx.originRepo ?? originRepo;
+
+  const projectCwd = (cwd: unknown): string | undefined => (str(cwd) ? allowed(cwd) : undefined);
+  const failCwd = (r: Respond, cwd: unknown) =>
+    r.fail(missingInRoots(cwd) ? "not_found" : "path_not_allowed", `outside the allowlisted roots: ${String(cwd)}`);
+
+  const specList = async (msg: Msg<"spec.list">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    const root = scratchRootOf(cwd);
+    return r.reply({ specs: root ? listSpecs(root) : [] });
+  };
+
+  const specRead = async (msg: Msg<"spec.read">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    if (!str(msg.path)) return r.fail("bad_request", "path must be a string of at most 4096 characters");
+    const path = allowed(msg.path);
+    if (!path) return r.fail(missingInRoots(msg.path) ? "not_found" : "path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
+    const root = scratchRootOf(cwd);
+    const spec = root && readSpec(root, path);
+    if (!spec) return r.fail("not_found", `no such spec: ${msg.path}`);
+    return r.reply(spec);
+  };
+
+  const ticketsList = async (msg: Msg<"tickets.list">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    const detected = detectTracker(cwd);
+    if (detected === "github") {
+      const res = await listGithubTickets(cwd, ghRunner, resolveOrigin);
+      if (res.ok) {
+        return r.reply({ tickets: res.tickets, tracker: trackerState("github", res.repo), source: "github", fallback: false });
+      }
+      const root = scratchRootOf(cwd);
+      const tickets = root ? scratchTicketSummaries(root) : [];
+      return r.reply({ tickets, tracker: trackerState("github", res.repo, res.reason), source: "scratch", fallback: true });
+    }
+    const root = scratchRootOf(cwd);
+    const tickets = root ? scratchTicketSummaries(root) : [];
+    return r.reply({
+      tickets,
+      tracker: trackerState(detected),
+      source: "scratch",
+      fallback: detected === "none" && tickets.length > 0,
+    });
+  };
+
+  const findTicket = async (cwd: string, id: string): Promise<TicketDetail | undefined> => {
+    const root = scratchRootOf(cwd);
+    if (id.includes("/")) return root ? scratchTicketDetail(root, id) : undefined;
+    if (detectTracker(cwd) === "github") {
+      const gh = await readGithubTicket(cwd, id, ghRunner);
+      if (gh) return gh;
+    }
+    const byNumber = root ? scratchTicketSummaries(root).find((t) => t.id.endsWith(`/${id}`)) : undefined;
+    return byNumber && root ? scratchTicketDetail(root, byNumber.id) : undefined;
+  };
+
+  const ticketRead = async (msg: Msg<"tickets.read">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    if (!str(msg.id, 256)) return r.fail("bad_request", "id must be a string of at most 256 characters");
+    const ticket = await findTicket(cwd, msg.id);
+    if (!ticket) return r.fail("not_found", `no such ticket: ${msg.id}`);
+    return r.reply({ ticket });
+  };
+
+  const ticketUpdate = async (msg: Msg<"tickets.update">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    if (!str(msg.id, 256)) return r.fail("bad_request", "id must be a string of at most 256 characters");
+    const raw = msg.action as { kind?: unknown } | undefined;
+    if (!raw || typeof raw.kind !== "string") return r.fail("bad_request", "action must be an object");
+    const action = raw as TicketUpdateAction;
+
+    // A `.scratch` ticket: `<feature>/<NN>`.
+    if (msg.id.includes("/")) {
+      const root = scratchRootOf(cwd);
+      const detail = root ? scratchTicketDetail(root, msg.id) : undefined;
+      if (!root || !detail || !detail.path) return r.fail("not_found", `no such ticket: ${msg.id}`);
+      let next: string | undefined;
+      if (action.kind === "claim") next = setTicketStatus(detail.body, "claimed");
+      else if (action.kind === "close") next = setTicketStatus(detail.body, "resolved");
+      else if (action.kind === "status") {
+        if (!str(action.status, 64)) return r.fail("bad_request", "status must be a string of at most 64 characters");
+        next = setTicketStatus(detail.body, action.status);
+      } else if (action.kind === "check") {
+        next = setTicketCheckbox(detail.body, action.index, action.checked);
+        if (next === undefined) return r.fail("bad_request", "no acceptance checkbox at that index");
+      } else return r.fail("bad_request", "unknown ticket action");
+      if (!writeScratchFile(root, detail.path, next)) return r.fail("fs_error", "the ticket file could not be written");
+      const updated = scratchTicketDetail(root, msg.id);
+      if (!updated) return r.fail("fs_error", "the ticket vanished after writing");
+      return r.reply({ ticket: updated });
+    }
+
+    // A tracker ticket: a GitHub issue number.
+    if (detectTracker(cwd) !== "github") return r.fail("tracker_unavailable", "this Project has no recognized issue tracker");
+    const repo = await resolveOrigin(cwd);
+    if (!repo) return r.fail("tracker_unavailable", "this Project has no origin remote");
+    if (action.kind === "check") return r.fail("unsupported_action", "acceptance checkboxes are only editable in .scratch tickets");
+    const res =
+      action.kind === "claim"
+        ? await claimGithubTicket(cwd, msg.id, repo, ghRunner)
+        : action.kind === "close"
+          ? await closeGithubTicket(cwd, msg.id, repo, ghRunner)
+          : action.kind === "status"
+            ? str(action.status, 64)
+              ? await setGithubTicketStatus(cwd, msg.id, action.status, repo, ghRunner)
+              : { ok: false as const, reason: "status must be a string of at most 64 characters" }
+            : { ok: false as const, reason: "unknown ticket action" };
+    if (!res.ok) return r.fail("gh_failed", res.reason);
+    const ticket = await readGithubTicket(cwd, msg.id, ghRunner);
+    if (!ticket) return r.fail("not_found", `no such ticket: ${msg.id}`);
+    return r.reply({ ticket });
+  };
+
+  const artifactList = async (msg: Msg<"artifact.list">, r: Respond) => {
+    const cwd = projectCwd(msg.cwd);
+    if (!cwd) return failCwd(r, msg.cwd);
+    return r.reply({ artifacts: listScratchArtifacts(cwd) });
+  };
+
+  return {
+    handlers: {
+      "spec.list": specList,
+      "spec.read": specRead,
+      "tickets.list": ticketsList,
+      "tickets.read": ticketRead,
+      "tickets.update": ticketUpdate,
+      "artifact.list": artifactList,
+    },
+  };
+}

@@ -147,7 +147,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     revealInFiles(ref, undefined);
   };
   /** Opens or focuses the Files / Git graph tab of the folder of `sid` (default: the shown session, else the one shown last). */
-  const showKind = (p: "files" | "graph", sid = app.panels.paneOwner) => {
+  const showKind = (p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid = app.panels.paneOwner) => {
     if (!sid) return app.ui.setToast(t("app.main.openSessionToShow", { pane: paneLabel(p) }));
     openPaneTab(paneTabFor(app.ws.store.get().tabs, p, sid, app.ws.cwdOfOwner));
   };
@@ -169,7 +169,7 @@ export function createPaneTab(app: App): PaneTabSlice {
   /** GH-402: the tab `p` shows as in the main area once moved there, when it can open now (an owner shows, the plan exists); the conditions of `move`. */
   const mainTab = (p: PaneId): string | undefined => {
     const owned = app.panels.paneOwner;
-    if (p === "files" || p === "graph" || p === "terminal") return owned && (p !== "graph" || app.panels.isGit) ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner) : undefined;
+    if (p === "files" || p === "graph" || p === "terminal" || p === "plan" || p === "tickets" || p === "artifacts") return owned && (p !== "graph" || app.panels.isGit) ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner) : undefined;
     if (isAddonPane(p)) return owned ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner) : undefined;
     return undefined;
   };

@@ -26,6 +26,20 @@
   const boxClass = $derived(split ? `${split.class} flex flex-col` : here ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden");
   const boxAttrs = $derived(split ? { ...split, class: undefined } : {});
   const addonView = $derived(kind && isAddonPane(kind) ? addonViewOf(enabledAddons(app.addons.addons.addons), kind) : undefined);
+  const loadingKey = $derived.by(() => {
+    switch (kind) {
+      case "files":
+        return "app.main.loadingFiles" as const;
+      case "plan":
+        return "app.main.loadingSpec" as const;
+      case "tickets":
+        return "app.main.loadingTickets" as const;
+      case "artifacts":
+        return "app.main.loadingArtifacts" as const;
+      default:
+        return "app.main.loadingGraph" as const;
+    }
+  });
 </script>
 
 <div {...boxAttrs} class={boxClass} data-pane-tab-body={ref} tabindex="-1">
@@ -80,7 +94,7 @@
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingFile")}</p>
     {/if}
   {:else if !cwd || !client}
-    <p class="m-auto text-muted-foreground text-sm">{t(kind === "files" ? "app.main.loadingFiles" : "app.main.loadingGraph")}</p>
+    <p class="m-auto text-muted-foreground text-sm">{t(loadingKey)}</p>
   {:else if kind === "files"}
     {#await import("@/files/files-panel.svelte")}
       <PaneFallback />
@@ -119,7 +133,28 @@
         visible={here && (app.ws.lg || pn.pane === "session")}
       />
     {/await}
-  {:else}
+  {:else if kind === "plan"}
+    {#await import("@/work/spec-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const SpecPanel = m.default}
+      <SpecPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} />
+    {/await}
+  {:else if kind === "tickets"}
+    {#await import("@/work/tickets-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const TicketsPanel = m.default}
+      <TicketsPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} />
+    {/await}
+  {:else if kind === "artifacts"}
+    {#await import("@/work/artifacts-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const ArtifactsPanel = m.default}
+      <ArtifactsPanel {client} {cwd} view={app.ws.viewOf(owner)} visible={here && (app.ws.lg || pn.pane === "session")} />
+    {/await}
+  {:else if kind === "graph"}
     {#await import("@/git/graph-tab.svelte")}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
     {:then m}

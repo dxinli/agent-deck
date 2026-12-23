@@ -90,7 +90,7 @@ describe("DockHeader", () => {
   it("the area menu offers Move to main area only for a pane that can go there, not for Changes", async () => {
     const fns = header("side", { panes: ["changes", "plan"], active: "plan" });
     await openMenu(doc("dock-menu-side"));
-    expect(doc("dock-move-main").textContent!.trim()).toBe("Move Plan to main area");
+    expect(doc("dock-move-main").textContent!.trim()).toBe("Move Spec to main area");
     await choose("dock-move-main");
     expect(fns.onMove).toHaveBeenCalledWith("plan", "main");
     unmount(app!);

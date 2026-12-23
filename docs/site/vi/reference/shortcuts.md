@@ -100,7 +100,9 @@ Các lệnh này nằm trong [bảng lệnh](../features/palette) và hiện **C
 - Chia xuống dưới
 - Đến khung chia trước
 - Gộp các khung
-- Hiện kế hoạch
+- Hiện đặc tả
+- Hiện ticket
+- Hiện artifact
 - Rollback
 - Nhánh mới
 - Checkout

@@ -30,6 +30,7 @@ import type { Projects } from "./projects.ts";
 import type { ListResult } from "@claude-ui/protocol";
 import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
 import type { CliName } from "@claude-ui/protocol";
+import type { GhRunner } from "./work-tracker.ts";
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
@@ -72,6 +73,8 @@ export type DaemonContext = {
   piConfig: ReturnType<typeof createPiConfig>;
   /** Slash commands per cwd (kept for the config areas' invalidation hook). */
   commandCache: Map<string, { at: number; list: Promise<unknown[]> }>;
+  /** GitHub CLI runner for tracker Tickets (injected in tests; never calls the network there). */
+  ghRunner: GhRunner;
   // Settings and accounts
   appSettings: ReturnType<typeof createSettings>;
   secrets: ReturnType<typeof createSecrets>;

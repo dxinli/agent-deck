@@ -9,6 +9,7 @@ import { createTuiArea } from "./area-tui.ts";
 import { createConfigArea } from "./area-config.ts";
 import { createSessionsArea } from "./area-sessions.ts";
 import { createProjectArea } from "./area-project.ts";
+import { createWorkArea, type WorkTypes } from "./area-work.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import { createDispatch, type ClientType, type Connection, type DispatchedType, type Handlers } from "./dispatch.ts";
 
@@ -22,7 +23,7 @@ export type ProjectTypes = "project.create" | "project.clone" | "project.cloneCa
 export type SettingsTypes = "settings.get" | "settings.set" | "settings.project" | "launcher.shortcut" | Extract<ClientType, `jira.${string}` | `claude.account.${string}` | `codex.account.${string}` | `perf.${string}` | `push.${string}` | `addons.${string}` | `update.${string}`>;
 
 /** The sessions, the remainder of the dispatched types: every new type has exactly one home. */
-export type SessionsTypes = Exclude<DispatchedType, ProjectTypes | SettingsTypes | GitTypes | WorktreeTypes | FilesTypes | TerminalTypes | TuiTypes | ConfigTypes>;
+export type SessionsTypes = Exclude<DispatchedType, ProjectTypes | SettingsTypes | GitTypes | WorktreeTypes | FilesTypes | TerminalTypes | TuiTypes | ConfigTypes | WorkTypes>;
 
 /** The areas of one connection and the one dispatch over them. */
 export function connectAreas(ctx: DaemonContext, conn: Connection) {
@@ -34,9 +35,10 @@ export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const tui = createTuiArea(ctx, conn);
   const config = createConfigArea(ctx, conn);
   const project = createProjectArea(ctx, conn);
+  const work = createWorkArea(ctx);
   const sessions = createSessionsArea(ctx, conn);
   // Every dispatched type has a handler: a missing key is a typecheck error.
-  ({ ...settings.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...tui.handlers, ...config.handlers, ...project.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;
-  return createDispatch([settings, git, worktree, files, terminal, tui, config, project, sessions]);
+  ({ ...settings.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...tui.handlers, ...config.handlers, ...project.handlers, ...work.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;
+  return createDispatch([settings, git, worktree, files, terminal, tui, config, project, work, sessions]);
 }
 export type { Handlers };

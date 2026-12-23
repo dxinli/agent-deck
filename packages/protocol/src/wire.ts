@@ -54,6 +54,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.clone"; path: string; url: string; name: string; id: string; side?: string }
   /** Stops the running clone `id` (kills git); the partial folder stays. The clone answers `cancelled`. Reply `{}`. */
   | { type: "project.cloneCancel"; path: string; id: string; side?: string }
+  /** Lists the Specs of a Project: every `.scratch/<feature-slug>/spec.md` in `cwd`. Reply SpecListResult. */
+  | { type: "spec.list"; cwd: string }
+  /** Reads one Spec of a Project. `path` is the canonical path `spec.list` returned. Reply SpecReadResult. */
+  | { type: "spec.read"; cwd: string; path: string }
+  /** Lists the Tickets of a Project: the recognized issue tracker when available, else `.scratch/<feature-slug>/issues/*.md`. Reply TicketsListResult. */
+  | { type: "tickets.list"; cwd: string }
+  /** Reads one Ticket. `id` is the `TicketSummary.id`. Reply TicketDetailResult. */
+  | { type: "tickets.read"; cwd: string; id: string }
+  /** Writes a Ticket: claim, close, triage status or a `.scratch` acceptance checkbox. Reply TicketDetailResult. */
+  | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
+  /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
+  | { type: "artifact.list"; cwd: string }
   /** Reply `{settings}` (docs/spec.md "Settings"). */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -575,6 +587,49 @@ export const TOKEN_PROTOCOL_PREFIX = "token.";
 
 /** Reply to `session.ids`. */
 export type SessionIdsResult = { ids: string[] };
+
+/** Where a Project's Tickets come from. `none` when neither an issue tracker config nor `.scratch` tickets exist. */
+export type TicketSource = "github" | "scratch";
+/** A recognized tracker and whether this daemon can use it now. */
+export type TrackerState =
+  | { kind: "github"; repo?: string; available: boolean; reason?: string }
+  | { kind: "local"; available: true }
+  | { kind: "none"; available: false };
+/** One Spec file of a Project (`.scratch/<feature-slug>/spec.md`). */
+export type SpecSummary = { slug: string; title: string; path: string; mtime?: number };
+export type SpecListResult = { specs: SpecSummary[] };
+export type SpecReadResult = SpecSummary & { markdown: string };
+/** One Ticket: a vertical work unit from the tracker or a `.scratch` issue file. */
+export type TicketSummary = {
+  id: string;
+  title: string;
+  source: TicketSource;
+  /** Raw triage status (`ready-for-agent`, `claimed`, ...) or the tracker state. */
+  status: string;
+  labels: string[];
+  blockers: string[];
+  blocked: boolean;
+  claimed: boolean;
+  completed: boolean;
+  /** Open, unblocked and unclaimed: the next ticket to start. */
+  frontier: boolean;
+  /** `.scratch` feature slug; absent for tracker tickets. */
+  feature?: string;
+  /** `.scratch` file path; absent for tracker tickets. */
+  path?: string;
+};
+export type TicketAcceptance = { index: number; text: string; checked: boolean };
+export type TicketDetail = TicketSummary & { body: string; acceptance: TicketAcceptance[] };
+export type TicketsListResult = { tickets: TicketSummary[]; tracker: TrackerState; source: TicketSource; fallback: boolean };
+export type TicketDetailResult = { ticket: TicketDetail };
+export type TicketUpdateAction =
+  | { kind: "claim" }
+  | { kind: "close" }
+  | { kind: "status"; status: string }
+  | { kind: "check"; index: number; checked: boolean };
+/** One local `.scratch` HTML page. The client previews it with `fs.htmlPreview`. */
+export type ScratchArtifact = { path: string; title: string; feature: string; mtime?: number };
+export type ArtifactListResult = { artifacts: ScratchArtifact[] };
 
 /**
  * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.
