@@ -119,14 +119,14 @@ const setup = (o: {
   const registry = join(dir, "tui-sessions.json");
   if (o.seed !== undefined) writeFileSync(registry, JSON.stringify(o.seed), { mode: 0o600 });
   const writeLock = (id: string) => writeFileSync(join(codexHome, "thread-writer-locks", `${id}.lock`), "");
-  const writeRollout = (id: string, opts: { cwd?: string; child?: boolean; mtime?: number; prompt?: string } = {}) => {
+  const writeRollout = (id: string, opts: { cwd?: string; child?: boolean; parent?: string; mtime?: number; prompt?: string } = {}) => {
     const day = join(codexHome, "sessions", "2026", "12", "18");
     mkdirSync(day, { recursive: true });
     const file = join(day, `rollout-2026-12-18T00-00-00-${id}-${Math.random().toString(16).slice(2)}.jsonl`);
     writeFileSync(
       file,
       [
-        JSON.stringify({ type: "session_meta", payload: { id, cwd: opts.cwd ?? cwd, thread_source: opts.child ? "subagent" : "user", source: "cli" } }),
+        JSON.stringify({ type: "session_meta", payload: { id, cwd: opts.cwd ?? cwd, thread_source: opts.child ? "subagent" : "user", source: "cli", ...(opts.parent && { parent_thread_id: opts.parent }) } }),
         JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "input_text", text: opts.prompt ?? "hello" }] } } }),
       ].join("\n") + "\n",
     );
@@ -238,6 +238,33 @@ describe("Codex Session lifecycle and discovery", () => {
     s.writeRollout(CHILD, { child: true, mtime: Date.now() });
     await new Promise((r) => setTimeout(r, 80));
     expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(session.cliSessionId);
+  });
+
+  it("never adopts a subagent lock as the conversation, and heals a stored subagent id back to its parent thread", async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "subagents" }));
+    const id = session.id;
+    s.writeLock(ID);
+    s.writeRollout(ID, { mtime: Date.now() - 2_000, prompt: "main" });
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID));
+    // A subagent spawns inside the same Codex process: its lock and child rollout must not become this session's id.
+    s.writeLock(CHILD);
+    s.writeRollout(CHILD, { child: true, parent: ID, mtime: Date.now() });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(ID);
+
+    // A record already pointing at a subagent thread follows its parent main thread back on the next poll.
+    const healed = setup({ tmuxSessions: [tmuxNameOf(REC)] });
+    healed.writeLock(ID);
+    healed.writeRollout(ID, { mtime: Date.now() - 2_000, prompt: "main" });
+    healed.writeRollout(CHILD, { child: true, parent: ID, mtime: Date.now() });
+    writeFileSync(
+      join(healed.dir, "tui-sessions.json"),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: REC, cli: "codex", cliSessionId: CHILD, name: "sub", cwd: healed.cwd, createdAt: 900_000, state: "running", hookToken: "a".repeat(64) }] }),
+      { mode: 0o600 },
+    );
+    await healed.manager.start();
+    await vi.waitFor(() => expect(healed.manager.list().find((r) => r.id === REC)?.cliSessionId).toBe(ID), { timeout: 2_000 });
   });
 
   it("attaches (PTY replay/input/resize), streams Live Output, renames, closes and restarts with `codex --no-daemon resume -C`, then deletes", async () => {

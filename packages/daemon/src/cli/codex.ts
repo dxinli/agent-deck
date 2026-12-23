@@ -153,7 +153,7 @@ const firstLine = (file: string, cap = 2 * 1024 * 1024): string | undefined => {
   }
 };
 
-type RolloutMeta = { id: string; cwd?: string; child: boolean };
+type RolloutMeta = { id: string; cwd?: string; child: boolean; parent?: string };
 type Rollout = { id: string; file: string; cwd?: string; mtimeMs: number; bornMs: number; size: number };
 
 const uuidFromRolloutName = (name: string): string | undefined => {
@@ -181,7 +181,12 @@ const parseMeta = (file: string): RolloutMeta | undefined => {
     payload.thread_source === "subagent" ||
     (!!source && typeof source === "object" && "subagent" in (source as Record<string, unknown>)) ||
     typeof payload.parent_thread_id === "string";
-  return { id, child, ...(typeof payload.cwd === "string" && { cwd: payload.cwd }) };
+  return {
+    id,
+    child,
+    ...(typeof payload.parent_thread_id === "string" && UUID_RE.test(payload.parent_thread_id) && { parent: payload.parent_thread_id }),
+    ...(typeof payload.cwd === "string" && { cwd: payload.cwd }),
+  };
 };
 
 const newer = (a: Rollout, b: Rollout) => b.mtimeMs - a.mtimeMs || b.bornMs - a.bornMs || b.size - a.size || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
@@ -546,6 +551,18 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     },
   };
 
+  /** The session metadata of a thread id (child rollouts included), read from its rollout header if one exists. */
+  const metaOfThread = (id: string): RolloutMeta | undefined => {
+    if (!UUID_RE.test(id)) return undefined;
+    const file = rolloutFileById(id);
+    if (!file) return undefined;
+    try {
+      return metaOf(file);
+    } catch {
+      return undefined;
+    }
+  };
+
   const snapshot = (): { rollouts: string[]; locks: string[] } => {
     let locks: string[] = [];
     try {
@@ -560,6 +577,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       const snap = (opts.snapshot && typeof opts.snapshot === "object" ? opts.snapshot : { rollouts: [], locks: [] }) as { rollouts?: string[]; locks?: string[] };
       const seenRollouts = new Set(snap.rollouts ?? []);
       const seenLocks = new Set(snap.locks ?? []);
+      // A session that was pointed at a subagent child thread (an old discovery adopted its lock) follows its parent main
+      // thread back instead of staying on the subagent's conversation.
+      const currentMeta = metaOfThread(opts.current);
+      if (currentMeta?.child && currentMeta.parent && !opts.claimed(currentMeta.parent)) return { cliSessionId: currentMeta.parent };
       // A rollout is the authoritative conversation id; a new lock file is the launch-time hint before the first prompt.
       const freshRollout = rollouts().find(
         (r) =>
@@ -581,6 +602,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         if (!m || !UUID_RE.test(m[1]!)) continue;
         const id = m[1]!;
         if (id === opts.current || opts.claimed(id)) continue;
+        // Subagent threads create their own lock (and a child rollout right after); never adopt one as this session's
+        // conversation.
+        if (metaOfThread(id)?.child) continue;
         try {
           const st = statSync(join(locksDir, name));
           if (st.mtimeMs < opts.since - 60_000) continue;
