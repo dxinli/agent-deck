@@ -148,6 +148,9 @@ export type CliHooksAdapter = {
   /** Optional read-only hook-trust check (Codex first-run review): true while hooks await the user's trust confirmation;
    *  false when trusted, unknown, or the CLI has no trust prompt (absent). */
   trustPending?(o: { hooksDir: string }): boolean;
+  /** This CLI emits no hook until its first prompt (Codex): the startup health window re-arms while the transcript
+   *  shows no activity instead of reporting a trusted idle pane as degraded (a pending trust prompt still degrades). */
+  idleUntilFirstPrompt?: boolean;
 };
 
 // ---- Transcript location, reader, active holders and resume ----------------------------------------------------------
@@ -335,11 +338,12 @@ export type CliAdapter = {
   transcript: CliTranscriptAdapter;
   /** Every conversation a live CLI process holds (for external conversation row states). */
   liveHolders(): Map<string, CliHolder>;
-  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder); `occurrence`
-   *  (0-based) picks which `[Image #n]` marker of the conversation when the CLI reuses numbers across turns. */
-  findImage(cwd: string, cliSessionId: string, n: number, occurrence?: number): { path: string; root: string } | undefined;
+  /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder or the Session's
+   *  uploads folder); `occurrence` (0-based) picks which `[Image #n]` marker of the conversation when the CLI reuses
+   *  numbers across turns. `o` carries the Session's uploads folder for adapters that map markers to uploaded files. */
+  findImage(cwd: string, cliSessionId: string, n: number, occurrence?: number, o?: { sessionId?: string; uploadDir?: string }): { path: string; root: string } | undefined;
   /** Validates an uploaded image (`fs.upload` path of the Session) and returns the terminal input that attaches it to
    *  the CLI prompt (`tui.imagePaste`), or a failure; nothing is written until this returns an input. Optional: absent
    *  means the pane types the uploaded path itself (legacy/older behavior). */
-  attachImage?(path: string): { input: string } | CliFailure;
+  attachImage?(path: string, o?: { sessionId: string; cliSessionId: string; cwd?: string; uploadDir?: string }): { input: string } | CliFailure;
 };

@@ -115,6 +115,8 @@ export type TuiRecord = {
   discoverSnapshot?: unknown;
   /** M2: the transcript stamp at the last change broadcast. */
   transcriptStamp?: string;
+  /** A transcript appeared or changed since this runtime started (the CLI has had a prompt/turn). */
+  transcriptActivity?: boolean;
   /** M2: the last transcript.changed broadcast (rate limit). */
   transcriptAt?: number;
   /** M2: the 250 ms debounced transcript check after a hook. */
@@ -341,6 +343,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (closed || r.exited || r.state !== "running" || r.hooks === "ok") return;
       // Re-read trust at degrade time: a first-run prompt trusted during the window is not pending any more.
       refreshHookTrust(r);
+      // Codex emits no hook until the first prompt: a trusted pane idle at its prompt is not degraded. Keep re-arming
+      // until the transcript shows prompt activity (a pending trust prompt still degrades so the UI shows its guidance).
+      if (adapterOf(r.cli).hooks.idleUntilFirstPrompt && r.hookTrust !== "pending" && !r.transcriptActivity) {
+        armHealth(r);
+        return;
+      }
       r.hooks = "degraded";
       broadcastState(r);
     }, hookHealthMs);
@@ -545,9 +553,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       r.transcriptStamp = stamp;
       // The conversation's rollout just appeared (a new session's first prompt, or the first prompt after /new adopted
       // the new lock before its rollout existed): the panel needs a refetch trigger for the new file.
-      if (stamp !== "") broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+      if (stamp !== "") {
+        r.transcriptActivity = true;
+        broadcast({ type: "transcript.changed", sessionId: r.sessionId });
+      }
     } else if (stamp !== r.transcriptStamp) {
       r.transcriptStamp = stamp;
+      r.transcriptActivity = true;
       const at = now();
       if (r.transcriptAt === undefined || at - r.transcriptAt >= 500) {
         r.transcriptAt = at;
@@ -640,6 +652,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const ev = hooks.parse(payload);
     if (!ev) return;
     markHooksOk(r);
+    // After /new, Codex keeps the old thread for ~60 s and then closes it, emitting a SessionEnd for the OLD thread id:
+    // only the conversation the record currently runs may end the Session.
+    if (ev.kind === "SessionEnd" && ev.sessionId && r.cliSessionId && ev.sessionId !== r.cliSessionId) {
+      tuiLog("hook.stale", { session: r.sessionId, from: ev.sessionId, to: r.cliSessionId });
+      return;
+    }
     const prev = r.live;
     const { next, effect } = hooks.reduce(prev, ev, { now: now(), newId: () => randomUUID() });
 
@@ -817,6 +835,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     // M2: the transcript baseline, and the no-hook health window (a hookless/orphan pane degrades, never blocks).
     // A restored CLI already loaded its hooks before this daemon started: while it is idle no hook is due (the startup
     // window would report a healthy conversation as stale until the next prompt).
+    rec.transcriptActivity = false;
     baselineTranscript(rec);
     if (rec.hooks !== "degraded" && !rec.restored) armHealth(rec);
     armIdle(rec);
@@ -1366,6 +1385,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (closed) return changed;
       if (!held) continue;
       // The record may have restarted or been deleted while the holder probe awaited.
+      if (records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) continue;
+      // Its own tmux pane still alive means this is not another CLI driving the conversation (e.g. a stale SessionEnd
+      // marked the record exited while the pane kept running): keep the row instead of orphaning the live pane.
+      try {
+        const pane = await adapter.inspect(tmuxNameOf(rec.sessionId));
+        if (!pane.dead) continue;
+      } catch {
+        // gone / no server: no own live pane
+      }
+      if (closed) return changed;
       if (records.get(rec.sessionId) !== rec || rec.state !== "exited" || rec.runtime) continue;
       const from = rec.cliSessionId;
       records.delete(rec.sessionId);
@@ -2015,7 +2044,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (occurrence !== undefined && (!Number.isInteger(occurrence) || occurrence < 0 || occurrence > 1_000_000)) return { code: "bad_request", message: "occurrence must be a non-negative integer" };
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
-    const found = adapterOf(rec.cli).findImage(rec.cwd, rec.cliSessionId, n, occurrence);
+    const uploadDir = o.uploadRoot ? resolve(o.uploadRoot, rec.sessionId) : undefined;
+    const found = adapterOf(rec.cli).findImage(rec.cwd, rec.cliSessionId, n, occurrence, { sessionId: rec.sessionId, ...(uploadDir && { uploadDir }) });
     return found ?? { code: "not_found", message: `no image ${n} for TUI session ${sessionId}` };
   };
 
@@ -2057,7 +2087,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!a.attachImage) return { code: "bad_request", message: "this CLI does not attach images through the daemon" };
     if (rec.state !== "running" || !rec.runtime) return { code: "not_running", message: `TUI session ${sessionId} is not running` };
     if (!uploadedFileOf(sessionId, path)) return { code: "path_not_allowed", message: "image path is not one of this Session's uploads" };
-    const prepared = a.attachImage(path);
+    const uploadDir = o.uploadRoot ? resolve(o.uploadRoot, rec.sessionId) : undefined;
+    const prepared = a.attachImage(path, { sessionId: rec.sessionId, cliSessionId: rec.cliSessionId, cwd: rec.cwd, ...(uploadDir && { uploadDir }) });
     if ("code" in prepared) return prepared;
     const err = rec.runtime.write(prepared.input);
     if (!err) return undefined;

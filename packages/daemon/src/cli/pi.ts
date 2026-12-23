@@ -25,6 +25,7 @@ import {
 } from "../pi-transcript.ts";
 import { runBinary } from "./run-binary.ts";
 import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiHolderSnapshot } from "./pi-holders.ts";
+import { findPiImage, reservePiImageMarker } from "./pi-images.ts";
 import {
   expirePiCard,
   initialPiHookState,
@@ -183,6 +184,14 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     while (map.size > META_CACHE_MAX) map.delete(map.keys().next().value!);
   };
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
+  /** CLI session ids whose running Pi extension advertised `[Image #N]` marker support (`session_start` handshake).
+   *  Empty for a Pi process that started before this daemon version (its old extension only understands upload paths). */
+  const markerSessions = new Set<string>();
+  const rememberMarkerSession = (id: string) => {
+    markerSessions.delete(id);
+    markerSessions.add(id);
+    while (markerSessions.size > 512) markerSessions.delete(markerSessions.values().next().value!);
+  };
   /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
   const leafHints = new Map<string, PiLeafHint & { file: string }>();
   const LEAF_HINTS_MAX = 64;
@@ -544,6 +553,11 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     remove: (hooksDir, sessionId) => removePiHookExtension(hooksDir, sessionId),
     sweep: (hooksDir, keep) => sweepPiHookExtensions(hooksDir, keep),
     parse: (payload) => {
+      const raw = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { imageMarkers?: unknown }) : undefined;
+      if (raw?.imageMarkers === true) {
+        const id = sessionIdFromPayload(payload);
+        if (id) rememberMarkerSession(id);
+      }
       const ctxUpdate = piContextUsageFromHook(payload);
       if (ctxUpdate) contextStore.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
       const ev = parsePiHook(payload);
@@ -631,10 +645,17 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       },
     },
     liveHolders: () => holders(),
-    findImage: () => undefined,
-    attachImage: (path) => {
+    findImage: (_cwd, _cliSessionId, n, _occurrence, o) => (o?.uploadDir ? findPiImage(o.uploadDir, n) : undefined),
+    attachImage: (path, o) => {
       const checked = inspectPromptImageFile(path, { label: "Pi" });
       if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
+      if (o?.uploadDir && o.cliSessionId && markerSessions.has(o.cliSessionId)) {
+        try {
+          return { input: `[Image #${reservePiImageMarker(o.uploadDir, path as string)}] ` };
+        } catch (e) {
+          return { code: "fs_error", message: `could not record the pasted image: ${(e as Error).message}` };
+        }
+      }
       return { input: `${shellQuote(path as string)} ` };
     },
   };

@@ -365,6 +365,8 @@ describe("tui.imagePaste through the area", () => {
     } catch {}
     expect(await call("tui.imagePaste", { sessionId: id, path: png })).toEqual([{ type: "reply", reqId: "1", result: {} }]);
     expect(writes.join("")).toBe(`'${png}' `);
+    // The unsubmitted marker previews the uploaded image before Codex writes its rollout.
+    expect(await call("tui.image", { sessionId: id, n: 1 })).toMatchObject([{ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/Screenshot%202026\.png\?v=/), mime: "image/png" } }]);
     const before = writes.length;
     const bad = await call("tui.imagePaste", { sessionId: id, path: fake });
     expect(bad).toMatchObject([{ type: "error", code: "image_unsupported" }]);

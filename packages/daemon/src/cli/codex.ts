@@ -13,7 +13,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, s
 import { join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
-import { codexAttachmentInput, codexImageBases, findCodexPromptImage } from "../codex-images.ts";
+import { codexAttachmentInput, codexImageBases, findCodexPromptImage, inspectPromptImageFile } from "../codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix } from "../codex-jsonl.ts";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
@@ -290,6 +290,31 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   };
 
   const fileInCwd = (cwd: string, id: string): Rollout | undefined => rollouts().find((r) => r.id === id && sameDir(r.cwd, cwd));
+
+  /** Uploaded images of the current Codex composer prompt keyed by CLI Session ID: Codex shows `[Image #N]` at once
+   *  but writes its rollout only on submit. `stamp` is the rollout stamp at the first pending image; a changed rollout
+   *  starts a new prompt, and a submit hook clears the entry. */
+  const pendingImages = new Map<string, { stamp: string; paths: Map<number, string> }>();
+  const rolloutStamp = (cwd: string, cliSessionId: string): string => {
+    const file = fileInCwd(cwd, cliSessionId)?.file;
+    if (!file) return "";
+    try {
+      const st = statSync(file);
+      return `${st.size}:${st.mtimeMs}`;
+    } catch {
+      return "";
+    }
+  };
+  const pendingPrompt = (cwd: string, cliSessionId: string) => {
+    const stamp = rolloutStamp(cwd, cliSessionId);
+    const current = pendingImages.get(cliSessionId);
+    if (current && current.stamp === stamp) return current;
+    const next = { stamp, paths: new Map<number, string>() };
+    pendingImages.delete(cliSessionId);
+    pendingImages.set(cliSessionId, next);
+    while (pendingImages.size > 256) pendingImages.delete(pendingImages.keys().next().value!);
+    return next;
+  };
 
   /** Any rollout by conversation id, child rollouts included (subagent child parts, GH-53). */
   const rolloutFileById = (id: string): string | undefined => {
@@ -626,11 +651,18 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       },
       remove: (hooksDir, sessionId) => removeCodexHooks(hooksDir, codexHome, sessionId),
       sweep: (hooksDir, keep) => sweepCodexHooks(hooksDir, codexHome, keep),
-      parse: parseCodexHook,
+
       initialState: initialCodexHookState,
       reduce: reduceCodexHook,
       expireCard: expireCodexCard,
+      parse: (payload) => {
+        const ev = parseCodexHook(payload);
+        if (ev?.sessionId && (ev.kind === "UserPromptSubmit" || ev.kind === "SessionStart" || ev.kind === "SessionEnd")) pendingImages.delete(ev.sessionId);
+        return ev;
+      },
       trustPending: ({ hooksDir }) => codexHooksPendingTrust(codexHome, join(hooksDir, CODEX_HOOK_SCRIPT_NAME)),
+      // Codex writes its rollout and emits SessionStart only on the first prompt; an idle fresh/resumed pane must not warn.
+      idleUntilFirstPrompt: true,
     },
     transcript: {
       available: !!codexHome,
@@ -675,12 +707,32 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       },
     },
     liveHolders: () => holders(),
-    findImage: (cwd, cliSessionId, n, occurrence) => {
+    findImage: (cwd, cliSessionId, n, occurrence, o) => {
       if (!Number.isInteger(n) || n < 1) return undefined;
       const file = fileInCwd(cwd, cliSessionId)?.file;
-      return file ? findCodexPromptImage(file, n, imageBases, occurrence) : undefined;
+      const fromRollout = file ? findCodexPromptImage(file, n, imageBases, occurrence) : undefined;
+      if (fromRollout) return fromRollout;
+      // Before the first prompt's rollout exists (or for the unsubmitted next prompt), Codex already shows `[Image #N]`:
+      // resolve the uploaded file recorded for this prompt so the terminal can preview it.
+      if (!o?.uploadDir) return undefined;
+      const pending = pendingImages.get(cliSessionId);
+      if (!pending || pending.stamp !== rolloutStamp(cwd, cliSessionId)) return undefined;
+      const path = pending.paths.get(n);
+      if (!path) return undefined;
+      const checked = inspectPromptImageFile(path, { label: "Codex", bases: [o.uploadDir] });
+      return checked.ok && checked.image.root ? { path: checked.image.path, root: checked.image.root } : undefined;
     },
-    attachImage: (path) => codexAttachmentInput(path),
+    attachImage: (path, o) => {
+      const result = codexAttachmentInput(path);
+      if ("code" in result) return result;
+      if (o?.cliSessionId && o.cwd) {
+        const pending = pendingPrompt(o.cwd, o.cliSessionId);
+        let n = 1;
+        while (pending.paths.has(n)) n++;
+        pending.paths.set(n, path as string);
+      }
+      return result;
+    },
     discover,
   };
 }

@@ -509,6 +509,10 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(await s.manager.transcript(id)).toEqual({ parts: [], transcriptId: NEW_THREAD_NEW });
     await new Promise((r) => setTimeout(r, 60));
     expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(NEW_THREAD_NEW);
+    // Codex closes the old thread ~60 s after /new: its stale SessionEnd (old thread id) must not close this record.
+    const token = s.hookTokenOf(id);
+    expect(s.manager.hook(id, token, s.codexPayload("SessionEnd", { session_id: old.id, reason: "other" }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.state).not.toBe("exited");
 
     // First prompt: the new rollout appears; the panel gets a refetch trigger and then the new title.
     s.broadcasts.length = 0;
@@ -518,6 +522,9 @@ describe("Codex hooks through the manager (GH-52)", () => {
     const page = await s.manager.transcript(id);
     expect(page).toMatchObject({ transcriptId: next.id, title: "second" });
     expect(((page as { parts: { type: string; text?: string }[] }).parts).filter((p) => p.type === "user_text").map((p) => p.text)).toEqual(["second"]);
+    // A SessionEnd for the conversation the record now runs still ends it.
+    expect(s.manager.hook(id, token, s.codexPayload("SessionEnd", { session_id: NEW_THREAD_NEW, reason: "other" }))).toBe("ok");
+    expect(s.manager.list().find((r) => r.id === id)?.state).toBe("exited");
   });
 
   it("the Permission Card TTL closes the card as timeout but keeps needs_input", async () => {
@@ -556,12 +563,17 @@ describe("Codex hooks through the manager (GH-52)", () => {
     expect(healthy).not.toHaveProperty("hookTrust");
   });
 
-  it("shows generic degraded hook health without a trust flag when Codex already trusts our hooks", async () => {
+  it("keeps a trusted idle Codex pane healthy until the first prompt, then degrades without the SessionStart hook", async () => {
     const s = setup({ hookHealthMs: 25 });
     const snake = (event: string) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
     const trust = CODEX_HOOK_EVENTS.map((event) => `[hooks.state."${join(s.codexHome, "hooks.json")}:${snake(event)}:0:0"]\ntrusted_hash = "sha256:test"`).join("\n");
     writeFileSync(join(s.codexHome, "config.toml"), `${trust}\n`);
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "trusted" }));
+    // No hook yet, but also no prompt: the pane sits idle at its input line, so no degraded frame.
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.broadcasts.some((m) => m.type === "tui.state" && m.sessionId === session.id && (m as { hooks?: string }).hooks === "degraded")).toBe(false);
+    // The first prompt writes the rollout; with no SessionStart hook the channel now degrades, without a trust flag.
+    s.writeRollout(ID, { mtime: Date.now() });
     await vi.waitFor(() => expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", sessionId: session.id, hooks: "degraded" })), { timeout: 1_000 });
     const degraded = s.broadcasts.find((m) => m.type === "tui.state" && m.sessionId === session.id && m.hooks === "degraded") as Record<string, unknown>;
     expect(degraded).not.toHaveProperty("hookTrust");

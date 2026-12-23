@@ -1,5 +1,5 @@
 // @module-tag contract
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ServerMessage } from "@claude-ui/protocol";
@@ -269,18 +269,23 @@ describe("Pi adapter capabilities and launch", () => {
       } catch {}
       const adapter = createPiAdapter({ agentDir: join(tmpdir(), "pi-capabilities") });
       const attach = adapter.attachImage!;
-      expect(attach(png)).toEqual({ input: `'${png}' ` });
-      expect(attach(spaced)).toEqual({ input: `'${spaced.replaceAll("'", "'\\''")}' ` });
-      expect(attach(jpeg)).toEqual({ input: `'${jpeg}' ` });
-      expect(attach(gif)).toEqual({ input: `'${gif}' ` });
-      expect(attach(webp)).toEqual({ input: `'${webp}' ` });
+      const session = { sessionId: "s1", cliSessionId: "cli-1", uploadDir: dir };
+      // An older running Pi extension never sent the marker handshake: keep the quoted upload-path input.
+      expect(attach(png, { ...session, cliSessionId: "old" })).toEqual({ input: `'${png}' ` });
+      adapter.hooks.parse({ type: "session_start", reason: "startup", imageMarkers: true, sessionId: "cli-1", cwd: dir });
+      expect(attach(png, session)).toEqual({ input: "[Image #1] " });
+      expect(attach(spaced, session)).toEqual({ input: "[Image #2] " });
+      expect(attach(jpeg, session)).toEqual({ input: "[Image #3] " });
+      expect(attach(gif, session)).toEqual({ input: "[Image #4] " });
+      expect(attach(webp, session)).toEqual({ input: "[Image #5] " });
+      expect(adapter.findImage(dir, "cli-1", 1, undefined, { sessionId: "s1", uploadDir: dir })).toEqual({ path: realpathSync(png), root: realpathSync(dir) });
       for (const bad of [text, bmp, fake, large, linked]) {
-        expect(attach(bad), bad).toMatchObject({ code: "image_unsupported" });
-        expect("message" in attach(bad) && (attach(bad) as { message: string }).message).toMatch(/PNG, JPEG, GIF or WebP|image/i);
+        expect(attach(bad, session), bad).toMatchObject({ code: "image_unsupported" });
+        expect("message" in attach(bad, session) && (attach(bad, session) as { message: string }).message).toMatch(/PNG, JPEG, GIF or WebP|image/i);
       }
-      expect(attach(join(dir, "missing.png"))).toMatchObject({ code: "image_unsupported" });
-      expect(attach("relative.png")).toMatchObject({ code: "bad_request" });
-      expect(attach(join(dir, "line\nbreak.png"))).toMatchObject({ code: "bad_request" });
+      expect(attach(join(dir, "missing.png"), session)).toMatchObject({ code: "image_unsupported" });
+      expect(attach("relative.png", session)).toMatchObject({ code: "bad_request" });
+      expect(attach(join(dir, "line\nbreak.png"), session)).toMatchObject({ code: "bad_request" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -293,6 +298,8 @@ describe("Pi adapter capabilities and launch", () => {
       const sessionId = (out as { session: { id: string } }).session.id;
       const hookFile = join(f.stateDir, "hooks", `pi-${sessionId}.ts`);
       expect(readFileSync(hookFile, "utf8")).toContain(JSON.stringify(join(f.uploadRoot, sessionId)));
+      const cliSessionId = (out as { session: { cliSessionId: string } }).session.cliSessionId;
+      expect(f.manager.hook(sessionId, hookTokenOf(f, sessionId), { type: "session_start", reason: "startup", imageMarkers: true, sessionId: cliSessionId, cwd: f.cwd })).toBe("ok");
       const files = join(f.uploadRoot, sessionId, "u-AbCdEf");
       mkdirSync(files, { recursive: true });
       const png = join(files, "Screenshot 2026.png");
@@ -317,7 +324,9 @@ describe("Pi adapter capabilities and launch", () => {
         }
         expect(f.writes).toEqual([]);
         expect(f.manager.attachImage(sessionId, png)).toBeUndefined();
-        expect(f.writes.join("")).toBe(`'${png}' `);
+        expect(f.writes.join("")).toBe("[Image #1] ");
+        expect(f.manager.image(sessionId, 1)).toEqual({ path: realpathSync(png), root: realpathSync(join(f.uploadRoot, sessionId)) });
+        expect(f.manager.image(sessionId, 2)).toMatchObject({ code: "not_found" });
         // The extension file of a second Session names its own uploads folder, never the first's.
         const second = await f.manager.create({ cwd: f.cwd, name: "paste-2" });
         const secondId = (second as { session: { id: string } }).session.id;

@@ -387,6 +387,29 @@ describe("Codex rollouts, titles and holders", () => {
     expect(adapter.findImage(cwd, ID2, 1)).toBeUndefined();
   });
 
+  it("previews uploaded images for unsubmitted [Image #N] markers until the prompt is submitted", () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const uploadDir = temp("codex-uploads-");
+    const files = join(uploadDir, "u-AbCdEf");
+    mkdirSync(files, { recursive: true });
+    const png = join(files, "shot.png");
+    const png2 = join(files, "other.png");
+    writeFileSync(png, PNG_BYTES);
+    writeFileSync(png2, PNG_BYTES);
+    const adapter = createCodexAdapter({ codexHome: home });
+    const attach = adapter.attachImage!;
+    const ctx = { sessionId: "s1", cliSessionId: ID, cwd, uploadDir };
+    expect(attach(png, ctx)).toEqual({ input: `'${png}' ` });
+    expect(adapter.findImage(cwd, ID, 1, undefined, { sessionId: "s1", uploadDir })).toEqual({ path: realpathSync(png), root: realpathSync(uploadDir) });
+    expect(adapter.findImage(cwd, ID, 2, undefined, { sessionId: "s1", uploadDir })).toBeUndefined();
+    expect(attach(png2, ctx)).toEqual({ input: `'${png2}' ` });
+    expect(adapter.findImage(cwd, ID, 2, undefined, { sessionId: "s1", uploadDir })).toEqual({ path: realpathSync(png2), root: realpathSync(uploadDir) });
+    // Submitting clears the pending prompt: the rollout owns marker resolution from then on.
+    adapter.hooks.parse({ hook_event_name: "UserPromptSubmit", session_id: ID, cwd });
+    expect(adapter.findImage(cwd, ID, 1, undefined, { sessionId: "s1", uploadDir })).toBeUndefined();
+  });
+
   it("prepares an uploaded image path for Codex with shell quoting and refuses unsupported files", () => {
     const dir = temp("codex-attach-");
     const plain = join(dir, "shot.png");

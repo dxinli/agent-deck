@@ -256,16 +256,18 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  Reply TuiContextResult. Errors: `session_not_found` (unknown session, or external without `cwd`). */
   | { type: "tui.context"; sessionId: string; cwd?: string }
   /** The pasted image of one `[Image #N]` placeholder of a TUI Session's terminal: the Claude CLI's own paste file of this
-   *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), or for Codex the validated
-   *  `codex-clipboard-*` temp file named by the rollout's `<image name=[Image #N] path=...>` wrapper, served through
-   *  `/media`. `occurrence` (optional, 0-based) selects which `[Image #N]` marker of the conversation (in turn order) is
-   *  meant; absent picks the latest (older clients). Reply TuiImageResult. Errors: `session_not_found`, `not_found`,
-   *  `bad_request` (n/occurrence invalid). */
+   *  session and N (`<tmp>/claude-<uid>/<cwd slug>/<Claude Session ID>/images/<N>.<ext>`), for Codex the validated
+   *  `codex-clipboard-*` temp file named by the rollout's `<image name=[Image #N] path=...>` wrapper (or before the
+   *  rollout exists, the uploaded file pending for this prompt's marker), or for Pi the uploaded file recorded under N
+   *  in the Session's uploads folder, served through `/media`. `occurrence` (optional,
+   *  0-based) selects which `[Image #N]` marker of the conversation (in turn order) is meant; absent picks the latest
+   *  (older clients). Reply TuiImageResult. Errors: `session_not_found`, `not_found`, `bad_request` (n/occurrence invalid). */
   | { type: "tui.image"; sessionId: string; n: number; occurrence?: number }
   /** Attaches an uploaded image (the `fs.upload` path of this Session) to the running CLI prompt: the CLI adapter
-   *  validates the file and formats the reference (Codex shell-quotes the path), then the daemon writes it to the
-   *  session's terminal input. `path` must be a file inside this Session's own uploads folder (C9 allowlist). A failed
-   *  or unsupported attachment writes nothing, so the prompt text is unchanged. Reply `{}`. Errors: `session_not_found`,
+   *  validates the file and formats the reference (Codex shell-quotes the path; Pi writes an `[Image #N]` marker mapped
+   *  to the file), then the daemon writes it to the session's terminal input. `path` must be a file inside this Session's
+   *  own uploads folder (C9 allowlist). A failed or unsupported attachment writes nothing, so the prompt text is
+   *  unchanged. Reply `{}`. Errors: `session_not_found`,
    *  `bad_request`, `path_not_allowed`, `not_running`, `image_unsupported`, `pty_write_failed`, `input_backlog`. */
   | { type: "tui.imagePaste"; sessionId: string; path: string }
   /** One image payload a `tui.transcript` page left out (`omittedImage` / `omitMedia`): `partId` is the part, `index` the

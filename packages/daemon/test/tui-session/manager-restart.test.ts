@@ -247,6 +247,28 @@ describe("restart()", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
   });
 
+  it("keeps an exited row whose own tmux pane is still alive even when a live CLI holds its conversation", async () => {
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("list-sessions")) return { status: 0, stdout: "", stderr: "" };
+      if (argv.includes("display-message")) return { status: 0, stdout: `120 36 0 0 ${ROOT}\n`, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const s = setup({
+      run,
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => false,
+        heldByAny: async (_cwd, id) => id === A,
+      },
+    });
+    s.seed([meta()]);
+    await s.manager.start();
+    expect(s.manager.list().find((r) => r.id === ID)?.cliSessionId).toBe(A);
+    expect(s.rows()).toHaveLength(1);
+  });
+
   it("resumes the newest transcript, keeps the Session ID, clears the tombstone, and broadcasts idle at the prompt", async () => {
     const t = tmux();
     const s = setup({ run: t.run });

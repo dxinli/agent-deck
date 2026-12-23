@@ -1,15 +1,17 @@
 // Pi hooks (ADR-0014, docs/terminal-first/pi-cli-spike.md): Pi has no hook config or hook transport. The adapter writes
 // one small TypeScript extension per TUI Session (`<hooksDir>/pi-<sessionId>.ts`, 0600) and launches Pi with
 // `--extension <file>`. The extension observes Pi lifecycle events and POSTs compact payloads to the session's loopback
-// endpoint (the same URL/token shape as Claude/Codex). Its one input transform (GH-87) attaches an image path from THIS
-// Session's own uploads folder as Pi image content and leaves every other path/text untouched; it never edits Pi's
-// config, never registers commands or tools and never blocks other input. Every transport failure is swallowed. Pi has
-// no built-in permission prompt, so the normalized hook state has no Permission Card.
+// endpoint (the same URL/token shape as Claude/Codex). Its one input transform (GH-87) attaches a pasted image from THIS
+// Session's own uploads folder as Pi image content — a `[Image #N]` marker from the daemon's map or a quoted upload path
+// — and leaves every other path/text untouched; it never edits Pi's config, never registers commands or tools and never
+// blocks other input. Every transport failure is swallowed. Pi has no built-in permission prompt, so the normalized hook
+// state has no Permission Card.
 import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@claude-ui/protocol";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
 import { isObj } from "../pi-util.ts";
+import { PI_IMAGE_MAP_FILE } from "./pi-images.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXT_RE = /^pi-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.ts$/i;
@@ -72,7 +74,7 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "const str = (v, cap = 2000) => (typeof v === \"string\" ? (v.length > cap ? v.slice(0, cap) : v) : undefined);",
     "const num = (v) => (typeof v === \"number\" && Number.isFinite(v) ? v : undefined);",
     "const base = (ctx) => {",
-    "  const out = { sessionId: SID };",
+    "  const out = { sessionId: SID, imageMarkers: true };",
     "  try {",
     "    const sm = ctx && ctx.sessionManager;",
     "    if (!sm) return out;",
@@ -129,6 +131,7 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "const CONTROL_CHARS = /[\\x00-\\x1f\\x7f]/;",
     "const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);",
     "const UPLOAD_ROOT = typeof UPLOAD_DIR === \"string\" && UPLOAD_DIR ? resolvePath(UPLOAD_DIR) : null;",
+    `const IMAGE_MAP = UPLOAD_ROOT ? resolvePath(UPLOAD_ROOT, ${JSON.stringify(PI_IMAGE_MAP_FILE)}) : null;`,
     "const extOf = (p) => { const m = /\\.([^./\\\\]+)$/.exec(basename(p)); return m ? m[1].toLowerCase() : \"\"; };",
     "const inside = (file, root) => { const rel = relative(root, file); return rel !== \"\" && rel !== \"..\" && !rel.startsWith(\"..\" + sep) && !isAbsolute(rel); };",
     "const magicMatches = (ext, buf) => {",
@@ -216,6 +219,30 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "  out.sort((a, b) => a.start - b.start);",
     "  return out;",
     "};",
+    "const readImageMap = () => {",
+    "  if (!IMAGE_MAP) return {};",
+    "  try {",
+    "    const st = lstatSync(IMAGE_MAP);",
+    "    if (st.isSymbolicLink() || !st.isFile()) return {};",
+    "    const raw = JSON.parse(readFileSync(IMAGE_MAP, \"utf8\"));",
+    "    if (!raw || typeof raw !== \"object\" || Array.isArray(raw)) return {};",
+    "    const out = {};",
+    "    for (const [k, v] of Object.entries(raw)) if (/^[1-9][0-9]*$/.test(k) && typeof v === \"string\" && v) out[k] = v;",
+    "    return out;",
+    "  } catch { return {}; }",
+    "};",
+    "const findImageMarkers = (text, map, blocked) => {",
+    "  const out = [];",
+    "  const re = /\\[Image #([1-9][0-9]*)\\]/g;",
+    "  for (const m of text.matchAll(re)) {",
+    "    const start = m.index, end = start + m[0].length;",
+    "    if (blocked.some((r) => start < r.end && end > r.start)) continue;",
+    "    const value = map[m[1]];",
+    "    if (!value) continue;",
+    "    out.push({ start, end, value });",
+    "  }",
+    "  return out;",
+    "};",
     "export default function (pi) {",
     "  const summaries = new Map();",
     "  pi.on(\"input\", async (ev, ctx) => {",
@@ -230,11 +257,15 @@ export const piHookExtensionSource = (o: { sessionId: string; token: string; bas
     "    try {",
     "      if (!UPLOAD_ROOT || !ev || ev.source !== \"interactive\" || typeof ev.text !== \"string\" || !ev.text) return { action: \"continue\" };",
     "      const base = uploadBase();",
-    "      const candidates = findCandidates(ev.text, base);",
+    "      const pathCandidates = findCandidates(ev.text, base);",
+    "      const map = ev.text.includes(\"[Image #\") ? readImageMap() : {};",
+    "      const markerCandidates = findImageMarkers(ev.text, map, pathCandidates);",
+    "      const candidates = pathCandidates.concat(markerCandidates).sort((a, b) => a.start - b.start);",
     "      if (!candidates.length) return { action: \"continue\" };",
     "      if (!base) return fail(\"this Session's uploads folder is unavailable\");",
     "      const picked = [];",
     "      for (const w of candidates) {",
+    "        if (!isCandidate(w.value, base)) return fail(\"image file is no longer available: \" + basename(w.value));",
     "        const res = inspectUpload(w.value, base);",
     "        if (!res.ok) return fail(res.message);",
     "        picked.push({ w, res });",

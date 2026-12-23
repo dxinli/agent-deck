@@ -1838,6 +1838,13 @@ describe("terminal [Image #N] previews", () => {
     expect(thumb?.querySelector("img")?.getAttribute("src")).toBe("/media/x/1.png");
   });
 
+  it("shows a Pi pasted-image thumbnail through the same [Image #N] preview", async () => {
+    const c = fakeClient();
+    await hoverFirstImage(c, piPasteSession);
+    expect(c.sent()).toContainEqual({ type: "tui.image", sessionId: "tui-s1", n: 1, occurrence: 0 });
+    expect(el.querySelector<HTMLElement>('[data-testid="terminal-image-thumb"] img')?.getAttribute("src")).toBe("/media/x/1.png");
+  });
+
   it("asks for the hovered marker occurrence when two turns reuse [Image #1]", async () => {
     const c = fakeClient({ parts: [] }, undefined, undefined, {
       image: (m) => ({ url: `/media/x/${m.n}-${m.occurrence}.png`, mime: "image/png", size: 1, mtime: 1 }),

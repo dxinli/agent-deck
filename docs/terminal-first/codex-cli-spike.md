@@ -182,7 +182,7 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 - **带空格/特殊字符路径**：无引号路径含空格不会被识别（保持普通文本）；shell 风格的引号/转义有效——双引号 `"/tmp/a b/x.png"`、单引号 `'/tmp/a b/x.png'`、反斜杠转义、`file:///...` URL 都转为 `[Image #1]`；带 `'` / `"` 的路径经单引号转义（`'it'\''s.png'`）或双引号转义也可识别。适配器因此总是输出 POSIX 单引号转义的路径 token + 空格。
 - **多个图片**：依次输入两个路径（各自带尾随空格）得到 `[Image #1] [Image #2]`。注意 Codex 的 marker 编号按单条 prompt 从 `#1` 开始（两次独立提交的单图 prompt 都记录 `[Image #1]`），rollout 里不同 turn 复用同一编号；`tui.image` 已增加可选 `occurrence`（0-based，按对话回合顺序）并由终端 marker 在缓冲区中的同号出现次序解析，daemon 单测覆盖两回合复用 `#1` 的区分，缺省仍取最新以兼容旧客户端。
 - **非图片**：普通文本文件路径及内容是文本的伪装 `.png` 都保持文本输入，不出现 marker；适配器在写入终端前校验扩展名与 PNG/JPEG/GIF/WebP 文件头，失败返回 `image_unsupported` 且不写终端（prompt 文本不变）。
-- **预览**：对探测会话的真实 rollout 调用共享 `findCodexPromptImage(file, 1, ["/tmp"])` 返回 `{ path: "/tmp/codex-clipboard-…png", root: "/tmp" }`；rollout 尚未写入（未提交的输入行 marker）时无映射，`tui.image` 为 `not_found`，UI 不显示预览也不报错。
+- **预览**：对探测会话的真实 rollout 调用共享 `findCodexPromptImage(file, 1, ["/tmp"])` 返回 `{ path: "/tmp/codex-clipboard-…png", root: "/tmp" }`。rollout 尚未写入（未提交的输入行 marker）时原来无映射；现行实现由 daemon `attachImage` 暂存本次 prompt 的上传图（按 `[Image #N]` 顺序，提交 hook 或 rollout stamp 变化时清空），`tui.image` 在 Session uploads 内校验后返回预览，非法/缺失时仍为 `not_found`，UI 不显示预览也不报错。
 - **未验证（owner 手工）**：真实浏览器拖放/粘贴事件到完整 claude-ui daemon（含 `fs.upload` → `tui.imagePaste` 全链路与悬停缩略图）、真实模型回复（mock API 只验证到 rollout/请求 payload）。Web 端 drop 与 paste 共用同一 `fs.upload` + `tui.imagePaste` 路径（且都受 Session 上传目录 allowlist 限制），组件测试覆盖 paste 与 drop 两种事件。
 ## 8. 手工验证状态（spec GH-70 follow-ups，2026-12-22）
 

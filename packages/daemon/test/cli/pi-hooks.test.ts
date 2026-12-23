@@ -74,6 +74,7 @@ describe("Pi hook extension source", () => {
     }
     expect(src).toContain("newLeafId");
     expect(src).toContain("oldLeafId");
+    expect(src).toContain("imageMarkers: true");
     expect(src).not.toContain("registerCommand");
     expect(src).not.toContain("registerTool");
   });
@@ -185,6 +186,34 @@ describe("Pi per-session extension image attachment", () => {
     expect(apostrophe).toMatchObject({ action: "transform", text: "don't ok" });
     const adjacent = await ext.input({ type: "input", text: `don't${quotePath(u.file)}`, source: "interactive" }, inputEventCtx);
     expect(adjacent).toMatchObject({ action: "transform", text: "don't", images: [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }] });
+  });
+
+  it("transforms a [Image #N] marker through this Session's image map and leaves unknown markers as text", async () => {
+    const u = uploaded();
+    writeFileSync(join(u.uploadDir, ".pi-images.json"), JSON.stringify({ "1": u.file }));
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    const { ctx: inputEventCtx, notes, editor } = inputCtx();
+    const out = await ext.input({ type: "input", text: "look at [Image #1] please", source: "interactive" }, inputEventCtx);
+    expect(out).toEqual({ action: "transform", text: "look at please", images: [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }] });
+    const only = await ext.input({ type: "input", text: "[Image #1]", source: "interactive" }, inputEventCtx);
+    expect(only).toEqual({ action: "transform", text: "", images: [{ type: "image", data: PNG.toString("base64"), mimeType: "image/png" }] });
+    const unknown = await ext.input({ type: "input", text: "literal [Image #9]", source: "interactive" }, inputEventCtx);
+    expect(unknown).toEqual({ action: "continue" });
+    expect(notes).toEqual([]);
+    expect(editor).toEqual([]);
+  });
+
+  it("a marker whose mapped file is missing fails safely and restores the prompt", async () => {
+    const u = uploaded();
+    writeFileSync(join(u.uploadDir, ".pi-images.json"), JSON.stringify({ "2": u.file }));
+    unlinkSync(u.file);
+    const ext = await loadExtension({ uploadDir: u.uploadDir });
+    const { ctx: inputEventCtx, notes, editor } = inputCtx();
+    const text = "describe [Image #2]";
+    expect(await ext.input({ type: "input", text, source: "interactive" }, inputEventCtx)).toEqual({ action: "handled" });
+    expect(notes[0]).toMatchObject({ type: "error" });
+    expect(notes[0]!.message).toMatch(/no longer available: shot\.png/);
+    expect(editor).toEqual([text]);
   });
 
   it("leaves typed paths outside this Session's uploads, other Sessions and ordinary text as plain text", async () => {

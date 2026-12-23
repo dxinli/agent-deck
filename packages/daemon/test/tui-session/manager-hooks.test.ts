@@ -232,7 +232,7 @@ describe("hook-driven state", () => {
     s.broadcasts.length = 0;
     s.mgr.hook(id, token, payload("PermissionRequest", { tool_name: "Bash" }));
     const card = (s.broadcasts.find((m) => m.type === "permission") as { card: { cardId: string } }).card;
-    s.mgr.hook(id, token, payload("SessionEnd", { reason: "other" }));
+    s.mgr.hook(id, token, payload("SessionEnd", { session_id: String(s.row()["cliSessionId"]), reason: "other" }));
     expect(s.broadcasts).toContainEqual({ type: "permission.resolved", sessionId: id, cardId: card.cardId, decision: "timeout" });
     expect(s.broadcasts).toContainEqual(expect.objectContaining({ type: "tui.state", state: "exited" }));
     expect(s.mgr.list()[0]!.state).toBe("exited");
