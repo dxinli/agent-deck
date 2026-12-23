@@ -194,7 +194,7 @@ export interface PaneTabSlice {
   fileFocus: { ref: string; seq: number } | undefined;
   showFiles(owner?: string): void; openFileTab(path: string, owner?: string): void; openByPath(path: string): Promise<void>;
   focusFileTab(path: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
-  showKind(p: "files" | "graph", sid?: string): void; focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
+  showKind(p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid?: string): void; focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
   mainTab(p: PaneId): string | undefined;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
   folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;

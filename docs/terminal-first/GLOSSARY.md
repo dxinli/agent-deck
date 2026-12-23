@@ -1,6 +1,6 @@
 # 术语（GLOSSARY）
 
-> 状态：draft · 2026-12-16（SDK 会话已删除；TUI 是本 fork 唯一的 Session 形态）· 2026-12-18（新增多 CLI TUI Session，ADR-0012）· 2026-12-22（新增 Pi CLI，ADR-0014；GH-87..95 后续能力同步）
+> 状态：draft · 2026-12-16（SDK 会话已删除；TUI 是本 fork 唯一的 Session 形态）· 2026-12-18（新增多 CLI TUI Session，ADR-0012）· 2026-12-22（新增 Pi CLI，ADR-0014；GH-87..95 后续能力同步） · 2026-12-23（新增 Spec / Tickets / Artifacts，ADR-0016）
 > 上游通用术语见 `CONTEXT.md`；与 fork 不一致的以本文件为准。
 
 | 术语 | 定义 | 关联 |
@@ -24,6 +24,9 @@
 | **Permission Card** | 由 `PermissionRequest` hook 生成的网页审批卡；只读展示，不抢答，TUI 自己弹窗。Pi 没有内置审批弹窗（`permissionCard` 为 gap）；Pi 的 `Needs input` 来自扩展 UI 提示与项目信任弹窗。 | R5、ADR-0014 |
 | **Interactive Command** | 只在真实 Claude Code TUI 中提供的斜杠命令，例如 `/ship`、`/steward`；claude-ui 的 TUI Session 可以使用。 | C1、R3 |
 | **Shell Terminal** | 上游的纯 shell 终端实体，不是 Session；有自己的 PTY/Replay/输入，不与 TUI Session 混淆。 | R7 |
+| **Spec** | 一份功能需求的文档，由 Matt Pocock skills 的 `grill-with-docs` → `to-spec` 写成 `.scratch/<feature-slug>/spec.md`。与 CLI 私有的 plan mode 无关；UI 的 Spec pane 内部 id 仍为 `plan`。按 Project cwd 作用域，不按 Session 过滤，不跨 worktree 合并。 | ADR-0016 |
+| **Ticket** | `to-tickets` 产物中的一个垂直工作单元。存储遵循 `docs/agents/issue-tracker.md`：GitHub issue（`gh`，仓库由 `origin` 运行时解析）或 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`；frontier 为未完成、无未完成 blocker 且未 claim。 | ADR-0016 |
+| **Artifact** | HTML 发布物。Claude Artifact 与本地 `.scratch/**/*.html` 在 Artifacts pane 共存并标明来源；本地页只用现有 `fs.htmlPreview` 沙箱预览，不做云端存储。 | ADR-0016 |
 | **RingBuffer** | 有界的 Live Output 环形缓冲；按换行/ESC 边界裁剪，供 Replay。 | C7、DESIGN §8 |
 | **Backpressure** | 慢客户端/慢 PTY 时的丢弃与重试策略；不得阻塞会话。 | C7、DESIGN §8 |
 | **Session State** | 基态 `running` / `needs_input` / `idle` / `exited`；由进程与 hooks 推导。`running` 表示一个回合正在跑；CLI 停在 prompt（含刚启动、`/clear` 后）是 `idle`。`attached`（有订阅者）是叠加的徽标，不参与状态机。 | R1、R13 |

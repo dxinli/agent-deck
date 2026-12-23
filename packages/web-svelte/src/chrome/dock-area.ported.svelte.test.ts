@@ -108,11 +108,11 @@ it("a menu closed without a move does not send the focus to the tab of an earlie
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-it("GH-395 GH-396 the area menu offers Move Plan to main area only while Plan is the active pane, not with Changes active", async () => {
+it("GH-395 GH-396 the area menu offers Move Spec to main area only while Spec is the active pane, not with Changes active", async () => {
   const { fns, render } = h("side", { panes: ["changes", "plan"] as PaneId[], active: "plan" });
   await render();
   doc("dock-menu-side").click(); await settle();
-  expect(doc("dock-move-main").textContent).toBe("Move Plan to main area");
+  expect(doc("dock-move-main").textContent).toBe("Move Spec to main area");
   doc("dock-move-main").click(); await settle();
   expect(fns.onMove).toHaveBeenCalledWith("plan", "main");
   const changes = h("side", { panes: ["changes", "files"] as PaneId[], active: "changes" });

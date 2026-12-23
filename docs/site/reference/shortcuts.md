@@ -100,7 +100,9 @@ These commands are in the [command palette](../features/palette) and show as **N
 - Split down
 - Focus previous split
 - Join splits
-- Show plan
+- Show spec
+- Show tickets
+- Show artifacts
 - Rollback
 - New branch
 - Checkout

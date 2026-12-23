@@ -126,12 +126,24 @@ The one repository of a project that the Changes and Git graph panes show, picke
 _Avoid_: active repository, current repo
 
 **Branch source**:
-Where a new worktree's branch comes from: a Ticket (new branch named from it), an existing Branch (local or remote, checked out as is) or a free Name (new branch). The three tabs of the Create worktree modal.
+Where a new worktree's branch comes from: a Jira ticket (new branch named from it), an existing Branch (local or remote, checked out as is) or a free Name (new branch). The three tabs of the Create worktree modal.
 _Avoid_: worktree type, origin
 
-**Ticket**:
-A Jira work item a new worktree's branch is named from.
+**Jira ticket**:
+A Jira work item a new worktree's branch is named from. A Jira ticket in the Create worktree modal is not a skill **Ticket**.
 _Avoid_: issue, work item, story
+
+**Spec**:
+The requirements document of one feature, written by Matt Pocock's `grill-with-docs` → `to-spec` skills as `.scratch/<feature-slug>/spec.md` in the Project's checkout. It is CLI-agnostic: the Daemon reads the file, never a CLI's private plan mode or transcript. The **Spec** pane (internal pane id `plan`) is this document, not the CLI's plan mode; the terms `plan mode` and `ExitPlanMode` keep their CLI meaning. Scoped to the Project cwd, not to a Session and not merged across worktrees.
+_Avoid_: Plan pane, PRD, design doc, CLI plan mode
+
+**Ticket**:
+One vertical work unit from Matt Pocock's `to-tickets` skill, implemented by `implement-spec`. Storage follows the Project's issue tracker (`docs/agents/issue-tracker.md`): GitHub issues via `gh` when available, otherwise `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, one file per ticket. A `.scratch` ticket has `Status:`, `Blocked by:` and acceptance `- [ ]` checkboxes; comments are appended under `## Comments`. The tracker is configuration, not code: the GitHub repository is resolved from `origin` at runtime. A **frontier** ticket is open, unblocked and unclaimed. Scoped to the Project cwd; a worktree sees its own checkout.
+_Avoid_: issue (for a skill Ticket), task, backlog item, work item
+
+**Artifact**:
+An HTML deliverable published alongside a Spec. Claude Artifacts and local `.scratch/**/*.html` pages coexist in the **Artifacts** pane and are labelled with their source. Local pages are previewed through the existing `fs.htmlPreview` sandbox (allowlist and symlink checks, 16 MiB cap); there is no cloud store and no separate preview request. Scoped to the Project cwd.
+_Avoid_: preview, mockup, dashboard (when it means an HTML page)
 
 **Created branch**:
 A branch claude-ui created for a new worktree, marked `branch.<name>.claudeUiCreated = true` in git config (ADR 0005). Deleting the worktree deletes it; any other branch stays unless the user asks.

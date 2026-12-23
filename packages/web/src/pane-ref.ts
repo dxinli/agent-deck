@@ -1,13 +1,13 @@
 // Pane refs (GH-395/396, docs/spec.md "Titlebar tabs"): strip/tab ids of non-session panes, `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
 import { t } from "./i18n.ts";
 import { type AddonPaneId, isAddonPane, paneLabel } from "./layout.ts";
-export type BuiltinKind = "plan" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts";
+export type BuiltinKind = "plan" | "tickets" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts";
 /** An addon pane (GH-516): the kind is its pane id, `addon:<name>:<view>`; the ref is `addon:<name>:<view>:<session uuid>`. */
 export type PaneKind = BuiltinKind | AddonPaneId; // "file" (GH-399): one file as a tab, `file:<uuid>:<absolute path>`; "artifact" (GH-400): `artifact:<uuid>:<part id>`
 export type PaneRef = { kind: PaneKind; owner: string; /** Kind "file". */ path?: string; /** Kind "artifact": the Artifact publish part. */ part?: string };
 
 // Lowercase only, like the session ids the daemon makes: tabs compare ids as exact strings, so one session has one ref.
-const REF = /^(plan|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
+const REF = /^(plan|tickets|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
 // The path may hold colons (`C:\\a`), so it is everything after the owner.
 const FILE_REF = /^file:([0-9a-f-]{36}|@[^:]+):([\s\S]+)$/;
 const ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
@@ -42,6 +42,9 @@ export const KIND_LABEL: Record<BuiltinKind, string> = {
   get plan() {
     return t("app.layout.pane.plan");
   },
+  get tickets() {
+    return t("app.layout.pane.tickets");
+  },
   get files() {
     return t("app.layout.pane.files");
   },
@@ -62,7 +65,7 @@ export const KIND_LABEL: Record<BuiltinKind, string> = {
   },
 };
 /** Kinds whose identity is the owner's folder (design §1.3): one tab per project folder. */
-export const PER_CWD: readonly PaneKind[] = ["files", "graph", "terminal"];
+export const PER_CWD: readonly PaneKind[] = ["files", "graph", "terminal", "plan", "tickets", "artifacts"];
 /** What "already open" compares: `<kind>@<cwd>` for per-folder kinds with a known cwd, else the ref. */
 export function identityOf(ref: string, cwdOf: (owner: string) => string | undefined): string {
   const r = parseRef(ref);

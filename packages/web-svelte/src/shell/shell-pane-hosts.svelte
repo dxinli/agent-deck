@@ -143,6 +143,42 @@
     {/if}
   </div>
 
+  <!-- Spec -->
+  {#if areaOf(pn.layout, "plan") !== "main"}
+    <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
+      {#await import("@/work/spec-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const SpecPanel = m.default}
+        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} />
+      {/await}
+    </div>
+  {/if}
+
+  <!-- Tickets -->
+  {#if areaOf(pn.layout, "tickets") !== "main"}
+    <div class={pn.shows("tickets") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.tickets)}>
+      {#await import("@/work/tickets-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const TicketsPanel = m.default}
+        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} />
+      {/await}
+    </div>
+  {/if}
+
+  <!-- Artifacts -->
+  {#if areaOf(pn.layout, "artifacts") !== "main"}
+    <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
+      {#await import("@/work/artifacts-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const ArtifactsPanel = m.default}
+        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} />
+      {/await}
+    </div>
+  {/if}
+
   <!-- Addon panes -->
   {#each pn.addonPanes as id (id)}
     {@const v = addonViewOf(enabledAddons(app.addons.addons.addons), id)}

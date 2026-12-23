@@ -1,7 +1,7 @@
 // Pane layout per browser (docs/spec.md "Layout"): which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
 import { t } from "./i18n.ts";
 
-export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "artifacts";
+export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts";
 /** `addon:<addon name>:<view id>` (GH-516): a pane view an addon declares. */
 export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
@@ -12,7 +12,7 @@ export type Area = DockArea | "main";
 export type Layout = { side: DockSide; areas: Record<Area, PaneId[]> };
 
 /** Also the order of the narrow pane switcher. */
-export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "artifacts"];
+export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"];
 export const PANE_LABEL: Record<BuiltinPaneId, string> = {
   get changes() {
     return t("app.layout.pane.changes");
@@ -28,6 +28,9 @@ export const PANE_LABEL: Record<BuiltinPaneId, string> = {
   },
   get plan() {
     return t("app.layout.pane.plan");
+  },
+  get tickets() {
+    return t("app.layout.pane.tickets");
   },
   get artifacts() {
     return t("app.layout.pane.artifacts");
@@ -61,9 +64,9 @@ export const HOME_LABEL: Record<Area, string> = {
     return t("app.layout.area.main");
   },
 };
-export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "artifacts"], bottom: ["terminal"], main: [] } };
+export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "tickets", "artifacts"], bottom: ["terminal"], main: [] } };
 /** Panes that may have the main area as their home (Changes never). */
-export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "artifacts", "files", "graph", "terminal"];
+export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "tickets", "artifacts", "files", "graph", "terminal"];
 export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
 
 const LAYOUT_KEY = "claude-ui.layout";

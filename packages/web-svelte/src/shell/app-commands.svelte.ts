@@ -263,7 +263,7 @@ export function createCmds(app: App): CmdsSlice {
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      homes: { files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome },
+      homes: { files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome, plan: areaOf(layout, "plan"), tickets: areaOf(layout, "tickets"), artifacts: areaOf(layout, "artifacts") },
       moveKind: (p, to) => void docks.move(p, to),
       focusPrompt: (id?: string) => {
         const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;

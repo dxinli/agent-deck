@@ -9,6 +9,7 @@
   import PuzzleIcon from "@lucide/svelte/icons/puzzle";
   import SquarePenIcon from "@lucide/svelte/icons/square-pen";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
+  import TicketsIcon from "@lucide/svelte/icons/tickets";
   import type { PaneKind } from "@web/pane-ref.ts";
   import type { TabStatus } from "@web/tab-status.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
@@ -27,6 +28,8 @@
   <LayoutGridIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "plan"}
   <ListTodoIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
+{:else if kind === "tickets"}
+  <TicketsIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "files"}
   <FolderIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "graph"}
