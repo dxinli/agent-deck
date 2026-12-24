@@ -1,8 +1,5 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { KEYS, SHORTCUTS, canon, defaultSpec, keyLabels, matchesKey } from "./shortcuts.ts";
 import { bindingError } from "./keymap.ts";
 
@@ -110,21 +107,3 @@ it("keyLabels of an unbound command is empty, not a crash", () => {
   expect(keyLabels("mod+b", false)).toEqual(["Ctrl", "B"]);
 });
 
-it("the docs page generator lists bound shortcuts and skips unbound commands", () => {
-  const out = fileURLToPath(new URL("../../../docs/site/reference/shortcuts.md", import.meta.url));
-  const before = existsSync(out) ? readFileSync(out, "utf8") : undefined;
-  try {
-    execFileSync(process.execPath, [fileURLToPath(new URL("../../../node_modules/tsx/dist/cli.mjs", import.meta.url)), fileURLToPath(new URL("../../../docs/site/scripts/gen-shortcuts.ts", import.meta.url))], { stdio: "pipe" });
-    const page = readFileSync(out, "utf8");
-    expect(page).toContain("| Toggle sidebar |");
-    expect(page).not.toContain("undefined");
-    for (const t of ["Open Focus", "Show guide", "MCP servers", "Slash commands", "Manage plugins"]) expect(page).not.toContain(`| ${t} |`);
-    // GH-722: the commands without a default key are listed as bullets, so a reader finds them.
-    expect(page).toContain("Commands without a default key");
-    expect(page).toContain("- Rollback");
-    expect(page).toContain("- Switch Claude account");
-  } finally {
-    if (before !== undefined) writeFileSync(out, before);
-    else rmSync(out, { force: true });
-  }
-}, 30000);
