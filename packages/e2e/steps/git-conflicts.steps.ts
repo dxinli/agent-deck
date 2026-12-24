@@ -57,7 +57,7 @@ Then("the conflict banner and its buttons are inside the viewport", async ({ pag
 });
 
 When("I click {string} in the conflict banner", async ({ page }, name: string) => {
-  const id = { Continue: "conflict-continue", "Mark resolved": "conflict-continue", Abort: "conflict-abort", "Resolve with Claude": "conflict-resolve" }[name];
+  const id = { Continue: "conflict-continue", "Mark resolved": "conflict-continue", Abort: "conflict-abort", "Resolve with CLI": "conflict-resolve" }[name];
   await page.getByTestId(id!).click();
 });
 

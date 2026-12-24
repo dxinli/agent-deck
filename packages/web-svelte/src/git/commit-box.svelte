@@ -170,7 +170,7 @@
       },
     );
   };
-  const generateLabel = $derived(t("files.changes.generateWith", { engine: "Claude" }));
+  const generateLabel = $derived(t("files.changes.generate"));
   const all = $derived(rows.length > 0 && rows.every((r) => checked.has(r.path)));
   const some = $derived(rows.some((r) => checked.has(r.path)));
   const box = "size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring";

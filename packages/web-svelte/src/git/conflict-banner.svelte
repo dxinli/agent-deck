@@ -1,6 +1,6 @@
 <script lang="ts">
   // Conflict banner of the Changes tab: an unfinished merge, rebase, cherry-pick, revert or am, or unmerged files
-  // alone. Shows the conflicted files; Resolve with Claude fills the prompt box (never sends), Continue and Abort run in the daemon.
+  // alone. Shows the conflicted files; Resolve with CLI fills the prompt box (never sends), Continue and Abort run in the daemon.
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";
   import type { GitOperation } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
@@ -14,7 +14,7 @@
 
   type Client = ReturnType<typeof connect>;
   const SHOWN = 10;
-  /** The prompt "Resolve with Claude" inserts: the conflicted files (at most 50) and what Claude must not do. */
+  /** The prompt "Resolve with CLI" inserts: the conflicted files (at most 50) and what the CLI must not do. */
   const PROMPT_FILES = 50;
 
   type Props = {
@@ -80,7 +80,7 @@
   <div class="flex flex-wrap items-center gap-2">
     {#if conflicted.length > 0 && onResolve}
       <Button size="sm" variant="outline" class={btn} disabled={busy} onclick={resolve} data-testid="conflict-resolve">
-        {t("files.changes.resolveWithClaude")}
+        {t("files.changes.resolveWithCli")}
       </Button>
     {/if}
     <div class="ml-auto flex items-center gap-2">

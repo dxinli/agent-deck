@@ -34,7 +34,7 @@ it("names the operation, lists the conflicted files (10, then +n more) and opens
   expect(m.onOpen).toHaveBeenCalledWith("/p/d/f0.ts");
 });
 
-it("Resolve with Claude hands over the prompt with the files and sends nothing", async () => {
+it("Resolve with CLI hands over the prompt with the files and sends nothing", async () => {
   const m = await setup({ kind: "merge", conflicted: ["a.ts", "b.ts"] });
   await click(q("conflict-resolve"));
   expect(m.sent).toEqual([]);

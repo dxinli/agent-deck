@@ -107,7 +107,7 @@
     onSend?: (text: string) => void;
     /** After a commit: files changed on disk's git state (the file tree marks). */
     onGitWrite?: () => void;
-    /** "Resolve with Claude": gets the prompt to put into the session's prompt box (never sent). Absent: no button. */
+    /** "Resolve with CLI": gets the prompt to put into the session's prompt box (never sent). Absent: no button. */
     onResolve?: (prompt: string) => void;
     /** The project folder (key of the per-project commit message instruction). */
     project?: string;

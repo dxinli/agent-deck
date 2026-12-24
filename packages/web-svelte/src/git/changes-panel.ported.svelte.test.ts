@@ -817,7 +817,7 @@ it("GH-360 reveal switches to Uncommitted and selects the file (narrow: opens it
 });
 
 it("AC3: emptyText replaces the session empty message; git modes keep theirs", async () => {
-  const text = "No changes yet. Claude's edits appear here.";
+  const text = "No changes yet. Edits appear here.";
   root.render(ChangesPanel, { client: fakeClient({}), view: view([]), cwd: "/p", onOpen: () => {}, sessionId: "new", emptyText: text }); await settle();
   await flush();
   expect(squash(el.querySelector("[data-testid=changes-empty]")!.textContent)).toBe(squash(text));

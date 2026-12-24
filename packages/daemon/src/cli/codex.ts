@@ -700,13 +700,13 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       if (!ver) {
         return {
           code: "codex_version_unsupported",
-          message: `Could not determine the Codex CLI version. codex-ui requires codex-cli >= ${CODEX_MIN_VERSION} with hooks stable and enabled.`,
+          message: `Could not determine the Codex CLI version. agent-deck requires codex-cli >= ${CODEX_MIN_VERSION} with hooks stable and enabled.`,
         };
       }
       if (!meetsCodexBaseline(ver)) {
         return {
           code: "codex_version_unsupported",
-          message: `Codex CLI ${ver} is not supported. codex-ui requires codex-cli >= ${CODEX_MIN_VERSION} with hooks stable and enabled; upgrade Codex CLI and try again.`,
+          message: `Codex CLI ${ver} is not supported. agent-deck requires codex-cli >= ${CODEX_MIN_VERSION} with hooks stable and enabled; upgrade Codex CLI and try again.`,
         };
       }
       let res: CliVersionRun;

@@ -141,7 +141,7 @@ it.each(claudeProjects)("a Claude project ($name) keeps the Claude commit messag
   const input = q<HTMLInputElement>("project-commit-model-input")!;
   expect(input.placeholder).toBe("Global (haiku)");
   const row = q("project-commit-model")!;
-  expect(row.textContent).toContain("Commit message Claude model");
+  expect(row.textContent).toContain("Commit message model");
   expect(row.textContent).toContain("Claude model alias or id used by Generate in this project.");
 });
 

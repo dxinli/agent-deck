@@ -104,7 +104,7 @@ it("lists project pages, previews .scratch HTML in a sandboxed iframe and warns 
   await mount(c.client);
 
   expect(all("scratch-artifact-row").map((row) => row.dataset.artifactPath)).toEqual(scratchPages.map((p) => p.path));
-  expect(q("artifacts-panel")!.textContent).toContain("Show a session to see its Claude artifacts.");
+  expect(q("artifacts-panel")!.textContent).toContain("Show a session to see its artifacts.");
 
   all("scratch-artifact-row")[0]!.click();
   await settle();
