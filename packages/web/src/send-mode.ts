@@ -1,4 +1,4 @@
-// What Enter does while Claude works (docs/spec.md "Queued messages"): steer the running turn or queue the message. Per browser, like the other Settings.
+// What Enter does while Claude works: steer the running turn or queue the message. Per browser, like the other Settings.
 import { t } from "./i18n.ts";
 
 export type SendMode = "steer" | "queue";

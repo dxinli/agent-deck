@@ -1,4 +1,4 @@
-// Remote operations of the Graph tab (docs/spec.md "Layout", Graph tab; wire `git.fetch`, later `git.push`/`git.pull`):
+// Remote operations of the Graph tab (Graph tab; wire `git.fetch`, later `git.push`/`git.pull`):
 // started by a click, so the repository's hooks run like in a terminal; they never prompt for credentials.
 import { isAbsolute, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -174,7 +174,7 @@ export async function gitFetch(cwd: string, o: RemoteOptions & { defaultRemote?:
   });
 }
 
-// ---- Branch menu: push, force push, pull (docs/spec.md "Layout", Graph tab) ----
+// ---- Branch menu: push, force push, pull (Graph tab) ----
 
 const hex = (h: unknown): h is string => isHash(h);
 /** Only local branches: a push or pull never acts on HEAD, a sha, a tag or a remote branch. */
@@ -347,7 +347,7 @@ async function writeOp(cwd: string, o: Write, verb: "push" | "pull"): Promise<Re
 export const gitPush = (cwd: string, o: Write) => writeOp(cwd, o, "push");
 export const gitPull = (cwd: string, o: Omit<Write, "lease">) => writeOp(cwd, o, "pull");
 
-// ---- Tags: Remove Tag on remotes (docs/spec.md "Layout", Graph tab; wire `git.tagRemote`, `git.tagDelete`) ----
+// ---- Tags: Remove Tag on remotes (Graph tab; wire `git.tagRemote`, `git.tagDelete`) ----
 
 const MAX_TAG_NAME = 255;
 /** A tag name git accepts as `refs/tags/<name>`, else `bad_request`. */

@@ -1,4 +1,4 @@
-// Drag a tab onto the session area (GH-356, docs/spec.md "Split view"): an overlay shows what the drop does; native capture listeners, because xterm and previews inside the area swallow React's drag events (same reason as `useAreaDrop`).
+// Drag a tab onto the session area (GH-356): an overlay shows what the drop does; native capture listeners, because xterm and previews inside the area swallow React's drag events (same reason as `useAreaDrop`).
 import { TAB_DRAG_TYPE, draggedTab } from "./tab-status.ts";
 import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "./dock-drag.ts";
 import { isPaneId, type PaneId } from "./layout.ts";

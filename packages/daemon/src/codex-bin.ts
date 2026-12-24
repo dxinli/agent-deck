@@ -1,5 +1,5 @@
 // Where the Codex CLI comes from (spec GH-47, spike): the user's own `codex` on PATH (or CODEX_UI_CODEX_BIN overriding
-// it). codex-ui never bundles or installs a CLI.
+// it). agent-deck never bundles or installs a CLI.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 

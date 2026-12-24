@@ -1,4 +1,4 @@
-// The side bundle (docs/spec.md "Sides"): the hub assembles, per target (linux-x64, linux-arm64 with glibc; darwin-x64, darwin-arm64 for SSH hosts), one tar with
+// The side bundle: the hub assembles, per target (linux-x64, linux-arm64 with glibc; darwin-x64, darwin-arm64 for SSH hosts), one tar with
 // everything the side runs on, so the container needs no Node.js, npm, network or build tools. Parts, each fetched from its
 // official source and checked before any use (also when cached): the Node.js runtime (nodejs.org, pinned version and SHA-256 from
 // its SHASUMS256.txt) and node-pty with its N-API prebuilds (npm registry, pinned sha512 integrity). The side JS is this build's

@@ -1,4 +1,4 @@
-// WebSocket wire protocol (docs/spec.md "Wire protocol"). JSON, one message per frame. TUI-only (ADR-0011):
+// WebSocket wire protocol. JSON, one message per frame. TUI-only (ADR-0011):
 // a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
 import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
@@ -87,7 +87,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.htmlPreview"; path: string; cwd: string }
   // images: data URLs (`data:image/png;base64,...`); png, jpeg, gif, webp. Reply `{}`; `{ local: true }` (PromptResult) when the Engine ran the text as its own command (OpenCode `/compact`, `/undo`, `/redo`, `/clear`): no `user_text` echo follows, the client drops its pending bubble. `/undo` also sets `draft`: the undone prompt, which the client puts back into the prompt box.
   // once: a repeat with the same key on the same session is not sent again; it gets the first one's reply or error (a retry after a lost reply). Ignored by an older daemon.
-  // cold (docs/spec.md "Quick compact" › "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
+  // cold (› "Cold cache"): absent = no check. "check" (the prompt box): by the setting `sessions.coldCacheCompact` an eligible prompt is held back and the reply carries `cold` (Ask), compacts in place first (Always) or goes as is (Never, not eligible). "compact": the user picked Compact and send. "send": the user picked Send. The reply of "check"/"compact" carries `compacted` when a compact ran or was refused; a refused or failed compact never loses the prompt.
   | { type: "fs.upload"; name: string; data: string; cwd?: string; sessionId?: string; draft?: string }
   /** Stops the running turn; a no-op while idle. */
   | { type: "session.list"; since?: string }
@@ -115,7 +115,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
-  /** Reply `{settings}` (docs/spec.md "Settings"). */
+  /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
   | { type: "settings.set"; patch: SettingsPatch }
@@ -139,9 +139,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "jira.test"; project?: ProjectRef }
   /** Ticket tab: no `text` = the Ticket filter's tickets (`settings.jira.jql`, default my open ones; 20); a key or ticket URL = that ticket; other text = summary search (inside the Ticket filter when set). `project`: as `jira.test`. Reply JiraSearchResult; errors as `jira.test`. */
   | { type: "jira.search"; text?: string; project?: ProjectRef }
-  /** Performance data of this daemon (docs/spec.md "Performance monitor"); reply PerfReport. */
+  /** Performance data of this daemon; reply PerfReport. */
   | { type: "perf.report" }
-  /** First-send timings of this browser (docs/spec.md "Performance monitor"): ms since send pressed, per mark; reply {}. Ignored while the monitor is off. */
+  /** First-send timings of this browser: ms since send pressed, per mark; reply {}. Ignored while the monitor is off. */
   | { type: "perf.client"; marks: Partial<Record<PerfClientMark, number>> }
   /** Empties the performance store; reply {}. */
   | { type: "perf.clear" }
@@ -162,13 +162,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** "Start with Agent Deck" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
   | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
   | { type: "fs.search"; cwd: string; query: string }
-  /** Find in files (docs/spec.md "Wire protocol"): git grep over the cwd's files, one reply FsGrepResult. A new one on the connection cancels the running one; a blank query only cancels. `includeIgnored` undefined: false in a git repository, true elsewhere. */
+  /** Find in files: git grep over the cwd's files, one reply FsGrepResult. A new one on the connection cancels the running one; a blank query only cancels. `includeIgnored` undefined: false in a git repository, true elsewhere. */
   | { type: "fs.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }
-  /** Replace in files (docs/spec.md "Editor"): rewrites the listed match lines of files under `cwd`. `dryRun`: nothing is written, the reply has each line's new text. Apply: `mtime`/`size` from the dry run are required; a file that differs is skipped `changed`. */
+  /** Replace in files: rewrites the listed match lines of files under `cwd`. `dryRun`: nothing is written, the reply has each line's new text. Apply: `mtime`/`size` from the dry run are required; a file that differs is skipped `changed`. */
   | { type: "fs.replace"; cwd: string; query: string; regex?: boolean; replace: string; dryRun?: boolean; files: { path: string; lines: number[]; mtime?: number; size?: number }[] }
   /** Undo of one applied replace (`FsReplaceResult.undoId`); `unsaved`: relative paths left alone (unsaved editor tabs). */
   | { type: "fs.replaceUndo"; cwd: string; id: string; unsaved?: string[] }
-  /** Content search (docs/spec.md "Wire protocol"): streams `sessions.search.result`, then the reply SessionsSearchResult. A new search on the connection cancels the running one; a query under MIN_SEARCH_CHARS only cancels. */
+  /** Content search: streams `sessions.search.result`, then the reply SessionsSearchResult. A new search on the connection cancels the running one; a query under MIN_SEARCH_CHARS only cancels. */
   | { type: "sessions.search"; query: string; cwd?: string }
   /** Liveness probe: answered with `{}` by the daemon itself (never routed to a side). The page sends it after waking to find a zombie socket. */
   /** `note`: why the page's previous socket went down (close code, probe timeout), sent once after a reconnect; the daemon logs it. */
@@ -185,10 +185,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "fs.openExternal"; path: string; cwd: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Text files only; `mtime` (ms) identifies the disk version. */
   | { type: "fs.read"; path: string }
-  /** A file or folder outside the allowlisted roots (docs/spec.md "Security", GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
+  /** A file or folder outside the allowlisted roots (GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
   | { type: "fs.outside"; path: string; grant?: true }
-  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). */
-  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection (docs/spec.md "Security"). With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
+  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. */
+  /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
   | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true; sessionId?: string }
   /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. Reply MediaReadResult. */
   | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
@@ -196,7 +196,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
   /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
   | { type: "fs.write"; path: string; content: string; baseMtime?: number }
-  /** Local history of a file (docs/spec.md "Local history"; `path` must be inside the roots, else `path_not_allowed`). Reply HistoryListResult, newest first. */
+  /** Local history of a file (`path` must be inside the roots, else `path_not_allowed`). Reply HistoryListResult, newest first. */
   | { type: "history.list"; path: string }
   /** Content of one entry (`not_found` for an unknown id). Reply `{ content }`. */
   | { type: "history.read"; path: string; id: string }
@@ -274,16 +274,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.terminal.input"; terminalId: string; data: string }
   | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
   | { type: "machine.terminal.close"; terminalId: string }
-  /** TUI Session mode (docs/terminal-first DESIGN §4): creates a tmux-hosted Claude Code TUI session in `cwd` (an allowlisted
-   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh Claude Session ID) or omitted; "last" is
-   * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
-   * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
+  /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
+   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
+   * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
+   * new TUI Session ("Continue in TUI" of an external terminal conversation), refused while another live CLI holds it
    * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
    * A resumed conversation's title is derived from its own transcript (read-only); only `tui.rename` marks a title as
-   * user-set. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the kind flips
-   * to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
-   * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
-   * lifecycle action on the same source is `busy`.
+   * user-set. A concurrent lifecycle action on the same source is `busy`.
    * The daemon allocates a Session ID and tmux session `adeck_<sessionId>`, starts `claude` in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
@@ -324,13 +321,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
-  /** Continues a terminal conversation in the SDK (GH-17/GH-22): `sessionId` is a agent-deck TUI Session ID or an external
-   *  terminal conversation's Claude Session ID. The terminal must have exited (`not_exited` while a agent-deck session
-   *  runs) and no live terminal CLI may hold the transcript (`terminal_running`); the resumable target follows the Resume
-   *  probe rules, else `no_transcript`. The daemon persists the Session kind `sdk` BEFORE it removes a terminal record,
-   *  carries a user title through the SDK rename, and broadcasts `sessions.changed` (with `handoff: { from, to }` for a
-   *  agent-deck record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
-   *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
+  /** Reads the transcript of a terminal conversation (a TUI Session ID, or an external terminal conversation's session
+   *  id with `cwd`): the read-only Transcript panel pages through its parts with `before` / `limit`. Reply
+   *  TuiTranscriptResult. Errors: `session_not_found`, `cwd_not_allowed`, `no_transcript`. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
   /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
    *  without sending transcript parts (`cwd` addresses an external terminal conversation, like `tui.transcript`).
@@ -363,9 +356,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.status"; cwd: string; exact?: true }
   /** The refs stamp of `cwd`'s repository (as `GitStatus.refs`), from file stats only (no git process, never waits for a graph read). Reply GitRefsResult. */
   | { type: "git.refs"; cwd: string; exact?: true }
-  /** Repository list of `cwd` (docs/spec.md "git.repos"): own repository, nested repositories and submodules found as VS Code finds them (Settings › Git), file system only (no git process). `openFiles`: absolute paths of open editor tabs (at most 50). `fresh`: skip the 10 s cache. Reply GitReposResult. */
+  /** Repository list of `cwd`: own repository, nested repositories and submodules found as VS Code finds them (Settings › Git), file system only (no git process). `openFiles`: absolute paths of open editor tabs (at most 50). `fresh`: skip the 10 s cache. Reply GitReposResult. */
   | { type: "git.repos"; cwd: string; openFiles?: string[]; fresh?: true }
-  /** Commit graph page (docs/spec.md "Layout"): `skip` commits already loaded; `ref` a full ref name (refs/heads/… or refs/remotes/…) or `HEAD`, else all refs; `author`/`text` case-insensitive substrings; `fresh`: skip the daemon's page and branch caches (the Refresh button). Reply GitLogResult. */
+  /** Commit graph page: `skip` commits already loaded; `ref` a full ref name (refs/heads/… or refs/remotes/…) or `HEAD`, else all refs; `author`/`text` case-insensitive substrings; `fresh`: skip the daemon's page and branch caches (the Refresh button). Reply GitLogResult. */
   | { type: "git.log"; cwd: string; skip?: number; limit?: number; ref?: string; author?: string; text?: string; fresh?: boolean; exact?: true; /** Timeline (GH-565): `path` relative to the top; only the commits touching that file (`HEAD --follow`, no `ref`, no `branches` in the reply). */ path?: string }
   /** Reply GitCommitResult. */
   | { type: "git.commit"; cwd: string; hash: string; exact?: true }
@@ -373,11 +366,11 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.fileAt"; cwd: string; hash: string; path: string; exact?: true }
   /** Annotate (GH-564): `git blame` of the working-tree file (`path` relative to the repository top), so uncommitted lines come back `null`. Reply GitBlameResult. `too_large` (with `size`) over the editor read limit (2 MiB), `not_found`, `not_a_file`, `cwd_not_allowed`, `bad_request` bad path. */
   | { type: "git.blame"; cwd: string; path: string; exact?: true }
-  /** Changes tab git modes (docs/spec.md "Layout"): the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
+  /** Changes tab git modes: the working tree (staged, unstaged, untracked) against HEAD (`base: "head"`) or against the merge base of HEAD and `ref` (`base: "branch"`; full ref under refs/heads or refs/remotes; omitted: the default branch). Reply GitDiffResult. */
   | { type: "git.diff"; cwd: string; base: "head" | "branch" | "commit"; ref?: string; exact?: true; fresh?: true }
-  /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (docs/spec.md "Layout", Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
+  /** Graph tab Fetch: `git fetch --all` in `cwd`'s repository (Graph tab). Reply GitRemoteResult; `remote` null outside a git work tree. */
   | { type: "git.fetch"; cwd: string; exact?: true; /** Fetch only the default branch's remote with `--prune` (Clean up). */ defaultRemote?: boolean }
-  /** Branch menu data (docs/spec.md "Layout", Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
+  /** Branch menu data (Graph tab): where push/pull go and the exact git argv of each; `ref` a full refs/heads/ name. Reply GitBranchResult. */
   | { type: "git.branch"; cwd: string; ref: string; exact?: true }
   /** Push `ref` as `git.branch` showed it; `local`: the sha shown; `argv`: the git command shown in the dialog (the daemon runs it only when it computes the same, else `stale`); `lease`: force push with --force-with-lease=<remoteRef>:<lease>. Reply GitRemoteResult. */
   | { type: "git.push"; cwd: string; ref: string; local: string; argv: string[]; lease?: string; /** The remote-tracking hash the dialog showed (`trackingHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
@@ -438,7 +431,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Pull `ref` (fast-forward only) as `git.branch` showed it; `local`: the sha shown; `argv`: the command shown. Reply GitRemoteResult. */
   | { type: "git.pull"; cwd: string; ref: string; local: string; argv: string[]; /** The remote-tracking hash the dialog showed (`upstreamHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
   /**
-   * Creates a worktree in `<repo>/.claude/worktrees/` (docs/spec.md "Worktrees"). `name` only: folder `<name>` on branch `worktree-<name>`; nothing: a generated
+ * Creates a worktree in `<repo>/.claude/worktrees/`. `name` only: folder `<name>` on branch `worktree-<name>`; nothing: a generated
    * name. `branch` (GH-447, may contain `/`): a new Created branch, folder = `branch` with `/` → `-`; `base`: its start point (a commit-ish, the Base picker
    * sends a full ref), default the "Worktrees" base rule. `checkout`: an existing branch (`refs/heads/x`, or `refs/remotes/<remote>/x` as a new local
    * `x` tracking it), not marked; no name, branch or base with it. Reply WorktreeCreateResult. Broadcasts `sessions.changed`.
@@ -448,7 +441,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "worktree.branches"; cwd: string; fetch?: boolean }
   /** A pasted pull request link (GitHub, GitLab, Bitbucket Server) of `cwd`'s origin: the origin branches at its head commit. Reply PullRequestBranchesResult; errors pr_other_repo, pr_not_found, pr_unsupported, git_failed. */
   | { type: "worktree.pr"; cwd: string; url: string }
-  /** What removing `path` loses and whether it may be removed (docs/spec.md "Worktrees"); reply WorktreeStatusResult. */
+  /** What removing `path` loses and whether it may be removed; reply WorktreeStatusResult. */
   | { type: "worktree.status"; cwd: string; path: string; /** A Clean up scan or warming read: low git priority, cancelled by `worktree.cancel`. */ scan?: string }
   /** The last preview status of each path, without git (GH-463); `stale: true` when it would be recomputed. Reply WorktreeCachedResult. */
   | { type: "worktree.cached"; cwd: string; paths: string[] }
@@ -460,7 +453,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
   | { type: "worktree.remove"; cwd: string; path: string; expectSafe?: boolean; expect?: { uncommitted: number; ahead: number; ignored?: number }; deleteBranch?: boolean }
-  // MCP servers dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
+  // MCP servers dialog: a per-project CLI control query in `cwd`.
   /** Reply McpListResult. */
   | { type: "mcp.list"; cwd: string }
   /** `toggleMcpServer()`: persists for new sessions of the project; reply McpListResult. `scope`: the config file to change when the CLI has more than one (optional for older clients). */
@@ -479,12 +472,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "mcp.add"; cwd: string; name: string; scope: ConfigScope; config: McpAddConfig }
   /** `claude mcp remove --scope <scope>`; running sessions keep it until restarted. Broadcasts `config.changed`. */
   | { type: "mcp.remove"; cwd: string; name: string; scope: ConfigScope }
-  // "Slash commands" dialog (docs/spec.md "Config dialogs"): a per-project CLI control query in `cwd`.
+  // "Slash commands" dialog: a per-project CLI control query in `cwd`.
   /** `getSkillsDialog()`; reply SkillsResult (empty when the CLI does not support it). */
   | { type: "skills.list"; cwd: string }
   /** `claude edit-skill-overrides --json`, then `reloadSkills()` and a poll until the row shows `state`; reply SkillsSetStateResult. Broadcasts `config.changed`. */
   | { type: "skills.setState"; cwd: string; name: string; state: SkillState; handles?: SkillHandles }
-  // Manage Plugins dialog (docs/spec.md "Config dialogs: plugins"): `claude plugin …` in `cwd`; each write broadcasts `config.changed` (kind plugins).
+  // Manage Plugins dialog: `claude plugin …` in `cwd`; each write broadcasts `config.changed` (kind plugins).
   /** Reply PluginsListResult. */
   | { type: "plugins.list"; cwd: string }
   /** Reply PluginWriteResult. */
@@ -503,7 +496,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "marketplace.remove"; cwd: string; name: string }
   /** Refreshes its catalog. Reply `{}`. */
   | { type: "marketplace.update"; cwd: string; name: string }
-  // Addons (docs/spec.md "Addons"): Hub only, never routed to a Side. Each write broadcasts `config.changed` (kind addons, cwd "").
+  // Addons: Hub only, never routed to a Side. Each write broadcasts `config.changed` (kind addons, cwd "").
   /** Reply AddonsListResult. Re-reads local-folder addons. */
   | { type: "addons.list" }
   /** Clones (git) or reads (local) and validates; stored with approved [] (state needs_approval). Reply AddonInfo. */
@@ -523,14 +516,14 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "addons.uninstall"; name: string }
   /** `target`: `fence:<lang>` or `tool:<name>`. Reply `{}`. */
   | { type: "addons.pickRenderer"; target: string; name: string }
-  // Updates (docs/spec.md "Updates").
+  // Updates.
   /** Asks the registry now (Settings > About, the palette); reply UpdateCheckResult. A newer version also goes out as update_available. */
   | { type: "update.check" }
   /** Installs the available version into the daemon's versions dir; reply UpdateInstallResult. The daemon keeps running. */
   | { type: "update.install" }
   /** Restarts into the installed version once every session is idle (`now`: at once); reply UpdateRestartResult. */
   | { type: "update.restart"; now?: boolean }
-  /** Creates (on) or removes the OS launcher shortcut on the Hub's machine (docs/spec.md "Launcher shortcut"). Reply `{installed}`; errors shortcut_unavailable, shortcut_failed. */
+  /** Creates (on) or removes the OS launcher shortcut on the Hub's machine. Reply `{installed}`; errors shortcut_unavailable, shortcut_failed. */
   | { type: "launcher.shortcut"; on: boolean }
 );
 
@@ -548,8 +541,6 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
-  /** GH-622: a click opens the session with the mark panel of this assistant part (no turn is sent). */
-  backPart?: string;
 };
 
 /** Claude Code `/rewind` modes: `both` restores code, then conversation. */
@@ -561,7 +552,7 @@ export type RewindMode = "code" | "conversation" | "both";
  */
 export type Event = { type: "event"; sessionId: string; seq: number; pos?: number; part: Part };
 
-/** Paging constants (docs/spec.md "Event log and sequence numbers"): a page holds whole turns, at least PAGE_TURNS of them or PAGE_PARTS parts. */
+/** Paging constants: a page holds whole turns, at least PAGE_TURNS of them or PAGE_PARTS parts. */
 export const PAGE_TURNS = 10;
 export const PAGE_PARTS = 400;
 /** A snapshot `from` a turn (after a daemon restart) is capped at this many parts; over it the last page is sent. */
@@ -738,11 +729,11 @@ export type ListResult = {
   ssh?: true;
   /** Side of each listed project, recent project and session cwd that is not local. */
   cwdSides?: Record<string, string>;
-  /** Git worktrees of each listed project that is in a git repository (docs/spec.md "Projects"), the main worktree first. */
+  /** Git worktrees of each listed project that is in a git repository, the main worktree first. */
   worktrees?: Record<string, Worktree[]>;
   /**
    * Repository of each listed project that is in a git repository with an `origin` remote: host and path of the URL, lower case, without
-   * scheme, user, credentials, port and `.git` (`github.com/acme/repo`). The sidebar groups the projects with one key (docs/spec.md "Projects").
+ * scheme, user, credentials, port and `.git` (`github.com/acme/repo`). The sidebar groups the projects with one key.
    * Absent: no such project, or an older daemon.
    */
   origins?: Record<string, string>;
@@ -752,7 +743,7 @@ export type ListResult = {
    * their controls by the selected or default CLI). Absent: an older daemon (no CLI gating).
    */
   cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
-  /** Names this list for `session.list {since}` (docs/spec.md "Session list versions"). Absent: an older daemon, never a delta. */
+  /** Names this list for `session.list {since}`. Absent: an older daemon, never a delta. */
   version?: string;
   /** A reply to `since`: `sessions` holds only the rows added or changed since that version, `ids` every listed session id in list order. The other fields are whole. */
   delta?: true;
@@ -1365,7 +1356,7 @@ export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_con
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one; `marketplace` = the marketplace that was upgraded (Codex) instead of a single plugin. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult; marketplace?: string } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
-// Addons (docs/spec.md "Addons", ADR 0022).
+// Addons (ADR 0022).
 /** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */
 export type AddonSource = { kind: "git"; url: string; ref?: string; path?: string } | { kind: "local"; path: string };
 /** An `addon.json` found in a repository by `addons.discover`; `path` "" = repo root; `error`: the file does not read. */
@@ -1375,7 +1366,7 @@ export type AddonCommand = { name: string; description: string; argumentHint?: s
 export type AddonRenderer = ({ fence: string } | { tool: string }) & { entry: string };
 /** `when` of an effect: every key must match. `focus-within` / `hover`: booleans; `attr:<data-name>`: `true` present, `false` absent, a string equal. */
 export type AddonEffectWhen = Record<string, boolean | string>;
-/** An effect (capability `ui.effect`, docs/spec.md "Addon effects"): a sandboxed canvas frame the host places over a part or the window. */
+/** An effect (capability `ui.effect`): a sandboxed canvas frame the host places over a part or the window. */
 export type AddonEffect = {
   id: string;
   /** A part name of `EFFECT_TARGETS` or `"window"`; any other name is never mounted (lint `effect-target`). */
@@ -1407,7 +1398,7 @@ export type AddonAsset = { path: string; label?: string };
 export type AddonBackgroundImage = { image: string; mobile?: string };
 /** Background of a theme: an image per mode (`mobile`: below the md breakpoint), `veil` = opacity (0..1) of the page background over the image, `panelAlpha` = opacity (0..1) of the main panels (`--panel-alpha`). Shown only while the asset file exists. */
 export type AddonBackground = { light?: AddonBackgroundImage; dark?: AddonBackgroundImage; veil?: number; panelAlpha?: number };
-/** Slots of a theme (docs/spec.md "Addon themes and CSS" > Slots): `loader`, `done-icon`, `send-icon` = ids of image `assets` shown instead of the built-in mark while the file exists; `thinking-phrases` = per language (`en`, `vi`, `pt-BR`, at most 4) 1..12 phrases of 1..60 characters that replace the "Thinking" label. */
+/** Slots of a theme (> Slots): `loader`, `done-icon`, `send-icon` = ids of image `assets` shown instead of the built-in mark while the file exists; `thinking-phrases` = per language (`en`, `vi`, `pt-BR`, at most 4) 1..12 phrases of 1..60 characters that replace the "Thinking" label. */
 export type AddonThemeSlots = { loader?: string; "done-icon"?: string; "send-icon"?: string; "thinking-phrases"?: Record<string, string[]> };
 export type AddonTheme = { id: string; name: string; light?: AddonPalette; dark?: AddonPalette; vars?: AddonThemeVars; background?: AddonBackground; options?: AddonThemeOption[]; slots?: AddonThemeSlots; /** `<theme>` (same addon) or `<addon>:<theme>`: that theme's css, vars, background, slots and options apply under this theme's own (protocol addon-theme.ts `extendsChain`). */ extends?: string; /** A `.css` file of the addon that applies only while this theme is picked: the daemon scopes it when it serves it (`?theme=<id>`). */ css?: string };
 export type AddonManifest = {
@@ -1429,7 +1420,7 @@ export type AddonManifest = {
 };
 /** needs_approval: declared capabilities not all approved (never enabled). error: the manifest does not load. */
 export type AddonState = "enabled" | "disabled" | "needs_approval" | "error";
-/** One finding of the addon lint (docs/spec.md "Addon lint"). Warnings only: a finding never blocks an install or an enable. `text` is built by the client from `code` and the fields. */
+/** One finding of the addon lint. Warnings only: a finding never blocks an install or an enable. `text` is built by the client from `code` and the fields. */
 export type AddonLintCode = "selects-testid" | "unknown-part" | "unprefixed-name" | "top-level-css" | "css-broken" | "css-too-large" | "css-large" | "deprecated-part" | "low-contrast" | "asset-missing" | "asset-large" | "extends-missing" | "effect-target" | "effect-attr";
 export type AddonLint = {
   level: "warning";

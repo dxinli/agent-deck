@@ -1,4 +1,4 @@
-// Config dialogs (docs/spec.md "Config dialogs", same as the VS Code extension): MCP servers and skills through a
+// Config dialogs (same as the VS Code extension): MCP servers and skills through a
 // self-written minimal CLI control-channel client (config-control.ts) held open per project cwd; config writes through
 // the Claude Code CLI on PATH (ADR-0011; the agent SDK is gone).
 import { execFile } from "node:child_process";

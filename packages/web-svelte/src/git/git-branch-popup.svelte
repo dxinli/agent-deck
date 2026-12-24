@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Branch switcher of the Graph tab (docs/spec.md "Layout", Graph tab; IntelliJ parity): speed search over All branches, HEAD, Local and Remote;
+  // Branch switcher of the Graph tab (Graph tab; IntelliJ parity): speed search over All branches, HEAD, Local and Remote;
   // All branches and HEAD set the graph's display range; clicking a Local or Remote branch checks it out (a remote branch with an existing
   // local branch of the same name switches to that local branch). Branch actions live in the Fetch split button's dropdown
   // (git-fetch-menu.svelte) and the chip's context menu.

@@ -1,4 +1,4 @@
-// Rows and keyboard model of the repository selector tree (docs/spec.md "Repository selector"); mirrors file-tree-model's moveFocus/typeAhead for a repo tree.
+// Rows and keyboard model of the repository selector tree; mirrors file-tree-model's moveFocus/typeAhead for a repo tree.
 import { repoTree, type GitRepo, type GitReposResult, type RepoNode } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { t } from "./i18n.ts";

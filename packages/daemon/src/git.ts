@@ -426,7 +426,7 @@ async function worktreeList(cwd: string): Promise<Worktree[] | null> {
   });
 }
 
-// ---- Worktree create / remove (docs/spec.md "Worktrees") ----
+// ---- Worktree create / remove ----
 
 export type WorktreeErrorCode = "not_git" | "cwd_not_allowed" | "bad_name" | "bad_base" | "exists" | "not_worktree" | "not_removable" | "has_sessions_running" | "git_failed" | "local_changes" | "bad_request" | "not_found" | "too_large" | "busy" | "stale" | "remote_not_allowed" | "pr_other_repo" | "pr_not_found" | "pr_unsupported" | "cancelled" | "not_a_file" | "timeout" | "generate_failed" | "generate_auth";
 export class WorktreeError extends Error {
@@ -729,7 +729,7 @@ export type CreateWorktreeOptions = {
   branch?: string;
   /** GH-447 Branch source: check out this existing branch (`refs/heads/x`, or `refs/remotes/<remote>/x` as a new local `x` tracking it); no name, branch or base. */
   checkout?: string;
-  /** Default: origin/<default> after a fetch (see docs/spec.md "Worktrees"). GH-79 part 5: an explicit start point. */
+  /** Default: origin/<default> after a fetch (see ). GH-79 part 5: an explicit start point. */
   base?: string;
   /** Roots predicate: the main checkout and the new path must pass it. */
   allowed: (path: string) => boolean;
@@ -739,7 +739,7 @@ export type CreateWorktreeOptions = {
   onCreated?: (r: { path: string; branch: string }) => unknown;
 };
 
-/** `git worktree add` under `<main>/.claude/worktrees/<name>` (docs/spec.md "Worktrees"); throws WorktreeError. */
+/** `git worktree add` under `<main>/.claude/worktrees/<name>`; throws WorktreeError. */
 export async function createWorktree(cwd: string, o: CreateWorktreeOptions): Promise<{ path: string; branch: string }> {
   return pinScope(() => createIn(cwd, o));
 }
@@ -1286,7 +1286,7 @@ export async function cachedStatuses(paths: string[]): Promise<Record<string, Wo
   return out;
 }
 
-// ---- Commit graph (docs/spec.md "Layout") ----
+// ---- Commit graph ----
 
 const LOG_DEFAULT = 200;
 const MAX_FILTER = 200;
@@ -1750,7 +1750,7 @@ export async function gitOperationOf(cwd: string, allowed: (p: string) => boolea
 }
 
 export type GitDiffOptions = { base: unknown; ref?: unknown; allowed: (p: string) => boolean; ignoreSubmodules?: boolean };
-/** The working tree (staged, unstaged, untracked) against HEAD or a merge base (docs/spec.md "Layout", changes tab); null outside a git work tree. */
+/** The working tree (staged, unstaged, untracked) against HEAD or a merge base (changes tab); null outside a git work tree. */
 export async function gitDiff(cwd: string, o: GitDiffOptions): Promise<GitDiff | null> {
   if (o.base !== "head" && o.base !== "branch" && o.base !== "commit") throw bad("Invalid base");
   if (o.ref !== undefined && typeof o.ref !== "string") throw bad("Invalid ref");
@@ -1951,7 +1951,7 @@ const submodulePath = (p: string) => !p.includes("\0") && !isAbsolute(p) && !/^(
 type RepoEntry = { path: string; kind: GitRepo["kind"]; parent?: string; outsideRoots?: true; own?: string };
 
 /**
- * The repositories of `cwd` as VS Code finds them (docs/spec.md "git.repos"): its own, nested ones from a bounded folder scan,
+ * The repositories of `cwd` as VS Code finds them: its own, nested ones from a bounded folder scan,
  * `scanRepositories`, open files and `.gitmodules`. File system calls only (never a git process); `cwd` is canonical and already allowed.
  */
 export async function listRepos(cwd: string, o: ListReposOptions): Promise<GitReposResult> {

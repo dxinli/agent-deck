@@ -1,4 +1,4 @@
-// The `ssh [user@]host [-p N] [-i key] [-J jump]` command of Add SSH host (docs/spec.md "Sides"): the hub validates it, the web previews it.
+// The `ssh [user@]host [-p N] [-i key] [-J jump]` command of Add SSH host: the hub validates it, the web previews it.
 
 /** What `ssh user@host -p N -i key -J jump` names. */
 export type SshTarget = { host: string; user?: string; port?: number; identity?: string; jump?: string };

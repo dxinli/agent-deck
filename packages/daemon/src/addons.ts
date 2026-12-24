@@ -1,4 +1,4 @@
-// Addons (docs/spec.md "Addons", ADR 0022): browser customizations installed from git or a local folder on the Hub.
+// Addons (ADR 0022): browser customizations installed from git or a local folder on the Hub.
 // The daemon validates the manifest, keeps what the owner approved, pins git checkouts to a SHA and serves the files of enabled addons.
 import { lstatSync, mkdirSync, watch as fsWatch, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -218,7 +218,7 @@ export function coverageErrors(m: Pick<AddonManifest, "capabilities" | "views" |
   return out;
 }
 
-/** `effects` (capability `ui.effect`, docs/spec.md "Addon effects"): at most MAX_EFFECTS, known fields only. A target name is free text (lint `effect-target` when it never matches); `below` needs `window`; `option` names a boolean option of one of the addon's themes. */
+/** `effects` (capability `ui.effect`): at most MAX_EFFECTS, known fields only. A target name is free text (lint `effect-target` when it never matches); `below` needs `window`; `option` names a boolean option of one of the addon's themes. */
 function parseEffects(raw: unknown, root: string, themes: AddonTheme[]): AddonEffect[] {
   const items = list(raw, "effects");
   if (items.length > MAX_EFFECTS) throw bad(`effects: at most ${MAX_EFFECTS}`);
@@ -379,7 +379,7 @@ export function parseManifest(raw: unknown, root: string): AddonManifest {
   return m;
 }
 
-/** CSP of an addon page, one directive per entry with its reason; relax here only (docs/spec.md "Security"). `base` is http://<host>/addon/<nonce>/<name>/ (never 'self': the frame is an opaque origin). */
+/** CSP of an addon page, one directive per entry with its reason; relax here only. `base` is http://<host>/addon/<nonce>/<name>/ (never 'self': the frame is an opaque origin). */
 export function addonCsp(base: string, net: string[]): string {
   return [
     "sandbox allow-scripts", // opaque origin: no cookies, storage or parent DOM; scripts only

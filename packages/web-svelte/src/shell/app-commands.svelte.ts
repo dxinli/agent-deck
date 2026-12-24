@@ -21,7 +21,7 @@ import { matchesKey } from "@web/shortcuts.ts";
 import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
 import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
 import { isSession, nextSplit } from "@web/split.ts";
-import { FOCUS_TAB, NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
+import { NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
 import type { FindQuery, FindReplace } from "@/files/find-in-files.types.ts";
@@ -237,7 +237,7 @@ export function createCmds(app: App): CmdsSlice {
       closeAll: closeTargets(strip, ws.pinnedSet, activeId ?? "", "all").length ? () => tb.tabCommand(activeId ?? strip[0]!, "closeAll") : undefined,
       tabCleanup: tb.cleanupInfo(),
       cleanUpTabs: (rule) => tb.cleanUp(rule),
-      togglePin: activeId && activeId !== NEW_TAB && activeId !== FOCUS_TAB && strip.includes(activeId) ? () => tb.togglePin(activeId) : undefined,
+      togglePin: activeId && activeId !== NEW_TAB && strip.includes(activeId) ? () => tb.togglePin(activeId) : undefined,
       pinned: !!activeId && ws.pinnedSet.has(activeId),
       quickOpen: showQuickOpen,
       openPath: () => (paneTab.pathDialog = { value: "" }),

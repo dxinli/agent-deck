@@ -1,4 +1,4 @@
-// WSL distros (Windows), running Linux Docker containers and SSH hosts (docs/spec.md "Sides", ADR 0023): the Hub also serves each of them
+// WSL distros (Windows), running Linux Docker containers and SSH hosts (ADR 0023): the Hub also serves each of them
 // through the Hub of that machine: `agent-deck side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.

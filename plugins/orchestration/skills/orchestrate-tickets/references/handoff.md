@@ -1,32 +1,33 @@
-# Handoff: the one shape every stage receives
+# HANDOFF：每个 subagent 收到的唯一输入
 
-A stage worker (planner, implementer, ui-tester, reviewer) gets its input as exactly this
-block, as the whole `prompt` of `worker_start`. No free-text summary of earlier work: a
-verifier that reads the previous stage's opinion inherits its blind spots. The worker reads the
-ticket, the repo playbook and the diff itself.
+每个 subagent（planner、implementer、ui-tester、reviewer）的 prompt 就是这样一个 HANDOFF 块，没有别的自由文本摘要（验证者读了上一阶段的结论就会继承它的盲点：ticket、playbook、diff 它自己读）。
 
 ```
 HANDOFF
 role: <planner|implementer|ui-tester|reviewer>
-ticket: <KEY> <url>
-worktree: <absolute path>
-branch: <name>
-commit: <sha or ->
-coordinator: <sender's worker name, or root>
-attempts: <used>/<budget>
-report-dir: <absolute path>
+ticket: <KEY> <url 或路径>
+slug: <短名>
+worktree: <绝对路径>
+branch: <分支名>
+commit: <SHA；planner 和第一次 implementer 写 ->
+plan: <plan.md 的绝对路径，或 ->
+report-dir: <绝对路径>
+attempts: <已用>/<上限>
 ```
 
-| Field | Meaning |
+| 字段 | 含义 |
 |---|---|
-| `role` | Which agent type the receiver runs as; it must match its own role prompt. |
-| `ticket` | Tracker key and URL. The receiver reads the ticket and its comments itself. Read-only. |
-| `worktree`, `branch` | The one worktree of the ticket. Never create another. |
-| `commit` | The commit under test or review (`-` for planner and first implement). A verifier states this SHA in its RESULT. |
-| `coordinator` | Who started the receiver, for its own report line. `root` = the root coordinator. |
-| `attempts` | Attempts used and allowed for this stage on this ticket. At the budget the receiver does not retry: it ends `RESULT: failed`. |
-| `report-dir` | The ticket's scratch folder, `development-docs/<KEY>/` of the main checkout. Prefix your files with your role (`plan-`, `impl-`, `ui-`, `review-`); `notes.md` is the implementer's. The per-ticket ledger is `<report-dir>/ledger.md`. Its top folder should be in `worktree.symlinkDirectories` (SKILL.md §2) so a write there needs no prompt; write with Write or Edit, not a Bash heredoc. |
+| `role` | 接收者以哪个角色运行（要和它自己的 role 文件一致） |
+| `ticket` | tracker 的 key 和链接/路径；接收者自己去读 ticket 与评论（只读） |
+| `slug` | 这张票的短名（report 目录、报告文件名用它） |
+| `worktree`、`branch` | 这张票的唯一 worktree 与分支；不要另建 |
+| `commit` | 要验证/复查的 commit（planner 与第一次 implementer 写 `-`）；验证者在 RESULT 里写明它查的 SHA |
+| `plan` | `plan.md` 的路径（planner 之后的实现阶段） |
+| `report-dir` | 这张票的 scratch 目录；文件按角色前缀（`plan-`、`notes`、`ui-`、`review-`）；永不提交 |
+| `attempts` | 这个阶段已用/上限；到上限不再重试，`RESULT: failed` |
 
-Extra, optional lines after the block are allowed only for facts the sender verified and the
-receiver cannot read itself (an app port from the coordinator, the previous report path for a
-delta review). Never an opinion on the result.
+可选行（只加发送者确认过、接收者自己读不到的事实）：
+
+- `reports: <路径>, <路径>` —— 要修的失败报告（实现者）/ 要复查的上一份报告。
+- `app: <启动命令> port <n>` —— 已经起来的 app 与端口。
+- `previous: <路径>` —— delta review 的上一份报告。

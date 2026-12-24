@@ -1,4 +1,4 @@
-// Docker sides (docs/spec.md "Sides"): discovery of running Linux containers and the copy of this agent-deck's package into one.
+// Docker sides: discovery of running Linux containers and the copy of this agent-deck's package into one.
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";

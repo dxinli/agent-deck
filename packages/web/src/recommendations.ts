@@ -1,4 +1,4 @@
-// Recommendations (GH-518, docs/spec.md "Recommendations"): rules, gates and per-browser counters. Nothing reaches the daemon.
+// Recommendations (GH-518): rules, gates and per-browser counters. Nothing reaches the daemon.
 import { DIFF_MODES, type DiffMode } from "./diff-mode.ts";
 import { t } from "./i18n.ts";
 import type { AutoClose } from "./tab-cleanup.ts";

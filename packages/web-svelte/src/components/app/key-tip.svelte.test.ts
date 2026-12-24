@@ -19,7 +19,7 @@ beforeEach(async () => {
   onAssign.mockClear();
   off.mockClear();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
-  document.body.innerHTML = `<button data-command="sidebar.toggle" id="sb"></button><button data-command="focus.open" id="fo"></button><button data-command="nope" id="x"></button><div aria-disabled="true"><button data-command="file.open" id="dis"></button></div><div id="host"></div>`;
+  document.body.innerHTML = `<button data-command="sidebar.toggle" id="sb"></button><button data-command="guide.start" id="fo"></button><button data-command="nope" id="x"></button><div aria-disabled="true"><button data-command="file.open" id="dis"></button></div><div id="host"></div>`;
   host = document.getElementById("host") as HTMLDivElement;
   root = createRoot(host);
   await render();
@@ -124,10 +124,10 @@ it("Turn off tips in the tip turns them off and calls onTurnedOff", async () => 
 
 it("a command without a binding offers Assign a shortcut…, which calls onAssign with its id", async () => {
   await times(2, "#fo");
-  expect(toast()!.textContent).toContain("Open Focus has no shortcut.");
+  expect(toast()!.textContent).toContain("Show guide has no shortcut.");
   const b = [...document.querySelectorAll("button")].find((x) => x.textContent === "Assign a shortcut…")!;
   b.click(); await settle();
-  expect(onAssign).toHaveBeenCalledWith("focus.open");
+  expect(onAssign).toHaveBeenCalledWith("guide.start");
   await ((await new Promise((r) => setTimeout(r, 300)))); await settle();
   expect(toast()).toBeNull();
 });

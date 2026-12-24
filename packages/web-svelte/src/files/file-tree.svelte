@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Files tab's file tree (docs/spec.md "Layout", Side panel): a flat ARIA tree with file-type icons, git marks (each file marked by its own repository), a filter field and keyboard navigation.
+  // The Files tab's file tree (Side panel): a flat ARIA tree with file-type icons, git marks (each file marked by its own repository), a filter field and keyboard navigation.
   import { untrack } from "svelte";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderIcon from "@lucide/svelte/icons/folder";

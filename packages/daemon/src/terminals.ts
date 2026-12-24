@@ -1,4 +1,4 @@
-// Terminal panel PTYs (docs/spec.md "Side panel"). They belong to the daemon, not to a connection: a reconnect re-attaches.
+// Terminal panel PTYs. They belong to the daemon, not to a connection: a reconnect re-attaches.
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { chmodSync, lstatSync, readFileSync, statSync, writeSync } from "node:fs";

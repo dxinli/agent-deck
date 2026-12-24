@@ -1,13 +1,10 @@
-// Tabs bar (docs/spec.md "Layout"): open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
+// Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
 import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
-
-/** Id of the Focus page's pinned tab (docs/spec.md "Focus"): never in the stored tab list, never closable. */
-export const FOCUS_TAB = "focus";
 
 export const openTab = (tabs: string[], id: string) => (tabs.includes(id) ? tabs : [...tabs, id]);
 
@@ -160,7 +157,7 @@ export function avatarColors(cwds: Iterable<string>) {
 
 export const avatarColor = (cwd: string, known?: Map<string, AvatarColor>) => known?.get(cwd) ?? AVATAR_COLORS[hashSlot(cwd)]!;
 
-// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, "#focus" for the Focus page.
+// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, or a pane ref.
 export const tabHash = (id: string) => `#${encodeURIComponent(id)}`;
 // A subagent view adds its run: `#<session id>/agent/<subagent part id>`.
 const SESSION_HASH = /^#([0-9a-f-]{36}|ses_[A-Za-z0-9]+)(?:\/agent\/([^/]+))?$/i;
@@ -174,7 +171,6 @@ const safeDecode = (s: string) => {
 /** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
-  if (hash === tabHash(FOCUS_TAB)) return FOCUS_TAB;
   const raw = safeDecode(hash.slice(1));
   return parseRef(raw) && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };

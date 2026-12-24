@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Context menu of the Graph tab (docs/spec.md "Layout"): right click, long press or Shift+F10 on a branch chip offers that branch's actions
+  // Context menu of the Graph tab: right click, long press or Shift+F10 on a branch chip offers that branch's actions
   // (shared with the branch popup), on a row the commit's actions; each destructive one behind a dialog that shows the exact git command.
   // `children`: the element that gets the context menu (the commit list or the details refs), given its trigger `props`:
   // `{#snippet children({ props })}<div {...props}>…</div>{/snippet}`. A press on a branch chip opens that branch's actions (the popup's submenu);

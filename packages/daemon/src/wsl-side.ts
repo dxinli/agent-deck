@@ -1,4 +1,4 @@
-// WSL sides: the host-side step before the setup script runs in the distro (docs/spec.md "Sides"). A distro the bundle covers
+// WSL sides: the host-side step before the setup script runs in the distro. A distro the bundle covers
 // (linux x64/arm64, glibc 2.28+, libstdc++) installs from the same verified parts as a Docker container, read straight from the
 // host's cache through /mnt: no npm, no network, no compile in the distro, nothing copied or assembled.
 import { join } from "node:path";

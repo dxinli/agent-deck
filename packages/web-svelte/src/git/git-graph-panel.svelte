@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Graph tab (docs/spec.md "Layout"): the commit history of the selected repository: lanes, filters, Fetch, details, per-file diff.
-  // `hidden`: the tab is not showing; the panel stays mounted and keeps its list (docs/spec.md "Layout", Graph tab).
+  // Graph tab: the commit history of the selected repository: lanes, filters, Fetch, details, per-file diff.
+  // `hidden`: the tab is not showing; the panel stays mounted and keeps its list (Graph tab).
   // `exact`: `cwd` is a repository top from `git.repos` (every request carries `exact: true`); `onRefresh`: Refresh also re-reads the repository list.
   // `repoName`: names the repository in remote result and running texts. `toolbar`: first in the filter row (the repository selector).
   // `repos`, `onShowRepo`: a submodule entry of a commit that the list holds offers "Show graph of <path>".

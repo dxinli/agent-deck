@@ -1,4 +1,4 @@
-// Lane layout of the commit graph (docs/spec.md "Layout"): own code, no graph library.
+// Lane layout of the commit graph: own code, no graph library.
 export const LANE_COLORS = 8;
 /** A line waiting for commit `hash`. */
 export type Lane = { hash: string; color: number };

@@ -1,4 +1,4 @@
-// The guided tour's steps (docs/spec.md "First-use guide"): data only. The tour component resolves anchors and renders; nothing here knows key text,
+// The guided tour's steps: data only. The tour component resolves anchors and renders; nothing here knows key text,
 // a step names command ids (`keys`) and the host maps them to key specs.
 import { t, type Key } from "./i18n.ts";
 import type { ChapterId, GuideActions, Side } from "./guide.ts";

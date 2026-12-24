@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  // Settings dialog (docs/spec.md "Settings"): two panes on the ConfigDialog shell, a list of groups under category headings on the left
+  // Settings dialog: two panes on the ConfigDialog shell, a list of groups under category headings on the left
   // and the sections of the selected group on the right (below md: the list first, a group drills in with a Back button). App-wide,
   // daemon-side settings come from SECTIONS (a section may hold rows of several settings sections); per-browser choices (General, Layout)
   // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.

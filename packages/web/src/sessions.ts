@@ -1,4 +1,4 @@
-// Sidebar helpers for the session list (docs/spec.md "Layout").
+// Sidebar helpers for the session list.
 import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, type WorktreeStatusResult } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectName } from "./tabs.ts";
@@ -181,7 +181,7 @@ export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: Se
  * (`filters`: state, Needs attention and Side lookups of the sidebar).
  * A text keeps sessions whose title, project name or worktree branch contains it.
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too; other sessions
- * are dropped, except those of the projects' worktrees (`worktrees`: session.list's, docs/spec.md "Projects"). A text or a session-level tag
+ * are dropped, except those of the projects' worktrees (`worktrees`: session.list's). A text or a session-level tag
  * (`@branch`, `@status`) keeps only the groups and rows with a match.
  * `merge` (with `projects`): the groups of one repository merge (`mergeRepositories`) before the search and `@project=` decide what stays:
  * a project of the repository named by `@project=` keeps the whole merged group, a text also matches a row by its Side label.
@@ -386,7 +386,7 @@ export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Ma
   return { group: { ...g, sessions, worktrees: [] }, branch, side };
 }
 
-/** Sidebar view settings, per browser (docs/spec.md "Layout"). */
+/** Sidebar view settings, per browser. */
 export type SidebarLayout = "default" | "classic";
 /** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories). */
 export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };

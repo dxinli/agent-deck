@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Tool cards, context groups and thinking blocks (docs/spec.md "Message model", "Session view UX").
+  // Tool cards, context groups and thinking blocks ("Session view UX").
   // `awaiting`: the call waits for a permission answer, so the card is held open; except an Edit/Write with a diff,
   // which stays collapsed because the permission panel shows that diff (GH-86); a click still expands it.
   import type { ToolCall } from "@web/store.ts";

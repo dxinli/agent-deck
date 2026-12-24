@@ -1,6 +1,6 @@
 // GH-1016: `agent-deck open` and the daemon's auto-open start the installed agent-deck app (Chromium PWA) instead of a browser tab.
 // Detection reads the OS entry Chromium writes at install; launch runs the browser binary with `--app-launch-url-for-shortcuts-menu-item`
-// (the only flag that delivers a fragment such as `#token=` or `#<sessionId>` to an app window). docs/spec.md "Launcher shortcut".
+// (the only flag that delivers a fragment such as `#token=` or `#<sessionId>` to an app window)..
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";

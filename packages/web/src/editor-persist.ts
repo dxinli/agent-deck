@@ -1,4 +1,4 @@
-// Open editor tabs survive a reload (docs/spec.md "Editor tabs", GH-366): the tab list in localStorage (per browser), unsaved drafts in sessionStorage
+// Open editor tabs survive a reload (GH-366): the tab list in localStorage (per browser), unsaved drafts in sessionStorage
 // (this browser tab only). Every storage access is guarded: a blocked or full storage skips the write (the unload warning still guards unsaved edits).
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import type { EditorTransport, Tab } from "./files.ts";

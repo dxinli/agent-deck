@@ -1,4 +1,4 @@
-// The repository a project's Changes pane shows (docs/spec.md "Repository selector"): per browser, per project, `rel` relative to the owner cwd.
+// The repository a project's Changes pane shows: per browser, per project, `rel` relative to the owner cwd.
 import { repoTree, type GitRepo, type GitReposResult, type Worktree } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectOf } from "./sessions.ts";

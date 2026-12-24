@@ -1,4 +1,4 @@
-// Manage Plugins dialog (docs/spec.md "Config dialogs: plugins", same as the VS Code extension 2.1.283): `claude plugin …` through
+// Manage Plugins dialog (same as the VS Code extension 2.1.283): `claude plugin …` through
 // the CLI runner in the project cwd; after each write the daemon reloads plugins in every live query and broadcasts config.changed.
 import { readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";

@@ -1,4 +1,4 @@
-// Manage Plugins dialog logic and texts, same behaviour as the Claude Code VS Code extension (own texts) (docs/spec.md "Config dialogs: plugins").
+// Manage Plugins dialog logic and texts, same behaviour as the Claude Code VS Code extension (own texts).
 import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, McpServerInfo, PluginUpdateFailure } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 

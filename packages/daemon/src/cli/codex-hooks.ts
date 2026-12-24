@@ -1,4 +1,4 @@
-// Codex hooks (GH-52, ADR-0012 fallback, docs/terminal-first/codex-cli-spike.md): Codex has no native per-session hook
+// Codex hooks (GH-52, ADR-0012 fallback): Codex has no native per-session hook
 // injection and no HTTP hook transport. The adapter merges ONE static command hook per Codex event into
 // `$CODEX_HOME/hooks.json` (env-guarded, removable, idempotent), and every agent-deck tmux launch exports
 // `CODEX_UI_HOOK_SESSION=<sessionId>`. The command runs a shared node bridge that exits 0 immediately unless that env

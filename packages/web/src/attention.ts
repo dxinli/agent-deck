@@ -1,4 +1,4 @@
-// The count of sessions waiting for the user, in the browser tab (docs/spec.md "Focus"): title and favicon. No blinking, no animation.
+// The count of sessions waiting for the user, in the browser tab: title and favicon. No blinking, no animation.
 import { t } from "./i18n.ts";
 import { iconSrc } from "./labels.ts";
 

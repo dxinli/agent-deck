@@ -1,5 +1,5 @@
 // Git argv (without `git`) shared by the web app (dialog preview) and the daemon (what it runs, and checks the request against):
-// the command a dialog shows is the command that runs (docs/spec.md "Layout", Graph tab).
+// the command a dialog shows is the command that runs (Graph tab).
 
 /** Every remote operation: no fsmonitor program and no `ext::` transport. */
 export const HARDEN = ["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"];

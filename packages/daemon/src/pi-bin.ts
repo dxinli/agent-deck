@@ -1,4 +1,4 @@
-// Where the Pi CLI comes from (ADR-0014, pi-cli-spike.md): the user's own `pi` on PATH (or PI_UI_PI_BIN overriding
+// Where the Pi CLI comes from (ADR-0014): the user's own `pi` on PATH (or PI_UI_PI_BIN overriding
 // it). agent-deck never bundles or installs a CLI.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";

@@ -1,4 +1,4 @@
-// Addons in the web app (docs/spec.md "Frontend" › Addons dialog; ADR 0022): the list the daemon sent, shared by context, and the pure helpers on it.
+// Addons in the web app (› Addons dialog; ADR 0022): the list the daemon sent, shared by context, and the pure helpers on it.
 import type { RequestType } from "@agent-deck/addon-sdk";
 import type { AddonInfo, AddonSource, SlashCommand } from "@agent-deck/protocol";
 import { ASIDE_COMMAND, DIALOG_COMMANDS } from "./commands.ts";

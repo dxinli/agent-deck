@@ -1,4 +1,4 @@
-// Pure logic of the Clean up dialog (GH-377, docs/spec.md "Layout"): worktree candidates, safety text, selection, filters, sequential run.
+// Pure logic of the Clean up dialog (GH-377): worktree candidates, safety text, selection, filters, sequential run.
 import type { SessionListItem, SessionState, Worktree, WorktreeBlock, WorktreeRemoveResult, WorktreeStatusResult } from "@agent-deck/protocol";
 import { externalWorktree, repoOf } from "./sessions.ts";
 import { t } from "./i18n.ts";

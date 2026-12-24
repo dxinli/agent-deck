@@ -1,4 +1,4 @@
-// New project and Clone repository (docs/spec.md "Projects"): URL checks, git's progress lines, and the clone process.
+// New project and Clone repository: URL checks, git's progress lines, and the clone process.
 import { spawn } from "node:child_process";
 import { AUTH_FAILURE, AUTH_HINT, HARDEN, localRemotePath, redactUrls, tidy } from "./git-remote.ts";
 import { BATCH_SSH, killProcessTree, trackTree, untrackTree } from "./git-runner.ts";

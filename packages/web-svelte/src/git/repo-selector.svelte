@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Repository selector of the Changes toolbar and the Graph filter row (docs/spec.md "Repository selector"): a button with the selected repository, opening a tree of
+  // Repository selector of the Changes toolbar and the Graph filter row: a button with the selected repository, opening a tree of
   // every repository of the project (own > submodules > nested). A popover on wide screens, a full-width bottom sheet below md.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import type { GitRepo, GitReposResult } from "@agent-deck/protocol";

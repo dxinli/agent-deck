@@ -1,4 +1,4 @@
-// Whether the code this daemon runs is older than what is on disk (docs/spec.md "Updates"): a source checkout changed after the
+// Whether the code this daemon runs is older than what is on disk: a source checkout changed after the
 // daemon started, or a newer release is installed and waits for a restart. A stale daemon lacks tools and permission modes the
 // source has, so the coordinator and the web app are told (`daemonNote`, `daemon_stale`).
 import { readdirSync, statSync } from "node:fs";

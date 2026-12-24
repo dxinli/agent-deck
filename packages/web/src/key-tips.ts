@@ -1,4 +1,4 @@
-// Key promoter (docs/spec.md "Keyboard shortcuts" › Shortcut tips): per-browser click counters and the tips switch. Nothing reaches the daemon.
+// Key promoter (› Shortcut tips): per-browser click counters and the tips switch. Nothing reaches the daemon.
 
 export const KEY_TIPS_KEY = "agent-deck.key-tips";
 /** Click counts that show a tip. */

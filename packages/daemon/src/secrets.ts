@@ -1,4 +1,4 @@
-// Write-only secrets (docs/spec.md "Settings", GH-447): secrets.json in the config dir (mode 0600), same JSON-file helper as settings.json.
+// Write-only secrets (GH-447): secrets.json in the config dir (mode 0600), same JSON-file helper as settings.json.
 // A secret is never sent in a reply, a broadcast or a log line; clients only learn whether one is set.
 // Jira tokens are stored per origin (scheme + host + port) and only returned for that origin (GH-487, GH-894): Projects of one Jira site share
 // one token. The token of the global URL's origin is also written as `jiraToken` + `jiraOrigin`, the format of older daemons sharing the file.

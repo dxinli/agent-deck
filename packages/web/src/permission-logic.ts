@@ -10,7 +10,7 @@ export type PermissionAnswer = {
   updatedInput?: Record<string, unknown>;
 };
 
-/** The input field the user may edit before accepting (docs/spec.md "Permission bridge" 4). */
+/** The input field the user may edit before accepting (4). */
 export const EDIT_FIELD: Record<string, string> = { Edit: "new_string", Write: "content" };
 
 export const proposed = (part: PermissionRequest) => {

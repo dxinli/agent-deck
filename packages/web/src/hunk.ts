@@ -1,4 +1,4 @@
-// A hunk of pierre's parsed diff (`parseDiffFromFile`) as the lines `git.rollbackHunk` sends (docs/spec.md, Changes tab hunk Rollback).
+// A hunk of pierre's parsed diff (`parseDiffFromFile`) as the lines `git.rollbackHunk` sends (Changes tab hunk Rollback).
 import type { FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { QUOTE_MAX, quoteText } from "./quote.ts";
 

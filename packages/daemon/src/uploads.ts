@@ -1,4 +1,4 @@
-// fs.upload storage: one private folder per session under a stable parent (docs/spec.md "Uploads").
+// fs.upload storage: one private folder per session under a stable parent.
 import { DRAFT_TOKEN } from "@agent-deck/protocol";
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";

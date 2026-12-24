@@ -1,4 +1,4 @@
-// Find in files (`fs.grep`) over `git grep`, through the git runner (docs/spec.md "Wire protocol"). In a repository:
+// Find in files (`fs.grep`) over `git grep`, through the git runner. In a repository:
 // `--untracked` (tracked and untracked files, ignored ones only on request); outside one: `--no-index`, which also walks
 // nested repositories' work trees. Inside a repository, each nested repository or submodule (`git.repos`) gets its own run,
 // because git grep stops at them. Caps: bytes per run and in total, a deadline, files and match lines of the reply.

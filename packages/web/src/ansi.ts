@@ -1,4 +1,4 @@
-// ANSI SGR escapes → styled text segments for Bash output (docs/spec.md "Components": Bash output).
+// ANSI SGR escapes → styled text segments for Bash output (: Bash output).
 /** The style fields an ANSI segment sets (assignable to React's CSSProperties). */
 export type CSSProperties = { fontWeight?: string; opacity?: number; fontStyle?: string; textDecoration?: string; color?: string; backgroundColor?: string };
 

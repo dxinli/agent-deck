@@ -6,7 +6,7 @@
 
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  // New Tag of the Graph's context menu (docs/spec.md "Layout", Graph tab; GH-666): behind a dialog that shows the exact git command. The argv builders live in the
+  // New Tag of the Graph's context menu (Graph tab; GH-666): behind a dialog that shows the exact git command. The argv builders live in the
   // protocol package: the daemon runs the request only when it computes the same argv. Remove Tag: git-tag-remove-tag-dialog.svelte; the menu section: git-tag-tag-items.svelte.
   import { tagCreateArgv, type GitTagSigning, type GitTagSigningResult } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";

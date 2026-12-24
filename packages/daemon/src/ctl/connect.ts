@@ -1,4 +1,4 @@
-// Client side of the CLI commands: port, token, liveness probe, one request over the daemon's WebSocket (docs/spec.md "CLI").
+// Client side of the CLI commands: port, token, liveness probe, one request over the daemon's WebSocket.
 import { readFileSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";

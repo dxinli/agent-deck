@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Changes tab (docs/spec.md "Layout"): files changed in the session, or in the working tree against HEAD or a branch, each with its diff, like OpenCode's review panel.
+  // Changes tab: files changed in the session, or in the working tree against HEAD or a branch, each with its diff, like OpenCode's review panel.
   // Re-reads the files whenever a call changes one, so the diffs follow Claude live, and on `fs.changed` (Bash or outside edits).
   // The files panel owns this connection's fs.watch list; App adds the changed files to it.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
@@ -107,7 +107,7 @@
     onSend?: (text: string) => void;
     /** After a commit: files changed on disk's git state (the file tree marks). */
     onGitWrite?: () => void;
-    /** "Resolve with Claude": gets the prompt to put into the session's prompt box (never sent). Absent: no button. */
+    /** "Resolve with CLI": gets the prompt to put into the session's prompt box (never sent). Absent: no button. */
     onResolve?: (prompt: string) => void;
     /** The project folder (key of the per-project commit message instruction). */
     project?: string;

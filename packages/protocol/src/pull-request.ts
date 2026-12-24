@@ -1,4 +1,4 @@
-// Pasted pull request links in the Create worktree modal (docs/spec.md "Worktrees"): which repository and number a link names,
+// Pasted pull request links in the Create worktree modal: which repository and number a link names,
 // the git refs its host publishes for it, and whether a remote URL is that repository.
 
 /** A pull request link: `repo` lower case (`owner/repo`, `group/sub/repo`, Bitbucket Server `project/repo` or `~user/repo`). */

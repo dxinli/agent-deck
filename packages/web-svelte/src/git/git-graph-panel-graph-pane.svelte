@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Graph pane (docs/spec.md "Layout", Graph tab): the selected repository of the project (repository selector shared with Changes); one GraphPanel per repository path.
+  // Graph pane (Graph tab): the selected repository of the project (repository selector shared with Changes); one GraphPanel per repository path.
   // `repos`: undefined while the repository list or the project key is not known yet (nothing is read, "Loading graph…"); null when the daemon has no list (an older one: the cwd is read as is).
   import type { RepoList } from "@web/repo-choice.ts";
   import { repoLabel, selectorVisible } from "@web/repo-choice.ts";

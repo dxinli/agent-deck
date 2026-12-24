@@ -53,6 +53,9 @@ export const originRepo: OriginResolver = (cwd) =>
     });
   });
 
+type GhIssueRef = { number?: number; state?: string };
+type GhBlockedBy = { nodes?: GhIssueRef[]; totalCount?: number };
+
 type GhIssue = {
   number: number;
   title: string;
@@ -60,6 +63,9 @@ type GhIssue = {
   state?: string;
   labels?: { name: string }[] | string[];
   assignees?: { login: string }[] | string[];
+  /** Current gh JSON: native blockers with their issue state. */
+  blockedBy?: GhBlockedBy;
+  /** Older gh JSON: count of open blockers. */
   issue_dependencies_summary?: { blocked_by?: number; blocking?: number };
 };
 
@@ -80,7 +86,43 @@ function ghJson<T>(gh: GhRunner, cwd: string, args: string[]): Promise<{ ok: boo
 }
 
 const LIST_FIELDS = "number,title,body,labels,assignees,state";
-const LIST_FIELDS_DEPS = `${LIST_FIELDS},issue_dependencies_summary`;
+
+/** gh exposes native dependencies as `blockedBy`; older versions used `issue_dependencies_summary`. Try both, then plain fields. */
+const withDependencyFields = async <T>(
+  gh: GhRunner,
+  cwd: string,
+  args: (fields: string) => string[],
+): Promise<{ ok: boolean; data?: T; reason?: string }> => {
+  const fields = [`${LIST_FIELDS},blockedBy`, `${LIST_FIELDS},issue_dependencies_summary`, LIST_FIELDS];
+  let r = await ghJson<T>(gh, cwd, args(fields[0]!));
+  for (const f of fields.slice(1)) {
+    if (r.ok) return r;
+    r = await ghJson<T>(gh, cwd, args(f));
+  }
+  return r;
+};
+
+/** Open native blockers from `blockedBy.nodes`; undefined when that JSON shape is absent. */
+const openNativeBlockers = (i: GhIssue): string[] | undefined => {
+  const nodes = i.blockedBy?.nodes;
+  if (!nodes) return undefined;
+  return nodes
+    .filter((n) => n.number !== undefined && String(n.state ?? "OPEN").toUpperCase() === "OPEN")
+    .map((n) => String(n.number));
+};
+
+const nativeBlockerCount = (i: GhIssue): number => {
+  const ids = openNativeBlockers(i);
+  if (ids) return ids.length;
+  if (i.blockedBy) return i.blockedBy.totalCount ?? 0;
+  return i.issue_dependencies_summary?.blocked_by ?? 0;
+};
+
+const nativeBlockers = (i: GhIssue): string[] => {
+  const ids = openNativeBlockers(i);
+  if (ids?.length) return ids;
+  return nativeBlockerCount(i) > 0 ? ["?"] : [];
+};
 
 /** Lists GitHub issues as Tickets. Uses native issue dependencies when the gh version supports them and falls back to `Blocked by:`. */
 export async function listGithubTickets(
@@ -91,8 +133,7 @@ export async function listGithubTickets(
   const repo = await resolveOrigin(cwd);
   if (!repo) return { ok: false, reason: "this Project has no origin remote" };
   const base = ["issue", "list", "--state", "open", "--limit", "200", "--json"];
-  let r = await ghJson<GhIssue[]>(gh, cwd, [...base, LIST_FIELDS_DEPS]);
-  if (!r.ok) r = await ghJson<GhIssue[]>(gh, cwd, [...base, LIST_FIELDS]);
+  const r = await withDependencyFields<GhIssue[]>(gh, cwd, (fields) => [...base, fields]);
   if (!r.ok || !r.data) return { ok: false, reason: r.reason ?? "gh failed", repo };
   const issues = r.data;
   const open = new Set(issues.map((i) => String(i.number)));
@@ -101,9 +142,9 @@ export async function listGithubTickets(
     const assigned = assigneeNames(i).length > 0;
     const body = i.body ?? "";
     const bodyBlockers = parseBlockedBy(body);
-    const nativeBlocked = (i.issue_dependencies_summary?.blocked_by ?? 0) > 0;
-    const blockers = bodyBlockers.length ? bodyBlockers : nativeBlocked ? ["?"] : [];
-    const blocked = nativeBlocked || bodyBlockers.some((b) => open.has(b));
+    const native = nativeBlockers(i);
+    const blockers = bodyBlockers.length ? bodyBlockers : native;
+    const blocked = native.length > 0 || bodyBlockers.some((b) => open.has(b));
     const completed = String(i.state ?? "").toUpperCase() === "CLOSED";
     return {
       id: String(i.number),
@@ -123,26 +164,28 @@ export async function listGithubTickets(
 
 export async function readGithubTicket(cwd: string, id: string, gh: GhRunner = runGh): Promise<TicketDetail | undefined> {
   if (!/^\d+$/.test(id)) return undefined;
-  const r = await ghJson<GhIssue>(gh, cwd, ["issue", "view", id, "--json", LIST_FIELDS_DEPS]);
+  const r = await withDependencyFields<GhIssue>(gh, cwd, (fields) => ["issue", "view", id, "--json", fields]);
   if (!r.ok || !r.data) return undefined;
   const i = r.data;
   const labels = labelNames(i);
   const assigned = assigneeNames(i).length > 0;
   const body = i.body ?? "";
   const completed = String(i.state ?? "").toUpperCase() === "CLOSED";
-  const nativeBlocked = (i.issue_dependencies_summary?.blocked_by ?? 0) > 0;
-  const blockers = parseBlockedBy(body);
+  const bodyBlockers = parseBlockedBy(body);
+  const native = nativeBlockers(i);
+  const blockers = bodyBlockers.length ? bodyBlockers : native;
+  const blocked = native.length > 0 || bodyBlockers.length > 0;
   return {
     id: String(i.number),
     title: i.title,
     source: "github",
     status: completed ? "closed" : assigned ? "claimed" : statusLabel(labels),
     labels,
-    blockers: blockers.length ? blockers : nativeBlocked ? ["?"] : [],
-    blocked: nativeBlocked || blockers.length > 0,
+    blockers,
+    blocked,
     claimed: assigned,
     completed,
-    frontier: !completed && !nativeBlocked && blockers.length === 0 && !assigned,
+    frontier: !completed && !blocked && !assigned,
     body,
     acceptance: parseAcceptance(body),
   };

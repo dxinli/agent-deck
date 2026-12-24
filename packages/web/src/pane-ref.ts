@@ -1,4 +1,4 @@
-// Pane refs (GH-395/396, docs/spec.md "Titlebar tabs"): strip/tab ids of non-session panes, `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
+// Pane refs (GH-395/396): strip/tab ids of non-session panes, `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
 // Standalone tabs (ADR 0015): `file:@<encoded side>:<path>` (GH-1112), `filesystem:@<encoded side>` and `home-terminal:@<encoded side>`.
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";

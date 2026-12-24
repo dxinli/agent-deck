@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Commit box of the Changes tab, Uncommitted mode (docs/spec.md "Layout"): the message, Amend, Commit and Commit and Push of the checked files.
+  // Commit box of the Changes tab, Uncommitted mode: the message, Amend, Commit and Commit and Push of the checked files.
   import { untrack } from "svelte";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareIcon from "@lucide/svelte/icons/square";
@@ -170,7 +170,7 @@
       },
     );
   };
-  const generateLabel = $derived(t("files.changes.generateWith", { engine: "Claude" }));
+  const generateLabel = $derived(t("files.changes.generate"));
   const all = $derived(rows.length > 0 && rows.every((r) => checked.has(r.path)));
   const some = $derived(rows.some((r) => checked.has(r.path)));
   const box = "size-4 accent-primary focus-visible:outline-2 focus-visible:outline-ring";

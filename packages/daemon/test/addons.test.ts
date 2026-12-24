@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Addons (docs/spec.md "Addons"): install from a local bare git repo or a folder, approval, serving with the addon CSP, updates, redaction.
+// Addons: install from a local bare git repo or a folder, approval, serving with the addon CSP, updates, redaction.
 import { canSymlink, needsLinks } from "./symlink-support.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";

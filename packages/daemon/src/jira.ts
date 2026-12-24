@@ -1,4 +1,4 @@
-// Jira client of the Create worktree modal's Ticket tab (docs/spec.md "Worktrees", GH-447). A connection: base URL, email
+// Jira client of the Create worktree modal's Ticket tab (GH-447). A connection: base URL, email
 // (Cloud only) and branch template in settings.json (global, each replaceable per Project, GH-894), the token of the URL's origin in secrets.json. Auth by URL: `*.atlassian.net` = Cloud (email + API
 // token, Basic, /rest/api/3), else Data Center / Server (personal access token, Bearer, /rest/api/2). The token never leaves this module
 // except in the Authorization header to the configured base URL; no error message carries it.

@@ -1,4 +1,4 @@
-// Guide slice: the first-use tour (docs/spec.md "First-use guide"): the per-browser state, the automatic start, the run (App.tsx 499-504, 898-906, 3730-3795).
+// Guide slice: the first-use tour: the per-browser state, the automatic start, the run (App.tsx 499-504, 898-906, 3730-3795).
 import { autoChapter, decideFirstUse, finishRun, GUIDE_KEY, isVisible, loadGuide, parseGuide, restartGuide, saveGuide, settled, skipGuide, wasFreshBrowser, withStep, type ChapterId, type GuideHost, type GuideState } from "@web/guide.ts";
 import { chaptersOf, stepById, stepsFor } from "@web/guide-steps.ts";
 import { NEW_TAB } from "@web/tabs.ts";

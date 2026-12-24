@@ -1,4 +1,4 @@
-// GH-707: the payload of a file tree drag onto a prompt box (docs/spec.md "Files tab").
+// GH-707: the payload of a file tree drag onto a prompt box.
 export const ENTRIES_DRAG_TYPE = "application/x-agent-deck-entries";
 export type DragEntry = { path: string; isDir: boolean };
 

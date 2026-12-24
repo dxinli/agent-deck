@@ -1,5 +1,5 @@
-// Translated shortcut titles. Kept out of shortcuts.ts and leader.ts: docs/site/scripts/gen-shortcuts.ts imports those under plain tsx,
-// where i18n.ts (import.meta.glob) cannot load. The English `title` fields there stay the source of the docs page.
+// Translated shortcut titles. Kept out of shortcuts.ts and leader.ts: those import under plain tsx, where i18n.ts
+// (import.meta.glob) cannot load. The English `title` fields there stay the source of the docs.
 import { getLocale, translate, type Key } from "./i18n.ts";
 import type { ShortcutGroup } from "./shortcuts.ts";
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Popup viewer: a modal dialog showing a file, a diff, a plan or the Changes view opened from the timeline or the palette
-  // (docs/spec.md "Session view UX"). Esc or Close closes it; focus is trapped and returns to the control that opened it.
+  //. Esc or Close closes it; focus is trapped and returns to the control that opened it.
   import { trapTab } from "@web/focus-trap.ts";
   import type { RepoList } from "@web/repo-choice.ts";
   import type { SessionView } from "@web/store.ts";

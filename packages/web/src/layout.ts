@@ -1,4 +1,4 @@
-// Pane layout per browser (docs/spec.md "Layout"): which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
+// Pane layout per browser: which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
 import { t } from "./i18n.ts";
 
 export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts";

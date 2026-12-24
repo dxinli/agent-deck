@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The addon preview page, hash route `#/addon-preview` (docs/spec.md "Addon preview"): every part of the app (packages/protocol/src/addon-parts.ts)
+  // The addon preview page, hash route `#/addon-preview`: every part of the app (packages/protocol/src/addon-parts.ts)
   // in every state, drawn by the real components over sample data (addon-preview-data.ts), no daemon session. An addon author picks a theme and a
   // mode here and, with Dev mode on, watches a CSS edit change the page.
   //

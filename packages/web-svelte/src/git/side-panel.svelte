@@ -1,7 +1,7 @@
 <script lang="ts">
   // The panel of a WSL distro or Docker container that is not ready (Open project): the read-only check result, the one action
   // (Install, Update, Reinstall) and the progress or the failure of that action. It never starts anything by
-  // itself: the owner calls onRun when a button is pressed (docs/spec.md "Sides").
+  // itself: the owner calls onRun when a button is pressed.
   import { untrack } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";

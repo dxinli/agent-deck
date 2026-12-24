@@ -1,4 +1,4 @@
-// Read-only grants for single files outside the allowlisted roots (docs/spec.md "Security", GH-1112).
+// Read-only grants for single files outside the allowlisted roots (GH-1112).
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { FsOutsideResult } from "@agent-deck/protocol";

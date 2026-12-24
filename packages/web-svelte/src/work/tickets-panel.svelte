@@ -1,6 +1,6 @@
 <script lang="ts">
   // Tickets pane: the Project's issue tracker when available, else `.scratch/<feature>/issues/*.md`; skills own ticket
-  // content (docs/terminal-first/adr/0016-skills-own-spec-tickets-artifacts.md).
+  // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type {
     TicketDetail,

@@ -1,4 +1,4 @@
-// Addon lint (GH-871, docs/spec.md "Addon lint"): warnings about an addon theme's CSS and manifest. Never blocks an install or an enable.
+// Addon lint (GH-871): warnings about an addon theme's CSS and manifest. Never blocks an install or an enable.
 // The scan is one linear pass without recursion (`skipToken` of addon-css.ts for comments, strings and url()); broken CSS ends it with a
 // `css-broken` finding, never an exception. Every look-ahead is bounded (an attribute selector 300 characters, an `@font-face` block up to its next brace).
 import { createHash } from "node:crypto";

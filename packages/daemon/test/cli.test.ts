@@ -13,15 +13,15 @@ describe("parseCli", () => {
   });
   it("defaults: port 4280, home root, no hostname", () => {
     const r = parseCli([], {}, "/home/u");
-    expect(r).toEqual({ kind: "run", port: 4280, roots: ["/home/u"], hostname: undefined, lan: false, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
+    expect(r).toEqual({ kind: "run", port: 4280, roots: ["/home/u"], hostname: undefined, lan: false });
   });
   it("env vars keep working", () => {
     const env = { PORT: "5000", AGENT_DECK_ROOTS: ["/a", "/b"].join(delimiter), AGENT_DECK_HOSTNAME: "m.ts.net" };
-    expect(parseCli([], env, "/h")).toEqual({ kind: "run", port: 5000, roots: ["/a", "/b"], hostname: "m.ts.net", lan: false, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
+    expect(parseCli([], env, "/h")).toEqual({ kind: "run", port: 5000, roots: ["/a", "/b"], hostname: "m.ts.net", lan: false });
   });
   it("flags override env", () => {
     const r = parseCli(["--port", "6000", "--roots", "/x", "--hostname", "h", "--lan"], { PORT: "5000", AGENT_DECK_ROOTS: "/a" }, "/h");
-    expect(r).toEqual({ kind: "run", port: 6000, roots: ["/x"], hostname: "h", lan: true, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
+    expect(r).toEqual({ kind: "run", port: 6000, roots: ["/x"], hostname: "h", lan: true });
     expect(parseCli([], { AGENT_DECK_LAN: "1" }, "/h")).toMatchObject({ lan: true });
   });
   it("--tailscale and its env var; conflict with a hostname", () => {
@@ -86,35 +86,20 @@ describe("parseCli", () => {
   });
 
 
-  it("AGENT_DECK_IDLE_CLOSE_MINUTES sets the idle close; default 10; invalid is an error", () => {
-    expect(parseCli([], {}, "/h")).toMatchObject({ idleCloseMinutes: 10 });
-    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "0" }, "/h")).toMatchObject({ idleCloseMinutes: 0 });
-    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "3" }, "/h")).toMatchObject({ idleCloseMinutes: 3 });
-    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid AGENT_DECK_IDLE_CLOSE_MINUTES: -1" });
-    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
-  });
 
-  it("AGENT_DECK_IDLE_RELEASE_MINUTES sets the release grace; default 10; invalid is an error", () => {
-    expect(parseCli([], {}, "/h")).toMatchObject({ idleReleaseMinutes: 10 });
-    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "0" }, "/h")).toMatchObject({ idleReleaseMinutes: 0 });
-    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "4" }, "/h")).toMatchObject({ idleReleaseMinutes: 4 });
-    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid AGENT_DECK_IDLE_RELEASE_MINUTES: -1" });
-    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
-  });
   describe("client commands (GH-147)", () => {
     it("parses each command with its flags", () => {
       expect(parseCli(["status"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: false });
       expect(parseCli(["status", "--json", "--port", "5000", "--token-file", "/t"], {}, "/h")).toEqual({ kind: "client", cmd: "status", json: true, port: 5000, tokenFile: "/t" });
       expect(parseCli(["open", "--print"], {}, "/h")).toEqual({ kind: "client", cmd: "open", json: false, print: true });
       expect(parseCli(["open", "abc"], {}, "/h")).toMatchObject({ cmd: "open", target: "abc" });
-      expect(parseCli(["sessions", "--project", "/p", "--state", "needs_input", "--archived"], {}, "/h")).toMatchObject({ cmd: "sessions", project: "/p", state: "needs_input", archived: true });
+      expect(parseCli(["sessions", "--project", "/p", "--state", "needs_input"], {}, "/h")).toMatchObject({ cmd: "sessions", project: "/p", state: "needs_input" });
       expect(parseCli(["ls"], {}, "/h")).toMatchObject({ cmd: "sessions" });
       expect(parseCli(["projects"], {}, "/h")).toMatchObject({ cmd: "projects" });
-      expect(parseCli(["workers", "--json"], {}, "/h")).toMatchObject({ cmd: "workers", json: true });
       expect(parseCli(["addon", "dev", "./x"], {}, "/h")).toMatchObject({ kind: "client", cmd: "addon", addonPath: "./x" });
     });
     it("rejects unknown and reserved names, extra arguments, bad values", () => {
-      for (const bad of [["bogus"], ["new"], ["send"], ["tail"], ["interrupt"], ["doctor"], ["logs"], ["stop"], ["status", "x"], ["sessions", "x"], ["sessions", "--state", "nope"], ["status", "--port", "abc"], ["projects", "--archived"], ["status", "--project", "/p"], ["addon"], ["addon", "dev"], ["addon", "install", "/x"], ["addon", "dev", "/a", "/b"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
+      for (const bad of [["bogus"], ["new"], ["send"], ["tail"], ["interrupt"], ["doctor"], ["logs"], ["stop"], ["status", "x"], ["sessions", "x"], ["sessions", "--state", "nope"], ["status", "--port", "abc"], ["projects", "--archived"], ["sessions", "--archived"], ["status", "--project", "/p"], ["addon"], ["addon", "dev"], ["addon", "install", "/x"], ["addon", "dev", "/a", "/b"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
       expect(parseCli(["new"], {}, "/h")).toMatchObject({ message: expect.stringContaining("not implemented") });
     });
     it("bare and daemon flags still start the daemon; --token-file and --json are client only", () => {
@@ -133,7 +118,7 @@ describe("parseCli", () => {
       for (const a of [["--future-flag"], ["--port", "5000", "--future-flag"], ["--port", "x"]]) expect(isDaemonRun(a), a.join(" ")).toBe(true);
     });
     it("a command rejects daemon-only flags", () => {
-      for (const f of [["--lan"], ["--roots", "/x"], ["--hostname", "h"], ["--tailscale"], ["--allow-bypass"], ["--no-update-check"], ["--no-os-notify"]]) expect(parseCli(["status", ...f], {}, "/h"), f[0]).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") });
+      for (const f of [["--lan"], ["--roots", "/x"], ["--hostname", "h"], ["--tailscale"], ["--no-update-check"], ["--no-os-notify"]]) expect(parseCli(["status", ...f], {}, "/h"), f[0]).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") });
     });
   });
 });
@@ -142,7 +127,7 @@ describe("saved launcher options (Settings › Launcher)", () => {
   const saved = { port: 4999, roots: ["/a", "/b"], tailscale: true, lan: true, updateCheck: false, osNotify: false, open: false };
   it("saved launcher options apply with no flag or env; empty saved roots mean the home directory; client commands ignore saved options", () => {
     {
-      expect(parseCli([], {}, "/h", saved)).toEqual({ kind: "run", port: 4999, roots: ["/a", "/b"], hostname: undefined, lan: true, tailscale: true, idleCloseMinutes: 10, idleReleaseMinutes: 10, updateCheck: false, osNotify: false, open: false });
+      expect(parseCli([], {}, "/h", saved)).toEqual({ kind: "run", port: 4999, roots: ["/a", "/b"], hostname: undefined, lan: true, tailscale: true, updateCheck: false, osNotify: false, open: false });
     }
     {
       expect(parseCli([], {}, "/h", { ...saved, roots: [] })).toMatchObject({ roots: ["/h"] });

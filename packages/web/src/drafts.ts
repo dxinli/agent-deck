@@ -1,4 +1,4 @@
-// Unsent prompt text per session, kept in this browser (docs/spec.md "Prompt drafts"): iOS discards a backgrounded page without warning.
+// Unsent prompt text per session, kept in this browser: iOS discards a backgrounded page without warning.
 // Text only (images are big data URLs). The 30 most recently saved drafts stay; clearDrafts() runs when the browser is unpaired.
 const PREFIX = "agent-deck.draft.";
 const INDEX = "agent-deck.drafts";

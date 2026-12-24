@@ -96,7 +96,7 @@ function run(argv: string[], over: Partial<ClientIo> = {}) {
 }
 
 describe("client against a real daemon", () => {
-  it("status: text and json; status uses daemon.json for version and pid; sessions: json equals the daemon list after filters, --project, --state, text; projects and workers", async () => {
+  it("status: text and json; status uses daemon.json for version and pid; sessions: json equals the daemon list after filters, --project, --state, text; projects", async () => {
     {
       const t = await run(["status"]);
       expect(t.code).toBe(0);
@@ -125,9 +125,6 @@ describe("client against a real daemon", () => {
       const p = JSON.parse((await run(["projects", "--json"])).out);
       expect(p.projects.sort()).toEqual([other, projectDir].sort());
       expect((await run(["projects"])).out).toContain(projectDir);
-      const w = await run(["workers"]);
-      expect(w).toMatchObject({ code: 0, out: "No workers.\n" });
-      expect(JSON.parse((await run(["workers", "--json"])).out)).toEqual([]);
     }
   });
   it("open: browser by default, token only with --print; open <sessionId>: deep link without the token, unknown id is exit 1", async () => {
@@ -176,7 +173,7 @@ describe("client against a real daemon", () => {
     expect(o.opened).toEqual([]);
   });
   it("no output of any command holds the token, except open --print", async () => {
-    for (const argv of [["status"], ["status", "--json"], ["sessions"], ["sessions", "--json"], ["projects"], ["projects", "--json"], ["workers"], ["workers", "--json"], ["open"], ["open", sessionIds[0]!]]) {
+    for (const argv of [["status"], ["status", "--json"], ["sessions"], ["sessions", "--json"], ["projects"], ["projects", "--json"], ["open"], ["open", sessionIds[0]!]]) {
       const r = await run(argv);
       expect(r.out + r.err, argv.join(" ")).not.toContain(token);
     }

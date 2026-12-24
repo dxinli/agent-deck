@@ -1,4 +1,4 @@
-// Replace in files (`fs.replace`, `fs.replaceUndo`; docs/spec.md "Editor"). Dry run and apply share one path; the regex runs in a
+// Replace in files (`fs.replace`, `fs.replaceUndo`). Dry run and apply share one path; the regex runs in a
 // thread that is killed at a deadline (a user regex can backtrack without end); the undo of the last replaces lives in memory.
 // shortcut: undo lives in memory (lost on restart); Local history keeps each file's previous content.
 import { createHash } from "node:crypto";

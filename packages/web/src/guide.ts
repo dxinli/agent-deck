@@ -1,4 +1,4 @@
-// Guided tour state (docs/spec.md "First-use guide"): the first-use decision, the per-browser state and the pure rules the tour follows.
+// Guided tour state: the first-use decision, the per-browser state and the pure rules the tour follows.
 // Per browser (localStorage), like tab grouping and keybindings; nothing reaches the daemon.
 
 export type ChapterState = "pending" | "done" | "skipped" | "offered";

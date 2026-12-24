@@ -46,6 +46,7 @@ import { createPiConfig } from "./pi-config.ts";
 import { createPiAdapter } from "./cli/pi.ts";
 import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
+import { VISUALIZE_HEADERS, VISUALIZE_SHELL } from "./visualize.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { createClaudeAdapter } from "./cli/claude.ts";
 import { createCodexAdapter } from "./cli/codex.ts";
@@ -149,7 +150,7 @@ const installTuiExitHook = () => {
 
 
 export function createDaemon(opts: {
-  /** Hub only: addons and their checkouts (docs/spec.md "Addons"). Unset: addons.* fail addons_unavailable. */
+  /** Hub only: addons and their checkouts. Unset: addons.* fail addons_unavailable. */
   addonsDir?: string;
   /** Directory no page preview may read: the daemon's config dir (token, settings). Default configDir(). */
   privateDir?: string;
@@ -279,7 +280,7 @@ export function createDaemon(opts: {
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     return !!allowed(dir);
   };
-  /** The undo records of applied `fs.replace` calls (docs/spec.md "Editor"), shared by every connection. */
+  /** The undo records of applied `fs.replace` calls, shared by every connection. */
   const replaceUndo = createReplaceUndo();
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
   const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `agent-deck-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
@@ -757,7 +758,7 @@ export function createDaemon(opts: {
     const rel = relative(dir, path);
     return rel === "" || (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel));
   };
-  /** The uploads folder (docs/spec.md "Uploads") may lie inside the config dir (POSIX): it is exempt from the config-dir deny, and nothing else in the config dir is. */
+  /** The uploads folder may lie inside the config dir (POSIX): it is exempt from the config-dir deny, and nothing else in the config dir is. */
   /** This session's scratchpad as the CLI names it (scratchpadOf), when that folder exists as a plain directory inside <tmp>/claude: its real path. Anything else (the CLI changed its convention, a link) gives undefined: the preview then confines to the cwd only, never wider. */
   const scratchpadRoot = (cwd: string, sessionId: string) => {
     for (const b of scratchpadBases(process.platform, tmpdir(), process.getuid?.())) {
@@ -1039,6 +1040,12 @@ export function createDaemon(opts: {
     if (rawPath.startsWith("/artifact/")) {
       const m = /^\/artifact\/([0-9a-f]{32})\/(.*)$/.exec(rawPath);
       return m ? serveArtifact(req, res, m[1]!, m[2]!) : void res.writeHead(404).end();
+    }
+    if (rawPath === "/visualize") {
+      if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
+      const dest = req.headers["sec-fetch-dest"];
+      if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
+      return void res.writeHead(200, VISUALIZE_HEADERS).end(req.method === "HEAD" ? undefined : VISUALIZE_SHELL);
     }
     if (rawPath.startsWith("/addon/")) {
       const m = /^\/addon\/([0-9a-f]{32})\/([a-z0-9-]{1,64})\/(.+)$/.exec(rawPath);
@@ -1420,7 +1427,7 @@ function isOwnOrigin(req: IncomingMessage, hostnames: Set<string>) {
   }
 }
 
-/** What the keep-alive and the drop and close log lines know of one connection (docs/spec.md "Daemon WebSocket keep-alive"). */
+/** What the keep-alive and the drop and close log lines know of one connection. */
 interface ConnStat {
   openedAt: number;
   sentMsgs: number;

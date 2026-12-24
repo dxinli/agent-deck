@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Theme slots (docs/spec.md "Addon themes and CSS" > Slots): an addon theme may replace the loader, the done icon, the send icon and the Thinking text.
+  // Theme slots (> Slots): an addon theme may replace the loader, the done icon, the send icon and the Thinking text.
   // Provides SlotsContext (a Ref) and sets `data-slot-<name>` on <html> for every slot in effect.
   import type { Snippet } from "svelte";
   import { phrasesFor } from "@agent-deck/protocol";

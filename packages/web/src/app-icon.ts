@@ -1,4 +1,4 @@
-// The app icon and name (docs/spec.md "Settings" › App name and icon): the daemon's `app` setting in a module store, so the favicon
+// The app icon and name (› App name and icon): the daemon's `app` setting in a module store, so the favicon
 // and title effect and Settings follow a change from any browser without props.
 import { APP_NAME_DEFAULT, type Settings, type SettingsResult } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";

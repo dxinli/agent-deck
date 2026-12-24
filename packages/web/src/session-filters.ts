@@ -1,4 +1,4 @@
-// Sidebar session search filters (docs/spec.md "Sidebar search"): `@key=value` tags typed or picked from suggestions.
+// Sidebar session search filters: `@key=value` tags typed or picked from suggestions.
 import { t, type Key } from "./i18n.ts";
 
 export const FILTER_KEYS = ["project", "side", "branch", "status"] as const;

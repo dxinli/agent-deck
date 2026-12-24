@@ -1,4 +1,4 @@
-// The file tree as data (docs/spec.md "Layout", Side panel): visible rows, keyboard moves, type-ahead and git marks. No React.
+// The file tree as data (Side panel): visible rows, keyboard moves, type-ahead and git marks. No React.
 import type { FsEntry, GitRepo } from "@agent-deck/protocol";
 import type { GitRow } from "./git-changes.ts";
 import { t } from "./i18n.ts";
@@ -212,7 +212,7 @@ export function ownRows(reads: RepoRead[], listed: string[]): GitRow[] {
   return out;
 }
 
-/** Marks of several repositories (docs/spec.md "Layout"): `gitMarks` over `ownRows`. */
+/** Marks of several repositories: `gitMarks` over `ownRows`. */
 export const repoMarks = (reads: RepoRead[], listed: string[], cwd: string) => gitMarks(ownRows(reads, listed), cwd);
 
 /** Listed nested repositories and submodules by their folder (`pathKey` of the top spelled from the cwd); the cwd's own repository has no row. */

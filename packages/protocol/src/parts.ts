@@ -1,4 +1,4 @@
-// Normalized message model (docs/spec.md "Message model"). The UI renders only parts.
+// Normalized message model. The UI renders only parts.
 // Every part has an `id`; the client store is keyed by it and replaces a part on update.
 import type { PermissionUpdate } from "./transcript.ts";
 
@@ -141,7 +141,7 @@ export type Part = { parentId?: string } & (
       message?: string;
       /** Accepted with the user's edit: `input` is then the applied input. */
       editedByUser?: boolean;
-      /** Orchestration (docs/spec.md): the daemon marks a worker's request when it arrives; it goes to the user, the coordinator gets no event. */
+      /** Orchestration: the daemon marks a worker's request when it arrives; it goes to the user, the coordinator gets no event. */
       escalated?: boolean;
       /** When the daemon asked (ms, its clock): the Focus page's wait time. Absent in a restored or older log. */
       at?: number;
@@ -192,7 +192,7 @@ export type Part = { parentId?: string } & (
    * A subagent run (Agent/Task call); `id` = `toolUseId`, its `tool_result` is `<toolUseId>:result`, child parts have `parentId` = `id`.
    * Its own `parentId`: the run that started it (absent = the session). `startedAt` / `endedAt` (ms): transcript timestamps, else the
    * daemon's clock; `endedAt` once the status is done, error, denied or stopped (a background run: at its task_notification; a run
-   * no query runs any more: at its last message). `agentType`: the Agent input `subagent_type`; `"fork"` = a Fork run (docs/spec.md "Fork runs").
+ * no query runs any more: at its last message). `agentType`: the Agent input `subagent_type`; `"fork"` = a Fork run.
    */
   | { type: "subagent"; id: string; toolUseId: string; description: string; status: ToolStatus; startedAt: number; endedAt?: number; agentType?: string }
   /** The turn was stopped (session.interrupt, or No without feedback); replaces its turn_result. */
@@ -219,17 +219,17 @@ export type Part = { parentId?: string } & (
    * the web app sends no prompt until `running` is false.
    */
   | { type: "external_turn"; id: "external_turn"; running: boolean }
-  /** A quick compact in place runs in this session (docs/spec.md "Quick compact"): every tab blocks the prompt box and queues messages until `running` is false. A head. */
+  /** A quick compact in place runs in this session: every tab blocks the prompt box and queues messages until `running` is false. A head. */
   | { type: "quick_compact"; id: "quick_compact"; running: boolean }
-  /** A continue prompt is scheduled at `at` (ms) after a usage limit (docs/spec.md "Continue after a usage limit"); null = none. */
+  /** A continue prompt is scheduled at `at` (ms) after a usage limit; null = none. */
   | { type: "auto_continue"; id: "auto_continue"; at: number | null }
-  /** The last turn ended at the plan usage limit (docs/spec.md "Focus"), whether or not a continue is scheduled; the next turn clears it. `resetsAt` ms when known. */
+  /** The last turn ended at the plan usage limit, whether or not a continue is scheduled; the next turn clears it. `resetsAt` ms when known. */
   | { type: "limit_stop"; id: "limit_stop"; stopped: boolean; resetsAt?: number }
-  /** OpenCode is retrying the model call (`session.status retry`, docs/spec.md "OpenCode engine"): the attempt, why the last one failed and when the next starts (`next`: epoch ms of the daemon host); null = not retrying. A head, not persisted. */
+  /** OpenCode is retrying the model call (`session.status retry`): the attempt, why the last one failed and when the next starts (`next`: epoch ms of the daemon host); null = not retrying. A head, not persisted. */
   | { type: "model_retry"; id: "model_retry"; retry: { attempt: number; message: string; next?: number; /** OpenCode's retry action (upsell link, https only). */ action?: { label: string; link: string; title?: string } } | null }
-  /** "Next for you" (docs/spec.md "Focus"): the CLI's prediction of the user's next prompt after a turn (SDK `promptSuggestions`); null when the next turn starts. Not in the transcript, so not restored. */
+  /** "Next for you": the CLI's prediction of the user's next prompt after a turn (SDK `promptSuggestions`); null when the next turn starts. Not in the transcript, so not restored. */
   | { type: "prompt_suggestion"; id: "prompt_suggestion"; text: string | null }
-  /** The session's queued messages (docs/spec.md "Queued messages"), sent one per turn when it is idle; `held`: sending is paused (usage limit until `until` ms, or the session cannot take prompts). */
+  /** The session's queued messages, sent one per turn when it is idle; `held`: sending is paused (usage limit until `until` ms, or the session cannot take prompts). */
   | { type: "prompt_queue"; id: "prompt_queue"; items: QueuedPrompt[]; held?: { reason: "usage_limit" | "not_live"; until?: number } }
 );
 

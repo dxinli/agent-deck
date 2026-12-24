@@ -1,4 +1,4 @@
-// Performance monitor of the daemon (docs/spec.md "Performance monitor"): event-loop delay and use, request handler times, spans
+// Performance monitor of the daemon: event-loop delay and use, request handler times, spans
 // (session open, side start, worktree list), child processes and memory, in one in-memory store. Off = no timer, no observer, no allocation.
 // Also queue time (socket message to handler start) and first-send marks of browsers (perf.client).
 // Privacy: only numbers and labels from closed lists are stored; cwd, args, paths, ids and titles never are.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Compare with Local (docs/spec.md "Layout", Graph tab): the work tree (tracked and untracked files) against `base` (a commit, or the first parent of one),
+  // Compare with Local (Graph tab): the work tree (tracked and untracked files) against `base` (a commit, or the first parent of one),
   // as a file list; a file opens its diff (base side from git.fileAt, work tree side from fs.read). Read again on Refresh and on every graph reload.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";

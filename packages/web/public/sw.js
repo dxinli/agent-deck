@@ -1,4 +1,4 @@
-// Service worker for Web Push (docs/spec.md "Push notifications"). The payload is a PushPayload from @agent-deck/protocol.
+// Service worker for Web Push. The payload is a PushPayload from @agent-deck/protocol.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
@@ -10,17 +10,17 @@ self.addEventListener("push", (e) => {
   e.waitUntil(self.registration.showNotification(p.title, { body: p.body, tag: p.tag ?? p.sessionId, data: p, icon: "/icon-192.png", badge: "/badge-96.png", silent: !!p.silent, renotify: false }));
 });
 
-// Opens the session scrolled to the bottom (a "come back" reminder: to its mark, `backPart`): in an open tab (the app listens for "open"), else in a new window.
+// Opens the session in an open tab (the app listens for "open"), else in a new window.
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const { sessionId, backPart } = e.notification.data;
+  const { sessionId } = e.notification.data;
   e.waitUntil(
     (async () => {
       const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const tab = tabs.find((c) => new URL(c.url).hash === `#${sessionId}`) ?? tabs[0];
-      if (!tab) return self.clients.openWindow(backPart ? `/?back=${encodeURIComponent(backPart)}#${sessionId}` : `/#${sessionId}`);
+      if (!tab) return self.clients.openWindow(`/#${sessionId}`);
       // Message first: focus() throws without the click's user activation.
-      tab.postMessage({ type: "open", sessionId, backPart });
+      tab.postMessage({ type: "open", sessionId });
       await tab.focus();
     })(),
   );

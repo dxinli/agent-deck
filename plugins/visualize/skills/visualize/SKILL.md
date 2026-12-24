@@ -7,14 +7,14 @@ description: Draw a ```visualize fence beside the text whenever the reply covers
 One ```` ```visualize ```` fence per visual. agent-deck draws it inline in a sandboxed frame.
 
 How:
-1. Write the visual as a self-contained HTML fragment (no `<html>` wrapper) with the Write tool to `visualize/<short-name>.html` inside the agent-deck uploads folder: the additional working directory whose path ends in `/uploads/<session id>`.
+1. Write the visual as a self-contained HTML fragment (no `<html>` wrapper) with the Write tool to `visualize/<short-name>.html` inside the project (the session's working directory).
 2. In the reply, put only that file's absolute path in the fence:
 
 ```visualize
-/abs/path/to/uploads/<session id>/visualize/<short-name>.html
+/abs/path/to/visualize/<short-name>.html
 ```
 
-Writing the file keeps the HTML out of the streamed reply. No such uploads folder (other engine, no additional directory): put the HTML fragment itself in the fence instead.
+Writing the file keeps the HTML out of the streamed reply; the path must stay inside the project's allowed roots (agent-deck reads it with `fs.read`). No file needed: put the HTML fragment itself in the fence instead.
 
 Draw one whenever the reply covers, also under terse styles and without being asked:
 - How something is built or works: architecture, data flow, sequence, state machine, lifecycle, dependencies, ER model, file tree.

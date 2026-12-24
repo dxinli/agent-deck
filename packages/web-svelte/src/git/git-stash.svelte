@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  // The Graph tab's stash section (docs/spec.md "Layout", Graph tab; wire `git.stashList` and the writes): list, push dialog, apply, pop, drop with a confirm.
+  // The Graph tab's stash section (Graph tab; wire `git.stashList` and the writes): list, push dialog, apply, pop, drop with a confirm.
   import { untrack } from "svelte";
   import type { GitStash, GitStashListResult } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";

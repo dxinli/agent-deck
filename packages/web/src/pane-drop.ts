@@ -1,4 +1,4 @@
-// What a drag of a pane or session tab does on each drop target (GH-402, docs/spec.md "Layout"). Pure: every result maps to an existing menu command, App only executes it.
+// What a drag of a pane or session tab does on each drop target (GH-402). Pure: every result maps to an existing menu command, App only executes it.
 import { type DockArea, type Layout, type PaneId, areaOf, canMain, isPaneId } from "./layout.ts";
 import { kindOf } from "./pane-ref.ts";
 import { type DropZone, type SplitDir, type SplitRefusal, isSession } from "./split.ts";

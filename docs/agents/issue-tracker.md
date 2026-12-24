@@ -31,7 +31,7 @@ tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（
 
 - **Map**：一个打了 `wayfinder:map` 标签的 issue，正文是 Notes / Decisions-so-far / Fog。`gh issue create --label wayfinder:map`。
 - **子 ticket**：用 GitHub sub-issue 挂在 map 下（`gh api` 的 sub-issues 端点）。没开 sub-issue 时把子 issue 放进 map 正文的 task list，并在子 issue 顶部写 `Part of #<map>`。标签 `wayfinder:<type>`（`research`/`prototype`/`grilling`/`task`）。被认领后 assign 给驱动它的人。
-- **阻塞**：用 GitHub 原生 issue dependencies（`gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`，`<blocker-db-id>` 是阻塞者的数字数据库 id，不是 `#number` 也不是 `node_id`）。`issue_dependencies_summary.blocked_by` 是还开着的阻塞数。用不了 dependencies 时，退回到子 issue 顶部的一行 `Blocked by: #<n>, #<n>`。所有阻塞都关了才算解除。
+- **阻塞**：用 GitHub 原生 issue dependencies（`gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`，`<blocker-db-id>` 是阻塞者的数字数据库 id，不是 `#number` 也不是 `node_id`）。`gh issue view --json blockedBy` 的 `nodes` 里 `state` 为 `OPEN` 的是还开着的阻塞（旧版 gh 的 `issue_dependencies_summary.blocked_by` 是还开着的阻塞数）。用不了 dependencies 时，退回到子 issue 顶部的一行 `Blocked by: #<n>, #<n>`。所有阻塞都关了才算解除。
 - **找前沿**：列 map 下开着的子 issue，去掉有未闭阻塞的、有 assignee 的；map 顺序第一个就是。
 - **认领**：`gh issue edit <n> --add-assignee @me`，是会话的第一次写操作。
 - **解决**：`gh issue comment <n> --body "<答案>"` → `gh issue close <n>` → 在 map 的 Decisions-so-far 里追加一条指针。

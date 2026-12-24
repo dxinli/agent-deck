@@ -6,13 +6,13 @@ import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked
 import type { DockArea } from "./layout.ts";
 import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
-import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveStandaloneActive, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveStandaloneActive, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
   /** Stored tab order (`agent-deck.tabs`); docked ids included. */
   tabs: string[];
   pinned: string[];
-  /** Active tab: a session id, a pane ref, NEW_TAB, FOCUS_TAB or none. */
+  /** Active tab: a session id, a pane ref, NEW_TAB or none. */
   active: string | undefined;
   /** Subagent view of the active tab. */
   run: string | undefined;
@@ -185,10 +185,6 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   d.s.active = id;
   if (!fromUrl) d.s.run = undefined;
   if (!id) return;
-  if (id === FOCUS_TAB) {
-    if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
-    return;
-  }
   const fresh = !d.tabs0.includes(id);
   setTabs(d, openTab(d.s.tabs, id));
   if (fresh) d.fx.push({ type: "tabOpened" });
@@ -333,7 +329,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return open(d, id);
     }
     case "pin": {
-      if (i.id === NEW_TAB || i.id === FOCUS_TAB || !s.tabs.includes(i.id)) return;
+      if (i.id === NEW_TAB || !s.tabs.includes(i.id)) return;
       const r = setPinned(s.tabs, s.pinned, i.id, i.on, host.groupOf);
       setTabs(d, r.tabs);
       s.pinned = r.pinned;
@@ -496,7 +492,7 @@ export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
   const fromHash = tabFromHash(hash);
   const active = fromHash ?? (hash ? undefined : loadStandaloneActive());
   const stored = loadTabs();
-  const tabs = active && active !== FOCUS_TAB ? openTab(stored, active) : stored;
+  const tabs = active ? openTab(stored, active) : stored;
   const pinned = loadPinned();
   const docked = loadDocked();
   const s: WorkspaceState = { tabs, pinned: pinned.some((id) => !tabs.includes(id)) ? pinned.filter((id) => tabs.includes(id)) : pinned, active, run: runFromHash(hash) || undefined, split: loadSplit(), docked, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: loadClosed(), wide };
