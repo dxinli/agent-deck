@@ -6,7 +6,7 @@ import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked
 import type { DockArea } from "./layout.ts";
 import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
-import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
+import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveStandaloneActive, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
   /** Stored tab order (`claude-ui.tabs`); docked ids included. */
@@ -162,7 +162,12 @@ function enter(d: Draft, s: Split, t: string, fromUrl: boolean) {
   d.s.split = { ...s, runs: sw.runs };
   d.s.active = t;
   d.s.run = sw.run;
-  if (!fromUrl) d.fx.push({ type: "url", hash: sw.run ? runHash(t, sw.run) : tabHash(t) });
+  if (!fromUrl) {
+    // A standalone page has no shareable hash: clear a session hash so a refresh restores the stored standalone page.
+    if (isStandalone(t)) {
+      if (cur !== undefined && !isStandalone(cur)) d.fx.push({ type: "url", hash: undefined });
+    } else d.fx.push({ type: "url", hash: sw.run ? runHash(t, sw.run) : tabHash(t) });
+  }
 }
 
 function focusSplit(d: Draft, id: string, fromUrl: boolean) {
@@ -176,6 +181,7 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   if (id && d.s.wide && d.s.docked[id]) return selectDocked(d, id);
   const sp = d.s.split;
   if (id && sp && splitOn(d) && id !== d.s.active && sp.ids.includes(id)) return focusSplit(d, id, fromUrl);
+  const prevActive = d.s.active;
   d.s.active = id;
   if (!fromUrl) d.s.run = undefined;
   if (!id) return;
@@ -186,7 +192,13 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   const fresh = !d.tabs0.includes(id);
   setTabs(d, openTab(d.s.tabs, id));
   if (fresh) d.fx.push({ type: "tabOpened" });
-  if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
+  // Standalone pages and file tabs have no shareable URL (ADR 0015): their active state stays local. Leaving a session
+  // tab for one clears the session hash so a refresh restores the stored standalone page.
+  if (!fromUrl) {
+    if (isStandalone(id)) {
+      if (prevActive !== undefined && !isStandalone(prevActive)) d.fx.push({ type: "url", hash: undefined });
+    } else d.fx.push({ type: "url", hash: tabHash(id) });
+  }
   // A standalone file tab (GH-1112) has no session to follow.
   if (isPaneRef(id)) return void (!isStandalone(id) && d.fx.push({ type: "ensure", id: ownerOf(id) }));
   if (id !== NEW_TAB) d.fx.push({ type: "show", id, explicit: true });
@@ -196,8 +208,9 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
 function activate(d: Draft, next: string | undefined) {
   if (!next && d.s.wide && d.tabs0.some((t) => d.s.docked[t])) next = NEW_TAB;
   if (next === d.s.active) return;
+  const prev = d.s.active;
   open(d, next);
-  if (!next) d.fx.push({ type: "url", hash: undefined });
+  if (!next && prev !== undefined && !isStandalone(prev)) d.fx.push({ type: "url", hash: undefined });
 }
 
 /** What closing a session tab leaves behind: its place on the closed stack, and its subscription (live: followed in the background; else dropped). */
@@ -408,7 +421,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       const id = i.id;
       // Its pane tabs go with it (its file tabs go back to Files through App's effect on the tabs).
       const strip0 = stripOf(s);
-      setTabs(d, s.tabs.filter((t) => ownerOf(t) !== id));
+      setTabs(d, s.tabs.filter((t) => isStandalone(t) || ownerOf(t) !== id));
       s.heirOf = without(s.heirOf, id);
       s.tabKeys = without(s.tabKeys, id);
       const h = s.active;
@@ -425,8 +438,10 @@ function apply(d: Draft, i: WorkspaceIntent) {
     case "dropOwners": {
       const gone = new Set(i.owners);
       if (!gone.size) return;
+      // Standalone refs are owned by `@<side>`: a removed Side drops its standalone pages the same way a removed
+      // session drops its tabs, and session ids never collide with a standalone owner.
       setTabs(d, s.tabs.filter((t) => !gone.has(ownerOf(t))));
-      if (gone.has(ownerOf(s.active ?? ""))) {
+      if (s.active && gone.has(ownerOf(s.active))) {
         open(d, undefined);
         d.fx.push({ type: "url", hash: undefined });
       }
@@ -469,6 +484,7 @@ export function step(state: WorkspaceState, intent: WorkspaceIntent, host: Works
 export type Persist = (prev: WorkspaceState, next: WorkspaceState) => void;
 export const persistToStorage: Persist = (prev, next) => {
   if (prev.tabs !== next.tabs) saveTabs(next.tabs);
+  if (prev.active !== next.active) saveStandaloneActive(next.active && isStandalone(next.active) ? next.active : undefined);
   if (prev.pinned !== next.pinned) savePinned(next.pinned);
   if (prev.split !== next.split) saveSplit(next.split);
   if (prev.docked !== next.docked) saveDocked(next.docked);
@@ -477,7 +493,8 @@ export const persistToStorage: Persist = (prev, next) => {
 
 /** Initial state: the stored slices and the URL hash (`#<session>/agent/<run>`). */
 export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
-  const active = tabFromHash(hash);
+  const fromHash = tabFromHash(hash);
+  const active = fromHash ?? (hash ? undefined : loadStandaloneActive());
   const stored = loadTabs();
   const tabs = active && active !== FOCUS_TAB ? openTab(stored, active) : stored;
   const pinned = loadPinned();

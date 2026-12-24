@@ -13,11 +13,13 @@ export type OnSide = "forward" | "unsupported" | "media" | "page" | "wslApp";
  * - `path`: the Side that owns `cwd ?? path`, else the Hub.
  * - `terminal`: the Side that owns `terminalId`, else the Hub.
  * - `named`: only `side`; absent = the Hub.
+ * - `explicit`: a required `side` that names the Hub or an existing, ready Side (ADR 0015); absent or unknown is
+ *   refused and never inferred from a path.
  * - `request`: the Side that raised `requestId`, else the Hub.
  * - `fanOut`: the router splits the message over the Hub and every ready Side and merges the answers.
- * The forwardable classes (`session` … `named`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
+ * The forwardable classes (`session` … `explicit`) honour an explicit `side` first; `hub`, `request` and `fanOut` never do.
  */
-export type Route = { readonly by: "hub" | "request" | "fanOut" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
+export type Route = { readonly by: "hub" | "request" | "fanOut" | "explicit" } | { readonly by: "session" | "sessionOrPath" | "path" | "terminal" | "named"; readonly onSide?: OnSide };
 export type RouteClass = Route["by"];
 
 const HUB: Route = { by: "hub" };
@@ -36,6 +38,8 @@ const PATH_MEDIA: Route = { by: "path", onSide: "media" };
 const PATH_WSL_APP: Route = { by: "path", onSide: "wslApp" };
 const TERMINAL: Route = { by: "terminal" };
 const NAMED: Route = { by: "named" };
+/** Whole-machine Filesystem / HOME Terminal (ADR 0015): `side` is required and must name the local daemon or an existing, ready Side; never inferred, never implicitly started. */
+const EXPLICIT: Route = { by: "explicit" };
 
 export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "session.list": FAN_OUT,
@@ -112,6 +116,29 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "terminal.input": TERMINAL,
   "terminal.resize": TERMINAL,
   "terminal.close": TERMINAL,
+  "machine.info": EXPLICIT,
+  "machine.list": EXPLICIT,
+  "machine.read": EXPLICIT,
+  "machine.write": EXPLICIT,
+  "machine.create": EXPLICIT,
+  "machine.rename": EXPLICIT,
+  "machine.copy": EXPLICIT,
+  "machine.walk": EXPLICIT,
+  "machine.readChunk": EXPLICIT,
+  "machine.writeChunk": EXPLICIT,
+  "machine.delete": EXPLICIT,
+  "machine.duplicate": EXPLICIT,
+  "machine.search": EXPLICIT,
+  "machine.grep": EXPLICIT,
+  "machine.replace": EXPLICIT,
+  "machine.replaceUndo": EXPLICIT,
+  "machine.terminal.list": EXPLICIT,
+  "machine.terminal.create": EXPLICIT,
+  "machine.terminal.attach": EXPLICIT,
+  "machine.terminal.detach": EXPLICIT,
+  "machine.terminal.input": EXPLICIT,
+  "machine.terminal.resize": EXPLICIT,
+  "machine.terminal.close": EXPLICIT,
   // TUI sessions live on the Hub's tmux (DESIGN section 3, ADR-0002): never forwarded to a Side.
   "tui.create": HUB,
   "tui.attach": HUB,
@@ -217,5 +244,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
  * a type this Hub does not), without it the Hub answers `unknown_type`. No other field routes it.
  */
 export function routeOf(type: unknown): Route {
-  return typeof type === "string" && Object.hasOwn(ROUTES, type) ? ROUTES[type as ClientMessage["type"]] : NAMED;
+  if (typeof type === "string" && Object.hasOwn(ROUTES, type)) return ROUTES[type as ClientMessage["type"]];
+  // An unknown `machine.*` message must fail closed: never fall back to `named` (a default local or implicit Side).
+  if (typeof type === "string" && type.startsWith("machine.")) return EXPLICIT;
+  return NAMED;
 }

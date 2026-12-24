@@ -4,8 +4,11 @@
   import FolderInputIcon from "@lucide/svelte/icons/folder-input";
   import type { EditorView } from "codemirror";
   import { untrack } from "svelte";
+  import { LOCAL_SIDE } from "@claude-ui/protocol";
   import type { EditorStore } from "@web/editor-store.ts";
+  import type { EditorTransport } from "@web/files.ts";
   import { cn } from "@web/lib/utils";
+  import { editorKey } from "@web/pane-ref.ts";
   import { Button } from "@/components/ui/button";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -16,6 +19,9 @@
     store: EditorStore;
     path: string;
     cwd: string;
+    /** The Side of the file (ADR 0015); a machine tab (Filesystem page) keeps its `transport`. */
+    side?: string;
+    transport?: EditorTransport;
     client: Client;
     focusKey?: number;
     /** The session actions (Add to chat, reveal a folder, Move to Files) exist only in a session's file tab. */
@@ -27,24 +33,32 @@
     /** A tab opened by path (GH-1112): no session behind it. `readOnly`: the file is outside the allowed folders. */
     standalone?: boolean;
     readOnly?: boolean;
+    /** A view-level read-only override (ADR 0015: a standalone machine file tab outside the Side's roots stays read-only
+     *  even though the shared editor state of a Host-local Filesystem page is writable). */
+    viewReadOnly?: boolean;
   }
 
-  let { store, path, cwd, client, focusKey, onSend, onFolder, onLink, onMoveToFiles, onFocusTab, readOnly }: Props = $props();
+  let { store, path, cwd, side = LOCAL_SIDE, transport = "fs", client, focusKey, onSend, onFolder, onLink, onMoveToFiles, onFocusTab, readOnly, viewReadOnly }: Props = $props();
 
   const snap = editorStore(() => store);
   const error = $derived(snap.current.error);
-  const loaded = $derived(!!snap.current.tabs[path]);
+  /** Tabs are keyed by editor key (`editorKey(side, path)`). */
+  const key = $derived(editorKey(side, path));
+  const loaded = $derived(!!snap.current.tabs[key]);
   const viewRef: { current: EditorView | undefined } = { current: undefined };
 
   $effect(() => {
     const p = path;
+    const s = side;
+    const tr = transport;
+    const k = key;
     const ro = !!readOnly;
     untrack(() => {
-      const tab = store.get().tabs[p];
+      const tab = store.get().tabs[k];
       // Reopen closed tab after Move to Files: the store tab is a Files tab again and must leave Files.
-      if (tab && ro && !tab.readOnly) store.discard([p]); // restored before the grant was known: read it again, read-only
-      if (!store.get().tabs[p]) void store.open(p, { cwd, item: true, ...(ro ? { readOnly: ro } : {}) });
-      else if (!tab?.item) store.toItem(p);
+      if (tab && ro && !tab.readOnly) store.discard([k]); // restored before the grant was known: read it again, read-only
+      if (!store.get().tabs[k]) void store.open(p, { cwd, side: s, transport: tr, item: true, ...(ro ? { readOnly: ro } : {}) });
+      else if (!tab?.item) store.toItem(k);
     });
   });
   $effect(() => {
@@ -75,5 +89,5 @@
     {error ?? t("files.loadingFile")}
   </p>
 {:else}
-  <FileEditor {store} {path} {cwd} {client} {viewRef} {onSend} {onFolder} {onLink} place={onMoveToFiles ? toFiles : undefined} />
+  <FileEditor {store} {path} {cwd} {side} {client} {viewRef} {onSend} {onFolder} {onLink} {viewReadOnly} place={onMoveToFiles ? toFiles : undefined} />
 {/if}

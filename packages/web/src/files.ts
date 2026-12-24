@@ -1,12 +1,20 @@
 // Editor tab state (docs/spec.md "Editor"): the disk version the tab is based on, the user's draft, and a pending conflict.
-import type { FsMediaResult, FsReadResult } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type FsMediaResult, type FsReadResult } from "@claude-ui/protocol";
 import type { RequestError } from "./client.ts";
 import { t } from "./i18n.ts";
 import { mentionPath } from "./mentions.ts";
+import { editorKey, editorKeyParts } from "./pane-ref.ts";
 import { isWinPath, relPath } from "./paths.ts";
+
+/** Which connection reads and writes a tab: a Session/Files tab (`fs.*`) or the whole-machine Filesystem page (`machine.*`). */
+export type EditorTransport = "fs" | "machine";
 
 export type Tab = {
   path: string;
+  /** The Side this file belongs to (ADR 0015): the same absolute path on two Sides is two tabs. */
+  side: string;
+  /** Which client messages may touch this tab; a machine tab never calls `fs.*`. */
+  transport: EditorTransport;
   /** Content of the disk version identified by `mtime`. */
   disk: string;
   mtime: number;
@@ -34,7 +42,7 @@ export type Tab = {
   htmlView?: "preview";
 };
 
-export const openedMedia = (path: string, m: FsMediaResult): Tab => ({ path, disk: "", draft: "", mtime: m.mtime, media: m });
+export const openedMedia = (path: string, m: FsMediaResult, side = LOCAL_SIDE, transport: EditorTransport = "fs"): Tab => ({ path, side, transport, disk: "", draft: "", mtime: m.mtime, media: m });
 
 const MEDIA_KINDS: Record<string, "image" | "svg" | "video" | "audio"> = {
   ...Object.fromEntries([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico"].map((e) => [e, "image"])),
@@ -49,7 +57,7 @@ export function mediaKind(path: string): "image" | "svg" | "video" | "audio" | u
   return ext && Object.hasOwn(MEDIA_KINDS, ext) ? MEDIA_KINDS[ext] : undefined;
 }
 
-export const opened = (path: string, r: FsReadResult): Tab => ({ path, disk: r.content, mtime: r.mtime, draft: r.content });
+export const opened = (path: string, r: FsReadResult, side = LOCAL_SIDE, transport: EditorTransport = "fs"): Tab => ({ path, side, transport, disk: r.content, mtime: r.mtime, draft: r.content });
 
 /** Markdown files get the Source / Preview / Split control. */
 export const isHtml = (path: string) => /\.html?$/i.test(path);
@@ -87,28 +95,29 @@ export const pin = (t: Tab): Tab => {
  * Opens `tab` among `tabs` (VS Code's preview editor). A new tab opened as `preview` replaces the one preview tab inside `scope`, at its position;
  * an open tab stays, and a pinned open (`preview` false) pins it.
  */
-export function placeTab(tabs: Record<string, Tab>, tab: Tab, preview: boolean, scope: (path: string) => boolean): Record<string, Tab> {
-  const open = tabs[tab.path];
-  if (open) return preview ? tabs : { ...tabs, [tab.path]: pin(open) };
-  if (!preview) return { ...tabs, [tab.path]: pin(tab) };
-  const old = Object.keys(tabs).find((p) => scope(p) && tabs[p]!.preview);
+export function placeTab(tabs: Record<string, Tab>, tab: Tab, preview: boolean, scope: (key: string) => boolean): Record<string, Tab> {
+  const key = editorKey(tab.side, tab.path);
+  const open = tabs[key];
+  if (open) return preview ? tabs : { ...tabs, [key]: pin(open) };
+  if (!preview) return { ...tabs, [key]: pin(tab) };
+  const old = Object.keys(tabs).find((k) => scope(k) && tabs[k]!.preview);
   const next: Tab = { ...tab, preview: true };
-  if (old === undefined) return { ...tabs, [tab.path]: next };
-  return Object.fromEntries(Object.entries(tabs).map(([p, t]) => (p === old ? [tab.path, next] : [p, t])));
+  if (old === undefined) return { ...tabs, [key]: next };
+  return Object.fromEntries(Object.entries(tabs).map(([k, t]) => (k === old ? [key, next] : [k, t])));
 }
 
 /**
  * A tab restored after a reload (GH-366) from the current disk version `r` and the saved draft `d` (`mtime`: the disk version it was based on).
  * A draft on a changed file keeps the conflict: `mtime = r.mtime`, so the next `diskChanged(t, r)` keeps it and a plain Save stays refused.
  */
-export function restoredTab(path: string, r: FsReadResult, d?: { draft: string; mtime: number; conflict?: boolean }): Tab {
-  const t = opened(path, r);
+export function restoredTab(path: string, r: FsReadResult, d?: { draft: string; mtime: number; conflict?: boolean }, side = LOCAL_SIDE, transport: EditorTransport = "fs"): Tab {
+  const t = opened(path, r, side, transport);
   if (!d || d.draft === r.content) return t;
   return r.mtime === d.mtime && !d.conflict ? { ...t, draft: d.draft } : { ...t, draft: d.draft, conflict: r };
 }
 
 /** A saved draft whose file is gone (or cannot be read: `error`): kept dirty; Save creates the file again. */
-export const goneTab = (path: string, d: { draft: string }, error = t("files.goneError")): Tab => ({ path, disk: "", mtime: 0, draft: d.draft, gone: true, error });
+export const goneTab = (path: string, d: { draft: string }, error = t("files.goneError"), side = LOCAL_SIDE, transport: EditorTransport = "fs"): Tab => ({ path, side, transport, disk: "", mtime: 0, draft: d.draft, gone: true, error });
 
 /** A disk version read after a change: a clean tab reloads, a dirty one gets a conflict. */
 export function diskChanged(t: Tab, r: FsReadResult): Tab {
@@ -190,20 +199,40 @@ const below = (p: string, dir: string) => {
   return p === dir || p.startsWith(dir + "/");
 };
 
-/** The tabs after `from` was renamed to `to` (a file, or a folder: every tab below it): keys and paths change, drafts and order stay. */
-export function moveTabs(tabs: Record<string, Tab>, from: string, to: string): Record<string, Tab> {
+/** The tabs of one Side after `from` was renamed to `to` (a file, or a folder: every tab below it): keys and paths change, drafts and order stay. */
+export function moveTabs(tabs: Record<string, Tab>, side: string, from: string, to: string): Record<string, Tab> {
   const out: Record<string, Tab> = {};
   for (const [k, t] of Object.entries(tabs)) {
-    const p = below(k, from) ? to + k.slice(from.length) : k;
-    out[p] = p === k ? t : { ...t, path: p };
+    const parts = editorKeyParts(k);
+    if (!parts || parts.side !== side || !below(t.path, from)) {
+      out[k] = t;
+      continue;
+    }
+    const p = to + t.path.slice(from.length);
+    out[editorKey(side, p)] = { ...t, path: p };
   }
   return out;
 }
 
-/** The tab key `path` has after `from` became `to`. */
-export const movedPath = (path: string, from: string, to: string) => (below(path, from) ? to + path.slice(from.length) : path);
-
-/** The tabs after `path` was deleted: the clean tabs below it close, tabs with unsaved edits stay. */
-export function dropTabs(tabs: Record<string, Tab>, path: string): Record<string, Tab> {
-  return Object.fromEntries(Object.entries(tabs).filter(([k, t]) => !below(k, path) || isDirty(t)));
+/** The tab key `key` has after `from` became `to` on `side`; keys of another Side or outside the path stay. */
+export function movedPath(key: string, side: string, from: string, to: string): string {
+  const parts = editorKeyParts(key);
+  if (!parts || parts.side !== side || !below(parts.path, from)) return key;
+  return editorKey(side, to + parts.path.slice(from.length));
 }
+
+/** The tabs of one Side after `path` was deleted: the clean tabs below it close, tabs with unsaved edits stay. */
+export function dropTabs(tabs: Record<string, Tab>, side: string, path: string): Record<string, Tab> {
+  return Object.fromEntries(
+    Object.entries(tabs).filter(([k, t]) => {
+      const parts = editorKeyParts(k);
+      return !parts || parts.side !== side || !below(t.path, path) || isDirty(t);
+    }),
+  );
+}
+
+/** The open editor tabs of one Side, in tab order: the Filesystem page's tab strip shows every one, not just the browsed folder. */
+export const tabsForSide = (tabs: Record<string, Tab>, side: string): { key: string; tab: Tab }[] =>
+  Object.entries(tabs)
+    .filter(([k, t]) => editorKeyParts(k)?.side === side && t.side === side)
+    .map(([key, tab]) => ({ key, tab }));

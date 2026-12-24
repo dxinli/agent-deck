@@ -25,6 +25,9 @@ export type Connection = {
   /** The browser runs on the daemon's machine (ADR 0011). */
   sameHost: boolean;
   sameBrowser: boolean;
+  /** Fixed whole-machine trust (ADR 0015): true only for a real browser on the Hub's own loopback, or a Side connection
+   *  to which the Hub delegated that trust on the authenticated link. Never read from a message body. Absent = false. */
+  machineTrust?: boolean;
   /** An attached Hub's virtual connection (sides.ts runSide): requests of another computer's Hub, such as its settings sync. */
   fromHub: boolean;
   /** The nonce this connection got for a media key (issued once per key). */

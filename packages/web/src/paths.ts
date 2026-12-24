@@ -11,6 +11,35 @@ export const sepOf = (p: string) => (isWinPath(p) ? "\\" : "/");
 export const dirName = (p: string) => p.slice(0, Math.max(p.length - baseName(p).length - 1, isWinPath(p) ? 3 : 1));
 export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p;
 
+/** A normalized absolute path: `.`/`..` resolved, repeated and trailing separators dropped (the root keeps its separator). */
+export function normalizePath(p: string): string {
+  if (isWinPath(p)) {
+    const m = /^([a-z]:)([\\/].*)?$/i.exec(p);
+    if (!m) return p.replace(/\//g, "\\");
+    const segs: string[] = [];
+    for (const seg of (m[2] ?? "\\").replace(/\//g, "\\").split("\\")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        if (segs.length && segs.at(-1) !== "..") segs.pop();
+        continue;
+      }
+      segs.push(seg);
+    }
+    return m[1]! + "\\" + segs.join("\\");
+  }
+  if (!p.startsWith("/")) return p;
+  const segs: string[] = [];
+  for (const seg of p.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      segs.pop();
+      continue;
+    }
+    segs.push(seg);
+  }
+  return "/" + segs.join("/");
+}
+
 /** `path` is `dir` or inside it. */
 export function inDir(path: string, dir: string) {
   const norm = isWinPath(dir) ? (s: string) => s.replace(/\//g, "\\").toLowerCase() : (s: string) => s;

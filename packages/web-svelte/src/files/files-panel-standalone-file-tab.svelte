@@ -2,6 +2,7 @@
   // A file tab opened by path (GH-1112): no session behind it. It asks the daemon first (`ensure`: inside the roots, granted, or the confirm), also after a reload,
   // because a grant lasts as long as the daemon. Cancel closes the tab.
   import { untrack } from "svelte";
+  import { LOCAL_SIDE } from "@claude-ui/protocol";
   import type { EditorStore } from "@web/editor-store.ts";
   import type { Readable } from "@web/open-path.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -12,6 +13,8 @@
     store: EditorStore;
     path: string;
     cwd: string;
+    /** The Side the path belongs to (ADR 0015); standalone refs carry it (`sideOfRef`). Default: the local Side. */
+    side?: string;
     client: Client;
     focusKey?: number;
     onSend?: (mention: string) => void;
@@ -23,7 +26,10 @@
     onCancel: () => void;
   }
 
-  let { ensure, onCancel, ...rest }: Props = $props();
+  let { ensure, onCancel, side = LOCAL_SIDE, ...rest }: Props = $props();
+
+  // A standalone tab is always an `fs` path; kept in script so the i18n template scan does not flag the literal.
+  const transport = "fs" as const;
 
   let r = $state<Readable>();
   $effect(() => {
@@ -48,5 +54,5 @@
     {r.error}
   </p>
 {:else}
-  <FileTab {...rest} standalone readOnly={r.readOnly} />
+  <FileTab {...rest} {side} {transport} standalone readOnly={r.readOnly} />
 {/if}

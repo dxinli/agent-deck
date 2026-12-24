@@ -2,6 +2,7 @@
   import AppWindowIcon from "@lucide/svelte/icons/app-window";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FolderIcon from "@lucide/svelte/icons/folder";
+  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import GitGraphIcon from "@lucide/svelte/icons/git-graph";
   import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
   import ListTodoIcon from "@lucide/svelte/icons/list-todo";
@@ -32,6 +33,10 @@
   <TicketsIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "files"}
   <FolderIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
+{:else if kind === "filesystem"}
+  <FolderTreeIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
+{:else if kind === "home-terminal"}
+  <SquareTerminalIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "graph"}
   <GitGraphIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "terminal"}

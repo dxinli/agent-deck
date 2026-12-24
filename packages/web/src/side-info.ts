@@ -7,20 +7,27 @@ import { t } from "./i18n.ts";
 /** `names`: the custom name and icon per side id (GH-515); a custom name replaces both `label` and `short`. */
 export function sideLookup(sides: SideInfo[] | undefined, cwdSides: Record<string, string> = {}, names: Record<string, Label> = {}) {
   const many = !!sides && sides.length > 1;
+  const ofId = (id: string) => sides?.find((s) => s.id === id);
   const sideOf = (cwd: string) => cwdSides[cwd] ?? LOCAL_SIDE;
-  const custom = (cwd: string) => (Object.hasOwn(names, sideOf(cwd)) ? names[sideOf(cwd)] : undefined);
-  const label = (cwd: string) => (many ? (custom(cwd)?.name ?? sides!.find((s) => s.id === sideOf(cwd))?.label) : undefined);
+  const customOf = (id: string) => (Object.hasOwn(names, id) ? names[id] : undefined);
+  const labelOf = (id: string) => (many && ofId(id) ? (customOf(id)?.name ?? ofId(id)!.label) : undefined);
+  const label = (cwd: string) => labelOf(sideOf(cwd));
   const count = (prefix: string) => (sides ?? []).filter((s) => s.id.startsWith(prefix)).length;
-  const badge = (cwd: string) => {
-    const l = label(cwd);
+  const badgeOf = (id: string) => {
+    const l = labelOf(id);
     if (!l) return undefined;
-    const side = sideOf(cwd);
+    const side = id;
     const short =
       side === LOCAL_SIDE ? (l === "Windows" ? "Win" : l) : side.startsWith("docker:") ? (count("docker:") > 1 ? side.slice("docker:".length) : "Docker") : side.startsWith("ssh:") ? (count("ssh:") > 1 ? side.slice("ssh:".length) : "SSH") : count("wsl:") > 1 ? side.slice("wsl:".length) : "WSL";
-    const c = custom(cwd);
+    const c = customOf(id);
     return { label: l, short: c?.name ?? short, ...(c?.icon && { icon: c.icon }) };
   };
-  return { many, sideOf, label, badge };
+  const badge = (cwd: string) => badgeOf(sideOf(cwd));
+  const titleOf = (id: string) => {
+    const s = ofId(id);
+    return s ? sideTitle(s, names) : undefined;
+  };
+  return { many, ofId, sideOf, labelOf, titleOf, label, badgeOf, badge };
 }
 
 /** What the sidebar says under a project of a side that is not ready; `action`: Retry (side.start) or Update (side.start with setup needed). */
@@ -119,3 +126,20 @@ export const saveSideFor = (kind: SideKind, id: string) => {
     // Storage blocked: the kind opens on its default next time.
   }
 };
+
+/** The Side whose machine pages (Filesystem, HOME Terminal) an "open" shows: the shown Session's Side, else the active standalone page's Side, else the new-session project's Side, else the Hub's local Side. */
+export function machineSideOf(o: { shownCwd?: string; activeSide?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
+  const shown = o.shownCwd === undefined ? undefined : o.sideOf(o.shownCwd);
+  const draft = o.draftCwd === undefined ? undefined : o.sideOf(o.draftCwd);
+  return shown ?? o.activeSide ?? draft ?? LOCAL_SIDE;
+}
+
+/** A Side's machine pages can open: the Side is listed and ready, and not a Windows Side (ADR 0015: POSIX only). While the list is unknown the local Side stays openable so the page itself can report. */
+export function sideReadyForMachine(sides: SideInfo[] | undefined, id: string): boolean {
+  if (!sides) return id === LOCAL_SIDE;
+  const s = sides.find((x) => x.id === id);
+  if (!s || s.state !== "ready") return false;
+  if (s.machine?.platform === "win32") return false;
+  if (!s.machine && s.id === LOCAL_SIDE && s.label === "Windows") return false;
+  return true;
+}

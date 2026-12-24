@@ -176,7 +176,7 @@ export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   if (hash === tabHash(FOCUS_TAB)) return FOCUS_TAB;
   const raw = safeDecode(hash.slice(1));
-  return parseRef(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
+  return parseRef(raw) && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };
 /** `#open-file=<path>` / `#open-folder=<path>` (`claude-ui open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
@@ -210,6 +210,27 @@ export function saveTabs(tabs: string[]) {
     localStorage.setItem(KEY, JSON.stringify(tabs));
   } catch {
     // Storage blocked: tabs still work for this page.
+  }
+}
+
+const STANDALONE_ACTIVE_KEY = "claude-ui.standalone-active";
+
+/** The active standalone page of this browser (never in the URL hash); undefined for a session, Focus or none. */
+export function loadStandaloneActive(): string | undefined {
+  try {
+    const v = localStorage.getItem(STANDALONE_ACTIVE_KEY);
+    return v && isStandalone(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveStandaloneActive(id: string | undefined) {
+  try {
+    if (id) localStorage.setItem(STANDALONE_ACTIVE_KEY, id);
+    else localStorage.removeItem(STANDALONE_ACTIVE_KEY);
+  } catch {
+    // Storage blocked: the standalone page stays active for this page only.
   }
 }
 

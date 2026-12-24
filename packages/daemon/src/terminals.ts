@@ -37,7 +37,12 @@ export const MAX_PENDING_INPUT_BYTES = 1024 * 1024;
 const RETRY_MS = 10;
 
 /** `backlog`: bytes the listener's connection has not sent yet (ws bufferedAmount). */
-type Listener = { output: (data: string) => void; exit: (exitCode: number) => void; backlog?: () => number };
+type Listener = {
+  output: (data: string) => void;
+  exit: (exitCode: number) => void;
+  geometry?: (cols: number, rows: number) => void;
+  backlog?: () => number;
+};
 /** Small chunks merge into one (V8 concatenation is cheap); this caps one chunk's length before a new one starts. */
 const SCROLLBACK_CHUNK_CHARS = 4096;
 /**
@@ -77,6 +82,11 @@ class Scrollback {
 }
 type Terminal = TerminalInfo & {
   cwd: string;
+  /** HOME terminals belong to the per-Side HOME Terminal group, never to a Session's terminal panel. */
+  group?: "home";
+  /** Current PTY geometry, shared by every attached view. */
+  cols: number;
+  rows: number;
   owner: object;
   pty: IPty;
   buffer: Scrollback;
@@ -292,7 +302,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
   fixSpawnHelper(root, platform, process.arch, chmod);
 
   /** `owner`: the creating connection, for MAX_TERMINALS_PER_CLIENT. */
-  function create(cwd: string, cols: number, rows: number, owner: object, command?: TerminalCommand): TerminalInfo {
+  function create(cwd: string, cols: number, rows: number, owner: object, command?: TerminalCommand, group?: "home"): TerminalInfo {
     const used = new Set([...terminals.values()].filter((t) => t.cwd === cwd).map((t) => t.title));
     let n = 1;
     while (used.has(`Terminal ${n}`)) n++;
@@ -327,6 +337,9 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
       title: command?.title ?? `Terminal ${n}`,
       ...(command && { login: true as const }),
       cwd,
+      ...(group && { group }),
+      cols,
+      rows,
       owner,
       pty,
       buffer: new Scrollback(),
@@ -490,8 +503,13 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
     }
   }
 
+  const publicInfo = ({ id, title, login }: Terminal): TerminalInfo => ({ id, title, ...(login && { login: true as const }) });
+  const home = (t: Terminal) => t.group === "home";
+
   return {
     create,
+    /** A HOME Terminal: the per-Side shared group, owned by no Session cwd. */
+    createHome: (cwd: string, cols: number, rows: number, owner: object): TerminalInfo => create(cwd, cols, rows, owner, undefined, "home"),
     /** Why `owner` may not open another terminal, or undefined. */
     limit(owner: object) {
       if (terminals.size >= MAX_TERMINALS) return `at most ${MAX_TERMINALS} terminals run at once; close one`;
@@ -501,11 +519,17 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
     /** Undefined once the master closed, also while the shell process lives on (onExit has not fired). */
     get: (id: string) => {
       const t = terminals.get(id);
-      return t && open(t) ? t : undefined;
+      return t && !home(t) && open(t) ? t : undefined;
     },
-    list: (cwd: string): TerminalInfo[] => [...terminals.values()].filter((t) => t.cwd === cwd && open(t)).map(({ id, title, login }) => ({ id, title, ...(login && { login: true as const }) })),
-    /** Every open terminal with its start folder (the agent's terminal tools, agent-terminals.ts, filter by project). */
-    all: () => [...terminals.values()].filter(open).map((t) => ({ id: t.id, title: t.title, cwd: t.cwd, login: !!t.login })),
+    /** A HOME-group terminal by id; Session APIs never return or address these. */
+    getHome: (id: string) => {
+      const t = terminals.get(id);
+      return t && home(t) && open(t) ? t : undefined;
+    },
+    list: (cwd: string): TerminalInfo[] => [...terminals.values()].filter((t) => !home(t) && t.cwd === cwd && open(t)).map(publicInfo),
+    listHome: (cwd: string): TerminalInfo[] => [...terminals.values()].filter((t) => home(t) && t.cwd === cwd && open(t)).map(publicInfo),
+    /** Every open Session terminal with its start folder (the agent's terminal tools, agent-terminals.ts, filter by project). */
+    all: () => [...terminals.values()].filter((t) => !home(t) && open(t)).map((t) => ({ id: t.id, title: t.title, cwd: t.cwd, login: !!t.login })),
     close: closeTerminal,
     /** A running terminal started in a cwd `inside` accepts. */
     any: (inside: (cwd: string) => boolean) => [...terminals.values()].some((t) => open(t) && inside(t.cwd)),
@@ -550,14 +574,18 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
     },
     /** Skipped once the fd is no longer this PTY: the ioctl would resize whatever reused the number. */
     resize(t: Terminal, cols: number, rows: number) {
-      if (open(t)) t.pty.resize(cols, rows);
+      if (!open(t)) return;
+      t.cols = cols;
+      t.rows = rows;
+      t.pty.resize(cols, rows);
+      t.listeners.forEach((l) => l.geometry?.(cols, rows));
     },
     /** Running terminals, of every cwd. */
     count: () => terminals.size,
     /** Returns the scrollback and the detach function. */
     attach(t: Terminal, l: Listener) {
       t.listeners.add(l);
-      return { buffer: t.buffer.toString(), detach: () => void t.listeners.delete(l) };
+      return { buffer: t.buffer.toString(), cols: t.cols, rows: t.rows, detach: () => void t.listeners.delete(l) };
     },
   };
 }

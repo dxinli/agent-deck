@@ -110,7 +110,7 @@ export interface WsSlice {
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void;
-  sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
+  sessionOf(id: string): SessionInfo | undefined; sideOfTab(id: string): string | undefined; editorKeyOfTab(id: string): string | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
 }
@@ -177,7 +177,7 @@ export interface PanelsSlice {
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
   reloadRepos(): void; readonly graphCwd: string | undefined; resetPaneTabs(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
-  readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
+  readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean; readonly machinePageActive: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
@@ -193,8 +193,10 @@ export interface PanelsSlice {
 export interface PaneTabSlice {
   fileFocus: { ref: string; seq: number } | undefined;
   showFiles(owner?: string): void; openFileTab(path: string, owner?: string): void; openByPath(path: string): Promise<void>;
-  focusFileTab(path: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
-  showKind(p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid?: string): void; focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
+  focusFileTab(path: string, side?: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
+  showKind(p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid?: string): void;
+  openFilesystem(side: string): string; openHomeTerminal(side: string): string; openMachineFileTab(side: string, path: string): Promise<string>;
+  focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
   mainTab(p: PaneId): string | undefined;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
   folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;

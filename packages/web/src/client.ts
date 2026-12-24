@@ -15,6 +15,8 @@ export type CloneProgressMessage = Extract<ServerMessage, { type: "project.clone
 export type TerminalMessage = Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>;
 /** The TUI Session broadcasts (ticket #4 wire surface): not `Event`s (SDK parts), so they need their own route. */
 export type TuiMessage = Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>;
+/** HOME Terminal output and exits (ADR 0015): the per-Side `home` Shell Terminal group has its own route. */
+export type MachineTerminalMessage = Extract<ServerMessage, { type: "machine.terminal.output" | "machine.terminal.exit" | "machine.terminal.geometry" }>;
 
 /** "unauthorized": the daemon rejected this browser's token (or it has none); no redial until it is paired. */
 /** A daemon `error` reply; `code` as the daemon sent it (e.g. unknown_session). */
@@ -54,6 +56,8 @@ export function connect(opts: {
   onSlept?: (m: Extract<ServerMessage, { type: "daemon_slept" }>) => void;
   /** The TUI Session broadcasts (ticket #4): state, permission cards and their outcomes, transcript changes. */
   onTui?: (m: TuiMessage) => void;
+  /** HOME Terminal output and exits (ADR 0015): the per-Side `home` Shell Terminal group. */
+  onMachineTerminal?: (m: MachineTerminalMessage) => void;
   /** A connection is ready: the daemon's `daemon_hello`, or `undefined` when none came within HELLO_WAIT_MS (older daemon). Once per connection. */
   onOpen?: (hello: DaemonHello | undefined) => void;
   onStatus?: (s: ConnectionStatus) => void;
@@ -70,8 +74,10 @@ export function connect(opts: {
   const fsListeners = new Set<(m: FsChanged) => void>();
   const terminalListeners = new Set<(m: TerminalMessage) => void>();
   const tuiListeners = new Set<(m: TuiMessage) => void>();
+  const machineTerminalListeners = new Set<(m: MachineTerminalMessage) => void>();
   // The connect option subscribes like client.onTui() does; without this a tui.state frame reaches nobody.
   if (opts.onTui) tuiListeners.add(opts.onTui);
+  if (opts.onMachineTerminal) machineTerminalListeners.add(opts.onMachineTerminal);
   const streams = new Map<string, (m: StreamMessage) => void>();
   const pending = new Map<string, { resolve: (r: unknown) => void; reject: (e: Error) => void }>();
   let ws: WebSocket | undefined;
@@ -155,6 +161,7 @@ export function connect(opts: {
     if (m.type === "fs.changed") return fsListeners.forEach((l) => l(m)), false;
     if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminalListeners.forEach((l) => l(m)), false;
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tuiListeners.forEach((l) => l(m)), false;
+    if (m.type === "machine.terminal.output" || m.type === "machine.terminal.exit" || m.type === "machine.terminal.geometry") return machineTerminalListeners.forEach((l) => l(m)), false;
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m), false;
     if (m.type === "config.changed") return opts.onConfigChanged?.(m), false;
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m), false;
@@ -170,6 +177,8 @@ export function connect(opts: {
       p.resolve({ sessionId: m.sessionId, terminalId: m.terminalId, scrollback: m.scrollback, cols: m.cols, rows: m.rows });
       return true;
     }
+    // Only a reply or an error settles a request; an event this build does not know is ignored.
+    if (m.type !== "reply" && m.type !== "error") return false;
     const p = m.reqId ? pending.get(m.reqId) : undefined;
     // A reply that arrives after its socket went down: markDown already rejected the request.
     if (!p) return sockDown || console.error("daemon error", m), false;
@@ -369,6 +378,11 @@ export function connect(opts: {
     onTui(l: (m: TuiMessage) => void) {
       tuiListeners.add(l);
       return () => void tuiListeners.delete(l);
+    },
+    /** Listens for HOME Terminal output and exits (machine.terminal.*); returns the unsubscribe. */
+    onMachineTerminal(l: (m: MachineTerminalMessage) => void) {
+      machineTerminalListeners.add(l);
+      return () => void machineTerminalListeners.delete(l);
     },
     close() {
       closed = true;

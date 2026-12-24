@@ -17,6 +17,7 @@
   import type { ConnectionStatus } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
   import { entryMention, isDirty, pin } from "@web/files.ts";
+  import { editorKey } from "@web/pane-ref.ts";
   import { TREE_BESIDE_PX, TREE_WIDTH_KEY } from "@web/files-panel-editor.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { cn } from "@web/lib/utils";
@@ -109,6 +110,8 @@
   const snap = editorStore(() => store);
   const tabs = $derived(snap.current.tabs);
   const activePath = $derived(snap.current.activePath);
+  /** The Side of this view: its editor keys carry it (`editorKey(side, path)`). */
+  const sideKey = $derived(side ?? LOCAL_SIDE);
   const recent = $derived(snap.current.recent);
   const gitNudge = $derived(snap.current.gitNudge);
   const error = $derived(snap.current.error);
@@ -117,7 +120,10 @@
   let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();
   const dialog = $derived(surface === "dialog");
-  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) => (store.get().tabs[path]?.item ? onItem?.(path) : store.open(path, { cwd, ...opts }));
+  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) => {
+    const key = editorKey(sideKey, path);
+    return store.get().tabs[key]?.item ? onItem?.(path) : store.open(path, { cwd, side: sideKey, ...opts });
+  };
 
   $effect(() => {
     const p = openPath;
@@ -138,16 +144,24 @@
   );
 
   const openLink = (path: string, line?: number) => void open(path, { line });
-  const shown = $derived(paths.filter((p) => !tabs[p]!.item && (inDir(p, cwd) || (dialog && tabs[p]!.outside))));
-  // The store has one global activePath: a view whose folder does not own it shows the file of this folder that was active last (`recent`, persisted).
-  const recentShown = $derived(recent.find((p) => shown.includes(p)));
-  const active = $derived(activePath && shown.includes(activePath) ? tabs[activePath] : tabs[recentShown ?? shown[0]!]);
+  // Editor keys (`editorKey(side, path)`): this view shows only its Side's tabs whose path is inside `cwd`.
+  const shown = $derived(
+    paths.filter((k) => {
+      const tab = tabs[k]!;
+      if (tab.item || tab.side !== sideKey) return false;
+      return inDir(tab.path, cwd) || (dialog && !!tab.outside);
+    }),
+  );
+  // The store has one global activePath (an editor key): a view whose folder does not own it shows the file of this folder that was active last (`recent`, persisted).
+  const recentShown = $derived(recent.find((k) => shown.includes(k)));
+  const activeKey = $derived(activePath && shown.includes(activePath) ? activePath : (recentShown ?? shown[0]));
+  const active = $derived(activeKey ? tabs[activeKey] : undefined);
   // Becoming visible makes the shown file the active one, so Pop out and save act on it.
   $effect(() => {
     const v = visible;
-    const p = active?.path;
+    const k = activeKey;
     untrack(() => {
-      if (v && !dialog && p && store.get().activePath !== p) store.setActive(p);
+      if (v && !dialog && k && store.get().activePath !== k) store.setActive(k);
     });
   });
   let rootEl = $state<HTMLDivElement | null>(null);
@@ -198,7 +212,7 @@
     untrack(() => {
       drawerEl?.focus();
       if (folderReveal) folderReveal = false;
-      else if (activePath) void tree?.reveal(activePath, true);
+      else if (active) void tree?.reveal(active.path, true);
     });
   });
   const toggleTree = () => (wide ? onToggleTree() : (drawer = !drawer));
@@ -249,9 +263,9 @@
         onMention={(es) => onSend(entryMention(es, cwd))}
         onReload={() => (treeKey += 1)}
         onChanged={store.nudge}
-        onMoved={store.moved}
-        onDeleted={store.deleted}
-        dirtyUnder={(path: string) => Object.values(store.get().tabs).filter((tab) => isDirty(tab) && inDir(tab.path, path)).length}
+        onMoved={(from, to) => store.moved(sideKey, from, to)}
+        onDeleted={(path) => store.deleted(sideKey, path)}
+        dirtyUnder={(path: string) => Object.values(store.get().tabs).filter((tab) => isDirty(tab) && tab.side === sideKey && inDir(tab.path, path)).length}
         onOpen={(path, o) => (overlay && (drawer = false), void open(path, { preview: !o.pinned, focusEditor: o.focusEditor }))}
       />
     {/key}
@@ -372,8 +386,9 @@
     <div inert={overlay} class={cn("flex min-h-0 min-w-0 flex-col", empty && treeShown ? "flex-none" : "flex-1")}>
       {#if shown.length > 0}
         <div class="flex h-9 shrink-0 overflow-x-auto border-b bg-card text-xs max-md:h-auto" role="tablist" aria-label={t("files.panel.editorTabs")}>
-          {#each shown as p (p)}
-            {@const tab = tabs[p]!}
+          {#each shown as k (k)}
+            {@const tab = tabs[k]!}
+            {@const path = tab.path}
             <ContextMenu>
               <ContextMenuTrigger>
                 {#snippet child({ props })}
@@ -381,10 +396,10 @@
                     {...props}
                     role="tab"
                     tabindex="-1"
-                    aria-selected={tab === active}
+                    aria-selected={k === activeKey}
                     data-testid="editor-tab"
-                    class={cn("flex shrink-0 items-center gap-1.5 pl-2 text-muted-foreground hover:bg-accent hover:text-foreground", tab === active && "bg-secondary text-foreground")}
-                    title={p}
+                    class={cn("flex shrink-0 items-center gap-1.5 pl-2 text-muted-foreground hover:bg-accent hover:text-foreground", k === activeKey && "bg-secondary text-foreground")}
+                    title={path}
                     onkeydown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => {
                       openContextMenuFromKey(e, e.currentTarget);
                       if (!e.defaultPrevented) props.onkeydown?.(e);
@@ -392,20 +407,20 @@
                   >
                     <button
                       class={cn("flex items-center gap-1.5 py-1.5 max-md:min-h-11 max-md:min-w-11", tab.preview && "italic")}
-                      aria-label={tab.preview ? t("files.panel.previewTab", { name: baseName(p) }) : undefined}
-                      onclick={() => store.setActive(p)}
-                      ondblclick={() => store.update(p, pin)}
-                      onauxclick={(e) => e.button === 1 && (e.preventDefault(), store.close(p))}
+                      aria-label={tab.preview ? t("files.panel.previewTab", { name: baseName(path) }) : undefined}
+                      onclick={() => store.setActive(k)}
+                      ondblclick={() => store.update(k, pin)}
+                      onauxclick={(e) => e.button === 1 && (e.preventDefault(), store.close(k))}
                     >
-                      <FileIcon path={p} class="size-4 shrink-0" />
+                      <FileIcon {path} class="size-4 shrink-0" />
                       <span>
-                        {baseName(p)}{#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}{#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
+                        {baseName(path)}{#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}{#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
                       </span>
                     </button>
                     <button
                       class="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground max-md:size-11 pointer-coarse:size-11"
-                      onclick={() => store.close(p)}
-                      aria-label={t("files.panel.closeTab", { name: baseName(p) })}
+                      onclick={() => store.close(k)}
+                      aria-label={t("files.panel.closeTab", { name: baseName(path) })}
                     >
                       ×
                     </button>
@@ -413,25 +428,25 @@
                 {/snippet}
               </ContextMenuTrigger>
               <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={POPUP} data-testid="editor-tab-menu">
-                {#if onOpenTab && inDir(p, cwd)}
-                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-openTab" onclick={() => onOpenTab(p)}>
+                {#if onOpenTab && inDir(path, cwd)}
+                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-openTab" onclick={() => onOpenTab(path)}>
                     {t("files.openInTab")}
                   </ContextMenuItem>
                 {/if}
-                <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-close" onclick={() => store.close(p)}>
+                <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-close" onclick={() => store.close(k)}>
                   {t("files.close")}
                 </ContextMenuItem>
                 {#if onCopy}
-                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-copyPath" onclick={() => (count("copyPath"), onCopy(p, "path"))}>
+                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-copyPath" onclick={() => (count("copyPath"), onCopy(path, "path"))}>
                     {t("files.menu.copyPath")}
                   </ContextMenuItem>
-                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-copyRel" onclick={() => onCopy(relPath(p, cwd), "relative path")}>
+                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-copyRel" onclick={() => onCopy(relPath(path, cwd), "relative path")}>
                     {t("files.menu.copyRel")}
                   </ContextMenuItem>
                 {/if}
                 {#if external}
                   {#each externalEntries({ isDir: false, editors: external.editors, local: !side || side === LOCAL_SIDE }) as x (x.id)}
-                    <ContextMenuItem class={ITEM} data-testid={`editor-tab-menu-${x.testId}`} title={x.title} onclick={() => external.run(p, x.how, cwd)}>
+                    <ContextMenuItem class={ITEM} data-testid={`editor-tab-menu-${x.testId}`} title={x.title} onclick={() => external.run(path, x.how, cwd)}>
                       {x.label}
                     </ContextMenuItem>
                   {/each}
@@ -456,7 +471,7 @@
           {t("files.loadingFile")}
         </p>
       {:else if active}
-        <FileEditor {store} path={active.path} {cwd} {client} viewRef={store.view} {onSend} onFolder={revealFolder} onLink={openLink} {place} {repos} {onOpenCommit} />
+        <FileEditor {store} path={active.path} {cwd} side={active.side} {client} viewRef={store.view} {onSend} onFolder={revealFolder} onLink={openLink} {place} {repos} {onOpenCommit} />
       {:else if !treeShown}
         <p class="m-auto p-4 text-muted-foreground text-sm" data-testid="files-empty">{t("files.panel.openFromTree")}</p>
       {/if}

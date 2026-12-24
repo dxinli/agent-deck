@@ -2,8 +2,8 @@
 import { LOCAL_SIDE } from "@claude-ui/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
 import { isDirty } from "@web/files.ts";
-import { baseName, relPath } from "@web/paths.ts";
-import { PER_CWD, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf } from "@web/pane-ref.ts";
+import { baseName, dirName, relPath } from "@web/paths.ts";
+import { PER_CWD, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
 import { externalHow, isExternalId } from "@web/open-external-menu.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, loadSidebarView, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
@@ -136,12 +136,26 @@ export function createTabs(app: App): TabsSlice {
     return () => document.removeEventListener("visibilitychange", onVis);
   });
 
+  const sideLabel = (side: string) => app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side;
   const ownerTitle = (o: string) => app.ws.ownerTitle(o);
   const paneTitle = (ref: string) => {
     const k = kindOf(ref)!;
-    if (k === "file") return baseName(pathOf(ref)!);
+    if (k === "file") {
+      const path = pathOf(ref) ?? "";
+      const name = baseName(path);
+      const side = app.ws.sideOfTab(ref);
+      // A basename shared by two Sides reads ambiguous: append the Side (ADR 0015).
+      const clash = side !== undefined && app.ws.tabs.some((t) => t !== ref && kindOf(t) === "file" && baseName(pathOf(t) ?? "") === name && app.ws.sideOfTab(t) !== side);
+      return clash ? `${name} · ${sideLabel(side)}` : name;
+    }
+    if (k === "filesystem" || k === "home-terminal") return paneTabTitle(k, sideLabel(sideOfRef(ref) ?? LOCAL_SIDE));
     const c = PER_CWD.includes(k) ? app.ws.cwdOfOwner(ownerOf(ref)) : undefined;
     return paneTabTitle(k, c ? (worktreeName(c, app.conn.worktrees) ?? projectName(c)) : ownerTitle(ownerOf(ref)));
+  };
+  /** The editor entry of a file ref (Session or standalone): keyed by its Side + path. */
+  const editorTabOf = (id: string) => {
+    const key = app.ws.editorKeyOfTab(id);
+    return key ? app.panels.editors.get().tabs[key] : undefined;
   };
   const tabLabel = (id: string) => (isPaneRef(id) ? paneTitle(id) : ownerTitle(id));
 
@@ -151,16 +165,15 @@ export function createTabs(app: App): TabsSlice {
     const g = tabGroup(s?.cwd, grouping, app.conn.worktrees, tabMerge);
     const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
     const pk = kindOf(id);
-    const editorTabs = app.panels.editors.get().tabs;
     if (pk === "file" && isStandalone(id)) {
-      const tab = editorTabs[pathOf(id)!];
+      const tab = editorTabOf(id);
       return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), standalone: true, group: "", unread: false, transcript: false };
     }
     if (pk === "file") {
-      const tab = editorTabs[pathOf(id)!];
+      const tab = editorTabOf(id);
       return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
     }
-    if (pk) return { title: paneTitle(id), kind: pk, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
+    if (pk) return { title: paneTitle(id), kind: pk, standalone: isStandalone(id) || undefined, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
     const item = app.conn.list.find((l) => l.id === id);
     const raw = item?.title || app.conn.titles[id] || "Untitled";
     const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
@@ -169,14 +182,15 @@ export function createTabs(app: App): TabsSlice {
 
   const dirtyFiles = (ids: string[]) =>
     ids.filter((id) => {
-      const tab = kindOf(id) === "file" ? app.panels.editors.get().tabs[pathOf(id)!] : undefined;
+      const tab = kindOf(id) === "file" ? editorTabOf(id) : undefined;
       return !!tab && isDirty(tab);
     });
   const dirtyFileCount = (ids: string[]) => dirtyFiles(ids).length;
   function askDirtyFiles(ids: string[]): string[] {
     const dirty = dirtyFiles(ids);
     if (!dirty.length) return ids;
-    const text = dirty.length === 1 ? t("app.main.discardOne", { name: baseName(pathOf(dirty[0]!)!) }) : t("app.main.discardMany", { count: dirty.length });
+    const name = baseName(editorTabOf(dirty[0]!)?.path ?? pathOf(dirty[0]!) ?? "");
+    const text = dirty.length === 1 ? t("app.main.discardOne", { name }) : t("app.main.discardMany", { count: dirty.length });
     return confirm(text) ? ids : ids.filter((id) => !dirty.includes(id));
   }
 
@@ -201,7 +215,13 @@ export function createTabs(app: App): TabsSlice {
   function closeGroup(ids: string[], asked = false) {
     if (!asked) ids = askDirtyFiles(ids);
     const editors = app.panels.editors;
-    editors.discard(ids.flatMap((id) => (kindOf(id) === "file" && editors.get().tabs[pathOf(id)!]?.item ? [pathOf(id)!] : [])));
+    editors.discard(
+      ids.flatMap((id) => {
+        if (kindOf(id) !== "file") return [];
+        const key = app.ws.editorKeyOfTab(id);
+        return key && editors.get().tabs[key]?.item ? [key] : [];
+      }),
+    );
     const before = app.ws.store.get().active;
     const { closed } = app.ws.store.dispatch({ type: "closeMany", ids });
     app.ws.afterOpen(before);
@@ -255,7 +275,7 @@ export function createTabs(app: App): TabsSlice {
       if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(NEW_TAB_DRAFT), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
       if (isPaneRef(id)) {
         const owner = app.conn.list.find((s) => s.id === ownerOf(id));
-        const fileTab = kindOf(id) === "file" ? editors.get().tabs[pathOf(id)!] : undefined;
+        const fileTab = kindOf(id) === "file" ? editorTabOf(id) : undefined;
         return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner || isStandalone(id), transcript: false, busy: false, lastUsed: usedAt(id) };
       }
       const item = app.conn.list.find((s) => s.id === id);
@@ -325,16 +345,28 @@ export function createTabs(app: App): TabsSlice {
       if (kind === "others" && activeGone) app.ws.open(id);
     } else if (c === "pin" || c === "unpin") togglePin(id);
     else if (c === "reopen") reopenClosed();
-    else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(id)?.cwd, "cwd path");
-    else if (c === "reveal") revealTab(id);
+    else if (c === "copyCwd") {
+      if (isStandalone(id)) return;
+      app.ui.copyText(kindOf(id) === "file" ? dirName(pathOf(id) ?? "") : app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
+    } else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
-    else if (c === "moveSide" || c === "moveBottom") isPaneRef(id) ? app.docks.move(kindOf(id) as PaneId, c === "moveSide" ? "side" : "bottom") : app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
-    else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
+    else if (c === "moveSide" || c === "moveBottom") {
+      // Standalone pages and item tabs live in the main area only (ADR 0015): no dock home.
+      if (isStandalone(id) || isItem(id)) return;
+      isPaneRef(id) ? app.docks.move(kindOf(id) as PaneId, c === "moveSide" ? "side" : "bottom") : app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
+    } else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
     else if (c === "revealInFiles") app.paneTab.revealInFiles(id);
     else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));
-    else if (c === "copyRel") app.ui.copyText(pathOf(id) && relPath(pathOf(id)!, app.ws.cwdOfOwner(ownerOf(id)) ?? ""), "relative path");
-    else if (isExternalId(c)) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), app.ws.cwdOfOwner(ownerOf(id)) ?? "");
-    else if (c === "goToSession") (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
+    else if (c === "copyRel") {
+      const path = pathOf(id);
+      if (path && !isStandalone(id)) app.ui.copyText(relPath(path, app.ws.cwdOfOwner(ownerOf(id)) ?? ""), "relative path");
+    } else if (isExternalId(c)) {
+      if (isStandalone(id)) return;
+      const cwd = app.ws.cwdOfOwner(ownerOf(id));
+      if (cwd) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), cwd);
+    } else if (c === "goToSession") {
+      if (!isStandalone(id)) (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
+    }
   }
 
   function reopenClosed() {

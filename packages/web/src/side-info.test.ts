@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@claude-ui/protocol";
-import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle } from "./side-info.ts";
+import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideReadyForMachine, sideStatus, sideTitle } from "./side-info.ts";
 
 it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
   expect(fromWslUnc("\\\\wsl.localhost\\Ubuntu\\home\\me")).toEqual({ side: "wsl:Ubuntu", path: "/home/me" });
@@ -129,5 +129,54 @@ it("a custom side name replaces label and short, the icon is returned, the Windo
 describe("sideStatus", () => {
   it("sideStatus keeps the details out of the text", { tags: ["regression"] }, () => {
     expect(sideStatus({ id: "ssh:b", label: "SSH: b", state: "error", message: "Failed.\nnpm ERR!" })).toEqual({ text: "Failed.", details: "npm ERR!", action: "retry" });
+  });
+});
+
+it("looks up titles and badges by Side id for standalone pages, including unknown ids", () => {
+  const local = S("local", "Linux");
+  const wsl = S("wsl:Ubuntu", "WSL: Ubuntu");
+  const docker = S("docker:api", "Docker: api");
+  const ssh = S("ssh:box", "SSH: box", "off");
+  const names = { "wsl:Ubuntu": { name: "Dev box", icon: "🐧" }, "docker:api": { name: "API" }, "ssh:box": { icon: "🔐" } };
+  const one = sideLookup([local], {}, names);
+  expect(one.labelOf("local")).toBeUndefined();
+  expect(one.badgeOf("local")).toBeUndefined();
+  expect(one.titleOf("local")).toBe("Linux");
+  expect(one.titleOf("missing")).toBeUndefined();
+  expect(one.ofId("local")?.id).toBe("local");
+
+  const many = sideLookup([local, wsl, docker, ssh, S("docker:web", "Docker: web"), S("ssh:other", "SSH: other"), S("wsl:Debian", "WSL: Debian")], {}, names);
+  expect(many.titleOf("wsl:Ubuntu")).toBe("Dev box");
+  expect(many.labelOf("wsl:Ubuntu")).toBe("Dev box");
+  expect(many.badgeOf("wsl:Ubuntu")).toEqual({ label: "Dev box", short: "Dev box", icon: "🐧" });
+  expect(many.badgeOf("docker:api")).toEqual({ label: "API", short: "API" });
+  expect(many.badgeOf("ssh:box")).toEqual({ label: "SSH: box", short: "box", icon: "🔐" });
+  expect(many.ofId("missing")).toBeUndefined();
+  expect(many.labelOf("missing")).toBeUndefined();
+  expect(many.badgeOf("missing")).toBeUndefined();
+  expect(many.titleOf("missing")).toBeUndefined();
+});
+
+describe("machine Side resolution (ADR 0015)", () => {
+  const local = S("local", "Linux");
+  const wsl = S("wsl:Ubuntu", "WSL: Ubuntu");
+  const win = S("win", "Windows");
+
+  it("resolves current Session Side -> active standalone Side -> new-session project Side -> Hub", () => {
+    const sideOf = (cwd: string) => (cwd === "/wsl/proj" ? "wsl:Ubuntu" : "local");
+    expect(machineSideOf({ shownCwd: "/wsl/proj", activeSide: "docker:api", draftCwd: "/other", sideOf })).toBe("wsl:Ubuntu");
+    expect(machineSideOf({ activeSide: "docker:api", draftCwd: "/other", sideOf })).toBe("docker:api");
+    expect(machineSideOf({ draftCwd: "/wsl/proj", sideOf })).toBe("wsl:Ubuntu");
+    expect(machineSideOf({ sideOf })).toBe("local");
+  });
+
+  it("only lists a ready, POSIX Side as openable; an unknown list falls back to the local Side", () => {
+    expect(sideReadyForMachine([local, wsl, win], "wsl:Ubuntu")).toBe(true);
+    expect(sideReadyForMachine([local, { ...wsl, state: "off" }], "wsl:Ubuntu")).toBe(false);
+    expect(sideReadyForMachine([local, { ...wsl, state: "error" }], "wsl:Ubuntu")).toBe(false);
+    expect(sideReadyForMachine([local, { ...win, machine: { platform: "win32", roots: [] } }], "win")).toBe(false);
+    expect(sideReadyForMachine([local], "missing")).toBe(false);
+    expect(sideReadyForMachine(undefined, "local")).toBe(true);
+    expect(sideReadyForMachine(undefined, "wsl:Ubuntu")).toBe(false);
   });
 });

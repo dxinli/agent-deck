@@ -6,6 +6,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
+import { editorKey } from "@web/pane-ref.ts";
 import FileDialog from "./file-dialog.svelte";
 import Host from "./file-dialog-test-host.svelte";
 
@@ -260,7 +261,7 @@ it("a file in the dialog: Add to chat hands @path#lines to onSend and closes the
   await click(menuBtn("add")!);
   expect(onSend).toHaveBeenCalledWith("@a.ts#L2-3");
   await vi.waitFor(() => expect(dlg()).toBeNull());
-  expect(store.get().tabs["/p/a.ts"]).toBeDefined();
+  expect(store.get().tabs[editorKey("local", "/p/a.ts")]).toBeDefined();
 });
 
 it("Alt+K with an empty selection hands the file mention to onSend", async () => {
@@ -293,7 +294,7 @@ it("a Read card for a file already open from another project's Files tab shows i
   await openTab(store, "/p/a.ts");
   await ((await store.open("/o/out.ts", { cwd: "/p", outside: true, line: 1 }))); await settle();
   await flush();
-  expect(store.get().tabs["/o/out.ts"]!.outside).toBe(true);
+  expect(store.get().tabs[editorKey("local", "/o/out.ts")]!.outside).toBe(true);
   expect(q(".cm-content", dlg()!)!.textContent).toContain("outside");
 });
 

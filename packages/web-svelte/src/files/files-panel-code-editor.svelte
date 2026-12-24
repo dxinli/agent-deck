@@ -23,6 +23,8 @@
 
   interface Props {
     path: string;
+    /** The store key whose parked editor state this view takes and hands over (default: `path`). A file on two Sides is two tabs. */
+    parkKey?: string;
     doc: string;
     /** Annotate (GH-564): the gutter's entries (null: no gutter) and the click on a commit. */
     blame?: { entries: BlameEntry[] | null; onOpen: (hash: string) => void };
@@ -43,7 +45,7 @@
     onGoto?: () => void;
   }
 
-  let { path, doc, blame, store, viewRef, onChange, onSave, onSend, onSelect, readOnly, tabbable, line, goto, onGoto }: Props = $props();
+  let { path, parkKey, doc, blame, store, viewRef, onChange, onSave, onSend, onSelect, readOnly, tabbable, line, goto, onGoto }: Props = $props();
 
   let host = $state<HTMLDivElement | null>(null);
   let view: EditorView | undefined;
@@ -51,10 +53,13 @@
   const isDark = darkRune();
   // Notifies only when the path changes: the prop reads through the tab object, which every edit replaces.
   const pathNow = $derived(path);
+  /** The tab identity for parking: the editor key when the tab can belong to another Side. */
+  const tabKey = $derived(parkKey ?? path);
 
   $effect(() => {
     const parent = host;
     const p = pathNow;
+    const k = tabKey;
     if (!parent) return;
     return untrack(() => {
       // One state per tab outlives its views: Files tab and file dialog share it through the store. The compartments are module-level
@@ -74,7 +79,7 @@
       const dk = isDark.current;
       // Read once: the cleanup runs after the tab closed, when the prop getter (the closed tab) no longer resolves.
       const ro = !!readOnly;
-      const parkedState = ro ? undefined : store?.takeParked(p);
+      const parkedState = ro ? undefined : store?.takeParked(k);
       const v = new EditorView({
         parent,
         ...(parkedState
@@ -105,7 +110,7 @@
       loadLanguage(p)?.then((l) => live && v.dispatch({ effects: languageC.reconfigure(l) }));
       return () => {
         live = false;
-        if (!ro) store?.park(p, v.state);
+        if (!ro) store?.park(k, v.state);
         v.destroy();
         if (view === v) view = undefined;
         if (viewRef.current === v) viewRef.current = undefined;

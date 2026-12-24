@@ -1,14 +1,18 @@
 // Open editor tabs survive a reload (docs/spec.md "Editor tabs", GH-366): the tab list in localStorage (per browser), unsaved drafts in sessionStorage
 // (this browser tab only). Every storage access is guarded: a blocked or full storage skips the write (the unload warning still guards unsaved edits).
-import type { Tab } from "./files.ts";
+import { LOCAL_SIDE } from "@claude-ui/protocol";
+import type { EditorTransport, Tab } from "./files.ts";
 import { isDirty } from "./files.ts";
+import { editorKey, editorKeyParts } from "./pane-ref.ts";
 
 const LIST_KEY = "claude-ui.editorTabs";
 const DRAFTS_KEY = "claude-ui.editorDrafts";
 
-export type SavedTab = { path: string; preview?: boolean; item?: boolean; outside?: boolean; htmlView?: "preview" };
-/** `mtime`: the disk version the draft is based on; `conflict`: a newer disk version was already seen (the draft must not overwrite it). */
+/** `side` + `path`: the editor identity (ADR 0015); `transport` defaults to "fs" (`machine` for the Filesystem page). */
+export type SavedTab = { path: string; side: string; transport?: EditorTransport; preview?: boolean; item?: boolean; outside?: boolean; htmlView?: "preview" };
+/** Keyed by editor key (`editorKey(side, path)`). `mtime`: the disk version the draft is based on; `conflict`: a newer disk version was already seen (the draft must not overwrite it). */
 export type SavedDrafts = Record<string, { draft: string; mtime: number; conflict?: true }>;
+/** `active` and `recent` are editor keys. */
 export type Saved = { tabs: SavedTab[]; active?: string; recent: string[]; drafts: SavedDrafts };
 /** `write` returns false when the drafts could not be kept (full storage). */
 export type EditorStorage = { load: () => Saved; write: (s: Saved) => boolean | void };
@@ -17,16 +21,42 @@ export const emptySaved = (): Saved => ({ tabs: [], recent: [], drafts: {} });
 
 /** What to persist for the current tabs (dirty text tabs keep a draft; `recent`: most recently active first). */
 export function toSaved(s: { tabs: Record<string, Tab>; activePath?: string; recent: string[] }): Saved {
-  const tabs = Object.values(s.tabs).map((t): SavedTab => ({ path: t.path, ...(t.preview ? { preview: true } : {}), ...(t.item ? { item: true } : {}), ...(t.outside ? { outside: true } : {}), ...(t.htmlView ? { htmlView: t.htmlView } : {}) }));
+  const tabs = Object.values(s.tabs).map(
+    (t): SavedTab => ({
+      path: t.path,
+      side: t.side,
+      ...(t.transport === "machine" ? { transport: "machine" as const } : {}),
+      ...(t.preview ? { preview: true } : {}),
+      ...(t.item ? { item: true } : {}),
+      ...(t.outside ? { outside: true } : {}),
+      ...(t.htmlView ? { htmlView: t.htmlView } : {}),
+    }),
+  );
   const drafts: SavedDrafts = {};
-  for (const t of Object.values(s.tabs)) if (!t.media && isDirty(t)) drafts[t.path] = { draft: t.draft, mtime: t.mtime, ...(t.conflict ? { conflict: true as const } : {}) };
-  return { tabs, active: s.activePath && s.tabs[s.activePath] ? s.activePath : undefined, recent: s.recent.filter((p) => s.tabs[p]), drafts };
+  for (const [key, t] of Object.entries(s.tabs)) if (!t.media && isDirty(t)) drafts[key] = { draft: t.draft, mtime: t.mtime, ...(t.conflict ? { conflict: true as const } : {}) };
+  return { tabs, active: s.activePath && s.tabs[s.activePath] ? s.activePath : undefined, recent: s.recent.filter((k) => s.tabs[k]), drafts };
 }
 
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-/** Junk or another version yields nothing. A draft whose path is missing from the list is appended as a tab. */
+/** A v1 key is a bare path (only the local Side had tabs); v2 keys are editor keys. */
+const draftKey = (key: string): { key: string; path: string; side: string } => {
+  const parts = editorKeyParts(key);
+  if (parts) return { key, ...parts };
+  return { key: editorKey(LOCAL_SIDE, key), path: key, side: LOCAL_SIDE };
+};
+const savedTab = (t: Record<string, unknown>, side: string): SavedTab => ({
+  path: t.path as string,
+  side,
+  ...(t.transport === "machine" ? { transport: "machine" as const } : {}),
+  ...(t.preview === true ? { preview: true } : {}),
+  ...(t.item === true ? { item: true } : {}),
+  ...(t.outside === true ? { outside: true } : {}),
+  ...(t.htmlView === "preview" ? { htmlView: "preview" as const } : {}),
+});
+
+/** Junk or another version yields nothing. v1 (bare paths, local Side only) is read as local `fs` tabs; a draft whose path is missing from the list is appended as a tab. */
 export function parseSaved(rawList: string | null, rawDrafts: string | null): Saved {
   const out = emptySaved();
   const parse = (raw: string | null): unknown => {
@@ -37,20 +67,27 @@ export function parseSaved(rawList: string | null, rawDrafts: string | null): Sa
     }
   };
   const l = parse(rawList);
-  if (obj(l) && l.v === 1 && Array.isArray(l.tabs)) {
-    for (const t of l.tabs) {
-      if (!obj(t) || typeof t.path !== "string" || out.tabs.some((x) => x.path === t.path)) continue;
-      out.tabs.push({ path: t.path, ...(t.preview === true ? { preview: true } : {}), ...(t.item === true ? { item: true } : {}), ...(t.outside === true ? { outside: true } : {}), ...(t.htmlView === "preview" ? { htmlView: "preview" as const } : {}) });
+  if (obj(l) && (l.v === 1 || l.v === 2) && Array.isArray(l.tabs)) {
+    const v1 = l.v === 1;
+    const seen = new Set<string>();
+    for (const raw of l.tabs) {
+      if (!obj(raw) || typeof raw.path !== "string") continue;
+      const tab = savedTab(raw, v1 ? LOCAL_SIDE : typeof raw.side === "string" && raw.side !== "" ? raw.side : LOCAL_SIDE);
+      const key = editorKey(tab.side, tab.path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.tabs.push(tab);
     }
-    if (typeof l.active === "string") out.active = l.active;
-    out.recent = strings(l.recent);
+    if (typeof l.active === "string") out.active = v1 ? editorKey(LOCAL_SIDE, l.active) : l.active;
+    out.recent = strings(l.recent).map((k) => (v1 ? editorKey(LOCAL_SIDE, k) : k));
   }
   const d = parse(rawDrafts);
   if (obj(d)) {
-    for (const [path, v] of Object.entries(d)) {
+    for (const [rawKey, v] of Object.entries(d)) {
       if (!obj(v) || typeof v.draft !== "string" || typeof v.mtime !== "number") continue;
-      out.drafts[path] = { draft: v.draft, mtime: v.mtime, ...(v.conflict === true ? { conflict: true as const } : {}) };
-      if (!out.tabs.some((t) => t.path === path)) out.tabs.push({ path });
+      const k = draftKey(rawKey);
+      out.drafts[k.key] = { draft: v.draft, mtime: v.mtime, ...(v.conflict === true ? { conflict: true as const } : {}) };
+      if (!out.tabs.some((t) => editorKey(t.side, t.path) === k.key)) out.tabs.push({ path: k.path, side: k.side });
     }
   }
   return out;
@@ -92,7 +129,7 @@ export function loadSaved(): Saved {
 /** False when the drafts did not fit: the older drafts key goes too, so a stale draft never restores as the current one. */
 export function writeSaved(s: Saved): boolean {
   const { local, session } = areas();
-  put(local, LIST_KEY, JSON.stringify({ v: 1, tabs: s.tabs, active: s.active, recent: s.recent }));
+  put(local, LIST_KEY, JSON.stringify({ v: 2, tabs: s.tabs, active: s.active, recent: s.recent }));
   if (put(session, DRAFTS_KEY, JSON.stringify(s.drafts))) return true;
   try {
     session?.removeItem(DRAFTS_KEY);

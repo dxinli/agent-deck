@@ -10,7 +10,7 @@ import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
-import { ownerOf } from "@web/pane-ref.ts";
+import { ownerOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
 import { projectCwd } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { isStandalone } from "@web/pane-ref.ts";
@@ -18,6 +18,8 @@ import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsVi
 import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
+import { bumpMachineTerminalConnectionEpoch, dispatchMachineTerminal } from "@/home-terminal/machine-terminal-events.svelte.ts";
+import { resetMachineInfo } from "./machine-info.svelte.ts";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
@@ -128,7 +130,20 @@ export function createConn(app: App): ConnSlice {
     projects = listedProjects;
     if (g !== undefined) app.guide.decide(listedProjects.length);
     recentProjects = listedRecent;
+    const sidesBefore = sides;
     sides = listedSides;
+    // A standalone Filesystem / HOME Terminal / file tab is closed only when its Side is removed from the configuration
+    // (ADR 0015). A temporarily unavailable or restarting Side stays listed and keeps its pages; before the list is known
+    // nothing is dropped.
+    if (g !== undefined && sidesBefore !== undefined && listedSides) {
+      const known = new Set([LOCAL_SIDE, ...listedSides.map((s) => s.id)]);
+      const gone = new Set<string>();
+      for (const id of app.ws.tabs) {
+        const side = sideOfRef(id);
+        if (side !== undefined && !known.has(side)) gone.add(standaloneOwner(side));
+      }
+      if (gone.size) app.ws.closeTabs(gone);
+    }
     docker = listedDocker;
     ssh = listedSsh;
     cwdSides = listedCwdSides;
@@ -225,7 +240,11 @@ export function createConn(app: App): ConnSlice {
         }
       },
       onStatus: (s) => {
-        if (s === "connected") connectionEpoch += 1;
+        if (s === "connected") {
+          connectionEpoch += 1;
+          bumpMachineTerminalConnectionEpoch();
+          resetMachineInfo();
+        }
         status = s;
       },
       onTui: (m) => {
@@ -244,6 +263,9 @@ export function createConn(app: App): ConnSlice {
           }
         } else if (m.type === "transcript.changed") transcriptTicks[m.sessionId] = (transcriptTicks[m.sessionId] ?? 0) + 1;
       },
+      // HOME Terminal (ADR 0015): fan machine.terminal.output/exit/geometry out to the mounted HOME Terminal pages,
+      // across reconnects, daemon restarts and shared browsers (they also listen through client.onMachineTerminal()).
+      onMachineTerminal: dispatchMachineTerminal,
     });
     client = c;
     const onFocus = () => void refreshList();

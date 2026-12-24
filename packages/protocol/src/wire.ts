@@ -28,6 +28,55 @@ export type SessionInfo = {
 export type SessionListItem = SessionInfo & { title: string; lastActivity: number; transcript: boolean };
 export type FsEntry = { name: string; path: string; isDir: boolean };
 
+/** The machine facts of one Side (the Side daemon's own OS, user HOME and allowlisted roots). */
+export type MachinePlatform = "linux" | "darwin" | "win32" | "other";
+export type MachineInfo = {
+  platform: MachinePlatform;
+  /** The resolved HOME of the Side daemon's user; absent when it cannot be resolved. */
+  home?: string;
+  /** The Side's canonical allowlisted roots. */
+  roots: string[];
+};
+/**
+ * One real entry of a machine directory (Filesystem tab, ADR 0015). `special` entries (sockets, FIFOs, device nodes) are
+ * display-only and never opened. A symlink shows `target` only while the target stays inside the permitted boundary; an
+ * out-of-bound link carries `outside: true` and no target. A link loop carries `loop: true`.
+ */
+export type MachineEntry = {
+  name: string;
+  path: string;
+  kind: "file" | "dir" | "link" | "special";
+  /** Only a real directory can be expanded. */
+  expandable: boolean;
+  target?: string;
+  outside?: true;
+  loop?: true;
+  readOnly?: true;
+  /** A directory that is itself a mount point (renaming/deleting/moving it is refused). */
+  mount?: true;
+};
+/** What a machine connection may do on a Side: whole-machine for a Host-local browser, else that Side's roots. */
+export type MachineInfoResult = {
+  side: string;
+  platform: MachinePlatform;
+  home?: string;
+  roots: string[];
+  /** Host-local browser trust was delegated by the Hub for this connection. */
+  wholeMachine: boolean;
+  /** The HOME directory is reachable in this view (whole machine, or inside a root on a POSIX Side). */
+  homeUsable: boolean;
+  /** The HOME Terminal entry is available. */
+  terminalUsable: boolean;
+  /** Why HOME / the HOME Terminal is unavailable. */
+  reason?: "no_home" | "home_outside_roots" | "windows_unsupported";
+  /** The Remote browser view starts at a synthetic Roots list (more than one root). */
+  syntheticRoots: boolean;
+};
+/** `path` is the listed directory (`null` for the top level: `/` on a whole-machine view, the synthetic Roots list remotely). */
+export type MachineListResult = { path: string | null; entries: MachineEntry[]; readOnly?: true };
+/** `writable`: the page editor may save this path (`wholeMachine`, or inside the Side's roots). */
+export type MachineReadResult = FsReadResult & { writable: boolean; readOnly?: true };
+
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
@@ -193,6 +242,38 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "terminal.resize"; terminalId: string; cols: number; rows: number }
   /** Kills the shell. */
   | { type: "terminal.close"; terminalId: string }
+  /**
+   * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
+   * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing.
+   */
+  | { type: "machine.info" }
+  /** List one directory. `path: null` lists the top level (whole-machine `/`, or the synthetic Roots list remotely). */
+  | { type: "machine.list"; path?: string | null }
+  | { type: "machine.read"; path: string }
+  | { type: "machine.write"; path: string; content: string; baseMtime?: number }
+  | { type: "machine.create"; path: string; dir?: boolean }
+  /** New name in the same folder or move into `dir`; refuses `/`, mount points and their ancestors, and `in_use` paths. */
+  | { type: "machine.rename"; path: string; name: string; dir?: string; replace?: boolean }
+  | { type: "machine.copy"; from: string; to: string; toSide?: string }
+  | { type: "machine.walk"; path: string }
+  | { type: "machine.readChunk"; path: string; offset: number; length: number }
+  | { type: "machine.writeChunk"; path: string; offset: number; data: string; mode?: number }
+  | { type: "machine.delete"; path: string; dryRun?: boolean }
+  | { type: "machine.duplicate"; path: string }
+  /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
+  | { type: "machine.search"; cwd: string; query: string }
+  | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }
+  /** Dry run, apply and undo of a batch replace inside an explicitly selected directory (never `/`). */
+  | { type: "machine.replace"; cwd: string; query?: string; replace?: string; regex?: boolean; dryRun?: boolean; files?: { path: string; lines: number[]; mtime?: number; size?: number }[] }
+  | { type: "machine.replaceUndo"; cwd: string; id: string; unsaved?: string[] }
+  /** HOME Terminal: the per-Side shared `home` group of Shell Terminals (cwd = that Side's HOME). */
+  | { type: "machine.terminal.list" }
+  | { type: "machine.terminal.create"; cols: number; rows: number }
+  | { type: "machine.terminal.attach"; terminalId: string }
+  | { type: "machine.terminal.detach"; terminalId: string }
+  | { type: "machine.terminal.input"; terminalId: string; data: string }
+  | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
+  | { type: "machine.terminal.close"; terminalId: string }
   /** TUI Session mode (docs/terminal-first DESIGN §4): creates a tmux-hosted Claude Code TUI session in `cwd` (an allowlisted
    * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh Claude Session ID) or omitted; "last" is
    * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
@@ -528,6 +609,10 @@ export type ServerMessage =
   /** A TUI terminal's pane geometry changed (another viewer resized the Attach PTY): the live terminal.output frames are
    *  laid out at `cols` x `rows`, so every attached view resizes its terminal grid to match before writing them. */
   | { type: "terminal.geometry"; terminalId: string; cols: number; rows: number }
+  /** HOME Terminal output: the per-Side `home` Shell Terminal group (`terminalId` is a HOME terminal). */
+  | { type: "machine.terminal.output"; terminalId: string; data: string }
+  | { type: "machine.terminal.exit"; terminalId: string; exitCode: number }
+  | { type: "machine.terminal.geometry"; terminalId: string; cols: number; rows: number }
   /** The reply of tui.attach: `scrollback` is a screen snapshot (or RingBuffer snapshot as base64) laid out at `cols` x
    *  `rows`, followed by this connection's live terminal.output frames (also laid out at `cols` x `rows`). The client
    *  must size its terminal grid to `cols` x `rows` before writing `scrollback`: the snapshot uses absolute rows with
@@ -718,6 +803,8 @@ export function worktreeNameError(name: string): string | undefined {
 export type SideInfo = {
   id: string;
   label: string;
+  /** The Side's own machine facts (platform, HOME, canonical roots); absent for an older Side or one not ready. */
+  machine?: MachineInfo;
   /** `reconnecting`: the pipe to the Hub of the Side dropped; that Hub keeps running and this hub attaches again. */
   state: "off" | "starting" | "ready" | "reconnecting" | "error";
   message?: string;
@@ -836,6 +923,8 @@ export type TerminalCreateResult = { terminal: TerminalInfo };
 export type TerminalListResult = { terminals: TerminalInfo[] };
 /** `buffer`: the last output (capped), to replay into a fresh view. */
 export type TerminalAttachResult = { buffer: string };
+/** `machine.terminal.attach`: the last output (capped) to replay, and the grid size the buffer is laid out at. */
+export type MachineTerminalAttachResult = { buffer: string; cols: number; rows: number };
 
 /** tui.create: the session as created (SessionInfo); `terminalId` is `tui:<sessionId>`.
  * Errors: `claude_missing`, `tmux_missing`, `port_in_use`, `cwd_not_allowed`, `bad_request`, `tmux_failed` (see the

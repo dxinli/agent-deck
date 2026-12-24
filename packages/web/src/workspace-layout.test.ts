@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import { NEW_TAB } from "./tabs.ts";
-import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, step } from "./workspace-layout.ts";
+import { NEW_TAB, saveTabs } from "./tabs.ts";
+import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, loadWorkspace, persistToStorage, step } from "./workspace-layout.ts";
 
 // Session ids are uuids: the docked map and the split only take those.
 const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -127,5 +127,83 @@ describe("Quick compact beside a source with a background task", { tags: ["regre
     expect(r.state.active).toBe(N);
     expect(r.state.dockSel).toEqual({ side: S });
     has(r.effects, { type: "revealDock", area: "side" });
+  });
+});
+
+describe("standalone pages and file tabs (ADR 0015)", () => {
+  const FS = "filesystem:@local";
+  const HT = "home-terminal:@local";
+  const FILE = "file:@local:/x/a.ts";
+
+  it("opening a standalone tab from a session clears the session hash instead of writing a standalone hash", () => {
+    const r = run(ws({ tabs: [A] }), { type: "open", id: FS });
+    expect(r.state.active).toBe(FS);
+    expect(r.state.tabs).toEqual([A, FS]);
+    expect(r.effects.some((e) => e.type === "url")).toBe(false);
+    expect(r.effects).toContainEqual({ type: "tabOpened" });
+    for (const id of [HT, FILE]) {
+      const next = run(ws({ tabs: [A, id], active: A }), { type: "open", id });
+      // Never a shareable standalone hash; the session hash is cleared so a refresh restores the stored standalone page.
+      expect(next.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+    }
+    const split = { dir: "row" as const, ids: [A, FS], at: 0, ratio: 0.5 };
+    const focused = run(ws({ tabs: [A, FS], active: A, split }), { type: "focusSplit", id: FS });
+    expect(focused.state.active).toBe(FS);
+    expect(focused.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+    // Switching between two standalone tabs writes no URL at all (it is already empty).
+    const sw = run(ws({ tabs: [FS, HT], active: FS }), { type: "open", id: HT });
+    expect(sw.effects.some((e) => e.type === "url")).toBe(false);
+  });
+
+  it("closing a standalone page does not drop a session and only closes the tab", () => {
+    const r = run(ws({ tabs: [A, FS], active: FS }), { type: "close", id: FS }, host([A]));
+    expect(r.state.tabs).toEqual([A]);
+    expect(r.state.active).toBe(A);
+    expect(r.effects.filter((e) => e.type === "drop" || e.type === "background")).toEqual([]);
+    has(r.effects, { type: "show", id: A, explicit: true });
+    has(r.effects, { type: "url", hash: `#${A}` });
+    // Closing a standalone tab that is not shown leaves the active tab alone: no effect at all.
+    const idle = run(ws({ tabs: [A, FS], active: A }), { type: "close", id: FS }, host([A]));
+    expect(idle.state).toMatchObject({ tabs: [A], active: A });
+    expect(idle.effects).toEqual([]);
+  });
+
+  it("two standalone tabs cannot split; a standalone can pair with a session", () => {
+    const r = run(ws({ tabs: [A, FS, HT], active: FS }), { type: "split", id: HT, dir: "row" });
+    expect(r.result.applied).toBeUndefined();
+    expect(r.state.split).toBeUndefined();
+    const ok = run(ws({ tabs: [A, FS, HT], active: A }), { type: "split", id: FS, dir: "row" });
+    expect(ok.result.applied).toBe(true);
+    expect(ok.state.split?.ids).toEqual([A, FS]);
+  });
+
+  it("remembers the active standalone page locally; a session hash wins and leaving it clears the stored page", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      persistToStorage(ws({ active: A }), ws({ active: FS }));
+      expect(store.get("claude-ui.standalone-active")).toBe(FS);
+      saveTabs([A, FS]);
+      expect(loadWorkspace("", true)).toMatchObject({ active: FS, tabs: [A, FS] });
+      expect(loadWorkspace(`#${A}`, true)).toMatchObject({ active: A, tabs: [A, FS] });
+      persistToStorage(ws({ active: FS }), ws({ active: A }));
+      expect(store.has("claude-ui.standalone-active")).toBe(false);
+      expect(loadWorkspace("", true).active).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("forget and dropOwners never remove standalone pages", () => {
+    const forgotten = run(ws({ tabs: [A, FS, FILE], active: FS }), { type: "forget", id: A, deleted: true });
+    expect(forgotten.state.tabs).toEqual([FS, FILE]);
+    expect(forgotten.state.active).toBe(FS);
+    const dropped = run(ws({ tabs: [A, FS, HT], active: HT }), { type: "dropOwners", owners: [A] });
+    expect(dropped.state.tabs).toEqual([FS, HT]);
+    expect(dropped.state.active).toBe(HT);
   });
 });

@@ -20,7 +20,7 @@ class FakeSocket {
   close() {
     this.readyState = FakeSocket.CLOSED;
   }
-  fire(type: "open" | "close" | "error", ev: Record<string, unknown> = {}) {
+  fire(type: "open" | "close" | "error" | "message", ev: Record<string, unknown> = {}) {
     if (type === "open") this.readyState = FakeSocket.OPEN;
     if (type === "close") this.readyState = FakeSocket.CLOSED;
     for (const fn of this.listeners.get(type) ?? []) fn({ type, ...ev });
@@ -59,6 +59,49 @@ describe("the wake of a page restored from the back/forward cache", () => {
     expect(sockets).toHaveLength(2);
     sockets[1]!.fire("open");
     expect(statuses).toEqual(["connected", "reconnecting", "connected"]);
+    c.close();
+  });
+});
+
+describe("machine.terminal events (ADR 0015)", () => {
+  it("routes HOME Terminal frames to their own listeners and ignores events this build does not know", async () => {
+    const sockets: FakeSocket[] = [];
+    class Socket extends FakeSocket {
+      constructor(url: string, protocols?: string | string[]) {
+        super(url, protocols);
+        sockets.push(this);
+      }
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    const fromOption: unknown[] = [];
+    const fromListener: unknown[] = [];
+    const c = connect({
+      url: "ws://127.0.0.1:4280/ws",
+      token: "",
+      onMachineTerminal: (m) => void fromOption.push(m),
+      wakeEvents: () => () => {},
+    });
+    c.onMachineTerminal((m) => void fromListener.push(m));
+    sockets[0]!.fire("open");
+    const send = (m: unknown) => sockets[0]!.fire("message", { data: JSON.stringify(m) });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const req = c.request({ type: "machine.terminal.list" });
+    // An event this build does not know carries an open request's reqId: it neither settles the request nor logs.
+    send({ type: "future.event", reqId: "1" });
+    send({ type: "machine.terminal.output", terminalId: "t1", data: "hi" });
+    send({ type: "machine.terminal.exit", terminalId: "t1", exitCode: 7 });
+    send({ type: "machine.terminal.geometry", terminalId: "t1", cols: 80, rows: 24 });
+    send({ type: "reply", reqId: "1", result: { terminals: [] } });
+    await expect(req).resolves.toEqual({ terminals: [] });
+    await vi.waitFor(() => expect(fromListener).toHaveLength(3));
+    expect(fromOption).toEqual(fromListener);
+    expect(fromListener).toEqual([
+      { type: "machine.terminal.output", terminalId: "t1", data: "hi" },
+      { type: "machine.terminal.exit", terminalId: "t1", exitCode: 7 },
+      { type: "machine.terminal.geometry", terminalId: "t1", cols: 80, rows: 24 },
+    ]);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
     c.close();
   });
 });

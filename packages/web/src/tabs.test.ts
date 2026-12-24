@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, savePinned, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { FOCUS_TAB, NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, loadStandaloneActive, savePinned, saveStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
@@ -61,7 +61,7 @@ describe("tabs", () => {
     for (const h of ["", "#open-file=", "#open-file=%E0%A4%A", "#token=abc", "#new"]) expect(openFromHash(h)).toBeUndefined();
     expect(tabFromHash("#open-file=%2Fx%2Fa.ts")).toBeUndefined();
     const ref = "file:@local:/x/a.ts";
-    expect(tabFromHash(tabHash(ref))).toBe(ref);
+    expect(tabFromHash(tabHash(ref))).toBeUndefined();
   });
 
   it("the URL hash keeps the active tab, also the new-session tab", () => {
@@ -84,7 +84,20 @@ describe("tabs storage", () => {
     globalThis.localStorage = {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
     } as Storage;
+  });
+
+  it("standalone refs never round-trip through the hash; standalone-active is stored locally", () => {
+    for (const id of ["file:@local:/x/a.ts", "filesystem:@wsl%3AUbuntu", "home-terminal:@local"]) {
+      expect(tabFromHash(tabHash(id))).toBeUndefined();
+      saveStandaloneActive(id);
+      expect(loadStandaloneActive()).toBe(id);
+    }
+    saveStandaloneActive(undefined);
+    expect(loadStandaloneActive()).toBeUndefined();
+    localStorage.setItem("claude-ui.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
+    expect(loadStandaloneActive()).toBeUndefined();
   });
 
   it("GH-359 pinned tabs survive a reload; garbage gives none", () => {
@@ -301,6 +314,7 @@ describe("GH-396 files and graph tabs", () => {
   it("GH-399 a file ref round-trips through the hash; a file ref of an unknown owner is stale", () => {
     const o = "0b5e6f1c-1111-4222-8333-444455556666";
     for (const id of [`file:${o}:/p/a b#c.ts`, `file:${o}:C:\\p\\a.ts`]) expect(tabFromHash(tabHash(id))).toBe(id);
+    for (const id of ["file:@local:/p/a.ts", "filesystem:@local", "home-terminal:@local"]) expect(tabFromHash(tabHash(id))).toBeUndefined();
     expect(staleTabs([`file:${o}:/p/a.ts`, o], new Set([o]))).toEqual([]);
     expect(staleTabs([`file:${o}:/p/a.ts`], new Set())).toEqual([`file:${o}:/p/a.ts`]);
   });
