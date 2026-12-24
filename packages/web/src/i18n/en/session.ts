@@ -1,19 +1,6 @@
 export default {
   // aside-ask.tsx
-  "session.asideAsk.open": "Ask aside",
-  "session.asideAsk.label": "Aside question",
-  "session.asideAsk.placeholder": "Ask an aside (read-only side question)…",
-  "session.asideAsk.submit": "Ask",
-  "session.asideAsk.empty": "Type a question",
-  "session.asideAsk.failed": "Aside not opened: {message}",
   // aside-popup.tsx
-  "session.asidePopup.title": "Aside: {title}",
-  "session.asidePopup.readOnly": "Read-only",
-  "session.asidePopup.keep": "Keep as session",
-  "session.asidePopup.minimizeLabel": "Minimize aside",
-  "session.asidePopup.minimize": "Minimize",
-  "session.asidePopup.closeLabel": "Close aside",
-  "session.asidePopup.close": "Close",
   // continue-dock.tsx
   "session.continueDock.text": "Continuing at {time} after the usage limit resets",
   "session.continueDock.cancelLabel": "Cancel automatic continue",

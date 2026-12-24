@@ -2,20 +2,7 @@ import type { Messages } from "../../i18n.ts";
 
 export default {
   // aside-ask.tsx
-  "session.asideAsk.open": "Hỏi bên lề",
-  "session.asideAsk.label": "Câu hỏi bên lề",
-  "session.asideAsk.placeholder": "Đặt câu hỏi bên lề (chỉ đọc)…",
-  "session.asideAsk.submit": "Hỏi",
-  "session.asideAsk.empty": "Nhập câu hỏi",
-  "session.asideAsk.failed": "Không mở được câu hỏi bên lề: {message}",
   // aside-popup.tsx
-  "session.asidePopup.title": "Bên lề: {title}",
-  "session.asidePopup.readOnly": "Chỉ đọc",
-  "session.asidePopup.keep": "Giữ làm phiên",
-  "session.asidePopup.minimizeLabel": "Thu nhỏ câu hỏi bên lề",
-  "session.asidePopup.minimize": "Thu nhỏ",
-  "session.asidePopup.closeLabel": "Đóng câu hỏi bên lề",
-  "session.asidePopup.close": "Đóng",
   // continue-dock.tsx
   "session.continueDock.text": "Tiếp tục lúc {time} sau khi giới hạn mức dùng được đặt lại",
   "session.continueDock.cancelLabel": "Hủy tự động tiếp tục",

@@ -107,7 +107,7 @@
           side={app.conn.sideOf.sideOf(cwd)}
           {client}
           focusKey={app.paneTab.fileFocus?.ref === ref ? app.paneTab.fileFocus.seq : undefined}
-          onSend={(mention: string) => (app.ws.open(owner), (app.send.insert = mention))}
+          onSend={() => app.ws.open(owner)}
           onFolder={(dir: string) => app.paneTab.revealInFiles(ref, dir)}
           onLink={(p: string, line?: number) => ((pn.openFile = { path: p, line }), app.paneTab.showFiles(owner))}
           onMoveToFiles={() => app.paneTab.moveToFiles(ref)}
@@ -170,7 +170,7 @@
         {cwd}
         side={app.conn.sideOf.sideOf(cwd)}
         sideLabel={app.conn.sideOf.label(cwd)}
-        onSend={(mention: string) => (app.ws.open(owner), (app.send.insert = mention))}
+        onSend={() => app.ws.open(owner)}
         onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
         onViewer={(path: string) => pn.popFile(path)}
         editors={pn.editors}

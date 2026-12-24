@@ -65,7 +65,7 @@
         const o = dlg?.owner;
         pn.fileDialog = undefined;
         if (o) app.docks.dockCtl(o.id).quote(m);
-        else ((app.send.insert = m), pn.setPane("session"));
+        else pn.setPane("session");
       },
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
       onShowChanges: dlg?.owner ? undefined : (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),

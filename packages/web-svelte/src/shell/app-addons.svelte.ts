@@ -35,9 +35,8 @@ export function createAddons(app: App): AddonsSlice {
 
   // The host side of the addon bridge (AddonFrame gates every call first).
   const addonApi: AddonApi = {
-    // Never sends: the owner session's prompt box when it shows, else its saved draft.
+    // Never sends: the text is added to the session's draft.
     insert: (sid, text) => {
-      if (app.ws.shown?.id === sid && !app.ws.paneRef) return void (app.send.insert = text);
       saveDraft(sid, loadDraft(sid) + text);
       announceDraft(sid);
     },

@@ -1,6 +1,5 @@
 <script lang="ts">
   // The `overlays` part 2 (App.tsx 4911-4960): quick open, find in files (lazy, React `lazy` with fallback null) and the command palette.
-  import { mentionPath } from "@web/mentions.ts";
   import { isDirty } from "@web/files.ts";
   import { editorKey } from "@web/pane-ref.ts";
   import { joinPath } from "@web/paths.ts";
@@ -23,7 +22,6 @@
     onOpenTab={(p) => (cmds.hideQuickOpen(false), app.paneTab.openFileTab(joinPath(owner?.cwd ?? shown.cwd, p)))}
     onMention={(p) => {
       cmds.hideQuickOpen(false);
-      app.send.insert = mentionPath(p);
       app.panels.showSession();
     }}
     onClose={() => cmds.hideQuickOpen(true)}

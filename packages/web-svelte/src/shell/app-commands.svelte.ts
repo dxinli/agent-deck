@@ -3,7 +3,7 @@ import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from 
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
-import { choose, dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
+import { dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
 import { isImeKey } from "@web/ime.ts";
 import { flipSide, areaOf, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
@@ -128,9 +128,6 @@ export function createCmds(app: App): CmdsSlice {
   const openAddons = () => (addonsOpen = true);
   const openDialog = (d: DialogName, arg?: string) => (d === "mcp" ? openMcp() : d === "plugins" ? openPlugins() : d === "addons" ? openAddons() : d === "resume" ? openResume(arg) : d === "shells" ? openShells() : openSkills());
   const skillsCommands = $derived<SlashCommand[]>([]);
-  function runCommand(r: ReturnType<typeof choose>) {
-    if ("text" in r) return void (app.send.insert = r.text.trimEnd());
-  }
   const mcpRows = async (): Promise<PaletteItem[]> => {
     const cwd = project();
     if (!cwd || gapReason(capsNow(), "configDialogs")) return [];
@@ -469,7 +466,6 @@ export function createCmds(app: App): CmdsSlice {
     openSkills,
     openShells,
     openResume,
-    runCommand,
     mcpRows,
     get resumeSearch() {
       return resumeSearch;

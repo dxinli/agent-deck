@@ -116,8 +116,6 @@ export interface WsSlice {
 }
 
 export interface SendSlice {
-  /** The new-session tab's prompts for the terminal (a file mention): typed into the terminal input by the pane. */
-  insert: string | undefined;
   newSession(cwd?: string): void;
   createSession(cwd: string, opts: { name?: string; cli?: CliName }): Promise<void>;
   newPrompt: HTMLElement | null;
@@ -259,7 +257,6 @@ export interface CmdsSlice {
   shellsDialog: DialogOf<{ sessionId?: string }>; plugins: DialogOf<{ cwd: string }>;
   settingsOpen: boolean; addonsOpen: boolean; openSettingsGroup(id: string): void;
   openDialog(d: import("@web/commands.ts").DialogName, arg?: string): void; openMcp(server?: string): void; openPlugins(): void; openSkills(): void; openShells(sessionId?: string): void; openResume(arg?: string): void;
-  runCommand(r: ReturnType<typeof import("@web/commands.ts").choose>): void;
   mcpRows(): Promise<import("@web/palette-types.ts").PaletteItem[]>;
   resumeSearch: { text: string; seq: number } | undefined;
   readonly gitProject: string | undefined; readonly canWorktree: boolean;

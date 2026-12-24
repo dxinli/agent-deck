@@ -10,7 +10,6 @@ import { raf, watch } from "./runes.svelte.ts";
 export function createSend(app: App): SendSlice {
   let draftCwd = $state.raw<string>();
   let draftTitle = $state.raw<string>();
-  let insert = $state.raw<string>();
   let newPrompt = $state.raw<HTMLElement | null>(null);
   let draftUpload = draftToken();
 
@@ -65,12 +64,6 @@ export function createSend(app: App): SendSlice {
   const search = (cwd: string) => (query: string) => (status() === "connected" ? client().request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths) : Promise.reject(new Error(`the daemon is ${status()}`)));
 
   return {
-    get insert() {
-      return insert;
-    },
-    set insert(v) {
-      insert = v;
-    },
     newSession,
     createSession,
     get newPrompt() {

@@ -23,7 +23,7 @@
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const paneLabelOf = (p: PaneId) => paneLabel(p);
-  const onSend = (m: string) => ((app.send.insert = m), pn.setPane("session"));
+  const onSend = () => pn.setPane("session");
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
 </script>
 
@@ -122,7 +122,7 @@
             ignoreSubmodules={app.conn.ignoreSubmodules}
             onReload={pn.reloadRepos}
             onGitWrite={pn.editors.nudge}
-            onResolve={(prompt: string) => (app.send.newSession(tgt.cwd), (app.send.insert = prompt))}
+            onResolve={() => app.send.newSession(tgt.cwd)}
             project={projectOf(tgt.cwd, app.conn.worktrees)}
             emptyText={t("app.changes.empty")}
           />

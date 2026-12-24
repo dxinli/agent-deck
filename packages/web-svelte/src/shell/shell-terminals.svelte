@@ -32,7 +32,7 @@
       else pn.openArea(a, false);
     },
     // Add to chat (GH-710): into the shown session's prompt box, like the file editor's.
-    onSend: (text) => ((app.send.insert = text), pn.setPane("session")),
+    onSend: () => pn.setPane("session"),
     newTick: tm.terminalTick,
     shown: pn.shows("terminal"),
     focusReq: tm.termFocusReq,
@@ -52,7 +52,7 @@
       newTick: carry ? tm.terminalTick : (tm.termReq[ref]?.add ?? 0),
       focusReq: carry ? tm.termFocusReq : (tm.termReq[ref]?.focus ?? 0),
       onEmpty: () => void app.ws.close(ref),
-      onSend: (text) => (app.ws.open(ownerOf(ref)), (app.send.insert = text)),
+      onSend: () => app.ws.open(ownerOf(ref)),
     };
   };
   // The one instance of the dock host: the carried tab's terminal (home = main), else the dock's.
