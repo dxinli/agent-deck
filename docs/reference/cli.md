@@ -27,9 +27,8 @@ agent-deck [options]
 ```text
 agent-deck status                           # daemon 是否在跑、版本、端口、会话计数
 agent-deck open [sessionId|path] [--print]  # 打开应用/某个会话/文件/把目录加成 Project；--print 打印链接
-agent-deck sessions [--project <dir>] [--state <state>] [--archived]
+agent-deck sessions [--project <dir>] [--state <state>]
 agent-deck projects
-agent-deck workers                          # 保留命令（恒为空）
 agent-deck addon dev <path>                 # 本地 addon 开发模式
 agent-deck update                           # 安装最新版本，下次启动生效
 ```
@@ -61,7 +60,6 @@ Client command 从不启动 daemon，也不创建 token；通过 `<configDir>/da
 | `AGENT_DECK_WEB_ROOT` | 用别的 web 构建目录 |
 | `AGENT_DECK_SHORTCUT_DIR` | 快捷方式目录（测试/自定义） |
 | `AGENT_DECK_OPEN_LOG` | `open` 的日志文件（调试） |
-| `AGENT_DECK_IDLE_CLOSE_MINUTES` / `_IDLE_RELEASE_MINUTES` | 保留（当前未使用） |
 
 内部/协议用（由 agent-deck 自己设置，一般不要动）：`AGENT_DECK_CHECK`、`AGENT_DECK_SETUP`、`AGENT_DECK_PHASE`、`AGENT_DECK_STARTED_BY`、`AGENT_DECK_LAUNCHER`、`AGENT_DECK_RESTARTED`、`AGENT_DECK_ATTACH_SOCK`、`AGENT_DECK_TEST_SCHEMA`。
 

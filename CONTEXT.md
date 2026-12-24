@@ -45,7 +45,7 @@ _Avoid_: profile, user
 _Avoid_: alias, nickname
 
 **Client command**:
-`agent-deck <command>`（`status`、`open`、`sessions`、`projects`、`workers`、`addon dev`、`update` 等）——在终端里问运行中的 Daemon 一句就退出。它从不启动 Daemon，也不创建 token；通过 config 目录里的 `daemon.json` 找到 Daemon。
+`agent-deck <command>`（`status`、`open`、`sessions`、`projects`、`addon dev`、`update` 等）——在终端里问运行中的 Daemon 一句就退出。它从不启动 Daemon，也不创建 token；通过 config 目录里的 `daemon.json` 找到 Daemon。
 _Avoid_: CLI session, remote control
 
 **Lifecycle command**:

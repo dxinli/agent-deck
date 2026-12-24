@@ -68,7 +68,6 @@ agent-deck open                    # 打开应用（--print 打印配对链接�
 agent-deck open <file|folder>      # 在应用里打开文件，或要求把目录加成 Project
 agent-deck sessions                # 会话列表（--project、--state）
 agent-deck projects                # Project 列表
-agent-deck workers                 # 保留命令（当前恒为空）
 agent-deck addon dev <path>        # 本地 addon 开发模式
 agent-deck update                  # 查新版本
 ```

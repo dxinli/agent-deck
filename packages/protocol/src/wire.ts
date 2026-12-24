@@ -274,16 +274,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.terminal.input"; terminalId: string; data: string }
   | { type: "machine.terminal.resize"; terminalId: string; cols: number; rows: number }
   | { type: "machine.terminal.close"; terminalId: string }
-  /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted Claude Code TUI session in `cwd` (an allowlisted
-   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh Claude Session ID) or omitted; "last" is
-   * `bad_request` until a per-project resume choice exists (M3). `resumeSessionId`: resume that existing Claude transcript
-   * into the new TUI Session (a composer session "Continue in TUI"), refused while another live CLI holds it
+  /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
+   * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
+   * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
+   * new TUI Session ("Continue in TUI" of an external terminal conversation), refused while another live CLI holds it
    * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
    * A resumed conversation's title is derived from its own transcript (read-only); only `tui.rename` marks a title as
-   * user-set. When the resumed conversation's persisted kind is `sdk`, the create is the reverse handoff: the kind flips
-   * to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
-   * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
-   * lifecycle action on the same source is `busy`.
+   * user-set. A concurrent lifecycle action on the same source is `busy`.
    * The daemon allocates a Session ID and tmux session `adeck_<sessionId>`, starts `claude` in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
@@ -324,13 +321,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
-  /** Continues a terminal conversation in the SDK (GH-17/GH-22): `sessionId` is a agent-deck TUI Session ID or an external
-   *  terminal conversation's Claude Session ID. The terminal must have exited (`not_exited` while a agent-deck session
-   *  runs) and no live terminal CLI may hold the transcript (`terminal_running`); the resumable target follows the Resume
-   *  probe rules, else `no_transcript`. The daemon persists the Session kind `sdk` BEFORE it removes a terminal record,
-   *  carries a user title through the SDK rename, and broadcasts `sessions.changed` (with `handoff: { from, to }` for a
-   *  agent-deck record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
-   *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
+  /** Reads the transcript of a terminal conversation (a TUI Session ID, or an external terminal conversation's session
+   *  id with `cwd`): the read-only Transcript panel pages through its parts with `before` / `limit`. Reply
+   *  TuiTranscriptResult. Errors: `session_not_found`, `cwd_not_allowed`, `no_transcript`. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
   /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
    *  without sending transcript parts (`cwd` addresses an external terminal conversation, like `tui.transcript`).
@@ -548,8 +541,6 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
-  /** GH-622: a click opens the session with the mark panel of this assistant part (no turn is sent). */
-  backPart?: string;
 };
 
 /** Claude Code `/rewind` modes: `both` restores code, then conversation. */

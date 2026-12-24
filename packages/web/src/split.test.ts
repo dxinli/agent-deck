@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { FOCUS_TAB, NEW_TAB } from "./tabs.ts";
+import { NEW_TAB } from "./tabs.ts";
 import { type Split, isSession, switchRuns, clampRatio, dropZone, followSplit, loadSplit, nextAfterClose, nextSplit, parseSplit, splitShowable, placeIn, dropRefusal, REFUSAL_TEXT, ratioFor, saveSplit, splitTo } from "./split.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
@@ -27,7 +27,7 @@ it("followSplit: a closed tab ends the split; the New session tab and Focus page
   expect(followSplit(sp(), "b", ["b", "c"])).toBeUndefined();
   expect(followSplit(sp(), "a", ["a"])).toBeUndefined();
   const s = sp();
-  for (const id of [NEW_TAB, FOCUS_TAB, undefined]) expect(followSplit(s, id, ["a", "b", NEW_TAB])).toBe(s);
+  for (const id of [NEW_TAB, undefined]) expect(followSplit(s, id, ["a", "b", NEW_TAB])).toBe(s);
   expect(followSplit(s, "c", ["a", "c"])).toEqual({ ...s, ids: ["a", "c"] });
 });
 

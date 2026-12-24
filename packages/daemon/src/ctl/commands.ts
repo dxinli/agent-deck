@@ -1,4 +1,4 @@
-// The client commands: status, open (also `open <path>`), sessions, projects, workers. Text by default, `--json` for scripts.
+// The client commands: status, open (also `open <path>`), sessions, projects, addon. Text by default, `--json` for scripts.
 // The token is never written to stdout or stderr except by `open --print`.
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
@@ -68,11 +68,6 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
         const l = await list();
         if (cli.json) json({ projects: l.projects, recentProjects: l.recentProjects });
         else out(l.projects.length ? l.projects.join("\n") : "No projects.");
-        return 0;
-      }
-      case "workers": {
-        if (cli.json) return json([]), 0;
-        out("No workers.");
         return 0;
       }
       case "addon": {
