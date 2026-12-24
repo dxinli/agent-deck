@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, CODEX_MISSING_HINT, codexBin, findCodexBin } from "../codex-bin.ts";
 import { codexTitleFromText, createCodexTranscriptReader, firstUserMessage } from "../codex-transcript.ts";
 import { codexAttachmentInput, codexImageBases, findCodexPromptImage, inspectPromptImageFile } from "../codex-images.ts";
@@ -254,6 +254,16 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return out;
   };
 
+  /** The rollout row of one stated file whose header is `meta` (a main rollout). */
+  const toRollout = (file: string, st: { mtimeMs: number; birthtimeMs: number; size: number }, meta: RolloutMeta): Rollout => ({
+    id: meta.id,
+    file,
+    ...(meta.cwd && { cwd: meta.cwd }),
+    mtimeMs: st.mtimeMs,
+    bornMs: st.birthtimeMs,
+    size: st.size,
+  });
+
   /** Main-session rollouts (subagent child rollouts excluded), newest first. */
   const rollouts = (): Rollout[] => {
     const list: Rollout[] = [];
@@ -266,7 +276,29 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       }
       const meta = metaOf(file, st);
       if (!meta || meta.child) continue;
-      list.push({ id: meta.id, file, ...(meta.cwd && { cwd: meta.cwd }), mtimeMs: st.mtimeMs, bornMs: st.birthtimeMs, size: st.size });
+      list.push(toRollout(file, st, meta));
+    }
+    return list.sort(newer);
+  };
+
+  /** Main rollouts of one thread id, from the rollout files named for it (`rollout-...-<id>.jsonl[.zst]`): one directory
+   *  walk and one stat/header per candidate instead of every rollout on disk (the session list and the 1 s transcript
+   *  poll ask for one conversation's file by id repeatedly). */
+  const mainRolloutsOf = (id: string): Rollout[] => {
+    const list: Rollout[] = [];
+    const want = id.toLowerCase();
+    for (const file of rolloutFiles()) {
+      const named = uuidFromRolloutName(file.split(/[\\/]/).pop() ?? "");
+      if (!named || named.toLowerCase() !== want) continue;
+      let st: import("node:fs").Stats;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      const meta = metaOf(file, st);
+      if (!meta || meta.child || meta.id !== id) continue;
+      list.push(toRollout(file, st, meta));
     }
     return list.sort(newer);
   };
@@ -281,7 +313,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   };
 
   const locate = (id: string, cwd?: string, file?: string): Rollout | undefined => {
-    const all = rollouts().filter((r) => r.id === id);
+    const all = mainRolloutsOf(id);
     if (file) {
       const got = all.find((r) => resolve(r.file) === resolve(file));
       if (got) return got;
@@ -294,7 +326,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return all[0];
   };
 
-  const fileInCwd = (cwd: string, id: string): Rollout | undefined => rollouts().find((r) => r.id === id && sameDir(r.cwd, cwd));
+  const fileInCwd = (cwd: string, id: string): Rollout | undefined => mainRolloutsOf(id).find((r) => sameDir(r.cwd, cwd));
 
   /** Uploaded images of the current Codex composer prompt keyed by CLI Session ID: Codex shows `[Image #N]` at once
    *  but writes its rollout only on submit. `stamp` is the rollout stamp at the first pending image; a changed rollout
@@ -321,8 +353,30 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return next;
   };
 
-  /** Any rollout by conversation id, child rollouts included (subagent child parts, GH-53). */
+  /** Rollout files named for thread `id` whose header names it (child rollouts included), without touching unrelated headers. */
+  const namedRollouts = (id: string, files: readonly string[] = rolloutFiles()): { file: string; meta: RolloutMeta }[] => {
+    const out: { file: string; meta: RolloutMeta }[] = [];
+    const want = id.toLowerCase();
+    for (const file of files) {
+      const named = uuidFromRolloutName(file.split(/[\\/]/).pop() ?? "");
+      if (!named || named.toLowerCase() !== want) continue;
+      let st: import("node:fs").Stats;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      const meta = metaOf(file, st);
+      if (meta?.id === id) out.push({ file, meta });
+    }
+    return out;
+  };
+
+  /** Any rollout by conversation id, child rollouts included (subagent child parts, GH-53). A file whose name does not
+   *  carry the id (unusual) is looked up by its header. */
   const rolloutFileById = (id: string): string | undefined => {
+    const named = namedRollouts(id);
+    if (named.length) return named[0]!.file;
     for (const file of rolloutFiles()) {
       let st: import("node:fs").Stats;
       try {
@@ -335,18 +389,24 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return undefined;
   };
 
+  /** `session_index.jsonl` thread names, parsed again only when its content changed (the reader's title check asks every
+   *  second per session). Keyed by the raw text, not stat: a same-size rewrite within one timestamp tick is still seen. */
+  let indexTitlesCache: { raw: string | undefined; map: Map<string, string> } | undefined;
   const indexTitles = (): Map<string, string> => {
-    const map = new Map<string, string>();
+    let raw: string | undefined;
     try {
-      const raw = readFileSync(join(codexHome, "session_index.jsonl"), "utf8");
-      for (const line of raw.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const row = JSON.parse(line) as { id?: unknown; thread_name?: unknown };
-          if (typeof row.id === "string" && typeof row.thread_name === "string" && row.thread_name.trim()) map.set(row.id, row.thread_name.trim());
-        } catch {}
-      }
+      raw = readFileSync(join(codexHome, "session_index.jsonl"), "utf8");
     } catch {}
+    if (indexTitlesCache && indexTitlesCache.raw === raw) return indexTitlesCache.map;
+    const map = new Map<string, string>();
+    for (const line of raw?.split("\n") ?? []) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as { id?: unknown; thread_name?: unknown };
+        if (typeof row.id === "string" && typeof row.thread_name === "string" && row.thread_name.trim()) map.set(row.id, row.thread_name.trim());
+      } catch {}
+    }
+    indexTitlesCache = { raw, map };
     return map;
   };
 
@@ -552,15 +612,9 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
   };
 
   /** The session metadata of a thread id (child rollouts included), read from its rollout header if one exists. */
-  const metaOfThread = (id: string): RolloutMeta | undefined => {
+  const metaOfThread = (id: string, files: readonly string[] = rolloutFiles()): RolloutMeta | undefined => {
     if (!UUID_RE.test(id)) return undefined;
-    const file = rolloutFileById(id);
-    if (!file) return undefined;
-    try {
-      return metaOf(file);
-    } catch {
-      return undefined;
-    }
+    return namedRollouts(id, files)[0]?.meta;
   };
 
   const snapshot = (): { rollouts: string[]; locks: string[] } => {
@@ -577,19 +631,29 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
       const snap = (opts.snapshot && typeof opts.snapshot === "object" ? opts.snapshot : { rollouts: [], locks: [] }) as { rollouts?: string[]; locks?: string[] };
       const seenRollouts = new Set(snap.rollouts ?? []);
       const seenLocks = new Set(snap.locks ?? []);
+      const files = rolloutFiles();
       // A session that was pointed at a subagent child thread (an old discovery adopted its lock) follows its parent main
       // thread back instead of staying on the subagent's conversation.
-      const currentMeta = metaOfThread(opts.current);
+      const currentMeta = metaOfThread(opts.current, files);
       if (currentMeta?.child && currentMeta.parent && !opts.claimed(currentMeta.parent)) return { cliSessionId: currentMeta.parent };
       // A rollout is the authoritative conversation id; a new lock file is the launch-time hint before the first prompt.
-      const freshRollout = rollouts().find(
-        (r) =>
-          sameDir(r.cwd, opts.cwd) &&
-          !seenRollouts.has(r.file) &&
-          r.id !== opts.current &&
-          !opts.claimed(r.id) &&
-          r.mtimeMs >= opts.since - 60_000,
-      );
+      // Only files that appeared since the snapshot can be candidates: stat and read just those, never every rollout on
+      // disk (this runs every second per running Codex session).
+      let freshRollout: Rollout | undefined;
+      for (const file of files) {
+        if (seenRollouts.has(file)) continue;
+        let st: import("node:fs").Stats;
+        try {
+          st = statSync(file);
+        } catch {
+          continue;
+        }
+        const meta = metaOf(file, st);
+        if (!meta || meta.child) continue;
+        const r = toRollout(file, st, meta);
+        if (r.id === opts.current || opts.claimed(r.id) || !sameDir(r.cwd, opts.cwd) || r.mtimeMs < opts.since - 60_000) continue;
+        if (!freshRollout || newer(r, freshRollout) < 0) freshRollout = r;
+      }
       if (freshRollout) return { cliSessionId: freshRollout.id, transcriptPath: freshRollout.file };
       let names: string[] = [];
       try {
@@ -604,7 +668,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         if (id === opts.current || opts.claimed(id)) continue;
         // Subagent threads create their own lock (and a child rollout right after); never adopt one as this session's
         // conversation.
-        if (metaOfThread(id)?.child) continue;
+        if (metaOfThread(id, files)?.child) continue;
         try {
           const st = statSync(join(locksDir, name));
           if (st.mtimeMs < opts.since - 60_000) continue;
@@ -695,8 +759,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         try {
           const got = resolve(file);
           if (!got.startsWith(resolve(sessionsDir) + sep)) return false;
-          const hit = rollouts().find((r) => resolve(r.file) === got);
-          return !!hit && hit.id === cliSessionId && sameDir(hit.cwd, cwd);
+          const name = basename(got);
+          if (!name.startsWith("rollout-") || !(name.endsWith(".jsonl") || name.endsWith(".jsonl.zst"))) return false;
+          const meta = metaOf(got);
+          return !!meta && !meta.child && meta.id === cliSessionId && sameDir(meta.cwd, cwd);
         } catch {
           return false;
         }

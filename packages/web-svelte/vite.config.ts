@@ -13,7 +13,7 @@ const port = process.env.PORT ?? 4280;
 // Same build contract as packages/web: pure logic comes from packages/web/src through `@web`; public assets are shared.
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
-  plugins: [lucideIcon(), svelte(), tailwindcss(), preloadInter(), thirdPartyLicenses(), precompress()],
+  plugins: [lucideIcon(), svelte(), tailwindcss(), preloadInter(), thirdPartyLicenses(), precompress({ workerFile: here("../web/precompress-worker.mjs"), cacheDir: here("node_modules/.cache/claude-ui-precompress") })],
   publicDir: here("../web/public"),
   build: { assetsInlineLimit },
   resolve: { alias: { "@web": here("../web/src"), "@": here("./src") } },

@@ -283,8 +283,28 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     }
   };
 
+  /** Sessions of one id from the files named for it (`<timestamp>_<id>.jsonl`): one walk, stat and header read only for
+   *  the candidates (the session list and the 1 s transcript poll ask for one conversation's file by id repeatedly). */
+  const sessionsOfId = (id: string): PiSession[] => {
+    const list: PiSession[] = [];
+    const suffix = `_${id}.jsonl`;
+    for (const file of sessionFiles()) {
+      if (!file.endsWith(suffix)) continue;
+      let st: import("node:fs").Stats;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      const header = headerOf(file, st);
+      if (!header || header.id !== id) continue;
+      list.push({ id: header.id, file, ...(header.cwd && { cwd: header.cwd }), mtimeMs: st.mtimeMs, bornMs: st.birthtimeMs, size: st.size, ...(header.createdAt !== undefined && { createdAt: header.createdAt }) });
+    }
+    return list.sort(newer);
+  };
+
   const locate = (id: string, cwd?: string, file?: string): PiSession | undefined => {
-    const all = sessions().filter((s) => s.id === id);
+    const all = sessionsOfId(id);
     if (file) {
       const got = all.find((s) => resolve(s.file) === resolve(file));
       if (got) return got;
@@ -297,7 +317,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     return all[0];
   };
 
-  const fileInCwd = (cwd: string, id: string): PiSession | undefined => sessions().find((s) => s.id === id && sameDir(s.cwd, cwd));
+  const fileInCwd = (cwd: string, id: string): PiSession | undefined => sessionsOfId(id).find((s) => sameDir(s.cwd, cwd));
 
   const modelWindows = (): Map<string, number> => {
     const files = [join(agentDir, "models.json"), join(agentDir, "models-store.json")];

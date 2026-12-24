@@ -107,7 +107,7 @@ const main = () => {
 
   if (install) {
     console.log(`== npm install -g ${tarball}`);
-    run(["install", "-g", "--no-audit", "--no-fund", tarball]);
+    run(["install", "-g", "--no-audit", "--no-fund", "--prefer-offline", tarball]);
     if (keepTarball) console.log(`\ninstalled claude-code-ui ${pkg.version} globally; tarball kept at ${tarball}`);
     else {
       rmSync(tarball, { force: true });

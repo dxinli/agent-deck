@@ -563,17 +563,24 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
   let skipping = false;
   stream.setEncoding("utf8");
   stream.on("data", (d: string) => {
-    const parts = d.split("\n");
-    const last = parts.pop()!;
-    for (const [i, part] of parts.entries()) {
-      const line = i === 0 ? rest + part : part;
+    let from = 0;
+    let nl: number;
+    while ((nl = d.indexOf("\n", from)) !== -1) {
+      const part = d.slice(from, nl);
+      from = nl + 1;
+      if (skipping) {
+        skipping = false;
+        continue;
+      }
+      const line = rest ? rest + part : part;
       rest = "";
-      if (skipping) skipping = false;
-      else if (line.length > max) onTooLong?.();
+      if (line.length > max) onTooLong?.();
       else onLine(line);
     }
-    if (skipping) return;
-    rest = parts.length ? last : rest + last;
+    // No newline left: the tail is the start (or continuation) of the next line.
+    if (skipping || from === d.length) return;
+    const tail = from === 0 ? d : d.slice(from);
+    rest = rest ? rest + tail : tail;
     if (rest.length > max) (skipping = true), (rest = ""), onTooLong?.();
   });
 }
@@ -2008,7 +2015,12 @@ export function runSide(opts: { ready?: { schema: Schema; version: string; build
     } else if (f.x) {
       sockets.get(c)?.close();
       sockets.delete(c);
-    } else if (f.m !== undefined) sockets.get(c)?.emit("message", JSON.stringify(f.m));
+    } else if (f.m !== undefined) {
+      // The frame is already parsed: hand the message object to the daemon's connection handler as is (it accepts an
+      // already-parsed message), so a hub -> side message is neither re-serialized here nor parsed again there.
+      const m = f.m;
+      sockets.get(c)?.emit("message", typeof m === "object" && m !== null && !Array.isArray(m) ? m : JSON.stringify(m));
+    }
   });
   opts.input.on("end", end);
   if (opts.heartbeatMs) {

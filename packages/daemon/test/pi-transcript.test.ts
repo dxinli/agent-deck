@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -244,6 +244,44 @@ describe("Pi transcript reader", () => {
     const switched = await restamped.page(ref);
     expect(switched.parts.some((p) => p.type === "assistant_text" && p.text === "Alt answer")).toBe(true);
     expect(switched.parts.some((p) => p.type === "assistant_text" && p.text === "After answer")).toBe(false);
+  });
+
+  it("reuses its cached entry across appends and rebuilds on a branch switch", async () => {
+    const file = tempFile(sessionLines());
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader({ modelWindowOf: () => 100_000 });
+    const first = await reader.page(ref);
+    expect(first.title).toBe("First prompt");
+    expect(first.parts.some((p) => p.type === "user_text" && p.text === "Branch B follow-up")).toBe(true);
+    // Appended rows on the same branch extend the cached entry.
+    appendFileSync(
+      file,
+      [
+        entry({ type: "message", id: "u3", parentId: "a2", message: { role: "user", content: "Second prompt" } }),
+        entry({ type: "message", id: "a3", parentId: "u3", message: { role: "assistant", content: [{ type: "text", text: "Second answer" }], stopReason: "stop" } }),
+        entry({ type: "session_info", id: "n2", parentId: "a3", name: "Renamed Session" }),
+      ]
+        .map((l) => l + "\n")
+        .join(""),
+    );
+    const appended = await reader.page(ref);
+    expect(appended.title).toBe("Renamed Session");
+    expect(appended.parts.some((p) => p.type === "user_text" && p.text === "Second prompt")).toBe(true);
+    expect(appended.parts.some((p) => p.type === "assistant_text" && p.text === "Second answer")).toBe(true);
+    // An appended entry on another branch switches the active branch (the old branch's tail is dropped).
+    appendFileSync(
+      file,
+      [
+        entry({ type: "message", id: "uFork", parentId: "a1", message: { role: "user", content: "Fork prompt" } }),
+        entry({ type: "message", id: "aFork", parentId: "uFork", message: { role: "assistant", content: [{ type: "text", text: "Fork answer" }], stopReason: "stop" } }),
+      ]
+        .map((l) => l + "\n")
+        .join(""),
+    );
+    const forked = await reader.page(ref);
+    expect(forked.title).toBe("First prompt");
+    const texts = forked.parts.filter((p) => p.type === "user_text" || p.type === "assistant_text").map((p) => (p as { text: string }).text);
+    expect(texts).toEqual(["First prompt", "Working on it", "Fork prompt", "Fork answer"]);
   });
 
   it("keeps the file-last-branch title when a /tree leaf hint selects a branch with a different first prompt", async () => {

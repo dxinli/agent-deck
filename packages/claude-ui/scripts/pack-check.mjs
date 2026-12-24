@@ -40,7 +40,7 @@ try {
   assert(files.includes("dist/cli.js") && files.includes("dist/launcher.js") && files.includes("dist/web/index.html"), "tarball holds dist/cli.js, dist/launcher.js and dist/web/index.html");
   assert(["dist", "dist/side"].every((b) => ["skills/visualize/SKILL.md", ".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/session-start.mjs"].every((f) => files.includes(`${b}/plugins/visualize/${f}`))), "tarball holds the visualize plugin in dist/ and dist/side/");
   assert(["dist", "dist/side"].every((b) => ["response-format.md", ".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/session-start.mjs"].every((f) => files.includes(`${b}/plugins/markdown-style/${f}`))), "tarball holds the markdown-style plugin in dist/ and dist/side/");
-  assert(files.includes("README.md") && files.includes("LICENSE") && files.includes("THIRD_PARTY_NOTICES.md") && files.includes("dist/web/THIRD_PARTY_LICENSES.txt"), "tarball holds README, LICENSE, the third-party notices and bundled license texts");
+  assert(files.includes("README.md") && files.includes("LICENSE") && files.includes("THIRD_PARTY_NOTICES.md") && files.includes("dist/THIRD_PARTY_LICENSES.txt") && files.includes("dist/web/THIRD_PARTY_LICENSES.txt"), "tarball holds README, LICENSE, the third-party notices and bundled license texts");
 
   step("npm install <tarball> in a temp dir");
   const app = join(tmp, "app");
@@ -53,7 +53,7 @@ try {
   const version = run(bin, ["--version"], app).trim();
   assert(version === pkg.version, `--version prints ${pkg.version} (got ${version})`);
   const help = run(bin, ["--help"], app);
-  assert(["--port", "--roots", "--hostname", "--allow-bypass"].every((f) => help.includes(f)), "--help lists port, roots, hostname, allow-bypass");
+  assert(["--port", "--roots", "--hostname", "--lan"].every((f) => help.includes(f)), "--help lists port, roots, hostname, lan");
   assert(!readdirSync(join(app, "node_modules")).some((d) => ["typescript", "tsx", "vite"].includes(d)), "no typescript, tsx or vite installed");
 
   const appRequire = createRequire(join(app, "x.js"));
@@ -77,7 +77,8 @@ try {
   const origin = `http://127.0.0.1:${port}`;
   const page = await fetch(origin + "/");
   assert(page.status === 200 && (await page.text()).includes("<div id=\"root\">"), "GET / is 200 and serves the web app");
-  const { WebSocket } = appRequire("ws");
+  // ws is inlined in the daemon bundle now; the probe uses the repo's dev copy.
+  const { WebSocket } = createRequire(import.meta.url)("ws");
   const protocol = await new Promise((res, rej) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["claude-ui", `token.${token}`], { origin });
     ws.on("open", () => (res(ws.protocol), ws.close()));

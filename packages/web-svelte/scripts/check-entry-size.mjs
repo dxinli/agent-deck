@@ -1,7 +1,7 @@
 // Size gate (GH-775, applied to the Svelte build since GH-1153): fails the build when the entry chunk (the module script of dist/index.html) is over its budget.
 // Everything heavy (katex, mermaid, shiki, @pierre/diffs, CodeMirror, the dialogs and panels) is a lazy chunk; a static import that
 // pulls one back into the entry shows up here. Raise a budget only with a reason in the commit; prefer a lazy import.
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -25,7 +25,11 @@ export function entryOf(dist) {
 export function entrySize(dist) {
   const file = entryOf(dist);
   const raw = statSync(file).size;
-  const br = brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+  // precompress already wrote the quality-11 .br next to the entry chunk: reuse it instead of compressing it twice.
+  const brFile = `${file}.br`;
+  const br = existsSync(brFile)
+    ? statSync(brFile).size
+    : brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
   return { file, raw, br };
 }
 

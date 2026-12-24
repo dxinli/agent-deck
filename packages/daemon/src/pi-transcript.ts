@@ -7,7 +7,7 @@
 // aborts, compactions, inline base64 prompt images through the shared media seam and context usage from the latest
 // assistant usage plus Pi's model window configuration. Title precedence is session_info name, then first human prompt.
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import {
   MEDIA_INLINE_MAX,
   omittedImage,
@@ -21,7 +21,7 @@ import {
   type TuiTranscriptResult,
 } from "@claude-ui/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
-import { streamJsonl } from "./tui-hooks/transcript-stream.ts";
+import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 import { isObj } from "./pi-util.ts";
 import { PartWindow, TargetParts, windowPage, type Sink } from "./transcript-parts.ts";
 import { compactMedia, dataUrlOf, trimPage } from "./transcript-media.ts";
@@ -415,30 +415,30 @@ export type PiTranscriptReaderOptions = {
   leafOf?: (ref: CliTranscriptRef) => PiLeafHint | undefined;
 };
 
-type Entry = { stamp: string; leaf?: string | null; branchKey?: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage };
-type BranchResult = { ids: Set<string>; leaf?: string };
+type LinearEntry = {
+  /** Converter of the branch `ids` (its sink is the entry window). */
+  converter: PiConverter;
+  /** The branch ids the converter has consumed (the root-to-leaf chain); an append only reuses it while it grows. */
+  ids: Set<string>;
+  /** Parent links and the last id seen (the next append extends them). */
+  parents: Map<string, string | undefined>;
+  lastId?: string;
+  /** Byte offset just after the last newline-terminated row consumed. */
+  offset: number;
+  ino: number;
+  fingerprint: Buffer;
+  canAppend: boolean;
+};
+type Entry = { stamp: string; leaf?: string | null; branchKey?: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage; linear?: LinearEntry };
 
 /** An opaque key naming the branch a leaf hint selects; undefined when the reader follows the file's last entry. */
 const branchKeyOf = (leafOverride: string | null | undefined): string | undefined =>
   leafOverride === undefined ? undefined : leafOverride === null ? "root" : `leaf:${leafOverride}`;
 
-/** Pass 1: collect parent links and the leaf (the last entry with an id); a valid leaf override selects its chain. */
-async function branchOf(file: string, leafOverride?: string | null): Promise<BranchResult> {
-  const parents = new Map<string, string | undefined>();
-  let leaf: string | undefined;
-  try {
-    await streamJsonl(file, 0, ({ row }) => {
-      if (!isObj(row)) return;
-      const id = str(row.id);
-      if (!id) return;
-      parents.set(id, str(row.parentId));
-      leaf = id;
-    });
-  } catch {
-    // Degrade to whatever complete entries were seen.
-  }
+/** The chain from `start` (a valid leaf override, else `leaf`) to the root; `null` selects the empty root branch. */
+function chainIds(parents: Map<string, string | undefined>, leaf: string | undefined, leafOverride?: string | null): Set<string> {
   const ids = new Set<string>();
-  if (leafOverride === null) return { ids, ...(leaf !== undefined && { leaf }) };
+  if (leafOverride === null) return ids;
   const start = typeof leafOverride === "string" && parents.has(leafOverride) ? leafOverride : leaf;
   const seen = new Set<string>();
   let cur = start;
@@ -447,12 +447,27 @@ async function branchOf(file: string, leafOverride?: string | null): Promise<Bra
     ids.add(cur);
     cur = parents.get(cur);
   }
-  return { ids, ...(leaf !== undefined && { leaf }) };
+  return ids;
 }
 
-/** Pass 2: convert only the active-branch entries, in file order. */
+/** Pass 1+2 from byte 0: collect parent links and the leaf (the last entry with an id), then convert the active-branch
+ *  entries in file order (and, with a /tree leaf hint, the last-entry branch for the title: moving the leaf never
+ *  renames the session). Two passes, whatever the leaf hint. */
 async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafOverride?: string | null): Promise<PiConverter> {
-  const { ids } = await branchOf(file, leafOverride);
+  const parents = new Map<string, string | undefined>();
+  let lastId: string | undefined;
+  try {
+    await streamJsonl(file, 0, ({ row }) => {
+      if (!isObj(row)) return;
+      const id = str(row.id);
+      if (!id) return;
+      parents.set(id, str(row.parentId));
+      lastId = id;
+    });
+  } catch {
+    // Degrade to whatever complete entries were seen.
+  }
+  const ids = chainIds(parents, lastId, leafOverride);
   const converter = new PiConverter(sink, fullMedia);
   if (!ids.size) return converter;
   try {
@@ -481,26 +496,188 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string, leaf: string | null | undefined): Promise<Entry> => {
     const window = new PartWindow();
-    const converter = await convertBranch(ref.file, window, false, leaf);
-    // A /tree leaf hint moves the visible branch only: the session title stays derived from the file's last-entry
-    // branch (the same branch readPiMeta uses), so moving the leaf never renames the session.
-    const titleConverter =
-      leaf === undefined
-        ? converter
-        : await convertBranch(ref.file, { add() {} }, false, undefined);
-    // A settled extension value (memory/sidecar) wins; only read the transcript fallback when it is absent.
-    const settled = opts.contextOf?.(ref.id);
-    const contextUsage = settled ?? (await converter.contextFromTranscript(opts.modelWindowOf));
-    const branchKey = branchKeyOf(leaf);
-    return {
-      stamp,
-      ...(leaf !== undefined && { leaf }),
-      ...(branchKey !== undefined && { branchKey }),
-      window,
-      ...(titleConverter.promptTitle !== undefined && { promptTitle: titleConverter.promptTitle }),
-      ...(titleConverter.customTitle !== undefined && { customTitle: titleConverter.customTitle }),
-      ...(contextUsage !== undefined && { contextUsage }),
-    };
+    const converter = new PiConverter(window, false);
+    const titleConverter = leaf === undefined ? converter : new PiConverter({ add() {} }, false);
+    const parents = new Map<string, string | undefined>();
+    let lastId: string | undefined;
+    let fh: FileHandle | undefined;
+    let st: import("node:fs").Stats;
+    try {
+      fh = await open(ref.file, "r");
+      st = await fh.stat();
+    } catch {
+      await fh?.close().catch(() => {});
+      return { stamp: "", window: new PartWindow() };
+    }
+    try {
+      // Pass 1: parent links and the leaf; the branch chains follow from them without reading the file again.
+      let stats: StreamStats | undefined;
+      try {
+        stats = await streamJsonl(
+          ref.file,
+          0,
+          ({ row }) => {
+            if (!isObj(row)) return;
+            const id = str(row.id);
+            if (!id) return;
+            parents.set(id, str(row.parentId));
+            lastId = id;
+          },
+          { fh, stat: st },
+        );
+      } catch {}
+      const ids = chainIds(parents, lastId, leaf);
+      // A /tree leaf hint moves the visible branch only: the session title stays derived from the file's last-entry
+      // branch (the same branch readPiMeta uses), so moving the leaf never renames the session.
+      const titleIds = leaf === undefined ? ids : chainIds(parents, lastId, undefined);
+      let converted = true;
+      if (ids.size || titleIds.size) {
+        // Pass 2: convert the active branch (and with a leaf hint the last-entry branch for the title) in one read.
+        try {
+          await streamJsonl(
+            ref.file,
+            0,
+            ({ row }) => {
+              if (!isObj(row)) return;
+              const id = str(row.id);
+              if (!id) return;
+              if (ids.has(id)) converter.addEntry(row);
+              if (titleConverter !== converter && titleIds.has(id)) titleConverter.addEntry(row);
+            },
+            { fh, stat: st },
+          );
+        } catch {
+          converted = false;
+        }
+      }
+      // A settled extension value (memory/sidecar) wins; only read the transcript fallback when it is absent.
+      const settled = opts.contextOf?.(ref.id);
+      const contextUsage = settled ?? (await converter.contextFromTranscript(opts.modelWindowOf));
+      const branchKey = branchKeyOf(leaf);
+      let linear: LinearEntry | undefined;
+      if (leaf === undefined && stats && converted) {
+        const trailing = stats.trailingRow;
+        const offset = trailing ? stats.end : stats.committed;
+        try {
+          const fingerprint = offset > 0 ? await fingerprintAt(fh, offset) : Buffer.alloc(0);
+          linear = { converter, ids, parents, ...(lastId !== undefined && { lastId }), offset, ino: stats.ino, fingerprint, canAppend: !trailing };
+        } catch {}
+      }
+      return {
+        stamp,
+        ...(leaf !== undefined && { leaf }),
+        ...(branchKey !== undefined && { branchKey }),
+        window,
+        ...(titleConverter.promptTitle !== undefined && { promptTitle: titleConverter.promptTitle }),
+        ...(titleConverter.customTitle !== undefined && { customTitle: titleConverter.customTitle }),
+        ...(contextUsage !== undefined && { contextUsage }),
+        ...(linear && { linear }),
+      };
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+  };
+
+  /** Applies only rows appended after the cached offset, while the last-entry branch still contains the cached branch
+   *  (an ordinary append growing it). False on a rewrite, a branch switch or an unappendable file: the caller rebuilds. */
+  const appendToEntry = async (entry: Entry, ref: CliTranscriptRef): Promise<boolean> => {
+    const state = entry.linear;
+    if (!state?.canAppend) return false;
+    let fh: FileHandle | undefined;
+    try {
+      fh = await open(ref.file, "r");
+      const st = await fh.stat();
+      const ino = Number(st.ino ?? 0);
+      if (state.ino !== 0 && ino !== 0 && ino !== state.ino) return false;
+      if (st.size < state.offset) return false;
+      if (state.offset > 0) {
+        const fp = await fingerprintAt(fh, state.offset);
+        if (!fp.equals(state.fingerprint)) return false;
+      }
+      if (st.size === state.offset) {
+        entry.stamp = stampOf(st);
+        return true;
+      }
+      // Pass 1: the appended rows' links (the cached parents stay untouched until this pass succeeded).
+      const added: [string, string | undefined][] = [];
+      const seenNew = new Set<string>();
+      let lastId = state.lastId;
+      let stats: StreamStats;
+      try {
+        stats = await streamJsonl(
+          ref.file,
+          state.offset,
+          ({ row }) => {
+            if (!isObj(row)) return;
+            const id = str(row.id);
+            if (!id) return;
+            if (state.parents.has(id) || seenNew.has(id)) throw new Error("duplicate entry id");
+            seenNew.add(id);
+            added.push([id, str(row.parentId)]);
+            lastId = id;
+          },
+          { fh, stat: st },
+        );
+      } catch {
+        return false;
+      }
+      for (const [id, parent] of added) state.parents.set(id, parent);
+      const ids = chainIds(state.parents, lastId, undefined);
+      // Only an append that keeps the whole cached branch reuses its converter/window (a branch switch rebuilds).
+      let grows = ids.size >= state.ids.size;
+      if (grows) {
+        for (const id of state.ids) {
+          if (!ids.has(id)) {
+            grows = false;
+            break;
+          }
+        }
+      }
+      if (!grows) {
+        for (const [id] of added) state.parents.delete(id);
+        return false;
+      }
+      // Pass 2: convert the just-appended rows on the branch (cached ids were converted before).
+      try {
+        await streamJsonl(
+          ref.file,
+          state.offset,
+          ({ row }) => {
+            if (!isObj(row)) return;
+            const id = str(row.id);
+            if (!id || !ids.has(id)) return;
+            state.converter.addEntry(row);
+          },
+          { fh, stat: st },
+        );
+      } catch {
+        state.canAppend = false;
+        return false;
+      }
+      state.ids = ids;
+      state.lastId = lastId;
+      if (state.converter.promptTitle !== undefined) entry.promptTitle = state.converter.promptTitle;
+      else delete entry.promptTitle;
+      if (state.converter.customTitle !== undefined) entry.customTitle = state.converter.customTitle;
+      else delete entry.customTitle;
+      const settled = opts.contextOf?.(ref.id);
+      const contextUsage = settled ?? (await state.converter.contextFromTranscript(opts.modelWindowOf));
+      if (contextUsage !== undefined) entry.contextUsage = contextUsage;
+      else delete entry.contextUsage;
+      entry.stamp = stampOf(st);
+      if (stats.trailingRow) {
+        state.offset = stats.end;
+        state.canAppend = false;
+      } else {
+        state.offset = stats.committed;
+        state.fingerprint = stats.committed > 0 ? await fingerprintAt(fh, stats.committed) : Buffer.alloc(0);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      await fh?.close().catch(() => {});
+    }
   };
 
   /** The hint's leaf only while its stamp still matches the current file; a changed file makes new entries authoritative. */
@@ -529,7 +706,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     const stamp = stampOf(st);
     const leaf = leafFor(ref, stamp);
     const hit = cache.get(ref.file);
-    if (hit && hit.stamp === stamp && hit.leaf === leaf) {
+    if (hit && hit.leaf === leaf && (hit.stamp === stamp || (await appendToEntry(hit, ref)))) {
       touch(ref.file, hit);
       return hit;
     }

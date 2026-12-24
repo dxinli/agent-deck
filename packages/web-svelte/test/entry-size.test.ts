@@ -37,3 +37,9 @@ it("fails when the entry is small but its preloaded chunks bring the first load 
   const r = check(dist(500, 1200), budget);
   expect(r.over).toEqual([expect.stringContaining("first load 1700 > 1500")]);
 });
+
+it("reuses the precompressed .br next to the entry chunk instead of compressing it again", () => {
+  const d = dist(800, 500);
+  writeFileSync(join(d, "assets/index-abc.js.br"), Buffer.alloc(123));
+  expect(check(d, budget).br).toBe(123);
+});

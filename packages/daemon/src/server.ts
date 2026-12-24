@@ -388,8 +388,8 @@ export function createDaemon(opts: {
     if (!connections.size) return;
     // One JSON serialization per broadcast, shared by every connection (the old path serialized once per socket).
     const data = JSON.stringify(m);
-    const bytes = Buffer.byteLength(data);
-    connections.forEach((ws) => sendData(ws, data, bytes));
+    const chars = data.length; // UTF-16 units, as the page counts its side: a byte scan of every broadcast frame is not worth it
+    connections.forEach((ws) => sendData(ws, data, chars));
   };
   const broadcastSettings = (settings = appSettings.get()) => {
     const r = settingsReply(settings);
@@ -1279,10 +1279,11 @@ export function createDaemon(opts: {
       focused.delete(ws);
       covered.delete(ws);
     });
-    const onMessage = async (data: RawData, receivedAt = 0) => {
+    const onMessage = async (data: RawData | object, receivedAt = 0) => {
       let msg: ClientMessage;
       try {
-        msg = JSON.parse(String(data));
+        // A side's virtual connection (sides.ts runSide) hands over the already-parsed message object: no second parse.
+        msg = parseIncoming(data) as ClientMessage;
       } catch {
         return send(ws, { type: "error", code: "bad_json", message: "invalid JSON" });
       }
@@ -1359,7 +1360,7 @@ export function createDaemon(opts: {
         console.error("request handler failed:", err);
         let reqId: unknown;
         try {
-          reqId = JSON.parse(String(data)).reqId;
+          reqId = (parseIncoming(data) as { reqId?: unknown } | null)?.reqId;
         } catch {}
         send(ws, { type: "error", reqId: typeof reqId === "string" ? reqId : undefined, code: "internal_error", message: "request failed" });
       }),
@@ -1441,15 +1442,23 @@ const mbText = (n: number) => `${(n / 2 ** 20).toFixed(1)}MB`;
 const statText = (st: ConnStat, buffered?: string) =>
   `sent ${st.sentMsgs} msgs ${mbText(st.sentBytes)}${buffered ? `, ${buffered}` : ""}, recv ${st.recvMsgs} msgs${buffered ? `, last recv ${st.lastRecvAt === undefined ? "never" : `${Math.round((Date.now() - st.lastRecvAt) / 1000)}s ago`}` : ""}, ua ${JSON.stringify(st.ua)}`;
 
-function sendData(ws: Conn, data: string, bytes: number) {
+/**
+ * One incoming message as an object: raw socket data (Buffer, ArrayBuffer or Buffer[]) is JSON-parsed; a Side's virtual
+ * socket (sides.ts runSide) hands over the message object it already parsed from its pipe frame.
+ */
+function parseIncoming(data: RawData | object): unknown {
+  return typeof data === "object" && data !== null && !Buffer.isBuffer(data) && !(data instanceof ArrayBuffer) && !Array.isArray(data) ? data : JSON.parse(String(data));
+}
+
+function sendData(ws: Conn, data: string, chars: number) {
   if (ws.readyState !== ws.OPEN) return;
   ws.send(data);
   const st = connStats.get(ws);
-  if (st) (st.sentMsgs++, (st.sentBytes += bytes));
+  if (st) (st.sentMsgs++, (st.sentBytes += chars));
 }
 
 function send(ws: Conn, m: ServerMessage) {
   if (ws.readyState !== ws.OPEN) return;
   const data = JSON.stringify(m);
-  sendData(ws, data, Buffer.byteLength(data));
+  sendData(ws, data, data.length);
 }

@@ -1,6 +1,6 @@
 {
   "name": "claude-code-ui",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
   "type": "module",
   "bin": {
@@ -43,13 +43,7 @@
     "pack-check": "node scripts/pack-check.mjs"
   },
   "dependencies": {
-    "fuzzysort": "^3.1.0",
-    "ignore": "^5.3.2",
-    "node-pty": "^1.1.0",
-    "qrcode": "^1.5.4",
-    "web-push": "^3.6.7",
-    "ws": "^8.22.0",
-    "zod": "^4.6.5"
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

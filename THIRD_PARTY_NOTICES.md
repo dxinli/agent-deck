@@ -1,6 +1,6 @@
 # Third-party notices
 
-Bundled npm packages: their license texts are in `dist/web/THIRD_PARTY_LICENSES.txt` (web app) and `dist/side/THIRD_PARTY_LICENSES.txt` (packages inlined in the Docker side JS, `dist/side/cli.js`), generated at build. `web-push` (MPL-2.0) is inlined there unmodified; its Source Code Form is the npm package `web-push` of the version named in that file.
+Bundled npm packages: their license texts are in `dist/THIRD_PARTY_LICENSES.txt` (packages inlined in the daemon JS, `dist/cli.js`), `dist/web/THIRD_PARTY_LICENSES.txt` (web app) and `dist/side/THIRD_PARTY_LICENSES.txt` (packages inlined in the Docker side JS, `dist/side/cli.js`), generated at build. `web-push` (MPL-2.0) is inlined in `dist/cli.js` and `dist/side/cli.js` unmodified; its Source Code Form is the npm package `web-push` of the version named in those files.
 
 ## Docker side bundle (downloaded on the user's computer, not shipped in this package)
 
