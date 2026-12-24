@@ -17,8 +17,8 @@
 
 ### 迁移（一次性）
 
-- `scripts/migrate-from-claude-ui.mjs`：`--dry-run` 预览；停掉旧 daemon 后运行。搬 config 目录、把在跑的 tmux 会话 `ccui_<id>` 改名 `adeck_<id>`、改写已装 addon 的 `addon.json`、改写 `projects.json` 里各仓库的 git config 标记。每台 Side 各跑一次。
-- 网页端一次性把 `claude-ui.*` 的 localStorage key 拷到 `agent-deck.*`（token、标签页、草稿、主题不丢）。
+- 7.0.0 发布时带一个一次性迁移脚本 `scripts/migrate-from-claude-ui.mjs`（`--dry-run` 预览）：停旧 daemon 后运行。搬 config 目录、把在跑的 tmux 会话 `ccui_<id>` 改名 `adeck_<id>`、改写已装 addon 的 `addon.json`、改写 `projects.json` 里各仓库的 git config 标记。每台 Side 各跑一次。**迁移完成后，脚本与网页端的一次性片段已从代码库删除（见 7.0.0 的提交）。**
+- 网页端曾在加载时一次性把 `claude-ui.*` 的 localStorage key 拷到 `agent-deck.*`（token、标签页、草稿、主题不丢）；迁移完成后这段代码也已删除。
 - 旧会话不丢：CLI 进程在 tmux 里，停止 daemon 不会杀它们；transcript 仍在 CLI 自己的目录里。daemon 起来后会认领改名后的会话。
 - 手动一步：shell / systemd 里的 `CLAUDE_UI_*` 改成 `AGENT_DECK_*`。
 

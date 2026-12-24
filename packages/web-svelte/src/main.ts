@@ -10,16 +10,6 @@ import { applyColorTheme, applyTheme, loadColorTheme, loadPref } from "@web/them
 import App from "./shell/app-root.svelte";
 import "./index.css";
 
-// One-time migration from the old `claude-ui.*` keys (deleted after every browser has loaded once): copy to `agent-deck.*`,
-// drop the old key. Before takeFirstUseSnapshot so an existing browser stays "not fresh" and skips the guided tour.
-for (let i = localStorage.length - 1; i >= 0; i--) {
-  const k = localStorage.key(i);
-  if (!k?.startsWith("claude-ui.")) continue;
-  const next = `agent-deck.${k.slice("claude-ui.".length)}`;
-  if (localStorage.getItem(next) === null) localStorage.setItem(next, localStorage.getItem(k) ?? "");
-  localStorage.removeItem(k);
-}
-
 // First thing, before the theme or the app write any agent-deck.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").
 takeFirstUseSnapshot();
 

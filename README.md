@@ -84,17 +84,9 @@ Client command 从不启动 daemon，也不创建 token；它通过 config 目�
 
 ## 从 6.x（claude-code-ui）升级
 
-7.0.0 把产品名从 `claude-code-ui` 改成了 `agent-deck`，config 目录、环境变量、tmux 前缀等也随之改了。升级步骤（一次性，只跑一次）：
+7.0.0 把产品名从 `claude-code-ui` 改成了 `agent-deck`：config 目录（`~/.config/agent-deck`）、环境变量（`AGENT_DECK_*`）、tmux 前缀（`adeck_<id>`）、addon SDK/manifest 字段等全部换成新名，不保留旧名兼容。
 
-```sh
-# 1. 停掉旧的 claude-ui daemon（Ctrl-C 或 kill 掉 daemon.json 里的 pid）——tmux 里的会话不会被杀
-# 2. 运行一次性迁移脚本（先 --dry-run 看清单）
-node scripts/migrate-from-claude-ui.mjs --dry-run
-node scripts/migrate-from-claude-ui.mjs
-# 3. 装好新版本后启动 agent-deck，旧会话会被自动认领
-```
-
-迁移脚本会：把 config 目录搬到 `agent-deck`、把 tmux 会话 `ccui_<id>` 改名成 `adeck_<id>`、改写已装 addon 的 `addon.json` 字段、改写各仓库里的 `branch.*.claudeUiCreated` 标记。浏览器里的 localStorage（`claude-ui.*` → `agent-deck.*`）由网页端一次性拷贝。shell / systemd 里的 `CLAUDE_UI_*` 请手动改成 `AGENT_DECK_*`。每台 Side 上各跑一次同样的脚本。
+7.0.0 发布时带的一次性迁移脚本 `scripts/migrate-from-claude-ui.mjs` 只跑了一次，**已从代码库删除**（需要时在 7.0.0 的 git 历史里找）：停旧 daemon → 脚本搬 config 目录、把 tmux 会话 `ccui_<id>` 改名 `adeck_<id>`、改已装 addon 的 `addon.json` 和仓库里的 git config 标记 → 装 `agent-deck` 启动。网页端当时的一次性 localStorage 拷贝片段（`claude-ui.*` → `agent-deck.*`）也已删除；shell / systemd 里的 `CLAUDE_UI_*` 手动改成 `AGENT_DECK_*`。
 
 ## 文档
 

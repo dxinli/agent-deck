@@ -64,7 +64,6 @@
 - **不引用票据/PR 编号**：对用户说话时用标题或简短描述（`Inline session`、`Graph tags + signing`），不要用 `#455`、`PR #751` 这样的编号——除非是用户要跑的命令或链接。
 - **issue tracker**：GitHub Issues，仓库 `dxinli/agent-deck`，用 `gh` CLI；细节在 `docs/agents/issue-tracker.md`。triage 标签见 `docs/agents/triage-labels.md`。
 - **push 前扫描内部/个人数据**：本仓库公开。推送前扫新增行（`git diff origin/<base>...HEAD | grep '^+'`）：去掉内部主机名/URL、密钥、真实人名/邮箱/用户名、家目录路径、IP、token。中性值用 `example.com`、`acme.atlassian.net`、`proj/repo`、`alice@example.com`。
-- **一次性迁移脚本**：`scripts/migrate-from-claude-ui.mjs` 只用于 6.x → 7.0 的改名迁移（`--dry-run` 预览），跑完即可删。
 
 ## 重要不变量（违反了就是 bug）
 

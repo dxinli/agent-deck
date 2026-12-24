@@ -95,14 +95,12 @@ hook 回调失败/超时（只要降级，不阻塞 TUI）。看 daemon 日志�
 
 ### 升级到 7.0.0 后旧会话不见了
 
-先确认跑过迁移脚本并重启了 daemon：
+7.0.0 的改名是靠一次性迁移脚本完成的（脚本已从代码库删除，需要时在 7.0.0 的 git 历史里找）：config 目录要搬到 `~/.config/agent-deck`，在跑的 tmux 会话名要从 `ccui_<id>` 改成 `adeck_<id>`（reconcile 只认 `adeck_*`）。检查：
 
 ```sh
-node scripts/migrate-from-claude-ui.mjs --dry-run
-node scripts/migrate-from-claude-ui.mjs
+tmux -S ~/.config/agent-deck/tmux.sock ls | grep adeck_
+ls ~/.config/agent-deck/tui-sessions.json
 ```
-
-确认 tmux 里的会话名是 `adeck_*`（`tmux -S ~/.config/agent-deck/tmux.sock ls`）。
 
 ## 备份 / 还原
 

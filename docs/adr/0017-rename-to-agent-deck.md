@@ -10,7 +10,7 @@
 
 改名为 **agent-deck**，一个名字贯穿所有表面：npm 包与 bin（`agent-deck`）、workspace scope（`@agent-deck/*`）、GitHub 仓库（`dxinli/agent-deck`）、展示名（`Agent Deck`）、config 目录（`~/.config/agent-deck`）、环境变量前缀（`AGENT_DECK_*`）、tmux 会话前缀（`adeck_<id>`）、WebSocket subprotocol、addon SDK 文件名与 manifest 字段（`agentDeck`）、git config 标记（`branch.<name>.agentDeckCreated`）、桌面条目与 PWA 名称。
 
-不保留双读兼容：一次性迁移脚本 `scripts/migrate-from-claude-ui.mjs` 负责把 config 目录搬走、把正在跑的 tmux 会话 `ccui_*` 改名 `adeck_*`、改写已装的 `addon.json` 和仓库里的 git config 标记；网页端一次性拷贝 localStorage 里的旧 key；shell/systemd 里的 `CLAUDE_UI_*` 由用户手动改。旧会话不丢：CLI 进程在 tmux 里，transcript 在 CLI 自己的目录里。
+不保留双读兼容：一次性迁移脚本 `scripts/migrate-from-claude-ui.mjs`（7.0.0 发布时提供，迁移完成后已删除）负责把 config 目录搬走、把正在跑的 tmux 会话 `ccui_*` 改名 `adeck_*`、改写已装的 `addon.json` 和仓库里的 git config 标记；网页端一次性拷贝 localStorage 里的旧 key；shell/systemd 里的 `CLAUDE_UI_*` 由用户手动改。旧会话不丢：CLI 进程在 tmux 里，transcript 在 CLI 自己的目录里。
 
 不发布 npm 包：自更新仍查 npm `agent-deck`（查不到即静默无更新），安装走源码构建 + `scripts/release-local.mjs`。
 
