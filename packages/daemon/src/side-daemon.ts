@@ -1,7 +1,7 @@
 // The attach server of a Hub (ADR 0009): any Hub on a POSIX machine accepts attaching Hubs on its attach socket, several at once (as browsers
 // connect to it). A Hub started by an attach counts the Grace period while no Hub is attached, no browser is connected and no turn runs.
 import type { Readable, Writable } from "node:stream";
-import type { PushPayload } from "@claude-ui/protocol";
+import type { MachineInfo, PushPayload } from "@claude-ui/protocol";
 import type { GitRunner } from "./git-runner.ts";
 import { SIDE_SCHEMA, schemaOverlap } from "./side-frame.ts";
 import { runSide, type SideSocket } from "./sides.ts";
@@ -10,7 +10,10 @@ export const DEFAULT_GRACE_MS = 30 * 60_000;
 export const HEARTBEAT_MS = 15_000;
 
 export function createAttachServer(o: {
-  accept: (ws: SideSocket) => void;
+  /** `machineTrust`: the Hub delegated whole-machine trust for this virtual connection (ADR 0015). */
+  accept: (ws: SideSocket, machineTrust?: boolean) => void;
+  /** This Side's own machine facts (platform, HOME, roots), sent in every `ready` frame. */
+  machine?: MachineInfo;
   git?: GitRunner;
   /** A turn runs. A turn that waits on a permission prompt or a question is idle. */
   busy: () => boolean;
@@ -59,7 +62,7 @@ export function createAttachServer(o: {
       accept: o.accept,
       git: o.git,
       heartbeatMs: o.heartbeatMs ?? HEARTBEAT_MS,
-      ready: { schema: SIDE_SCHEMA, version: o.version, build: o.build, ...(o.startedBy && { startedBy: o.startedBy }) },
+      ready: { schema: SIDE_SCHEMA, version: o.version, build: o.build, ...(o.startedBy && { startedBy: o.startedBy }), ...(o.machine && { machine: o.machine }) },
       onGrace: (ms) => (graceMs = ms),
       onEnd: () => {
         pipes.delete(mine);
@@ -82,7 +85,7 @@ export function createAttachServer(o: {
         clearTimeout(timer);
         input.off("data", onData);
         if (!ok) {
-          if (rest !== undefined) output.write(JSON.stringify({ ready: true, schema: SIDE_SCHEMA, version: o.version, ...(o.build && { build: o.build }), ...(o.startedBy && { startedBy: o.startedBy }) }) + "\n");
+          if (rest !== undefined) output.write(JSON.stringify({ ready: true, schema: SIDE_SCHEMA, version: o.version, ...(o.build && { build: o.build }), ...(o.startedBy && { startedBy: o.startedBy }), ...(o.machine && { machine: o.machine }) }) + "\n");
           return (output.end(), void input.destroy());
         }
         // The bytes read past the hello line go back to the pipe's reader.

@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, type ClientMessage, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -610,6 +610,8 @@ export function createSides(opts: {
   checkMs?: number;
   /** Label of this daemon's own side (default "Windows"). */
   localLabel?: string;
+  /** This daemon's own machine facts (platform, HOME, canonical roots) for the Filesystem tab / HOME Terminal (ADR 0015). */
+  localMachine?: MachineInfo;
   /** Dynamic sides (Docker containers), called by refresh(); never rejects (returns [] on failure). */
   discover?: () => Promise<SideTarget[]>;
   /** A kind's own wording for a Side process that ended before or after ready (SSH: why the login or host failed); undefined: the generic message. */
@@ -974,7 +976,7 @@ export function createSides(opts: {
           delete s.bundle;
           delete s.fallback;
           clashed.delete(s.id);
-          Object.assign(s, { state: "ready", message: undefined, killTree: f.killTree, running: undefined, startedBy: f.startedBy, gen: (s.gen ?? 0) + 1 });
+          Object.assign(s, { state: "ready", message: undefined, killTree: f.killTree, running: undefined, startedBy: f.startedBy, machine: f.machine, gen: (s.gen ?? 0) + 1 });
           // A Hub that an attach started and that runs another build is replaced by this build once nothing runs there; a Hub the user started is never touched.
           if (f.startedBy === "attach" && opts.key && saved.get(s.id)?.update !== false && isNewerBuild(safeKey(opts.key()), f.build)) queueMicrotask(() => void updateRemote(s.id).catch((e: Error) => console.error(`updating ${s.id} failed: ${e.message}`)));
           delete s.lost;
@@ -1076,12 +1078,13 @@ export function createSides(opts: {
     return s.starting;
   }
 
-  function open(id: string, onMessage: (m: ServerMessage) => void): Conn | undefined {
+  function open(id: string, onMessage: (m: ServerMessage) => void, machineTrust = false): Conn | undefined {
     const s = sides.get(id);
     if (s?.state !== "ready") return undefined;
     const c = nextConn++;
     s.conns.set(c, onMessage);
-    write(s, { c, o: 1 });
+    // The first `{c,o}` fixes this virtual connection's whole-machine trust; the Side never reads it from a browser message.
+    write(s, { c, o: 1, ...(machineTrust && { t: true }) });
     return {
       send: (m) => write(s, { c, m }),
       close: () => {
@@ -1220,8 +1223,8 @@ export function createSides(opts: {
   return {
     /** Every side, local first. */
     list: (): SideInfo[] => [
-      { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready" },
-      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch }) => ({ id, label, state, ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
+      { id: LOCAL_SIDE, label: opts.localLabel ?? "Windows", state: "ready", ...(opts.localMachine && { machine: opts.localMachine }) },
+      ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
       ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
     ],
     /** "Start with Claude UI" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
@@ -1348,6 +1351,8 @@ type ListLike = { engines?: unknown[]; sessions: { id: string; cwd: string; last
  */
 export function createRouter(opts: {
   sides: Sides;
+  /** Fixed whole-machine trust of the browser connection this router serves (ADR 0015). */
+  machineTrust?: boolean;
   send: (m: ServerMessage) => void;
   local: (msg: ClientMessage) => Promise<void>;
   localCall: LocalCall;
@@ -1438,7 +1443,7 @@ export function createRouter(opts: {
       if (conns.has(id)) return;
       // Messages of one side are handled in order.
       let tail: Promise<unknown> = Promise.resolve();
-      const c = sides.open(id, (m) => void (tail = tail.then(() => onSide(id, m)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))));
+      const c = sides.open(id, (m) => void (tail = tail.then(() => onSide(id, m)).catch((e) => console.error(`side ${id}: ${(e as Error).message}`))), opts.machineTrust === true);
       if (!c) return;
       forwarded.set(id, new Map());
       conns.set(id, c);
@@ -1474,6 +1479,121 @@ export function createRouter(opts: {
       c.send({ ...msg, reqId } as ClientMessage);
     });
   const call = (id: string, msg: ClientMessage) => (id === LOCAL_SIDE ? opts.localCall(msg) : sideCall(id, msg));
+
+  /** A cross-Side Filesystem copy (ADR 0015): the source is walked and streamed through the Hub; the destination is created
+   *  only after every entry has been validated, and a failed copy removes what this call created, never an existing target. */
+  async function copyAcrossSides(msg: Extract<ClientMessage, { type: "machine.copy" }>, fromId: string, toSide: unknown): Promise<ServerMessage> {
+    const result = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message });
+    const fromServer = (m: ServerMessage, fallback: string): ServerMessage =>
+      m.type === "error" ? { ...m, reqId: msg.reqId } : m.type === "reply" ? result("bad_side_reply", fallback) : result("bad_side_reply", fallback);
+    if (typeof toSide !== "string") return result("bad_request", "toSide must be a string");
+    if (toSide !== LOCAL_SIDE && !sides.has(toSide)) return result("unknown_side", `no such side: ${toSide}`);
+    if (toSide !== LOCAL_SIDE && !conns.has(toSide)) return result("side_not_ready", `${sides.list().find((s) => s.id === toSide)?.label ?? toSide} is not running.`);
+
+    const walked = await call(fromId, { type: "machine.walk", side: fromId, path: msg.from, reqId: "" } as ClientMessage);
+    if (walked.type !== "reply") return fromServer(walked, "the source Side sent an unusable walk reply");
+    const raw = walked.result as Partial<FsWalkResult> | null;
+    if (!raw || typeof raw !== "object" || !Array.isArray(raw.entries) || !Number.isSafeInteger(raw.bytes) || (raw.bytes as number) < 0)
+      return result("bad_side_reply", "the source Side sent an unusable walk reply");
+    if (raw.entries.length > TRANSFER_MAX_ENTRIES) return result("too_many", `more than ${TRANSFER_MAX_ENTRIES} entries`);
+    if ((raw.bytes as number) > TRANSFER_MAX_BYTES) return result("too_large", `more than ${TRANSFER_MAX_BYTES} bytes`);
+
+    type Item = { rel: string; kind: "file" | "dir"; size: number; mode: number };
+    const items: Item[] = [];
+    const kinds = new Map<string, "file" | "dir">();
+    for (let i = 0; i < raw.entries.length; i++) {
+      const e = raw.entries[i] as Partial<FsWalkResult["entries"][number]> | undefined;
+      if (!e || typeof e !== "object" || typeof e.rel !== "string" || typeof e.kind !== "string" || !Number.isSafeInteger(e.size) || (e.size as number) < 0 || !Number.isSafeInteger(e.mode) || (e.mode as number) < 0 || (e.mode as number) > 0o777)
+        return result("bad_side_reply", "the source Side sent an unusable copy entry");
+      if (e.kind === "link") return result("not_a_file", `symbolic links cannot be copied across Sides: ${e.rel || msg.from}`);
+      if (e.kind !== "file" && e.kind !== "dir") return result("bad_side_reply", "the source Side sent an unusable copy entry");
+      const rel = e.rel;
+      if (rel === "") {
+        if (i !== 0 || kinds.has("")) return result("bad_side_reply", "the source Side sent an unusable copy tree");
+      } else {
+        if (posix.isAbsolute(rel) || rel.includes("\\") || rel.includes("\0")) return result("bad_side_reply", "the source Side sent an unsafe copy path");
+        const parts = rel.split("/");
+        if (parts.some((p) => p === "" || p === "." || p === "..")) return result("bad_side_reply", "the source Side sent an unsafe copy path");
+        const parent = posix.dirname(rel) === "." ? "" : posix.dirname(rel);
+        if (kinds.get(parent) !== "dir") return result("bad_side_reply", "the source Side sent copy entries out of order");
+      }
+      if (kinds.has(rel)) return result("bad_side_reply", "the source Side sent duplicate copy entries");
+      kinds.set(rel, e.kind);
+      items.push({ rel, kind: e.kind, size: e.size as number, mode: e.mode as number });
+    }
+    if (kinds.get("") === undefined) return result("bad_side_reply", "the source Side sent no top-level copy entry");
+
+    const created: { path: string; dir: boolean }[] = [];
+    const cleanup = async () => {
+      for (const c of [...created].reverse()) {
+        try {
+          await call(toSide, { type: "machine.delete", side: toSide, path: c.path, reqId: "" } as ClientMessage);
+        } catch {
+          // Best effort: the original failure is what the browser needs.
+        }
+      }
+    };
+    const failed = async (m: ServerMessage, fallback: string): Promise<ServerMessage> => {
+      await cleanup();
+      return fromServer(m, fallback);
+    };
+    const targetPath = (rel: string) => (rel === "" ? msg.to : posix.join(msg.to, rel));
+    const sourcePath = (rel: string) => (rel === "" ? msg.from : posix.join(msg.from, rel));
+
+    for (const e of items) {
+      if (e.kind !== "dir") continue;
+      const path = targetPath(e.rel);
+      const r = await call(toSide, { type: "machine.create", side: toSide, path, dir: true, reqId: "" } as ClientMessage);
+      if (r.type !== "reply") return failed(r, "the target Side sent an unusable create reply");
+      created.push({ path, dir: true });
+    }
+
+    let copiedBytes = 0;
+    for (const e of items) {
+      if (e.kind !== "file") continue;
+      const from = sourcePath(e.rel);
+      const to = targetPath(e.rel);
+      let offset = 0;
+      let size = e.size;
+      let first = true;
+      let made = false;
+      for (;;) {
+        if (!first && offset >= size) break;
+        const length = first ? CHUNK_BYTES : Math.max(1, Math.min(CHUNK_BYTES, size - offset));
+        const read = await call(fromId, { type: "machine.readChunk", side: fromId, path: from, offset, length, reqId: "" } as ClientMessage);
+        if (read.type !== "reply") return failed(read, "the source Side sent an unusable chunk reply");
+        const chunk = read.result as Partial<FsChunkResult> | null;
+        if (!chunk || typeof chunk !== "object" || typeof chunk.data !== "string" || !Number.isSafeInteger(chunk.size) || (chunk.size as number) < 0)
+          return failed(read, "the source Side sent an unusable chunk reply");
+        size = chunk.size as number;
+        if (size > TRANSFER_MAX_BYTES || copiedBytes + Math.ceil(chunk.data.length * 3 / 4) > TRANSFER_MAX_BYTES + CHUNK_BYTES)
+          return (await cleanup(), result("too_large", `more than ${TRANSFER_MAX_BYTES} bytes`));
+        const data = Buffer.from(chunk.data, "base64");
+        if (data.length > CHUNK_BYTES || (first ? offset + data.length > size : data.length === 0 || offset + data.length > size))
+          return (await cleanup(), result("conflict", `the file changed while it was copied: ${from}`));
+        copiedBytes += data.length;
+        if (copiedBytes > TRANSFER_MAX_BYTES) return (await cleanup(), result("too_large", `more than ${TRANSFER_MAX_BYTES} bytes`));
+        const write = await call(toSide, {
+          type: "machine.writeChunk",
+          side: toSide,
+          path: to,
+          offset,
+          data: chunk.data,
+          ...(first && { mode: e.mode }),
+          reqId: "",
+        } as ClientMessage);
+        if (write.type !== "reply") return failed(write, "the target Side sent an unusable write reply");
+        if (!made) {
+          created.push({ path: to, dir: false });
+          made = true;
+        }
+        offset += data.length;
+        first = false;
+      }
+    }
+    return { type: "reply", reqId: msg.reqId, result: { path: msg.to } };
+  }
+
   const forward = (id: string, msg: ClientMessage) => {
     const c = conns.get(id);
     if (!c) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === id)?.label ?? id} is not running. Open it in the project picker to start it.` });
@@ -1551,7 +1671,14 @@ export function createRouter(opts: {
   }
 
   /** The side a message goes to, by the one rule of its routing class (side-routes.ts). An explicit `side` wins in the forwardable classes. */
-  async function target(msg: Msg, by: Extract<Route, { onSide?: unknown }>["by"]): Promise<string | null> {
+  async function target(msg: Msg, by: Exclude<Route["by"], "hub" | "request" | "fanOut">): Promise<string | null> {
+    // `explicit` (every `machine.*`): a Side must be named and reachable; never fall back to the Hub or another class.
+    if (by === "explicit") {
+      if (typeof msg.side !== "string" || msg.side === "") return null;
+      if (msg.side === LOCAL_SIDE) return LOCAL_SIDE;
+      if (!sides.has(msg.side) || !conns.has(msg.side)) return null;
+      return msg.side;
+    }
     if (typeof msg.side === "string" && (msg.side === LOCAL_SIDE || sides.has(msg.side))) return msg.side;
     switch (by) {
       case "named":
@@ -1731,8 +1858,18 @@ export function createRouter(opts: {
         return send(answer);
       }
       default: {
-        const id = await target(msg, route.by);
-        if (id === null) return send(sideConflict(msg.reqId));
+        let id: string | null;
+        if (route.by === "explicit") {
+          if (typeof msg.side !== "string" || msg.side === "") return send({ type: "error", reqId: msg.reqId, code: "bad_request", message: "this request must name a Side explicitly" });
+          if (msg.side !== LOCAL_SIDE && !sides.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "unknown_side", message: `no such side: ${msg.side}` });
+          if (msg.side !== LOCAL_SIDE && !conns.has(msg.side)) return send({ type: "error", reqId: msg.reqId, code: "side_not_ready", message: `${sides.list().find((s) => s.id === msg.side)?.label ?? msg.side} is not running.` });
+          id = msg.side;
+        } else {
+          id = await target(msg, route.by);
+          if (id === null) return send(sideConflict(msg.reqId));
+        }
+        if (msg.type === "machine.copy" && msg.toSide !== undefined && msg.toSide !== id)
+          return send(await copyAcrossSides(msg as Extract<ClientMessage, { type: "machine.copy" }>, id, msg.toSide));
         if (id === LOCAL_SIDE) {
           // The folder the local daemon opened is local at once, before the next list (GH-320).
           if ((msg.type === "project.open" || msg.type === "project.create" || msg.type === "project.clone") && sides.posixLocal) {
@@ -1743,23 +1880,26 @@ export function createRouter(opts: {
           return opts.local(msg);
         }
         const { side: _side, ...rest } = msg;
-        switch (route.onSide ?? "forward") {
+        // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
+        const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
+        const onSide = "onSide" in route ? route.onSide : undefined;
+        switch (onSide ?? "forward") {
           case "unsupported":
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
           case "media":
             if (!opts.media) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for files in ${kindName(id)}` });
-            return send(await opts.media(id, rest as Extract<ClientMessage, { type: "fs.media" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+            return send(await opts.media(id, body as Extract<ClientMessage, { type: "fs.media" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
           case "page":
             if (!opts.page) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
-            return send(await opts.page(id, rest as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+            return send(await opts.page(id, body as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
           case "wslApp":
             // GH-646: the custom editor command is the Hub's own setting; a Side has none.
             if (kindOf(id) === "wsl" && msg.with !== "custom") {
-              return forward(id, rest as ClientMessage);
+              return forward(id, body as ClientMessage);
             }
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
           case "forward":
-            return forward(id, rest as ClientMessage);
+            return forward(id, body as ClientMessage);
         }
       }
     }
@@ -1812,7 +1952,7 @@ export class SideSocket extends EventEmitter {
  * writes their messages to `output`. `ready` goes into the first frame (schema range, version, build, who started this Hub).
  * `heartbeatMs`: a `{"hb":1}` frame both ways every period; no frame from the other end for 3 periods ends the pipe.
  */
-export function runSide(opts: { ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" }; input: Readable; output: Writable; accept: (ws: SideSocket) => void; onEnd?: () => void; git?: GitRunner; heartbeatMs?: number; /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */ onGrace?: (ms: number) => void }) {
+export function runSide(opts: { ready?: { schema: Schema; version: string; build?: string; startedBy?: "attach" }; input: Readable; output: Writable; accept: (ws: SideSocket, machineTrust?: boolean) => void; onEnd?: () => void; git?: GitRunner; heartbeatMs?: number; /** The attaching Hub's Grace period (`{"grace":ms}`, sent on attach). */ onGrace?: (ms: number) => void }) {
   const sockets = new Map<number, SideSocket>();
   let ended = false;
   let beat: ReturnType<typeof setInterval> | undefined;
@@ -1829,7 +1969,7 @@ export function runSide(opts: { ready?: { schema: Schema; version: string; build
     opts.onEnd?.();
   };
   lines(opts.input, (line) => {
-    let f: { c?: number; o?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown };
+    let f: { c?: number; o?: unknown; t?: unknown; m?: unknown; x?: unknown; g?: number; git?: GitRunOptions; hb?: unknown; grace?: unknown; hello?: unknown };
     try {
       f = JSON.parse(line);
     } catch {
@@ -1856,12 +1996,15 @@ export function runSide(opts: { ready?: { schema: Schema; version: string; build
     if (typeof f.c !== "number") return;
     const c = f.c;
     if (f.o) {
+      // A repeated `{c,o}` for a live connection is ignored: it neither replaces the socket nor changes its trust.
+      if (sockets.has(c)) return;
       const ws = new SideSocket(
         (data) => write(`{"c":${c},"m":${data}}`),
         () => (opts.output as Writable & { writableLength?: number }).writableLength ?? 0,
       );
       sockets.set(c, ws);
-      opts.accept(ws);
+      // Whole-machine trust is fixed by this first `{c,o}` only (ADR 0015); a browser message can never set it.
+      opts.accept(ws, f.t === true);
     } else if (f.x) {
       sockets.get(c)?.close();
       sockets.delete(c);

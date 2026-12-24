@@ -223,7 +223,7 @@ Codex  新建: unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <codex>'
 - **输出帧**合并到 ≤ 256 KiB 再 base64；慢客户端的有界队列满时丢弃分块；下次 Replay 恢复。
 - **输入队列**上限 1 MiB；超过返回 `input_backlog`，客户端稍后重试。
 - **订阅者**：多个 Attach 共享同一 PTY 输出；不复制 PTY。
-- **Shell Terminal** 继续用上游 `terminals.ts`，不改它的 owner/limit 语义。
+- **Shell Terminal** 继续用上游 `terminals.ts`，不改它的 owner/limit 语义；它由 `node-pty` 直接持有在 Daemon 内存中，不是 tmux Session，Daemon 重启即结束。HOME Terminal 不复用“所有同 cwd 终端”的列示语义，而是只列示从 HOME Terminal 入口创建、带 `home` 归属的一组 Shell Terminal（同一 Side 的多浏览器共享）；Session 终端面板保持按 cwd 列示但排除 `home` 组。关闭页面只 detach，显式关闭 shell 才结束。首版不引入 tmux 持久化。
 
 ## 9. Transcript 旁路
 
@@ -295,6 +295,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **图片条**：Transcript 只读。
 - **Parity**：P0/P1/P2 见 REQUIREMENTS R8（删掉的 SDK UI 不在对比范围）。
 - 复用 `terminal-panel-terminal-view.svelte` 的 xterm 初始化、选择、复制/粘贴、`ResizeObserver` 逻辑；抽成共享 `terminal-view`，避免复制两份。
+- **Filesystem tab / HOME Terminal**：标题栏按 Filesystem、Terminal 顺序放两个无文字图标入口，tooltip 分别为 `Filesystem` 与 `Terminal (HOME)`；窄屏沿用 `max-sm:hidden`，由命令面板提供 “Open filesystem / Open terminal at HOME”，不新增全局快捷键。Filesystem 为每台 Side 一个 standalone main-area tab，首次打开在 Side 的 HOME，树内使用从 `/` 开始的绝对路径面包屑、HOME 快捷按钮和“上一级”，首版不提供自由输入路径框，也不加浏览器式后退/前进历史；目录与最近位置按浏览器、按 Side 记忆。目录按需展开、刷新按钮重读根与展开目录，不做后台监听；读失败的目录只在对应节点显示错误行并可重试。Remote browser 的 Filesystem 只看到 allowlist roots：多个 roots 顶层是合成的 Roots 列表，单个 root 直接进入；面包屑从顶层 root 起算且 root 以上不可点击，Up 停在顶层 root；HOME 快捷按钮仅当 HOME 位于某个 root 内可用，否则禁用并说明；指向 roots 外的符号链接只显示条目和越界标记，不跟随、不显示目标路径。find-in-files 与批量 Replace 只作用于显式选中的非 `/` 目录，不进入嵌套挂载点，Replace 保留预览和确认；`/` 时禁用。HOME Terminal 为每台 Side 一个 main-area 页面，复用完整 `TerminalPanel`，页面内可开多个 Shell Terminal；只有 active open 后才启动第一个 shell。页面只列示从 HOME Terminal 入口创建、带 `home` 归属的一组 Shell Terminal，同一 Side 的浏览器共享；关闭页面只 detach，显式关闭 shell 才结束，最后一个 shell 退出后保留空态与 `New terminal`。两者激活时隐藏 dock、禁用 panel toggle；标签和活动 tab hash 存入 `claude-ui.tabs`，不跨浏览器、不存 daemon、不生成可分享 URL。主区 standalone 标签始终带 Side（`Filesystem · <side>`、`Terminal · <side>`）；编辑器标签平时只显示文件名，不同 Side 出现同名/同显示路径冲突时加 Side 后缀。standalone 页面可以作为普通主标签打开或与一个 Session 组成 split，但不能由两个 standalone 单独组成 split。编辑器状态以 `Side + 规范化路径` 标识，同一 Side 的同一文件在所有 Files 入口共享标签/草稿/冲突，不同 Side 的同绝对路径隔离；Filesystem 的编辑器标签条显示该 Side 的全部打开标签，不随浏览目录过滤，Session Files tab 保持现有目录过滤。标签列表与草稿沿用 `editor-persist`（`localStorage` / `sessionStorage`，后者仅当前浏览器标签页），整机路径同样按 `Side + 路径` 保存在浏览器本地，不存 Daemon、不写 Local history。标题栏入口按“当前 session 的 Side → 活动 standalone 的 Side → New session 已选项目的 Side → Hub”解析；页面标题中的 Side 下拉菜单列出所有已配置 Side，暂不可用的项显示状态并禁用且不隐式启动。选择另一 Side 只打开或聚焦目标 Side 已有标签，保留当前 Side 标签与 shell，不原地改身份；已打开的 standalone 页面在 Side 暂不可用时保留并显示状态/重试，恢复后回原目录，只有配置移除 Side 才清理其标签。浏览器失去整机信任或 Side 的 roots 缩小后，停在越界路径的标签保留路径并显示无权访问/重试，已有草稿保持只读，不自动改写回 roots 顶层。
 
 ## 12. 失败模式与恢复
 
@@ -329,6 +330,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **认证**：token → HttpOnly cookie；Origin 必须等于请求主机；WS 同样校验。
 - **Hooks**：仅 loopback；per-session token 0600；拒绝非 loopback/错误 token；请求体大小限制。
 - **路径**：cwd 必须在 allowlist roots 内；realpath 校验；拒绝符号链接逃逸。
+- **Filesystem / HOME Terminal**：只有 Hub 根据真实浏览器连接判定的 Host-local browser 能取得整机访问，并在已认证的 Hub→Side 链路上转授；Remote browser 对每台 Side 仍限 allowlist roots，roots 外不返回任何存在性信息（越界符号链接只显示越界标记，不显示目标）。Filesystem 操作显式携带 `side`，按 daemon 进程的 OS 权限执行；`/`、挂载点及包含挂载点的祖先目录受保护，`/proc`、`/sys`、`/dev` 只读并排除搜索，特殊文件永不打开，find-in-files 与批量 Replace 在 `/` 禁用且不跨嵌套挂载点；跨挂载点移动（EXDEV）明确拒绝并提示先复制再删除。重命名、删除和移动继续遵守 `in_use` 保护：目标为或包含有记录的 TUI Session cwd、正在移除的 worktree 或打开 Shell Terminal 的起始 cwd 时拒绝，不提供强制绕过。Local history 只覆盖 allowlist roots 内的文件，roots 外的整机编辑不写隐藏历史副本；删除、覆盖、拖拽/粘贴覆盖和跨目录复制/移动仍保留确认。Shell Terminal 仅存在于 Side Daemon 内存，Daemon 重启结束，首版不做 tmux 持久化；HOME Terminal 只列示 `home` 归属组，Session 终端面板排除该组。Shell Terminal 是 daemon 用户权限下的 PTY，不受 roots 沙箱限制（与现有 Session 终端一致），Remote browser 的 HOME Terminal 可用性仍按已定的 HOME-in-roots 规则判定。原生 Windows Side 首版禁用入口。
 - **命令**：`claude` 路径来自配置/解析；所有 tmux/shell 参数统一 quote；禁止拼接用户输入。
 - **前端**：Transcript/Markdown 走上游 sanitize；ANSI 由 xterm 处理；不把终端文本插入 DOM。
 - **日志**：token/密钥/用户输入脱敏；不记录完整命令。
@@ -340,6 +342,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **Integration**：fake PTY/tmux + 协议帧；Attach 原子性；Replay；慢客户端。
 - **E2E**：不启动真实 `claude`；TUI 路径用 fake TUI 输出；`/shi` 只做手工。
 - **Perf**：合成输出 + 真机手工；记录硬件/网络。
+- **Filesystem / HOME Terminal**：覆盖 Host-local 信任转授与 Remote 降级（多 root 列表、面包屑/Up 边界、HOME 按钮、越界符号链接）、不同 Side 同路径编辑器隔离与标签区分、Filesystem 显示该 Side 全部打开标签、整机草稿只存浏览器本地、权限降级时保留路径/草稿只读、standalone split 必须搭配 Session、`in_use` 与挂载点祖先保护、跨文件系统移动拒绝、搜索不跨嵌套挂载点、树懒加载/刷新/节点级错误、Local history 边界、HOME Shell Terminal 归属隔离与共享生命周期、Side 不可用/切换/移除，以及 `/` 禁用搜索和 Replace。
 - **上游回归**：`npm test` 全绿；新测试带 `docs/testing.md` 的 tag；自写 transcript 读取层用 fixture JSONL 测试。
 
 ## 16. 硬分叉与上游参考

@@ -16,8 +16,16 @@ _Avoid_: server, backend
 The Daemon the browser connects to. It routes each request to itself or to the Side that owns the session, terminal or path.
 _Avoid_: main daemon, host daemon
 
+**Host-local browser**:
+A browser on the Hub's own machine, connected to the Hub over loopback. Only a Host-local browser gets whole-machine **Filesystem tab** and **HOME Terminal** access to any Side; the Hub decides that trust from the real browser connection and carries it to the Side.
+_Avoid_: local browser (ambiguous with the local Side), same-machine browser
+
+**Remote browser**:
+Any browser that is not a Host-local browser (Tailscale, Relay, another network host, or a browser on a Side's machine that reaches the Hub remotely). It is limited to each Side's allowlisted roots, even when the browser runs on that Side's machine.
+_Avoid_: external browser, untrusted browser
+
 **Routing class**:
-How the Hub finds the destination of one client message type: `hub` (the Hub only), `session`, `sessionOrPath`, `path`, `terminal`, `named` (a Side by its `side` field), `request` (the Side that raised the request) or `fanOut` (every ready Side, answers merged). Every message type has exactly one, declared in `packages/daemon/src/side-routes.ts`; a class reads only its own field.
+How the Hub finds the destination of one client message type: `hub` (the Hub only), `session`, `sessionOrPath`, `path`, `terminal`, `named` (a Side by its `side` field), `explicit` (a required `side` that is never inferred: the Filesystem tab and HOME Terminal), `request` (the Side that raised the request) or `fanOut` (every ready Side, answers merged). Every message type has exactly one, declared in `packages/daemon/src/side-routes.ts`; a class reads only its own field.
 _Avoid_: route type, target kind
 
 **Side**:
@@ -94,7 +102,7 @@ Session condition where a permission prompt (or question) is pending. Triggers a
 _Avoid_: waiting for user
 
 **Shell Terminal**:
-A plain shell terminal entity (not a Session) with its own tmux session, PTY, Replay, input and close, parallel to and distinct from TUI Sessions.
+A plain shell terminal entity (not a Session) with its own PTY, Replay, input and close, parallel to and distinct from TUI Sessions. The Side's Daemon keeps it in memory only while its shell runs; it is not a tmux session and does not survive a Daemon restart. It runs as the Side daemon's user without a roots sandbox, like a Session terminal.
 _Avoid_: terminal session
 
 **Interactive Command**:
@@ -173,8 +181,12 @@ Claude Code CLI's tool-approval mode (default, acceptEdits, plan, auto, bypass).
 _Avoid_: approval mode, auto-approve
 
 **Files tab**:
-The pane with the file tree and the editor tabs (side panel by default, or a main-area tab "Files · <project>").
+The pane with the file tree and the editor tabs, rooted at the owner's folder (side panel by default, or a main-area tab "Files · <project>").
 _Avoid_: explorer
+
+**Filesystem tab**:
+The pane that shows one Linux/POSIX machine's files outside any Project. Its owner is a Side, not a session; one tab per Side, and its main-area tab label includes the Side (e.g. `Filesystem · hub`). A Host-local browser gets a tree rooted at `/`, opens at that Side's HOME, and gets every file operation a Files tab has (subject to the daemon's OS permissions), without the Project parts (Changes, Git graph, git marks, Timeline). A Remote browser sees only that Side's allowlisted roots: several roots appear as a synthetic Roots list (a single root is entered directly), the breadcrumb starts at the top-level root, Up stops there, and the HOME shortcut is available only when HOME is inside a root. Nothing outside the roots is probed or reported: a symlink whose target resolves outside them is shown as an out-of-bounds entry without following it or revealing the target. The tree lists all real entries: only directories expand, ordinary files and symlinks inside the permitted boundary can be opened by target (operations act on the link entry itself), and sockets, FIFOs and device nodes are display-only. `/`, each mount point, and any directory whose subtree contains a mount point cannot be renamed, deleted or moved; `/proc`, `/sys` and `/dev` are read-only and excluded from search. Rename, delete and move keep the Files tab's in-use protection: a path that is or contains a recorded TUI Session's cwd, a worktree being removed, or an open Shell Terminal's start cwd is refused. Moving to another mount point (EXDEV) is refused in v1 with a copy-then-delete hint. find-in-files and batch Replace act only on the explicitly selected directory, do not descend into nested mount points, and are disabled at `/`; Replace keeps a preview and confirmation. Directories load lazily and re-read on the reload button with no background watch; a directory that cannot be read gets an inline error row with retry while the rest stays usable. There is no browser-style back/forward history in v1. Saves inside the allowlisted roots keep Local history, while whole-machine edits outside them do not create Local history snapshots. If a browser loses whole-machine trust or the Side's roots shrink while the tab is at a now-forbidden path, the tab keeps its path, shows a no-access state with retry, and keeps any draft read-only instead of silently rewriting the path. Native Windows Sides are unsupported.
+_Avoid_: explorer, global files, local files
 
 **Changes tab**:
 The side-panel pane that reviews file changes as diffs, in one of three modes: Uncommitted (working tree against HEAD) or Branch (working tree against a branch); the old SDK session-owned diff mode was removed.
@@ -196,18 +208,22 @@ The Git graph action "Create pull request…" (GitLab: "Create merge request…"
 _Avoid_: PR dialog, forge integration
 
 **Local history**:
-Snapshots of a file's content kept by claude-ui outside git (ADR 0010): on a Files-tab save, on an agent Edit/Write, and before a claude-ui git write that loses content. Restorable from the Timeline. VS Code's term.
+Snapshots of a file's content kept by claude-ui outside git (ADR 0010): on a Files-tab save, on an agent Edit/Write, and before a claude-ui git write that loses content. It is kept only for files inside a Side's allowlisted roots; whole-machine Filesystem edits outside those roots do not create Local history snapshots. Restorable from the Timeline on Files tabs. VS Code's term.
 
 **Timeline**:
 The section under the file tree listing the selected file's Local history entries and git commits, newest first.
 _Avoid_: file history (only its git half)
+
+**Editor state**:
+The open editor tab, draft, cursor/undo history and disk-conflict state of one file, identified by its Side and canonical path. A Session's Files tab, the file dialog, a Filesystem tab and a standalone file tab share it for the same Side and path; the same absolute path on different Sides is separate. A Filesystem tab shows all open editor tabs of its Side regardless of the directory being browsed; a Session Files tab keeps its folder filter. Tabs are kept in the browser's `localStorage` and unsaved drafts in `sessionStorage` (this browser tab only), keyed by Side and canonical path — including whole-machine paths — and never in the Daemon or Local history. Editor tab labels show the filename and add the Side only when different Sides would otherwise show the same path or filename.
+_Avoid_: editor session, document
 
 **File dialog**:
 The large modal that shows the Files tab (tree, tabs, editor) over the same editor state. Pop out opens it; file references in the Transcript panel open it at a line. Not the popup viewer (the dialog for a diff or a file).
 _Avoid_: popup viewer, file popup
 
 **Split view**:
-The session area showing a session and one more pane (another session, or one of its panes) at once, side by side or stacked; each region is a **split**. One split is active and shows the active tab (the current session for the side panel, terminal and commands). Not a tab group (the project chip). A split always holds a session; Git graph is never in one.
+The session area showing a session and one more pane (another session, or one of its panes) at once, side by side or stacked; each region is a **split**. One split is active and shows the active tab (the current session for the side panel, terminal and commands). Not a tab group (the project chip). A split always contains at least one session; a standalone pane can be in a split only beside a session, never with another standalone pane as its partner. Git graph is never in one.
 _Avoid_: group, editor group
 
 **In-app notification**:
@@ -227,24 +243,32 @@ The dock area on the right or left of the session view; its tabs are panes (Chan
 _Avoid_: sidebar (the project and session list), side (a Side is a Daemon)
 
 **Pane**:
-Something of one session that the user can show and place: a kind, an owner session. Files, Git graph and Terminal can also be main-area tabs (`files:<session>`, `graph:<session>`, `terminal:<session>`). An addon pane is a view an Addon declares; its identity is the addon, the view and the owner session.
+Something the user can show and place: a kind and an owner (a session, or a Side for a standalone pane). Files, Git graph and Terminal can also be main-area tabs (`files:<session>`, `graph:<session>`, `terminal:<session>`). An addon pane is a view an Addon declares; its identity is the addon, the view and the owner session.
 _Avoid_: view, panel (a panel is a dock area), widget, document
 
 **Owner session**:
-The session a pane belongs to; a session pane owns itself. It is fixed. Closing the owner's tab does not close its other panes.
+The session a pane belongs to; a session pane owns itself. It is fixed. Closing the owner's tab does not close its other panes. A standalone pane has none.
+
+**Standalone pane**:
+A pane with no owner session, owned by a Side: a Filesystem tab, a HOME Terminal page, or a standalone file tab. It exists only in the main area and is never in a dock; while one is active, the dock is hidden and the panel toggle is disabled, and returning to a session restores the previous dock state. It can share a split only with a session, never with another standalone pane. Its tab and active-tab hash are remembered in the browser's workspace layout, not shared between browsers or stored in the Daemon. A HOME Terminal page holds one or more Shell Terminals for its Side's HOME: it lists only the Shell Terminals created from the HOME Terminal entry (home-owned for that Side), shared by browsers on that Side; a Session's terminal panel does not list that group even when the Session cwd is HOME. Closing the page only detaches from them, and only closing a shell ends it. After the last shell exits the page stays open with an empty state. Standalone main-area tab labels always include the Side (`Filesystem · hub`, `Terminal · docker`). Choosing another Side from the page opens or focuses that Side's existing tab instead of changing this tab's Side; a tab whose Side is temporarily unavailable stays open with its status and retry, and only removing that Side from the configuration closes its standalone tabs. The standalone file tab is an item opened by absolute path (`file:@<side>:<path>`); outside the allowlisted roots it is read-only and only a Host-local browser can open it.
+_Avoid_: sessionless pane, global pane
 
 **Kind home**:
 Where a pane kind shows in this browser: side panel, bottom panel or main area (`claude-ui.layout`). Files, Git graph and Terminal can be main; Changes never.
 
 **Pane identity**:
-What "already open" compares: the owner's folder for Files, Git graph and Terminal (one tab per project folder), the owner session for addon panes.
+What "already open" compares: the owner's folder for Files, Git graph and Terminal (one tab per project folder), the owner session for addon panes, the Side for a Filesystem tab, the Side and its HOME for a HOME Terminal page.
 _Avoid_: instance
+
+**HOME**:
+The home directory of the process user running the Daemon on a Side (`$HOME` / `os.homedir()`). It is resolved separately on each Side and is the initial directory of that Side's Filesystem tab and HOME Terminal; it is not a Project root or the TUI Session Working Directory.
+_Avoid_: project home, session home
 
 **Main area**:
 The tab strip and the area under it (one tab, or two splits).
 
 **Current session**:
-The owner of the active main tab. The dock areas, Changes, Files, Terminal and the commands follow it; the New session tab and Focus keep the rule they had.
+The owner of the active main tab. The dock areas, Changes, Files, Terminal and the commands follow it; the New session tab and Focus keep the rule they had. An active standalone pane has no current session, so the dock is hidden.
 
 **Item**:
 A single file shown as its own tab ("Open in tab"): a file tab `file:<session>:<path>` exists; an item has no kind home in a dock and is never in Files.

@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type ClientMessage, type CliName, type HtmlPreviewResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type ClientMessage, type CliName, type HtmlPreviewResult, type MachineInfo, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@claude-ui/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -59,6 +59,7 @@ import { createUpdater, type Updater } from "./update.ts";
 import type { AddressInfo } from "node:net";
 import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
+import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 
 /**
@@ -157,6 +158,8 @@ export function createDaemon(opts: {
   webRoot: string;
   token: string;
   roots: string[];
+  /** This daemon's machine facts (ADR 0015): platform, HOME and canonical roots. */
+  machine?: MachineInfo;
   push?: Push;
   uploadDir?: string;
   /** Orphan sweep of the upload parent: first run after 60 s, then every `uploadSweepMs` (default 6 h); 0 = off (tests). */
@@ -254,6 +257,7 @@ export function createDaemon(opts: {
   const lastOpen = new Map<string, string[]>();
   const dropRepoCaches = () => (reposCache.clear(), clearSearchCache());
   const roots = opts.roots.map(real).filter((r) => r !== undefined);
+  const machine = opts.machine ?? machineFacts(roots);
   const uncRoots = [...opts.roots, ...roots].filter((r) => winPathKind(r) === "unc");
   const refused = (p: string) => refusedPath(p, uncRoots);
   const inRoots = (path: string) =>
@@ -1175,6 +1179,7 @@ export function createDaemon(opts: {
   };
   /** What the areas (area-*.ts) reach of this daemon. */
   const ctx: DaemonContext = {
+    machine,
     allowed,
     outsideGrants,
     inside,
@@ -1242,8 +1247,13 @@ export function createDaemon(opts: {
 
 
   wss.on("connection", (ws: Conn, req?: IncomingMessage) => {
+    // Whole-machine trust (ADR 0015) is fixed here, once: a real browser gets it only when it reached the Hub over loopback
+    // (`sameMachine`), and a Side virtual connection gets only what the authenticated Hub delegated on its first `{c,o}`.
+    // It is never read from a message body and never widened by `sameHost` (which exists for WSL openExternal only).
+    const delegated = virtual.get(ws);
     const sameBrowser = sameMachine(req);
-    const sameHost = sameBrowser || (virtual.has(ws) && !!opts.openExternal?.winPath);
+    const machineTrust = delegated !== undefined ? delegated : sameBrowser;
+    const sameHost = sameBrowser || (delegated !== undefined && !!opts.openExternal?.winPath);
     sleepWatch?.check();
     connections.add(ws);
     const openedAt = Date.now();
@@ -1323,13 +1333,14 @@ export function createDaemon(opts: {
       media.set(nonce, { src: { kind: "sidePage", page: u.page, assets: Number.isSafeInteger(assets) && assets! > 0, read }, ws, used: Date.now() });
       return { type: "reply", reqId: msg.reqId, result: { url: `/artifact/${nonce}/${u.page.split("/").map(encodeURIComponent).join("/")}?v=${result.mtime}`, size: result.size, mtime: result.mtime, ...(result.outside === true && { outside: true }) } };
     };
-    const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, fromHub: virtual.has(ws), nonceFor };
+    const conn: Connection = { ws, send: (m) => send(ws, m), sameHost, sameBrowser, machineTrust, fromHub: virtual.has(ws), nonceFor };
     const areas = connectAreas(ctx, conn);
     const local = areas.dispatch;
     const router =
       opts.sides &&
       createRouter({
         sides: opts.sides,
+        machineTrust,
         send: (m) => send(ws, m),
         local: (msg) => local(msg, (m) => send(ws, m)),
         encodeList: (result, since) => listVersions.encode(result, since),
@@ -1355,9 +1366,10 @@ export function createDaemon(opts: {
     );
   });
 
-  /** Serves a connection that is not a WebSocket of this server: a side's virtual connection (sides.ts runSide). */
-  const virtual = new Set<Conn>();
-  const accept = (ws: Conn) => (virtual.add(ws), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
+  /** Serves a connection that is not a WebSocket of this server: a side's virtual connection (sides.ts runSide).
+   *  The boolean is the whole-machine trust the Hub delegated for that connection (ADR 0015). */
+  const virtual = new Map<Conn, boolean>();
+  const accept = (ws: Conn, machineTrust = false) => (virtual.set(ws, machineTrust), ws.on("close", () => virtual.delete(ws)), void wss.emit("connection", ws, undefined));
   const sweepMs = opts.uploadSweepMs ?? UPLOAD_SWEEP_MS;
   const localTranscript = async (id: string) => {
     for (const a of clis) if ((await a.transcript.find(id).catch(() => undefined)) !== undefined) return true;

@@ -2,7 +2,7 @@
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads. TUI-only (ADR-0011).
 import type { OutsideGrants } from "./outside-grants.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
-import type { ServerMessage, Settings } from "@claude-ui/protocol";
+import type { MachineInfo, ServerMessage, Settings } from "@claude-ui/protocol";
 import type { createSettings } from "./settings.ts";
 import type { createSecrets } from "./secrets.ts";
 import type { createJira } from "./jira.ts";
@@ -38,6 +38,8 @@ export type MediaRead = (offset: number, length: number) => Promise<MediaReadRes
 export type MediaEntry = { src: { kind: "file"; path: string; root?: string } | { kind: "page"; named: string; path: string; key: string; root?: string } | { kind: "bytes"; read: MediaRead; mime: string; name: string } | { kind: "sidePage"; page: string; assets: boolean; read: (key: string, offset: number, length: number) => Promise<MediaReadResult | undefined> }; ws: Conn; used: number; live?: Set<ServerResponse> };
 
 export type DaemonContext = {
+  /** This daemon's machine facts (platform, HOME, canonical roots; ADR 0015). */
+  machine: MachineInfo;
   // Roots and paths
   allowed(path: unknown): string | undefined;
   outsideGrants: OutsideGrants;

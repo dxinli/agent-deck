@@ -41,6 +41,7 @@ import { configDir, loadDaemonId, loadToken, pairingUrl } from "./token.ts";
 import { defaultUploadsDir } from "./uploads.ts";
 import { installVersion, latestNewer, parseRegistry, pruneVersions, versionsDir } from "./update.ts";
 import { createBuildInfo } from "./build-info.ts";
+import { machineFacts } from "./machine-facts.ts";
 
 // Set by the bridge of another Hub's attach (ADR 0009); not inherited by the children of this Hub.
 const startedBy = process.env.CLAUDE_UI_STARTED_BY === "attach" ? ("attach" as const) : undefined;
@@ -107,6 +108,8 @@ if (cli.kind === "update") {
   process.exit(0);
 }
 const { port, roots, lan, updateCheck, osNotify, tailscale, open } = cli;
+// This daemon's own machine facts (ADR 0015): the Hub's own Side, a Side's `ready` frame and the local machine area all use it.
+const localMachine = machineFacts(roots.map(realOr));
 let hostname = cli.hostname;
 // ponytail: LAN addresses are read once at start; an address the network assigns later is refused until a restart.
 const lanIps = lan ? Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254.")).map((a) => a!.address) : [];
@@ -176,6 +179,7 @@ const sides =
     ? createSides({
         targets: distros.map(wslSide),
         localLabel: process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux",
+        localMachine,
         posixLocal: process.platform !== "win32",
         localDirs: [homedir(), ...roots].flatMap((p) => [p, realOr(p)]),
         // Dynamic kinds list on refresh: Docker containers (and the engine state), ssh config hosts.
@@ -245,12 +249,12 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.CLAUDE_UI_OPEN_LOG ? logOpen(process.env.CLAUDE_UI_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
+const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, machine: localMachine, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
 // The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());
 const live = liveInstall(process.argv[1] ?? "");
-const attach = attachSock ? createAttachServer({ accept: server.accept, git: runGit, busy: server.busy, browsers: server.browsers, stopIdle: server.stopAll, exit: () => process.exit(0), version, build: live && basename(live.dir), startedBy }) : undefined;
+const attach = attachSock ? createAttachServer({ accept: server.accept, machine: localMachine, git: runGit, busy: server.busy, browsers: server.browsers, stopIdle: server.stopAll, exit: () => process.exit(0), version, build: live && basename(live.dir), startedBy }) : undefined;
 if (attach) ((attachPush = attach.push), (attachRunning = attach.running), (stopAccepting = () => (attach.stopAccepting(), attachNet?.close())));
 let attachNet: ReturnType<typeof netServer> | undefined;
 /** Whether this process owns the attach socket (resolves once it listens or the claim is given up). */

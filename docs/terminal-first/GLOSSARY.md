@@ -1,6 +1,6 @@
 # 术语（GLOSSARY）
 
-> 状态：draft · 2026-12-16（SDK 会话已删除；TUI 是本 fork 唯一的 Session 形态）· 2026-12-18（新增多 CLI TUI Session，ADR-0012）· 2026-12-22（新增 Pi CLI，ADR-0014；GH-87..95 后续能力同步） · 2026-12-23（新增 Spec / Tickets / Artifacts，ADR-0016）
+> 状态：draft · 2026-12-16（SDK 会话已删除；TUI 是本 fork 唯一的 Session 形态）· 2026-12-18（新增多 CLI TUI Session，ADR-0012）· 2026-12-22（新增 Pi CLI，ADR-0014；GH-87..95 后续能力同步）· 2026-12-23（新增 Filesystem tab、HOME Terminal 与整机访问边界，ADR-0015；新增 Spec / Tickets / Artifacts，ADR-0016）
 > 上游通用术语见 `CONTEXT.md`；与 fork 不一致的以本文件为准。
 
 | 术语 | 定义 | 关联 |
@@ -23,14 +23,21 @@
 | **Semantic Side Channel** | 用 Transcript + Hooks 提供结构化语义的旁路；不是终端屏幕解析。 | C2、R5 |
 | **Permission Card** | 由 `PermissionRequest` hook 生成的网页审批卡；只读展示，不抢答，TUI 自己弹窗。Pi 没有内置审批弹窗（`permissionCard` 为 gap）；Pi 的 `Needs input` 来自扩展 UI 提示与项目信任弹窗。 | R5、ADR-0014 |
 | **Interactive Command** | 只在真实 Claude Code TUI 中提供的斜杠命令，例如 `/ship`、`/steward`；claude-ui 的 TUI Session 可以使用。 | C1、R3 |
-| **Shell Terminal** | 上游的纯 shell 终端实体，不是 Session；有自己的 PTY/Replay/输入，不与 TUI Session 混淆。 | R7 |
+| **Shell Terminal** | 上游的纯 shell 终端实体，不是 Session；有自己的 PTY/Replay/输入，不与 TUI Session 混淆。它由 Side 上的 Daemon 在内存中持有，不是 tmux Session，Daemon 重启后结束。HOME Terminal 页面承载一个或多个 Shell Terminal；页面只列示从 HOME Terminal 入口创建、带 `home` 归属的那组，Session 的终端面板即使 cwd 为 HOME 也不列示这组。 | R7、ADR-0015 |
+| **Filesystem tab** | 一台 Linux/POSIX Side 的文件视图，不属于任何 Project：本机浏览器看到以 `/` 为根的整机目录树并首次打开在该 Side 的 HOME，远程浏览器只看到 allowlist roots 且不能向上越出。远程多 root 时顶层为合成的 Roots 列表（单 root 直接进入），面包屑从顶层 root 起算、Up 停在该 root，HOME 快捷按钮仅当 HOME 在某个 root 内可用；指向 roots 外的符号链接只显示越界标记，不跟随、不显示目标。树列出所有真实条目；只有目录可展开，权限内的普通文件和符号链接按目标打开（删除、重命名等作用于链接本身），socket/FIFO/设备节点只展示。`/`、挂载点及其包含挂载点的祖先目录不可重命名、删除或移动；`/proc`、`/sys`、`/dev` 只读并从搜索排除；跨挂载点移动（EXDEV）首版拒绝并提示先复制再删除。重命名、删除与移动沿用 Files tab 的 `in_use` 保护：目标为或包含有记录的 TUI Session cwd、正在移除的 worktree、或打开 Shell Terminal 的起始 cwd 时拒绝。没有 Project 的 Changes、Git graph、git marks、Timeline；find-in-files 与批量 Replace 只在显式选中的非 `/` 目录内进行、不进入嵌套挂载点，Replace 保留预览和确认；`/` 时禁用。目录按需展开并在刷新按钮时重读，不做后台监听，读失败的目录显示节点级错误行并可重试；首版无后退/前进历史。allowlist roots 内的保存继续写入 Local history，roots 外的整机编辑不保存隐藏历史副本。失去整机信任或 roots 缩小后，已停在越界路径的标签保留路径并显示无权访问/重试，已有草稿保持只读，不自动改写路径。原生 Windows Side 不支持。 | ADR-0015 |
+| **HOME Terminal** | 一台 Linux/POSIX Side 的 main-area 独立 Shell Terminal 页面，初始目录是该 Side 的 HOME，每 Side 一个；页面内可开多个 Shell Terminal。页面只列示从该入口创建、带 `home` 归属的一组（Session 终端面板不列示这组），同一 Side 的浏览器共享并附着这组；关闭页面只 detach，只有显式关闭 shell 才结束它。最后一个 shell 退出后页面保留空态和 New terminal；Daemon 重启会结束它们，首版不做 tmux 持久化。HOME 不在 allowlist roots 内时，远程浏览器的入口禁用并说明原因。 | R7、ADR-0015 |
+| **Editor state** | 一个文件的打开标签、草稿、光标/撤销历史与磁盘冲突状态，身份为 `Side + 规范化路径`；同一 Side 的同一文件在 Session Files tab、文件弹窗、Filesystem tab 与独立文件 tab 间共享，不同 Side 的同绝对路径相互隔离。Filesystem tab 的编辑器标签条显示该 Side 的全部打开标签，不随浏览目录过滤；Session Files tab 保持现有目录过滤。标签存浏览器 `localStorage`、草稿存 `sessionStorage`（仅当前浏览器标签页），按 Side + 路径标识，包括整机路径；不存 Daemon、不写 Local history。编辑器标签平时只显示文件名，不同 Side 出现同名/同显示路径冲突时加 Side 后缀。 | ADR-0015 |
+| **Standalone pane** | 没有 Owner session、由 Side 拥有的 Pane：Filesystem tab、HOME Terminal 页面或独立文件 tab。只存在于 main area，永不进入 dock；激活时隐藏 dock 并禁用面板切换，回到 session 恢复原 dock 状态。只能与一个 Session 组成 split，不能与另一个 standalone pane 单独并排。主区 standalone 标签始终带 Side（如 `Filesystem · hub`、`Terminal · docker`）。选择另一 Side 只打开或聚焦目标 Side 的已有标签，不原地改身份；暂时不可用的 Side 标签保留并显示状态/重试，只有从配置移除 Side 才清理其标签。 | ADR-0015 |
+| **Host-local browser** | 位于 Hub 本机、经 loopback 连接 Hub 的浏览器；只有它能对 Hub 的各 Side 取得整机 Filesystem 与 HOME Terminal 访问权限。该信任由 Hub 判断并在已认证的 Hub→Side 链路上转授。 | ADR-0015 |
+| **Remote browser** | 不是 Host-local browser 的浏览器（Tailscale、Relay、其他网络主机，或从 Side 所在机器远程连到 Hub 的浏览器）；对每台 Side 只能访问 allowlist roots。Filesystem 的多 root 顶层为合成 Roots 列表（单 root 直接进入），面包屑从顶层 root 起算、Up 停在那里，HOME 快捷按钮仅当 HOME 在 root 内可用；roots 外符号链接只显示越界标记，不透露目标。 | ADR-0015 |
+| **HOME** | 运行 Side 上 Daemon 的进程用户主目录（`$HOME` / `os.homedir()` 的解析结果）；每台 Side 分别解析。它是 Filesystem tab 与 HOME Terminal 的初始目录，不是 Project root 或 Session Working Directory。无法解析时 Filesystem 退到 `/`（远程浏览器退到 roots 顶层），HOME Terminal 禁用并说明原因。 | ADR-0015 |
 | **Spec** | 一份功能需求的文档，由 Matt Pocock skills 的 `grill-with-docs` → `to-spec` 写成 `.scratch/<feature-slug>/spec.md`。与 CLI 私有的 plan mode 无关；UI 的 Spec pane 内部 id 仍为 `plan`。按 Project cwd 作用域，不按 Session 过滤，不跨 worktree 合并。 | ADR-0016 |
 | **Ticket** | `to-tickets` 产物中的一个垂直工作单元。存储遵循 `docs/agents/issue-tracker.md`：GitHub issue（`gh`，仓库由 `origin` 运行时解析）或 `.scratch/<feature-slug>/issues/<NN>-<slug>.md`；frontier 为未完成、无未完成 blocker 且未 claim。 | ADR-0016 |
 | **Artifact** | HTML 发布物。Claude Artifact 与本地 `.scratch/**/*.html` 在 Artifacts pane 共存并标明来源；本地页只用现有 `fs.htmlPreview` 沙箱预览，不做云端存储。 | ADR-0016 |
 | **RingBuffer** | 有界的 Live Output 环形缓冲；按换行/ESC 边界裁剪，供 Replay。 | C7、DESIGN §8 |
 | **Backpressure** | 慢客户端/慢 PTY 时的丢弃与重试策略；不得阻塞会话。 | C7、DESIGN §8 |
 | **Session State** | 基态 `running` / `needs_input` / `idle` / `exited`；由进程与 hooks 推导。`running` 表示一个回合正在跑；CLI 停在 prompt（含刚启动、`/clear` 后）是 `idle`。`attached`（有订阅者）是叠加的徽标，不参与状态机。 | R1、R13 |
-| **Working Directory** | Session 启动时的工作目录；必须在 allowlist roots 内。 | C9、R1 |
+| **Working Directory** | TUI Session 启动时的工作目录；必须在 allowlist roots 内。不用于 HOME Terminal；后者的初始目录是 Side 的 HOME。 | C9、R1 |
 | **CLI Session ID** | CLI 的会话 ID（记录与协议中的 `cliSessionId`）：用于 resume（Claude 的 `--session-id`/`--resume`，Codex 的 `codex resume -C <cwd> <id>`，Pi 的 `--session-id`/`--session`）与定位 Transcript；含义随 CLI 变化。 | R1、R6、ADR-0012、ADR-0014 |
 | **Default CLI** | 新 TUI Session 未显式指定 CLI 时解析出的 CLI：Project `cli` 覆盖 → 全局 `sessions.defaultCli`（默认 `claude`）→ `claude`；可选值 `claude`/`codex`/`pi`。 | R1、R10、ADR-0012、ADR-0014 |
 | **Session ID** | 本服务的稳定 Session 标识；用于 tmux 名 `ccui_<id>`、metadata、API。 | R1 |
