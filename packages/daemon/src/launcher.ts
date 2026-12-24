@@ -19,6 +19,11 @@ export function newest(own: { cli: string; version: string }, dir: string): { cl
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+/** The environment of a daemon the launcher starts: launcher-managed, and its path for a later `start`. */
+export function spawnEnv(restarted: boolean, base: NodeJS.ProcessEnv = process.env, launcherPath: string = process.argv[1] ?? ""): NodeJS.ProcessEnv {
+  return { ...base, AGENT_DECK_LAUNCHER: "1", AGENT_DECK_LAUNCHER_PATH: launcherPath, ...(restarted && { [RESTARTED_ENV]: "1" }) };
+}
+
 /** Resolves the exit code to end with. Signals to the launcher go to the running daemon, which then exits. */
 export async function launch(opts: {
   args: string[];
@@ -29,7 +34,7 @@ export async function launch(opts: {
   signals?: Pick<NodeJS.Process, "on" | "off">;
   log?: (line: string) => void;
 }): Promise<number> {
-  const spawn = opts.spawn ?? ((cli, args, restarted) => nodeSpawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...process.env, AGENT_DECK_LAUNCHER: "1", ...(restarted && { [RESTARTED_ENV]: "1" }) } }));
+  const spawn = opts.spawn ?? ((cli, args, restarted) => nodeSpawn(process.execPath, [cli, ...args], { stdio: "inherit", env: spawnEnv(restarted) }));
   const signals = opts.signals ?? process;
   const log = opts.log ?? console.error;
   // Only a daemon start restarts on 75 and can fail "to start"; a client command, `update` or help just ends with its code.

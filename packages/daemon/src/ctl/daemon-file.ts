@@ -4,9 +4,10 @@ import { join } from "node:path";
 
 /**
  * `attach`: this Hub's attach socket (POSIX); `schema`: the side frame schema range it speaks; `startedBy: "attach"`: another Hub's attach started it (ADR 0023);
- * `exec`: how to run this Hub's own cli (`[node, ...execArgv, cli.js]`); an attaching Hub bridges through it (GH-619).
+ * `exec`: how to run this Hub's own cli (`[node, ...execArgv, cli.js]`); an attaching Hub bridges through it (GH-619);
+ * `launcher`: started by the agent-deck launcher (restart exits 75 for it); `managedBy: "systemd"`: runs as a systemd unit (use systemctl).
  */
-export type DaemonInfo = { port: number; pid: number; version: string; startedAt: string; attach?: string; schema?: [number, number]; startedBy?: "attach"; exec?: string[] };
+export type DaemonInfo = { port: number; pid: number; version: string; startedAt: string; attach?: string; schema?: [number, number]; startedBy?: "attach"; exec?: string[]; launcher?: boolean; managedBy?: "systemd" };
 
 export const daemonFile = (dir: string) => join(dir, "daemon.json");
 

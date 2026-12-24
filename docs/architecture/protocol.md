@@ -6,6 +6,7 @@
 - 校验：token、Origin、Host（loopback + 配置的 hostname 白名单）。
 - 消息是两个判别联合：`ClientMessage`（浏览器 → Daemon）与 `ServerMessage`（Daemon → 浏览器）；类型在 `packages/protocol/src/wire.ts`。
 - 多浏览器：多个浏览器可连同一个 Hub；一个 TUI Session 可以有多个 attach；每次 attach 替换该连接自己的 listener。
+- Daemon 的 stdout 不是 TTY 时（`agent-deck start` 的 `daemon.log`、systemd journal），不打印带 token 的配对 URL/QR，只打印摘要和 `agent-deck open --print` 提示；token 仍只在 `token` 文件与 TTY 配对输出里。
 
 ## 路由（Routing class）
 
@@ -23,6 +24,12 @@
 | `request` | 发起请求的那个 Side |
 | `fanOut` | 所有 ready 的 Side，回包合并 |
 
+### Daemon 生命周期消息
+
+- `daemon.stop`：`hub` 路由；回 `{}` 后异步走统一优雅停机并以 `0` 退出（ADR-0029）。
+- `daemon.restart`：`hub` 路由；回 `{}` 后异步优雅停机并以 `75`（`RESTART_CODE`）退出，由 Launcher 重新拉起。非 Launcher 或 attach-started 返回 `restart_unavailable`；systemd 管理时两者都返回 `managed_by_systemd`。
+- 两者由 `agent-deck stop` / `agent-deck restart` 使用，`update.restart` 复用同一条 exit 75 重启链路。
+
 ## Side 帧（attach 管道）
 
 每行一个 JSON（`packages/daemon/src/side-frame.ts`）：`ready`（`killTree`、`hb`、`build`、`schema`、`version`、`startedBy`、`machine`）、`hb`、`running`、`push`、`message`（`{c, m}` 带关联 id）、`git`（`{g, out, err, error}`）。schema 范围 `[1,1]`；不重叠即不兼容。未知帧丢弃并记日志。
@@ -35,7 +42,8 @@
 |---|---|
 | `token` (0600) | 配对 token |
 | `daemon-id` (0600) | Daemon 标识（浏览器缓存按它失效） |
-| `daemon.json` | `{port, pid, version, startedAt, attach?, schema?, startedBy?, exec?}`；不含 token |
+| `daemon.json` | `{port, pid, version, startedAt, attach?, schema?, startedBy?, exec?, launcher?, managedBy?}`；不含 token。`launcher: true` 表示由 Launcher 启动，`managedBy: "systemd"` 表示 `INVOCATION_ID` 存在 |
+| `daemon.log`、`daemon.log.1` | `agent-deck start` 的 Daemon 日志（0600，追加；超过 10 MB 启动前轮转）；非 TTY 输出不含 token |
 | `settings.json` | 应用设置（见下） |
 | `projects.json` | 用户添加的 Project（`opened` / `removed` / `seeded`） |
 | `secrets.json` | 只写不读的 token（Jira 等） |
@@ -48,7 +56,7 @@
 | `addons/`、`addons.json` | 已装 addon 的检出与登记（来源、sha、批准的能力、启用状态） |
 | `uploads/` | 上传的图片/附件 |
 | `vapid.json`、`push-subscriptions.json` | Web Push |
-| `versions/` | 自更新装下的版本（launcher 启动最新版） |
+| `versions/` | GitHub Releases 自更新装下的版本（`<version>/node_modules/agent-deck`；`.partial` 安装中；`failed-start` 标记启动失败）；单一 Launcher 启动最新版，prune 保留当前与上一版 |
 | `attach.sock`、`attach-hub.log` | 本机 Hub 的 attach socket 与日志 |
 | `pi-context.json` | Pi 的上下文提示状态 |
 | `side-pack/` | Side 安装用的打包产物 |
@@ -83,7 +91,15 @@
 - Addon 在 sandbox iframe 里运行，按 manifest 声明的 capability 授权（`docs/architecture/addons.md`）。
 - 日志脱敏（git URL 里的凭据等）。
 
+## 更新（GitHub Releases）
+
+- 更新源：`latest.json`，默认 `https://github.com/dxinli/agent-deck/releases/latest/download/latest.json`；`AGENT_DECK_UPDATE_URL` 可覆盖（https 任意主机，或 loopback 的 http）。清单 `{version, tarball, sha256, node?}`：`version` 为 `X.Y.Z`，`tarball` 相对清单 URL 或绝对 URL（https；loopback http），`sha256` 为 64 位十六进制，`node` 可选。
+- 安装：下载 tarball，校验 SHA-256，写临时文件，`npm install --prefix <versions>/<version>.partial --omit=dev --no-save --no-fund --no-audit <tarball>`（由 npm 解析 `node-pty`），确认包版本与 `dist/cli.js` 后原子 rename 到 `versions/<version>`；存在 `dist/cli.js` 且没有 `failed-start` 标记的版本才被 Launcher 选中。
+- 消息：`update.check`（立即问清单，回 `UpdateCheckResult`；有更新也广播 `update_available`）、`update.install`（安装到 `versions/`，回 `UpdateInstallResult`）、`update.restart { now? }`（回 `UpdateRestartResult`；Launcher 管理的 Daemon 在空闲或 `now` 时进入 exit 75 重启链路，systemd/非 Launcher 返回 `manual`，attach-started Hub 走 retire）。三者都是 `hub` 路由。
+- 状态：`update_state` 的 phase 为 `installing` / `waiting`（`waitingFor`、`terminals`）/ `manual`（带 `command`）/ `restarting`；`UpdateRestartResult` 的 `manual` 表示 systemd 或非 Launcher 不能自行重启。attach-started Hub 的更新是 retire（不安装，空闲后 exit 0）。
+- 每日检查（`CHECK_INTERVAL_MS`）与 UI 更新提示保留，不静默自动安装；systemd 返回 `systemctl --user restart agent-deck.service`，非 Launcher 返回 `agent-deck stop && agent-deck start`，源码 checkout（`version === "dev"`）没有更新器。
+
 ## 版本与兼容
 
-- 包版本在 `packages/agent-deck/package.json`；`update.ts` 查 npm `agent-deck/latest`（本项目不发布 npm，查不到即不提示更新），`versions/` 下可装新版本，launcher 启动最新版。
+- 包版本在 `packages/agent-deck/package.json`；`update.ts` 读 GitHub Releases 的 `latest.json`（`AGENT_DECK_UPDATE_URL` 可覆盖），校验 SHA-256 后装到 `versions/`；单一 Launcher 启动最新版。不发布 npm 包。
 - Side 兼容看帧 schema 范围（`[1,1]`）。

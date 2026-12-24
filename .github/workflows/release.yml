@@ -1,0 +1,85 @@
+name: Release
+
+# A `v*` tag is a release: the tag must equal packages/agent-deck/package.json, the full suite and build run here, and the
+# packed tarball + latest.json become a non-prerelease GitHub Release (the update channel of `agent-deck update`).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Two pushes of the same tag never overlap; a running release is not cancelled halfway.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # engines: node >=22 (packages/agent-deck/package.json)
+          cache: npm
+      - name: Check tag matches packages/agent-deck/package.json
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./packages/agent-deck/package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match packages/agent-deck/package.json version ${VERSION}" >&2
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build daemon and web bundle
+        run: npm run build -w agent-deck
+      - name: Pack tarball
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          (cd packages/agent-deck && npm pack --ignore-scripts --pack-destination ../../release --json > ../../release/pack.json)
+          TARBALL="$(node -e 'const fs=require("node:fs"); const [p]=JSON.parse(fs.readFileSync("release/pack.json","utf8")); const want=`agent-deck-${process.env.VERSION}.tgz`; if (p.filename !== want) { console.error(`unexpected tarball ${p.filename}, expected ${want}`); process.exit(1); } process.stdout.write(p.filename)')"
+          echo "TARBALL=${TARBALL}" >> "$GITHUB_ENV"
+          ls -l "release/${TARBALL}"
+      - name: Write latest.json
+        run: |
+          set -euo pipefail
+          node scripts/release-manifest.mjs \
+            --tarball "release/${TARBALL}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --version "${VERSION}" \
+            --package packages/agent-deck/package.json \
+            --node "$(node -p "require('./packages/agent-deck/package.json').engines.node")" \
+            --out release/latest.json
+          cat release/latest.json
+      - name: Verify latest.json
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'EOF'
+          import { createHash } from "node:crypto";
+          import { readFileSync } from "node:fs";
+          const m = JSON.parse(readFileSync("release/latest.json", "utf8"));
+          const sha = createHash("sha256").update(readFileSync(`release/${process.env.TARBALL}`)).digest("hex");
+          if (m.version !== process.env.VERSION) throw new Error(`latest.json version ${m.version} != ${process.env.VERSION}`);
+          if (m.sha256 !== sha) throw new Error("latest.json sha256 does not match the tarball");
+          const base = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.GITHUB_REF_NAME}/`;
+          if (!m.tarball.startsWith(base)) throw new Error(`latest.json tarball ${m.tarball} does not point at tag ${process.env.GITHUB_REF_NAME}`);
+          if (m.tarball.includes("/latest/")) throw new Error("latest.json tarball must name the release tag, not /latest/");
+          console.log(`verified ${m.tarball} (${m.version}, sha256 ${m.sha256})`);
+          EOF
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" "release/${TARBALL}" release/latest.json \
+            --title "agent-deck ${VERSION}" \
+            --generate-notes \
+            --latest \
+            --verify-tag

@@ -517,12 +517,17 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** `target`: `fence:<lang>` or `tool:<name>`. Reply `{}`. */
   | { type: "addons.pickRenderer"; target: string; name: string }
   // Updates.
-  /** Asks the registry now (Settings > About, the palette); reply UpdateCheckResult. A newer version also goes out as update_available. */
+  /** Asks the update manifest now (Settings > About, the palette); reply UpdateCheckResult. A newer version also goes out as update_available. */
   | { type: "update.check" }
   /** Installs the available version into the daemon's versions dir; reply UpdateInstallResult. The daemon keeps running. */
   | { type: "update.install" }
   /** Restarts into the installed version once every session is idle (`now`: at once); reply UpdateRestartResult. */
   | { type: "update.restart"; now?: boolean }
+  // Daemon lifecycle (Lifecycle command: `agent-deck stop` / `agent-deck restart`).
+  /** Asks the daemon to stop gracefully; reply `{}`, then the daemon exits 0. */
+  | { type: "daemon.stop" }
+  /** Asks a launcher-started daemon to restart gracefully; reply `{}`, then it exits 75 so the launcher starts it again. */
+  | { type: "daemon.restart" }
   /** Creates (on) or removes the OS launcher shortcut on the Hub's machine. Reply `{installed}`; errors shortcut_unavailable, shortcut_failed. */
   | { type: "launcher.shortcut"; on: boolean }
 );
@@ -625,7 +630,7 @@ export type ServerMessage =
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
-  /** A newer agent-deck is on npm: on connect and when a check finds it. */
+  /** A newer agent-deck is in the update manifest: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
   | ({ type: "update_state" } & UpdateState)
@@ -634,14 +639,15 @@ export type ServerMessage =
 
 /**
  * `installing`: npm runs. `waiting`: the restart waits for `waitingFor` busy sessions (running turn, pending input or running
- * subagent run); "Restart now" would also end `terminals` terminals. `restarting`: the daemon exits; the browser reconnects.
+ * subagent run); "Restart now" would also end `terminals` terminals. `manual`: installed, but the daemon cannot restart itself
+ * (systemd or a non-launcher start); `command` is the manual restart command. `restarting`: the daemon exits; the browser reconnects.
  */
-export type UpdateState = { phase: "installing" | "restarting" } | { phase: "waiting"; waitingFor: number; terminals: number };
+export type UpdateState = { phase: "installing" | "restarting" } | { phase: "waiting"; waitingFor: number; terminals: number } | { phase: "manual"; command: string };
 /** `latest`: the newer version the daemon offers, none when this one is the latest. */
 export type UpdateCheckResult = { current: string; latest?: string };
 export type UpdateInstallResult = { installed: string };
-/** `waitingFor`: 0 when the daemon restarts at once. */
-export type UpdateRestartResult = { waitingFor: number };
+/** `waitingFor`: busy sessions; `terminals`: open terminals holding the restart. `manual`: the daemon cannot restart itself and names the command instead. */
+export type UpdateRestartResult = { waitingFor: number; terminals?: number; manual?: string };
 
 /** `messageId`: a prompt's transcript uuid, an answer's API message id. `snippet`: at most ~120 chars around the first match, redacted. */
 export type SearchHit = { messageId: string; role: "user" | "assistant"; snippet: string };

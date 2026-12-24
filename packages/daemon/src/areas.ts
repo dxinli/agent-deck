@@ -10,11 +10,13 @@ import { createConfigArea } from "./area-config.ts";
 import { createSessionsArea } from "./area-sessions.ts";
 import { createProjectArea } from "./area-project.ts";
 import { createWorkArea, type WorkTypes } from "./area-work.ts";
+import { createDaemonArea } from "./area-daemon.ts";
 import { createMachineArea } from "./area-machine.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import { createDispatch, type ClientType, type Connection, type DispatchedType, type Handlers } from "./dispatch.ts";
 
 export type GitTypes = Extract<ClientType, `git.${string}`>;
+export type DaemonTypes = Extract<ClientType, `daemon.${string}`>;
 export type WorktreeTypes = Extract<ClientType, `worktree.${string}`>;
 export type FilesTypes = Exclude<Extract<ClientType, `fs.${string}`>, "fs.upload"> | Extract<ClientType, `history.${string}` | "media.read">;
 export type TerminalTypes = Extract<ClientType, `terminal.${string}`>;
@@ -25,11 +27,12 @@ export type ProjectTypes = "project.create" | "project.clone" | "project.cloneCa
 export type SettingsTypes = "settings.get" | "settings.set" | "settings.project" | "launcher.shortcut" | Extract<ClientType, `jira.${string}` | `claude.account.${string}` | `codex.account.${string}` | `perf.${string}` | `push.${string}` | `addons.${string}` | `update.${string}`>;
 
 /** The sessions, the remainder of the dispatched types: every new type has exactly one home. */
-export type SessionsTypes = Exclude<DispatchedType, ProjectTypes | SettingsTypes | GitTypes | WorktreeTypes | FilesTypes | TerminalTypes | TuiTypes | ConfigTypes | WorkTypes | MachineTypes>;
+export type SessionsTypes = Exclude<DispatchedType, ProjectTypes | SettingsTypes | DaemonTypes | GitTypes | WorktreeTypes | FilesTypes | TerminalTypes | TuiTypes | ConfigTypes | WorkTypes | MachineTypes>;
 
 /** The areas of one connection and the one dispatch over them. */
 export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const settings = createSettingsArea(ctx, conn);
+  const daemon = createDaemonArea(ctx);
   const git = createGitArea(ctx);
   const worktree = createWorktreeArea(ctx);
   const files = createFilesArea(ctx, conn);
@@ -41,7 +44,7 @@ export function connectAreas(ctx: DaemonContext, conn: Connection) {
   const machine = createMachineArea(ctx, conn);
   const sessions = createSessionsArea(ctx, conn);
   // Every dispatched type has a handler: a missing key is a typecheck error.
-  ({ ...settings.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...tui.handlers, ...config.handlers, ...project.handlers, ...work.handlers, ...machine.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;
-  return createDispatch([settings, git, worktree, files, terminal, tui, config, project, work, machine, sessions]);
+  ({ ...settings.handlers, ...daemon.handlers, ...git.handlers, ...worktree.handlers, ...files.handlers, ...terminal.handlers, ...tui.handlers, ...config.handlers, ...project.handlers, ...work.handlers, ...machine.handlers, ...sessions.handlers }) satisfies Handlers<DispatchedType>;
+  return createDispatch([settings, daemon, git, worktree, files, terminal, tui, config, project, work, machine, sessions]);
 }
 export type { Handlers };

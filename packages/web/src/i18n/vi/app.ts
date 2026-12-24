@@ -12,6 +12,7 @@ export default {
   "app.update.installed": "Đã cài bản cập nhật",
   "app.update.restartsWhenIdle": { other: "Khởi động lại khi {count} phiên rảnh" },
   "app.update.restartNowEnds": { other: "Khởi động lại ngay sẽ kết thúc {count} phiên đang chạy." },
+  "app.update.manualRestart": "Hãy khởi động lại thủ công: {command}",
   "app.update.restarting": "Đang khởi động lại agent-deck {version}…",
   "app.update.reconnects": "Trang này tự kết nối lại.",
   "app.update.available": "Có bản cập nhật",
@@ -489,8 +490,6 @@ export default {
   "app.guideTour.next": "Tiếp",
   "app.guideTour.live": "Bước {index}/{total}. {title}. {body}",
   // focus.ts / focus-page.tsx
-  "app.focus.noneNeedInput": "Không phiên nào cần phản hồi",
-  "app.focus.needInput": { other: "{count} phiên cần phản hồi" },
   // tabs-bar.tsx / tab-menu.ts / pane-ref.ts
   "app.tabs.status.running": "đang chạy",
   "app.tabs.status.needsInput": "cần phản hồi",
@@ -683,8 +682,6 @@ export default {
   "app.main.worktreeNotCreated": "Chưa tạo được worktree: {message}",
   "app.main.openProject": "Mở dự án",
   "app.main.openPath": "Mở tệp theo đường dẫn…",
-  "app.prompt.copy": "Sao chép",
-  "app.prompt.copyMessage": "Sao chép tin nhắn",
   "app.timeline.thinking": "Đang suy nghĩ",
   "app.timeline.retryIn": "Thử lại sau {time} · lần {attempt}",
   "app.timeline.retryNow": "Đang thử lại · lần {attempt}",
@@ -999,5 +996,9 @@ export default {
   "app.main.openHomeTerminal": "Terminal (HOME)",
   "app.cmd.openFilesystem": "Mở hệ thống tệp",
   "app.cmd.openHomeTerminal": "Mở terminal tại HOME",
+  "app.focus.noneNeedInput": "Không phiên nào cần phản hồi",
+  "app.focus.needInput": { other: "{count} phiên cần phản hồi" },
+  "app.prompt.copy": "Sao chép",
+  "app.prompt.copyMessage": "Sao chép tin nhắn",
 } satisfies Partial<Messages>;
 

@@ -7,7 +7,7 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import { readDaemonFile } from "./daemon-file.ts";
 
 export const DEFAULT_PORT = 4280;
-const TIMEOUT_MS = 10_000;
+export const TIMEOUT_MS = 10_000;
 
 /** `exit`: process exit code (1 daemon error, 2 usage, 3 daemon unreachable or no token). `code`: stable name in `--json` errors. */
 export class CtlError extends Error {
@@ -72,13 +72,13 @@ export async function probe(port: number, token: string) {
   if (status !== 204) throw new CtlError(3, "not_running", `127.0.0.1:${port} answers, but not as a agent-deck daemon (HTTP ${status})`);
 }
 
-/** One request, one reply; Origin matches the daemon's own origin as a browser tab's does. */
-export function request<T>(port: number, token: string, msg: { type: string } & Record<string, unknown>): Promise<T> {
+/** One request, one reply; Origin matches the daemon's own origin as a browser tab's does. `timeoutMs` defaults to 10 s (update.install waits much longer). */
+export function request<T>(port: number, token: string, msg: { type: string } & Record<string, unknown>, timeoutMs = TIMEOUT_MS): Promise<T> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { origin: `http://127.0.0.1:${port}` });
     const reqId = `ctl-${process.pid}-${Date.now()}`;
     const done = (fn: () => void) => (clearTimeout(timer), ws.terminate(), fn());
-    const timer = setTimeout(() => done(() => reject(new CtlError(1, "timeout", `no answer from the daemon within ${TIMEOUT_MS / 1000} s`))), TIMEOUT_MS);
+    const timer = setTimeout(() => done(() => reject(new CtlError(1, "timeout", `no answer from the daemon within ${timeoutMs / 1000} s`))), timeoutMs);
     ws.on("open", () => ws.send(JSON.stringify({ ...msg, reqId })));
     ws.on("error", () => done(() => reject(notRunning(port))));
     ws.on("close", () => done(() => reject(new CtlError(3, "not_running", "the daemon closed the connection"))));

@@ -1,6 +1,7 @@
 # ADR-0017：产品改名为 agent-deck
 
 - 状态：accepted（2026-12-24）
+- 关联：自更新渠道已由 [ADR-0030](0030-github-releases-self-update.md) 取代（“不发布 npm 包”仍有效）
 
 ## 背景
 

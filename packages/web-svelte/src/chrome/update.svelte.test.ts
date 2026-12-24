@@ -48,6 +48,25 @@ it("available -> installing -> waiting -> restarting, and the install then resta
   expect(toast()!.textContent).toContain("Restarting agent-deck 0.2.1…");
 });
 
+it("manual restart: shows the command and keeps Not yet so the toast can be dismissed", () => {
+  show({ ...available, state: { phase: "manual", command: "systemctl --user restart agent-deck.service" } }, vi.fn(async () => ({})));
+  expect(toast()!.textContent).toContain("Update installed");
+  expect(toast()!.textContent).toContain("Restart it manually: systemctl --user restart agent-deck.service");
+  expect(button("Not yet")).toBeTruthy();
+  button("Not yet")!.click();
+  flushSync();
+  expect(toast()).toBeNull();
+});
+
+it("a version dismissed while available still shows the manual restart command", () => {
+  show(available);
+  button("Not yet")!.click();
+  flushSync();
+  expect(toast()).toBeNull();
+  show({ ...available, state: { phase: "manual", command: "systemctl --user restart agent-deck.service" } });
+  expect(toast()!.textContent).toContain("Restart it manually: systemctl --user restart agent-deck.service");
+});
+
 it("open terminals only: the notice says the restart closes them and waits for Restart now", () => {
   const request = vi.fn(async () => ({}));
   show({ ...available, state: { phase: "waiting", waitingFor: 0, terminals: 1 } }, request);

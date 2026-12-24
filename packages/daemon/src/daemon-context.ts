@@ -32,6 +32,20 @@ import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
 import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 
+/** Lifecycle callbacks for daemon.stop / daemon.restart (main.ts owns the shutdown sequence and the process exit). */
+export type DaemonLifecycle = {
+  /** Graceful stop (daemon.stop): the daemon exits 0. */
+  stop: () => void;
+  /** Graceful restart (daemon.restart): the daemon exits 75 (RESTART_CODE) so the launcher starts it again. */
+  restart: () => void;
+  /** Runs as a systemd unit (INVOCATION_ID): stop/restart are refused with the systemctl hint. */
+  managedBySystemd: boolean;
+  /** Started by the agent-deck launcher (AGENT_DECK_LAUNCHER=1): restart exits 75 for the launcher. */
+  launcher: boolean;
+  /** Started by another computer's attach (AGENT_DECK_STARTED_BY=attach): restart is refused, launcher-managed or not. */
+  attached: boolean;
+};
+
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */
 export type MediaRead = (offset: number, length: number) => Promise<MediaReadResult | undefined>;
 /** fs.media capabilities: nonce -> a hub file (canonical path, streamed from disk) or bytes read in pieces (a file at a commit, a side's file), issuing connection, last use. */
@@ -77,6 +91,8 @@ export type DaemonContext = {
   commandCache: Map<string, { at: number; list: Promise<unknown[]> }>;
   /** GitHub CLI runner for tracker Tickets (injected in tests; never calls the network there). */
   ghRunner: GhRunner;
+  /** daemon.stop / daemon.restart callbacks (main.ts). */
+  lifecycle: DaemonLifecycle;
   // Settings and accounts
   appSettings: ReturnType<typeof createSettings>;
   secrets: ReturnType<typeof createSecrets>;

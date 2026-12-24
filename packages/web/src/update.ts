@@ -23,6 +23,8 @@ export function updateText(u: UpdateInfo, error?: string): { title: string; desc
       if (!waitingFor) return { title: t("app.update.installed"), description: `${closes}.` };
       return { title: t("app.update.installed"), description: `${t("app.update.restartsWhenIdle", { count: waitingFor })}${closes}. ${t("app.update.restartNowEnds", { count: waitingFor })}` };
     }
+    case "manual":
+      return { title: t("app.update.installed"), description: t("app.update.manualRestart", { command: u.state.command }) };
     case "restarting":
       return { title: t("app.update.restarting", { version: u.version }), description: t("app.update.reconnects") };
     default:

@@ -181,7 +181,7 @@ function tail(file: string, lines = 30): string {
   }
 }
 
-/** Starts the daemon with its own config dir and returns once the pairing URL is printed. */
+/** Starts the daemon with its own config dir and returns once it listens (token file and daemon.json are written). */
 export async function startDaemon(run: string, worker: number, opts: { port?: number; timeoutMs?: number; /** Added to the daemon's environment (the artifact-tab features: CLAUDE_CONFIG_DIR inside the run). */ env?: NodeJS.ProcessEnv } = {}): Promise<Daemon> {
   mkdirSync(projectsRoot(run), { recursive: true });
   mkdirSync(configHome(run), { recursive: true });
@@ -195,7 +195,6 @@ export async function startDaemon(run: string, worker: number, opts: { port?: nu
 
   async function launch(): Promise<void> {
     const fd = openSync(log, "a");
-    const out: string[] = [];
     const child = spawn(
       process.execPath,
       ["--import", "tsx", "packages/daemon/src/main.ts", "--port", String(port), "--roots", projectsRoot(run), "--no-open", "--no-update-check", "--no-os-notify"],
@@ -213,13 +212,12 @@ export async function startDaemon(run: string, worker: number, opts: { port?: nu
       } catch {}
     });
     child.stdout!.on("data", (d: Buffer) => {
-      out.push(String(d));
       try {
         appendFileSync(log, d);
       } catch {}
     });
     try {
-      await ready(out, () => exited);
+      await ready(() => exited);
     } catch (e) {
       // A child that already exited needs no kill (its PID may be reused); either way it is no longer ours to stop.
       if (exited === undefined) await killTreeAsync(child.pid!);
@@ -229,24 +227,27 @@ export async function startDaemon(run: string, worker: number, opts: { port?: nu
     }
   }
 
-  /** Waits for the pairing URL, then checks the daemon used the scratch config and answers. */
-  async function ready(out: string[], exitedCode: () => number | undefined): Promise<void> {
+  /** Waits for the daemon's token file and daemon.json (a non-TTY start prints no pairing URL), then checks it used the scratch config and answers. */
+  async function ready(exitedCode: () => number | undefined): Promise<void> {
     const wait = opts.timeoutMs ?? 90_000;
     const end = Date.now() + wait;
+    const file = join(configDir, "daemon.json");
+    const tokenFile = join(configDir, "token");
     for (;;) {
-      const m = out.join("").match(TOKEN_RE);
-      if (m) {
-        state.token = m[1]!;
-        break;
+      if (existsSync(file) && existsSync(tokenFile)) {
+        const token = readFileSync(tokenFile, "utf8").split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+        if (token) {
+          state.token = token;
+          break;
+        }
       }
       const exited = exitedCode();
       if (exited !== undefined) throw new Error(`the daemon exited (${exited}) before it listened:\n${tail(log)}`);
       if (Date.now() > end) {
-        throw new Error(`no pairing URL within ${wait} ms:\n${tail(log)}`);
+        throw new Error(`no daemon.json and token within ${wait} ms:\n${tail(log)}`);
       }
       await sleep(200);
     }
-    const file = join(configDir, "daemon.json");
     if (!existsSync(file)) throw new Error(`daemon.json is not under the scratch config (${file}): the daemon used another config dir`);
     const info = JSON.parse(readFileSync(file, "utf8")) as { port: number };
     if (info.port !== port) throw new Error(`daemon.json says port ${info.port}, expected ${port}`);

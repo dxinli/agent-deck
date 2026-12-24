@@ -10,7 +10,26 @@ export function logExit(proc: Pick<NodeJS.Process, "on">, log: (line: string) =>
 }
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-/** SIGINT, SIGTERM, SIGHUP: `cleanup`, then exit 128 + the signal number (as a shell reports it). Through exit, so the exit line is logged. */
-export function exitOnSignal(proc: Pick<NodeJS.Process, "once" | "exit">, cleanup: () => void = () => {}) {
-  for (const s of SIGNALS) proc.once(s, () => { try { cleanup(); } finally { proc.exit(128 + constants.signals[s]); } });
+/**
+ * SIGINT, SIGTERM, SIGHUP: await `cleanup` (sync or async), then exit 128 + the signal number (as a shell reports it). Through exit, so the
+ * exit line is logged. A second signal while cleanup runs exits at once.
+ */
+export function exitOnSignal(proc: Pick<NodeJS.Process, "on" | "exit">, cleanup: () => void | Promise<void> = () => {}) {
+  let exiting = false;
+  let exited = false;
+  const leave = (code: number) => {
+    if (exited) return;
+    exited = true;
+    proc.exit(code);
+  };
+  for (const s of SIGNALS) {
+    proc.on(s, () => {
+      if (exiting) return leave(128 + constants.signals[s]);
+      exiting = true;
+      void Promise.resolve()
+        .then(cleanup)
+        .catch((e) => console.error(`agent-deck daemon: signal cleanup failed: ${e instanceof Error ? e.message : String(e)}`))
+        .finally(() => leave(128 + constants.signals[s]));
+    });
+  }
 }

@@ -4,10 +4,10 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { release } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem } from "@agent-deck/protocol";
+import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem, UpdateRestartResult } from "@agent-deck/protocol";
 import type { Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken, request, resolvePort, tokenPath } from "./connect.ts";
-import { readDaemonFile } from "./daemon-file.ts";
+import { readDaemonFile, type DaemonInfo } from "./daemon-file.ts";
 
 export type ClientIo = {
   env: NodeJS.ProcessEnv;
@@ -178,27 +178,115 @@ export function openInBrowser(url: string): Promise<void> {
   return runOpener(cmd, args);
 }
 
-/** Asks a running Hub to install its update and restart once idle (an attach-started Hub: to retire). The calls behind `agent-deck update` and a user start's retire. */
-export async function askUpdate(port: number, token: string): Promise<{ installed: string; waitingFor: number }> {
-  const { installed } = await request<{ installed: string }>(port, token, { type: "update.install" });
-  const { waitingFor } = await request<{ waitingFor: number }>(port, token, { type: "update.restart" });
-  return { installed, waitingFor };
+/** How long `update.install` may take (downloading the tarball, then npm installing node-pty). */
+export const UPDATE_INSTALL_TIMEOUT_MS = 10 * 60_000;
+/** How long to wait after `update.restart` for the old daemon to exit and the new one to answer `/auth`. */
+export const UPDATE_RESTART_TIMEOUT_MS = 30_000;
+const UPDATE_POLL_MS = 200;
+
+/** The result of `agent-deck update` against a running Hub: the installed version plus the restart state (or manual hint). */
+export type UpdateCommandResult = UpdateRestartResult & { installed: string };
+
+/** Asks a running Hub to install its update and restart once idle (`now`: at once; an attach-started Hub: to retire). */
+export async function askUpdate(port: number, token: string, now = false): Promise<UpdateCommandResult> {
+  const { installed } = await request<{ installed: string }>(port, token, { type: "update.install" }, UPDATE_INSTALL_TIMEOUT_MS);
+  const r = await request<UpdateRestartResult>(port, token, { type: "update.restart", ...(now && { now: true }) });
+  return { installed, waitingFor: r.waitingFor, ...(r.terminals && { terminals: r.terminals }), ...(r.manual && { manual: r.manual }) };
 }
 
-/** `agent-deck update` with a Hub running here: the Hub installs and restarts itself. Resolves with the exit code; undefined when no Hub answers (then the caller installs). */
-export async function updateLiveHub(io: { dir: string; env: NodeJS.ProcessEnv; stdout: (s: string) => void; stderr: (s: string) => void }): Promise<number | undefined> {
+export type UpdateHubIo = {
+  dir: string;
+  env: NodeJS.ProcessEnv;
+  stdout: (s: string) => void;
+  stderr: (s: string) => void;
+  /** `--now`: restart at once, even with busy sessions. */
+  now?: boolean;
+  /** Tests: `update.install` + `update.restart` and the liveness / readiness polling seams. */
+  ask?: (port: number, token: string, now: boolean) => Promise<UpdateCommandResult>;
+  alive?: (pid: number) => boolean;
+  probe?: (port: number, token: string) => Promise<void>;
+  clock?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  timeoutMs?: number;
+  pollMs?: number;
+};
+
+/**
+ * `agent-deck update` with a Hub running here: the Hub installs, then restarts itself when it can (or retires when another
+ * computer's attach started it). Resolves with the exit code; undefined when no Hub answers or it has no updater (then the
+ * caller installs into the versions dir).
+ */
+export async function updateLiveHub(io: UpdateHubIo): Promise<number | undefined> {
+  const alive = io.alive ?? pidAlive;
   const d = readDaemonFile(io.dir);
-  if (!d || !pidAlive(d.pid)) return undefined;
+  if (!d || !alive(d.pid)) return undefined;
+  let token: string;
+  let r: UpdateCommandResult;
   try {
     const tp = tokenPath({ env: io.env, dir: io.dir });
-    const r = await askUpdate(d.port, readToken(tp.file, tp.explicit));
-    io.stdout(d.startedBy === "attach" ? `The Agent Deck started by another computer's attach (pid ${d.pid}) ends ${r.waitingFor ? `when ${r.waitingFor} running turn(s) end` : "now"}; the next attach starts the current build.\n` : `Installed ${r.installed}; the running Agent Deck (pid ${d.pid}) ${r.waitingFor ? `restarts when ${r.waitingFor} session(s) are idle` : "restarts now"}.\n`);
-    return 0;
+    token = readToken(tp.file, tp.explicit);
+    r = await (io.ask ?? askUpdate)(d.port, token, io.now === true);
   } catch (e) {
     if (!(e instanceof CtlError)) throw e;
-    // No Hub answers, or it has no updater (--no-update-check, not started by the launcher): install as without a Hub.
+    // No Hub answers, or it has no updater (--no-update-check, source checkout, direct non-launcher start): install as without a Hub.
     if (e.exit === 3 || e.code === "update_unavailable") return undefined;
     io.stderr(`agent-deck: ${e.message}\n`);
     return 1;
   }
+  if (r.manual) {
+    io.stdout(`Installed ${r.installed}; restart it to use it: ${r.manual}\n`);
+    return 0;
+  }
+  if (d.startedBy === "attach") {
+    io.stdout(`The Agent Deck started by another computer's attach (pid ${d.pid}) ends ${r.waitingFor ? `when ${r.waitingFor} running turn(s) end` : "now"}; the next attach starts the current build.\n`);
+    return 0;
+  }
+  if (r.waitingFor > 0) {
+    io.stdout(`Installed ${r.installed}; the running Agent Deck (pid ${d.pid}) restarts when ${r.waitingFor} session(s) are idle.\n`);
+    return 0;
+  }
+  if ((r.terminals ?? 0) > 0) {
+    io.stdout(`Installed ${r.installed}; the running Agent Deck (pid ${d.pid}) restarts when ${r.terminals} open terminal(s) close; run "agent-deck update --now" to restart now.\n`);
+    return 0;
+  }
+  // Idle or --now: wait for the old daemon to exit and a new one to answer /auth with the installed version.
+  const probeFn = io.probe ?? probe;
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const clock = io.clock ?? Date.now;
+  const timeoutMs = io.timeoutMs ?? UPDATE_RESTART_TIMEOUT_MS;
+  const pollMs = io.pollMs ?? UPDATE_POLL_MS;
+  const deadline = clock() + timeoutMs;
+  let next: DaemonInfo | undefined;
+  for (;;) {
+    if (!alive(d.pid)) {
+      const info = readDaemonFile(io.dir);
+      if (info && info.pid !== d.pid && alive(info.pid)) {
+        try {
+          await probeFn(info.port, token);
+          next = info;
+        } catch (e) {
+          // A daemon that answers but rejects the token is not still starting: stop early.
+          if (e instanceof CtlError && e.code === "token_rejected") {
+            io.stderr(`agent-deck: ${e.message}\n`);
+            return 1;
+          }
+          // Still starting: keep waiting.
+        }
+      }
+      if (next) break;
+    }
+    if (clock() >= deadline) {
+      if (alive(d.pid))
+        io.stderr(`agent-deck: the running Agent Deck (pid ${d.pid}) did not restart within ${timeoutMs / 1000} s; check the daemon log or run "agent-deck update --now".\n`);
+      else io.stderr(`agent-deck: the Agent Deck (pid ${d.pid}) did not come back within ${timeoutMs / 1000} s; run "agent-deck start" or check the daemon log.\n`);
+      return 1;
+    }
+    await sleep(pollMs);
+  }
+  if (next.version !== r.installed) {
+    io.stderr(`agent-deck: installed ${r.installed}, but the Agent Deck came back as ${next.version} (the launcher rolled back after a failed start); check the daemon log.\n`);
+    return 1;
+  }
+  io.stdout(`Installed ${r.installed}; the Agent Deck restarted (pid ${next.pid}).\n`);
+  return 0;
 }

@@ -3,7 +3,10 @@ import { parseArgs } from "node:util";
 import type { Settings } from "@agent-deck/protocol";
 
 export const HELP = `Usage: agent-deck [options]
-       agent-deck update    install the latest version; the next start runs it
+       agent-deck start [options]    start the daemon in the background and wait until it is ready
+       agent-deck stop [options]     gracefully stop the running daemon (--force: SIGKILL)
+       agent-deck restart [options]  restart the daemon started by the launcher (--force: kill and start)
+       agent-deck update [--now]     install the latest version; the next start runs it (--now: restart at once)
        agent-deck <command> [command options]    talk to the running daemon on this machine
 
 Commands:
@@ -16,9 +19,14 @@ Commands:
   addon dev <path>             install a local folder as an addon in Dev mode (watched, reloads on edit) and
                                enable it when it needs no approval; an addon with capabilities waits for approval
                                in the Addons dialog
+
+Lifecycle commands: start takes the daemon options below and --json; stop and restart take --port, --token-file,
+  --json and --force. start runs the daemon in the background (never opening a browser) and logs to
+  <config dir>/daemon.log; stop and restart ask the running daemon over its WebSocket. Exit codes: 0 ok (start
+  already running, stop not running), 1 daemon error, 2 usage, 3 daemon not running or no token.
+
 Command options: --json (machine output), --port <n> (default: daemon.json of the running daemon, PORT, 4280),
-  --token-file <path> (default: AGENT_DECK_TOKEN_FILE, <config dir>/token). Exit codes: 0 ok, 1 daemon
-  error, 2 usage, 3 daemon not running or no token.
+  --token-file <path> (default: AGENT_DECK_TOKEN_FILE, <config dir>/token).
 
 Options (a flag overrides its environment variable, which overrides Settings › Launcher):
   --port <n>          port                                   (PORT, default 4280)
@@ -31,7 +39,7 @@ Options (a flag overrides its environment variable, which overrides Settings ›
   --lan               also listen on the local network, plain HTTP: the token is
                       readable on the network; no browser push, Copy or app install
                                                              (AGENT_DECK_LAN=1)
-  --no-update-check   do not check npm for a newer version   (AGENT_DECK_UPDATE_CHECK=0)
+  --no-update-check   do not check for a newer version       (AGENT_DECK_UPDATE_CHECK=0)
   --no-os-notify      no desktop notification on this machine when no browser
                       is subscribed to push                  (AGENT_DECK_OS_NOTIFY=0)
   --no-open           do not open the web UI in this machine's browser at start
@@ -41,24 +49,43 @@ Options (a flag overrides its environment variable, which overrides Settings ›
 `;
 
 /** Printed under a usage error; the full HELP is for `--help`. */
-export const USAGE_HINT = "Usage: agent-deck [options] | agent-deck update | agent-deck status|open|sessions|projects|addon dev <path> [options]\nRun agent-deck --help for the options.";
+export const USAGE_HINT = "Usage: agent-deck [options] | agent-deck start|stop|restart|update [options] | agent-deck status|open|sessions|projects|addon dev <path> [options]\nRun agent-deck --help for the options.";
 
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
-export type Cli = { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false } | { kind: "update" } | { kind: "attach"; start: boolean } | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; addonPath?: string } | { kind: "help" } | { kind: "version" } | { kind: "error"; message: string };
-
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "addon";
+export type LifecycleCmd = "start" | "stop" | "restart";
+
+export type LifecycleCli =
+  | { kind: "lifecycle"; cmd: "start"; json: boolean; daemonArgs: string[] }
+  | { kind: "lifecycle"; cmd: "stop" | "restart"; json: boolean; force?: true; port?: number; tokenFile?: string };
+
+export type Cli =
+  | { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false }
+  | LifecycleCli
+  | { kind: "update"; now?: true }
+  | { kind: "attach"; start: boolean }
+  | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; addonPath?: string }
+  | { kind: "help" }
+  | { kind: "version" }
+  | { kind: "error"; message: string };
+
 const CLIENT_CMDS: Record<string, ClientCmd> = { status: "status", open: "open", sessions: "sessions", ls: "sessions", projects: "projects", addon: "addon" };
+const LIFECYCLE_CMDS: LifecycleCmd[] = ["start", "stop", "restart"];
 /** Command names kept for later slices: an error now, so no script depends on them meaning something else. */
-const RESERVED = ["new", "send", "tail", "interrupt", "doctor", "logs", "stop"];
+const RESERVED = ["new", "send", "tail", "interrupt", "doctor", "logs"];
 const STATES = ["idle", "running", "needs_input", "error", "closed"];
 const CLIENT_FLAGS: Record<ClientCmd, string[]> = { status: [], open: ["print"], sessions: ["project", "state"], projects: [], addon: [] };
+const DAEMON_ONLY = ["lan", "roots", "hostname", "tailscale", "no-update-check", "no-os-notify", "no-open"];
+/** Flags `start` forwards to the daemon, plus `--json` for the command's own output. */
+const START_FLAGS = [...DAEMON_ONLY, "port", "json"];
+const STOP_RESTART_FLAGS = ["port", "token-file", "json", "force"];
 
 /**
- * Whether `argv` starts the daemon: everything but a known client command, a reserved name or `update` as the first positional argument, or help or version.
- * Flag tokens are skipped, with the value of the flags this release takes a value for. An unknown flag counts as a daemon flag: an older launcher stays
- * installed while a newer daemon (with flags it does not know) runs under it.
+ * Whether `argv` starts the daemon: everything but a known client command, a Lifecycle command, a reserved name or `update` as the first positional
+ * argument, or help or version. Flag tokens are skipped, with the value of the flags this release takes a value for. An unknown flag counts as a daemon
+ * flag: an older launcher stays installed while a newer daemon (with flags it does not know) runs under it.
  */
 export function isDaemonRun(argv: string[]) {
   if (argv.some((a) => ["-h", "-v", "--help", "--version"].includes(a))) return false;
@@ -70,12 +97,57 @@ export function isDaemonRun(argv: string[]) {
   return true;
 }
 const VALUE_FLAGS = ["--port", "--roots", "--hostname", "--token-file", "--project", "--state"];
-const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...RESERVED, "update", "side"];
-const DAEMON_ONLY = ["lan", "roots", "hostname", "tailscale", "no-update-check", "no-os-notify", "no-open"];
+const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...LIFECYCLE_CMDS, ...RESERVED, "update", "side"];
 
 /** `saved`: Settings › Launcher, lowest precedence (flag > env > saved > default); pass it for a daemon start only. */
 /** A default-on option is off: its --no-x flag, else its env var ("0" off, other values on), else the saved value. */
 const off = (flag: boolean | undefined, envVal: string | undefined, savedVal: boolean | undefined) => flag || (envVal !== undefined ? envVal === "0" : savedVal === false);
+
+/** argv without the command word and without flags that belong to the CLI itself (`--json`), kept as written for the launcher. */
+function rawChildArgs(argv: string[], word: string, drop: string[]): string[] {
+  const out: string[] = [];
+  let skipped = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (!skipped && !a.startsWith("-") && a === word) {
+      skipped = true;
+      continue;
+    }
+    if (drop.includes(a)) continue;
+    out.push(a);
+    if (VALUE_FLAGS.includes(a) && i + 1 < argv.length) out.push(argv[++i]!);
+  }
+  return out;
+}
+
+/** `start|stop|restart`: never a daemon run itself; `start` validates the daemon flags it forwards. */
+function parseLifecycle(cmd: LifecycleCmd, argv: string[], positionals: string[], values: Record<string, unknown>, env: NodeJS.ProcessEnv, home: string, saved?: Settings["launcher"]): Cli {
+  if (positionals.length > 1) return { kind: "error", message: `unexpected argument '${positionals[1]}'` };
+  const allowed = cmd === "start" ? START_FLAGS : STOP_RESTART_FLAGS;
+  const bad = Object.keys(values).filter((f) => values[f] !== undefined && !allowed.includes(f));
+  const daemonOnly = cmd === "start" ? undefined : bad.find((f) => DAEMON_ONLY.includes(f));
+  if (daemonOnly) return { kind: "error", message: `--${daemonOnly} starts the daemon; it does not apply to '${cmd}'` };
+  if (bad.length) return { kind: "error", message: `--${bad[0]} does not apply to '${cmd}'` };
+  const json = values.json === true;
+  if (cmd === "start") {
+    // The launcher runs the daemon with the same flags, env and saved settings; `--no-open`: a background start never opens a browser.
+    const daemonArgs = rawChildArgs(argv, "start", ["--json"]);
+    if (!daemonArgs.includes("--no-open")) daemonArgs.push("--no-open");
+    const daemon = parseCli(daemonArgs, env, home, saved);
+    if (daemon.kind === "error") return daemon;
+    if (daemon.kind !== "run") return { kind: "error", message: "invalid start options" };
+    return { kind: "lifecycle", cmd: "start", json, daemonArgs };
+  }
+  if (values.port !== undefined && (!/^\d+$/.test(String(values.port)) || Number(values.port) > 65535)) return { kind: "error", message: `invalid port: ${values.port}` };
+  return {
+    kind: "lifecycle",
+    cmd,
+    json,
+    ...(values.force === true && { force: true as const }),
+    ...(values.port !== undefined && { port: Number(values.port) }),
+    ...(values["token-file"] !== undefined && { tokenFile: String(values["token-file"]) }),
+  };
+}
 
 export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, saved?: Settings["launcher"]): Cli {
   let values;
@@ -84,7 +156,7 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
     const r = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { "no-update-check": { type: "boolean" }, "no-os-notify": { type: "boolean" }, "no-open": { type: "boolean" }, port: { type: "string" }, roots: { type: "string" }, hostname: { type: "string" }, tailscale: { type: "boolean" }, lan: { type: "boolean" }, json: { type: "boolean" }, "token-file": { type: "string" }, print: { type: "boolean" }, project: { type: "string" }, state: { type: "string" }, attach: { type: "boolean" }, start: { type: "boolean" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" } },
+      options: { "no-update-check": { type: "boolean" }, "no-os-notify": { type: "boolean" }, "no-open": { type: "boolean" }, port: { type: "string" }, roots: { type: "string" }, hostname: { type: "string" }, tailscale: { type: "boolean" }, lan: { type: "boolean" }, json: { type: "boolean" }, "token-file": { type: "string" }, print: { type: "boolean" }, project: { type: "string" }, state: { type: "string" }, attach: { type: "boolean" }, start: { type: "boolean" }, force: { type: "boolean" }, now: { type: "boolean" }, version: { type: "boolean", short: "v" }, help: { type: "boolean", short: "h" } },
     });
     values = r.values;
     positionals = r.positionals;
@@ -96,6 +168,7 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   if (values.version) return { kind: "version" };
   // `side --attach [--start]`: the bridge to the Hub of this machine (side-attach.ts); run by an attaching Hub over ssh, wsl.exe or docker exec, not in HELP.
   if (word === "side") return values.attach && positionals.length === 1 ? { kind: "attach", start: values.start === true } : { kind: "error", message: "side needs --attach" };
+  if (word !== undefined && (LIFECYCLE_CMDS as string[]).includes(word)) return parseLifecycle(word as LifecycleCmd, argv, positionals, values as Record<string, unknown>, env, home, saved);
   const cmd = word === undefined ? undefined : CLIENT_CMDS[word];
   if (word !== undefined && word !== "update" && !cmd) return { kind: "error", message: RESERVED.includes(word) ? `'${word}' is not implemented yet` : `unknown command '${word}'` };
   if (cmd) {
@@ -122,9 +195,15 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
     };
   }
   if (positionals.length > 1) return { kind: "error", message: `unexpected argument '${positionals.at(-1)}'` };
-  const clientOnly = ["json", "token-file", "print", "project", "state"].find((f) => (values as Record<string, unknown>)[f] !== undefined);
-  if (clientOnly) return { kind: "error", message: `--${clientOnly} applies to a command (status, open, sessions, projects, workers, addon)` };
-  if (positionals[0] === "update") return { kind: "update" };
+  if (positionals[0] === "update") {
+    const bad = Object.keys(values as Record<string, unknown>).find((f) => (values as Record<string, unknown>)[f] !== undefined && f !== "now");
+    if (bad) return { kind: "error", message: `--${bad} does not apply to 'update'` };
+    return { kind: "update", ...(values.now === true && { now: true as const }) };
+  }
+  const clientOnly = ["json", "token-file", "print", "project", "state", "force", "now"].find((f) => (values as Record<string, unknown>)[f] !== undefined);
+  if (clientOnly === "force") return { kind: "error", message: "--force applies to a command (stop, restart)" };
+  if (clientOnly === "now") return { kind: "error", message: "--now applies to 'update'" };
+  if (clientOnly) return { kind: "error", message: `--${clientOnly} applies to a command (status, open, sessions, projects, addon)` };
   const rawPort = values.port ?? env.PORT ?? String(saved?.port ?? 4280);
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || port > 65535) return { kind: "error", message: `invalid port: ${rawPort}` };

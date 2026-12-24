@@ -225,7 +225,8 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
     if (!updater) return fail("update_unavailable", "updates are off (source checkout, --no-update-check or not started by agent-deck)");
     try {
       if (msg.type === "update.check") return reply(await updater.checkNow());
-      return reply(msg.type === "update.install" ? { installed: await updater.install() } : { waitingFor: updater.restart(msg.now === true) });
+      if (msg.type === "update.install") return reply({ installed: await updater.install() });
+      return reply(updater.restart(msg.now === true));
     } catch (e) {
       return fail((e as { code?: string }).code ?? "update_failed", (e as Error).message);
     }

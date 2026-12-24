@@ -21,6 +21,14 @@ export function attachSocketPath(env: NodeJS.ProcessEnv, configDir: string, uid:
   return run && Buffer.byteLength(run) <= max ? run : join("/tmp", `agent-deck-${uid}`, "attach.sock");
 }
 
+/** The env of the Hub an attach `--start` spawns: attach-started, never launcher-managed (the launcher must not restart it). */
+export function attachHubEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env, AGENT_DECK_STARTED_BY: "attach" };
+  delete next.AGENT_DECK_LAUNCHER;
+  delete next.AGENT_DECK_LAUNCHER_PATH;
+  return next;
+}
+
 let outer: number | undefined;
 /** Listens on a Unix socket created with mode 0600. The umask is process-wide and children inherit it (the Claude CLI, terminals, git), so it is restored once listening. */
 export function listenPrivate(server: Server, path: string) {

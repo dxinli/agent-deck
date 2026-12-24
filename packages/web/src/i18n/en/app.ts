@@ -10,6 +10,7 @@ export default {
   "app.update.installed": "Update installed",
   "app.update.restartsWhenIdle": { one: "Restarts when {count} session is idle", other: "Restarts when {count} sessions are idle" },
   "app.update.restartNowEnds": { one: "Restart now ends {count} running session.", other: "Restart now ends {count} running sessions." },
+  "app.update.manualRestart": "Restart it manually: {command}",
   "app.update.restarting": "Restarting agent-deck {version}…",
   "app.update.reconnects": "This page reconnects by itself.",
   "app.update.available": "Update available",
@@ -487,8 +488,6 @@ export default {
   "app.guideTour.next": "Next",
   "app.guideTour.live": "Step {index} of {total}. {title}. {body}",
   // focus.ts / focus-page.tsx
-  "app.focus.noneNeedInput": "No session needs input",
-  "app.focus.needInput": { one: "{count} session needs input", other: "{count} sessions need input" },
   // tabs-bar.tsx / tab-menu.ts / pane-ref.ts
   "app.tabs.status.running": "running",
   "app.tabs.status.needsInput": "needs input",
@@ -681,8 +680,6 @@ export default {
   "app.main.worktreeNotCreated": "Worktree not created: {message}",
   "app.main.openProject": "Open project",
   "app.main.openPath": "Open file by path…",
-  "app.prompt.copy": "Copy",
-  "app.prompt.copyMessage": "Copy message",
   "app.timeline.thinking": "Thinking",
   "app.timeline.retryIn": "Retrying in {time} · attempt {attempt}",
   "app.timeline.retryNow": "Retrying now · attempt {attempt}",
@@ -998,4 +995,8 @@ export default {
   "app.main.openHomeTerminal": "Terminal (HOME)",
   "app.cmd.openFilesystem": "Open filesystem",
   "app.cmd.openHomeTerminal": "Open terminal at HOME",
+  "app.focus.noneNeedInput": "No session needs input",
+  "app.focus.needInput": { one: "{count} session needs input", other: "{count} sessions need input" },
+  "app.prompt.copy": "Copy",
+  "app.prompt.copyMessage": "Copy message",
 } as const;

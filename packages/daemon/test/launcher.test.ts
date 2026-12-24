@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { launch, newest } from "../src/launcher.ts";
+import { launch, newest, spawnEnv } from "../src/launcher.ts";
 import { FAILED_MARK, versionCli } from "../src/update.ts";
+import { RESTARTED_ENV } from "../src/cli.ts";
 
 const install = (dir: string, v: string) => {
   mkdirSync(join(dir, v, "node_modules", "agent-deck", "dist"), { recursive: true });
@@ -142,6 +143,19 @@ describe("launcher", () => {
     expect(await launch({ args: ["--port", "5000"], own, dir, spawn, signals: new EventEmitter() as never, log: () => {} })).toBe(2);
     expect(runs).toHaveLength(1);
     expect(existsSync(join(dir, "0.2.1", FAILED_MARK))).toBe(false);
+  });
+
+  it("the daemon env marks the launcher and records its path for a later `start`; a restart keeps the restarted mark", () => {
+    expect(spawnEnv(false, { KEEP: "1" }, "/opt/agent-deck/dist/launcher.js")).toEqual({
+      KEEP: "1",
+      AGENT_DECK_LAUNCHER: "1",
+      AGENT_DECK_LAUNCHER_PATH: "/opt/agent-deck/dist/launcher.js",
+    });
+    expect(spawnEnv(true, {}, "/opt/agent-deck/dist/launcher.js")).toEqual({
+      AGENT_DECK_LAUNCHER: "1",
+      AGENT_DECK_LAUNCHER_PATH: "/opt/agent-deck/dist/launcher.js",
+      [RESTARTED_ENV]: "1",
+    });
   });
 
   it("a daemon started with a flag this launcher does not know still restarts on 75", async () => {
