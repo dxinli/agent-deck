@@ -5,6 +5,7 @@ import { type ComponentProps } from "svelte";
 import { expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
+import { editorKey } from "@web/pane-ref.ts";
 import FilesPanel from "./files-panel.svelte";
 import Host from "./files-panel-test-host.svelte";
 
@@ -630,12 +631,12 @@ it("GH-396 two panels on one editor store keep their own shown file; becoming vi
   const view = (p: string, q: string, openP?: string, openQ?: string) => h(Host, { kind: "two", client, store, p: p === "on", q: q === "on", openP, openQ });
   root.render(view("on", "off", "/p/a.ts")); await settle();
   root.render(view("off", "on", undefined, "/q/b.ts")); await settle();
-  expect(store.get().activePath).toBe("/q/b.ts");
+  expect(store.get().activePath).toBe(editorKey("local", "/q/b.ts"));
   const crumb = (cwd: string) => el.querySelector(`[data-cwd="${cwd}"]`)!.textContent ?? "";
   expect(crumb("/p")).toContain("a.ts");
   expect(crumb("/p")).not.toContain("b.ts");
   root.render(view("on", "off")); await settle();
-  expect(store.get().activePath).toBe("/p/a.ts");
+  expect(store.get().activePath).toBe(editorKey("local", "/p/a.ts"));
   root.render(null); await settle();
   el.remove();
 });
@@ -657,7 +658,7 @@ function restored(saved: Partial<import("@web/editor-persist.ts").Saved>, disk: 
 
 it("two folders: after a restore each folder shows its own most recently active tab", async () => {
   const disk = { "/p/a.ts": { content: "a", mtime: 1 }, "/p/b.ts": { content: "b", mtime: 1 }, "/q/c.ts": { content: "c", mtime: 1 }, "/q/d.ts": { content: "d", mtime: 1 } };
-  const { store, el, draw, root } = restored({ tabs: ["/p/a.ts", "/p/b.ts", "/q/c.ts", "/q/d.ts"].map((path) => ({ path })), active: "/q/c.ts", recent: ["/q/c.ts", "/p/a.ts", "/q/d.ts", "/p/b.ts"] }, disk);
+  const { store, el, draw, root } = restored({ tabs: ["/p/a.ts", "/p/b.ts", "/q/c.ts", "/q/d.ts"].map((path) => ({ path, side: "local" })), active: editorKey("local", "/q/c.ts"), recent: ["/q/c.ts", "/p/a.ts", "/q/d.ts", "/p/b.ts"].map((p) => editorKey("local", p)) }, disk);
   await store.restore(); await settle();
   const selected = () => el.querySelector("[data-testid=editor-tab][aria-selected=true]")?.getAttribute("title");
   await draw("/q");
@@ -668,7 +669,7 @@ it("two folders: after a restore each folder shows its own most recently active 
 });
 
 it("a restored draft of a deleted file shows the line and Save is enabled", async () => {
-  const { store, el, draw, root } = restored({ tabs: [{ path: "/p/a.ts" }], active: "/p/a.ts", drafts: { "/p/a.ts": { draft: "mine", mtime: 1 } } }, {});
+  const { store, el, draw, root } = restored({ tabs: [{ path: "/p/a.ts", side: "local" }], active: editorKey("local", "/p/a.ts"), drafts: { [editorKey("local", "/p/a.ts")]: { draft: "mine", mtime: 1 } } }, {});
   await store.restore(); await settle();
   await draw("/p");
   expect(el.textContent).toContain("Deleted on disk. Save creates it again.");
@@ -677,7 +678,7 @@ it("a restored draft of a deleted file shows the line and Save is enabled", asyn
 });
 
 it("a restored draft whose file changed on disk shows the conflict bar and Save is disabled", async () => {
-  const { store, el, draw, root } = restored({ tabs: [{ path: "/p/a.ts" }], active: "/p/a.ts", drafts: { "/p/a.ts": { draft: "mine", mtime: 1 } } }, { "/p/a.ts": { content: "new", mtime: 2 } });
+  const { store, el, draw, root } = restored({ tabs: [{ path: "/p/a.ts", side: "local" }], active: editorKey("local", "/p/a.ts"), drafts: { [editorKey("local", "/p/a.ts")]: { draft: "mine", mtime: 1 } } }, { "/p/a.ts": { content: "new", mtime: 2 } });
   await store.restore(); await settle();
   await draw("/p");
   expect(el.textContent).toContain("Changed on disk while you have unsaved edits.");

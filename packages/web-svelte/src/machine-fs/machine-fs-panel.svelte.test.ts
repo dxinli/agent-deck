@@ -1,0 +1,520 @@
+// @module-tag user-visible
+import type { FsDeleteResult, MachineEntry, MachineInfoResult, MachineListResult, MachineReadResult, SideInfo } from "@claude-ui/protocol";
+import { createEditorStore } from "@web/editor-store.ts";
+import { translate } from "@web/i18n.ts";
+import { isPathInside } from "@web/machine-fs-model.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { click, q, render, settle, typeInto } from "@/git/dialogs-test-utils.svelte";
+import MachineFsPanel from "./machine-fs-panel.svelte";
+import type { Client } from "./machine-fs.types";
+
+type Req = { type: string; side?: string; path?: string | null; [k: string]: unknown };
+type View = ReturnType<typeof render>;
+
+let view: View | undefined;
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  view?.unmount();
+  view = undefined;
+  document.body.innerHTML = "";
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const en = (key: Parameters<typeof translate>[1]) => translate("en", key);
+
+/** Fake machine facts for one Side (ADR 0015). */
+const machineInfo = (over: Partial<MachineInfoResult> = {}): MachineInfoResult => ({
+  side: "local",
+  platform: "linux",
+  home: "/home/tester",
+  roots: ["/home/tester"],
+  wholeMachine: true,
+  homeUsable: true,
+  terminalUsable: true,
+  syntheticRoots: false,
+  ...over,
+});
+
+const dirEntry = (path: string, over: Partial<MachineEntry> = {}): MachineEntry => ({
+  name: path.slice(path.lastIndexOf("/") + 1) || path,
+  path,
+  kind: "dir",
+  expandable: true,
+  ...over,
+});
+
+const fileEntry = (path: string, over: Partial<MachineEntry> = {}): MachineEntry => ({
+  name: path.slice(path.lastIndexOf("/") + 1) || path,
+  path,
+  kind: "file",
+  expandable: false,
+  ...over,
+});
+
+/** A daemon that answers the machine.* protocol from in-memory listings and fails closed outside a Remote view. */
+function serve(info: () => MachineInfoResult, listings: Record<string, MachineEntry[]>, over: (m: Req) => unknown = () => undefined) {
+  return (m: Req): unknown => {
+    const handled = over(m);
+    if (handled !== undefined) return handled;
+    const i = info();
+    if (m.type === "machine.info") return i;
+    if (m.type === "machine.list") {
+      const path = (m.path ?? null) as string | null;
+      if (path === null) {
+        if (i.wholeMachine) return { path: "/", entries: listings["/"] ?? [] } satisfies MachineListResult;
+        if (i.roots.length === 1) return { path: i.roots[0]!, entries: listings[i.roots[0]!] ?? [] } satisfies MachineListResult;
+        return { path: null, entries: i.roots.map((r) => dirEntry(r, { name: r })) } satisfies MachineListResult;
+      }
+      if (!i.wholeMachine && !i.roots.some((r) => isPathInside(r, path))) {
+        throw Object.assign(new Error(`outside the allowed folders: ${path}`), { code: "path_not_allowed" });
+      }
+      return { path, entries: listings[path] ?? [] } satisfies MachineListResult;
+    }
+    if (m.type === "machine.read") return { content: "", mtime: 1, writable: true } satisfies MachineReadResult;
+    if (m.type === "machine.create") return { path: m.path };
+    if (m.type === "machine.rename") return { path: `${String(m.dir)}/${String(m.name)}` };
+    if (m.type === "machine.delete") return { files: 1, folders: 0 } satisfies FsDeleteResult;
+    if (m.type === "machine.grep") return { files: [], matches: 0, ms: 1, includeIgnored: false, git: false };
+    if (m.type === "machine.duplicate") return { path: `${String(m.path)} copy` };
+    throw new Error(`unexpected request: ${m.type}`);
+  };
+}
+
+function machineFake(handler: (m: Req) => unknown) {
+  const calls: Req[] = [];
+  const request = vi.fn(async (m: Req) => {
+    calls.push(m);
+    return await handler(m);
+  });
+  return { client: { request } as unknown as Client, request, calls };
+}
+
+const callsOf = (calls: Req[], type: string) => calls.filter((m) => m.type === type);
+const crumbs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="machine-fs-crumb"]')];
+const crumbTexts = () => crumbs().map((c) => c.textContent!.trim());
+const contentsRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-row"][data-path="${path}"]`);
+const treeRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-tree-row"][data-path="${path}"]`);
+const buttonNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent!.trim() === label);
+
+it("1. Host-local startup: lists HOME, shows / and home breadcrumbs, and every request carries the explicit side", async () => {
+  const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt"), dirEntry("/home/tester/projects")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // machine.info → machine.list(null) → machine.list(HOME): the page starts browsing the HOME, not `/`.
+  expect(calls.slice(0, 3)).toEqual([
+    { type: "machine.info", side: "local" },
+    { type: "machine.list", side: "local", path: null },
+    { type: "machine.list", side: "local", path: "/home/tester" },
+  ]);
+  for (const m of calls) expect(m.side, `${m.type} must carry the explicit side`).toBe("local");
+
+  expect(crumbTexts()).toEqual(["/", "home", "tester"]);
+  expect(q("machine-fs-contents")!.textContent).toContain("notes.txt");
+});
+
+it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up, and HOME disabled with its reason", async () => {
+  const info = machineInfo({
+    side: "ssh:box",
+    home: "/home/tester",
+    roots: ["/a", "/b"],
+    wholeMachine: false,
+    homeUsable: false,
+    terminalUsable: false,
+    reason: "home_outside_roots",
+    syntheticRoots: true,
+  });
+  const listings = {
+    "/a": [dirEntry("/a/sub")],
+    "/a/sub": [fileEntry("/a/sub/deep.txt")],
+    "/b": [],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "ssh:box", client, active: true });
+  await settle();
+
+  // The synthetic Roots list, not `/`: only the Side's allowlisted roots are listed.
+  expect(calls).toEqual([
+    { type: "machine.info", side: "ssh:box" },
+    { type: "machine.list", side: "ssh:box", path: null },
+  ]);
+  expect(q("machine-fs-tree")!.textContent).toContain("Roots");
+  expect([...document.querySelectorAll("[data-testid=machine-fs-tree-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/a", "/b"]);
+
+  // The Roots breadcrumb is the top boundary: it is the current crumb and cannot be clicked.
+  expect(crumbTexts()).toEqual(["Roots"]);
+  expect(crumbs()[0]!.disabled).toBe(true);
+
+  // HOME is outside the allowlisted roots: the shortcut is disabled and states that exact reason.
+  const home = q<HTMLButtonElement>("machine-fs-home")!;
+  expect(home.disabled).toBe(true);
+  expect(home.title).toBe(en("app.filesystem.err.home_outside_roots"));
+
+  // Enter /a and then /a/sub through the contents list.
+  await click(contentsRow("/a")!.querySelector("button"));
+  expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
+  expect(crumbTexts()).toEqual(["/a"]);
+
+  await click(contentsRow("/a/sub")!.querySelector("button"));
+  expect(crumbTexts()).toEqual(["/a", "sub"]);
+  expect(crumbs()[0]!.disabled).toBe(false);
+
+  // A crumb targets the root itself, never anything above it.
+  await click(crumbs()[0]!);
+  expect(crumbTexts()).toEqual(["/a"]);
+  expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
+
+  // Up stops at the root: /a/sub → /a → the synthetic Roots list (never `/`).
+  await click(contentsRow("/a/sub")!.querySelector("button"));
+  await click(q("machine-fs-up"));
+  expect(crumbTexts()).toEqual(["/a"]);
+  await click(q("machine-fs-up"));
+  expect(crumbTexts()).toEqual(["Roots"]);
+  expect(q("machine-fs-tree")!.textContent).toContain("Roots");
+
+  // Nothing above a root was ever listed: only the synthetic top (null) and paths inside the roots.
+  for (const m of callsOf(calls, "machine.list")) expect([null, "/a", "/a/sub"], `${m.type} ${String(m.path)}`).toContain(m.path);
+});
+
+it("3. Tree lazy-loading: expanding lists a directory, and a node error offers a retry that recovers", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/locked")],
+    "/home/tester/locked": [fileEntry("/home/tester/locked/ok.txt")],
+  };
+  let lockedAttempts = 0;
+  const over = (m: Req) => {
+    if (m.type === "machine.list" && m.path === "/home/tester/locked" && lockedAttempts++ === 0) {
+      throw Object.assign(new Error("not allowed"), { code: "path_not_allowed" });
+    }
+    return undefined;
+  };
+  const { client, calls } = machineFake(serve(() => info, listings, over));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // Expand /home: a lazy machine.list for that directory.
+  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  expect(calls).toContainEqual({ type: "machine.list", side: "local", path: "/home" });
+  expect(treeRow("/home/tester")).not.toBeNull();
+
+  // Expand /home/tester, then its child /home/tester/locked, which fails on the first attempt.
+  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
+  expect(treeRow("/home/tester/locked")).not.toBeNull();
+  await click(buttonNamed(treeRow("/home/tester/locked")!, en("app.filesystem.expand")));
+  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home/tester/locked")).toHaveLength(1);
+
+  // The failure stays on that node: the page and other rows are intact, and the node shows the reason + Retry.
+  const node = treeRow("/home/tester/locked")!.parentElement!;
+  expect(q("machine-fs-unavailable")).toBeNull();
+  expect(node.textContent).toContain(en("app.filesystem.err.path_not_allowed"));
+  expect(treeRow("/home")).not.toBeNull();
+
+  // Retry re-requests the failed directory and renders its children when it works.
+  await click(buttonNamed(node, en("files.retry")));
+  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home/tester/locked")).toHaveLength(2);
+  expect(treeRow("/home/tester/locked/ok.txt")).not.toBeNull();
+  expect(buttonNamed(node, en("files.retry"))).toBeUndefined();
+});
+
+it("4. Search: disabled at / with its reason, enabled in a subdirectory, and machine.grep runs with cwd = current directory", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home/tester": [dirEntry("/home/tester/sub")],
+    "/home": [dirEntry("/home/projects")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // HOME is a subdirectory: search is enabled.
+  const toggle = () => q<HTMLButtonElement>("machine-fs-search-toggle")!;
+  expect(toggle().disabled).toBe(false);
+  expect(toggle().title).toBe(en("app.filesystem.searchToggle"));
+
+  // Navigate to `/` via the first breadcrumb: search is disabled with the reason.
+  await click(crumbs()[0]!);
+  expect(crumbTexts()).toEqual(["/"]);
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().title).toBe(en("app.filesystem.searchDisabledRoot"));
+  expect(q("machine-fs-search")).toBeNull();
+
+  // Enter /home: search is enabled again, opens machine-fs-search, and greps the current directory.
+  await click(contentsRow("/home")!.querySelector("button"));
+  expect(crumbTexts()).toEqual(["/", "home"]);
+  expect(toggle().disabled).toBe(false);
+
+  await click(toggle());
+  expect(q("machine-fs-search")).not.toBeNull();
+  await typeInto(q<HTMLInputElement>("machine-fs-search-input"), "needle");
+  await vi.waitFor(() => expect(callsOf(calls, "machine.grep")).toHaveLength(1), { timeout: 3000 });
+  expect(callsOf(calls, "machine.grep")[0]).toEqual({ type: "machine.grep", side: "local", cwd: "/home", query: "needle", regex: false });
+});
+
+it("5a. File open: clicking a file in the contents list reads it with side/path and mounts the editor", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home/tester": [fileEntry("/home/tester/a.ts")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  await click(contentsRow("/home/tester/a.ts")!.querySelector("button"));
+  expect(calls).toContainEqual({ type: "machine.read", side: "local", path: "/home/tester/a.ts" });
+  expect(q("file-path-header")).not.toBeNull();
+  expect(q("code-editor")).not.toBeNull();
+  expect(document.querySelectorAll("[data-testid=machine-fs-tab]")).toHaveLength(1);
+});
+
+it("5b. The editor tab strip lists all open tabs of this Side, not another Side's", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home/tester": [fileEntry("/home/tester/a.ts"), fileEntry("/home/tester/b.ts"), fileEntry("/home/tester/other.ts")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  const store = createEditorStore(() => client);
+  await store.open("/home/tester/a.ts", { cwd: "/home/tester", side: "local", transport: "machine", preview: false });
+  await store.open("/home/tester/b.ts", { cwd: "/home/tester", side: "local", transport: "machine", preview: false });
+  await store.open("/home/tester/other.ts", { cwd: "/home/tester", side: "ssh:box", transport: "machine", preview: false });
+
+  view = render(MachineFsPanel, { side: "local", client, active: true, editors: store });
+  await settle();
+
+  const tabs = [...document.querySelectorAll<HTMLElement>("[data-testid=machine-fs-tab]")].map((t) => t.textContent!.trim());
+  expect(tabs).toEqual(["a.ts", "b.ts"]);
+  expect(tabs.join(" ")).not.toContain("other.ts");
+  // The editor still shows a tab of this Side although another Side's tab was opened last.
+  expect(q("code-editor")).not.toBeNull();
+});
+
+it("6. Open in tab: readOnly=true for a Host-local file outside the allowlisted roots and false inside", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home/tester": [fileEntry("/home/tester/note.txt")],
+    "/srv": [fileEntry("/srv/app.ts")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  const onOpenTab = vi.fn();
+  view = render(MachineFsPanel, { side: "local", client, active: true, onOpenTab });
+  await settle();
+
+  // HOME is outside the Side's allowlisted roots: the standalone file tab must stay read-only.
+  await click(contentsRow("/home/tester/note.txt")!.querySelector<HTMLElement>('[data-testid="machine-fs-open-tab"]'));
+  expect(onOpenTab).toHaveBeenLastCalledWith("/home/tester/note.txt", true);
+
+  // Inside a root: editable in its own tab.
+  await click(crumbs()[0]!);
+  await click(contentsRow("/srv")!.querySelector("button"));
+  await click(contentsRow("/srv/app.ts")!.querySelector<HTMLElement>('[data-testid="machine-fs-open-tab"]'));
+  expect(onOpenTab).toHaveBeenLastCalledWith("/srv/app.ts", false);
+  expect(onOpenTab.mock.calls).toEqual([
+    ["/home/tester/note.txt", true],
+    ["/srv/app.ts", false],
+  ]);
+});
+
+it("7. Mutations: New file/folder → machine.create, Rename → machine.rename, Delete → dry-run then confirm", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home/tester": [fileEntry("/home/tester/a.txt"), dirEntry("/home/tester/sub")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // New file
+  await click(q("machine-fs-new-file"));
+  expect(q("machine-fs-name-dialog")).not.toBeNull();
+  await typeInto(q<HTMLInputElement>("machine-fs-name-input"), "new.txt");
+  await click(q("machine-fs-name-confirm"));
+  expect(callsOf(calls, "machine.create")[0]).toEqual({ type: "machine.create", side: "local", path: "/home/tester/new.txt", dir: false });
+
+  // New folder
+  await click(q("machine-fs-new-folder"));
+  await typeInto(q<HTMLInputElement>("machine-fs-name-input"), "newdir");
+  await click(q("machine-fs-name-confirm"));
+  expect(callsOf(calls, "machine.create")[1]).toEqual({ type: "machine.create", side: "local", path: "/home/tester/newdir", dir: true });
+
+  // Rename
+  await click(buttonNamed(contentsRow("/home/tester/a.txt")!, en("files.menu.rename")));
+  expect(q<HTMLInputElement>("machine-fs-name-input")!.value).toBe("a.txt");
+  await typeInto(q<HTMLInputElement>("machine-fs-name-input"), "b.txt");
+  await click(q("machine-fs-name-confirm"));
+  expect(callsOf(calls, "machine.rename")[0]).toEqual({ type: "machine.rename", side: "local", path: "/home/tester/a.txt", name: "b.txt", dir: "/home/tester" });
+
+  // Delete: dry run first, then the shared confirmation dialog, then the real delete.
+  await click(buttonNamed(contentsRow("/home/tester/a.txt")!, en("files.menu.delete")));
+  expect(callsOf(calls, "machine.delete")[0]).toEqual({ type: "machine.delete", side: "local", path: "/home/tester/a.txt", dryRun: true });
+  const dialog = q("machine-fs-delete-dialog")!;
+  expect(dialog).not.toBeNull();
+  expect(dialog.textContent).toContain("deleted for good");
+  expect(callsOf(calls, "machine.delete")).toHaveLength(1);
+
+  await click(q("machine-fs-delete-confirm"));
+  expect(callsOf(calls, "machine.delete")).toHaveLength(2);
+  expect(callsOf(calls, "machine.delete")[1]).toEqual({ type: "machine.delete", side: "local", path: "/home/tester/a.txt" });
+});
+
+it("8a. Trust loss fails closed: refresh keeps the current path, denies with a banner, and retry re-requests machine.info", async () => {
+  const hostLocal = machineInfo({ home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
+  const remote = machineInfo({
+    home: "/home/tester",
+    roots: ["/srv"],
+    wholeMachine: false,
+    homeUsable: false,
+    terminalUsable: false,
+    reason: "home_outside_roots",
+    syntheticRoots: false,
+  });
+  let info = hostLocal;
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home/tester": [dirEntry("/home/tester/sub")],
+    "/home/tester/sub": [fileEntry("/home/tester/sub/deep.txt")],
+    "/srv": [],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // Browse into /home/tester/sub while Host-local.
+  await click(contentsRow("/home/tester/sub")!.querySelector("button"));
+  expect(crumbTexts()).toEqual(["/", "home", "tester", "sub"]);
+
+  // The browser loses whole-machine trust: the Side is now Remote with roots ["/srv"].
+  info = remote;
+  const before = calls.length;
+  await click(q("machine-fs-refresh"));
+  const after = calls.slice(before);
+
+  // No silent redirect to HOME or a root: the retained path itself is re-validated/requested.
+  expect(after[0]).toEqual({ type: "machine.info", side: "local" });
+  expect(after).toContainEqual({ type: "machine.list", side: "local", path: "/home/tester/sub" });
+  expect(after).not.toContainEqual({ type: "machine.list", side: "local", path: "/home/tester" });
+  expect(after).not.toContainEqual({ type: "machine.list", side: "local", path: "/srv" });
+
+  // The retained path stays visible as the current location: the breadcrumb is not re-anchored under the
+  // surviving root /srv (e.g. ["/srv", "e", "tester", "sub"]).
+  expect(crumbTexts(), "denied breadcrumbs must describe the retained path /home/tester/sub, not the surviving root /srv").not.toContain("/srv");
+
+  // A denied banner with Retry is shown.
+  const banner = q("machine-fs-denied")!;
+  expect(banner).not.toBeNull();
+  expect(banner.getAttribute("role")).toBe("alert");
+  expect(banner.textContent).toMatch(/outside the allowed folders|Whole-machine access was lost/);
+  expect(q("machine-fs-denied-retry")).not.toBeNull();
+
+  // Trust returns; Retry re-requests machine.info and resumes the retained path.
+  info = hostLocal;
+  const infosBefore = callsOf(calls, "machine.info").length;
+  await click(q("machine-fs-denied-retry"));
+  expect(callsOf(calls, "machine.info").length).toBe(infosBefore + 1);
+  expect(q("machine-fs-denied")).toBeNull();
+  expect(crumbTexts()).toEqual(["/", "home", "tester", "sub"]);
+  expect(q("machine-fs-contents")!.textContent).toContain("deep.txt");
+});
+
+it("8b. Roots shrink on reactivation fails closed: the retained Remote path is kept and denied, not rewritten to a root", async () => {
+  const multi = machineInfo({
+    side: "ssh:box",
+    home: "/home/tester",
+    roots: ["/a", "/b"],
+    wholeMachine: false,
+    homeUsable: false,
+    terminalUsable: false,
+    reason: "home_outside_roots",
+    syntheticRoots: true,
+  });
+  const shrunk = machineInfo({
+    side: "ssh:box",
+    home: "/home/tester",
+    roots: ["/other"],
+    wholeMachine: false,
+    homeUsable: false,
+    terminalUsable: false,
+    reason: "home_outside_roots",
+    syntheticRoots: false,
+  });
+  let info = multi;
+  const listings = {
+    "/a": [dirEntry("/a/sub")],
+    "/a/sub": [fileEntry("/a/sub/x.txt")],
+    "/b": [],
+    "/other": [fileEntry("/other/y.txt")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "ssh:box", client, active: true });
+  await settle();
+
+  await click(contentsRow("/a")!.querySelector("button"));
+  await click(contentsRow("/a/sub")!.querySelector("button"));
+  expect(crumbTexts()).toEqual(["/a", "sub"]);
+
+  // Leave the page, shrink the Side's roots, and reactivate: the retained path is outside the new view.
+  view.props.active = false;
+  await settle();
+  info = shrunk;
+  const before = calls.length;
+  view.props.active = true;
+  await settle();
+  const after = calls.slice(before);
+
+  expect(after[0]).toEqual({ type: "machine.info", side: "ssh:box" });
+  expect(after).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a/sub" });
+  expect(after).not.toContainEqual({ type: "machine.list", side: "ssh:box", path: "/other" });
+  expect(after).not.toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
+  // The retained path stays the current location: the breadcrumb must not silently become the surviving root /other.
+  expect(crumbTexts(), "denied breadcrumbs must keep /a/sub, not the surviving root /other").not.toContain("/other");
+  expect(q("machine-fs-denied")).not.toBeNull();
+
+  // Retry re-requests machine.info; the path is still /a/sub, never rewritten to the surviving root.
+  const infosBefore = callsOf(calls, "machine.info").length;
+  await click(q("machine-fs-denied-retry"));
+  expect(callsOf(calls, "machine.info").length).toBe(infosBefore + 1);
+  expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a/sub" });
+  expect(calls).not.toContainEqual({ type: "machine.list", side: "ssh:box", path: "/other" });
+  expect(q("machine-fs-denied")).not.toBeNull();
+});
+
+it("9. Side selector: choosing another Side calls onSelectSide(id) and leaves this page's Side unchanged", async () => {
+  const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/home/tester"] });
+  const sides: SideInfo[] = [
+    { id: "local", label: "Local", state: "ready" },
+    { id: "ssh:box", label: "SSH box", state: "ready" },
+  ];
+  const { client, calls } = machineFake(serve(() => info, { "/": [dirEntry("/home")], "/home/tester": [] }));
+  const onSelectSide = vi.fn();
+  view = render(MachineFsPanel, { side: "local", client, active: true, sides, onSelectSide });
+  await settle();
+
+  const select = q<HTMLSelectElement>("machine-fs-side-select")!;
+  expect(select).not.toBeNull();
+  select.value = "ssh:box";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+
+  expect(onSelectSide).toHaveBeenCalledTimes(1);
+  expect(onSelectSide).toHaveBeenCalledWith("ssh:box");
+  // The page keeps its own identity: no request switched to the other Side and the DOM still says local.
+  expect(q("machine-fs")!.getAttribute("data-side")).toBe("local");
+  expect(calls.every((m) => m.side === "local")).toBe(true);
+});

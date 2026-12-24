@@ -6,6 +6,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";
+import { editorKey } from "@web/pane-ref.ts";
 import FilesPanel from "./files-panel.svelte";
 import FileTab from "./files-panel-file-tab.svelte";
 
@@ -34,6 +35,8 @@ function setup() {
   return { client, store, el, request };
 }
 const q = (el: Element, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+// Tabs are keyed by editor key (`editorKey(side, path)`); these fixtures are on the local Side.
+const k = (path: string) => editorKey("local", path);
 
 it("an item tab is not an editor tab of Files, in the panel or the dialog; Files' other tabs show", async () => {
   const { client, store, el } = setup();
@@ -110,8 +113,8 @@ it("FileTab reads the file when the store has none (reload), shows its editor an
   const onMoveToFiles = vi.fn();
   root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: onMoveToFiles, onFocusTab: () => {} }); await settle();
   expect(request).toHaveBeenCalledWith({ type: "fs.read", path: "/p/a.ts" });
-  expect(store.get().tabs["/p/a.ts"]).toMatchObject({ item: true });
-  expect(store.get().tabs["/p/a.ts"]!.preview).toBeUndefined();
+  expect(store.get().tabs[k("/p/a.ts")]).toMatchObject({ item: true });
+  expect(store.get().tabs[k("/p/a.ts")]!.preview).toBeUndefined();
   expect(q(el, "code-editor")).not.toBeNull();
   q(el, "file-tab-to-files")!.click(); await settle();
   expect(onMoveToFiles).toHaveBeenCalledWith("/p/a.ts");
@@ -139,7 +142,7 @@ it("a file that cannot be read shows the read error in its FileTab instead of an
   const s2 = createEditorStore(() => c2);
   root!.render(FileTab, { store: s2, client: c2, path: "/p/gone.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
   expect(q(el, "file-tab-loading")!.textContent).toBe("No such file");
-  expect(s2.get().tabs["/p/gone.ts"]).toBeUndefined();
+  expect(s2.get().tabs[k("/p/gone.ts")]).toBeUndefined();
 });
 
 it("revealPath reveals once and tells the app (onRevealed) so a later mount does not reveal it again", async () => {
@@ -156,14 +159,14 @@ it("a FileTab whose store tab is a Files tab again (Reopen after Move to Files) 
   const { client, store } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
   root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
-  expect(store.get().tabs["/p/a.ts"]!.item).toBe(true);
+  expect(store.get().tabs[k("/p/a.ts")]!.item).toBe(true);
 });
 
 it("a file tab restored with a saved draft shows the draft, dirty, and does not re-read it clean (GH-366)", async () => {
   const { client, el, request } = setup();
-  const store = createEditorStore(() => client, { load: () => ({ tabs: [{ path: "/p/a.ts", item: true }], recent: [], drafts: { "/p/a.ts": { draft: "mine", mtime: 1 } } }), write: () => {} });
+  const store = createEditorStore(() => client, { load: () => ({ tabs: [{ path: "/p/a.ts", side: "local", item: true }], recent: [], drafts: { [k("/p/a.ts")]: { draft: "mine", mtime: 1 } } }), write: () => {} });
   root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
-  expect(store.get().tabs["/p/a.ts"]).toMatchObject({ disk: "a", draft: "mine", item: true });
+  expect(store.get().tabs[k("/p/a.ts")]).toMatchObject({ disk: "a", draft: "mine", item: true });
   expect(el.textContent).toContain("mine");
   expect(request.mock.calls.filter(([m]) => m.type === "fs.read")).toHaveLength(1);
 });
@@ -211,17 +214,17 @@ it("an HTML file tab has Source and Preview (Source by default); only .html/.htm
   expect(el.querySelector("iframe")).toBeNull();
   await draw("/p/a.html");
   expect(pressed("html-view-preview")).toBe("true");
-  expect(store.get().tabs["/p/a.html"]?.htmlView).toBe("preview");
-  expect(store.get().tabs["/p/b.htm"]?.htmlView).toBeUndefined();
+  expect(store.get().tabs[k("/p/a.html")]?.htmlView).toBe("preview");
+  expect(store.get().tabs[k("/p/b.htm")]?.htmlView).toBeUndefined();
 });
 
 it("the HTML preview shows the saved file: an unsaved edit is said so (GH-1020)", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.html", { cwd: "/p", preview: false, item: true });
-  store.setHtmlView("/p/a.html", "preview");
+  store.setHtmlView(k("/p/a.html"), "preview");
   root!.render(FileTab, { store: store, client: client, path: "/p/a.html", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
   expect(el.textContent).not.toContain("Preview shows the saved file");
-  await store.update("/p/a.html", (t) => ({ ...t, draft: "<p>edited</p>" })); await settle();
+  await store.update(k("/p/a.html"), (t) => ({ ...t, draft: "<p>edited</p>" })); await settle();
   expect(el.textContent).toContain("Preview shows the saved file. Save to see your edits.");
 });
 
@@ -232,7 +235,7 @@ it("a standalone FileTab (GH-1112): no session actions, a read-only editor with 
   expect(q(el, "file-tab-to-files")).toBeNull();
   expect(q(el, "editor-read-only")?.textContent).toBe("Read-only");
   expect(q(el, "editor-save")).toBeNull();
-  expect(store.get().tabs["/o/x.ts"]?.readOnly).toBe(true);
+  expect(store.get().tabs[k("/o/x.ts")]?.readOnly).toBe(true);
   expect(EditorView.findFromDOM(el.querySelector<HTMLElement>(".cm-editor")!)!.state.readOnly).toBe(true);
   expect(el.querySelector("[data-testid=file-path-header] nav")?.getAttribute("title")).toBe("/o/x.ts");
   expect(el.querySelector("[data-testid=file-path-header] button")).toBeNull();

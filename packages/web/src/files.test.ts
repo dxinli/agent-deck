@@ -1,11 +1,14 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
+import { LOCAL_SIDE } from "@claude-ui/protocol";
 import { inDir } from "./paths.ts";
 import { docText, lineBreaks, replaceDoc, selectionMention, selectionQuote } from "./editor-doc.ts";
-import { goneTab, restoredTab, mediaKind, pin, placeTab, readFailure, type Tab, diskChanged, isDirty, opened, reload, saveBase, saved, fileMention, entryMention, moveTabs, dropTabs, movedPath } from "./files.ts";
+import { editorKey, editorKeyParts } from "./pane-ref.ts";
+import { goneTab, restoredTab, mediaKind, pin, placeTab, readFailure, type Tab, tabsForSide, diskChanged, isDirty, opened, reload, saveBase, saved, fileMention, entryMention, moveTabs, dropTabs, movedPath } from "./files.ts";
 
 const tab = opened("/p/a.ts", { content: "one", mtime: 1 });
+const key = (path: string, side = LOCAL_SIDE) => editorKey(side, path);
 
 describe("editor tab", () => {
   it("is dirty while the draft differs from the disk version", () => {
@@ -137,24 +140,27 @@ describe("media", () => {
 });
 
 describe("placeTab", () => {
-  const tab = (path: string, preview?: boolean): Tab => ({ path, disk: "", draft: "", mtime: 1, ...(preview && { preview }) });
-  const scope = (p: string) => inDir(p, "/p");
-  const set = (...ts: Tab[]) => Object.fromEntries(ts.map((t) => [t.path, t]));
+  const tab = (path: string, preview?: boolean): Tab => ({ ...opened(path, { content: "", mtime: 1 }), ...(preview && { preview }) });
+  const scope = (k: string) => {
+    const p = editorKeyParts(k);
+    return !!p && p.side === LOCAL_SIDE && inDir(p.path, "/p");
+  };
+  const set = (...ts: Tab[]) => Object.fromEntries(ts.map((t) => [key(t.path, t.side), t]));
 
   it("a preview open replaces the previous preview tab at its position", () => {
     const tabs = set(tab("/p/a.ts"), tab("/p/b.ts", true), tab("/p/c.ts"));
     const next = placeTab(tabs, tab("/p/d.ts"), true, scope);
-    expect(Object.keys(next)).toEqual(["/p/a.ts", "/p/d.ts", "/p/c.ts"]);
-    expect(next["/p/d.ts"]!.preview).toBe(true);
-    expect(Object.keys(placeTab(set(tab("/p/a.ts")), tab("/p/d.ts"), true, scope))).toEqual(["/p/a.ts", "/p/d.ts"]);
+    expect(Object.keys(next)).toEqual([key("/p/a.ts"), key("/p/d.ts"), key("/p/c.ts")]);
+    expect(next[key("/p/d.ts")]!.preview).toBe(true);
+    expect(Object.keys(placeTab(set(tab("/p/a.ts")), tab("/p/d.ts"), true, scope))).toEqual([key("/p/a.ts"), key("/p/d.ts")]);
   });
 
   it("a pinned open adds a regular tab and keeps the preview; on an open preview tab it pins it; a preview open of an open tab changes nothing", () => {
     const tabs = set(tab("/p/b.ts", true));
     const added = placeTab(tabs, tab("/p/d.ts"), false, scope);
-    expect(added["/p/d.ts"]!.preview).toBeUndefined();
-    expect(added["/p/b.ts"]!.preview).toBe(true);
-    expect(placeTab(tabs, tab("/p/b.ts"), false, scope)["/p/b.ts"]!.preview).toBeUndefined();
+    expect(added[key("/p/d.ts")]!.preview).toBeUndefined();
+    expect(added[key("/p/b.ts")]!.preview).toBe(true);
+    expect(placeTab(tabs, tab("/p/b.ts"), false, scope)[key("/p/b.ts")]!.preview).toBeUndefined();
     expect(placeTab(tabs, tab("/p/b.ts"), true, scope)).toBe(tabs);
     expect(pin(tab("/p/x.ts"))).toEqual(tab("/p/x.ts"));
   });
@@ -162,8 +168,15 @@ describe("placeTab", () => {
   it("a preview tab outside the scope is left alone", () => {
     const tabs = set(tab("/q/b.ts", true));
     const next = placeTab(tabs, tab("/p/d.ts"), true, scope);
-    expect(Object.keys(next)).toEqual(["/q/b.ts", "/p/d.ts"]);
-    expect(next["/q/b.ts"]!.preview).toBe(true);
+    expect(Object.keys(next)).toEqual([key("/q/b.ts"), key("/p/d.ts")]);
+    expect(next[key("/q/b.ts")]!.preview).toBe(true);
+  });
+
+  it("tabs on another Side are outside the preview scope even with the same absolute path", () => {
+    const other = opened("/p/b.ts", { content: "b", mtime: 1 }, "wsl:Ubuntu");
+    const tabs = { [key(other.path, other.side)]: other };
+    const next = placeTab(tabs, tab("/p/d.ts"), true, scope);
+    expect(Object.keys(next)).toEqual([key("/p/b.ts", "wsl:Ubuntu"), key("/p/d.ts")]);
   });
 });
 
@@ -177,22 +190,37 @@ describe("fileMention (GH-360)", () => {
 
 describe("moveTabs and dropTabs (GH-360)", () => {
   const t = (path: string, draft?: string): Tab => ({ ...opened(path, { content: "one", mtime: 1 }), ...(draft !== undefined && { draft }) });
-  const tabs = { "/p/a.ts": t("/p/a.ts", "edited"), "/p/src/b.ts": t("/p/src/b.ts"), "/p/src2/c.ts": t("/p/src2/c.ts") };
+  const tabs = { [key("/p/a.ts")]: t("/p/a.ts", "edited"), [key("/p/src/b.ts")]: t("/p/src/b.ts"), [key("/p/src2/c.ts")]: t("/p/src2/c.ts") };
   it("moveTabs renames a file tab keeping its draft and order", () => {
-    const m = moveTabs(tabs, "/p/a.ts", "/p/z.ts");
-    expect(Object.keys(m)).toEqual(["/p/z.ts", "/p/src/b.ts", "/p/src2/c.ts"]);
-    expect(m["/p/z.ts"]).toMatchObject({ path: "/p/z.ts", draft: "edited" });
+    const m = moveTabs(tabs, LOCAL_SIDE, "/p/a.ts", "/p/z.ts");
+    expect(Object.keys(m)).toEqual([key("/p/z.ts"), key("/p/src/b.ts"), key("/p/src2/c.ts")]);
+    expect(m[key("/p/z.ts")]).toMatchObject({ path: "/p/z.ts", draft: "edited" });
   });
   it("moveTabs moves every tab below a renamed folder, not a sibling with the same prefix", () => {
-    const m = moveTabs(tabs, "/p/src", "/p/lib");
-    expect(Object.keys(m)).toEqual(["/p/a.ts", "/p/lib/b.ts", "/p/src2/c.ts"]);
-    expect(m["/p/lib/b.ts"]!.path).toBe("/p/lib/b.ts");
-    expect(movedPath("/p/src/b.ts", "/p/src", "/p/lib")).toBe("/p/lib/b.ts");
-    expect(movedPath("/p/src2/c.ts", "/p/src", "/p/lib")).toBe("/p/src2/c.ts");
+    const m = moveTabs(tabs, LOCAL_SIDE, "/p/src", "/p/lib");
+    expect(Object.keys(m)).toEqual([key("/p/a.ts"), key("/p/lib/b.ts"), key("/p/src2/c.ts")]);
+    expect(m[key("/p/lib/b.ts")]!.path).toBe("/p/lib/b.ts");
+    expect(movedPath(key("/p/src/b.ts"), LOCAL_SIDE, "/p/src", "/p/lib")).toBe(key("/p/lib/b.ts"));
+    expect(movedPath(key("/p/src2/c.ts"), LOCAL_SIDE, "/p/src", "/p/lib")).toBe(key("/p/src2/c.ts"));
   });
   it("dropTabs closes clean tabs below the path and keeps a tab with unsaved edits", () => {
-    expect(Object.keys(dropTabs(tabs, "/p/src"))).toEqual(["/p/a.ts", "/p/src2/c.ts"]);
-    expect(Object.keys(dropTabs(tabs, "/p/a.ts"))).toEqual(["/p/a.ts", "/p/src/b.ts", "/p/src2/c.ts"]);
+    expect(Object.keys(dropTabs(tabs, LOCAL_SIDE, "/p/src"))).toEqual([key("/p/a.ts"), key("/p/src2/c.ts")]);
+    expect(Object.keys(dropTabs(tabs, LOCAL_SIDE, "/p/a.ts"))).toEqual([key("/p/a.ts"), key("/p/src/b.ts"), key("/p/src2/c.ts")]);
+  });
+  it("move and delete on one Side leave the same paths on another Side alone", () => {
+    const other = opened("/p/src/b.ts", { content: "other", mtime: 1 }, "wsl:Ubuntu");
+    const both = { ...tabs, [key(other.path, other.side)]: other };
+    const moved = moveTabs(both, LOCAL_SIDE, "/p/src", "/p/lib");
+    expect(moved[key("/p/src/b.ts", "wsl:Ubuntu")]).toBe(other);
+    expect(moved[key("/p/lib/b.ts")]).toBeDefined();
+    expect(dropTabs(both, LOCAL_SIDE, "/p/src")[key("/p/src/b.ts", "wsl:Ubuntu")]).toBe(other);
+    expect(movedPath(key("/p/src/b.ts", "wsl:Ubuntu"), LOCAL_SIDE, "/p/src", "/p/lib")).toBe(key("/p/src/b.ts", "wsl:Ubuntu"));
+  });
+  it("tabsForSide lists every opened tab of one Side in tab order", () => {
+    const other = opened("/other/x.ts", { content: "x", mtime: 1 }, "wsl:Ubuntu");
+    const m = { ...tabs, [key(other.path, other.side)]: other };
+    expect(tabsForSide(m, LOCAL_SIDE).map(({ tab }) => tab.path)).toEqual(["/p/a.ts", "/p/src/b.ts", "/p/src2/c.ts"]);
+    expect(tabsForSide(m, "wsl:Ubuntu").map(({ key: k }) => k)).toEqual([key("/other/x.ts", "wsl:Ubuntu")]);
   });
 });
 

@@ -75,7 +75,7 @@ afterEach(() => {
 });
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 
-type Req = { type: string; cwd?: string; skip?: number; hash?: string; path?: string; text?: string; ref?: string };
+type Req = { type: string; cwd?: string; skip?: number; hash?: string; path?: string | null; text?: string; ref?: string };
 let fetchReply: () => Promise<unknown> = async () => ({ remote: { output: "", refs: null } });
 const MAIN_ARGV = "refs/heads/main:refs/heads/main";
 const infoMain = (o: Partial<GitBranchInfo> = {}): GitBranchInfo => ({

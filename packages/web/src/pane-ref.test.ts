@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { artifactRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, splittable } from "./pane-ref.ts";
+import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef, splittable } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -80,12 +80,37 @@ describe("GH-399 file refs", () => {
     expect(isStandalone(`file:${U}:/p/a.ts`)).toBe(false);
     expect(isStandalone(`plan:${U}`)).toBe(false);
   });
-  it("identity is the path, whatever the owner; paneTabFor finds the open file tab", () => {
+  it("identity is Side + normalized path; paneTabFor finds the open file tab on the same Side only", () => {
     const cwd = () => "/p";
-    expect(identityOf(`file:${U}:/p/a.ts`, cwd)).toBe("file@/p/a.ts");
-    expect(identityOf(`file:${V}:/p/a.ts`, cwd)).toBe("file@/p/a.ts");
+    expect(identityOf(`file:${U}:/p/a.ts`, cwd)).toBe(editorKey("local", "/p/a.ts"));
+    expect(identityOf(`file:${V}:/p/a.ts`, cwd)).toBe(editorKey("local", "/p/a.ts"));
+    expect(identityOf(`file:${U}:/p/a.ts`, cwd, () => "wsl:Ubuntu")).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
     expect(paneTabFor([`file:${U}:/p/a.ts`], "file", V, cwd, "/p/a.ts")).toBe(`file:${U}:/p/a.ts`);
     expect(paneTabFor([`file:${U}:/p/a.ts`], "file", V, cwd, "/p/b.ts")).toBe(`file:${V}:/p/b.ts`);
+    // The same absolute path on another Side is a different editor tab.
+    expect(identityOf(`file:${U}:/p/a.ts`, cwd, () => "wsl:Ubuntu")).not.toBe(identityOf(`file:${U}:/p/a.ts`, cwd));
+    expect(paneTabFor(["file:@wsl%3AUbuntu:/p/a.ts"], "file", V, cwd, "/p/a.ts", undefined, () => "local")).toBe(`file:${V}:/p/a.ts`);
+    expect(paneTabFor(["file:@wsl%3AUbuntu:/p/a.ts", `file:${U}:/p/a.ts`], "file", V, cwd, "/p/a.ts", undefined, () => "local")).toBe(`file:${U}:/p/a.ts`);
+    expect(identityOf(`file:@wsl%3AUbuntu:/p/a.ts`, cwd)).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
+  });
+  it("editorKey normalizes the path and keeps the Side encoded; editorKeyParts reverses it", () => {
+    expect(editorKey("local", "/p//a.ts")).toBe("file@local:/p/a.ts");
+    expect(editorKey("wsl:Ubuntu", "/p/a.ts")).toBe("file@wsl%3AUbuntu:/p/a.ts");
+    expect(editorKeyParts("file@wsl%3AUbuntu:/p/a.ts")).toEqual({ side: "wsl:Ubuntu", path: "/p/a.ts" });
+    expect(editorKeyParts("file@local:/p/a.ts")).toEqual({ side: "local", path: "/p/a.ts" });
+    expect(editorKeyParts("plan:0f8e7d6c-1234-4abc-8def-0123456789ab")).toBeUndefined();
+    expect(editorKeyParts("file@%zz:/p/a.ts")).toBeUndefined();
+  });
+  it("standalone file tabs keep their Side; Filesystem and HOME Terminal are one per Side", () => {
+    expect(identityOf("file:@wsl%3AUbuntu:/p/a.ts", () => "/p")).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
+    expect(identityOf(filesystemRef("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
+    expect(identityOf(homeTerminalRef("wsl:Ubuntu"), () => undefined)).toBe(homeTerminalRef("wsl:Ubuntu"));
+    expect(sideOfRef(filesystemRef("wsl:Ubuntu"))).toBe("wsl:Ubuntu");
+    expect(sideOfRef(homeTerminalRef("local"))).toBe("local");
+    expect(isStandalone(filesystemRef("local"))).toBe(true);
+    expect(isStandalone(homeTerminalRef("local"))).toBe(true);
+    expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("local"), () => undefined)).toBe(filesystemRef("local"));
+    expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
   });
   it("file tabs are splittable items with the label File", () => {
     expect(splittable(`file:${U}:/p/a.ts`)).toBe(true);
