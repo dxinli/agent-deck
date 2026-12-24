@@ -12,7 +12,7 @@
   import { untrack } from "svelte";
   import type { connect } from "@web/client.ts";
   import { enabledAddons } from "@web/addons.ts";
-  import { CONTEXT, SAMPLE, FILES, idle, failed, LIST, PLAN_WINDOWS, PROJECT, permission, question, running, waiting, tools, TABS } from "@web/addon-preview-data.ts";
+  import { CONTEXT, SAMPLE, FILES, idle, failed, LIST, PROJECT, permission, question, running, waiting, tools, TABS } from "@web/addon-preview-data.ts";
   import { emptySaved } from "@web/editor-persist.ts";
   import { createEditorStore } from "@web/editor-store.ts";
   import type { Key } from "@web/i18n.ts";
@@ -200,16 +200,6 @@
     </Section>
 
     <Section id="overlays" name="addonPreview.overlays" field="addonPreview.overlaysHint">
-      <Sample name="addonPreview.plan" state="data-level=ok|warning|limit">
-        <ul class="flex flex-col gap-3 rounded-2xl border bg-popover p-3 text-popover-foreground">
-          {#each PLAN_WINDOWS as w (w.kind)}
-            <li class="flex items-center justify-between gap-2 text-sm">
-              <span>{w.label}</span>
-              <span class="text-muted-foreground">{w.percent}%</span>
-            </li>
-          {/each}
-        </ul>
-      </Sample>
       <Sample name="addonPreview.context">
         <div class="rounded-2xl border bg-popover p-3 text-popover-foreground text-sm">
           <p class="text-muted-foreground text-xs">{`${CONTEXT.totalTokens} / ${CONTEXT.maxTokens} · ${CONTEXT.percentage}%`}</p>

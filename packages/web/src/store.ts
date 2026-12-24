@@ -1,5 +1,5 @@
 // Per-session client store keyed by part id; events apply idempotently by seq.
-import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@agent-deck/protocol";
+import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type ContextUsage, type Cursor, type Event, type Part, type PosPart, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@agent-deck/protocol";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
 type SubscribeResult = { logEpoch: string; seq: number; session: unknown; snapshot?: Snapshot; planDirs?: string[] };
@@ -15,36 +15,11 @@ export type SessionView = {
   state: SessionState;
   /** Seq of the last "needs input" or "finished" (idle or error after work): what makes a session unread. 0 = none. */
   attentionSeq: number;
-  /** Model, mode and effort: from the subscribe reply, then from later session_model / _permission_mode / _effort parts. */
-  model?: string;
-  permissionMode?: PermissionMode;
-  effort?: Effort;
-  /** OpenCode: the agent prompts run as (session_agent), and the primary agents to choose from (`agents` part). */
-  agent?: string;
-  agents?: AgentInfo[];
-  /** OpenCode subagents for the prompt box's `@` picker (not in the chooser). */
-  subagents?: AgentInfo[];
-  /** OpenCode did not answer the agent list: the chooser offers a retry. */
-  agentsFailed?: boolean;
-  /** Seq of the subscribe reply: replayed changes up to it are older than the reply's values. */
-  settingsSeq: number;
   commands: SlashCommand[];
   /** Latest context_usage; undefined until the daemon reports it. */
   contextUsage?: ContextUsage;
   /** A terminal CLI turn runs in this session (external_turn): the prompt box sends nothing until it ends. */
   externalTurn?: boolean;
-  /** A quick compact in place runs in this session (quick_compact), started from any tab: the prompt box queues messages until it ends. */
-  compacting?: boolean;
-  /** A continue is scheduled at this time (ms) after a usage limit (auto_continue); undefined = none. */
-  continueAt?: number;
-  /** The last turn ended at the usage limit (limit_stop), with or without a scheduled continue; undefined = none. */
-  limitStop?: { resetsAt?: number };
-  /** OpenCode is retrying the model call (model_retry); undefined = not. */
-  retry?: { attempt: number; message: string; next?: number };
-  /** "Next for you": the predicted next prompt after the last turn (prompt_suggestion); undefined = none. */
-  suggestion?: string;
-  /** Queued messages (prompt_queue) the daemon sends when the session is idle; undefined = none. */
-  queue?: { items: QueuedPrompt[]; held?: { reason: "usage_limit" | "not_live"; until?: number } };
   /** Idle, but a background task of the session's own query still runs (session_state `working`). */
   working?: boolean;
   /** Latest todo list (todo_update) of the live turn; cleared on idle, error and rewind. */
@@ -72,7 +47,7 @@ export type SessionView = {
   stale?: boolean;
 };
 
-export const emptySession = (): SessionView => ({ lastSeq: 0, settingsSeq: 0, state: "idle", attentionSeq: 0, commands: [], todos: [], lastTodos: [], order: [], parts: new Map(), aux: [] });
+export const emptySession = (): SessionView => ({ lastSeq: 0, state: "idle", attentionSeq: 0, commands: [], todos: [], lastTodos: [], order: [], parts: new Map(), aux: [] });
 
 /** A bash mode command of this session still runs: the prompt box shows Stop, Esc kills it. */
 export const bashRunning = (s: SessionView) => [...s.parts.values()].some((p) => p.type === "bash" && p.status === "running" && !p.shell);
@@ -88,19 +63,6 @@ export function askingDetached(s: SessionView): boolean {
 /** The state tabs, sidebar and header show: an idle session in which a terminal CLI turn or background work runs shows running. */
 export const shownState = (s: SessionView | undefined) => ((s?.externalTurn || s?.working) && s.state === "idle" ? "running" : s?.state);
 
-/**
- * Quick compact gate of a session: "turn" while a turn runs or waits for input (the digest would miss it); when idle but a background task of the session still runs:
- * "task" for an Engine that compacts in place but ends the tasks (`inPlace` without `keepsTasks`: the Claude CLI stops), nothing for one whose tasks survive the compact
- * in place (`keepsTasks`: they keep reporting to the same session), "background" for one that makes a new session (that task keeps reporting here: the caller confirms);
- * undefined otherwise. "turn" and "task" disable Quick compact. `listState` covers a session with no view yet.
- */
-export type QuickCompactGate = "turn" | "task" | "background";
-export function quickCompactGate(s: SessionView | undefined, listState?: string, inPlace?: boolean, keepsTasks?: boolean): QuickCompactGate | undefined {
-  const state = s?.state ?? listState;
-  if (state === "running" || state === "needs_input" || s?.externalTurn) return "turn";
-  if (!s?.working) return undefined;
-  return inPlace ? (keepsTasks ? undefined : "task") : "background";
-}
 /** What tabs, sidebar and header show: `shownState`, but needs_input while a detached question waits (the state itself stays idle: the coordinator can take notices). Display only. */
 export const tabState = (s: SessionView | undefined) => (s && shownState(s) === "idle" && askingDetached(s) ? ("needs_input" as const) : shownState(s));
 
@@ -132,13 +94,6 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     const todos = part.state === "idle" ? [] : s.todos;
     return { ...s, lastSeq: e.seq, state: part.state, working: !!part.working, attentionSeq: attention ? e.seq : s.attentionSeq, todos };
   }
-  if ((part.type === "session_model" || part.type === "session_permission_mode" || part.type === "session_effort" || part.type === "session_agent") && e.seq <= s.settingsSeq)
-    return { ...s, lastSeq: e.seq };
-  if (part.type === "session_model") return { ...s, lastSeq: e.seq, model: part.model };
-  if (part.type === "session_permission_mode") return { ...s, lastSeq: e.seq, permissionMode: part.mode };
-  if (part.type === "session_effort") return { ...s, lastSeq: e.seq, effort: part.effort };
-  if (part.type === "session_agent") return { ...s, lastSeq: e.seq, agent: part.agent };
-  if (part.type === "agents") return { ...s, lastSeq: e.seq, agents: part.agents, subagents: part.subagents ?? [], agentsFailed: !!part.failed };
   if (part.type === "commands") return { ...s, lastSeq: e.seq, commands: part.commands };
   if (part.type === "context_usage") return { ...s, lastSeq: e.seq, contextUsage: part.usage };
   if (part.type === "rewind") {
@@ -157,12 +112,6 @@ export function applyEvent(s: SessionView, e: Event): SessionView {
     return { ...s, lastSeq: e.seq, order: s.order.filter((id) => !gone.has(id)), parts, aux: s.aux.filter((a) => !gone.has(a.part.id)), boundaries: [] };
   }
   if (part.type === "external_turn") return { ...s, lastSeq: e.seq, externalTurn: part.running };
-  if (part.type === "quick_compact") return { ...s, lastSeq: e.seq, compacting: part.running };
-  if (part.type === "prompt_queue") return { ...s, lastSeq: e.seq, queue: part.items.length ? { items: part.items, ...(part.held && { held: part.held }) } : undefined };
-  if (part.type === "auto_continue") return { ...s, lastSeq: e.seq, continueAt: part.at ?? undefined };
-  if (part.type === "limit_stop") return { ...s, lastSeq: e.seq, limitStop: part.stopped ? { ...(part.resetsAt && { resetsAt: part.resetsAt }) } : undefined };
-  if (part.type === "model_retry") return { ...s, lastSeq: e.seq, retry: part.retry ?? undefined };
-  if (part.type === "prompt_suggestion") return { ...s, lastSeq: e.seq, suggestion: part.text ?? undefined };
   // Not rendered: App moves a tab that shows the session live.
   if (part.type === "session_cleared") return { ...s, lastSeq: e.seq };
   if (part.type === "todo_update") return { ...s, lastSeq: e.seq, todos: part.items, lastTodos: part.items };
@@ -286,7 +235,6 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, snapshot: wire }:
     return {
       ...v,
       lastSeq: seq,
-      settingsSeq: seq,
       attentionSeq: snapshot.attentionSeq,
       order: page.parts.map((p: Part) => p.id),
       parts: new Map(page.parts.map((p: Part) => [p.id, p])),
@@ -297,8 +245,7 @@ export function withSubscribe(s: SessionView, { logEpoch, seq, snapshot: wire }:
       stale: false,
     };
   }
-  const view = s.logEpoch === logEpoch ? s : { ...emptySession(), logEpoch };
-  return { ...view, settingsSeq: seq };
+  return s.logEpoch === logEpoch ? s : { ...emptySession(), logEpoch };
 }
 
 /**

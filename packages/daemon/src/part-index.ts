@@ -59,7 +59,7 @@ export class PartIndex {
     return undefined;
   }
 
-  /** Latest session_state, commands, context_usage, external_turn, auto_continue, limit_stop, model_retry and todo_update events, by seq. */
+  /** Latest session_state, commands, context_usage, external_turn and todo_update events, by seq. */
   heads(): Event[] {
     return [...this.headEvents.values()].sort((a, b) => a.seq - b.seq);
   }

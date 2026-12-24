@@ -1,6 +1,6 @@
 // Sample data of the addon preview page (addon-preview.tsx): fixtures only, nothing here talks to a daemon.
 // The views are built with the store's own `applyEvent`, so the real components read them like a live session.
-import { CLI_CAPABILITY_KEYS, type CliCapabilities, type ContextUsage, type Part, type PlanWindow, type SessionInfo, type SessionListItem, type SessionState } from "@agent-deck/protocol";
+import { CLI_CAPABILITY_KEYS, type CliCapabilities, type ContextUsage, type Part, type SessionInfo, type SessionListItem, type SessionState } from "@agent-deck/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { NEW_TAB } from "./tabs.ts";
 
@@ -86,12 +86,6 @@ export const LIST: SessionListItem[] = [
   item("s-need", "Add a sign-out button", "needs_input", 4),
   item("s-idle", "Fix the date format", "idle", 40),
   item("s-old", "Migrate the build script", "exited", 90),
-];
-
-export const PLAN_WINDOWS: PlanWindow[] = [
-  { kind: "session", label: "Session", percent: 32, resetsAt: NOW + 2 * 3_600_000, severity: "normal", active: true },
-  { kind: "weekly_all", label: "Weekly", percent: 84, resetsAt: NOW + 3 * 86_400_000, severity: "warning", active: false },
-  { kind: "weekly_scoped", label: "Opus weekly", percent: 100, resetsAt: NOW + 4 * 86_400_000, severity: "critical", active: false },
 ];
 
 /** The tab strip: new, running, needs input, unread, idle (the active one). */

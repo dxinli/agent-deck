@@ -2,19 +2,8 @@
 // Every part has an `id`; the client store is keyed by it and replaces a part on update.
 import type { PermissionUpdate } from "./transcript.ts";
 
-/** How a session asks before a tool runs; the modes an Engine offers are in `EngineCapabilities.permissionModes`. */
-/** `config` (OpenCode only): no rules of agent-deck's own; OpenCode's permission config and the agent decide. */
-export type PermissionMode = "config" | "default" | "acceptEdits" | "bypassPermissions" | "plan" | "dontAsk" | "auto";
-/** Thinking effort levels a model can offer. */
-export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
 /** Claude's rule shape (inside `permission_request.suggestions`); stays the SDK type until another Engine maps its rules. */
 export type { PermissionUpdate };
-
-/** A primary agent of an Engine with `agents` (OpenCode): what the agent chooser lists. */
-export type AgentInfo = { name: string; description?: string };
-
-/** Thinking effort; "default" = the model's default (no `effort` option). */
-export type Effort = EffortLevel | "default";
 
 /** Unified Session state (TUI-only, ADR-0011): TUI hook/process state or an external conversation's holder state; `exited` when no process runs. */
 export type SessionState = "running" | "needs_input" | "idle" | "exited";
@@ -70,20 +59,6 @@ export type TokenUsage = {
  */
 export type ContextTokenBreakdown = { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; reasoningTokens?: number };
 export type ContextUsage = { totalTokens: number; maxTokens: number; percentage: number; categories: { name: string; tokens: number; kind: "used" | "free" | "buffer" }[]; breakdown?: ContextTokenBreakdown };
-
-/**
- * One Claude Code `/usage` plan window as the server sends it (`kind` e.g. session, weekly_all, weekly_scoped; `label` made from kind and scope).
- * `percent` 0-100; `resetsAt` ms; `severity` the server's grade (normal, warning, critical); `active` the server's headline window.
- */
-export type PlanWindow = { kind: string; label: string; percent: number; resetsAt: number | null; severity: string; active: boolean };
-/**
- * Claude subscription limits, account-wide. `plan`: subscription type (pro, max, team, enterprise).
- * `status`: last `rate_limit_event`; allowed_warning = near a limit, rejected = a limit is hit, until `statusResetsAt` (ms).
- * `statusLimit`: label of the window that status is about (e.g. "Current week (Opus)"), when the event names it.
- * `auth`: "oauth_token" when the Daemon's Claude login is CLAUDE_CODE_OAUTH_TOKEN (claude setup-token, inference-only scope): the CLI
- * cannot read plan usage, so `windows` are the session and week windows of the last rate_limit_event, empty before one.
- */
-export type PlanUsage = { plan: string | null; windows: PlanWindow[]; status: "allowed" | "allowed_warning" | "rejected"; statusResetsAt?: number; statusLimit?: string; auth?: "oauth_token"; /** Name of the active Claude account ("CLI login" for the CLI login); absent for Default. */ account?: string };
 
 /** A slash command or skill; invoked by sending `/name args` as prompt text. */
 export type SlashCommand = { name: string; description: string; argumentHint: string; aliases?: string[] };
@@ -171,16 +146,6 @@ export type Part = { parentId?: string } & (
     }
   /** `working`: only with `idle`; a background task (subagent run, background shell) of the session's own query still runs (Session.working()). */
   | { type: "session_state"; id: string; state: SessionState; working?: true; /** The idle that ends a keep-warm tick turn (the daemon's own): it makes no session unread and no finished notification. */ keepWarm?: true }
-  /** Model switched with session.setModel. `model` is a `ModelInfo.value`; "default" = the SDK default. */
-  | { type: "session_model"; id: string; model: string }
-  /** Permission mode changed: by session.setPermissionMode, or by the CLI (plan approved, "all edits this session"). */
-  | { type: "session_permission_mode"; id: string; mode: PermissionMode }
-  /** Effort changed with session.setEffort. */
-  | { type: "session_effort"; id: string; effort: Effort }
-  /** The agent prompts run as changed (Engines with `agents`): session.setAgent, or the user's choice in the Engine's own UI. */
-  | { type: "session_agent"; id: "session_agent"; agent: string }
-  /** The primary agents to choose from (Engines with `agents`), read at begin and every resync. */
-  | { type: "agents"; id: "agents"; agents: AgentInfo[]; /** Subagents (mode subagent or all, not hidden) the prompt box offers for an `@` mention (OpenCode); the chooser does not list them. */ subagents?: AgentInfo[]; /** OpenCode did not answer: the list is empty for now; the web offers a retry. */ failed?: true }
   | { type: "commands"; id: "commands"; commands: SlashCommand[] }
   /** `costUsd`: this turn's cost; absent when unknown (first turn after a daemon restart). */
   | { type: "turn_result"; id: string; durationMs: number; costUsd?: number; usage: TokenUsage; isError: boolean }
@@ -219,30 +184,15 @@ export type Part = { parentId?: string } & (
    * the web app sends no prompt until `running` is false.
    */
   | { type: "external_turn"; id: "external_turn"; running: boolean }
-  /** A quick compact in place runs in this session: every tab blocks the prompt box and queues messages until `running` is false. A head. */
-  | { type: "quick_compact"; id: "quick_compact"; running: boolean }
-  /** A continue prompt is scheduled at `at` (ms) after a usage limit; null = none. */
-  | { type: "auto_continue"; id: "auto_continue"; at: number | null }
-  /** The last turn ended at the plan usage limit, whether or not a continue is scheduled; the next turn clears it. `resetsAt` ms when known. */
-  | { type: "limit_stop"; id: "limit_stop"; stopped: boolean; resetsAt?: number }
-  /** OpenCode is retrying the model call (`session.status retry`): the attempt, why the last one failed and when the next starts (`next`: epoch ms of the daemon host); null = not retrying. A head, not persisted. */
-  | { type: "model_retry"; id: "model_retry"; retry: { attempt: number; message: string; next?: number; /** OpenCode's retry action (upsell link, https only). */ action?: { label: string; link: string; title?: string } } | null }
-  /** "Next for you": the CLI's prediction of the user's next prompt after a turn (SDK `promptSuggestions`); null when the next turn starts. Not in the transcript, so not restored. */
-  | { type: "prompt_suggestion"; id: "prompt_suggestion"; text: string | null }
-  /** The session's queued messages, sent one per turn when it is idle; `held`: sending is paused (usage limit until `until` ms, or the session cannot take prompts). */
-  | { type: "prompt_queue"; id: "prompt_queue"; items: QueuedPrompt[]; held?: { reason: "usage_limit" | "not_live"; until?: number } }
 );
-
-/** A queued message as the clients see it: images are counted, not sent. */
-export type QueuedPrompt = { id: string; text: string; imageCount: number; /** Bash mode command (text = command, no `!`); runs like session.bash. */ bash?: true; /** A bash item that failed to run and stays at the head: the reason. */ error?: string; /** GH-622: the brief turn of a Back mark (the chip reads "Brief for your mark", no Edit). */ brief?: true; /** GH-1117: the outcome turn of a Point (the chip reads "Writing outcome", no Edit). */ outcome?: true; /** GH-1117: the announce turn of a Discussion (the chip reads "Discussion: N points", or "Waiting for N outcomes"; no Edit, Delete = Cancel send). */ discussion?: { id: string; points: number; waiting: boolean; /** Outcomes still to come. */ pending: number } };
 
 /** Part types that are not timeline entries: they set session state or edit the order (never in `order`). The daemon's PartIndex skips them; the web store handles each one explicitly in applyEvent. */
 export const TIMELINE_EXCLUDED: ReadonlySet<Part["type"]> = new Set<Part["type"]>([
-  "session_state", "session_model", "session_permission_mode", "session_effort", "session_agent", "agents", "commands", "context_usage", "todo_update", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "session_cleared", "rewind", "retract",
+  "session_state", "commands", "context_usage", "todo_update", "external_turn", "session_cleared", "rewind", "retract",
 ]);
 
 /** Part types of which only the latest event matters ("heads": session state, commands, context usage, todos, ...). The daemon's PartIndex keeps the latest of each; a reconnect replay skips the superseded ones (GH-1192). */
-export const HEAD_PART_TYPES: ReadonlySet<Part["type"]> = new Set<Part["type"]>(["session_state", "commands", "agents", "context_usage", "external_turn", "quick_compact", "auto_continue", "limit_stop", "model_retry", "prompt_suggestion", "prompt_queue", "todo_update"]);
+export const HEAD_PART_TYPES: ReadonlySet<Part["type"]> = new Set<Part["type"]>(["session_state", "commands", "context_usage", "external_turn", "todo_update"]);
 
 /** A session_state that makes the session unread: needs input, or finished (idle without background work) after being busy. */
 export function isAttention(prev: SessionState, part: { state: SessionState; working?: true; keepWarm?: true }): boolean {

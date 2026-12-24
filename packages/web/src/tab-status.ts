@@ -4,7 +4,6 @@ import { cn } from "cn";
 import { POPUP } from "./session-action.ts";
 import { t as tt } from "./i18n.ts";
 import type { PaneKind } from "./pane-ref.ts";
-import type { QuickCompactGate } from "./store.ts";
 import { NEW_TAB } from "./tabs.ts";
 
 export type TabInfo = {
@@ -21,7 +20,7 @@ export type TabInfo = {
   /** The CLI that runs this session (data only; the tab marker derives its display label from it). */
   cli?: CliName;
   /** "<project> · <branch>" of a session in a linked worktree: a tooltip line. */
-  worktree?: string; state?: SessionState; compactGate?: QuickCompactGate; unread: boolean;
+  worktree?: string; state?: SessionState; unread: boolean;
   transcript?: boolean;
   /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
   titleLoading?: boolean;

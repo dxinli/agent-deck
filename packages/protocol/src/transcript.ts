@@ -23,6 +23,6 @@ export type PermissionUpdate =
   | { type: "addRules"; rules: PermissionRuleValue[]; behavior: "allow" | "deny" | "ask"; destination: PermissionUpdateDestination }
   | { type: "replaceRules"; rules: PermissionRuleValue[]; behavior: "allow" | "deny" | "ask"; destination: PermissionUpdateDestination }
   | { type: "removeRules"; rules: PermissionRuleValue[]; behavior: "allow" | "deny" | "ask"; destination: PermissionUpdateDestination }
-  | { type: "setMode"; mode: Exclude<import("./parts.ts").PermissionMode, "config">; destination: PermissionUpdateDestination }
+  | { type: "setMode"; mode: "default" | "acceptEdits" | "bypassPermissions" | "plan" | "dontAsk" | "auto"; destination: PermissionUpdateDestination }
   | { type: "addDirectories"; directories: string[]; destination: PermissionUpdateDestination }
   | { type: "removeDirectories"; directories: string[]; destination: PermissionUpdateDestination };
