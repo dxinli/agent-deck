@@ -7,7 +7,7 @@
   let { area }: { area: DockArea } = $props();
   const app = useApp();
   const d = $derived(app.docks);
-  const shown = $derived(app.panels.panelTarget && app.ws.lg && d.dragging(area) && app.panels.panelHost && !(area === "side" ? app.panels.sideShown : app.panels.bottomShown));
+  const shown = $derived(app.panels.panelTarget && app.ws.lg && d.dragging(area) && app.panels.panelHost && !app.panels.machinePageActive && !(area === "side" ? app.panels.sideShown : app.panels.bottomShown));
 </script>
 
 {#if shown}

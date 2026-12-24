@@ -3,7 +3,7 @@
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
   import type { EditorView } from "codemirror";
   import { untrack, type Snippet } from "svelte";
-  import type { FsMediaResult, GitBlameResult, GitRepo, HtmlPreviewResult } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type FsMediaResult, type GitBlameResult, type GitRepo, type HtmlPreviewResult } from "@claude-ui/protocol";
   import { blameEntries, type BlameEntry } from "@web/blame.ts";
   import type { RequestError } from "@web/client.ts";
   import { selectionMention } from "@web/editor-doc.ts";
@@ -11,6 +11,7 @@
   import { repoOfPath } from "@web/file-tree-model.ts";
   import { fileSize, isDirty, isHtml, isMarkdown, loadMdView, mediaKind, pin, saveMdView, type MdView } from "@web/files.ts";
   import { editorHeadRect, type EditorSel } from "@web/files-panel-editor.ts";
+  import { editorKey } from "@web/pane-ref.ts";
   import { baseName, dirName, relPath, repoDir } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
@@ -34,6 +35,8 @@
     store: EditorStore;
     path: string;
     cwd: string;
+    /** The Side of the file (ADR 0015): its editor key is `editorKey(side, path)`. */
+    side?: string;
     client: Client;
     /** Annotate (GH-564): the repositories of the cwd (the toggle shows for a file inside one) and the click on a commit. */
     repos?: RepoList;
@@ -48,27 +51,35 @@
     onLink: (path: string, line?: number) => void;
     /** The header's last button(s): Pop out, Open in editor, Move to Files. */
     place?: Snippet;
+    /** View-level read-only (ADR 0015): a standalone machine file tab outside the Side's roots stays read-only. */
+    viewReadOnly?: boolean;
   }
 
-  let { store, path, cwd, client, viewRef, onSend, onFolder, onLink, place, repos, onOpenCommit }: Props = $props();
+  let { store, path, cwd, side = LOCAL_SIDE, client, viewRef, onSend, onFolder, onLink, place, repos, onOpenCommit, viewReadOnly }: Props = $props();
 
   const snap = editorStore(() => store);
   const tabs = $derived(snap.current.tabs);
   const sourceOnly = $derived(snap.current.sourceOnly);
   const goto = $derived(snap.current.goto);
   const draftsNotKept = $derived(snap.current.draftsNotKept);
-  const active = $derived(tabs[path]);
+  /** Tabs are keyed by editor key (`editorKey(side, path)`). */
+  const key = $derived(editorKey(side, path));
+  const active = $derived(tabs[key]);
+  /** A machine tab (Filesystem page): only `machine.*` may touch it; no `fs.media`, HTML preview or `fs.*` request. */
+  const machine = $derived(active?.transport === "machine");
+  /** Read-only for this view: the tab's own state (disk/policy) or a view-level rule (roots outside the allowlist). */
+  const readOnly = $derived(!!active?.readOnly || !!viewReadOnly);
 
   // The selection menu (Add to chat): shown 150 ms after the selection stops changing; the head is where the drag ended.
   let sel = $state<EditorSel>();
   $effect(() => {
-    void path;
+    void key;
     sel = undefined;
   });
   // `seq` counts every report: selecting the same range again after Escape shows the menu again.
   let seq = $state(0);
   const gate = menuGate(
-    () => `${path}:${seq}`,
+    () => `${key}:${seq}`,
     () => !!sel,
   );
   let mdView = $state<MdView>(loadMdView());
@@ -76,11 +87,11 @@
   const imageUrl = (p: string) => client.request<FsMediaResult>({ type: "fs.media", path: p }).then((m) => m.url);
   const md = $derived(!!active && !active.media && isMarkdown(path));
   /** Split needs room: below md it shows Preview. */
-  const view: MdView = $derived(!md ? "source" : sourceOnly === path ? "source" : mdView === "split" && narrow.current ? "preview" : mdView);
+  const view: MdView = $derived(!md ? "source" : sourceOnly === key ? "source" : mdView === "split" && narrow.current ? "preview" : mdView);
   const mdModes = $derived(narrow.current ? (["source", "preview"] as const) : (["source", "preview", "split"] as const));
   const previewDoc = $derived(active?.draft ?? "");
   /** GH-1020: an HTML file tab shows its source or, per tab, the rendered page. */
-  const html = $derived(!!active && !active.media && isHtml(path));
+  const html = $derived(!!active && !machine && !active.media && isHtml(path));
   const htmlPreview = $derived(html && active?.htmlView === "preview");
   let htmlUrl = $state<{ url: string; outside?: true }>();
   let htmlLoading = $state(false);
@@ -118,7 +129,8 @@
     },
   });
   FileLinkContext.set((p, line) => onLink(p, line));
-  FileImageContext.set((p) => imageUrl(p));
+  // A machine tab never asks for `fs.media` (the image stays unavailable).
+  FileImageContext.set((p) => (store.get().tabs[editorKey(side, path)]?.transport === "machine" ? Promise.reject(new Error("machine tab")) : imageUrl(p)));
 
   $effect(() => {
     void view;
@@ -128,10 +140,10 @@
   // A jump to a line (a search hit, a problem) shows the source it points into.
   $effect(() => {
     const g = goto;
-    const p = path;
+    const k = key;
     untrack(() => {
-      if (g?.path !== p || !htmlPreview) return;
-      store.setHtmlView(p, "source");
+      if (g?.path !== k || !htmlPreview) return;
+      store.setHtmlView(k, "source");
       if (active?.notice) store.clearGoto(); // no editor mounts to consume it
     });
   });
@@ -140,7 +152,8 @@
   let annotate = $state(false);
   let blame = $state<{ path: string; entries: BlameEntry[] }>();
   let annotateNotice = $state<string>();
-  const repo = $derived(onOpenCommit && repos?.list ? repoOfPath(path, repos.list, cwd) : undefined);
+  // Annotate is an `fs` feature (git.blame of the local Side): a machine tab has no repository here.
+  const repo = $derived(onOpenCommit && !machine && repos?.list ? repoOfPath(path, repos.list, cwd) : undefined);
   // GH-722: the palette's Annotate (Blame) toggles it for the file the asking editor shows.
   panelAsk(
     () => "annotate",
@@ -151,24 +164,24 @@
   );
   const top = $derived(repo ? repoDir(cwd, repo.rel) : undefined);
   const rel = $derived(top ? relPath(path, top).replaceAll("\\", "/") : undefined);
-  const text = $derived(!!active && !active.media);
+  const text = $derived(!!active && !active.media && !machine);
   // A value of its own: typing replaces `active` (the draft) but not the disk version, and must not run the blame again.
   const mtime = $derived(active?.mtime);
   // The `path` prop is an expression of the parent's state: reading it directly would rerun the effect for any change of that state.
   const pathKey = $derived(path);
   $effect(() => {
-    const deps = [annotate, pathKey, mtime, top, rel, text];
+    const deps = [annotate, key, pathKey, mtime, top, rel, text];
     void deps;
     return untrack(() => {
       annotateNotice = undefined;
       if (!annotate || !top || !rel || !text) return void (blame = undefined);
-      const tab = store.get().tabs[path];
+      const tab = store.get().tabs[key];
       if (tab && isDirty(tab)) return void ((blame = undefined), (annotateNotice = t("files.annotate.saveFirst")));
       let live = true;
       client.request<GitBlameResult>({ type: "git.blame", cwd: top, exact: true, path: rel }).then(
         (r) => {
           if (!live) return;
-          const now = store.get().tabs[path];
+          const now = store.get().tabs[key];
           if (!r.blame) return void (blame = undefined);
           if (now && isDirty(now)) return void ((blame = undefined), (annotateNotice = t("files.annotate.saveFirst")));
           blame = { path, entries: blameEntries(r.blame, (now?.draft ?? "").split(/\r\n|\r|\n/).length) };
@@ -204,7 +217,7 @@
         variant="ghost"
         aria-pressed={(m === "preview") === htmlPreview}
         class={`max-md:h-11 pointer-coarse:h-11 ${(m === "preview") === htmlPreview ? "bg-card shadow-xs hover:bg-card" : ""}`}
-        onclick={() => store.setHtmlView(path, m)}
+        onclick={() => store.setHtmlView(key, m)}
         data-testid={`html-view-${m}`}
       >
         {m === "source" ? t("files.panel.source") : t("files.panel.preview")}
@@ -259,10 +272,10 @@
       {#if active.conflict}
         <div class="flex flex-wrap items-center gap-2 border-b bg-warning/10 px-2 py-1.5 text-xs" role="alert" data-testid="editor-conflict">
           <span class="flex-1">{t("files.panel.conflict")}</span>
-          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" onclick={() => store.reload(path)}>
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" onclick={() => store.reload(key)}>
             {t("files.reloadFromDisk")}
           </Button>
-          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" onclick={() => void store.save(path, true)}>
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={readOnly} onclick={() => void store.save(key, true)}>
             {t("files.panel.overwrite")}
           </Button>
         </div>
@@ -272,7 +285,7 @@
       {#if active.media}
         {@render placeHeader()}
         {#key active.media.url}
-          <MediaView {path} media={active.media} onShowSource={mediaKind(path) === "svg" ? () => void store.switchView(path, true) : undefined} />
+          <MediaView {path} media={active.media} onShowSource={mediaKind(path) === "svg" ? () => void store.switchView(key, true) : undefined} />
         {/key}
       {:else}
         <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1 text-xs" data-testid="file-path-header">
@@ -294,8 +307,8 @@
             </div>
           {/if}
           {#if html}{@render htmlToggle()}{/if}
-          {#if mediaKind(path) === "svg"}
-            <Button size="xs" variant="outline" disabled={isDirty(active)} onclick={() => void store.switchView(path, false)} class="max-md:h-11 pointer-coarse:h-11">
+          {#if mediaKind(path) === "svg" && !machine}
+            <Button size="xs" variant="outline" disabled={isDirty(active)} onclick={() => void store.switchView(key, false)} class="max-md:h-11 pointer-coarse:h-11">
               {t("files.artifact.show")}
             </Button>
           {/if}
@@ -304,12 +317,12 @@
               {t("files.annotate.toggle")}
             </Button>
           {/if}
-          {#if active.readOnly}
+          {#if readOnly}
             <Badge variant="secondary" data-testid="editor-read-only">
               {t("files.readOnly")}
             </Badge>
           {:else}
-            <Button size="xs" class="max-md:h-11 pointer-coarse:h-11" disabled={!isDirty(active) || !!active.conflict} onclick={() => void store.save(path)} data-testid="editor-save">
+            <Button size="xs" class="max-md:h-11 pointer-coarse:h-11" disabled={!isDirty(active) || !!active.conflict || readOnly} onclick={() => void store.save(key)} data-testid="editor-save">
               {t("files.panel.save")}
             </Button>
           {/if}
@@ -322,19 +335,20 @@
         {/if}
         <div class="flex min-h-0 flex-1">
           <div class={`min-h-0 min-w-0 flex-1 flex-col ${view === "preview" || htmlPreview ? "hidden" : "flex"}`}>
-            {#key path}
+            {#key key}
               <CodeEditor
                 {store}
                 {path}
+                parkKey={key}
                 doc={active.draft}
                 {viewRef}
                 onSend={onSend && ((state) => onSend(selectionMention(state, path, cwd)))}
-                readOnly={active.readOnly}
+                readOnly={readOnly}
                 onSelect={(s) => ((sel = s), (seq += 1))}
-                onChange={(draft) => store.update(path, (t) => ({ ...pin(t), draft }))}
-                goto={goto?.path === path ? goto : undefined}
+                onChange={(draft) => store.update(key, (t) => ({ ...pin(t), draft }))}
+                goto={goto?.path === key ? goto : undefined}
                 onGoto={store.clearGoto}
-                onSave={() => void store.save(path)}
+                onSave={() => !readOnly && void store.save(key)}
                 blame={repo && onOpenCommit ? { entries: annotate && blame?.path === path ? blame.entries : null, onOpen: (hash) => onOpenCommit(repo, hash) } : undefined}
               />
             {/key}

@@ -3,7 +3,7 @@
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { dirName, inDir } from "@web/paths.ts";
   import { isAddonPane } from "@web/layout.ts";
-  import { isStandalone, kindOf, ownerOf, pathOf } from "@web/pane-ref.ts";
+  import { editorKey, isStandalone, kindOf, ownerOf, pathOf, sideOfRef } from "@web/pane-ref.ts";
   import { repoProjectKey } from "@web/repo-choice.ts";
   import PaneSlot from "@/chrome/dock-area-pane-slot.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -30,6 +30,8 @@
     switch (kind) {
       case "files":
         return "app.main.loadingFiles" as const;
+      case "graph":
+        return "app.main.loadingGraph" as const;
       case "plan":
         return "app.main.loadingSpec" as const;
       case "tickets":
@@ -54,22 +56,43 @@
   {:else if kind === "file" && isStandalone(ref)}
     {#if client}
       {@const path = pathOf(ref)!}
-      {#await import("@/files/files-panel-standalone-file-tab.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const StandaloneFileTab = m.default}
-        <StandaloneFileTab
-          store={pn.editors}
-          {path}
-          cwd={dirName(path)}
-          {client}
-          focusKey={app.paneTab.fileFocus?.ref === ref ? app.paneTab.fileFocus.seq : undefined}
-          ensure={app.paneTab.ensureFile}
-          onCancel={() => app.tabs.closeGroup([ref], true)}
-          onLink={(p: string) => void app.paneTab.openByPath(p)}
-          onFocusTab={() => app.paneTab.focusTabOf(ref)}
-        />
-      {/await}
+      {@const refSide = sideOfRef(ref)}
+      {@const machineKey = refSide ? editorKey(refSide, path) : undefined}
+      {#if refSide && machineKey && pn.editorTabs[machineKey]?.transport === "machine"}
+        {#await import("@/machine-fs/machine-file-tab.svelte")}
+          <PaneFallback />
+        {:then m}
+          {@const MachineFileTab = m.default}
+          <MachineFileTab
+            store={pn.editors}
+            {path}
+            cwd={dirName(path)}
+            side={refSide}
+            {client}
+            focusKey={app.paneTab.fileFocus?.ref === ref ? app.paneTab.fileFocus.seq : undefined}
+            onLink={(p: string, line?: number) => void app.paneTab.openMachineFileTab(refSide, p)}
+            onFocusTab={() => app.paneTab.focusTabOf(ref)}
+          />
+        {/await}
+      {:else}
+        {#await import("@/files/files-panel-standalone-file-tab.svelte")}
+          <PaneFallback />
+        {:then m}
+          {@const StandaloneFileTab = m.default}
+          <StandaloneFileTab
+            store={pn.editors}
+            {path}
+            cwd={dirName(path)}
+            side={refSide}
+            {client}
+            focusKey={app.paneTab.fileFocus?.ref === ref ? app.paneTab.fileFocus.seq : undefined}
+            ensure={app.paneTab.ensureFile}
+            onCancel={() => app.tabs.closeGroup([ref], true)}
+            onLink={(p: string) => void app.paneTab.openByPath(p)}
+            onFocusTab={() => app.paneTab.focusTabOf(ref)}
+          />
+        {/await}
+      {/if}
     {/if}
   {:else if kind === "file"}
     {#if cwd && client}
@@ -81,6 +104,7 @@
           store={pn.editors}
           path={pathOf(ref)!}
           {cwd}
+          side={app.conn.sideOf.sideOf(cwd)}
           {client}
           focusKey={app.paneTab.fileFocus?.ref === ref ? app.paneTab.fileFocus.seq : undefined}
           onSend={(mention: string) => (app.ws.open(owner), (app.send.insert = mention))}
@@ -92,6 +116,46 @@
       {/await}
     {:else}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingFile")}</p>
+    {/if}
+  {:else if kind === "filesystem"}
+    {#if sideOfRef(ref) && client}
+      {@const side = sideOfRef(ref)!}
+      {#await import("@/machine-fs/machine-fs-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const MachineFsPanel = m.default}
+        <MachineFsPanel
+          {client}
+          {side}
+          editors={pn.editors}
+          active={here && (app.ws.lg || pn.pane === "session")}
+          sides={app.conn.sides}
+          sideLabel={app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side}
+          onSelectSide={(next: string) => app.paneTab.openFilesystem(next)}
+          onOpenTab={(path: string) => void app.paneTab.openMachineFileTab(side, path)}
+        />
+      {/await}
+    {:else}
+      <p class="m-auto text-muted-foreground text-sm">{t("app.filesystem.loading")}</p>
+    {/if}
+  {:else if kind === "home-terminal"}
+    {#if sideOfRef(ref) && client}
+      {@const side = sideOfRef(ref)!}
+      {#await import("@/home-terminal/home-terminal-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const HomeTerminalPanel = m.default}
+        <HomeTerminalPanel
+          {client}
+          {side}
+          active={here && (app.ws.lg || pn.pane === "session")}
+          sides={app.conn.sides}
+          sideLabel={app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side}
+          onSelectSide={(next: string) => app.paneTab.openHomeTerminal(next)}
+        />
+      {/await}
+    {:else}
+      <p class="m-auto text-muted-foreground text-sm">{t("app.homeTerminal.loading")}</p>
     {/if}
   {:else if !cwd || !client}
     <p class="m-auto text-muted-foreground text-sm">{t(loadingKey)}</p>
@@ -119,7 +183,7 @@
         openLine={on ? pn.openFile?.line : undefined}
         openFocus={on ? pn.openFile?.focus : undefined}
         onOpenTab={(p: string) => app.paneTab.openFileTab(p, owner)}
-        onItem={(path: string) => app.paneTab.focusFileTab(path)}
+        onItem={(path: string) => app.paneTab.focusFileTab(path, app.conn.sideOf.sideOf(cwd))}
         revealPath={pn.treeReveal && inDir(pn.treeReveal.path, cwd) ? pn.treeReveal : undefined}
         onRevealed={() => (pn.treeReveal = undefined)}
         onOpened={() => (pn.openFile = undefined)}

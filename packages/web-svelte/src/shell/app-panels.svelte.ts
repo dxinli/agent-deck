@@ -95,7 +95,17 @@ export function createPanels(app: App): PanelsSlice {
   const snap = external(store.subscribe, store.get);
   const editors: EditorStore = { ...store, get: () => snap.current };
   const editorTabs = $derived(snap.current.tabs);
-  const openFiles = $derived(Object.keys(editorTabs));
+  /** The open Files tabs' paths on the host filesystem (the editor keys are not paths). Machine Filesystem tabs stay out of `git.repos`. */
+  const openFiles = $derived.by(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const tab of Object.values(editorTabs)) {
+      if (tab.transport !== "fs" || seen.has(tab.path)) continue;
+      seen.add(tab.path);
+      out.push(tab.path);
+    }
+    return out;
+  });
   watch(
     () => app.ws.activeId,
     () => {
@@ -180,6 +190,8 @@ export function createPanels(app: App): PanelsSlice {
     return a !== "main" && (a === "side" ? sideShown : bottomShown) && activeOf(a as DockArea) === p && !app.docks.dockSelOf(a as DockArea);
   };
   const inSight = (p: PaneId) => (areaOf(layoutNow, p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && areaOf(layoutNow, p) === "side"));
+  /** The active main-area tab is a machine page (Filesystem or HOME Terminal): no session, no dock, no sidebar. */
+  const machinePageActive = $derived(kindOf(app.ws.activeId ?? "") === "filesystem" || kindOf(app.ws.activeId ?? "") === "home-terminal");
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
@@ -232,12 +244,14 @@ export function createPanels(app: App): PanelsSlice {
 
   const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));
   function openInPanel(p: string, line?: number) {
-    openFile = { path: joinPath(app.ws.shown!.cwd, p), line, focus: true };
+    const cwd = app.ws.shown?.cwd;
+    if (!cwd) return;
+    openFile = { path: joinPath(cwd, p), line, focus: true };
     reveal("files");
   }
   function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
-    if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd) });
+    if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs" });
     fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), owner };
   }
   const openViewer = openViewerRune(
@@ -246,7 +260,8 @@ export function createPanels(app: App): PanelsSlice {
   );
   function openFileLink(path: string, line?: number, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
-    if (!cwd) return popFile(path, line, undefined, owner);
+    // A machine page has no Session folder: a bare name cannot be resolved with the host `fs.search`.
+    if (!cwd || machinePageActive) return popFile(path, line, undefined, owner);
     const open = (p: string) => popFile(p, line, undefined, owner);
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
@@ -402,6 +417,9 @@ export function createPanels(app: App): PanelsSlice {
     },
     get bottomShown() {
       return bottomShown;
+    },
+    get machinePageActive() {
+      return machinePageActive;
     },
     get sideEmpty() {
       return sideEmpty;

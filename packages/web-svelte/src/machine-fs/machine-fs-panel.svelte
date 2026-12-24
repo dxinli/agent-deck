@@ -1,0 +1,960 @@
+<script lang="ts">
+  // Whole-machine Filesystem page (ADR 0015): a Side-owned standalone main-area pane. Host-local browsers get a tree
+  // rooted at `/` (opening at the Side's HOME), Remote browsers see only the Side's allowlisted roots. Every request on
+  // this page is a `machine.*` request with the explicit `side`; file editors keep the shared Side + canonical path state.
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import FilePlusIcon from "@lucide/svelte/icons/file-plus";
+  import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+  import HomeIcon from "@lucide/svelte/icons/house";
+  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  import SearchIcon from "@lucide/svelte/icons/search";
+  import UploadIcon from "@lucide/svelte/icons/upload";
+  import XIcon from "@lucide/svelte/icons/x";
+  import { untrack } from "svelte";
+  import { LOCAL_SIDE, type FsDeleteResult, type FsPathResult, type MachineEntry, type MachineInfoResult, type MachineListResult, type SideInfo } from "@claude-ui/protocol";
+  import type { RequestError } from "@web/client.ts";
+  import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
+  import { isDirty, tabsForSide } from "@web/files.ts";
+  import { isMachineReadOnlyPath, isSearchAllowed, machineHomeAvailability, machinePathAccess, machineView, normalizeMachinePath, isPathInside } from "@web/machine-fs-model.ts";
+  import { editorKey } from "@web/pane-ref.ts";
+  import { baseName, dirName, inDir, joinPath } from "@web/paths.ts";
+  import { treeClipboard, type ClipItem } from "@web/tree-clipboard.ts";
+  import { cn } from "@web/lib/utils";
+  import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
+  import FileIcon from "@/components/app/file-icon.svelte";
+  import { Badge } from "@/components/ui/badge";
+  import { Button } from "@/components/ui/button";
+  import { editorStore } from "@/lib/runes/editor-store.svelte";
+  import { t } from "@/lib/runes/i18n.svelte";
+  import FileEditor from "@/files/files-panel-file-editor.svelte";
+  import { machineTerminalConnectionEpoch } from "@/home-terminal/machine-terminal-events.svelte.ts";
+  import { ft } from "./i18n";
+  import {
+    breadcrumbs,
+    deleteDescription,
+    destinationPath,
+    errorInfo,
+    initialLocation,
+    loadExpanded,
+    loadRecent,
+    mountsOf,
+    needsSideSuffix,
+    parentLocation,
+    protectedPaths,
+    pushRecent,
+    rootFor,
+    saveExpanded,
+    saveRecent,
+    type ErrorInfo,
+    type Location,
+  } from "./machine-fs-model";
+  import MachineFsDestinationDialog from "./machine-fs-destination-dialog.svelte";
+  import MachineFsSearch from "./machine-fs-search.svelte";
+  import MachineFsTree from "./machine-fs-tree.svelte";
+  import type { Client } from "./machine-fs.types";
+
+  type Props = {
+    side: string;
+    client: Client;
+    active: boolean;
+    editors?: EditorStore;
+    /** The configured Sides (Side selector, ticket 07); absent: the header shows the Side name only. */
+    sides?: SideInfo[];
+    sideLabel?: string;
+    /** Choosing another Side opens or focuses that Side's own page; it never mutates this one. */
+    onSelectSide?: (side: string) => void;
+    /** "Open in tab": opens a standalone file tab (`file:@<side>:<path>`). `readOnly` is true outside the allowlisted roots. */
+    onOpenTab?: (path: string, readOnly: boolean) => void;
+  };
+
+  let { side, client, active, editors, sides, sideLabel, onSelectSide, onOpenTab }: Props = $props();
+
+  const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
+  const store = $derived((editors ?? own)!);
+  const snap = editorStore(() => store);
+  const tabs = $derived(snap.current.tabs);
+  const sideTabs = $derived(tabsForSide(tabs, side));
+  const activeKeyInSide = $derived.by(() => {
+    const a = snap.current.activePath;
+    if (a && tabs[a] && tabs[a]!.side === side && !tabs[a]!.item) return a;
+    return sideTabs.find(({ tab }) => !tab.item)?.key ?? sideTabs[0]?.key;
+  });
+  const activeTab = $derived(activeKeyInSide ? tabs[activeKeyInSide] : undefined);
+
+  type Phase = "idle" | "loading" | "ready" | "unavailable" | "error";
+  const key = (k: string) => k as Parameters<typeof ft>[0];
+  const CODE_KEYS: Record<string, string> = {
+    no_home: "app.filesystem.err.no_home",
+    home_outside_roots: "app.filesystem.err.home_outside_roots",
+    windows_unsupported: "app.filesystem.err.windows_unsupported",
+    not_local: "app.filesystem.err.not_local",
+    side_unsupported: "app.filesystem.err.side_unsupported",
+    side_not_ready: "app.filesystem.err.side_unsupported",
+    unknown_side: "app.filesystem.err.side_unsupported",
+    disconnected: "app.filesystem.err.busy",
+  };
+
+  let phase = $state.raw<Phase>("idle");
+  let info = $state.raw<MachineInfoResult>();
+  let failure = $state.raw<{ info: ErrorInfo; message: string }>();
+  let loc = $state.raw<Location>(null);
+  let topPath = $state.raw<string | null>(null);
+  let topEntries = $state.raw<MachineEntry[]>([]);
+  let entries = $state.raw<MachineEntry[]>([]);
+  let entriesLoading = $state(false);
+  let entriesFailure = $state.raw<{ info: ErrorInfo; message: string }>();
+  let refreshKey = $state(0);
+  let expanded = $state.raw<ReadonlySet<string>>(new Set());
+  let recent = $state.raw<string[]>([]);
+  let mounts = $state.raw<string[]>([]);
+  let searchOpen = $state(false);
+  let busy = $state.raw<string>();
+  let actionError = $state.raw<string>();
+  let notice = $state.raw<string>();
+  let nameAsk = $state.raw<{ mode: "file" | "folder" | "rename"; entry?: MachineEntry; value: string; error?: string; busy?: boolean }>();
+  let deleteAsk = $state.raw<{ entry: MachineEntry; count?: FsDeleteResult; counting?: boolean; error?: string }>();
+  let destAsk = $state.raw<{ mode: "copy" | "move"; entry: MachineEntry }>();
+  let uploadAsk = $state.raw<{ file: File; target: string }>();
+  let clip = $state.raw(treeClipboard.get());
+  let pasteAsk = $state.raw<{ dir: string; op: "copy" | "cut"; items: ClipItem[]; overwrite: string[] }>();
+  let dragging = $state.raw<{ side: string; item: ClipItem } | undefined>();
+  let uploads = $state.raw<{ done: number; total: number; name: string }>();
+  let fileInput = $state<HTMLInputElement>();
+  let listSeq = 0;
+
+  const errorText = (failed: { info: ErrorInfo; message: string } | undefined) => (failed ? ft(failed.info.key, { ...failed.info.vars, message: failed.message }) : "");
+  const failureText = $derived(errorText(failure));
+  const entriesErrorText = $derived(errorText(entriesFailure));
+  const protectedSet = $derived(info ? protectedPaths(info, mounts) : new Set<string>());
+  const crumbs = $derived(info ? breadcrumbs(loc, info) : []);
+  const up = $derived(info ? parentLocation(loc, info) : undefined);
+  const home = $derived(info ? machineHomeAvailability(info) : { usable: false as const, reason: "no_home" as const });
+  let entriesReadOnly = $state.raw<boolean | undefined>(undefined);
+  const wholeMachine = $derived(!!info?.wholeMachine);
+  const readOnlyDir = $derived(!!info && loc !== null && (isMachineReadOnlyPath(loc) || !!entriesReadOnly));
+  const canSearch = $derived(!!info && isSearchAllowed(info, loc) && !readOnlyDir);
+  /** The path highlighted in the tree: the browsed folder, or the top path when the synthetic Roots list is shown. */
+  const currentPath = $derived<string | null>(loc ?? topPath);
+
+  /** Access of the retained location under the latest policy: trust loss or a root shrink keeps the path and fails closed. */
+  const access = $derived(info && loc !== null ? machinePathAccess(info, loc, { readOnly: readOnlyDir }) : undefined);
+  const denied = $derived(access?.state === "denied");
+  const sideInfo = $derived(sides?.find((s) => s.id === side));
+  const sideName = $derived(sideLabel ?? (sideInfo ? sideInfo.label : side));
+  const sideReady = $derived(!sides || !sideInfo || sideInfo.state === "ready");
+
+  /** A path the standalone file tab must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
+  const outsideRoots = (path: string) => {
+    const p = normalizeMachinePath(path);
+    if (!p || !info) return true;
+    return !info.roots.some((r) => isPathInside(normalizeMachinePath(r) ?? r, p));
+  };
+
+  const refreshState = async (opts: { keepLocation?: boolean } = {}) => {
+    const seq = ++listSeq;
+    phase = "loading";
+    failure = undefined;
+    try {
+      const next = await client.request<MachineInfoResult>({ type: "machine.info", side });
+      if (seq !== listSeq) return;
+      info = next;
+      if (next.reason === "windows_unsupported") {
+        phase = "unavailable";
+        failure = { info: { key: "app.filesystem.err.windows_unsupported" }, message: next.reason };
+        return;
+      }
+      const top = await client.request<MachineListResult>({ type: "machine.list", side, path: null });
+      if (seq !== listSeq) return;
+      topPath = top.path;
+      topEntries = top.entries;
+      mounts = [...new Set([...mounts, ...mountsOf(top.entries)])];
+      const keep = opts.keepLocation && loc !== null ? loc : undefined;
+      const start = keep ?? initialLocation(next, top.path);
+      expanded = new Set(loadExpanded(side));
+      recent = loadRecent(side);
+      phase = "ready";
+      await go(start, { keep: !!keep });
+    } catch (e) {
+      if (seq !== listSeq) return;
+      const err = e as RequestError;
+      failure = { info: errorInfo(err), message: err.message };
+      phase = "unavailable";
+    }
+  };
+
+  const go = async (next: Location, opts: { keep?: boolean } = {}) => {
+    const my = ++listSeq;
+    loc = next;
+    if (next !== null) {
+      recent = pushRecent(recent, next);
+      saveRecent(side, recent);
+    }
+    if (next === null) {
+      entries = topEntries;
+      entriesReadOnly = undefined;
+      entriesFailure = undefined;
+      entriesLoading = false;
+      return;
+    }
+    if (topPath !== null && next === topPath) {
+      entries = topEntries;
+      entriesReadOnly = undefined;
+      entriesFailure = undefined;
+      entriesLoading = false;
+      return;
+    }
+    entriesLoading = true;
+    entriesFailure = undefined;
+    try {
+      const r = await client.request<MachineListResult>({ type: "machine.list", side, path: next });
+      if (my !== listSeq) return;
+      entries = r.entries;
+      entriesReadOnly = !!r.readOnly;
+      mounts = [...new Set([...mounts, ...mountsOf(r.entries)])];
+    } catch (e) {
+      if (my !== listSeq) return;
+      entries = [];
+      const err = e as RequestError;
+      entriesFailure = { info: errorInfo(err), message: err.message };
+    } finally {
+      if (my === listSeq) entriesLoading = false;
+    }
+  };
+
+  const reload = () => {
+    refreshKey += 1;
+    void refreshState({ keepLocation: true });
+  };
+
+  // Load when the Side changes (a new Side is a new page, never a mutation of the previous one).
+  $effect(() => {
+    const s = side;
+    untrack(() => {
+      info = undefined;
+      loc = null;
+      topPath = null;
+      topEntries = [];
+      entries = [];
+      mounts = [];
+      searchOpen = false;
+      actionError = undefined;
+      notice = undefined;
+      expanded = new Set();
+      recent = [];
+      void refreshState();
+      void s;
+    });
+  });
+
+  // A new connection can change the browser's trust class: re-validate the retained path (never a silent rewrite).
+  const connectionEpoch = $derived(machineTerminalConnectionEpoch());
+  $effect(() => {
+    const e = connectionEpoch;
+    untrack(() => {
+      if (e > 0 && phase === "ready") void refreshState({ keepLocation: true });
+    });
+  });
+
+  // Becoming the visible page re-checks the policy (trust can be lost or restored while another tab was shown).
+  $effect(() => {
+    const on = active;
+    untrack(() => {
+      if (on && phase === "ready") void refreshState({ keepLocation: true });
+    });
+  });
+
+  const toggle = (path: string, open: boolean) => {
+    const next = new Set(expanded);
+    if (open) next.add(path);
+    else next.delete(path);
+    expanded = next;
+    saveExpanded(side, [...next]);
+  };
+
+  const navigate = (path: Location) => {
+    void go(path);
+  };
+
+  const focusEditor = (k: string) => store.setActive(k);
+
+  async function openFile(path: string, line?: number) {
+    await store.open(path, { cwd: dirName(path), side, transport: "machine", line });
+    store.setActive(editorKey(side, path));
+  }
+
+  function openInTab(path: string) {
+    const ro = outsideRoots(path);
+    onOpenTab?.(path, ro);
+  }
+
+  async function openEntry(entry: MachineEntry) {
+    if (entry.kind === "dir") return navigate(entry.path);
+    if (entry.kind === "special" || entry.outside || entry.loop) return;
+    await openFile(entry.path);
+  }
+
+  function startName(mode: "file" | "folder" | "rename", entry?: MachineEntry) {
+    nameAsk = { mode, entry, value: mode === "rename" ? entry?.name ?? "" : "" };
+  }
+
+  async function submitName() {
+    const ask = nameAsk;
+    if (!ask || ask.busy) return;
+    const name = ask.value.trim();
+    if (!name || /[\\/]/.test(name) || name === "." || name === "..") {
+      nameAsk = { ...ask, error: ft("app.filesystem.err.bad_name") };
+      return;
+    }
+    const dir = ask.mode === "rename" ? dirName(ask.entry!.path) : loc ?? topPath ?? "/";
+    const target = ask.mode === "rename" ? joinDir(dir, name) : joinDir(dir, name);
+    nameAsk = { ...ask, busy: true, error: undefined };
+    busy = ask.mode === "file" ? ft("app.filesystem.creating") : ask.mode === "folder" ? ft("app.filesystem.creating") : ft("app.filesystem.renaming");
+    try {
+      if (ask.mode === "rename") {
+        await client.request<FsPathResult>({ type: "machine.rename", side, path: ask.entry!.path, name, dir });
+        store.moved(side, ask.entry!.path, target);
+        notice = ft("app.filesystem.renamed", { name });
+      } else {
+        await client.request<FsPathResult>({ type: "machine.create", side, path: target, dir: ask.mode === "folder" });
+        notice = ft("app.filesystem.created", { name });
+      }
+      nameAsk = undefined;
+      refreshKey += 1;
+      await go(loc);
+    } catch (e) {
+      nameAsk = { ...ask, busy: false, error: errorText({ info: errorInfo(e), message: (e as Error).message }) };
+    } finally {
+      busy = undefined;
+    }
+  }
+
+  function joinDir(dir: string, name: string) {
+    return dir === "/" ? `/${name}` : `${dir.replace(/\/+$/, "")}/${name}`;
+  }
+
+  async function askDelete(entry: MachineEntry) {
+    deleteAsk = { entry, counting: true };
+    try {
+      const count = await client.request<FsDeleteResult>({ type: "machine.delete", side, path: entry.path, dryRun: true });
+      if (deleteAsk?.entry.path === entry.path) deleteAsk = { entry, count };
+    } catch (e) {
+      deleteAsk = { entry, error: errorText({ info: errorInfo(e), message: (e as Error).message }) };
+    }
+  }
+
+  async function confirmDelete() {
+    const ask = deleteAsk;
+    if (!ask) return;
+    try {
+      await client.request<FsDeleteResult>({ type: "machine.delete", side, path: ask.entry.path });
+      store.deleted(side, ask.entry.path);
+      deleteAsk = undefined;
+      notice = ft("app.filesystem.deleted", { name: ask.entry.name });
+      refreshKey += 1;
+      await go(loc);
+    } catch (e) {
+      deleteAsk = { ...ask, counting: false, error: errorText({ info: errorInfo(e), message: (e as Error).message }) };
+    }
+  }
+
+  async function duplicate(entry: MachineEntry) {
+    busy = ft("app.filesystem.copying");
+    actionError = undefined;
+    try {
+      await client.request<FsPathResult>({ type: "machine.duplicate", side, path: entry.path });
+      notice = ft("app.filesystem.copied", { name: entry.name });
+      refreshKey += 1;
+      await go(loc);
+    } catch (e) {
+      actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
+    } finally {
+      busy = undefined;
+    }
+  }
+
+  async function openDestination(mode: "copy" | "move", entry: MachineEntry) {
+    destAsk = { mode, entry };
+  }
+
+  async function afterDestination(r: { from: string; to: string }) {
+    store.moved(side, r.from, r.to);
+    destAsk = undefined;
+    notice = ft("app.filesystem.moved", { name: baseName(r.to) });
+    refreshKey += 1;
+    await go(loc);
+  }
+
+  const chooseUpload = () => fileInput?.click();
+
+  const CHUNK = 256 * 1024;
+  $effect(() => treeClipboard.subscribe(() => (clip = treeClipboard.get())));
+
+  const crossCut = $derived(!!clip && clip.op === "cut" && clip.items.some((it) => it.side !== side));
+  const canPaste = $derived(!!clip && clip.items.length > 0 && !denied && !busy && !crossCut);
+
+  const clipOf = (entry: MachineEntry): ClipItem => ({ path: entry.path, name: entry.name, isDir: entry.kind === "dir", side });
+
+  function startClip(entry: MachineEntry, op: "copy" | "cut") {
+    treeClipboard.set({ op, items: [clipOf(entry)] });
+  }
+
+  /** Asks before a paste or drop: conflicts are replaced only after this confirmation. */
+  async function planPaste(dir: string, op: "copy" | "cut", items: ClipItem[]) {
+    if (!items.length) return;
+    try {
+      const listing = dir === (loc ?? topPath) ? entries : (await client.request<MachineListResult>({ type: "machine.list", side, path: dir })).entries;
+      const overwrite = items.filter((it) => listing.some((e) => e.name === it.name)).map((it) => joinDir(dir, it.name));
+      pasteAsk = { dir, op, items, overwrite };
+    } catch (e) {
+      actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
+    }
+  }
+
+  async function runPaste() {
+    const ask = pasteAsk;
+    if (!ask) return;
+    // Refuse a cross-Side move BEFORE deleting any existing destination (ADR 0015: cross-Side move is disabled).
+    if (ask.op === "cut" && ask.items.some((it) => it.side !== side)) {
+      pasteAsk = undefined;
+      actionError = ft("app.filesystem.crossMoveDisabled");
+      return;
+    }
+    pasteAsk = undefined;
+    busy = ft("app.filesystem.copying");
+    actionError = undefined;
+    try {
+      for (const target of ask.overwrite) await client.request({ type: "machine.delete", side, path: target });
+      for (const it of ask.items) {
+        const to = joinDir(ask.dir, it.name);
+        if (ask.op === "cut") {
+          await client.request<FsPathResult>({ type: "machine.rename", side, path: it.path, name: it.name, dir: ask.dir });
+          store.moved(side, it.path, to);
+        } else {
+          await client.request<FsPathResult>({ type: "machine.copy", side: it.side, from: it.path, to, ...(it.side !== side ? { toSide: side } : {}) });
+        }
+      }
+      if (ask.op === "cut") treeClipboard.clear();
+      notice = ft("app.filesystem.pasted", { count: ask.items.length });
+      refreshKey += 1;
+      await go(loc);
+    } catch (e) {
+      actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
+    } finally {
+      busy = undefined;
+    }
+  }
+
+  const toBase64 = (bytes: Uint8Array) => {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+
+  /** Writes one uploaded file in `machine.writeChunk` pieces; an existing name asks first. */
+  async function writeUpload(file: File, target: string, overwrite = false) {
+    try {
+      if (overwrite) await client.request({ type: "machine.delete", side, path: target });
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let offset = 0;
+      do {
+        const slice = bytes.subarray(offset, offset + CHUNK);
+        await client.request<{ size: number }>({ type: "machine.writeChunk", side, path: target, offset, data: toBase64(slice) });
+        offset += slice.length;
+      } while (offset < bytes.length);
+      return true;
+    } catch (e) {
+      const err = e as RequestError;
+      if (err.code === "exists") {
+        uploadAsk = { file, target };
+        return false;
+      }
+      throw e;
+    }
+  }
+
+  async function uploadAll(files: File[]) {
+    const dir = loc ?? topPath ?? "/";
+    const total = files.length;
+    if (!total) return;
+    actionError = undefined;
+    try {
+      for (let i = 0; i < total; i++) {
+        const file = files[i]!;
+        uploads = { done: i, total, name: file.name };
+        const ok = await writeUpload(file, joinDir(dir, file.name));
+        if (!ok) return;
+      }
+      notice = ft("app.filesystem.uploaded", { count: total });
+      refreshKey += 1;
+      await go(loc);
+    } catch (e) {
+      actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
+    } finally {
+      uploads = undefined;
+    }
+  }
+
+  async function overwriteAndUpload() {
+    const ask = uploadAsk;
+    if (!ask) return;
+    uploadAsk = undefined;
+    try {
+      const ok = await writeUpload(ask.file, ask.target, true);
+      if (ok) {
+        notice = ft("app.filesystem.uploaded", { count: 1 });
+        refreshKey += 1;
+        await go(loc);
+      }
+    } catch (e) {
+      actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
+    }
+  }
+
+  const onPickFiles = (e: Event & { currentTarget: HTMLInputElement }) => {
+    const files = [...(e.currentTarget.files ?? [])];
+    e.currentTarget.value = "";
+    void uploadAll(files);
+  };
+
+  // Dialog text helpers
+  const nameTitle = $derived(
+    nameAsk?.mode === "rename"
+      ? ft("app.filesystem.renaming")
+      : nameAsk?.mode === "folder"
+        ? t("files.menu.newFolder")
+        : t("files.menu.newFile"),
+  );
+  const nameConfirm = $derived(nameAsk?.mode === "rename" ? ft("app.filesystem.renameConfirm") : ft("app.filesystem.create"));
+  const deleteTitle = $derived(deleteAsk ? t("files.tree.deleteTitle", { name: deleteAsk.entry.name }) : "");
+  const deleteDescriptionText = $derived(deleteAsk ? (deleteAsk.error ?? deleteDescription(deleteAsk.count, undefined, t)) : "");
+</script>
+
+{#snippet editorPlace()}
+  {#if onOpenTab && activeTab}
+    <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={denied} onclick={() => openInTab(activeTab.path)} data-testid="machine-fs-editor-open-tab">
+      {t("files.openInTab")}
+    </Button>
+  {/if}
+{/snippet}
+
+<div class="flex min-h-0 flex-1 flex-col" data-testid="machine-fs" data-side={side}>
+  <div class="flex h-13 shrink-0 items-center gap-1.5 border-b px-2 font-[500] text-[14px]">
+    {#if sides && sides.length > 1 && onSelectSide}
+      <select
+        class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={ft("app.filesystem.sideSelector")}
+        title={sideName}
+        value={side}
+        onchange={(e) => onSelectSide?.(e.currentTarget.value)}
+        data-testid="machine-fs-side-select"
+      >
+        {#each sides as s (s.id)}
+          <option value={s.id} disabled={s.state !== "ready"}>{s.label}</option>
+        {/each}
+      </select>
+    {:else}
+      <span class="shrink-0 truncate px-1 text-xs text-muted-foreground" data-testid="machine-fs-side">{sideName}</span>
+    {/if}
+    <Badge variant="outline" class="hidden shrink-0 text-[10px] lg:inline-flex" data-testid="machine-fs-scope">
+      {wholeMachine ? ft("app.filesystem.scopeWhole") : ft("app.filesystem.scopeRoots")}
+    </Badge>
+
+    <nav class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" aria-label={ft("app.filesystem.breadcrumb")} data-testid="machine-fs-breadcrumbs">
+      {#each crumbs as crumb (crumb.path === null ? "roots" : crumb.path)}
+        <span class="flex shrink-0 items-center gap-0.5">
+          {#if crumb !== crumbs[0]}<span class="text-muted-foreground">/</span>{/if}
+          <button
+            type="button"
+            class="max-w-48 truncate rounded px-1 py-0.5 text-xs hover:bg-accent disabled:pointer-events-none disabled:text-foreground disabled:no-underline"
+            disabled={denied || crumb.path === null || crumb === crumbs[crumbs.length - 1]}
+            onclick={() => crumb.path !== null && navigate(crumb.path)}
+            data-testid="machine-fs-crumb"
+          >
+            {crumb.path === null ? ft("app.filesystem.roots") : crumb.label}
+          </button>
+        </span>
+      {/each}
+    </nav>
+
+    <div class="ml-auto flex shrink-0 items-center gap-0.5">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={!home.usable}
+        title={home.usable ? ft("app.filesystem.home") : home.reason === "home_outside_roots" ? ft("app.filesystem.err.home_outside_roots") : home.reason === "no_home" ? ft("app.filesystem.err.no_home") : home.reason === "windows_unsupported" ? ft("app.filesystem.err.windows_unsupported") : ft("app.filesystem.homeUnavailable")}
+        aria-label={ft("app.filesystem.home")}
+        onclick={() => home.usable && navigate(home.path)}
+        data-testid="machine-fs-home"
+      >
+        <HomeIcon />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={up === undefined}
+        title={ft("app.filesystem.up")}
+        aria-label={ft("app.filesystem.up")}
+        onclick={() => up !== undefined && navigate(up)}
+        data-testid="machine-fs-up"
+      >
+        <ArrowUpIcon />
+      </Button>
+      <Button size="icon-sm" variant="ghost" title={ft("app.filesystem.refresh")} aria-label={ft("app.filesystem.refresh")} onclick={reload} data-testid="machine-fs-refresh">
+        <RotateCwIcon />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        disabled={!canSearch}
+        title={canSearch ? ft("app.filesystem.searchToggle") : readOnlyDir ? ft("app.filesystem.searchDisabledReadOnly") : ft("app.filesystem.searchDisabledRoot")}
+        aria-label={ft("app.filesystem.searchToggle")}
+        aria-pressed={searchOpen}
+        onclick={() => (searchOpen = !searchOpen)}
+        data-testid="machine-fs-search-toggle"
+      >
+        <SearchIcon />
+      </Button>
+    </div>
+  </div>
+
+  {#if !sideReady}
+    <p class="shrink-0 border-b bg-warning/10 px-3 py-1 text-xs" role="status" data-testid="machine-fs-side-unavailable">{ft("app.filesystem.sideUnavailable")}</p>
+  {/if}
+  {#if busy || uploads}
+    <p class="shrink-0 border-b bg-muted/40 px-3 py-1 text-muted-foreground text-xs" role="status" data-testid="machine-fs-progress">
+      {uploads ? ft("app.filesystem.uploadProgress", { done: uploads.done + 1, total: uploads.total, name: uploads.name }) : busy}
+    </p>
+  {/if}
+
+  {#if phase === "loading" || phase === "idle"}
+    <div class="flex flex-1 items-center justify-center text-muted-foreground text-sm" role="status" data-testid="machine-fs-loading">{ft("app.filesystem.loading")}</div>
+  {:else if phase === "unavailable" || phase === "error"}
+    <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="machine-fs-unavailable">
+      <p class="font-[500] text-sm">{ft("app.filesystem.unavailable")}</p>
+      <p class="max-w-96 text-muted-foreground text-sm" role="alert" data-testid="machine-fs-unavailable-reason">{failureText}</p>
+      <Button variant="outline" size="sm" onclick={() => void refreshState({ keepLocation: loc !== null })} data-testid="machine-fs-retry">{ft("app.filesystem.retry")}</Button>
+    </div>
+  {:else if info}
+    {#if denied}
+      <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs" role="alert" data-testid="machine-fs-denied">
+        <span class="flex-1">{access?.reason === "trust-lost" ? ft("app.filesystem.deniedTrust") : ft("app.filesystem.deniedOutside")}</span>
+        <Button size="xs" variant="outline" onclick={() => void refreshState({ keepLocation: true })} data-testid="machine-fs-denied-retry">{ft("app.filesystem.retry")}</Button>
+      </div>
+    {/if}
+    {#if actionError}
+      <p role="alert" class="shrink-0 border-b px-3 py-1 text-destructive text-xs" data-testid="machine-fs-action-error">{actionError}</p>
+    {/if}
+    {#if notice}
+      <p role="status" class="shrink-0 border-b px-3 py-1 text-muted-foreground text-xs" data-testid="machine-fs-notice">{notice}</p>
+    {/if}
+
+    <div class="flex min-h-0 flex-1">
+      <div class="@container flex min-h-0 w-64 shrink-0 flex-col border-r">
+        <div class="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("file")} title={t("files.menu.newFile")} aria-label={t("files.menu.newFile")} data-testid="machine-fs-new-file">
+            <FilePlusIcon />
+          </Button>
+          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("folder")} title={t("files.menu.newFolder")} aria-label={t("files.menu.newFolder")} data-testid="machine-fs-new-folder">
+            <FolderPlusIcon />
+          </Button>
+          <Button size="xs" variant="ghost" disabled={denied} onclick={chooseUpload} title={ft("app.filesystem.upload")} aria-label={ft("app.filesystem.upload")} data-testid="machine-fs-upload">
+            <UploadIcon />
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={!canPaste}
+            onclick={() => clip && void planPaste(loc ?? topPath ?? "/", clip.op, clip.items)}
+            title={t("files.menu.paste")}
+            aria-label={t("files.menu.paste")}
+            data-testid="machine-fs-paste"
+          >
+            {t("files.menu.paste")}
+          </Button>
+          {#if recent.length}
+            <select
+              class="ml-auto h-6 min-w-0 max-w-28 cursor-pointer truncate rounded border bg-background px-1 text-[11px]"
+              aria-label={ft("app.filesystem.recent")}
+              title={ft("app.filesystem.recent")}
+              value=""
+              onchange={(e) => e.currentTarget.value && navigate(e.currentTarget.value)}
+              data-testid="machine-fs-recent"
+            >
+              <option value="">{ft("app.filesystem.recent")}</option>
+              {#each recent as path (path)}
+                <option value={path}>{path}</option>
+              {/each}
+            </select>
+          {/if}
+        </div>
+        <div class="min-h-0 flex-1 overflow-auto">
+          {#if entriesLoading}
+            <p class="p-2 text-xs text-muted-foreground" role="status">{ft("app.filesystem.loadingDir")}</p>
+          {:else if entriesFailure}
+            <div class="flex items-center gap-2 p-2 text-xs text-destructive" role="alert">
+              <span class="min-w-0 flex-1 truncate">{entriesErrorText}</span>
+              <Button size="xs" variant="ghost" onclick={() => void go(loc)}>{t("files.retry")}</Button>
+            </div>
+          {:else}
+            <MachineFsTree
+              {client}
+              {side}
+              {info}
+              {topPath}
+              {topEntries}
+              {expanded}
+              {refreshKey}
+              {currentPath}
+              {protectedSet}
+              onToggle={toggle}
+              onNavigate={(p) => navigate(p)}
+              onOpen={openEntry}
+              onMounts={(paths) => (mounts = [...new Set([...mounts, ...paths])])}
+            />
+          {/if}
+        </div>
+      </div>
+
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        {#if searchOpen && canSearch}
+          <MachineFsSearch
+            {client}
+            {side}
+            {info}
+            cwd={loc ?? "/"}
+            onOpen={(p, line) => void openFile(p, line)}
+            isUnsaved={(rel) => {
+              const tab = tabs[editorKey(side, joinPath(loc ?? "/", rel))];
+              return !!tab && isDirty(tab);
+            }}
+            onClose={() => (searchOpen = false)}
+            onApplied={() => {
+              refreshKey += 1;
+              void go(loc);
+            }}
+          />
+        {/if}
+
+        {#if sideTabs.length}
+          <div class="flex h-9 shrink-0 overflow-x-auto border-b bg-card text-xs max-md:h-auto" role="tablist" aria-label={ft("app.filesystem.tabs")} data-testid="machine-fs-tabs">
+            {#each sideTabs as { key: k, tab } (k)}
+              <div
+                role="tab"
+                tabindex="-1"
+                aria-selected={k === activeKeyInSide}
+                class={cn("flex shrink-0 items-center gap-1.5 pl-2 text-muted-foreground hover:bg-accent hover:text-foreground", k === activeKeyInSide && "bg-secondary text-foreground")}
+                title={`${tab.path} · ${sideName}`}
+                data-testid="machine-fs-tab"
+              >
+                <button class="flex items-center gap-1.5 py-1.5 max-md:min-h-11" onclick={() => focusEditor(k)}>
+                  <FileIcon path={tab.path} class="size-4 shrink-0" />
+                  <span class="truncate">
+                    {needsSideSuffix(tabs, side, tab.path) ? `${baseName(tab.path)} · ${sideName}` : baseName(tab.path)}{#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}{#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
+                  </span>
+                </button>
+                {#if tab.item}
+                  <span class="shrink-0 text-[10px] text-muted-foreground" title={ft("app.filesystem.tabSide", { side: tab.side })}>{ft("app.filesystem.tabSide", { side: tab.side })}</span>
+                {/if}
+                <button type="button" class="grid size-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground max-md:size-10" aria-label={t("files.close")} onclick={() => store.close(k)}>
+                  <XIcon class="size-3" />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        {#if activeTab && activeKeyInSide}
+          {#key activeKeyInSide}
+            <FileEditor
+              {store}
+              {client}
+              path={activeTab.path}
+              cwd={dirName(activeTab.path)}
+              {side}
+              viewRef={{ current: undefined }}
+              viewReadOnly={denied}
+              onLink={(p, line) => void openFile(p, line)}
+              place={editorPlace}
+            />
+          {/key}
+        {:else}
+          <div class="min-h-0 flex-1 overflow-auto p-2" data-testid="machine-fs-contents">
+            {#if entriesLoading}
+              <p class="p-2 text-xs text-muted-foreground" role="status">{ft("app.filesystem.loadingDir")}</p>
+            {:else if entriesFailure}
+              <p class="p-2 text-xs text-destructive" role="alert">{entriesErrorText}</p>
+            {:else if entries.length === 0}
+              <p class="p-2 text-sm text-muted-foreground" data-testid="machine-fs-empty">{ft("app.filesystem.emptyFolder")}</p>
+            {:else}
+              <div class="mb-1 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ft("app.filesystem.contents")}</div>
+              {#each entries as entry (entry.path)}
+                <div
+                  role="listitem"
+                  class="group flex min-h-8 items-center gap-2 rounded-md px-2 text-sm hover:bg-muted/60"
+                  draggable="true"
+                  ondragstart={(e) => {
+                    dragging = { side, item: clipOf(entry) };
+                    e.dataTransfer?.setData("text/plain", entry.path);
+                  }}
+                  ondragover={(e) => {
+                    if (entry.kind === "dir" && dragging && dragging.side === side) e.preventDefault();
+                  }}
+                  ondrop={(e) => {
+                    if (entry.kind !== "dir" || !dragging || dragging.side !== side) return;
+                    e.preventDefault();
+                    const it = dragging.item;
+                    dragging = undefined;
+                    if (inDir(it.path, entry.path)) return;
+                    void planPaste(entry.path, "copy", [it]);
+                  }}
+                  data-testid="machine-fs-row"
+                  data-path={entry.path}
+                >
+                  <button type="button" class="flex min-w-0 flex-1 items-center gap-2 truncate text-left disabled:opacity-60" disabled={entry.kind === "special" || !!entry.outside || !!entry.loop} onclick={() => void openEntry(entry)}>
+                    {#if entry.kind === "dir"}
+                      <FileIcon path={entry.path} class="size-4 shrink-0" />
+                    {:else if entry.kind === "link"}
+                      <FileIcon path={entry.path} class="size-4 shrink-0" />
+                    {:else}
+                      <FileIcon path={entry.path} class="size-4 shrink-0" />
+                    {/if}
+                    <span class="truncate">{entry.name}</span>
+                  </button>
+                  {#if entry.mount}<Badge variant="outline" class="hidden text-[10px] sm:inline-flex">{ft("app.filesystem.mount")}</Badge>{/if}
+                  {#if entry.readOnly}<Badge variant="outline" class="hidden text-[10px] sm:inline-flex">{t("files.readOnly")}</Badge>{/if}
+                  {#if protectedSet.has(entry.path)}<Badge variant="secondary" class="hidden text-[10px] sm:inline-flex">{ft("app.filesystem.protected")}</Badge>{/if}
+                  {#if entry.outside}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
+                  {#if entry.loop}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
+                  {#if entry.kind === "special"}<Badge variant="secondary" class="text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}
+                  {#if entry.kind === "file" && !!onOpenTab}
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => openInTab(entry.path)} title={t("files.openInTab")} aria-label={t("files.openInTab")} data-testid="machine-fs-open-tab">
+                      {t("files.openInTab")}
+                    </Button>
+                  {/if}
+                  {#if entry.kind === "file" || entry.kind === "link"}
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void duplicate(entry)} title={t("files.menu.duplicate")} aria-label={t("files.menu.duplicate")}>
+                      {t("files.menu.duplicate")}
+                    </Button>
+                  {/if}
+                  {#if !protectedSet.has(entry.path)}
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startClip(entry, "copy")} title={t("files.menu.copy")} aria-label={t("files.menu.copy")} data-testid="machine-fs-copy-clip">
+                      {t("files.menu.copy")}
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startClip(entry, "cut")} title={t("files.menu.cut")} aria-label={t("files.menu.cut")} data-testid="machine-fs-cut-clip">
+                      {t("files.menu.cut")}
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void openDestination("copy", entry)} title={ft("app.filesystem.copy")} aria-label={ft("app.filesystem.copy")}>
+                      {ft("app.filesystem.copy")}
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void openDestination("move", entry)} title={ft("app.filesystem.move")} aria-label={ft("app.filesystem.move")}>
+                      {ft("app.filesystem.move")}
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("rename", entry)} title={t("files.menu.rename")} aria-label={t("files.menu.rename")}>
+                      {t("files.menu.rename")}
+                    </Button>
+                  {/if}
+                  {#if !protectedSet.has(entry.path)}
+                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => void askDelete(entry)} title={t("files.menu.delete")} aria-label={t("files.menu.delete")}>
+                      {t("files.menu.delete")}
+                    </Button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <input bind:this={fileInput} type="file" multiple class="hidden" onchange={onPickFiles} data-testid="machine-fs-file-input" />
+
+  {#if pasteAsk}
+    <ConfirmDialog
+      open
+      title={ft("app.filesystem.pasteTitle", { count: pasteAsk.items.length })}
+      description={pasteAsk.overwrite.length
+        ? ft("app.filesystem.pasteOverwrite", { dir: pasteAsk.dir, count: pasteAsk.overwrite.length })
+        : ft("app.filesystem.pasteDesc", { dir: pasteAsk.dir })}
+      confirm={ft("app.filesystem.pasteConfirm")}
+      destructive={pasteAsk.overwrite.length > 0 || pasteAsk.op === "cut"}
+      onConfirm={() => void runPaste()}
+      onCancel={() => (pasteAsk = undefined)}
+      testId="machine-fs-paste"
+    />
+  {/if}
+
+  {#if nameAsk}
+    <ConfirmDialog
+      open
+      title={nameTitle}
+      description={nameAsk.mode === "rename" ? nameAsk.entry?.path ?? "" : loc ?? ""}
+      confirm={nameConfirm}
+      confirmDisabled={!nameAsk.value.trim() || !!nameAsk.busy}
+      onConfirm={() => void submitName()}
+      onCancel={() => (nameAsk = undefined)}
+      testId="machine-fs-name"
+    >
+      {#snippet children()}
+        {@const ask = nameAsk}
+        {#if ask}
+          <input
+            {@attach (el) => el.focus()}
+            aria-label={ft("app.filesystem.nameLabel")}
+            placeholder={ft("app.filesystem.namePlaceholder")}
+            value={ask.value}
+            oninput={(e) => (nameAsk = { ...ask, value: e.currentTarget.value })}
+            disabled={!!ask.busy}
+            onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), void submitName())}
+            class="h-9 rounded-md border bg-transparent px-2 text-sm max-md:h-11 focus-visible:outline-2 focus-visible:outline-ring"
+            data-testid="machine-fs-name-input"
+          />
+          {#if ask.error}<p class="text-destructive text-xs" role="alert">{ask.error}</p>{/if}
+        {/if}
+      {/snippet}
+    </ConfirmDialog>
+  {/if}
+
+  {#if deleteAsk}
+    <ConfirmDialog
+      open
+      title={deleteTitle}
+      description={deleteAsk.error ?? deleteDescription(deleteAsk.count, undefined, t)}
+      confirm={t("files.tree.deleteConfirm")}
+      destructive
+      confirmDisabled={!!deleteAsk.counting}
+      onConfirm={() => void confirmDelete()}
+      onCancel={() => (deleteAsk = undefined)}
+      testId="machine-fs-delete"
+    />
+  {/if}
+
+  {#if destAsk && info}
+    <MachineFsDestinationDialog
+      open
+      {client}
+      {side}
+      {info}
+      source={destAsk.entry}
+      mode={destAsk.mode}
+      {sides}
+      initialPath={loc ?? topPath ?? "/"}
+      onClose={() => (destAsk = undefined)}
+      onDone={(r) => void afterDestination(r)}
+      onMounts={(paths) => (mounts = [...new Set([...mounts, ...paths])])}
+    />
+  {/if}
+
+  {#if uploadAsk}
+    <ConfirmDialog
+      open
+      title={ft("app.filesystem.overwriteTitle", { name: baseName(uploadAsk.target) })}
+      description={ft("app.filesystem.overwriteDesc", { name: baseName(uploadAsk.target) })}
+      confirm={ft("app.filesystem.overwriteConfirm")}
+      destructive
+      onConfirm={() => void overwriteAndUpload()}
+      onCancel={() => (uploadAsk = undefined)}
+      testId="machine-fs-upload-overwrite"
+    />
+  {/if}
+</div>

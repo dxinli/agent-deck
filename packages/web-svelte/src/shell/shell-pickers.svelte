@@ -2,6 +2,7 @@
   // The `overlays` part 2 (App.tsx 4911-4960): quick open, find in files (lazy, React `lazy` with fallback null) and the command palette.
   import { mentionPath } from "@web/mentions.ts";
   import { isDirty } from "@web/files.ts";
+  import { editorKey } from "@web/pane-ref.ts";
   import { joinPath } from "@web/paths.ts";
   import CommandPalette from "@/composer/palette.svelte";
   import QuickOpen from "@/composer/quick-open.svelte";
@@ -39,7 +40,7 @@
       onReplace={cmds.replaceFiles(shown.cwd)}
       onUndo={cmds.undoReplace(shown.cwd)}
       isUnsaved={(rel) => {
-        const tab = app.panels.editors.get().tabs[joinPath(shown.cwd, rel)];
+        const tab = app.panels.editors.get().tabs[editorKey(app.conn.sideOf.sideOf(shown.cwd), joinPath(shown.cwd, rel))];
         return !!tab && isDirty(tab);
       }}
       onOpen={(p, line) => (cmds.hideFind(false), app.panels.openInPanel(p, line))}
