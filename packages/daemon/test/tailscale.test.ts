@@ -118,6 +118,31 @@ describe("startServe", () => {
     child.emit("error", new Error("EACCES"));
     expect(logs[0]).toContain("failed to start: EACCES");
   });
+  it("stop ends stdin and resolves only after the watcher child exits; a second call reuses the same promise", async () => {
+    const { child, spawn } = fake();
+    const logs: string[] = [];
+    const serve = startServe({ cli: "tailscale", port: 4280, spawn, log: (l) => logs.push(l), platform: "linux" });
+    const first = serve.stop();
+    let resolved = false;
+    const done = first.then(() => (resolved = true));
+    expect((child.stdin as PassThrough).writableEnded).toBe(true);
+    await tick();
+    expect(resolved).toBe(false);
+    child.emit("exit", null);
+    await done;
+    expect(resolved).toBe(true);
+    expect(serve.stop()).toBe(first);
+    expect(logs).toEqual([]);
+  });
+  it("stop resolves after the bounded timeout when the watcher child does not exit", async () => {
+    const { spawn } = fake();
+    const logs: string[] = [];
+    const serve = startServe({ cli: "tailscale", port: 4280, spawn, log: (l) => logs.push(l), platform: "linux", stopTimeoutMs: 30 });
+    const started = Date.now();
+    await serve.stop();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(20);
+    expect(logs).toEqual([]);
+  });
 });
 
 describe("SERVE_WATCHER", () => {

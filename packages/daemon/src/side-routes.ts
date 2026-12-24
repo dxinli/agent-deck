@@ -236,6 +236,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "update.check": HUB,
   "update.install": HUB,
   "update.restart": HUB,
+  "daemon.stop": HUB,
+  "daemon.restart": HUB,
   "launcher.shortcut": HUB,
 };
 

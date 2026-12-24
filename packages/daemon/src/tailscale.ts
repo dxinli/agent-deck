@@ -98,11 +98,24 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => (stop(), pr
 c.on("exit", (code, sig) => (code === null && console.error("the process was ended by " + sig), process.exit(code ?? 1)));
 c.on("error", (e) => (console.error(e.message), process.exit(1)));`;
 
-/** Spawns the foreground serve (its config lives only while the process runs, which ends with this daemon); returns stop(). */
-export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpawn; log: (line: string) => void; platform: NodeJS.Platform }): { stop: () => void } {
+/** How long stop() waits for the watcher child to end its serve and exit. */
+export const SERVE_STOP_TIMEOUT_MS = 5_000;
+
+/** Spawns the foreground serve (its config lives only while the process runs, which ends with this daemon); returns an idempotent stop(). */
+export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpawn; log: (line: string) => void; platform: NodeJS.Platform; stopTimeoutMs?: number }): { stop: () => Promise<void> } {
   const child = o.spawn(process.execPath, ["-e", SERVE_WATCHER, o.cli, "serve", "--https=443", `http://127.0.0.1:${o.port}`], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
   let stopped = false;
   const lastErr: string[] = [];
+  const exited = new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    child.on("exit", finish);
+    child.on("error", finish);
+  });
   createInterface({ input: child.stdout! }).on("line", (l) => o.log(`tailscale serve: ${l}`));
   createInterface({ input: child.stderr! }).on("line", (l) => {
     lastErr.push(l);
@@ -115,5 +128,19 @@ export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpa
     const err = lastErr.join("\n");
     o.log(`tailscale serve exited (code ${code}); agent-deck keeps running on localhost.${err ? `\n${err}` : ""}${o.platform === "linux" && /denied/i.test(err) ? "\nRun once: sudo tailscale set --operator=$USER" : ""}`);
   });
-  return { stop: () => ((stopped = true), void child.stdin!.end()) };
+  let stopping: Promise<void> | undefined;
+  return {
+    stop: () => {
+      if (stopping) return stopping;
+      stopped = true;
+      stopping = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, o.stopTimeoutMs ?? SERVE_STOP_TIMEOUT_MS);
+        void exited.then(() => (clearTimeout(timer), resolve()));
+        try {
+          child.stdin?.end();
+        } catch {}
+      });
+      return stopping;
+    },
+  };
 }

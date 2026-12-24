@@ -15,7 +15,7 @@
 
 ## 安装与启动
 
-这个项目不发布 npm 包，从源码构建并本机安装：
+这个项目不发布 npm 包，从源码构建并本机安装；装好后 `agent-deck update` 从 GitHub Releases 安装新版本到 `<configDir>/versions/`（不改全局安装，也不需要 sudo）：
 
 ```sh
 git clone https://github.com/dxinli/agent-deck.git
@@ -25,22 +25,29 @@ npm run build
 node scripts/release-local.mjs --no-bump   # 打包并全局安装 agent-deck 命令
 ```
 
-然后运行：
+前台运行（打印配对链接和二维码，打开链接即用）：
 
 ```sh
 agent-deck
 ```
 
-它会打印配对链接和二维码，打开链接即用。常用参数：
+也可以后台运行（日志在 `<configDir>/daemon.log`，等 Daemon ready 后返回，不打开浏览器）：
 
 ```sh
-agent-deck --port 4280          # 指定端口（默认自动选）
-agent-deck --roots ~/code       # 允许的项目根目录（默认 home）
-agent-deck --tailscale          # 通过 Tailscale Serve 给手机等设备 HTTPS 访问
-agent-deck --lan                # 0.0.0.0 明文 HTTP（局域网；会提示风险）
-agent-deck --hostname app.lan   # 用已有的 HTTPS 反向代理域名
-agent-deck --no-open            # 不自动打开浏览器
-agent-deck --version / --help
+agent-deck start --tailscale    # Daemon 参数与前台启动相同
+agent-deck open --print         # 在另一终端打印配对链接（后台日志不含 token）
+```
+
+常用参数（前台与 `start` 相同）：
+
+```sh
+--port 4280          # 指定端口（默认 4280）
+--roots ~/code       # 允许的项目根目录（默认 home）
+--tailscale          # 通过 Tailscale Serve 给手机等设备 HTTPS 访问
+--lan                # 0.0.0.0 明文 HTTP（局域网；会提示风险）
+--hostname app.lan   # 用已有的 HTTPS 反向代理域名
+--no-open            # 不自动打开浏览器
+--version / --help
 ```
 
 不想装全局，也可以在仓库里直接跑：`npm start`（先 `npm run build`）。
@@ -58,6 +65,22 @@ agent-deck --version / --help
 - **PWA 与通知**：手机可安装、Web Push 通知；无 push 时用系统桌面通知。
 - **键盘**：命令面板、quick open、可重绑的快捷键与 prefix 键。
 
+## 启停与更新
+
+```sh
+agent-deck start [daemon options]   # 后台启动（detached Launcher）；等 ready 才返回
+agent-deck stop                     # 优雅停机（tmux 会话继续活着）
+agent-deck stop --force             # 直接 SIGKILL
+agent-deck restart                  # 让 Launcher 用原参数重启
+agent-deck update                   # 从 GitHub Releases 安装最新版本，空闲后重启
+agent-deck update --now             # 安装后立即重启（不等活跃回合结束）
+```
+
+- `start` 接受与前台启动相同的 Daemon 参数，默认 `--no-open`，日志追加到 `<configDir>/daemon.log`（超过 10 MB 启动前轮转为 `daemon.log.1`）。已运行返回 0，不会起第二个 Daemon。
+- `stop` / `restart` 通过运行中 Daemon 的 WebSocket 工作；`stop` 不杀 tmux 会话，`restart` 复用退出码 `75` 由 Launcher 用原参数重新拉起（未运行时等同 `start`）。
+- systemd 管理时（`daemon.json` 的 `managedBy: "systemd"`），`agent-deck stop|restart` 会拒绝，请用 `systemctl --user stop|restart agent-deck.service`；`agent-deck update` 也只安装并打印这条命令。
+- 更新读 GitHub Releases 的 `latest.json`，校验 tarball 的 SHA-256 后装到 `<configDir>/versions/`；每日检查和 UI 更新提示会提示新版本，但不会静默安装。`AGENT_DECK_UPDATE_URL` 可改用镜像清单。
+
 ## 终端里的 client 命令
 
 在 daemon 运行时，另一个终端可以问它：
@@ -69,15 +92,15 @@ agent-deck open <file|folder>      # 在应用里打开文件，或要求把目�
 agent-deck sessions                # 会话列表（--project、--state）
 agent-deck projects                # Project 列表
 agent-deck addon dev <path>        # 本地 addon 开发模式
-agent-deck update                  # 查新版本
+agent-deck update [--now]          # 从 GitHub Releases 安装最新版（--now：立即重启）
 ```
 
-Client command 从不启动 daemon，也不创建 token；它通过 config 目录里的 `daemon.json` 找到运行中的 daemon。
+Client command 从不启动 daemon，也不创建 token；它通过 config 目录里的 `daemon.json` 找到运行中的 daemon（`update` 在没有 Daemon 时直接安装到 `<configDir>/versions/`，下次启动生效）。
 
 ## 配置与数据
 
 - config 目录：`$XDG_CONFIG_HOME/agent-deck`（默认 `~/.config/agent-deck`）；Windows 上 `%APPDATA%\agent-deck`。
-- 里面有：`token`、`daemon.json`、`settings.json`、`projects.json`、`sides.json`、`tui-sessions.json`、`tmux.sock`、`history/`、`addons/`、`uploads/` 等。
+- 里面有：`token`、`daemon.json`、`daemon.log`、`settings.json`、`projects.json`、`sides.json`、`tui-sessions.json`、`tmux.sock`、`history/`、`addons/`、`versions/`、`uploads/` 等。
 - 会话的对话历史不在这里：Claude 在 `~/.claude/projects/…`，Codex 在 `$CODEX_HOME/sessions/…`，Pi 在 Pi 的 agent 目录里——agent-deck 只读它们。
 - 环境变量（如 `AGENT_DECK_ROOTS`、`AGENT_DECK_HOSTNAME`、`AGENT_DECK_TAILSCALE`）与完整的 CLI 参数表见 `docs/reference/cli.md`。
 

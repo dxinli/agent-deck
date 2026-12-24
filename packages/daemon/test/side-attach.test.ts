@@ -8,7 +8,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeDaemonFile } from "../src/ctl/daemon-file.ts";
 import { chmodSync, statSync } from "node:fs";
-import { claimSocket, liveInstall, prepareSockDir, runAttach, attachSocketPath } from "../src/side-attach.ts";
+import { attachHubEnv, claimSocket, liveInstall, prepareSockDir, runAttach, attachSocketPath } from "../src/side-attach.ts";
 
 let dir: string;
 let server: Server | undefined;
@@ -108,6 +108,10 @@ it("a too long path falls back to XDG_RUNTIME_DIR, else /tmp/agent-deck-<uid>", 
   expect(attachSocketPath({}, at(104), 1, "darwin")).toBe(join("/tmp/agent-deck-1/attach.sock"));
   expect(attachSocketPath({}, at(107), 1, "linux")).toContain("hhh");
   expect(attachSocketPath({}, at(108), 1, "linux")).toBe(join("/tmp/agent-deck-1/attach.sock"));
+});
+
+it("the Hub an attach --start spawns is attach-started and never launcher-managed", () => {
+  expect(attachHubEnv({ KEEP: "1", AGENT_DECK_LAUNCHER: "1", AGENT_DECK_LAUNCHER_PATH: "/opt/agent-deck/dist/launcher.js" })).toEqual({ KEEP: "1", AGENT_DECK_STARTED_BY: "attach" });
 });
 
 it("a Daemon records its install folder next to the installs, for the sweep", () => {

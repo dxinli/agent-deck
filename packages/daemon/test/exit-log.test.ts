@@ -1,10 +1,12 @@
 // @module-tag user-visible
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/config.ts";
+import { exitOnSignal } from "../src/exit-log.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "exit-log-"));
 const src = (f: string) => new URL(`../src/${f}`, import.meta.url).pathname;
@@ -39,6 +41,30 @@ describe.skipIf(process.platform === "win32")("exitOnSignal", () => {
     const status = await new Promise((r) => child.on("exit", r));
     expect(status).toBe(code);
     expect(err).toMatch(new RegExp(`cleanup\\n.*exit, code ${code}`));
+  });
+});
+
+describe("exitOnSignal async cleanup (fake process)", () => {
+  const fake = () => Object.assign(new EventEmitter(), { exit: vi.fn() });
+  it("waits for an async cleanup before exiting 128 + the signal number", async () => {
+    const proc = fake();
+    let finish!: () => void;
+    const cleanup = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    exitOnSignal(proc as never, cleanup);
+    proc.emit("SIGTERM");
+    await Promise.resolve();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(proc.exit).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(proc.exit).toHaveBeenCalledWith(143));
+  });
+  it("a second signal while cleanup runs exits at once", () => {
+    const proc = fake();
+    exitOnSignal(proc as never, () => new Promise<void>(() => {}));
+    proc.emit("SIGINT");
+    expect(proc.exit).not.toHaveBeenCalled();
+    proc.emit("SIGTERM");
+    expect(proc.exit).toHaveBeenCalledWith(143);
   });
 });
 

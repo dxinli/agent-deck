@@ -15,9 +15,12 @@
   let { update, request }: Props = $props();
   const loc = locale();
   let hiddenFor = $state<string | null>(dismissed());
+  // "Not yet" on a manual restart notice: the notice stays until dismissed in that state, even when the version was
+  // dismissed while it was still only "available" (the manual restart command must not be hidden).
+  let hiddenManualFor = $state<string | null>(null);
   let error = $state<string>();
   const phase = $derived(update.state?.phase);
-  const hidden = $derived(hiddenFor === update.version && !phase);
+  const hidden = $derived(hiddenFor === update.version && (!phase || (phase === "manual" && hiddenManualFor === update.version)));
   const fail = (e: Error) => e.message !== "disconnected" && (error = e.message);
   const install = () => {
     error = undefined;
@@ -29,10 +32,18 @@
     } catch {}
     error = undefined;
     hiddenFor = update.version;
+    if (phase === "manual") hiddenManualFor = update.version;
   };
   const text = $derived.by(() => (void loc.locale, updateText(update, error)));
+  // `manual`: installed, but this daemon cannot restart itself; the restart command is in the text, and "Not yet" lets the notice be dismissed.
   const actions = $derived<[string, () => void][]>(
-    error || !phase ? [[error ? t("app.update.tryAgain") : t("app.update.updateRestart"), install], [t("app.update.notYet"), notYet]] : phase === "waiting" ? [[t("app.update.restartNow"), () => void request({ type: "update.restart", now: true }).catch(fail)]] : [],
+    error || !phase
+      ? [[error ? t("app.update.tryAgain") : t("app.update.updateRestart"), install], [t("app.update.notYet"), notYet]]
+      : phase === "waiting"
+        ? [[t("app.update.restartNow"), () => void request({ type: "update.restart", now: true }).catch(fail)]]
+        : phase === "manual"
+          ? [[t("app.update.notYet"), notYet]]
+          : [],
   );
 </script>
 

@@ -12,7 +12,27 @@
 `<configDir>` = `~/.config/agent-deck`（`$XDG_CONFIG_HOME/agent-deck`；Windows `%APPDATA%\agent-deck`）。完整文件清单见 `docs/architecture/protocol.md#配置目录与文件`。
 
 - 备份：拷整个 config 目录即可（token、settings、projects、tui-sessions、history、addons…）；会话的对话正文在 CLI 自己的目录里（`~/.claude`、`$CODEX_HOME`、Pi agent 目录）。
-- 日志：daemon 输出 `agent-deck:` 前缀的行；attach 日志 `<configDir>/attach-hub.log`。
+- 日志：`agent-deck start` 启动的 Daemon 把 stdout/stderr 追加到 `<configDir>/daemon.log`（0600；超过 10 MB 时在下次 `start` 前轮转为 `daemon.log.1`）。非 TTY 输出不含 token、配对 URL 或二维码，日志里不会出现 token；需要配对链接时在本机执行 `agent-deck open --print`。attach 日志在 `<configDir>/attach-hub.log`。
+- systemd 单元运行时，Daemon 输出进 journald（`journalctl --user -u agent-deck -f`）。
+
+## 启停与重启
+
+直接启动（没有 systemd 单元）时用 Lifecycle command；前台 `agent-deck` 也由 Launcher 管理，同样可用这些命令：
+
+```sh
+agent-deck start [daemon options]   # detached Launcher 启动；日志 daemon.log；等 ready 才返回
+agent-deck stop                     # 已认证 WebSocket 发 daemon.stop，等优雅停机（最多 10 s）
+agent-deck stop --force             # 直接 SIGKILL
+agent-deck restart                  # daemon.restart → 退出 75 → Launcher 用原参数重拉（最多 30 s）
+agent-deck restart --force          # SIGKILL 旧 Daemon 后重新 start
+```
+
+- `start` 幂等：已运行（live pid + `/auth` 通过）返回 0；`daemon.json` 的 pid 活着但 `/auth` 不通报冲突，不会起第二个 Daemon；pid 已死会清掉 stale `daemon.json`。它默认加 `--no-open`，不打开浏览器；flag > env > Settings › Launcher 的规则与前台 `agent-deck` 相同。启动日志写 `daemon.log`，等 `daemon.json` 与 `/auth` 就绪（默认 15 秒）才返回。
+- `stop` 幂等：没在跑返回 0。优雅停机不等待活跃回合；关闭本机终端和 TUI manager（保存 registry，**绝不 `kill-session`**），关闭本机 Side 桥接与浏览器连接，等待本 Daemon 启动的 `tailscale serve` watcher 退出（有界 5 秒）；tmux 会话和远端 Side 继续活着。
+- `restart` 只在 Launcher 启动且不是 attach-started 时可用；未运行时等同 `start`（按保存的 Launcher 设置）。非 Launcher 直接启动（例如 `node dist/cli.js` 或源码 `tsx`）报 `restart_unavailable`，提示 `agent-deck stop && agent-deck start`。
+- 从 systemd 或 attach 上下文手动执行 `start` 时清掉 `INVOCATION_ID` 与 `AGENT_DECK_STARTED_BY`，仍算用户启动的 Daemon。
+
+`daemon.json` 记录 `launcher: true`（Launcher 启动）和 `managedBy: "systemd"`（systemd 单元的 `INVOCATION_ID` 存在）。systemd 管理时 `agent-deck stop|restart`（包括 `--force`）都会拒绝，必须用 `systemctl`（见下）。
 
 ## systemd 用户单元（Linux / WSL）
 
@@ -26,7 +46,7 @@ After=network.target
 Type=simple
 ExecStart=/usr/bin/env agent-deck --no-open
 Restart=on-failure
-# 只给 daemon 发信号：tmux server 是分离的，必须比 stop/restart 活得久（C3）。
+# 只给 daemon 发信号：tmux server 是分离的，必须比 stop/restart 活得久。
 # daemon 退出时自己会关掉 Attach PTY；不要用 control-group/kill-mode 把 tmux 一起杀掉。
 
 [Install]
@@ -40,24 +60,51 @@ loginctl enable-linger "$USER"     # 开机即起（WSL 里先在 /etc/wsl.conf 
 journalctl --user -u agent-deck -f
 ```
 
-`--no-open`：不在主机上开浏览器；配对链接打在日志里（用 `which agent-deck` 的绝对路径）。
+`ExecStart` 建议写 `which agent-deck` 的绝对路径（systemd 的 PATH 可能很小）。`--no-open` 不在主机上开浏览器；Daemon 的 stdout 是 journald（非 TTY），不打印带 token 的 pairing URL/QR，只打印摘要和 `agent-deck open --print` 提示。在本机另一个终端执行 `agent-deck open --print` 取配对链接。
 
-停止 / 重启：
+systemd 拥有服务生命周期：`agent-deck stop|restart` 与 `daemon.stop`/`daemon.restart` 都会拒绝（`managed_by_systemd`），提示改用 `systemctl --user stop|restart agent-deck.service`；`agent-deck update` 安装后也只打印这个 `systemctl` 命令，不自行重启。
 
 ```sh
 systemctl --user restart agent-deck.service   # 只重启 daemon，tmux 会话照活
+systemctl --user stop agent-deck.service      # 优雅停 daemon，tmux 会话照活
 ```
 
 不要 `kill` tmux server，除非你真的想结束所有会话。
 
 ## 升级
 
-不发布 npm 包，按下面两种方式之一：
+不发布 npm 包（不向 npm registry 发布 `agent-deck`）；发布物是 GitHub Releases 里的 `agent-deck-<version>.tgz` 与 `latest.json`。
 
-- 源码升级（本机）：`git pull` → `npm install` → `node scripts/release-local.mjs --no-bump`（构建、打包、全局安装）→ 重启 daemon。
-- `agent-deck update`：查 npm `agent-deck/latest` 装到 `<configDir>/versions/`，下次启动由 launcher 跑最新版（本项目不发布 npm，所以通常是无更新）。
+### 用 agent-deck update（GitHub Releases）
 
-被附着启动的 Side 不会自己装更新；Hub 可以发 `side.updateRemote` 让 Side 更新（版本不匹配时提示）。
+`agent-deck update` 读默认清单 `https://github.com/dxinli/agent-deck/releases/latest/download/latest.json`（`AGENT_DECK_UPDATE_URL` 可指向镜像；https，或 loopback 的 http），下载 tarball、校验清单里的 SHA-256，再用 `npm install --prefix <configDir>/versions/<version>.partial --omit=dev --no-save --no-fund --no-audit <tarball>` 安装，确认包版本与 `dist/cli.js` 后原子 rename 到 `<configDir>/versions/<version>`。它不覆盖全局安装、不需要 sudo；全局只保留一个 `agent-deck` Launcher，启动时选择 `versions/` 里最新的版本。每次启动后只保留当前与上一个版本；新版本启动失败（`failed-start`）时回退。
+
+- 空闲或 `agent-deck update --now`：安装后 Launcher 用新版本重启；`update` 等新 Daemon 通过 `/auth` 并确认版本，启动失败回滚时返回非 0。
+- 有活跃回合且未 `--now`：Daemon 等所有回合空闲并再过 5 秒才重启；`agent-deck update` 打印等待的会话数后返回 0。
+- systemd：只安装并打印 `systemctl --user restart agent-deck.service`。
+- 非 Launcher 直接启动：只安装并提示 `agent-deck stop && agent-deck start`。
+- attach-started Hub：由附着 Hub 驱动 retire，不自行安装。
+- 源码 checkout（`version === "dev"`）：拒绝自更新并提示 `git pull`。
+
+每日自动检查与 UI 更新提示仍然有效，但不会静默自动安装。`--no-update-check`（或 Settings › Launcher 的 `updateCheck`）关闭自动检查；运行中的 Hub 没有更新器时，`agent-deck update` 仍会安装到 `versions/` 并提示手动重启。`npm list -g` 可能仍显示旧的全局版本（实际运行的是 `versions/` 里的最新版）。
+
+### 源码升级（本机）
+
+```sh
+git pull
+npm install
+node scripts/release-local.mjs --no-bump   # 构建、打包并全局安装
+```
+
+然后重启 Daemon：直接启动用 `agent-deck restart`，systemd 用 `systemctl --user restart agent-deck.service`。
+
+### Side
+
+被附着的 Side 不会自己轮询更新；由 Hub 发 `side.updateRemote` 驱动（版本不匹配或 attach-started 时提示）：Hub 把当前构建装到 Side，再在 Side 上运行 `agent-deck update`；attach-started Hub 会退休，由 Hub 重新拉起自己的构建。Side 的安装/更新流程中下载 `node-pty` 仍使用 npm registry，与 agent-deck 自身从 GitHub Releases 更新无关。
+
+### 发布（维护者）
+
+推送 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`：校验 tag 与 `packages/agent-deck/package.json` 的 version 一致，跑 typecheck、测试与构建，`npm pack` 出 tarball，用 `scripts/release-manifest.mjs` 生成并校验 `latest.json`，再创建非 prerelease 的 GitHub Release。
 
 ## CLI 版本
 
@@ -75,7 +122,11 @@ pi --version                # Pi CLI
 
 ### `port is already in use`
 
-换 `--port`，或看 `<configDir>/daemon.json` 里的 pid/port 是不是另一个还在跑的 daemon。
+换 `--port`，或看 `<configDir>/daemon.json` 里的 pid/port 是不是另一个还在跑的 daemon。`agent-deck start` 发现 pid 活着但 `/auth` 不通会报冲突，不会另起一个；确认那个进程是什么再处理。
+
+### `agent-deck start` 起不来 / `agent-deck stop` 超时
+
+看 `<configDir>/daemon.log` 的尾部（`start` 失败会直接打印日志尾部，最多最近 4,000 字符）。`stop` 超过 10 秒只报错并提示 `--force`，不会自动 SIGKILL；确认可以硬杀后再用 `agent-deck stop --force`。systemd 管理时改用 `systemctl --user status agent-deck` 与 `journalctl --user -u agent-deck`，`stop`/`restart` 命令会拒绝并提示 `systemctl`。
 
 ### `tmux_missing`
 
@@ -87,7 +138,7 @@ pi --version                # Pi CLI
 
 ### FIFO 丢失 / Attach PTY 死亡
 
-daemon 会重建 Attach PTY/FIFO；会话本身在 tmux 里没丢。还不行就重启 daemon（`systemctl --user restart agent-deck`），tmux 会话会被重新认领。
+daemon 会重建 Attach PTY/FIFO；会话本身在 tmux 里没丢。还不行就重启 daemon（直接启动用 `agent-deck restart`，systemd 用 `systemctl --user restart agent-deck.service`），tmux 会话会被重新认领。
 
 ### Hook 状态显示 "degraded"
 

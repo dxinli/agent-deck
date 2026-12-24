@@ -11,7 +11,6 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { NODE_MIN } from "@agent-deck/protocol";
-import { REGISTRY } from "./update.ts";
 
 export type BundleTarget = "linux-x64" | "linux-arm64" | "darwin-x64" | "darwin-arm64";
 
@@ -25,6 +24,9 @@ export const NODE = {
     "darwin-arm64": "89c682593d76cd44233fa53b1563264e7de9cbb189cad169135c5b4fadfbc0a7",
   } satisfies Record<BundleTarget, string>,
 };
+/** npm registry the side bundle fetches node-pty metadata from (agent-deck's own updates come from GitHub Releases). */
+const NPM_REGISTRY = "https://registry.npmjs.org";
+
 /** node-pty with Linux (N-API, glibc 2.28+) and macOS prebuilds in its npm tarball; the hub's own node-pty 1.1.0 has none for Linux. */
 export const PTY = { name: "node-pty", version: "1.2.0-beta.15", integrity: "sha512-vORSzHXi4Ofl7HemVWpuudLqCPdaQb4LfpRCUpE5HPxhp4JYscl8zZwxh11p26v2wvW24WMwnMfLjhRLixrfxA==" };
 /** Oldest glibc the Node.js and node-pty binaries run on. */
@@ -191,7 +193,7 @@ export function removeStale(dir: string, prefix: string, ageMs: number) {
 const NO_COPY = "has no verified copy of it";
 async function ensureOnce(o: { dir: string; parts: Part[]; registry?: string; fetch?: typeof fetch; onDownload?: () => void }): Promise<Record<string, string>> {
   const f = o.fetch ?? fetch;
-  const registry = (o.registry ?? REGISTRY).replace(/\/+$/, "");
+  const registry = (o.registry ?? NPM_REGISTRY).replace(/\/+$/, "");
   const out: Record<string, string> = {};
   let announced = false;
   let label = "the parts";

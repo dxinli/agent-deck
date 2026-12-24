@@ -834,7 +834,7 @@ export function createSides(opts: {
 
   const updateText = (label: string) => `${label} updates when nothing runs there; it attaches by itself afterwards.`;
   /**
-   * Replaces the Hub there: runs `agent-deck update` in the Side (our build is installed first). A Hub the user started installs the registry's latest and
+   * Replaces the Hub there: runs `agent-deck update` in the Side (our build is installed first). A Hub the user started updates itself from the release manifest and
    * restarts; a Hub an attach started retires (update.ts), and our `--start` bridge then starts this build. Resolves when that command succeeded; the
    * attach again (with backoff, up to the Grace period and a minute without a Hub) runs on in the background. Rejects with the command's last line.
    */

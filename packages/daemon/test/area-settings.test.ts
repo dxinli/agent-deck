@@ -177,6 +177,36 @@ describe("settings area", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("update handlers reply with the updater's results: check, install and the restart result (manual hint included)", async () => {
+    const { ctx, call } = setup(true);
+    const updater = {
+      checkNow: vi.fn(async () => ({ current: "1.0.0", latest: "1.1.0" })),
+      install: vi.fn(async () => "1.1.0"),
+      restart: vi.fn((now: boolean) => ({ waitingFor: now ? 0 : 2 })),
+    };
+    ctx.updater = updater as never;
+    expect(await call("update.check", {})).toMatchObject({ type: "reply", result: { current: "1.0.0", latest: "1.1.0" } });
+    expect(await call("update.install", {})).toMatchObject({ type: "reply", result: { installed: "1.1.0" } });
+    expect(await call("update.restart", {})).toMatchObject({ type: "reply", result: { waitingFor: 2 } });
+    expect(await call("update.restart", { now: true })).toMatchObject({ type: "reply", result: { waitingFor: 0 } });
+    updater.restart.mockReturnValueOnce({ waitingFor: 0, manual: "systemctl --user restart agent-deck.service" } as never);
+    expect(await call("update.restart", {})).toMatchObject({ type: "reply", result: { waitingFor: 0, manual: "systemctl --user restart agent-deck.service" } });
+    expect(updater.restart).toHaveBeenLastCalledWith(false);
+  });
+
+  it("update handlers are unavailable without an updater and report a manifest failure as update_failed", async () => {
+    const { ctx, call } = setup(true);
+    expect(await call("update.check", {})).toMatchObject({ type: "error", code: "update_unavailable" });
+    ctx.updater = {
+      checkNow: vi.fn(async () => {
+        throw new Error("the update manifest answered 503");
+      }),
+      install: vi.fn(),
+      restart: vi.fn(),
+    } as never;
+    expect(await call("update.check", {})).toMatchObject({ type: "error", code: "update_failed", message: "the update manifest answered 503" });
+  });
+
   it("removing a Claude account clears it from every Project override in the same write; other overrides stay", async () => {
     const { ctx, call } = setup(true);
     await call("claude.account.add", { name: "work", token: "sk-ant-oat01-abc" });

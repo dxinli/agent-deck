@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { transcriptFile } from "../src/transcript-reader.ts";
 import { utimesSync } from "node:fs";
 import { parseCli, type Cli } from "../src/cli.ts";
-import { claimDaemonFile, daemonFile, readDaemonFile, removeDaemonFile, writeDaemonFile } from "../src/ctl/daemon-file.ts";
-import { readToken, resolvePort, request } from "../src/ctl/connect.ts";
-import { runClient, runOpener, updateLiveHub, type ClientIo } from "../src/ctl/commands.ts";
+import { claimDaemonFile, daemonFile, readDaemonFile, removeDaemonFile, writeDaemonFile, type DaemonInfo } from "../src/ctl/daemon-file.ts";
+import { CtlError, readToken, resolvePort, request } from "../src/ctl/connect.ts";
+import { askUpdate, runClient, runOpener, updateLiveHub, type ClientIo } from "../src/ctl/commands.ts";
 import { createProjects } from "../src/projects.ts";
 import { createDaemon } from "../src/server.ts";
 
@@ -301,6 +301,19 @@ describe("robustness (review)", () => {
     expect(r).toContain("not JSON");
     expect(uncaught).toEqual([]);
   });
+  it("request takes a timeout: no answer within it is a timeout CtlError", async () => {
+    const http = createServer();
+    // Accepts the socket, never answers the request.
+    new WebSocketServer({ server: http }).on("connection", () => {});
+    const p = await listen(http);
+    const err = await request(p, token, { type: "update.install" }, 50).then(
+      () => undefined,
+      (e) => e as CtlError,
+    );
+    http.close();
+    expect(err).toBeInstanceOf(CtlError);
+    expect(err).toMatchObject({ exit: 1, code: "timeout", message: expect.stringContaining("0.05 s") });
+  });
   it("a crash between the write and the rename leaves the old daemon.json intact", () => {
     const d = tmp("cu-crash-");
     writeDaemonFile(d, { port: 1, pid: 5, version: "old", startedAt: "a" });
@@ -321,29 +334,264 @@ describe("robustness (review)", () => {
 });
 
 describe("updateLiveHub", () => {
-  it("asks the live Hub for update.install then update.restart and says so", async () => {
-    const seen: string[] = [];
+  const dfile = (over: Partial<DaemonInfo> = {}): DaemonInfo => ({ port: 4280, pid: 1111, version: "1.2.3", startedAt: "2026-01-01T00:00:00.000Z", launcher: true, ...over });
+  const withDaemon = (over: Partial<DaemonInfo> = {}) => {
+    const d = tmp("cu-ulh-");
+    writeFileSync(join(d, "token"), token + "\n", { mode: 0o600 });
+    writeDaemonFile(d, dfile(over));
+    return d;
+  };
+  /** A fake clock: sleep advances time at once and runs the poll hook (e.g. the old daemon exiting, a new one starting). */
+  const fakeTime = (onPoll?: (n: number) => void) => {
+    let t = 0;
+    let n = 0;
+    return { clock: () => t, sleep: async (ms: number) => (t += ms, onPoll?.(++n)) };
+  };
+  const run = (d: string, over: Partial<Parameters<typeof updateLiveHub>[0]> = {}) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const ask = over.ask ?? (async () => ({ installed: "1.3.0", waitingFor: 0 }));
+    return updateLiveHub({ dir: d, env: {}, stdout: (s) => out.push(s), stderr: (s) => err.push(s), alive: () => true, probe: async () => {}, ...over, ask }).then((code) => ({ code, out: out.join(""), err: err.join("") }));
+  };
+
+  it("asks the live Hub to install, then restart; active turns: prints the wait and returns 0", async () => {
+    const d = withDaemon();
+    const asks: [number, string, boolean][] = [];
+    const r = await run(d, { ask: async (port, tok, now) => (asks.push([port, tok, now]), { installed: "9.9.9", waitingFor: 2 }) });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(asks).toEqual([[4280, token, false]]);
+    expect(r.out).toBe("Installed 9.9.9; the running Agent Deck (pid 1111) restarts when 2 session(s) are idle.\n");
+  });
+
+  it("--now passes now to update.restart, waits for the old pid to exit and the new daemon to answer /auth with the installed version", async () => {
+    const d = withDaemon();
+    const alive = new Set([1111]);
+    const probes: [number, string][] = [];
+    let sawNow: boolean | undefined;
+    const time = fakeTime((n) => {
+      if (n === 1) alive.delete(1111);
+      if (n === 2) {
+        writeDaemonFile(d, dfile({ port: 4281, pid: 2222, version: "1.3.0", startedAt: "2026-01-01T00:00:01.000Z" }));
+        alive.add(2222);
+      }
+    });
+    const r = await run(d, {
+      now: true,
+      ask: async (_port, _tok, now) => ((sawNow = now), { installed: "1.3.0", waitingFor: 0 }),
+      alive: (pid) => alive.has(pid),
+      probe: async (port, tok) => void probes.push([port, tok]),
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 1,
+    });
+    expect(r.code).toBe(0);
+    expect(sawNow).toBe(true);
+    expect(probes).toEqual([[4281, token]]);
+    expect(r.out).toBe("Installed 1.3.0; the Agent Deck restarted (pid 2222).\n");
+  });
+
+  it("idle: keeps waiting while the new daemon does not answer /auth yet", async () => {
+    const d = withDaemon();
+    const alive = new Set([1111]);
+    let probes = 0;
+    const time = fakeTime((n) => {
+      if (n === 1) {
+        alive.delete(1111);
+        writeDaemonFile(d, dfile({ port: 4281, pid: 2222, version: "1.3.0", startedAt: "2026-01-01T00:00:01.000Z" }));
+        alive.add(2222);
+      }
+    });
+    const r = await run(d, {
+      ask: async () => ({ installed: "1.3.0", waitingFor: 0 }),
+      alive: (pid) => alive.has(pid),
+      probe: async () => {
+        if (++probes === 1) throw new CtlError(3, "not_running", "still starting");
+      },
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 1,
+    });
+    expect(r.code).toBe(0);
+    expect(probes).toBe(2);
+    expect(r.out).toBe("Installed 1.3.0; the Agent Deck restarted (pid 2222).\n");
+  });
+
+  it("a new daemon that answers but rejects the token fails at once instead of waiting out the timeout", async () => {
+    const d = withDaemon();
+    const alive = new Set([1111]);
+    const time = fakeTime((n) => {
+      if (n === 1) {
+        alive.delete(1111);
+        writeDaemonFile(d, dfile({ port: 4281, pid: 2222, version: "1.3.0", startedAt: "2026-01-01T00:00:01.000Z" }));
+        alive.add(2222);
+      }
+    });
+    const r = await run(d, {
+      ask: async () => ({ installed: "1.3.0", waitingFor: 0 }),
+      alive: (pid) => alive.has(pid),
+      probe: async () => {
+        throw new CtlError(3, "token_rejected", "token rejected by the daemon on 127.0.0.1:4281");
+      },
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 1,
+      timeoutMs: 60_000,
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("token rejected");
+    expect(time.clock()).toBeLessThan(60_000);
+  });
+
+  it("launcher rollback: the new daemon comes back with the old version, exit 1", async () => {
+    const d = withDaemon();
+    const alive = new Set([1111]);
+    const time = fakeTime((n) => {
+      if (n === 1) {
+        alive.delete(1111);
+        writeDaemonFile(d, dfile({ port: 4280, pid: 2222, version: "1.2.3", startedAt: "2026-01-01T00:00:01.000Z" }));
+        alive.add(2222);
+      }
+    });
+    const r = await run(d, {
+      ask: async () => ({ installed: "1.3.0", waitingFor: 0 }),
+      alive: (pid) => alive.has(pid),
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 1,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("installed 1.3.0, but the Agent Deck came back as 1.2.3");
+    expect(r.err).toContain("rolled back");
+  });
+
+  it("open terminals only: prints the wait and returns without blocking", async () => {
+    const d = withDaemon();
+    const r = await run(d, { ask: async () => ({ installed: "1.3.0", waitingFor: 0, terminals: 2 }) });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toBe('Installed 1.3.0; the running Agent Deck (pid 1111) restarts when 2 open terminal(s) close; run "agent-deck update --now" to restart now.\n');
+  });
+
+  it("times out when the old daemon never exits", async () => {
+    const d = withDaemon();
+    const time = fakeTime();
+    const r = await run(d, {
+      ask: async () => ({ installed: "1.3.0", waitingFor: 0 }),
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 100,
+      timeoutMs: 1_000,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("did not restart within 1 s");
+    expect(r.err).toContain("agent-deck update --now");
+  });
+
+  it("times out when the old daemon exited and no new daemon came back", async () => {
+    const d = withDaemon();
+    const alive = new Set([1111]);
+    const time = fakeTime((n) => {
+      if (n === 1) alive.delete(1111);
+    });
+    const r = await run(d, {
+      ask: async () => ({ installed: "1.3.0", waitingFor: 0 }),
+      alive: (pid) => alive.has(pid),
+      clock: time.clock,
+      sleep: time.sleep,
+      pollMs: 100,
+      timeoutMs: 1_000,
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("did not come back within 1 s");
+    expect(r.err).toContain("agent-deck start");
+  });
+
+  it.each([
+    "systemctl --user restart agent-deck.service",
+    'stop this Agent Deck and start it again ("agent-deck stop && agent-deck start")',
+  ])("manual restart hint %j: prints it, returns 0 and does not wait", async (manual) => {
+    const d = withDaemon();
+    const r = await run(d, { ask: async () => ({ installed: "1.3.0", waitingFor: 0, manual }) });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toBe(`Installed 1.3.0; restart it to use it: ${manual}\n`);
+  });
+
+  it("an attach-started Hub retires: prints the attach message and returns 0 without waiting", async () => {
+    const d = withDaemon({ startedBy: "attach", launcher: undefined });
+    const now = await run(d, { ask: async () => ({ installed: "1.2.3", waitingFor: 0 }) });
+    expect(now.code).toBe(0);
+    expect(now.out).toBe("The Agent Deck started by another computer's attach (pid 1111) ends now; the next attach starts the current build.\n");
+    const busy = await run(d, { ask: async () => ({ installed: "1.2.3", waitingFor: 2 }) });
+    expect(busy.code).toBe(0);
+    expect(busy.out).toBe("The Agent Deck started by another computer's attach (pid 1111) ends when 2 running turn(s) end; the next attach starts the current build.\n");
+  });
+
+  it("no live daemon.json: undefined, nothing asked", async () => {
+    const ask = vi.fn();
+    expect(await updateLiveHub({ dir: tmp("cu-ulh-"), env: {}, stdout: () => {}, stderr: () => {}, ask })).toBeUndefined();
+    expect(await updateLiveHub({ dir: withDaemon(), env: {}, stdout: () => {}, stderr: () => {}, alive: () => false, ask })).toBeUndefined();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each([[1, "update_unavailable"], [3, "not_running"]] as const)(
+    "a Hub without an updater or not answering (exit %i, %s): undefined, so main installs directly",
+    async (exit, code) => {
+      const r = await run(withDaemon(), {
+        ask: async () => {
+          throw new CtlError(exit, code, "nope");
+        },
+      });
+      expect(r.code).toBeUndefined();
+      expect(r.err).toBe("");
+    },
+  );
+
+  it("a failed install reports the daemon error and returns 1", async () => {
+    const r = await run(withDaemon(), {
+      ask: async () => {
+        throw new CtlError(1, "update_failed", "the update tarball failed its SHA-256 check");
+      },
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("agent-deck: the update tarball failed its SHA-256 check\n");
+  });
+});
+
+describe("askUpdate", () => {
+  const fakeHub = async (reply: (m: { type: string }) => unknown) => {
+    const seen: { type: string; now?: boolean }[] = [];
     const http = createServer();
     new WebSocketServer({ server: http }).on("connection", (ws) =>
       ws.on("message", (d) => {
         const m = JSON.parse(String(d));
-        seen.push(m.type);
-        ws.send(JSON.stringify({ type: "reply", reqId: m.reqId, result: m.type === "update.install" ? { installed: "9.9.9" } : { waitingFor: 2 } }));
+        seen.push({ type: m.type, ...(m.now !== undefined && { now: m.now }) });
+        ws.send(JSON.stringify({ type: "reply", reqId: m.reqId, result: reply(m) }));
       }),
     );
     const p = await listen(http);
-    const d = tmp("cu-ulh-");
-    writeFileSync(join(d, "token"), token + "\n", { mode: 0o600 });
-    writeDaemonFile(d, { port: p, pid: process.pid, version: "1", startedAt: "a" });
-    const out: string[] = [];
-    const code = await updateLiveHub({ dir: d, env: {}, stdout: (s) => out.push(s), stderr: () => {} });
-    http.close();
-    expect(code).toBe(0);
-    expect(seen).toEqual(["update.install", "update.restart"]);
-    expect(out.join("")).toBe(`Installed 9.9.9; the running Agent Deck (pid ${process.pid}) restarts when 2 session(s) are idle.\n`);
+    return { p, seen, close: () => http.close() };
+  };
+  it("sends update.install then update.restart { now } and returns the manual hint", async () => {
+    const hub = await fakeHub((m) => (m.type === "update.install" ? { installed: "9.9.9" } : { waitingFor: 0, manual: "systemctl --user restart agent-deck.service" }));
+    try {
+      expect(await askUpdate(hub.p, token, true)).toEqual({ installed: "9.9.9", waitingFor: 0, manual: "systemctl --user restart agent-deck.service" });
+      expect(hub.seen).toEqual([{ type: "update.install" }, { type: "update.restart", now: true }]);
+    } finally {
+      hub.close();
+    }
   });
-  it("no live daemon.json: undefined, nothing asked", async () => {
-    expect(await updateLiveHub({ dir: tmp("cu-ulh-"), env: {}, stdout: () => {}, stderr: () => {} })).toBeUndefined();
+  it("without now, omits the now flag", async () => {
+    const hub = await fakeHub((m) => (m.type === "update.install" ? { installed: "9.9.9" } : { waitingFor: 2 }));
+    try {
+      expect(await askUpdate(hub.p, token)).toEqual({ installed: "9.9.9", waitingFor: 2 });
+      expect(hub.seen).toEqual([{ type: "update.install" }, { type: "update.restart" }]);
+    } finally {
+      hub.close();
+    }
   });
 });
 

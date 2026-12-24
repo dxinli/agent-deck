@@ -21,6 +21,10 @@ describe("Hub routing table", () => {
   it("fs.outside stays on the Hub: a forwarded request would look local to a Side (GH-1112)", () => {
     expect(routeOf("fs.outside")).toEqual({ by: "hub" });
   });
+  it("daemon.stop and daemon.restart stay on the Hub that owns the daemon", () => {
+    expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
+    expect(routeOf("daemon.restart")).toEqual({ by: "hub" });
+  });
   it("an unknown or malformed type is routed by `side` only", () => {
     for (const t of ["nope", undefined, 7, "__proto__", "constructor", "toString"]) expect(routeOf(t)).toEqual({ by: "named" });
   });

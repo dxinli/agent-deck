@@ -45,11 +45,11 @@ _Avoid_: profile, user
 _Avoid_: alias, nickname
 
 **Client command**:
-`agent-deck <command>`（`status`、`open`、`sessions`、`projects`、`addon dev`、`update` 等）——在终端里问运行中的 Daemon 一句就退出。它从不启动 Daemon，也不创建 token；通过 config 目录里的 `daemon.json` 找到 Daemon。
+`agent-deck <command>`（`status`、`open`、`sessions`、`projects`、`addon dev`、`update` 等）——在终端里问运行中的 Daemon 一句就退出。它从不启动 Daemon，也不创建 token；通过 config 目录里的 `daemon.json` 找到 Daemon（`update` 在没有 Daemon 时直接安装到版本目录）。
 _Avoid_: CLI session, remote control
 
 **Lifecycle command**:
-管理本机 Daemon 进程生命周期的 `agent-deck start|stop|restart`。`start` 在后台启动 Daemon，`stop` 请求运行中的 Daemon 优雅停机，`restart` 重启它；与只问运行中 Daemon 一句的 **Client command** 区分。
+管理本机 Daemon 进程生命周期的 `agent-deck start|stop|restart`。`start` 用 detached Launcher 在后台启动 Daemon（日志写 `daemon.log`），`stop` 请求运行中的 Daemon 统一优雅停机，`restart` 让 Launcher 重新拉起它（未运行时等同 `start`；systemd 管理的 Daemon 改用 `systemctl`）；与只问运行中 Daemon 一句的 **Client command** 区分。
 _Avoid_: service command, daemon control, server control
 
 ## 会话与 CLI

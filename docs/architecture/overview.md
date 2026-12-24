@@ -29,6 +29,15 @@
 - **持久化**：TUI Session 的宿主是 tmux server（不是 Daemon 进程）；对话历史是 CLI 自己的 Transcript；Daemon 在 config 目录里只存自己的状态（设置、会话登记表、本地历史、缓存等）。
 - **语义**：Transcript（只读）+ Hook Event（尽力而为）→ Part / Activity / 权限卡 / 标题。**不抓屏**。
 
+## 进程模型与启停
+
+- **Launcher**：`agent-deck` 的 bin 是 `dist/launcher.js`。它在前台（或由 `start` 分离启动时）运行最新的 Daemon：自己的包或 `<configDir>/versions/` 里更新的已安装版本（`installedVersions()` 忽略 `.partial` 与带 `failed-start` 标记的目录）。Daemon 以 `75`（`RESTART_CODE`）退出时，Launcher 用原始启动参数重新拉起并设 `AGENT_DECK_RESTARTED=1`（浏览器重连，不再开新标签）；启动后 10 秒内以非 0、非 2（用法错误）、非 75、非信号退出码退出的已安装版本会写 `failed-start` 标记并回退到上一个版本。Launcher 通过 `AGENT_DECK_LAUNCHER=1` 与 `AGENT_DECK_LAUNCHER_PATH` 告诉 Daemon 自己受 Launcher 管理。
+- **Lifecycle command**：`agent-deck start` 用 detached `spawn` + `unref` 启动 Launcher（默认追加 `--no-open`，不强制 `--tailscale`），日志追加到 `<configDir>/daemon.log`（0600；超过 10 MB 时启动前轮转为 `daemon.log.1`），等新 `daemon.json` 的 pid 活着且 `/auth` 探活通过才返回。`agent-deck stop` 通过已认证 WebSocket 发 `daemon.stop`；`agent-deck restart` 发 `daemon.restart`，由 Daemon 以 `75` 退出后交给 Launcher 重拉。`stop`/`restart` 默认分别等 10 秒/30 秒，超时只报错并提示 `--force`，不会自动 SIGKILL；systemd 管理时都拒绝并提示 `systemctl`。
+- **统一优雅停机**：信号（SIGINT/SIGTERM/SIGHUP）、`daemon.stop`（exit 0）、`daemon.restart`（exit 75）、`update.restart`（exit 75）和 attach-started Hub 的退出共用 `main.ts` 的同一个幂等流程：停止接受新连接并关闭 Attach 管道、`server.stopAll()` 关闭本机终端与 TUI manager（保存 registry，绝不 `kill-session`）、关闭本机 Side 桥接（远端 Side 不动）、`server.closeClients()` 关闭浏览器连接、等待本 Daemon 启动的 `tailscale serve` watcher 退出（有界 5 秒），等 HTTP 收尾后由 exit handler 移除 `daemon.json` 与 attach socket。tmux 会话因此跨 Daemon 重启存活（ADR-0002、ADR-0029）。
+- **`daemon.json` 与归属**：除 `port`、`pid`、`version`、`startedAt`、`attach`、`schema`、`startedBy`、`exec` 外，还记录 `launcher: true`（Launcher 启动）与 `managedBy: "systemd"`（`INVOCATION_ID` 存在）。`daemon.stop` 与 `daemon.restart` 是 `hub` 路由消息；`daemon.restart` 在非 Launcher 或 attach-started 时返回 `restart_unavailable`，systemd 管理时两者都返回 `managed_by_systemd`。
+- **非 TTY 配对输出**：Daemon 的 stdout 不是 TTY 时（`start` 的 `daemon.log`、systemd journal），不打印带 token 的配对 URL 与二维码，只打印摘要并提示在本机运行 `agent-deck open --print`；日志与 journal 里不落 token。
+- **更新渠道**：`update.ts` 从 GitHub Releases 的 `latest.json`（`AGENT_DECK_UPDATE_URL` 可覆盖）读取 `version`、`tarball`、`sha256`，下载 `agent-deck-<version>.tgz` 并校验 SHA-256，用 `npm install --prefix` 装到 `<configDir>/versions/<version>`（versions 目录 + 单一 Launcher，不动全局安装、不需要 sudo）。每日检查与 UI 更新提示保留但不静默安装；`agent-deck update` 安装后按空闲/`--now` 重启（ADR-0030）。
+
 ## 包（packages/）
 
 | 包 | 做什么 |
@@ -38,7 +47,7 @@
 | `web-svelte` (`@agent-deck/web-svelte`) | 唯一 Web 应用（Svelte 5 + Vite + Tailwind + xterm + CodeMirror） |
 | `web` (`@agent-deck/web`) | 纯 TS 逻辑包：i18n、tabs/layout/workspace 状态、theme、shortcuts、public 资产、Vite 插件。**不是应用** |
 | `addon-sdk` (`@agent-deck/addon-sdk`) | addon 浏览器侧桥（`agent-deck-addon.js` + `.d.ts`，无构建） |
-| `agent-deck` | 可安装的 CLI 包：`bin/agent-deck` → `dist/launcher.js`；构建把 daemon、web、side bundle 打进 `dist/` |
+| `agent-deck` | 可安装的 CLI 包：`bin/agent-deck` → `dist/launcher.js`（单一 Launcher，选择最新的 Daemon 版本）；构建把 daemon、web、side bundle 打进 `dist/` |
 | `e2e` (`@agent-deck/e2e`) | Playwright + playwright-bdd（真 daemon + 真 Claude CLI，不进 CI） |
 
 ## 内联可视化（visualize）
@@ -57,6 +66,7 @@
 - `--lan`：绑 `0.0.0.0`，明文 HTTP；token 在网络上可读；禁用 push 与应用安装，可用系统桌面通知。
 - `--tailscale`：预检 Tailscale，`tailscale serve --https=443` 反代到 loopback，打印 HTTPS hostname。
 - `--hostname`：用已有的 HTTPS 反向代理域名。
+- `agent-deck start` 接受同样的 `--tailscale` / `--lan` / `--hostname` 选项并在后台启动；Daemon 只释放自己启动的 `tailscale serve` watcher，不运行 `tailscale serve off`，也不碰预检发现已有的持久化 serve 配置（ADR-0020、ADR-0029）。
 - Origin / Host 白名单 = loopback + 配置的 hostnames。
 
 ## 不变量（违反了就是 bug）
@@ -75,4 +85,4 @@
 12. **TUI 是唯一的 Session 形态**：没有 Session kind、SDK 会话、Engine、composer、handoff。
 13. **一个 CLI 一种适配器**：UI 和管理层不按 CLI 名字分叉，一律走 `CliAdapter` + 能力表。
 
-对应决策记录在 `docs/adr/`（尤其 0001–0016）。
+对应决策记录在 `docs/adr/`（尤其 0001–0016、0029–0030）。

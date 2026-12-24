@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { delimiter } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HELP, PHONE_HINT, isDaemonRun, parseCli, autoOpen, RESTARTED_ENV } from "../src/cli.ts";
+import { HELP, PHONE_HINT, USAGE_HINT, isDaemonRun, parseCli, autoOpen, RESTARTED_ENV } from "../src/cli.ts";
 
 describe("parseCli", () => {
   it("side --attach [--start]: the bridge to an SSH Side Daemon; side alone is an error and is no daemon start", () => {
@@ -98,8 +98,27 @@ describe("parseCli", () => {
       expect(parseCli(["projects"], {}, "/h")).toMatchObject({ cmd: "projects" });
       expect(parseCli(["addon", "dev", "./x"], {}, "/h")).toMatchObject({ kind: "client", cmd: "addon", addonPath: "./x" });
     });
-    it("rejects unknown and reserved names, extra arguments, bad values", () => {
-      for (const bad of [["bogus"], ["new"], ["send"], ["tail"], ["interrupt"], ["doctor"], ["logs"], ["stop"], ["status", "x"], ["sessions", "x"], ["sessions", "--state", "nope"], ["status", "--port", "abc"], ["projects", "--archived"], ["sessions", "--archived"], ["status", "--project", "/p"], ["addon"], ["addon", "dev"], ["addon", "install", "/x"], ["addon", "dev", "/a", "/b"]]) expect(parseCli(bad, {}, "/h").kind, bad.join(" ")).toBe("error");
+    it.each([
+      ["bogus"],
+      ["new"],
+      ["send"],
+      ["tail"],
+      ["interrupt"],
+      ["doctor"],
+      ["logs"],
+      ["status", "x"],
+      ["sessions", "x"],
+      ["sessions", "--state", "nope"],
+      ["status", "--port", "abc"],
+      ["projects", "--archived"],
+      ["sessions", "--archived"],
+      ["status", "--project", "/p"],
+      ["addon"],
+      ["addon", "dev"],
+      ["addon", "install", "/x"],
+      ["addon", "dev", "/a", "/b"],
+    ])("rejects %j", (...bad) => expect(parseCli(bad, {}, "/h").kind).toBe("error"));
+    it("reports a reserved name as not implemented", () => {
       expect(parseCli(["new"], {}, "/h")).toMatchObject({ message: expect.stringContaining("not implemented") });
     });
     it("bare and daemon flags still start the daemon; --token-file and --json are client only", () => {
@@ -109,18 +128,126 @@ describe("parseCli", () => {
       expect(parseCli(["--token-file", "/t"], {}, "/h").kind).toBe("error");
       expect(parseCli(["update"], {}, "/h").kind).toBe("update");
     });
-    it("isDaemonRun: only a daemon start", () => {
+    it("isDaemonRun: bare start and daemon flags are daemon starts", () => {
       expect(isDaemonRun([])).toBe(true);
       expect(isDaemonRun(["--port", "5000", "--lan"])).toBe(true);
-      for (const a of [["status"], ["update"], ["-h"], ["-v"], ["--help"], ["--port", "5000", "--version"], ["new"], ["ls"]]) expect(isDaemonRun(a), a.join(" ")).toBe(false);
-      for (const a of [["--port", "4000", "status"], ["--json", "status"], ["--token-file", "f", "sessions"], ["--port=4000", "status"], ["--future-flag", "status"], ["--port", "4000", "--json", "open", "--print"]]) expect(isDaemonRun(a), a.join(" ")).toBe(false);
-      // Not strict: a flag of a newer release still counts as a daemon start (an old launcher runs a newer daemon).
-      for (const a of [["--future-flag"], ["--port", "5000", "--future-flag"], ["--port", "x"]]) expect(isDaemonRun(a), a.join(" ")).toBe(true);
     });
+    it.each([
+      ["status"],
+      ["update"],
+      ["start"],
+      ["stop"],
+      ["restart"],
+      ["--port", "5000", "start"],
+      ["--json", "stop"],
+      ["-h"],
+      ["-v"],
+      ["--help"],
+      ["--port", "5000", "--version"],
+      ["new"],
+      ["ls"],
+      ["--port", "4000", "status"],
+      ["--json", "status"],
+      ["--token-file", "f", "sessions"],
+      ["--port=4000", "status"],
+      ["--future-flag", "status"],
+      ["--port", "4000", "--json", "open", "--print"],
+    ])("isDaemonRun: %j is not a daemon start", (...a) => expect(isDaemonRun(a), a.join(" ")).toBe(false));
+    // Not strict: a flag of a newer release still counts as a daemon start (an old launcher runs a newer daemon).
+    it.each([["--future-flag"], ["--port", "5000", "--future-flag"], ["--port", "x"]])("isDaemonRun: %j is a daemon start", (...a) =>
+      expect(isDaemonRun(a), a.join(" ")).toBe(true),
+    );
     it("a command rejects daemon-only flags", () => {
       for (const f of [["--lan"], ["--roots", "/x"], ["--hostname", "h"], ["--tailscale"], ["--no-update-check"], ["--no-os-notify"]]) expect(parseCli(["status", ...f], {}, "/h"), f[0]).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") });
     });
   });
+});
+
+describe("lifecycle commands (start|stop|restart)", () => {
+  it("start forwards the raw daemon flags, drops --json and appends --no-open once", () => {
+    expect(parseCli(["start"], {}, "/h")).toEqual({ kind: "lifecycle", cmd: "start", json: false, daemonArgs: ["--no-open"] });
+    expect(parseCli(["start", "--port", "5000", "--lan", "--json"], {}, "/h")).toEqual({
+      kind: "lifecycle",
+      cmd: "start",
+      json: true,
+      daemonArgs: ["--port", "5000", "--lan", "--no-open"],
+    });
+    expect(parseCli(["start", "--no-open", "--roots", "/a", "--hostname", "h.example.com", "--no-update-check", "--no-os-notify"], {}, "/h")).toEqual({
+      kind: "lifecycle",
+      cmd: "start",
+      json: false,
+      daemonArgs: ["--no-open", "--roots", "/a", "--hostname", "h.example.com", "--no-update-check", "--no-os-notify"],
+    });
+    // Flags before the command word keep working and stay in the daemon args.
+    expect(parseCli(["--port", "5000", "start", "--json"], {}, "/h")).toEqual({ kind: "lifecycle", cmd: "start", json: true, daemonArgs: ["--port", "5000", "--no-open"] });
+    // `--tailscale` without a hostname is fine for a background start; `--flag=value` stays as written.
+    expect(parseCli(["start", "--tailscale"], {}, "/h")).toMatchObject({ kind: "lifecycle", cmd: "start", daemonArgs: ["--tailscale", "--no-open"] });
+    expect(parseCli(["start", "--port=5000"], {}, "/h")).toMatchObject({ kind: "lifecycle", cmd: "start", daemonArgs: ["--port=5000", "--no-open"] });
+  });
+
+  it("start validates the daemon flags with env and saved Settings › Launcher", () => {
+    expect(parseCli(["start", "--port", "abc"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("invalid port") });
+    expect(parseCli(["start", "--port", "70000"], {}, "/h").kind).toBe("error");
+    expect(parseCli(["start", "--tailscale", "--hostname", "x"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("--tailscale sets the hostname") });
+    expect(parseCli(["start", "--hostname", "x"], { AGENT_DECK_TAILSCALE: "1" }, "/h").kind).toBe("error");
+    // Saved launcher settings take part in the daemon parse, but are not expanded into the raw args.
+    const saved = { port: 70000, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true };
+    expect(parseCli(["start"], {}, "/h", saved)).toMatchObject({ kind: "error", message: expect.stringContaining("invalid port") });
+    const ok = { ...saved, port: 4999, tailscale: true };
+    expect(parseCli(["start", "--hostname", "x.example.com"], {}, "/h", ok)).toEqual({ kind: "lifecycle", cmd: "start", json: false, daemonArgs: ["--hostname", "x.example.com", "--no-open"] });
+  });
+
+  it.each([["--force"], ["--token-file", "/t"], ["--now"], ["--print"], ["--project", "/p"], ["--state", "idle"]])(
+    "start rejects the other command flag %s",
+    (...f) => expect(parseCli(["start", ...f], {}, "/h"), f.join(" ")).toMatchObject({ kind: "error", message: expect.stringContaining("does not apply to 'start'") }),
+  );
+  it("start rejects an extra argument", () => {
+    expect(parseCli(["start", "extra"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("unexpected argument") });
+  });
+
+  it("stop and restart take port, token-file, json and force", () => {
+    expect(parseCli(["stop"], {}, "/h")).toEqual({ kind: "lifecycle", cmd: "stop", json: false });
+    expect(parseCli(["restart"], {}, "/h")).toEqual({ kind: "lifecycle", cmd: "restart", json: false });
+    expect(parseCli(["stop", "--port", "5000", "--token-file", "/t", "--json", "--force"], {}, "/h")).toEqual({
+      kind: "lifecycle",
+      cmd: "stop",
+      json: true,
+      force: true,
+      port: 5000,
+      tokenFile: "/t",
+    });
+    expect(parseCli(["restart", "--force"], {}, "/h")).toEqual({ kind: "lifecycle", cmd: "restart", json: false, force: true });
+    expect(parseCli(["stop", "--port", "abc"], {}, "/h").kind).toBe("error");
+    expect(parseCli(["restart", "extra"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("unexpected argument") });
+  });
+  describe.each(["stop", "restart"])("%s rejects daemon-only flags", (cmd) => {
+    it.each([["--lan"], ["--roots", "/x"], ["--hostname", "h"], ["--tailscale"], ["--no-update-check"], ["--no-os-notify"], ["--no-open"]])(
+      "%j",
+      (...f) => expect(parseCli([cmd, ...f], {}, "/h"), `${cmd} ${f.join(" ")}`).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") }),
+    );
+  });
+  it.each([["--now"], ["--print"], ["--project", "/p"], ["--state", "idle"]])("stop rejects the other command flag %s", (...f) =>
+    expect(parseCli(["stop", ...f], {}, "/h"), f.join(" ")).toMatchObject({ kind: "error", message: expect.stringContaining("does not apply to 'stop'") }),
+  );
+
+  it("update takes --now only; it is never a daemon run and the help no longer names npm", () => {
+    expect(parseCli(["update"], {}, "/h")).toEqual({ kind: "update" });
+    expect(parseCli(["update", "--now"], {}, "/h")).toEqual({ kind: "update", now: true });
+    expect(isDaemonRun(["update", "--now"])).toBe(false);
+    expect(isDaemonRun(["--now"])).toBe(true);
+    expect(HELP).toContain("agent-deck update [--now]");
+    expect(HELP).not.toContain("check npm");
+  });
+  it.each([["--json"], ["--force"], ["--port", "5000"], ["--lan"], ["--token-file", "/t"]])("update rejects %s", (...f) =>
+    expect(parseCli(["update", ...f], {}, "/h"), f.join(" ")).toMatchObject({ kind: "error", message: expect.stringContaining("does not apply to 'update'") }),
+  );
+
+  it("--force and --now are not daemon flags; --help documents the lifecycle commands", () => {
+    expect(parseCli(["--force"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("--force") });
+    expect(parseCli(["--now"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("--now") });
+    expect(USAGE_HINT).toContain("start|stop|restart|update");
+  });
+  it.each(["start", "stop", "restart", "--force", "--now", "daemon.log"])("--help documents %s", (text) => expect(HELP).toContain(text));
 });
 
 describe("saved launcher options (Settings › Launcher)", () => {

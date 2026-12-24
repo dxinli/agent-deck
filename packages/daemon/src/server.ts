@@ -24,7 +24,7 @@ import { MEDIA_CHUNK, MEDIA_HEADERS, MEDIA_TTL_MS, mediaType, parseRange } from 
 import { performance } from "node:perf_hooks";
 import { createPerf, setPerf, type PerfMonitor } from "./perf.ts";
 import { connectAreas } from "./areas.ts";
-import type { DaemonContext, MediaEntry, MediaRead } from "./daemon-context.ts";
+import type { DaemonContext, DaemonLifecycle, MediaEntry, MediaRead } from "./daemon-context.ts";
 import type { Connection } from "./dispatch.ts";
 import { createJira, jiraOrigin } from "./jira.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
@@ -225,6 +225,8 @@ export function createDaemon(opts: {
   piConfig?: ReturnType<typeof createPiConfig>;
   /** Test seam: the GitHub CLI runner for tracker Tickets (never called with the real network in tests). */
   ghRunner?: GhRunner;
+  /** Graceful shutdown callbacks for daemon.stop / daemon.restart; absent: stop is a no-op and restart is unavailable. */
+  lifecycle?: DaemonLifecycle;
   openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
   watchSleep?: { everyMs?: number; now?: () => number };
   onRunning?: (running: boolean) => void;
@@ -253,6 +255,7 @@ export function createDaemon(opts: {
   const projects = opts.projects ?? createProjects();
   const appSettings = opts.appSettings ?? createSettings();
   const connections = new Set<Conn>();
+  const lifecycle: DaemonLifecycle = opts.lifecycle ?? { stop: () => {}, restart: () => {}, managedBySystemd: false, launcher: false, attached: false };
   const terminals = createTerminals();
   const reposCache = createReposCache();
   const lastOpen = new Map<string, string[]>();
@@ -1249,6 +1252,7 @@ export function createDaemon(opts: {
     within,
     broadcast,
     ghRunner: opts.ghRunner ?? runGh,
+    lifecycle,
     opts,
   };
 
@@ -1399,10 +1403,22 @@ export function createDaemon(opts: {
     browsers: () => connections.size - virtual.size,
     /** Attach server (ADR 0023): a TUI session or shell terminal runs. */
     busy: () => tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state)),
-    /** An attach-started Hub at the end of its Grace period: closes every terminal and TUI manager. */
+    /** Graceful stop (attach Grace period, daemon.stop/restart): closes every terminal and the TUI manager (saves the registry; never kill-session). */
     stopAll: async () => {
       await terminals.closeIn(() => true);
       tui.close();
+    },
+    /** Closes every open connection (browser and attached Hub) without touching terminals or TUI sessions. */
+    closeClients: () => {
+      for (const ws of [...connections]) {
+        try {
+          ws.terminate();
+        } catch {
+          try {
+            ws.close();
+          } catch {}
+        }
+      }
     },
   });
 }
