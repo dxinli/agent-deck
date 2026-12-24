@@ -1,7 +1,7 @@
 // Workspace slice: tabs, the active tab and its derivations, open and close (TUI-only, ADR-0011).
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
-import { LOCAL_SIDE, type SessionInfo } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
 import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";

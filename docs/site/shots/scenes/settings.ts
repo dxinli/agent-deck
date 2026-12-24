@@ -4,7 +4,7 @@ import { scene as sessions } from "./sessions.ts";
 
 export const scene: Scene = {
   ...sessions,
-  storage: { ...sessions.storage, "claude-ui.settingsGroup": "layout" },
+  storage: { ...sessions.storage, "agent-deck.settingsGroup": "layout" },
   steps: async (page) => {
     await page.getByTestId("open-settings").click();
     await page.waitForSelector('[data-testid="settings-tabs"]');

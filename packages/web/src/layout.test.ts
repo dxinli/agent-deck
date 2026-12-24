@@ -88,14 +88,14 @@ it("activePane: newest history entry in the area, else files, else first", () =>
 });
 
 it("saveLayout keeps non-default layouts, removes the key for the default and the GH-354 key", () => {
-  localStorage.setItem("claude-ui.terminalDock", "side");
+  localStorage.setItem("agent-deck.terminalDock", "side");
   saveLayout(movePane(DEFAULT_LAYOUT, "files", "bottom"));
-  expect(JSON.parse(localStorage.getItem("claude-ui.layout")!).areas.bottom).toEqual(["terminal", "files"]);
-  expect(localStorage.getItem("claude-ui.terminalDock")).toBeNull();
+  expect(JSON.parse(localStorage.getItem("agent-deck.layout")!).areas.bottom).toEqual(["terminal", "files"]);
+  expect(localStorage.getItem("agent-deck.terminalDock")).toBeNull();
   const a = loadLayout();
   expect(loadLayout()).toBe(a);
   resetLayout();
-  expect(localStorage.getItem("claude-ui.layout")).toBeNull();
+  expect(localStorage.getItem("agent-deck.layout")).toBeNull();
   expect(loadLayout()).toEqual(DEFAULT_LAYOUT);
 });
 
@@ -105,7 +105,7 @@ it("terminal dock = area of the terminal pane", () => {
   expect(areaOf(loadLayout(), "terminal")).toBe("side");
   expect(areaOf(loadLayout(), "terminal")).toBe("side");
   saveLayout(movePane(loadLayout(), "terminal", "bottom"));
-  expect(localStorage.getItem("claude-ui.layout")).toBeNull();
+  expect(localStorage.getItem("agent-deck.layout")).toBeNull();
 });
 
 it("blocked storage keeps the layout in memory", () => {
@@ -133,7 +133,7 @@ it("activePane: the remembered pane wins over files when the area holds it; hist
 });
 
 it("rememberPane stores the pane under its area and as narrow; session only as narrow", () => {
-  const stored = () => JSON.parse(localStorage.getItem("claude-ui.paneTabs")!);
+  const stored = () => JSON.parse(localStorage.getItem("agent-deck.paneTabs")!);
   rememberPane("changes");
   expect(stored()).toEqual({ narrow: "changes", side: "changes" });
   rememberPane("terminal");
@@ -150,9 +150,9 @@ it("Reset layout forgets the remembered tabs; moving the terminal does not", () 
   rememberPane("changes");
   saveLayout(movePane(loadLayout(), "terminal", "side"));
   saveLayout(movePane(loadLayout(), "terminal", "bottom"));
-  expect(localStorage.getItem("claude-ui.paneTabs")).not.toBeNull();
+  expect(localStorage.getItem("agent-deck.paneTabs")).not.toBeNull();
   resetLayout();
-  expect(localStorage.getItem("claude-ui.paneTabs")).toBeNull();
+  expect(localStorage.getItem("agent-deck.paneTabs")).toBeNull();
   expect(loadPaneTabs()).toEqual({});
 });
 

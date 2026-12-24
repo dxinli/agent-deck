@@ -16,20 +16,20 @@ describe("parseCli", () => {
     expect(r).toEqual({ kind: "run", port: 4280, roots: ["/home/u"], hostname: undefined, lan: false, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
   });
   it("env vars keep working", () => {
-    const env = { PORT: "5000", CLAUDE_UI_ROOTS: ["/a", "/b"].join(delimiter), CLAUDE_UI_HOSTNAME: "m.ts.net" };
+    const env = { PORT: "5000", AGENT_DECK_ROOTS: ["/a", "/b"].join(delimiter), AGENT_DECK_HOSTNAME: "m.ts.net" };
     expect(parseCli([], env, "/h")).toEqual({ kind: "run", port: 5000, roots: ["/a", "/b"], hostname: "m.ts.net", lan: false, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
   });
   it("flags override env", () => {
-    const r = parseCli(["--port", "6000", "--roots", "/x", "--hostname", "h", "--lan"], { PORT: "5000", CLAUDE_UI_ROOTS: "/a" }, "/h");
+    const r = parseCli(["--port", "6000", "--roots", "/x", "--hostname", "h", "--lan"], { PORT: "5000", AGENT_DECK_ROOTS: "/a" }, "/h");
     expect(r).toEqual({ kind: "run", port: 6000, roots: ["/x"], hostname: "h", lan: true, idleCloseMinutes: 10, idleReleaseMinutes: 10 });
-    expect(parseCli([], { CLAUDE_UI_LAN: "1" }, "/h")).toMatchObject({ lan: true });
+    expect(parseCli([], { AGENT_DECK_LAN: "1" }, "/h")).toMatchObject({ lan: true });
   });
   it("--tailscale and its env var; conflict with a hostname", () => {
     expect(parseCli(["--tailscale"], {}, "/h")).toMatchObject({ kind: "run", tailscale: true });
-    expect(parseCli([], { CLAUDE_UI_TAILSCALE: "1" }, "/h")).toMatchObject({ tailscale: true });
+    expect(parseCli([], { AGENT_DECK_TAILSCALE: "1" }, "/h")).toMatchObject({ tailscale: true });
     expect(parseCli([], {}, "/h")).not.toHaveProperty("tailscale");
     expect(parseCli(["--tailscale", "--hostname", "x"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("--tailscale sets the hostname") });
-    expect(parseCli(["--tailscale"], { CLAUDE_UI_HOSTNAME: "x" }, "/h").kind).toBe("error");
+    expect(parseCli(["--tailscale"], { AGENT_DECK_HOSTNAME: "x" }, "/h").kind).toBe("error");
     expect(HELP).toContain("--tailscale");
   });
   it("says app install needs HTTPS: --lan help, and a phone hint for an HTTPS start", () => {
@@ -48,7 +48,7 @@ describe("parseCli", () => {
       expect(parseCli(["update"], {}, "/h")).toEqual({ kind: "update" });
       expect(parseCli(["update", "x"], {}, "/h").kind).toBe("error");
       expect(parseCli(["--no-update-check"], {}, "/h")).toMatchObject({ kind: "run", updateCheck: false });
-      expect(parseCli([], { CLAUDE_UI_UPDATE_CHECK: "0" }, "/h")).toMatchObject({ updateCheck: false });
+      expect(parseCli([], { AGENT_DECK_UPDATE_CHECK: "0" }, "/h")).toMatchObject({ updateCheck: false });
       expect(parseCli([], {}, "/h")).not.toHaveProperty("updateCheck");
     }
     {
@@ -57,17 +57,17 @@ describe("parseCli", () => {
     }
   });
 
-  it("--no-os-notify / CLAUDE_UI_OS_NOTIFY=0 turn the desktop notification off; --no-open / CLAUDE_UI_OPEN=0 turn opening the browser at start off", () => {
+  it("--no-os-notify / AGENT_DECK_OS_NOTIFY=0 turn the desktop notification off; --no-open / AGENT_DECK_OPEN=0 turn opening the browser at start off", () => {
     {
       expect(parseCli(["--no-open"], {}, "/h")).toMatchObject({ kind: "run", open: false });
-      expect(parseCli([], { CLAUDE_UI_OPEN: "0" }, "/h")).toMatchObject({ kind: "run", open: false });
+      expect(parseCli([], { AGENT_DECK_OPEN: "0" }, "/h")).toMatchObject({ kind: "run", open: false });
       expect(parseCli([], {}, "/h")).not.toHaveProperty("open");
       expect(parseCli(["status", "--no-open"], {}, "/h")).toMatchObject({ kind: "error", message: expect.stringContaining("starts the daemon") });
       expect(HELP).toContain("--no-open");
     }
     {
       expect(parseCli(["--no-os-notify"], {}, "/h")).toMatchObject({ kind: "run", osNotify: false });
-      expect(parseCli([], { CLAUDE_UI_OS_NOTIFY: "0" }, "/h")).toMatchObject({ kind: "run", osNotify: false });
+      expect(parseCli([], { AGENT_DECK_OS_NOTIFY: "0" }, "/h")).toMatchObject({ kind: "run", osNotify: false });
       expect(parseCli([], {}, "/h")).not.toHaveProperty("osNotify");
       expect(HELP).toContain("--no-os-notify");
     }
@@ -86,20 +86,20 @@ describe("parseCli", () => {
   });
 
 
-  it("CLAUDE_UI_IDLE_CLOSE_MINUTES sets the idle close; default 10; invalid is an error", () => {
+  it("AGENT_DECK_IDLE_CLOSE_MINUTES sets the idle close; default 10; invalid is an error", () => {
     expect(parseCli([], {}, "/h")).toMatchObject({ idleCloseMinutes: 10 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "0" }, "/h")).toMatchObject({ idleCloseMinutes: 0 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "3" }, "/h")).toMatchObject({ idleCloseMinutes: 3 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid CLAUDE_UI_IDLE_CLOSE_MINUTES: -1" });
-    expect(parseCli([], { CLAUDE_UI_IDLE_CLOSE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
+    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "0" }, "/h")).toMatchObject({ idleCloseMinutes: 0 });
+    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "3" }, "/h")).toMatchObject({ idleCloseMinutes: 3 });
+    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid AGENT_DECK_IDLE_CLOSE_MINUTES: -1" });
+    expect(parseCli([], { AGENT_DECK_IDLE_CLOSE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
   });
 
-  it("CLAUDE_UI_IDLE_RELEASE_MINUTES sets the release grace; default 10; invalid is an error", () => {
+  it("AGENT_DECK_IDLE_RELEASE_MINUTES sets the release grace; default 10; invalid is an error", () => {
     expect(parseCli([], {}, "/h")).toMatchObject({ idleReleaseMinutes: 10 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "0" }, "/h")).toMatchObject({ idleReleaseMinutes: 0 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "4" }, "/h")).toMatchObject({ idleReleaseMinutes: 4 });
-    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid CLAUDE_UI_IDLE_RELEASE_MINUTES: -1" });
-    expect(parseCli([], { CLAUDE_UI_IDLE_RELEASE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
+    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "0" }, "/h")).toMatchObject({ idleReleaseMinutes: 0 });
+    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "4" }, "/h")).toMatchObject({ idleReleaseMinutes: 4 });
+    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "-1" }, "/h")).toEqual({ kind: "error", message: "invalid AGENT_DECK_IDLE_RELEASE_MINUTES: -1" });
+    expect(parseCli([], { AGENT_DECK_IDLE_RELEASE_MINUTES: "x" }, "/h")).toMatchObject({ kind: "error" });
   });
   describe("client commands (GH-147)", () => {
     it("parses each command with its flags", () => {
@@ -152,19 +152,19 @@ describe("saved launcher options (Settings › Launcher)", () => {
     }
   });
   it("an env var wins over a saved option", () => {
-    const r = parseCli([], { PORT: "5000", CLAUDE_UI_LAN: "0", CLAUDE_UI_UPDATE_CHECK: "1", CLAUDE_UI_ROOTS: "/e" }, "/h", saved);
+    const r = parseCli([], { PORT: "5000", AGENT_DECK_LAN: "0", AGENT_DECK_UPDATE_CHECK: "1", AGENT_DECK_ROOTS: "/e" }, "/h", saved);
     expect(r).toMatchObject({ kind: "run", port: 5000, lan: false, roots: ["/e"] });
     expect(r).not.toHaveProperty("updateCheck");
   });
   it("a flag wins over env and saved", () => {
-    const r = parseCli(["--port", "6000", "--no-open", "--lan"], { CLAUDE_UI_OPEN: "1" }, "/h", { ...saved, lan: false });
+    const r = parseCli(["--port", "6000", "--no-open", "--lan"], { AGENT_DECK_OPEN: "1" }, "/h", { ...saved, lan: false });
     expect(r).toMatchObject({ kind: "run", port: 6000, open: false, lan: true });
   });
   it("saved tailscale yields to a hostname from env; a flag tailscale still errors", () => {
-    const r = parseCli([], { CLAUDE_UI_HOSTNAME: "x.example.com" }, "/h", saved);
+    const r = parseCli([], { AGENT_DECK_HOSTNAME: "x.example.com" }, "/h", saved);
     expect(r).toMatchObject({ kind: "run", hostname: "x.example.com" });
     expect(r).not.toHaveProperty("tailscale");
-    expect(parseCli(["--tailscale"], { CLAUDE_UI_HOSTNAME: "x.example.com" }, "/h", saved)).toMatchObject({ kind: "error" });
+    expect(parseCli(["--tailscale"], { AGENT_DECK_HOSTNAME: "x.example.com" }, "/h", saved)).toMatchObject({ kind: "error" });
   });
   it("the LAN hint of Settings › Launcher matches --help", async () => {
     const { default: en } = await import("../../web/src/i18n/en/settings.ts");

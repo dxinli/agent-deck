@@ -1,16 +1,16 @@
 # Addon {#addons}
 
-Addon thay đổi giao diện và tính năng của claude-ui trong trình duyệt: giao diện màu, pane cạnh cuộc trò chuyện, một băng phía trên ô nhập, lệnh slash và cách vẽ khối mã hoặc kết quả công cụ. Bạn cài addon từ kho git hoặc thư mục cục bộ. Addon không phải [plugin](config-dialogs#how-to-open-them): plugin thay đổi Claude Code, addon thay đổi ứng dụng web này.
+Addon thay đổi giao diện và tính năng của agent-deck trong trình duyệt: giao diện màu, pane cạnh cuộc trò chuyện, một băng phía trên ô nhập, lệnh slash và cách vẽ khối mã hoặc kết quả công cụ. Bạn cài addon từ kho git hoặc thư mục cục bộ. Addon không phải [plugin](config-dialogs#how-to-open-them): plugin thay đổi Claude Code, addon thay đổi ứng dụng web này.
 
 ## Cài addon {#install}
 
 1. Nhập `/addons` trong ô prompt, hoặc chọn **Quản lý addon** trong [bảng lệnh](palette).
-2. Chọn **Kho git** và nhập URL, thêm nhánh, tag hoặc SHA nếu muốn. Hoặc chọn **Thư mục cục bộ** và nhập đường dẫn tuyệt đối trên máy chạy claude-ui.
-3. **Cài.** claude-ui clone kho (git chạy không hỏi gì: dùng credential helper, ssh-agent và khóa ssh của bạn, không lưu gì), ghim commit và hiện **thẻ duyệt**.
+2. Chọn **Kho git** và nhập URL, thêm nhánh, tag hoặc SHA nếu muốn. Hoặc chọn **Thư mục cục bộ** và nhập đường dẫn tuyệt đối trên máy chạy agent-deck.
+3. **Cài.** agent-deck clone kho (git chạy không hỏi gì: dùng credential helper, ssh-agent và khóa ssh của bạn, không lưu gì), ghim commit và hiện **thẻ duyệt**.
 
-`addon.json` của kho có thể nằm trong thư mục con, và một kho có thể chứa nhiều addon (như `npx skills add`). claude-ui tìm các tệp `addon.json` sâu tối đa ba cấp thư mục. Chỉ tìm thấy một addon: cài ngay. Tìm thấy nhiều: hiện danh sách, bạn tick các addon cần cài rồi chọn **Cài mục đã chọn**. `addon.json` hỏng vẫn được liệt kê nhưng không tick được. Mỗi addon có checkout, phần duyệt và cập nhật riêng. Thư mục cục bộ không được tìm kiếm: đường dẫn phải là thư mục của addon.
+`addon.json` của kho có thể nằm trong thư mục con, và một kho có thể chứa nhiều addon (như `npx skills add`). agent-deck tìm các tệp `addon.json` sâu tối đa ba cấp thư mục. Chỉ tìm thấy một addon: cài ngay. Tìm thấy nhiều: hiện danh sách, bạn tick các addon cần cài rồi chọn **Cài mục đã chọn**. `addon.json` hỏng vẫn được liệt kê nhưng không tick được. Mỗi addon có checkout, phần duyệt và cập nhật riêng. Thư mục cục bộ không được tìm kiếm: đường dẫn phải là thư mục của addon.
 
-Addon nằm trên Hub (máy chạy claude-ui) và hoạt động ở mọi trình duyệt kết nối tới. Addon nằm trong thư mục dự án không bao giờ được chạy: chỉ addon bạn cài ở đây mới chạy.
+Addon nằm trên Hub (máy chạy agent-deck) và hoạt động ở mọi trình duyệt kết nối tới. Addon nằm trong thư mục dự án không bao giờ được chạy: chỉ addon bạn cài ở đây mới chạy.
 
 ## Duyệt quyền của addon {#approval}
 
@@ -58,7 +58,7 @@ Thẻ liệt kê addon xin quyền gì, mỗi quyền một dòng dễ hiểu, c
 | `version`, `description` | Hiện trong hộp thoại |
 | `capabilities` | Danh sách ở trên; mục nào cần quyền phải được bao phủ |
 | `assets` | `{<id>: {path, label?}}`: các tệp ảnh addon đặt tên theo id, xem [tài nguyên và ảnh nền](#background). `path` có thể trỏ tới tệp chưa tồn tại |
-| `claudeUi` | Khoảng phiên bản Claude UI mà addon chạy được, xem [tương thích](#compat). Bỏ trống: mọi phiên bản |
+| `agentDeck` | Khoảng phiên bản Agent Deck mà addon chạy được, xem [tương thích](#compat). Bỏ trống: mọi phiên bản |
 | `themes` | `[{id, name, light?, dark?, vars?, background?, options?, slots?, extends?, css?}]`, xem [giao diện màu](#themes), [slot](#slots) và [kế thừa](#extends). `css`: tệp `.css` chỉ áp dụng khi giao diện này được chọn, trong [lớp cascade `addon`](addon-parts#cascade) |
 | `css` | Cũ. Tệp `.css` áp dụng khi addon đang bật, dù chọn giao diện nào, trong [lớp cascade `addon`](addon-parts#cascade). Quy tắc `:root` và `.dark` của nó cũng ảnh hưởng giao diện có sẵn: dùng `themes[].css` cho một giao diện |
 | `views` | `[{id, title, entry, kind: "pane" \| "band", phone?}]`. `phone: false` ẩn khung dưới 640 px |
@@ -68,7 +68,7 @@ Thẻ liệt kê addon xin quyền gì, mỗi quyền một dòng dễ hiểu, c
 
 Đường dẫn là tương đối, không có `..`, và phải tồn tại. Khung `pane` cần `ui.pane`, `band` cần `ui.band`, lệnh cần `ui.command`, bộ vẽ cần `render.fence:` hoặc `render.tool:`; lúc cài sẽ báo thiếu quyền nào.
 
-## Nói chuyện với claude-ui từ một khung {#bridge}
+## Nói chuyện với agent-deck từ một khung {#bridge}
 
 Khung là tệp HTML nạp script riêng của nó (script nội tuyến bị chặn). Nó gửi `{v: 1, id, type, ...}` tới `parent` bằng `postMessage` và nhận lại `{v: 1, id, ok, result}` hoặc `{v: 1, id, ok: false, error: {code, message}}`.
 
@@ -80,17 +80,17 @@ Khung là tệp HTML nạp script riêng của nó (script nội tuyến bị ch
 | `ui.status {text}` | `ui.status` | Mục thanh trạng thái tới 80 ký tự; `null` để xóa |
 | `ui.toast {text}` | `ui.toast` | Thông báo tới 200 ký tự |
 
-Sự kiện từ claude-ui: `init {addon, view, role, session, theme, mode}`, `theme.changed {theme, mode}`, `command.run {name, args}`, `render {fence: {lang, source}}` hoặc `render {tool: {name, input, result}}`, `session.parts`. **Chỉ xử lý thông điệp có `event.source` là `parent`:** mọi khung khác trên trang (addon khác, bản xem trước Artifact) cũng gửi được tới khung của bạn. SDK bên dưới bỏ qua các thông điệp đó.
+Sự kiện từ agent-deck: `init {addon, view, role, session, theme, mode}`, `theme.changed {theme, mode}`, `command.run {name, args}`, `render {fence: {lang, source}}` hoặc `render {tool: {name, input, result}}`, `session.parts`. **Chỉ xử lý thông điệp có `event.source` là `parent`:** mọi khung khác trên trang (addon khác, bản xem trước Artifact) cũng gửi được tới khung của bạn. SDK bên dưới bỏ qua các thông điệp đó.
 
 ## SDK {#sdk}
 
-`packages/addon-sdk/` trong kho có hai tệp: `claude-ui-addon.js` (JavaScript thuần, không cần build) và `claude-ui-addon.d.ts` (kiểu của nó). Chép cả hai vào thư mục addon và import tệp đầu từ script của khung:
+`packages/addon-sdk/` trong kho có hai tệp: `agent-deck-addon.js` (JavaScript thuần, không cần build) và `agent-deck-addon.d.ts` (kiểu của nó). Chép cả hai vào thư mục addon và import tệp đầu từ script của khung:
 
 ```js
 // @ts-check
-import { watchSession, setStatus, autoHeight } from "./claude-ui-addon.js";
+import { watchSession, setStatus, autoHeight } from "./agent-deck-addon.js";
 
-autoHeight(); // băng hoặc bộ vẽ: báo claude-ui chiều cao nội dung
+autoHeight(); // băng hoặc bộ vẽ: báo agent-deck chiều cao nội dung
 watchSession((parts) => setStatus(`${parts.filter((p) => p.type === "turn_result").length} turns`));
 ```
 
@@ -102,9 +102,9 @@ watchSession((parts) => setStatus(`${parts.filter((p) => p.type === "turn_result
 | `autoHeight()` | Gửi chiều cao nội dung ngay và mỗi khi nó đổi |
 | `AddonError` | Lỗi khi yêu cầu bị từ chối; `code` là `refused`, `bad_request` hoặc `unknown` |
 
-SDK cũng đặt `color-scheme` của trang theo chế độ sáng hoặc tối của ứng dụng. Có `// @ts-check` ở đầu script thì VS Code và `tsc --checkJs` báo lỗi khi yêu cầu không tồn tại, payload sai hoặc trường mà phần không có. Kiểu đổi theo claude-ui: chép lại hai tệp sau khi cập nhật.
+SDK cũng đặt `color-scheme` của trang theo chế độ sáng hoặc tối của ứng dụng. Có `// @ts-check` ở đầu script thì VS Code và `tsc --checkJs` báo lỗi khi yêu cầu không tồn tại, payload sai hoặc trường mà phần không có. Kiểu đổi theo agent-deck: chép lại hai tệp sau khi cập nhật.
 
-Để Claude viết addon cho bạn, cài plugin `addons` từ marketplace của kho này (`/plugin marketplace add cuonghuunguyen/claude-code-ui`, rồi `/plugin install addons@claude-ui`) và yêu cầu: skill `write-addon` của nó tạo thư mục, chép SDK và kiểm tra kiểu.
+Để Claude viết addon cho bạn, cài plugin `addons` từ marketplace của kho này (`/plugin marketplace add dxinli/agent-deck`, rồi `/plugin install addons@agent-deck`) và yêu cầu: skill `write-addon` của nó tạo thư mục, chép SDK và kiểm tra kiểu.
 
 ## Giao diện màu {#themes}
 
@@ -184,9 +184,9 @@ Giao diện bắt đầu từ bản gốc rồi thêm phần của mình lên tr
 
 Khi không dùng được bản gốc (không có giao diện đó, addon của nó chưa cài hoặc chưa bật, bị lặp vòng, hơn 3 mắc xích) thì giao diện chạy không có nó và hộp thoại Addons cảnh báo `extends-missing`. Giá trị sai dạng, giao diện tự kế thừa chính nó và vòng lặp giữa các giao diện của cùng addon làm manifest không hợp lệ.
 
-## Tương thích với Claude UI {#compat}
+## Tương thích với Agent Deck {#compat}
 
-`claudeUi` cho biết addon chạy được với các phiên bản Claude UI nào: `"claudeUi": ">=1.6"`. Các dạng: `*` (mọi bản), `1.6.0` (đúng bản đó), `>=1.6` hoặc `>=1.6.2` (bản này trở lên), `^1.6` (cùng phiên bản chính, từ 1.6 trở lên), `~1.6` (cùng phiên bản phụ). Bỏ trống thì nhận mọi phiên bản. Ngoài khoảng đó addon có trạng thái **Error** với `needs Claude UI >=1.6 (this is 1.5.0)`, không được bật và không phục vụ tệp nào, nhưng vẫn nằm trong hộp thoại (addon git vẫn kiểm tra được bản cập nhật). Bản chạy từ mã nguồn (phiên bản `dev`) chấp nhận mọi khoảng.
+`agentDeck` cho biết addon chạy được với các phiên bản Agent Deck nào: `"agentDeck": ">=1.6"`. Các dạng: `*` (mọi bản), `1.6.0` (đúng bản đó), `>=1.6` hoặc `>=1.6.2` (bản này trở lên), `^1.6` (cùng phiên bản chính, từ 1.6 trở lên), `~1.6` (cùng phiên bản phụ). Bỏ trống thì nhận mọi phiên bản. Ngoài khoảng đó addon có trạng thái **Error** với `needs Agent Deck >=1.6 (this is 1.5.0)`, không được bật và không phục vụ tệp nào, nhưng vẫn nằm trong hộp thoại (addon git vẫn kiểm tra được bản cập nhật). Bản chạy từ mã nguồn (phiên bản `dev`) chấp nhận mọi khoảng.
 
 ## Pane, băng và lệnh {#views}
 
@@ -217,7 +217,7 @@ Quyền `ui.effect`. Một hiệu ứng là một trang HTML của addon tự v�
 
 ## Viết và kiểm tra addon {#authoring}
 
-Chạy `claude-ui addon dev <thư mục>` một lần: lệnh cài thư mục ở chế độ Dev (daemon theo dõi thư mục) và bật addon nếu nó không khai báo quyền. Lệnh in số cảnh báo lint và một dòng `preview: http://127.0.0.1:<port>/#/addon-preview`. Mỗi lần sửa tệp trong thư mục, manifest, lint và CSS được nạp lại mà không cần tải lại trang.
+Chạy `agent-deck addon dev <thư mục>` một lần: lệnh cài thư mục ở chế độ Dev (daemon theo dõi thư mục) và bật addon nếu nó không khai báo quyền. Lệnh in số cảnh báo lint và một dòng `preview: http://127.0.0.1:<port>/#/addon-preview`. Mỗi lần sửa tệp trong thư mục, manifest, lint và CSS được nạp lại mà không cần tải lại trang.
 
 Mở **trang xem trước** (URL đó, hoặc **Mở xem trước** ở dòng addon trong Cài đặt › Chung › Addon). Trang hiện mọi [part](addon-parts) ở mọi trạng thái, bằng component thật của ứng dụng và dữ liệu mẫu: phiên đang chạy, chờ cấp quyền hoặc chờ câu trả lời, vừa xong, rảnh hoặc lỗi; thẻ công cụ ở cả sáu trạng thái; trạng thái tab, dòng thanh bên và nút gửi; ba mức dùng gói; trang Focus; toast và bảng lệnh. Chọn theme và **Sáng**, **Tối** hoặc **Theo hệ thống** ở đầu trang, sửa CSS và xem trang đổi. **Chạy lại hiệu ứng** chạy lại hai trạng thái 1,2 giây `data-just-finished` và `data-focus-opened`. Graph, thay đổi, nội dung commit và terminal cần daemon: trang hiện bản tĩnh thay thế, cùng tên part và thuộc tính. Cảnh báo lint của addon nằm ở mục **Kiểm tra** trong Cài đặt › Chung › Addon.
 
@@ -227,10 +227,10 @@ Mở **trang xem trước** (URL đó, hoặc **Mở xem trước** ở dòng ad
 
 ## Mod của Claude Code {#claude-code-mods}
 
-*Mod* của Claude Code là plugin có module hooks, móc vào sự kiện của engine và có thể vẽ pane, băng, mục trạng thái và thông báo trong cửa sổ riêng của Claude Code. Nó không phải addon. claude-ui xử lý mod như sau (kiểm tra trên Claude Code 2.1.285, bản đi kèm claude-ui, với một mod thử bỏ đi):
+*Mod* của Claude Code là plugin có module hooks, móc vào sự kiện của engine và có thể vẽ pane, băng, mục trạng thái và thông báo trong cửa sổ riêng của Claude Code. Nó không phải addon. agent-deck xử lý mod như sau (kiểm tra trên Claude Code 2.1.285, bản đi kèm agent-deck, với một mod thử bỏ đi):
 
-- Module hooks của mod chỉ được nạp khi claude-ui khởi động với `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` trong môi trường; không có nó, mod không làm gì trong phiên claude-ui.
-- Có nó, các hook của engine chạy trong phiên claude-ui (gọi công cụ, prompt, bắt đầu phiên). Lệnh mod đăng ký chạy được khi bạn gõ, nhưng không có trong danh sách `/`.
-- Pane, mục trạng thái và thông báo của mod tới claude-ui dưới dạng các thông điệp hệ thống nhỏ, và claude-ui không vẽ cái nào: dòng thời gian hiện một dòng xám như `system/ui_status`. Pane của mod không có nội dung ở đây.
+- Module hooks của mod chỉ được nạp khi agent-deck khởi động với `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` trong môi trường; không có nó, mod không làm gì trong phiên agent-deck.
+- Có nó, các hook của engine chạy trong phiên agent-deck (gọi công cụ, prompt, bắt đầu phiên). Lệnh mod đăng ký chạy được khi bạn gõ, nhưng không có trong danh sách `/`.
+- Pane, mục trạng thái và thông báo của mod tới agent-deck dưới dạng các thông điệp hệ thống nhỏ, và agent-deck không vẽ cái nào: dòng thời gian hiện một dòng xám như `system/ui_status`. Pane của mod không có nội dung ở đây.
 
-Muốn thay đổi chính claude-ui, hãy viết addon.
+Muốn thay đổi chính agent-deck, hãy viết addon.

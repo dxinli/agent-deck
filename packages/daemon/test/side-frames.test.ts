@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PushPayload, ServerMessage } from "@claude-ui/protocol";
+import type { PushPayload, ServerMessage } from "@agent-deck/protocol";
 import { createPush } from "../src/push.ts";
 import { createSides, forwardSidePush, MAX_SIDE_LINE_CHARS, runSide, wslSide } from "../src/sides.ts";
 

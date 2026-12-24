@@ -1,6 +1,6 @@
 // Shared media helpers for the read-only transcript readers (Claude timeline, Codex rollouts, Pi sessions): data URL
 // parsing without copying the base64 payload, compacting cached parts, and the per-page image budget.
-import { omitMedia, omittedImage, TUI_TRANSCRIPT_IMAGE_BUDGET, TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@claude-ui/protocol";
+import { omitMedia, omittedImage, TUI_TRANSCRIPT_IMAGE_BUDGET, TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@agent-deck/protocol";
 
 /** Matches only the data URL's prefix: the payload is never captured (a capture copies a multi-megabyte string). */
 const DATA_URL = /^data:([^;,]+);base64,/;

@@ -1,5 +1,5 @@
 // Files changed in a session, for the changes tab (docs/spec.md "Layout"): built from its successful Edit/Write calls.
-import type { Part, PosPart } from "@claude-ui/protocol";
+import type { Part, PosPart } from "@agent-deck/protocol";
 import { lineStats } from "./diff-stats.ts";
 import { orderLineage, partOf, wholeParts, type SessionView, type ToolCall } from "./store.ts";
 import { diffStats } from "./tools.ts";

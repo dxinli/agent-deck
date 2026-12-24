@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Settings } from "@claude-ui/protocol";
+  import type { Settings } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { enabledAddons } from "@web/addons.ts";
   import { getThemeOptions, setColorTheme, setThemeOption } from "@web/theme.ts";

@@ -2,7 +2,7 @@
   // A file tab opened by path (GH-1112): no session behind it. It asks the daemon first (`ensure`: inside the roots, granted, or the confirm), also after a reload,
   // because a grant lasts as long as the daemon. Cancel closes the tab.
   import { untrack } from "svelte";
-  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import type { EditorStore } from "@web/editor-store.ts";
   import type { Readable } from "@web/open-path.ts";
   import { t } from "@/lib/runes/i18n.svelte";

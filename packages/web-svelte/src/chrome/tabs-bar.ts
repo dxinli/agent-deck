@@ -7,7 +7,7 @@ export { ITEM, POPUP } from "@web/session-action.ts";
 
 /** No tab is pinned. */
 export const NO_PINS: ReadonlySet<string> = new Set();
-export const GROUP_DRAG_TYPE = "application/x-claude-ui-tab-group";
+export const GROUP_DRAG_TYPE = "application/x-agent-deck-tab-group";
 
 export { ICON_BUTTON } from "@web/icon-button.ts";
 

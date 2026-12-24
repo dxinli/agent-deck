@@ -245,7 +245,7 @@ export default {
   "sidebar.op.cloning": "Cloning {name}…",
   "sidebar.op.nameRequired": "Enter a name.",
   "sidebar.op.urlRequired": "Enter a repository URL.",
-  "sidebar.op.updateSide": "Update claude-ui on {side} to use this.",
+  "sidebar.op.updateSide": "Update agent-deck on {side} to use this.",
   // repo-selector.tsx
   "sidebar.repo.filter": "Filter repositories",
   "sidebar.repo.repositories": "Repositories",
@@ -355,8 +355,8 @@ export default {
   "sidebar.needs.found": "found:",
   "sidebar.needs.notFound": "not found:",
   "sidebar.needs.summary": "What this container needs",
-  "sidebar.needs.npmPath": "Claude UI installs with npm inside this container.",
-  "sidebar.needs.npmPathReason": "Claude UI installs with npm inside this container because {reason}.",
+  "sidebar.needs.npmPath": "Agent Deck installs with npm inside this container.",
+  "sidebar.needs.npmPathReason": "Agent Deck installs with npm inside this container because {reason}.",
   // agents.tsx
   "sidebar.agents.running": "Running",
   "sidebar.agents.done": "Done",

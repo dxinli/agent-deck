@@ -1,4 +1,4 @@
-// Guard: nothing of a run may land in the owner's real claude-ui config dirs.
+// Guard: nothing of a run may land in the owner's real agent-deck config dirs.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { realConfigDirs } from "./daemon.ts";
@@ -50,9 +50,9 @@ export function assertUploadsIsolated(run: string, env: NodeJS.ProcessEnv = proc
     ids = sessionIds(readFileSync(join(daemonConfigDir(run), "sessions.json"), "utf8"));
   } catch {}
   if (!ids.length) return;
-  const own = join(localAppData(run), "claude-ui", "uploads");
+  const own = join(localAppData(run), "agent-deck", "uploads");
   if (!existsSync(own)) throw new Error(`UPLOADS BREACH: the run has ${ids.length} session(s) but ${own} does not exist: the daemon put its uploads elsewhere`);
-  const real = env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "claude-ui", "uploads") : "";
+  const real = env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "agent-deck", "uploads") : "";
   if (!real || real.toLowerCase() === own.toLowerCase() || !existsSync(real)) return;
   const leaked = leakedUploads(ids, readdirSync(real));
   if (leaked.length) throw new Error(`UPLOADS BREACH: ${real} holds upload folders of this run's sessions: ${leaked.join(", ")}`);

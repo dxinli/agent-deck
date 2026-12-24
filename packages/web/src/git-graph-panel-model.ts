@@ -21,7 +21,7 @@ export const REF_HEAD = "border-transparent bg-[color-mix(in_srgb,var(--ref-head
 export const INPUT = "h-8 w-full rounded-md bg-secondary/60 pr-2 pl-2 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
 
 /** Commit list width after a drag, per browser; unset: the details pane keeps its default width. */
-export const GRAPH_LIST_WIDTH_KEY = "claude-ui.graphListWidth";
+export const GRAPH_LIST_WIDTH_KEY = "agent-deck.graphListWidth";
 export { loadListWidth, saveListWidth } from "./changes-panel-prefs.ts";
 
 /** The lanes of one row as SVG paths, one `d` per lane color (input lines from the top, parent lines to the bottom). `width`: the SVG width; `x`: the x of lane `i`. */

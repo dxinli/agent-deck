@@ -1,5 +1,5 @@
 // Shells list (GH-442; Claude Code /tasks): the shown session's background shells.
-import { isBackgroundShell, type Part, type ToolStatus } from "@claude-ui/protocol";
+import { isBackgroundShell, type Part, type ToolStatus } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { partOf, wholeParts, type SessionView, type ToolCall } from "./store.ts";
 import { inlineTaskResult, inlineTaskSummary, inlineTaskTool, type InlineTaskResult } from "./tools.ts";

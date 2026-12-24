@@ -75,7 +75,7 @@ export const SYNTAX_SOURCE = {
   escape: { light: "#16a994", dark: "#61d5c0" },
 } as const;
 
-export const DIFF_THEMES = { light: "claude-ui-light", dark: "claude-ui-dark" } as const;
+export const DIFF_THEMES = { light: "agent-deck-light", dark: "agent-deck-dark" } as const;
 
 const adjust = (mode: Mode, color: string) => ADJUST[mode][color.toLowerCase()] ?? color;
 /** The pierre theme files (about 61 KB) are imported when the first diff asks for its theme, not at startup (`registerCustomTheme` takes a loader). */
@@ -99,10 +99,10 @@ function recolor(name: string, displayName: string, mode: Mode, src: Source, map
 
 /** Default: pierre with every foreground mapped through ADJUST and the editor background/foreground set to the app's card/foreground. */
 export const adjustTheme = (mode: Mode, src: Source) =>
-  recolor(DIFF_THEMES[mode], `Claude UI ${mode}`, mode, src, ADJUST[mode], { "editor.background": SURFACE[mode].bg, "editor.foreground": SURFACE[mode].fg });
+  recolor(DIFF_THEMES[mode], `Agent Deck ${mode}`, mode, src, ADJUST[mode], { "editor.background": SURFACE[mode].bg, "editor.foreground": SURFACE[mode].fg });
 
 /** Registered name of the diff theme for a colour theme and mode (Default's where the theme has no such mode). */
-export const diffThemeName = (id: ThemeId, mode: Mode) => (themeById(id)?.[mode] ? `claude-ui-${id}-${mode}` : DIFF_THEMES[mode]);
+export const diffThemeName = (id: ThemeId, mode: Mode) => (themeById(id)?.[mode] ? `agent-deck-${id}-${mode}` : DIFF_THEMES[mode]);
 export const diffThemes = (id: ThemeId) => ({ light: diffThemeName(id, "light"), dark: diffThemeName(id, "dark") });
 
 /** A theme's diff theme: pierre with each pierre colour replaced by the theme's `--syntax-*` value it stands for (SYNTAX_SOURCE), the text colour by fg. */
@@ -113,7 +113,7 @@ export function paletteTheme(id: ThemeId, mode: Mode, src: Source): ThemeRegistr
   // Light pierre uses #636363 for punctuation and parameter; the first (punctuation) wins.
   for (const [name, source] of Object.entries(SYNTAX_SOURCE)) map[source[mode]] ??= tok[`--syntax-${name}`]!;
   map[(src.colors as Record<string, string>)["editor.foreground"]!.toLowerCase()] = p.fg;
-  return recolor(diffThemeName(id, mode), `Claude UI ${id} ${mode}`, mode, src, map, {
+  return recolor(diffThemeName(id, mode), `Agent Deck ${id} ${mode}`, mode, src, map, {
     "editor.background": p.card,
     "editor.foreground": p.fg,
     "gitDecoration.addedResourceForeground": p.ok,

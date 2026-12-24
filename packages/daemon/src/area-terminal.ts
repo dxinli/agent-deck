@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import type { TerminalTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { isCliName, MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
+import { isCliName, MAX_TERMINAL_INPUT_BYTES } from "@agent-deck/protocol";
 
 export type TerminalAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "terminals" | "loginChanged" | "cliFor" | "tui">;
 

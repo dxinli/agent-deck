@@ -1,5 +1,5 @@
 // Pure helpers of the Graph's branch and commit menus (git-branch-menu.tsx, git-branch-menu.svelte): no UI framework.
-import type { GitBranchInfo } from "@claude-ui/protocol";
+import type { GitBranchInfo } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** Translator: the module's `t`, or a reactive one passed by a Svelte component. */

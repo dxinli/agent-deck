@@ -1,7 +1,7 @@
 // Git of a project in a WSL distro opened by its Windows path (`\\wsl$\<D>\...`, docs/spec.md "Sides"): runs inside the
 // distro, never Windows git over the UNC path (spawn refuses a UNC cwd; safe.directory; slow).
 import { homedir } from "node:os";
-import { wslPathOf } from "@claude-ui/protocol";
+import { wslPathOf } from "@agent-deck/protocol";
 import { BATCH_SSH, type GitRunOptions, type GitRunOutput, type GitRunner } from "./git-runner.ts";
 
 const FORWARD_ENV = ["GIT_TERMINAL_PROMPT", "GIT_NO_LAZY_FETCH", "GIT_OPTIONAL_LOCKS", "GIT_ASKPASS", "SSH_ASKPASS", "GCM_INTERACTIVE", "GIT_INDEX_FILE", "GIT_EDITOR", "LC_ALL"];

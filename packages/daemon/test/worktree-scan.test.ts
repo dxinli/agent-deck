@@ -48,7 +48,7 @@ function wt(main: string, name: string, o: { created?: boolean; detached?: boole
   mkdirSync(join(main, ".claude", "worktrees"), { recursive: true });
   if (o.detached) git(main, "worktree", "add", "-q", "--detach", path);
   else git(main, "worktree", "add", "-q", "-b", name, path);
-  if (o.created) git(main, "config", `branch.${name}.claudeUiCreated`, "true");
+  if (o.created) git(main, "config", `branch.${name}.agentDeckCreated`, "true");
   return path;
 }
 const has = (main: string, branch: string) => gitOk(main, "rev-parse", "--verify", "-q", `refs/heads/${branch}`) !== "";
@@ -123,7 +123,7 @@ describe("preview status", () => {
     const { main } = repo();
     const path = wt(main, "late");
     expect((await worktreeStatus(main, path, allowed)).createdBranch).toBeUndefined();
-    git(main, "config", "branch.late.claudeUiCreated", "true");
+    git(main, "config", "branch.late.agentDeckCreated", "true");
     expect((await worktreeStatus(main, path, allowed)).createdBranch).toBe(true);
   });
 });

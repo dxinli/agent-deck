@@ -128,7 +128,7 @@
 3. 旧 SDK tab / URL hash：能找到 transcript 的重映射到外部终端对话行；找不到的静默移除。
 4. 已退出/未被持有的外部行点击或 Continue in TUI 可接管为 TUI Session；被活跃 CLI 持有时拒绝接管；外部行不提供 Rename/Delete/Restart/Close。
 5. Git 面板生成 commit message 正常（一次性 `claude -p`）；Settings 中 MCP/plugins/skills/marketplace 可打开与操作；Claude 账号切换对新启动的 TUI Session 生效；usage ring 入口不存在。
-6. 依赖与来源检查：`package.json`/`npm ls` 不含 `@anthropic-ai/claude-agent-sdk`、`@modelcontextprotocol/sdk`、`@opencode/client`；`claude` 从 `PATH`/`CLAUDE_UI_CLAUDE_BIN` 解析，删除后报 `claude_missing`。
+6. 依赖与来源检查：`package.json`/`npm ls` 不含 `@anthropic-ai/claude-agent-sdk`、`@modelcontextprotocol/sdk`、`@opencode/client`；`claude` 从 `PATH`/`AGENT_DECK_CLAUDE_BIN` 解析，删除后报 `claude_missing`。
 
 ### 通过标准
 

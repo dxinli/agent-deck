@@ -1,7 +1,7 @@
 // Area: Matt Pocock skills artifacts for a Project (CONTEXT.md "Spec", "Ticket", "Artifact").
 // Specs and local Tickets come from `.scratch` in the Project's checkout; Tickets use the recognized issue tracker
 // (`docs/agents/issue-tracker.md`) when available and fall back to `.scratch`. No CLI transcript is parsed.
-import type { TicketDetail, TicketUpdateAction } from "@claude-ui/protocol";
+import type { TicketDetail, TicketUpdateAction } from "@agent-deck/protocol";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
 import { listScratchArtifacts } from "./work-artifacts.ts";

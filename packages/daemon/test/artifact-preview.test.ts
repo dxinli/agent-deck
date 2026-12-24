@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_ASSETS_MAX, ARTIFACT_CSP, artifactAssetsOf, artifactCsp, artifactFileOf, artifactHeaders, assetKey, assetRequestAllowed, pageKeyOf, pageUrl, sideArtifactUrl, scratchpadBases, scratchpadOf } from "../src/artifact-preview.ts";
 
 const call = (input: unknown, status: string = "done", tool = "Artifact"): Part => ({ type: "tool_call", id: "t", toolUseId: "t", tool, input, status }) as Part;
@@ -180,8 +180,8 @@ describe("scratchpadBases", () => {
 describe("scratchpadOf", () => {
   const id = "36a77cf8-ba9a-48cd-b806-032f7e6b6ae8";
   it("matches the folders the CLI makes (slug: every non-alphanumeric of the cwd -> '-')", () => {
-    expect(scratchpadOf("C:\\Users\\alice\\IdeaProjects\\claude-code-ui", id, "C:\\Users\\alice\\AppData\\Local\\Temp\\claude")).toBe(
-      resolve("C:\\Users\\alice\\AppData\\Local\\Temp\\claude", "C--Users-alice-IdeaProjects-claude-code-ui", id, "scratchpad"),
+    expect(scratchpadOf("C:\\Users\\alice\\IdeaProjects\\agent-deck", id, "C:\\Users\\alice\\AppData\\Local\\Temp\\claude")).toBe(
+      resolve("C:\\Users\\alice\\AppData\\Local\\Temp\\claude", "C--Users-alice-IdeaProjects-agent-deck", id, "scratchpad"),
     );
     expect(scratchpadOf("/home/a.b/my proj", id, "/tmp/claude-501")).toBe(resolve("/tmp/claude-501", "-home-a-b-my-proj", id, "scratchpad"));
   });

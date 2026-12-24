@@ -39,7 +39,7 @@ Bấm chuột phải (nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kbd>) vào
 | **Xóa** (<kbd>Delete</kbd>) | Xóa sau khi bạn xác nhận. |
 | **Cắt**, **Sao chép**, **Dán** | Di chuyển hoặc sao chép tệp và thư mục. Xem [Sao chép, cắt, dán và kéo thả](#copy-cut-paste-and-drag). |
 | **Sao chép đường dẫn**, **Sao chép đường dẫn tương đối** | Sao chép đường dẫn. |
-| **Hiện trong Finder** (**Hiện trong File Explorer** trên Windows, **Mở thư mục chứa tệp** trên Linux) | Hiện tệp hoặc thư mục trong trình quản lý tệp của máy chạy claude-code-ui. |
+| **Hiện trong Finder** (**Hiện trong File Explorer** trên Windows, **Mở thư mục chứa tệp** trên Linux) | Hiện tệp hoặc thư mục trong trình quản lý tệp của máy chạy agent-deck. |
 | **Mở bằng** *trình soạn thảo* | Mở tệp hoặc thư mục trong VS Code, Cursor hoặc IntelliJ IDEA, khi máy đó đã cài. |
 | **Mở bằng ứng dụng mặc định** | Mở tệp bằng ứng dụng mà hệ thống chọn cho loại tệp đó. Không dùng cho thư mục. |
 | **Mở trong tab** | Chuyển tệp thành tab riêng cạnh phiên của nó (cũng có thể bấm chuột giữa vào dòng). Xem [Khung & bố cục](/vi/features/panes#one-file-or-one-artifact-as-a-tab). |
@@ -48,7 +48,7 @@ Bấm chuột phải (nhấn giữ, hoặc <kbd>Shift</kbd>+<kbd>F10</kbd>) vào
 
 ### Mở trong trình quản lý tệp, trình soạn thảo hoặc ứng dụng mặc định {#open-in-the-file-manager-an-editor-or-the-default-app}
 
-Ba mục **Hiện trong…**, **Mở bằng** và **Mở bằng ứng dụng mặc định** khởi động một chương trình trên máy chạy claude-code-ui, không phải trên máy của trình duyệt. Chúng hiển thị ở mọi trình duyệt đã ghép nối (điện thoại, địa chỉ Tailscale hoặc LAN cũng vậy) cho tệp nằm trên máy đó hoặc trong một [môi trường](wsl-docker) WSL. Nếu không ai nhìn màn hình máy đó, bạn không thấy gì xảy ra. Môi trường Docker hay SSH không có chúng. Trình duyệt không chạy trên máy đó hiện **Mở thư mục chứa tệp** thay cho tên trình quản lý tệp. Trên Linux, **Mở thư mục chứa tệp** mở thư mục mà không chọn tệp. Các mục này cũng có trong menu của các hàng ở Thay đổi. Bảng lệnh có **Mở trong trình quản lý tệp** (không có phím mặc định) cho tệp đang mở, hàng đang chọn ở Thay đổi hoặc thư mục của phiên. **Cài đặt › Tệp & Git › Mở bằng ứng dụng** có thể thêm lệnh trình soạn thảo của riêng bạn.
+Ba mục **Hiện trong…**, **Mở bằng** và **Mở bằng ứng dụng mặc định** khởi động một chương trình trên máy chạy agent-deck, không phải trên máy của trình duyệt. Chúng hiển thị ở mọi trình duyệt đã ghép nối (điện thoại, địa chỉ Tailscale hoặc LAN cũng vậy) cho tệp nằm trên máy đó hoặc trong một [môi trường](wsl-docker) WSL. Nếu không ai nhìn màn hình máy đó, bạn không thấy gì xảy ra. Môi trường Docker hay SSH không có chúng. Trình duyệt không chạy trên máy đó hiện **Mở thư mục chứa tệp** thay cho tên trình quản lý tệp. Trên Linux, **Mở thư mục chứa tệp** mở thư mục mà không chọn tệp. Các mục này cũng có trong menu của các hàng ở Thay đổi. Bảng lệnh có **Mở trong trình quản lý tệp** (không có phím mặc định) cho tệp đang mở, hàng đang chọn ở Thay đổi hoặc thư mục của phiên. **Cài đặt › Tệp & Git › Mở bằng ứng dụng** có thể thêm lệnh trình soạn thảo của riêng bạn.
 
 ## Xem trước HTML {#html-preview}
 
@@ -64,10 +64,10 @@ Tab tệp `.html` hoặc `.htm` có hai nút phía trên trình soạn thảo: *
 **Mở tệp theo đường dẫn…** (bảng lệnh, không có phím tắt mặc định, và một nút ở tab Phiên mới) hỏi một đường dẫn tuyệt đối và mở nó thành tab tệp không thuộc phiên nào. Dùng được cho tệp trong dự án và cho mọi tệp bên ngoài.
 
 - Tab không có thao tác của phiên: không có **Thêm vào prompt**, **Trích dẫn** hay <kbd>Alt</kbd>+<kbd>K</kbd>. Breadcrumb hiện dưới dạng văn bản.
-- Tệp ngoài các thư mục cho phép ([`--roots`](/vi/reference/cli)) hỏi trước: "Mở tệp ngoài các thư mục cho phép?". **Mở chỉ đọc** mở nó với huy hiệu **Chỉ đọc** và không có **Lưu**. Quyền này kéo dài đến khi claude-ui khởi động lại. Sau đó tab hỏi lại.
-- Chỉ trình duyệt trên máy chạy claude-ui mới mở được tệp ngoài các thư mục cho phép. Điện thoại hoặc trình duyệt từ xa nhận lỗi.
+- Tệp ngoài các thư mục cho phép ([`--roots`](/vi/reference/cli)) hỏi trước: "Mở tệp ngoài các thư mục cho phép?". **Mở chỉ đọc** mở nó với huy hiệu **Chỉ đọc** và không có **Lưu**. Quyền này kéo dài đến khi agent-deck khởi động lại. Sau đó tab hỏi lại.
+- Chỉ trình duyệt trên máy chạy agent-deck mới mở được tệp ngoài các thư mục cho phép. Điện thoại hoặc trình duyệt từ xa nhận lỗi.
 - Thư mục bị từ chối. Xem trước ảnh, media và HTML không dùng được cho tệp ngoài các thư mục cho phép. Đường dẫn UNC và thiết bị bị từ chối.
-- Từ terminal, `claude-ui open <tệp>` làm như vậy (xem [Tham số CLI](/vi/reference/cli)).
+- Từ terminal, `agent-deck open <tệp>` làm như vậy (xem [Tham số CLI](/vi/reference/cli)).
 
 ## Sao chép, cắt, dán và kéo thả {#copy-cut-paste-and-drag}
 

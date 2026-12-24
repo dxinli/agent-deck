@@ -13,7 +13,7 @@ The screen has four parts. Each links to its own page.
 
 ## Words you will see
 
-- **Daemon:** the small server claude-code-ui runs on your computer. It owns all sessions.
+- **Daemon:** the small server agent-deck runs on your computer. It owns all sessions.
 - **Project:** a folder you opened with **Open project**.
 - **Session:** one conversation with Claude in one folder.
 - **Turn:** one prompt and everything Claude does for it.

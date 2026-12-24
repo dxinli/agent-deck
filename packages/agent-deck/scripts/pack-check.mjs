@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import pkg from "../package.json" with { type: "json" };
 
 const pkgDir = fileURLToPath(new URL("..", import.meta.url));
-const tmp = mkdtempSync(join(tmpdir(), "claude-ui-pack-"));
+const tmp = mkdtempSync(join(tmpdir(), "agent-deck-pack-"));
 // Windows: npm and the bin are .cmd shims, which only start through a shell.
 // A shell joins the arguments with spaces and no quoting: quote the ones with spaces (C:\Users\First Last\...).
 const shell = process.platform === "win32";
@@ -47,9 +47,9 @@ try {
   mkdirSync(app);
   writeFileSync(join(app, "package.json"), "{}");
   run("npm", ["install", "--no-audit", "--no-fund", join(tmp, readdirSync(tmp).find((f) => f.endsWith(".tgz")))], app);
-  const bin = join(app, "node_modules", ".bin", shell ? "claude-ui.cmd" : "claude-ui");
+  const bin = join(app, "node_modules", ".bin", shell ? "agent-deck.cmd" : "agent-deck");
 
-  step("claude-ui --version / --help");
+  step("agent-deck --version / --help");
   const version = run(bin, ["--version"], app).trim();
   assert(version === pkg.version, `--version prints ${pkg.version} (got ${version})`);
   const help = run(bin, ["--help"], app);
@@ -63,7 +63,7 @@ try {
   step("start, GET /, WebSocket with token");
   const port = await freePort();
   const out = [];
-  child = spawn(q(bin), ["--port", String(port)], { cwd: app, env: { ...process.env, XDG_CONFIG_HOME: join(tmp, "config"), CLAUDE_UI_OPEN: "0" }, shell });
+  child = spawn(q(bin), ["--port", String(port)], { cwd: app, env: { ...process.env, XDG_CONFIG_HOME: join(tmp, "config"), AGENT_DECK_OPEN: "0" }, shell });
   child.stdout.on("data", (d) => out.push(String(d)));
   child.stderr.on("data", (d) => out.push(String(d)));
   const token = await new Promise((res, rej) => {
@@ -80,11 +80,11 @@ try {
   // ws is inlined in the daemon bundle now; the probe uses the repo's dev copy.
   const { WebSocket } = createRequire(import.meta.url)("ws");
   const protocol = await new Promise((res, rej) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["claude-ui", `token.${token}`], { origin });
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ["agent-deck", `token.${token}`], { origin });
     ws.on("open", () => (res(ws.protocol), ws.close()));
     ws.on("error", rej);
   });
-  assert(protocol === "claude-ui", "WebSocket /ws opens with the pairing token");
+  assert(protocol === "agent-deck", "WebSocket /ws opens with the pairing token");
   console.log("\nPACK CHECK PASSED");
 } finally {
   // The shell's kill would leave the daemon running on Windows: end the whole tree.

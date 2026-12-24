@@ -1,8 +1,8 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import type { FsEntry } from "@claude-ui/protocol";
+import type { FsEntry } from "@agent-deck/protocol";
 import type { GitRow } from "./git-changes.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { ancestors, dropPaths, gitMarks, movePaths, moveFocus, ownRows, pathKey, repoFolders, repoIconText, repoMarks, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type Row } from "./file-tree-model.ts";
 
 const d = (path: string): FsEntry => ({ name: path.split("/").at(-1)!, path, isDir: true });

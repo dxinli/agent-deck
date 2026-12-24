@@ -1,5 +1,5 @@
 // GH-707: the payload of a file tree drag onto a prompt box (docs/spec.md "Files tab").
-export const ENTRIES_DRAG_TYPE = "application/x-claude-ui-entries";
+export const ENTRIES_DRAG_TYPE = "application/x-agent-deck-entries";
 export type DragEntry = { path: string; isDir: boolean };
 
 /** Dragover can read `types` only, never the data. */
@@ -25,7 +25,7 @@ export function dragEntries(row: string, selection: ReadonlySet<string>, visible
 }
 
 /** GH-757: the payload of a drag inside the file tree (same rows as the entries drag, plus name and side). */
-export const TREE_DRAG_TYPE = "application/x-claude-ui-entry";
+export const TREE_DRAG_TYPE = "application/x-agent-deck-entry";
 export type TreeDragRow = {
   path: string;
   name: string;

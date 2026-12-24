@@ -5,7 +5,7 @@ import { closeSync, existsSync, fstatSync, ftruncateSync, statSync, unwatchFile,
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pageKeyOf, pageUrl, publishedKey } from "./artifact-preview.ts";
-import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type MediaReadResult } from "@claude-ui/protocol";
+import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type MediaReadResult } from "@agent-deck/protocol";
 import type { FilesTypes } from "./areas.ts";
 import type { DaemonContext, MediaRead } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";

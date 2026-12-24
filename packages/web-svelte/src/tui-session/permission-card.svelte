@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PermissionCard } from "@claude-ui/protocol";
+  import type { PermissionCard } from "@agent-deck/protocol";
   import ShieldAlertIcon from "@lucide/svelte/icons/shield-alert";
   import { t } from "@/lib/runes/i18n.svelte";
 

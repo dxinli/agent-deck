@@ -4,7 +4,7 @@
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import LinkIcon from "@lucide/svelte/icons/link";
-  import type { MachineEntry, MachineInfoResult, MachineListResult } from "@claude-ui/protocol";
+  import type { MachineEntry, MachineInfoResult, MachineListResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import type { Client } from "./machine-fs.types";
   import { cn } from "@web/lib/utils";

@@ -2,7 +2,7 @@
 // Whole-shell journeys with a fake daemon: TUI sessions, the single list, the new-session launch block, palette and migration of old ids.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { renderApp, replies, resetFakeDaemon, sent, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
@@ -145,7 +145,7 @@ describe("shell with a TUI Session", () => {
   });
 
   it("a restored tab whose transcript no longer exists is dropped silently", async () => {
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([OLD]));
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([OLD]));
     location.hash = `#${OLD}`;
     replies["session.list"] = { sessions: [], projects: [] };
     page = renderApp();

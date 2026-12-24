@@ -1,8 +1,8 @@
 <script lang="ts">
   // Sidebar session list: one collapsible group per known project (per repository), its worktrees as collapsible rows; search by title, project name or branch.
   import { tick, untrack } from "svelte";
-  import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
-  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import type { SessionListItem, SessionState, Worktree } from "@agent-deck/protocol";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import ChevronsDownUpIcon from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";

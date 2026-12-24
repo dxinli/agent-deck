@@ -7,7 +7,7 @@ import type {
   TicketSummary,
   TicketUpdateAction,
   TrackerState,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import TicketsPanel from "./tickets-panel.svelte";

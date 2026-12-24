@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
-import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult } from "@claude-ui/protocol";
+import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult } from "@agent-deck/protocol";
 import type { GhRunner } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
 const temp = () => {
-  const dir = mkdtempSync(join(tmpdir(), "claude-ui-area-work-"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-area-work-"));
   dirs.push(dir);
   return dir;
 };

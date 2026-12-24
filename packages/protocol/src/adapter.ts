@@ -67,7 +67,7 @@ const NUDGE = /^\[Your previous response had no visible output\./;
 const ASYNC_LAUNCHED = /^Async agent launched successfully\.[\s\S]*?^agentId: (\w+)/m;
 // A background Bash call's tool_result names its task and output file (run_in_background, or moved there; SDK 0.3.285).
 // The file name must be <taskId>.output. The daemon reads the file only inside the CLI's task folder (shell-output.ts).
-// A bash mode command moved to the background: its output record names the task (terminal CLI 2.1.312; claude-ui uses the part id, GH-485).
+// A bash mode command moved to the background: its output record names the task (terminal CLI 2.1.312; agent-deck uses the part id, GH-485).
 const BASH_BACKGROUNDED = /^Command was manually backgrounded by user with ID: ([\w-]+)\./;
 const SHELL_PLACEHOLDER = /^Command (?:running in background|was manually backgrounded by user) with ID: (\w+)\. Output is being written to: (.+?[\\/]\1\.output)\./;
 // SendMessage's tool_result when it resumed a finished subagent run (SDK 0.3.285); a queued message names no resumedAgentId.

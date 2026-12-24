@@ -1,6 +1,6 @@
 // Replaces useTagRemotes (git-tag.tsx): `git.tag` of `name` (the local tag and the configured remotes), then one `git.tagRemote` per remote in parallel.
 // Call during component init (it registers an effect). Arguments are getters.
-import type { GitTagInfo, GitTagRemoteResult, GitTagResult } from "@claude-ui/protocol";
+import type { GitTagInfo, GitTagRemoteResult, GitTagResult } from "@agent-deck/protocol";
 import type { connect, RequestError } from "@web/client.ts";
 import { t } from "@web/i18n.ts";
 

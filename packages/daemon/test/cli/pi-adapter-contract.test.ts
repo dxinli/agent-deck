@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, type Dirent } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { MAX_UPLOAD_BYTES, type ServerMessage } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES, type ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
 import { PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiLiveProcess } from "../../src/cli/pi-holders.ts";
@@ -398,7 +398,7 @@ describe("Pi adapter capabilities and launch", () => {
       expect(blocked).toMatchObject({ code: "session_running" });
       expect(f.tmuxCalls.some((c) => c.includes("new-session"))).toBe(false);
 
-      // A managed Pi process launched by claude-ui for another conversation does not block this free one.
+      // A managed Pi process launched by agent-deck for another conversation does not block this free one.
       f.setProcesses([{ pid: 7101, cwd: f.cwd, managedSessionId: f.adapter.newSessionId() }]);
       expect(f.adapter.liveHolders().get(id)).toBeUndefined();
       const adopted = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });

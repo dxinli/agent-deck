@@ -8,7 +8,7 @@
 // `--reload N`: after the quiet rows, N `page.reload()` rows (the socket is closed by the navigation, no proxy cut): WebSocket bytes down and up by class, HTTP bytes (CDP, info only),
 //   cachedMs (navigation start until the shown tab's timeline is in the DOM while the connection status is not "connected"; -1 = never, e.g. code without a view cache), shownMs, settledMs.
 //   Before each reload row the harness waits until the page link is idle (cap 300 s) plus 7 s, so the page drained its backlog and the view cache saves landed.
-// `--web-root <dir>`: serve another web build (default: env CLAUDE_UI_WEB_ROOT, else packages/web-svelte/dist).
+// `--web-root <dir>`: serve another web build (default: env AGENT_DECK_WEB_ROOT, else packages/web-svelte/dist).
 // `--metrics`: per row add `metrics` (page main thread, CDP Performance.getMetrics): JS heap, task and script ms per received event, long tasks (>50 ms, PerformanceObserver), ms from a received
 //   event to the frame after it (paintMs p50/p95; includes queueing under CPU throttle), FCP (reload rows); after the turns ended: heap after a forced GC (`postStream` in the report).
 // `--dom-tree` (with `--metrics`): after the turns ended, print the DOM elements holding >= 300 nodes as an indented tree (where the nodes are).
@@ -40,12 +40,12 @@ const opt = {
   stream: process.argv.includes("--stream"),
   metrics: process.argv.includes("--metrics"),
   domTree: process.argv.includes("--dom-tree"),
-  webRoot: resolve(arg("web-root", process.env.CLAUDE_UI_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web-svelte/dist")),
+  webRoot: resolve(arg("web-root", process.env.AGENT_DECK_WEB_ROOT ?? "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web-svelte/dist")),
 };
 const repo = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
 // Isolated config before any daemon module reads the environment.
-const run = mkdtempSync(join(tmpdir(), "claude-ui-perf-"));
+const run = mkdtempSync(join(tmpdir(), "agent-deck-perf-"));
 process.env.XDG_CONFIG_HOME = join(run, "xdg");
 process.env.CLAUDE_CONFIG_DIR = join(run, "claude");
 delete process.env.ANTHROPIC_API_KEY;
@@ -146,7 +146,7 @@ function fakeQuery({ prompt }: { prompt: AsyncIterable<{ message: { content: unk
 }
 
 const token = loadToken();
-const projects = createProjects({ file: join(process.env.XDG_CONFIG_HOME, "claude-ui", "projects.json") });
+const projects = createProjects({ file: join(process.env.XDG_CONFIG_HOME, "agent-deck", "projects.json") });
 realDirs.forEach((d) => projects.open(d));
 const daemonPort = opt.port + 1;
 const daemon = createDaemon({
@@ -222,7 +222,7 @@ const liveIds: string[] = [];
 const gen = { bytes: 0, msgs: 0 };
 const daemonSeq = new Map<string, number>();
 await (async () => {
-  const ws = new WebSocket(`ws://127.0.0.1:${daemonPort}/ws`, ["claude-ui", `token.${token}`], { origin: `http://127.0.0.1:${daemonPort}` });
+  const ws = new WebSocket(`ws://127.0.0.1:${daemonPort}/ws`, ["agent-deck", `token.${token}`], { origin: `http://127.0.0.1:${daemonPort}` });
   await new Promise((r, j) => (ws.once("open", r), ws.once("error", j)));
   const waiting = new Map<string, (m: { result?: { session?: { id: string } } }) => void>();
   ws.on("message", (d) => {
@@ -268,7 +268,7 @@ if (opt.metrics)
 const pageLines: string[] = [];
 page.on("console", (m) => {
   const t = m.text();
-  if (t.includes("claude-ui:")) pageLines.push(t);
+  if (t.includes("agent-deck:")) pageLines.push(t);
 });
 // What the page socket carries, by class; the page's last seq per session (events and subscribe replies).
 const cls: Record<string, { n: number; b: number }> = {};
@@ -374,7 +374,7 @@ const cacheSummary = () =>
     .evaluate(
       ([shown, target]) =>
         new Promise<string>((resolve) => {
-          const r = indexedDB.open("claude-ui-cache");
+          const r = indexedDB.open("agent-deck-cache");
           r.onerror = () => resolve("cache: open failed");
           r.onsuccess = () => {
             const db = r.result;

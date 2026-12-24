@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { EffectColors, EffectPulse, EffectState, EventMessage } from "@claude-ui/addon-sdk";
+  import type { EffectColors, EffectPulse, EffectState, EventMessage } from "@agent-deck/addon-sdk";
   import { effectDpr, watchedAttrs, type EffectSpec } from "@web/addon-effects.ts";
   import type { Box } from "./addon-effects.types.ts";
 

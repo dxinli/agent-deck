@@ -1,7 +1,7 @@
 // Unsent prompt text per session, kept in this browser (docs/spec.md "Prompt drafts"): iOS discards a backgrounded page without warning.
 // Text only (images are big data URLs). The 30 most recently saved drafts stay; clearDrafts() runs when the browser is unpaired.
-const PREFIX = "claude-ui.draft.";
-const INDEX = "claude-ui.drafts";
+const PREFIX = "agent-deck.draft.";
+const INDEX = "agent-deck.drafts";
 export const MAX_DRAFTS = 30;
 
 /** The draft key of the new-session tab. */

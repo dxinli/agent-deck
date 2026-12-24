@@ -1,5 +1,5 @@
 // "Slash commands" dialog logic, same behaviour as the Claude Code VS Code extension, own texts.
-import type { SkillRow, SkillState, SlashCommand } from "@claude-ui/protocol";
+import type { SkillRow, SkillState, SlashCommand } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 export const STATES: SkillState[] = ["on", "name-only", "user-invocable-only", "off"];

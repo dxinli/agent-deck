@@ -1,4 +1,4 @@
-import { fileNameProblem, type FsDeleteResult, type MachineEntry, type MachineInfoResult } from "@claude-ui/protocol";
+import { fileNameProblem, type FsDeleteResult, type MachineEntry, type MachineInfoResult } from "@agent-deck/protocol";
 import { baseName, dirName, inDir, joinPath, normalizePath } from "@web/paths.ts";
 import type { Tab } from "@web/files.ts";
 
@@ -10,8 +10,8 @@ export type DestinationProblem = "into_itself" | "same_folder" | "target_exists"
 
 export const MAX_RECENT = 10;
 export const MAX_EXPANDED = 500;
-export const recentStorageKey = (side: string) => `claude-ui.filesystem.recent.${encodeURIComponent(side)}`;
-export const expandedStorageKey = (side: string) => `claude-ui.filesystem.expanded.${encodeURIComponent(side)}`;
+export const recentStorageKey = (side: string) => `agent-deck.filesystem.recent.${encodeURIComponent(side)}`;
+export const expandedStorageKey = (side: string) => `agent-deck.filesystem.expanded.${encodeURIComponent(side)}`;
 
 const storage = (): StorageLike | undefined => {
   try {

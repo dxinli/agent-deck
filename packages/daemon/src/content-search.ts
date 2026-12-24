@@ -1,7 +1,7 @@
 // Content search over the CLI transcripts: prompt and answer text of the main chain, case-insensitive substring.
 // ponytail: no index, every query reads the transcripts newest first (1.73 GB: ~9 s full scan, measured 2026-10-06); add a per-file word index keyed by size+mtime if scans get too slow.
 import { createReadStream } from "node:fs";
-import type { SearchHit, SessionSearchHits, SessionsSearchResult } from "@claude-ui/protocol";
+import type { SearchHit, SessionSearchHits, SessionsSearchResult } from "@agent-deck/protocol";
 import { redact } from "./plugins.ts";
 
 export const SEARCH_LIMITS = { sessions: 50, hitsPerSession: 3, ms: 15_000, bytes: 2 ** 31, lineBytes: 8 << 20, chunkBytes: 256 << 10, before: 30, snippetChars: 120, window: 480 };

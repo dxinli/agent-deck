@@ -1,7 +1,7 @@
 // @ts-check
 // Tries to read or change things outside its canvas. Each attempt that is blocked is a green bar, each one that works a red bar.
 // Expected in the app: all green (the frame is sandboxed, has no bridge requests and no network).
-import { call, defineEffect } from "./claude-ui-addon.js";
+import { call, defineEffect } from "./agent-deck-addon.js";
 
 /** @type {Record<string, boolean | undefined>} attempt -> blocked */
 const blocked = {};

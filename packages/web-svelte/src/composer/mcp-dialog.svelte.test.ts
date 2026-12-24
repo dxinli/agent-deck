@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { McpListResult, McpServerInfo } from "@claude-ui/protocol";
+import type { McpListResult, McpServerInfo } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import McpDialog from "./mcp-dialog.svelte";
 import { click, q, settle, type } from "./dialog-test-utils.ts";
@@ -68,7 +68,7 @@ const piScopes = [
   { value: "user", description: "All projects, in Pi's agent mcp.json" },
   { value: "project", description: "This project only, in .pi/mcp.json" },
 ] as const;
-const piNotes = { project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust." };
+const piNotes = { project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; agent-deck does not approve project trust." };
 const piList = (servers: McpServerInfo[] = []): McpListResult => ({ servers, scopes: [...piScopes], scopeNotes: piNotes });
 const scopeGroup = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Scope"]');
 

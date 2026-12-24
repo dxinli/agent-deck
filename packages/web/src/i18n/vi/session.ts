@@ -287,7 +287,7 @@ export default {
   "session.mcp.scopeOption.projectHintOpenCode": "Mọi người trong dự án này, qua opencode.json",
   "session.mcp.scopeOption.userHintOpenCode": "Bạn, trong mọi dự án, qua ~/.config/opencode/opencode.json",
   "session.mcpDialog.savedLater": "Đã lưu. Thay đổi có hiệu lực khi các phiên của thư mục này rảnh.",
-  "session.mcpDialog.signInOpened": "OpenCode đã mở trang đăng nhập trên máy chạy claude-ui. Hãy hoàn tất đăng nhập ở đó.",
+  "session.mcpDialog.signInOpened": "OpenCode đã mở trang đăng nhập trên máy chạy agent-deck. Hãy hoàn tất đăng nhập ở đó.",
   "session.mcpDialog.callbackHintOpenCode": "Sau khi đăng nhập, trang báo ủy quyền thất bại. Hãy sao chép địa chỉ trang đó và dán vào đây:",
   "session.mcp.form.nameEmpty": "Nhập tên máy chủ.",
   "session.mcp.form.nameInvalid": "{name} không phải tên hợp lệ: chỉ dùng chữ cái, chữ số, - và _.",

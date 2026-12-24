@@ -1,5 +1,5 @@
 // Tool knowledge for tool cards (docs/spec.md "Session view UX").
-import type { TodoItem } from "@claude-ui/protocol";
+import type { TodoItem } from "@agent-deck/protocol";
 import { lineStats } from "./diff-stats.ts";
 import type { ToolCall } from "./store.ts";
 import { isWinPath, relPath } from "./paths.ts";
@@ -11,8 +11,8 @@ export const CONTEXT_TOOLS = new Set(["Read", "Grep", "Glob"]);
 // Input fields that best describe a call, most telling first.
 const SUMMARY_KEYS = ["file_path", "notebook_path", "pattern", "command", "path", "url", "query", "description", "prompt"];
 
-const TERMINAL_TOOL = /^mcp__claude-ui__(terminal_(?:list|read|run))$/;
-/** The claude-ui terminal tool (GH-709) a call is, else undefined. OpenCode's keys are mapped to the same names by the daemon. */
+const TERMINAL_TOOL = /^mcp__agent-deck__(terminal_(?:list|read|run))$/;
+/** The agent-deck terminal tool (GH-709) a call is, else undefined. OpenCode's keys are mapped to the same names by the daemon. */
 export const terminalTool = (tool: string) => TERMINAL_TOOL.exec(tool)?.[1] as "terminal_list" | "terminal_read" | "terminal_run" | undefined;
 
 /** The JSON a terminal tool returned (its result text), else undefined (an error text, a result still missing). */
@@ -155,8 +155,8 @@ export function artifactTitle(call: { input: unknown }): string {
   return title || file.split(/[\\/]/).pop() || file;
 }
 
-const INLINE_TOOL = "mcp__claude-ui__inline_task";
-/** The claude-ui `inline_task` tool (GH-734): its call renders as a run card. */
+const INLINE_TOOL = "mcp__agent-deck__inline_task";
+/** The agent-deck `inline_task` tool (GH-734): its call renders as a run card. */
 export const inlineTaskTool = (tool: string) => tool === INLINE_TOOL;
 
 export type InlineTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };

@@ -38,7 +38,7 @@ When("I install the SSH host and record the phases", async ({ page }) => {
 Then("the phases include preparing and unpacking in the host", async ({ page }) => {
   const phases = await page.evaluate(() => (window as unknown as { __phases: string[] }).__phases);
   // "Copying into the host" can pass between two DOM updates on a fast pipe: not required.
-  for (const p of [/Preparing/, /Unpacking claude-ui in the host/]) expect(phases.some((x) => p.test(x)), `phases seen: ${phases.join(" | ")}`).toBe(true);
+  for (const p of [/Preparing/, /Unpacking agent-deck in the host/]) expect(phases.some((x) => p.test(x)), `phases seen: ${phases.join(" | ")}`).toBe(true);
 });
 
 When("I open the remote project folder", async ({ page }) => {

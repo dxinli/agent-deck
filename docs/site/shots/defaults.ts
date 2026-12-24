@@ -1,5 +1,5 @@
 // The replies every scene shares (a scene's own `replies` win), built from the scene's data. Handed to the fake daemon (packages/web/src/fake-client.ts).
-import type { ArtifactsResult, EditsResult, FsSearchResult, GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@claude-ui/protocol";
+import type { ArtifactsResult, EditsResult, FsSearchResult, GitDiffResult, ListResult, ModelsResult, SettingsResult } from "@agent-deck/protocol";
 import type { FakeDaemon } from "../../../packages/web/src/fake-client.ts";
 import { fileAfter, fileBefore, listDir, MODELS, MODES } from "./demo.ts";
 import { subscribeReply, type Scene } from "./scene.ts";

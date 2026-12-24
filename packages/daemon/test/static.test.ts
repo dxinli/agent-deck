@@ -15,7 +15,7 @@ let server: Server;
 let port: number;
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "claude-ui-static-"));
+  dir = mkdtempSync(join(tmpdir(), "agent-deck-static-"));
   mkdirSync(join(dir, "assets"));
   writeFileSync(join(dir, "index.html"), "<h1>app</h1>");
   writeFileSync(join(dir, "sw.js"), "// sw");

@@ -1,11 +1,11 @@
 // Color scheme: follows the OS by default (OpenCode `system`), or forced light / dark; kept per browser.
-import { optionCss, optionType, optionValue, type AddonInfo } from "@claude-ui/protocol";
+import { optionCss, optionType, optionValue, type AddonInfo } from "@agent-deck/protocol";
 import { ADDON_THEME_ID, baseThemes, THEMES, themeById, themeCss, type Theme, type ThemeId, type ThemeOption } from "./themes.ts";
 export type ThemePref = "system" | "light" | "dark";
 
-const KEY = "claude-ui.theme";
-const COLOR_KEY = "claude-ui.colorTheme";
-const OPTIONS_KEY = "claude-ui.theme-options";
+const KEY = "agent-deck.theme";
+const COLOR_KEY = "agent-deck.colorTheme";
+const OPTIONS_KEY = "agent-deck.theme-options";
 const query = () => matchMedia("(prefers-color-scheme: dark)");
 
 export const nextPref = (p: ThemePref): ThemePref => (p === "system" ? "light" : p === "light" ? "dark" : "system");
@@ -26,7 +26,7 @@ const hostLayer = (css: string) => (css ? `@layer host {\n${css}\n}` : "");
 // (Tests that import this module in a node environment have no document.)
 if (typeof document !== "undefined") {
   const themeStyle = document.createElement("style");
-  themeStyle.id = "claude-ui-themes";
+  themeStyle.id = "agent-deck-themes";
   themeStyle.textContent = hostLayer(themeCss());
   document.head.append(themeStyle);
 }
@@ -120,10 +120,10 @@ export function applyColorTheme(id: ThemeId) {
 
 /** The colour rules of the enabled addons' themes (GH-516), in a <style> of their own. */
 export function applyAddonThemes(themes: readonly Theme[]) {
-  let style = document.getElementById("claude-ui-addon-themes");
+  let style = document.getElementById("agent-deck-addon-themes");
   if (!style) {
     style = document.createElement("style");
-    style.id = "claude-ui-addon-themes";
+    style.id = "agent-deck-addon-themes";
     document.head.append(style);
   }
   style.textContent = hostLayer(themeCss(themes));

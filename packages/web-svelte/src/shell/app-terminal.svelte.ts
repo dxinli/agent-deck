@@ -1,7 +1,7 @@
 // Terminal slice: availability per folder, the dock terminal's mount rules, terminal tabs (home = main), loud and quiet opens, login and run requests
 // (App.tsx 431, 2537-2578 (terminal part), 2579-2636 (termHome, termKeep, termMounted), 2637-2687, 2946-2969, 3236-3240, 3588-3615, 3708-3718).
 import { pre } from "./app-pre.svelte.ts";
-import type { CliName, TerminalListResult } from "@claude-ui/protocol";
+import type { CliName, TerminalListResult } from "@agent-deck/protocol";
 import { paneLabel, areaOf, loadPaneTabs, type DockArea } from "@web/layout.ts";
 import { kindOf, ownerOf, paneTabFor } from "@web/pane-ref.ts";
 import { t } from "@/lib/runes/i18n.svelte";

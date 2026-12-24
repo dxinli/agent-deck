@@ -10,7 +10,7 @@
  *   One Light / One Dark              https://github.com/atom/atom (one-{light,dark}-syntax)  MIT    Copyright (c) 2011-2022 GitHub Inc.
  */
 
-import { ADDON_CONTEXT_SIZE, ADDON_GRAPH_SIZE, extendsChain, MAX_THEME_OPTIONS, numberOk, phrasesError, varNameError, varValueError, type AddonInfo, type AddonPalette, type AddonTheme, type AddonThemeOption } from "@claude-ui/protocol";
+import { ADDON_CONTEXT_SIZE, ADDON_GRAPH_SIZE, extendsChain, MAX_THEME_OPTIONS, numberOk, phrasesError, varNameError, varValueError, type AddonInfo, type AddonPalette, type AddonTheme, type AddonThemeOption } from "@agent-deck/protocol";
 
 export type Mode = "light" | "dark";
 export const KEYS = ["bg", "card", "side", "fg", "muted", "border", "primary", "pfg", "kw", "str", "fn", "type", "num", "cmt", "varc", "err", "warn", "ok", "info"] as const;

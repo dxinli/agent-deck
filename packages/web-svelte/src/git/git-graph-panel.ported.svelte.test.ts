@@ -1,14 +1,14 @@
 // @module-tag user-visible
 // Ported from packages/web/src/git-graph-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@claude-ui/protocol";
+import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { resetPageForTests } from "@web/recommendations.ts";
 import type { connect } from "@web/client.ts";
 import GraphPane from "./git-graph-panel-graph-pane.svelte";
 import GraphPanel from "./git-graph-panel.svelte";
 import { forgetRepoChoices, getRepoChoice, setRepoChoice } from "@web/repo-choice.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { forgetRemoteOps } from "@web/git-remote-ops.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { focusCommit } from "@web/graph-focus.ts";
@@ -69,7 +69,7 @@ afterEach(() => {
   diffReply = async () => ({ diff: { prefix: "", base: hash(1), files: [] } });
   forgetRemoteOps();
   forgetRepoChoices();
-  localStorage.removeItem("claude-ui.repoChoice");
+  localStorage.removeItem("agent-deck.repoChoice");
   setNarrow(false);
   return act(() => root.render(null));
 });

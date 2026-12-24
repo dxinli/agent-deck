@@ -1,5 +1,5 @@
 // Editor tab state (docs/spec.md "Editor"): the disk version the tab is based on, the user's draft, and a pending conflict.
-import { LOCAL_SIDE, type FsMediaResult, type FsReadResult } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type FsMediaResult, type FsReadResult } from "@agent-deck/protocol";
 import type { RequestError } from "./client.ts";
 import { t } from "./i18n.ts";
 import { mentionPath } from "./mentions.ts";
@@ -64,7 +64,7 @@ export const isHtml = (path: string) => /\.html?$/i.test(path);
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 export type MdView = "source" | "preview" | "split";
-const MD_VIEW_KEY = "claude-ui.markdown-view";
+const MD_VIEW_KEY = "agent-deck.markdown-view";
 /** The markdown view, one choice per browser; Source by default (VS Code). */
 export function loadMdView(): MdView {
   try {

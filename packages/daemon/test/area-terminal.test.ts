@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CliName, ServerMessage } from "@claude-ui/protocol";
+import type { CliName, ServerMessage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTerminalArea } from "../src/area-terminal.ts";
 import type { CliAdapter } from "../src/cli/adapter.ts";

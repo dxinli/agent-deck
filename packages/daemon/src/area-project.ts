@@ -2,7 +2,7 @@
 // A clone belongs to the daemon, not to the connection: closing the browser does not stop it, and the project is added when it ends (docs/spec.md "Projects").
 import { lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { fileNameError, type ProjectOpenResult } from "@claude-ui/protocol";
+import { fileNameError, type ProjectOpenResult } from "@agent-deck/protocol";
 import type { ProjectTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Msg, Respond } from "./dispatch.ts";

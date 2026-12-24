@@ -190,7 +190,7 @@ it("GH-401 the bottom panel's session menu offers the side panel; without sessio
   expect([...el.querySelectorAll('[role="tab"]')].map((t) => squash(t.textContent))).toEqual(["terminal"]);
 });
 
-const TAB = "application/x-claude-ui-tab";
+const TAB = "application/x-agent-deck-tab";
 
 it("GH-402 a docked session tab is draggable, carries its id and reports the drag start and end", async () => {
   const onDragDocked = vi.fn();

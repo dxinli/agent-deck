@@ -1,6 +1,6 @@
 // @ts-check
 // A band above the prompt box (view "info"): turns and the last tool of the session; its height follows the content (autoHeight).
-import { autoHeight, watchSession } from "./claude-ui-addon.js";
+import { autoHeight, watchSession } from "./agent-deck-addon.js";
 
 document.body.style.margin = "6px 10px";
 document.body.style.font = "13px system-ui, sans-serif";

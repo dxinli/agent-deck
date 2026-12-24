@@ -53,7 +53,7 @@ A self-hosted server that forwards traffic between browsers and the Hubs of its 
 _Avoid_: proxy, tunnel service, gateway
 
 **Client command**:
-A `claude-ui <command>` (status, open, sessions, projects) that asks the running Daemon from a terminal and exits. It never starts a Daemon and never creates the token. It finds the Daemon through `daemon.json` in the config dir.
+A `agent-deck <command>` (status, open, sessions, projects) that asks the running Daemon from a terminal and exits. It never starts a Daemon and never creates the token. It finds the Daemon through `daemon.json` in the config dir.
 _Avoid_: CLI session, remote control
 
 **CLI**:
@@ -61,15 +61,15 @@ An interactive command-line agent a Session runs on: **Claude Code CLI** (`claud
 _Avoid_: engine, agent, harness
 
 **Session**:
-One conversation on one CLI (Claude Code, Codex or Pi) in one working directory. In this fork it is either a **TUI Session** (owned by claude-ui, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude`, `codex` or `pi`), and that CLI's transcript is its durable history.
+One conversation on one CLI (Claude Code, Codex or Pi) in one working directory. In this fork it is either a **TUI Session** (owned by agent-deck, with a record) or an **External terminal conversation** (only a Transcript). Its CLI is fixed when the Session is created (`cli`: `claude`, `codex` or `pi`), and that CLI's transcript is its durable history.
 _Avoid_: chat, conversation, thread
 
 **TUI Session**:
-A Session run by the Daemon in tmux and driven through the web: one Attach PTY for input/size, `pipe-pane` FIFO + RingBuffer for Live Output/Replay, xterm in the browser, Transcript + Hooks as the read-only semantic side channel. Identified by a Session ID (`ccui_<id>` tmux session), its CLI (`cli`) and its CLI Session ID (`cliSessionId`). TUI is the only Session kind.
+A Session run by the Daemon in tmux and driven through the web: one Attach PTY for input/size, `pipe-pane` FIFO + RingBuffer for Live Output/Replay, xterm in the browser, Transcript + Hooks as the read-only semantic side channel. Identified by a Session ID (`adeck_<id>` tmux session), its CLI (`cli`) and its CLI Session ID (`cliSessionId`). TUI is the only Session kind.
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-A Transcript with no claude-ui TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`, `codex` or `pi`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session (Codex uses its writer locks; Pi on Linux uses a read-only `/proc` probe that fails closed while any unmarked `pi` process may hold a conversation, and without `/proc` Pi external rows stay read-only). Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
+A Transcript with no agent-deck TUI record (including transcripts produced before the SDK removal or by a user's own terminal `claude`, `codex` or `pi`). Listed as a read-only row: its transcript/images are readable; while no CLI holds it, Continue in TUI can adopt it as a TUI Session (Codex uses its writer locks; Pi on Linux uses a read-only `/proc` probe that fails closed while any unmarked `pi` process may hold a conversation, and without `/proc` Pi external rows stay read-only). Never renamed, deleted, restarted or closed from the UI; its transcript is never written (C5).
 _Avoid_: external TUI, orphan session
 
 **Driver**:
@@ -106,11 +106,11 @@ A plain shell terminal entity (not a Session) with its own PTY, Replay, input an
 _Avoid_: terminal session
 
 **Interactive Command**:
-A slash command provided only by the real Claude Code TUI, e.g. `/ship`, `/steward`; visible and usable in claude-ui TUI Sessions.
+A slash command provided only by the real Claude Code TUI, e.g. `/ship`, `/steward`; visible and usable in agent-deck TUI Sessions.
 _Avoid_: SDK command
 
 **Project**:
-A working directory the user added in claude-ui: opened with "Open project" (also by picking a recent project), the cwd of a TUI Session created in the web app, or a project reached by a link or notification click to one of its sessions (not by a reconnect or a page load). Cwds that only have terminal CLI transcripts are recent projects, not projects, until added. New TUI sessions start in a project. Removing one hides it from the list; files and transcripts stay.
+A working directory the user added in agent-deck: opened with "Open project" (also by picking a recent project), the cwd of a TUI Session created in the web app, or a project reached by a link or notification click to one of its sessions (not by a reconnect or a page load). Cwds that only have terminal CLI transcripts are recent projects, not projects, until added. New TUI sessions start in a project. Removing one hides it from the list; files and transcripts stay.
 _Avoid_: workspace, folder (folder = any directory in the folder browser)
 
 **Project settings**:
@@ -154,7 +154,7 @@ An HTML deliverable published alongside a Spec. Claude Artifacts and local `.scr
 _Avoid_: preview, mockup, dashboard (when it means an HTML page)
 
 **Created branch**:
-A branch claude-ui created for a new worktree, marked `branch.<name>.claudeUiCreated = true` in git config (ADR 0005). Deleting the worktree deletes it; any other branch stays unless the user asks.
+A branch agent-deck created for a new worktree, marked `branch.<name>.agentDeckCreated = true` in git config (ADR 0005). Deleting the worktree deletes it; any other branch stays unless the user asks.
 _Avoid_: owned branch, temp branch
 
 **Conflict banner**:
@@ -208,7 +208,7 @@ The Git graph action "Create pull request…" (GitLab: "Create merge request…"
 _Avoid_: PR dialog, forge integration
 
 **Local history**:
-Snapshots of a file's content kept by claude-ui outside git (ADR 0010): on a Files-tab save, on an agent Edit/Write, and before a claude-ui git write that loses content. It is kept only for files inside a Side's allowlisted roots; whole-machine Filesystem edits outside those roots do not create Local history snapshots. Restorable from the Timeline on Files tabs. VS Code's term.
+Snapshots of a file's content kept by agent-deck outside git (ADR 0010): on a Files-tab save, on an agent Edit/Write, and before a agent-deck git write that loses content. It is kept only for files inside a Side's allowlisted roots; whole-machine Filesystem edits outside those roots do not create Local history snapshots. Restorable from the Timeline on Files tabs. VS Code's term.
 
 **Timeline**:
 The section under the file tree listing the selected file's Local history entries and git commits, newest first.
@@ -254,7 +254,7 @@ A pane with no owner session, owned by a Side: a Filesystem tab, a HOME Terminal
 _Avoid_: sessionless pane, global pane
 
 **Kind home**:
-Where a pane kind shows in this browser: side panel, bottom panel or main area (`claude-ui.layout`). Files, Git graph and Terminal can be main; Changes never.
+Where a pane kind shows in this browser: side panel, bottom panel or main area (`agent-deck.layout`). Files, Git graph and Terminal can be main; Changes never.
 
 **Pane identity**:
 What "already open" compares: the owner's folder for Files, Git graph and Terminal (one tab per project folder), the owner session for addon panes, the Side for a Filesystem tab, the Side and its HOME for a HOME Terminal page.
@@ -275,7 +275,7 @@ A single file shown as its own tab ("Open in tab"): a file tab `file:<session>:<
 
 **Workspace layout**:
 The tabs of this browser window with their order, pins, split, Docked sessions, closed-tab stack and active tab, and the rules between them (`workspace-layout.ts`).
-_Avoid_: layout alone (Layout = kind homes, `claude-ui.layout`)
+_Avoid_: layout alone (Layout = kind homes, `agent-deck.layout`)
 
 **Docked session**:
 A session tab shown in the side or bottom panel instead of the tabs bar (wide screens). It keeps its place in the stored tab list but is never the current session.
@@ -285,7 +285,7 @@ The browser's IndexedDB copy of the last session list and read-only transcript v
 _Avoid_: offline mode, local history (that is the Daemon's file store)
 
 **Config scope**:
-Where an MCP server (or plugin setting) is saved: local = this project, private to you (`~/.claude.json` project entry); user = all your projects; project = shared in the repo (`.mcp.json`). Claude Code's own term. The config dialogs in claude-ui edit Claude Code's own configuration for TUI sessions. A Pi project has no local scope: Pi MCP servers use user (`<agent-dir>/mcp.json`) or project (`<project>/.pi/mcp.json` / `.pi/settings.json`), and Pi ignores project files until the project is trusted in Pi (claude-ui never approves trust).
+Where an MCP server (or plugin setting) is saved: local = this project, private to you (`~/.claude.json` project entry); user = all your projects; project = shared in the repo (`.mcp.json`). Claude Code's own term. The config dialogs in agent-deck edit Claude Code's own configuration for TUI sessions. A Pi project has no local scope: Pi MCP servers use user (`<agent-dir>/mcp.json`) or project (`<project>/.pi/mcp.json` / `.pi/settings.json`), and Pi ignores project files until the project is trusted in Pi (agent-deck never approves trust).
 _Avoid_: permission rule scope (different thing)
 
 **Skill state**:
@@ -296,11 +296,11 @@ A Claude Code plugin, `name@marketplace`: commands, skills, agents, hooks and MC
 _Avoid_: extension, addon (different thing)
 
 **Addon**:
-A claude-ui customization that runs in the browser: a theme, panes, slash commands or renderers for messages. Installed by the owner from a git repository or a local folder, on the Hub only, and active in every browser that connects. It acts only through the capabilities it declares, and never submits a prompt by itself.
+A agent-deck customization that runs in the browser: a theme, panes, slash commands or renderers for messages. Installed by the owner from a git repository or a local folder, on the Hub only, and active in every browser that connects. It acts only through the capabilities it declares, and never submits a prompt by itself.
 _Avoid_: plugin, extension, mod, UI mod
 
 **Claude Code mod**:
-A Claude Code plugin with a hooks module that hooks engine events and draws on Claude Code's own surfaces. Its engine hooks run in claude-ui sessions; its drawings do not.
+A Claude Code plugin with a hooks module that hooks engine events and draws on Claude Code's own surfaces. Its engine hooks run in agent-deck sessions; its drawings do not.
 _Avoid_: mod (alone), addon
 
 **Marketplace**:

@@ -71,13 +71,13 @@ describe("key tips storage", () => {
     const stub = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } as unknown as Storage;
     const s = withOff(clicks(EMPTY, "a", 3).s, true);
     saveKeyTips(s, stub);
-    expect(JSON.parse(store.get("claude-ui.key-tips")!)).toEqual({ v: 1, off: true, counts: { a: 3 }, learned: [] });
+    expect(JSON.parse(store.get("agent-deck.key-tips")!)).toEqual({ v: 1, off: true, counts: { a: 3 }, learned: [] });
     expect(loadKeyTips(stub)).toEqual(s);
   });
 });
 
 it("a failed write keeps the state in memory while reads still work (full storage)", () => {
-  const store = new Map<string, string>([["claude-ui.key-tips", JSON.stringify({ v: 1, counts: { a: 1 }, learned: [] })]]);
+  const store = new Map<string, string>([["agent-deck.key-tips", JSON.stringify({ v: 1, counts: { a: 1 }, learned: [] })]]);
   const full = {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: () => {

@@ -9,7 +9,7 @@ import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfter
 import { FOCUS_TAB, NEW_TAB, closeMany, closeTab, insertPaneTab, loadPinned, loadStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTabIn, openTab, replaceTab, runFromHash, runHash, savePinned, saveStandaloneActive, saveTabs, setPinned, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
-  /** Stored tab order (`claude-ui.tabs`); docked ids included. */
+  /** Stored tab order (`agent-deck.tabs`); docked ids included. */
   tabs: string[];
   pinned: string[];
   /** Active tab: a session id, a pane ref, NEW_TAB, FOCUS_TAB or none. */

@@ -3,7 +3,7 @@ export type DiffStyle = "unified" | "split";
 export type ListView = "tree" | "list";
 
 // Diff style like OpenCode's review panel: split by default, the choice kept per browser; below md always unified.
-const STYLE_KEY = "claude-ui.diffStyle";
+const STYLE_KEY = "agent-deck.diffStyle";
 export function loadStyle(): DiffStyle {
   try {
     return localStorage.getItem(STYLE_KEY) === "unified" ? "unified" : "split";
@@ -20,7 +20,7 @@ export function saveStyle(s: DiffStyle) {
 }
 
 // Wide file sidebar as a folder tree (default) or a flat list by path, per browser.
-const LIST_VIEW_KEY = "claude-ui.changesListView";
+const LIST_VIEW_KEY = "agent-deck.changesListView";
 export function loadListView(): ListView {
   try {
     return localStorage.getItem(LIST_VIEW_KEY) === "list" ? "list" : "tree";
@@ -37,7 +37,7 @@ export function saveListView(v: ListView) {
 }
 
 // File sidebar width after a drag, per browser; unset: OpenCode's 240px (200px in a narrow panel).
-const LIST_WIDTH_KEY = "claude-ui.changesListWidth";
+const LIST_WIDTH_KEY = "agent-deck.changesListWidth";
 export function loadListWidth(key = LIST_WIDTH_KEY): number | undefined {
   try {
     const n = Number(localStorage.getItem(key));

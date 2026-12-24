@@ -1,5 +1,5 @@
 // Discussion mode: a reply with two Points (one done with its outcome, one open) and the banner with End discussion.
-import type { Discussion } from "@claude-ui/protocol";
+import type { Discussion } from "@agent-deck/protocol";
 import type { Scene } from "../scene.ts";
 import { SETTINGS } from "../defaults.ts";
 import { assistantText, DEMO, MIN, NOW, session, userText } from "../demo.ts";

@@ -1,6 +1,6 @@
 # The browser keeps a cache of session views, never a source of truth
 
-A reload re-downloads the list and every open session over a slow phone link. The browser keeps the last session list, session infos, titles and views in IndexedDB (`claude-ui-cache`) and draws them before the socket opens; after connect each view resumes against the daemon, which sends only what changed. The cache never decides anything: the daemon's answer replaces or confirms every cached view, a cache that cannot be read means a start as without one, and no feature depends on its content.
+A reload re-downloads the list and every open session over a slow phone link. The browser keeps the last session list, session infos, titles and views in IndexedDB (`agent-deck-cache`) and draws them before the socket opens; after connect each view resumes against the daemon, which sends only what changed. The cache never decides anything: the daemon's answer replaces or confirms every cached view, a cache that cannot be read means a start as without one, and no feature depends on its content.
 
 Decision (accepted by the owner in the ticket: same exposure as the laptop): this stores session content (prompts, answers, tool output, file contents seen in tool results) on the device, in the browser profile, unencrypted. The cache is dropped when the daemon identity or the token changes, on unpair, and by the caps below (4 M characters per session, 40 M and 60 sessions in total, 14 days).
 

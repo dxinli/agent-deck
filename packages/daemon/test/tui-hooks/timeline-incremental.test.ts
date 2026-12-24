@@ -5,7 +5,7 @@
 import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAdapter, omitMedia, omittedImage, TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@claude-ui/protocol";
+import { createAdapter, omitMedia, omittedImage, TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@agent-deck/protocol";
 import { describe, expect, it } from "vitest";
 import { readMainChainOfFile } from "../../src/transcript-reader.ts";
 import { createTimelineReader } from "../../src/tui-hooks/timeline.ts";

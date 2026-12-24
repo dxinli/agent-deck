@@ -6,7 +6,7 @@ import type { ConnectionStatus, TerminalMessage, connect } from "@web/client.ts"
 import TerminalPanel from "./terminal-panel.svelte";
 import Host from "./terminal-panel-test-host.svelte";
 import { TERMINAL_FONT, resetTerminalFont } from "@web/terminal-font.ts";
-import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
+import { MAX_TERMINAL_INPUT_BYTES } from "@agent-deck/protocol";
 import { bind, resetAll } from "@web/keymap.ts";
 import { terminalTheme } from "@web/themes.ts";
 import { resetSoftwareWebglProbe } from "@web/webgl.ts";
@@ -497,7 +497,7 @@ it("after a reload, every terminal streams and the selected one is selected agai
   expect(xterm.all.map((t) => !!t.parent)).toEqual([true, true]);
 });
 
-const KEY = "claude-ui.terminalActive";
+const KEY = "agent-deck.terminalActive";
 const selected = (panel: Element) => [...panel.querySelectorAll("[role=tab]")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
 const twoFolders = [
   { id: "a1", title: "A1", cwd: "/p/a" },

@@ -1,7 +1,7 @@
 // Machine facts of one Daemon (ADR 0015): its own OS platform, the resolved HOME of its process user and its canonical
 // allowlisted roots. The Hub relays a Side's facts in the `ready` frame; a Side and the Hub's own daemon build the same shape.
 import { homedir } from "node:os";
-import type { MachineInfo, MachinePlatform } from "@claude-ui/protocol";
+import type { MachineInfo, MachinePlatform } from "@agent-deck/protocol";
 
 export const machinePlatform = (platform: string = process.platform): MachinePlatform =>
   platform === "linux" ? "linux" : platform === "darwin" ? "darwin" : platform === "win32" ? "win32" : "other";

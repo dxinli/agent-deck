@@ -1,6 +1,6 @@
 # Notifications
 
-claude-code-ui tells you when a session needs input or finishes. There are three kinds.
+agent-deck tells you when a session needs input or finishes. There are three kinds.
 
 | Kind | Where it shows | Needs |
 | --- | --- | --- |

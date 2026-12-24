@@ -50,7 +50,7 @@ describe("gitCommitFiles", () => {
     expect(names(dir, "diff", "--cached", "--name-only")).toEqual(["c.txt"]);
     expect(r?.refs).toBeTruthy();
     expect(existsSync(join(dir, ".git", "index.lock"))).toBe(false);
-    expect(readdirSync(join(dir, ".git")).filter((f) => f.includes("claude-ui-commit"))).toEqual([]);
+    expect(readdirSync(join(dir, ".git")).filter((f) => f.includes("agent-deck-commit"))).toEqual([]);
   });
 
   it("commits added, untracked, deleted and renamed paths", async () => {
@@ -252,7 +252,7 @@ describe("gitCommitFiles", () => {
     await expect(gitCommitFiles(dir, { paths: ["a.txt"], message: "m", allowed: inside })).rejects.toMatchObject({ code: "git_failed", message: expect.stringContaining("lint failed") });
     expect(run(dir, "rev-parse", "HEAD")).toBe(head);
     expect(readFileSync(join(dir, ".git", "index")).equals(index)).toBe(true);
-    expect(readdirSync(join(dir, ".git")).filter((f) => f.includes("claude-ui-commit"))).toEqual([]);
+    expect(readdirSync(join(dir, ".git")).filter((f) => f.includes("agent-deck-commit"))).toEqual([]);
   });
 
   it.skipIf(!posix)("the commit-msg hook sees the message; the hook runs with the temp index", async () => {
@@ -334,7 +334,7 @@ describe("gitCommitFiles", () => {
 });
 
 describe("gitCommitDiff", () => {
-  const tmpIndexes = (dir: string) => readdirSync(join(dir, ".git")).filter((f) => f.includes("claude-ui-commit"));
+  const tmpIndexes = (dir: string) => readdirSync(join(dir, ".git")).filter((f) => f.includes("agent-deck-commit"));
   it("describes only the checked paths (changed, untracked), leaves the real index and no temporary file", async () => {
     const { dir, inside } = repo();
     put(dir, "a.txt", "a1\n");

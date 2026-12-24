@@ -1,6 +1,6 @@
 # Addon parts {#addon-parts}
 
-A theme addon styles claude-ui with CSS. To find the element to style, select a **part**: an element that carries `data-part="<name>"`. A part name is stable. The class names and the `data-testid` values of the app are not: they may change in any release and break your theme.
+A theme addon styles agent-deck with CSS. To find the element to style, select a **part**: an element that carries `data-part="<name>"`. A part name is stable. The class names and the `data-testid` values of the app are not: they may change in any release and break your theme.
 
 ```css
 :root[data-theme="addon:my-addon:night"] [data-part="user-message"] {

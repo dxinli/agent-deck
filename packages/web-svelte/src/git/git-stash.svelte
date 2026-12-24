@@ -2,7 +2,7 @@
   import { focusOnMount } from "@/lib/focus-on-mount";
   // The Graph tab's stash section (docs/spec.md "Layout", Graph tab; wire `git.stashList` and the writes): list, push dialog, apply, pop, drop with a confirm.
   import { untrack } from "svelte";
-  import type { GitStash, GitStashListResult } from "@claude-ui/protocol";
+  import type { GitStash, GitStashListResult } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import type { OpReply, StashRequest } from "@web/git-remote-ops.ts";

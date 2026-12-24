@@ -1,5 +1,5 @@
 // fs.upload storage: one private folder per session under a stable parent (docs/spec.md "Uploads").
-import { DRAFT_TOKEN } from "@claude-ui/protocol";
+import { DRAFT_TOKEN } from "@agent-deck/protocol";
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, rm, unlink } from "node:fs/promises";
@@ -13,9 +13,9 @@ export const DRAFT_TTL_MS = 24 * 3600_000;
 export const ORPHAN_AGE_MS = 24 * 3600_000;
 export const MAX_DRAFTS = 1000;
 
-/** Default parent: %LOCALAPPDATA%\claude-ui\uploads on Windows (configDir()/uploads without it), configDir()/uploads elsewhere. */
+/** Default parent: %LOCALAPPDATA%\agent-deck\uploads on Windows (configDir()/uploads without it), configDir()/uploads elsewhere. */
 export function defaultUploadsDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, config: string = configDir(env, platform)): string {
-  return platform === "win32" && env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "claude-ui", "uploads") : join(config, "uploads");
+  return platform === "win32" && env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "agent-deck", "uploads") : join(config, "uploads");
 }
 
 type Draft = { id: string; at: number; claimed: boolean };
@@ -37,12 +37,12 @@ export function createUploads(o: { dir?: string; now?: () => number; uid?: numbe
     return dir;
   };
   const parent = (() => {
-    if (o.dir === undefined) return mkdtempSync(join(tmpdir(), "claude-ui-"));
+    if (o.dir === undefined) return mkdtempSync(join(tmpdir(), "agent-deck-"));
     try {
       return open(o.dir);
     } catch (e) {
       console.error(`uploads: ${o.dir} is not usable, using a temporary folder:`, e);
-      return mkdtempSync(join(tmpdir(), "claude-ui-"));
+      return mkdtempSync(join(tmpdir(), "agent-deck-"));
     }
   })();
 

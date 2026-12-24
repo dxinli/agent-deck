@@ -2,7 +2,7 @@
 // Ported from packages/web/src/repos-hook.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { repos } from "@/lib/runes/repos.svelte.ts";
 
 const stops: (() => void)[] = [];

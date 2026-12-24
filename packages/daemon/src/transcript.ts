@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import type { TranscriptMessage } from "@claude-ui/protocol";
+import type { TranscriptMessage } from "@agent-deck/protocol";
 
 /** One parsed JSONL transcript row (raw; the reader normalizes the message chain). */
 export type TranscriptEntry = { type?: string; uuid?: string; parentUuid?: string | null; [key: string]: any };

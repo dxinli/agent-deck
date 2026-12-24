@@ -40,10 +40,10 @@ export function createBuildInfo(o: { version: string; srcDirs?: string[]; versio
     if (o.version === "dev") {
       const newest = (o.srcDirs ?? []).map(newestSource).reduce<ReturnType<typeof newestSource>>((a, b) => (b && (!a || b.at > a.at) ? b : a), undefined);
       if (!newest || newest.at <= startedAt) return undefined;
-      return `This claude-ui daemon runs code older than its source checkout (a file changed ${new Date(newest.at).toISOString()}, after the daemon started at ${new Date(startedAt).toISOString()}). Tools and permission modes may be missing; ask the user to restart the daemon.`;
+      return `This agent-deck daemon runs code older than its source checkout (a file changed ${new Date(newest.at).toISOString()}, after the daemon started at ${new Date(startedAt).toISOString()}). Tools and permission modes may be missing; ask the user to restart the daemon.`;
     }
     const newer = o.versionsDir ? installedVersions(o.versionsDir)[0] : undefined;
-    return newer && compareVersions(newer, o.version) > 0 ? `claude-ui ${newer} is installed but this daemon still runs ${o.version}; it runs after a restart.` : undefined;
+    return newer && compareVersions(newer, o.version) > 0 ? `agent-deck ${newer} is installed but this daemon still runs ${o.version}; it runs after a restart.` : undefined;
   };
   return {
     version: o.version,

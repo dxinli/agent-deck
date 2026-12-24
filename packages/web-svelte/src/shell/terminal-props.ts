@@ -1,5 +1,5 @@
 // Props passed from the shell's terminal hosts to a terminal section/panel (the dock's and each terminal tab's).
-import type { CliName } from "@claude-ui/protocol";
+import type { CliName } from "@agent-deck/protocol";
 
 export type TermProps = {
   run?: { command: string; n: number };

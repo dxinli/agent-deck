@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/timeline-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import TimelinePanel from "./timeline-panel.svelte";
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function setup(over: { dirty?: boolean; open?: boolean } = {}) {
-  localStorage.setItem("claude-ui.timeline.open", over.open === false ? "0" : "1");
+  localStorage.setItem("agent-deck.timeline.open", over.open === false ? "0" : "1");
   const calls: { type: string; [k: string]: unknown }[] = [];
   const request = vi.fn(async (msg: { type: string; [k: string]: unknown }) => {
     calls.push(msg);
@@ -91,5 +91,5 @@ it("the filter hides git rows and is kept in the browser", async () => {
   q('[data-testid="timeline-filter"]').click(); await settle();
   q('[data-testid="timeline-filter-git"]').click(); await settle();
   expect(all('[data-testid="timeline-row"]').map((r) => r.dataset.source)).toEqual(["history", "history"]);
-  expect(JSON.parse(localStorage.getItem("claude-ui.timeline.filter")!)).toEqual({ history: true, git: false });
+  expect(JSON.parse(localStorage.getItem("agent-deck.timeline.filter")!)).toEqual({ history: true, git: false });
 });

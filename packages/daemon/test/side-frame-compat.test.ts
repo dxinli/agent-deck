@@ -96,6 +96,6 @@ it("schemaOverlap: ranges that share a number overlap", () => {
 
 const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [1, 1] as [number, number], remoteOlder });
 it("mismatchMessage: an older remote is updated there, a newer remote means updating this Hub", () => {
-  expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Claude UI 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
-  expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Claude UI 1.0.0, newer than this 1.2.0: they cannot work together. Update this Claude UI.");
+  expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Agent Deck 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
+  expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Agent Deck 1.0.0, newer than this 1.2.0: they cannot work together. Update this Agent Deck.");
 });

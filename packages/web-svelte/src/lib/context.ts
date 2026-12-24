@@ -9,7 +9,7 @@ import type { AvatarColor } from "@web/tabs.ts";
 import type { OpenExternal } from "@web/open-external-menu.ts";
 import type { ThemeSlots } from "@web/themes.ts";
 import type { OpenViewer } from "@web/viewer.ts";
-import type { SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@agent-deck/protocol";
 import { getContext, hasContext, setContext } from "svelte";
 
 /** A value that changes over time. Provide `{ get current() { return state; } }`. */

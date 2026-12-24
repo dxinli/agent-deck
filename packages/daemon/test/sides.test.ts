@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { NODE_MIN, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PushPayload, type ServerMessage } from "@claude-ui/protocol";
+import { NODE_MIN, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type PushPayload, type ServerMessage } from "@agent-deck/protocol";
 import { runGit } from "../src/git-runner.ts";
 import { SideGone } from "../src/wsl-git.ts";
 import { createProjects } from "../src/projects.ts";
@@ -27,7 +27,7 @@ const wslRoot = dir("wsl-");
 const sideSession = "5d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6";
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 
-/** A side daemon in this process, wired like the attach server of a Hub (`claude-ui side --attach`). */
+/** A side daemon in this process, wired like the attach server of a Hub (`agent-deck side --attach`). */
 function inProcessSide(root = wslRoot, session = sideSession, onDaemon?: (d: ReturnType<typeof createDaemon>) => void): SideProcess {
   // A fixture transcript so the side's single session list has a row (the reader scans the projects folder).
   const projectsDir = dir("side-projects-");
@@ -66,7 +66,7 @@ const sideFrames: string[] = [];
 function failingSide(code: string): SideProcess {
   const stdout = new PassThrough();
   const exit = new EventEmitter();
-  setTimeout(() => (stdout.write(`Welcome to Ubuntu\nCLAUDE_UI_SETUP ${code} v20.1.0\n`), setTimeout(() => exit.emit("exit", 3), 10)), 10);
+  setTimeout(() => (stdout.write(`Welcome to Ubuntu\nAGENT_DECK_SETUP ${code} v20.1.0\n`), setTimeout(() => exit.emit("exit", 3), 10)), 10);
   return { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
 }
 
@@ -124,11 +124,11 @@ describe("sides", () => {
   });
 
   it("passes the setup script to wsl.exe without quotes or newlines on the command line", () => {
-    const args = wslArgs("Ubuntu", setupScript("C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\claude-code-ui", "1.2.3-1700000000000"));
+    const args = wslArgs("Ubuntu", setupScript("C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\agent-deck", "1.2.3-1700000000000"));
     expect(args.slice(0, 5)).toEqual(["-d", "Ubuntu", "--exec", "bash", "-lic"]);
     expect(args[5]).not.toMatch(/["\n]/);
     const script = Buffer.from(/echo (\S+) \|/.exec(args[5]!)![1]!, "base64").toString();
-    expect(script).toContain("wslpath -u 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\claude-code-ui'");
+    expect(script).toContain("wslpath -u 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\agent-deck'");
     expect(script).toContain('dir="$root/1.2.3-1700000000000"');
     expect(script).toContain('exec "${n:-node}" "$cli" side --attach --start');
   });
@@ -137,7 +137,7 @@ describe("sides", () => {
     for (const kind of ["wsl", "docker"] as const) {
       const s = setupScript(kind === "docker" ? "/tmp/a.tgz" : "C:\\p", "1.2.3-1", kind);
       const at = (part: string) => { const i = s.indexOf(part); expect(i, part).toBeGreaterThan(-1); return i; };
-      const order = [at('npm install --prefix "$new"'), at('[ -f "$new/node_modules/claude-code-ui/dist/cli.js" ]'), at('node "$new/node_modules/claude-code-ui/dist/cli.js" --version'), at('mv "$dir" "$old"'), at('mv "$new" "$dir"')];
+      const order = [at('npm install --prefix "$new"'), at('[ -f "$new/node_modules/agent-deck/dist/cli.js" ]'), at('node "$new/node_modules/agent-deck/dist/cli.js" --version'), at('mv "$dir" "$old"'), at('mv "$new" "$dir"')];
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(s).not.toContain('npm install --prefix "$dir"');
       expect(s).not.toMatch(/rm -rf "\$dir"; mkdir/);
@@ -147,8 +147,8 @@ describe("sides", () => {
   });
 
   it("the docker setup script runs in plain sh: the tarball, no wslpath, roots from the working dir", () => {
-    const s = setupScript("/tmp/claude-ui-side-0.2.0-1.tgz", "0.2.0-1", "docker");
-    for (const part of ["src='/tmp/claude-ui-side-0.2.0-1.tgz'", 'CLAUDE_UI_ROOTS="$HOME:$PWD"', "say build_tools_missing", 'exec "${n:-node}" "$cli" side --attach --start', 'rm -f "$src"']) expect(s).toContain(part);
+    const s = setupScript("/tmp/agent-deck-side-0.2.0-1.tgz", "0.2.0-1", "docker");
+    for (const part of ["src='/tmp/agent-deck-side-0.2.0-1.tgz'", 'AGENT_DECK_ROOTS="$HOME:$PWD"', "say build_tools_missing", 'exec "${n:-node}" "$cli" side --attach --start', 'rm -f "$src"']) expect(s).toContain(part);
     expect(s).not.toContain("not_logged_in");
     for (const part of ["wslpath", "<(", "[[", "--install-links", "-exec"]) expect(s).not.toContain(part);
     expect(dockerExecArgs("dev", s)).toEqual(["exec", "-i", "dev", "sh", "-c", s]);
@@ -172,7 +172,7 @@ describe("sides", () => {
         if (nodeH) writeFileSync(join(prefix, "include/node/node.h"), "");
         writeFileSync(join(prefix, "include/node/node_version.h"), `#define NODE_MAJOR_VERSION ${maj}\n#define NODE_MINOR_VERSION ${min}\n#define NODE_PATCH_VERSION ${pat}\n`);
       }
-      writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -v) echo v${FAKE};; -e) echo claude-ui-node-ok;; -p) case "$2" in *split*) echo 22;; *execPath*) echo "$(dirname "$(readlink -f "$0")")/node";; *) echo ${FAKE};; esac;; *) exec '${process.execPath}' "$@";; esac\n`, { mode: 0o755 });
+      writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -v) echo v${FAKE};; -e) echo agent-deck-node-ok;; -p) case "$2" in *split*) echo 22;; *execPath*) echo "$(dirname "$(readlink -f "$0")")/node";; *) echo ${FAKE};; esac;; *) exec '${process.execPath}' "$@";; esac\n`, { mode: 0o755 });
       // symlinked: node reaches PATH through a link in a folder without headers (Volta, asdf, /usr/bin/node -> /opt/node/bin/node)
       let nodeBin = bin;
       if (symlinked) {
@@ -182,7 +182,7 @@ describe("sides", () => {
         nodeBin = join(link, "bin");
       }
       const log = join(home, "nodedir.log");
-      writeFileSync(join(tools, "npm"), `#!/bin/sh\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\necho "\${npm_config_nodedir-unset}" >> '${log}'\nmkdir -p "$p/node_modules/claude-code-ui/dist"\necho 'console.log("side started nodedir=" + process.env.npm_config_nodedir)' > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
+      writeFileSync(join(tools, "npm"), `#!/bin/sh\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\necho "\${npm_config_nodedir-unset}" >> '${log}'\nmkdir -p "$p/node_modules/agent-deck/dist"\necho 'console.log("side started nodedir=" + process.env.npm_config_nodedir)' > "$p/node_modules/agent-deck/dist/cli.js"\n`, { mode: 0o755 });
       const tgz = join(home, "side.tgz");
       writeFileSync(tgz, "");
       const r = spawnSync("sh", ["-c", setupScript(tgz, "0.5.0-1", "docker")], { cwd: home, encoding: "utf8", env: { PATH: `${nodeBin}:${tools}:${process.env.PATH}`, HOME: home, ANTHROPIC_API_KEY: "test", ...env } });
@@ -212,7 +212,7 @@ describe("sides", () => {
     });
   });
 
-  it("a found Node.js that does not start claude-ui: the hub starts again once with the pinned one, with the reason as a note; no error", async () => {
+  it("a found Node.js that does not start agent-deck: the hub starts again once with the pinned one, with the reason as a note; no error", async () => {
     const calls: { pinned?: boolean }[] = [];
     const notes: (string | undefined)[] = [];
     let list: () => { nodeNote?: string; state: string }[] = () => [];
@@ -225,7 +225,7 @@ describe("sides", () => {
     list = () => two.list() as never;
     await two.start("wsl:Ubuntu");
     expect(calls).toEqual([{ pinned: undefined }, { pinned: true }]);
-    expect(notes[1]).toMatch(/did not start claude-ui/);
+    expect(notes[1]).toMatch(/did not start agent-deck/);
     expect(two.list().find((x) => x.id === "wsl:Ubuntu")).toMatchObject({ state: "ready" });
     // The pinned start fails too: an error, no third try.
     spawn.mockClear();
@@ -238,7 +238,7 @@ describe("sides", () => {
     for (const s of [setupScript("/s", "k", "docker"), setupScript("C:\\p", "k", "wsl"), checkScript("k", "docker"), checkScript("k", "wsl", "C:\\p")]) expect(s).not.toMatch(/-ge 22|>= ?22/);
     expect(setupMessage("node_changed", "", "X")).toMatch(/changed while it started/);
     // Summary on the first line, the tool output after it: the sidebar shows the summary and hides the rest behind Details.
-    expect(setupMessage("install_failed", "npm ERR! 403 Forbidden", "SSH: box", "host").split("\n")).toEqual(["Installing claude-ui in SSH: box failed. Check its network and npm, then retry.", "npm ERR! 403 Forbidden"]);
+    expect(setupMessage("install_failed", "npm ERR! 403 Forbidden", "SSH: box", "host").split("\n")).toEqual(["Installing agent-deck in SSH: box failed. Check its network and npm, then retry.", "npm ERR! 403 Forbidden"]);
     expect(setupMessage("install_failed", "", "SSH: box", "host")).not.toContain("\n");
   });
 
@@ -885,10 +885,10 @@ describe("a side that crashes while starting (GH-263; a ready side that drops is
     const stderr = [
       "bash: cannot set terminal process group (1): x",
       "no job control in this shell",
-      "claude-ui daemon: uncaughtException: TypeError: ws.ping is not a function",
+      "agent-deck daemon: uncaughtException: TypeError: ws.ping is not a function",
       "    at Timeout._onTimeout (file:///home/u/cli.js:6726:12)",
       "    at listOnTimeout (node:internal/timers:585:17)",
-      "claude-ui daemon: exit, code 1",
+      "agent-deck daemon: exit, code 1",
       "file:///home/u/cli.js:6726",
       "TypeError: ws.ping is not a function",
       "    at Timeout._onTimeout (file:///home/u/cli.js:6726:12)",
@@ -903,13 +903,13 @@ describe("a side that crashes while starting (GH-263; a ready side that drops is
   it("a crash line followed by more than 2000 characters of stack frames still names the error", async () => {
     const frames = Array.from({ length: 60 }, (_, i) => `    at frame${i} (file:///home/u/cli.js:${i}:1)`).join("\n");
     expect(frames.length).toBeGreaterThan(2000);
-    const stderr = ["claude-ui daemon: uncaughtException: TypeError: ws.ping is not a function", frames, "claude-ui daemon: exit, code 1", "", "Node.js v22.0.0", ""].join("\n");
+    const stderr = ["agent-deck daemon: uncaughtException: TypeError: ws.ping is not a function", frames, "agent-deck daemon: exit, code 1", "", "Node.js v22.0.0", ""].join("\n");
     expect(await messageAfter(stderr)).toBe("WSL: Ubuntu could not start (exit code 1): TypeError: ws.ping is not a function.");
   });
 
   it("a crash line split across stderr chunks is found, and the latest one wins", async () => {
     const frames = "    at x (file:///home/u/cli.js:1:1)\n".repeat(80);
-    const message = await messageAfter(["claude-ui daemon: unhandledRejection: first\n", "claude-ui daemon: uncaughtExc", "eption: TypeError: split in two\n", frames]);
+    const message = await messageAfter(["agent-deck daemon: unhandledRejection: first\n", "agent-deck daemon: uncaughtExc", "eption: TypeError: split in two\n", frames]);
     expect(message).toBe("WSL: Ubuntu could not start (exit code 1): TypeError: split in two.");
   });
 

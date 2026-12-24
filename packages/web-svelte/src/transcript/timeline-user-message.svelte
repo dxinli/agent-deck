@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { Part } from "@claude-ui/protocol";
+  import type { Part } from "@agent-deck/protocol";
   import type { SessionView } from "@web/store.ts";
   import { MessageActions } from "@/components/ai-elements/message";
   import { landing } from "@/lib/runes/flight.svelte";

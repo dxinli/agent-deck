@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LOCAL_SIDE, type SideInfo } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type SideInfo } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { saveLabel } from "@web/labels.ts";
   import { sideStatus, sideTitle } from "@web/side-info.ts";
@@ -11,7 +11,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import LabelDialog from "./label-dialog.svelte";
 
-  /** The Sides group: per WSL distro and container, "Start with Claude UI" and "Update automatically" (daemon side.prefs); every machine incl. this one has a custom name and icon. */
+  /** The Sides group: per WSL distro and container, "Start with Agent Deck" and "Update automatically" (daemon side.prefs); every machine incl. this one has a custom name and icon. */
   let { sides, request, onError }: { sides: SideInfo[]; request: <T>(msg: Request) => Promise<T>; onError: (m: string) => void } = $props();
   const labelsRune = labels();
   const names = $derived(labelsRune.current.sides);

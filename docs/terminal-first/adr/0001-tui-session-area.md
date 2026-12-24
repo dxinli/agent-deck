@@ -6,7 +6,7 @@
 
 ## 背景
 
-上游 `claude-code-ui` 的会话区由 Claude Agent SDK 驱动，把 SDK 消息渲染成聊天时间线。`/ship`、`/steward` 是 Claude Code **TUI 内置命令**；SDK 会话的 `system/init` 与 slash command 列表看不到它们，也没有 TUI 的输入补全、权限弹窗和交互确认。
+上游 `agent-deck` 的会话区由 Claude Agent SDK 驱动，把 SDK 消息渲染成聊天时间线。`/ship`、`/steward` 是 Claude Code **TUI 内置命令**；SDK 会话的 `system/init` 与 slash command 列表看不到它们，也没有 TUI 的输入补全、权限弹窗和交互确认。
 
 把 PTY 字节流解析成聊天消息看起来可以“复用聊天渲染”，但 PTY 流是增量屏幕绘制指令：光标移动、擦除、重绘、颜色、alternate screen。它没有消息边界，也没有“用户消息/工具调用/权限卡”这些对象。抓屏翻译是 expect 式脚本，和 TUI 版本、主题、尺寸、i18n 强耦合。
 

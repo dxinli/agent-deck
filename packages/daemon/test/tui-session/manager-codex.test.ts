@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CliAdapter } from "../../src/cli/adapter.ts";
 import { createClaudeAdapter } from "../../src/cli/claude.ts";
@@ -750,7 +750,7 @@ describe("Codex read-only transcript and titles (GH-53)", () => {
     expect(s.manager.list().find((r) => r.id === session.id)?.state).toBe("idle");
   });
 
-  it("reads an external Codex conversation from its cwd without a claude-ui record", async () => {
+  it("reads an external Codex conversation from its cwd without a agent-deck record", async () => {
     const s = setup();
     const ext = "eeeeeeee-1111-2222-3333-444444444444";
     writeRolloutAt(s.codexHome, "00-02-00", ext, rolloutLines(ext, s.cwd, "terminal codex prompt"));

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  import type { ConfigScope, McpAddConfig, McpScopeOption } from "@claude-ui/protocol";
+  import type { ConfigScope, McpAddConfig, McpScopeOption } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import { actionError, buildAdd, scopeLabel, scopeNote, scopeOptions, TRANSPORTS, type AddForm } from "@web/mcp.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";

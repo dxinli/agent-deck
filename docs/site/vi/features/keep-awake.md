@@ -1,6 +1,6 @@
 # Giữ màn hình sáng {#keep-screen-awake}
 
-Ngăn màn hình tắt khi claude-ui đang mở, để bạn theo dõi một phiên dài chạy.
+Ngăn màn hình tắt khi agent-deck đang mở, để bạn theo dõi một phiên dài chạy.
 
 ![Nút cà phê trên thanh tiêu đề](/screenshots/keep-awake.png)
 

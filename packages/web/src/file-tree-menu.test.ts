@@ -82,7 +82,7 @@ describe("opErrorText (GH-360)", () => {
     expect(opErrorText("root_protected", "m", "a")).toContain("project root");
     expect(opErrorText("in_use", "m", "a")).toContain("Close that session");
     expect(opErrorText("too_large", "m", "a")).toContain("512 MB");
-    expect(opErrorText("unknown_type", "m", "a")).toContain("older claude-ui");
+    expect(opErrorText("unknown_type", "m", "a")).toContain("older agent-deck");
     expect(opErrorText("bad_name", "A name is required.", "a")).toBe("A name is required.");
     expect(opErrorText("fs_error", "EACCES", "a")).toBe("EACCES");
   });

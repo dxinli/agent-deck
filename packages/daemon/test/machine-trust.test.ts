@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Duplex, PassThrough } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type MachineInfo, type ServerMessage } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type MachineInfo, type ServerMessage } from "@agent-deck/protocol";
 import { createProjects } from "../src/projects.ts";
 import { createSettings } from "../src/settings.ts";
 import { createDaemon } from "../src/server.ts";

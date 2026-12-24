@@ -1,15 +1,15 @@
 ---
 name: implement-issue
-description: "Ticket playbook for claude-ui: how to plan, build, test and verify one GitHub issue (GH-<n>) of this repo in its own worktree: context to read, plan contents, test-first build, real-app verification against OpenCode, finish and commit. Use when asked to implement, build or fix a GH-<n> issue in claude-ui, and when an orchestrate-tickets worker reads this repo's playbook."
+description: "Ticket playbook for agent-deck: how to plan, build, test and verify one GitHub issue (GH-<n>) of this repo in its own worktree: context to read, plan contents, test-first build, real-app verification against OpenCode, finish and commit. Use when asked to implement, build or fix a GH-<n> issue in agent-deck, and when an orchestrate-tickets worker reads this repo's playbook."
 ---
-# Ticket playbook: claude-code-ui
+# Ticket playbook: agent-deck
 
 This is the repo's playbook for the `orchestrate-tickets` skill (stages, models and the
 RESULT contract live there), and the how-to for anyone implementing an issue by hand. One
 issue, one worktree, one branch, one diff.
 
 ## Profile
-tracker:     github-issues   (https://github.com/cuonghuunguyen/claude-code-ui/issues/<n>)
+tracker:     github-issues   (https://github.com/dxinli/agent-deck/issues/<n>)
 query:       --label ready-for-agent
 states:      started → —, implemented → —, in-review → —
 host:        github
@@ -175,8 +175,8 @@ broken app is a failed case that goes back to the implementer.
    `ANTHROPIC_AUTH_TOKEN` (subscription login only, ADR 0002).
 3. **`getSessionMessages()` strips `tool_use_result`.** Types are not enough for SDK
    behaviour; probe it.
-4. **Never run a test app on the real config dir** (`%APPDATA%\claude-ui` on Windows,
-   `~/.config/claude-ui` elsewhere): it adds test projects and sessions to the user's install.
+4. **Never run a test app on the real config dir** (`%APPDATA%\agent-deck` on Windows,
+   `~/.config/agent-deck` elsewhere): it adds test projects and sessions to the user's install.
    Always `XDG_CONFIG_HOME=<scratch>/ui-config` (the e2e run does this itself).
 
 ## Handoff

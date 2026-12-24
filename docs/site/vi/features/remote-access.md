@@ -1,8 +1,8 @@
 # Điện thoại & truy cập từ xa {#phone-remote-access}
 
-Theo mặc định, chỉ máy tính của bạn mới mở được claude-code-ui. Để dùng từ điện thoại hoặc máy tính khác, chọn một cách:
+Theo mặc định, chỉ máy tính của bạn mới mở được agent-deck. Để dùng từ điện thoại hoặc máy tính khác, chọn một cách:
 
-<img src="/screenshots/phone.png" alt="claude-code-ui trên điện thoại" width="300">
+<img src="/screenshots/phone.png" alt="agent-deck trên điện thoại" width="300">
 
 | Cách | Dùng được từ | HTTPS (push, cài như ứng dụng) | Thiết lập |
 | --- | --- | --- | --- |
@@ -16,11 +16,11 @@ Theo mặc định, chỉ máy tính của bạn mới mở được claude-code
 2. Trong trang quản trị Tailscale (trang DNS), bật **MagicDNS** và **HTTPS certificates**.
 3. Khởi động bằng:
    ```sh
-   claude-ui --tailscale
+   agent-deck --tailscale
    ```
 4. Lệnh in ra liên kết `https://<machine>.<tailnet>.ts.net/#token=…` và mã QR. Quét mã bằng điện thoại.
 
-Nếu Tailscale chưa sẵn sàng, claude-ui cho biết còn thiếu gì và thoát.
+Nếu Tailscale chưa sẵn sàng, agent-deck cho biết còn thiếu gì và thoát.
 
 ## Cài như ứng dụng {#install-as-an-app}
 
@@ -28,12 +28,12 @@ Cần HTTPS (Tailscale hoặc proxy riêng của bạn).
 
 - **Chrome trên Android:** menu › **Cài đặt ứng dụng**.
 - **iPhone/iPad (iOS 16.4+), Safari:** **Chia sẻ** › **Thêm vào Màn hình chính**. Mở ứng dụng mới, dán liên kết ghép nối mà terminal đã in vào **Liên kết hoặc token ghép nối**, rồi chạm **Ghép nối**.
-- **Chrome trên máy tính:** biểu tượng cài đặt ở thanh địa chỉ. Trên máy chạy claude-ui, `claude-ui open` và trình khởi chạy sau đó mở ứng dụng đã cài (Chrome, Edge, Brave hoặc Chromium) thay cho tab trình duyệt. Chỉ ứng dụng của `http://127.0.0.1:<port>/` được tính. Không có nó, hoặc khi mở thất bại, trình duyệt sẽ mở.
+- **Chrome trên máy tính:** biểu tượng cài đặt ở thanh địa chỉ. Trên máy chạy agent-deck, `agent-deck open` và trình khởi chạy sau đó mở ứng dụng đã cài (Chrome, Edge, Brave hoặc Chromium) thay cho tab trình duyệt. Chỉ ứng dụng của `http://127.0.0.1:<port>/` được tính. Không có nó, hoặc khi mở thất bại, trình duyệt sẽ mở.
 
 ## LAN {#lan}
 
 ```sh
-claude-ui --lan
+agent-deck --lan
 ```
 
 Lệnh in một liên kết ghép nối cho mỗi địa chỉ cục bộ, ví dụ `http://192.168.1.20:4280/#token=…`.
@@ -50,7 +50,7 @@ Bất kỳ ai trong mạng đều đọc được token. Chỉ dùng `--lan` tr�
 Đặt một reverse proxy giữ nguyên header `Host` phía trước `127.0.0.1:4280`, rồi khởi động với tên của proxy:
 
 ```sh
-claude-ui --hostname my-machine.local
+agent-deck --hostname my-machine.local
 ```
 
 Ví dụ với [Caddy](https://caddyserver.com): `caddy reverse-proxy --from my-machine.local --to 127.0.0.1:4280` (tin cậy chứng chỉ cục bộ của Caddy trên điện thoại).
@@ -59,8 +59,8 @@ Ví dụ với [Caddy](https://caddyserver.com): `caddy reverse-proxy --from my-
 
 ## Cần biết {#good-to-know}
 
-- **Funnel** công khai của Tailscale không bao giờ được dùng. claude-ui từ chối khởi động nếu Funnel đang bật cho cổng đó.
-- `tailscale serve` chỉ chạy khi claude-ui chạy. Nó cũng kết thúc khi claude-ui bị kill. Không có cấu hình nào còn lại sau khi thoát. Nếu bạn đã thiết lập `tailscale serve --bg 4280`, claude-ui dùng lại cấu hình đó.
-- WSL2 mặc định không truy cập được từ LAN. Chạy claude-ui trên Windows, hoặc bật mạng mirrored của WSL.
+- **Funnel** công khai của Tailscale không bao giờ được dùng. agent-deck từ chối khởi động nếu Funnel đang bật cho cổng đó.
+- `tailscale serve` chỉ chạy khi agent-deck chạy. Nó cũng kết thúc khi agent-deck bị kill. Không có cấu hình nào còn lại sau khi thoát. Nếu bạn đã thiết lập `tailscale serve --bg 4280`, agent-deck dùng lại cấu hình đó.
+- WSL2 mặc định không truy cập được từ LAN. Chạy agent-deck trên Windows, hoặc bật mạng mirrored của WSL.
 - Trang tự kết nối lại khi điện thoại thức dậy hoặc mạng trở lại.
 - Hãy coi liên kết ghép nối như mật khẩu: nó cấp toàn quyền truy cập. Xem [Quyền riêng tư](../reference/privacy).

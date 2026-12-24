@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ProjectOverrides, Settings } from "@claude-ui/protocol";
+import type { ProjectOverrides, Settings } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { jiraOf, jiraOriginOf } from "@web/project-settings.ts";
 import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";

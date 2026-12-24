@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { cachedStatuses, markRepoStale, markWorktreeStale, worktreeStatus } from "../src/git.ts";
-import type { WorktreeStatusResult } from "@claude-ui/protocol";
+import type { WorktreeStatusResult } from "@agent-deck/protocol";
 import { setGitRunner, threadRunner, type GitRunOptions } from "../src/git-runner.ts";
 
 afterEach(() => setGitRunner(undefined));

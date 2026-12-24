@@ -19,7 +19,7 @@ Files named `rec-*` (`turn-rec-*.json`) are cut from a real recording by these t
 ## Claude
 
 ```
-env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN npm run record-fixture -w @claude-ui/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|subagent-bg|inline|steer
+env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN npm run record-fixture -w @agent-deck/daemon -- <out.jsonl> --scenario permission|question|interrupt|subagent|subagent-bg|inline|steer
 ```
 
 Without `--scenario` the old behaviour stays: plain turns from the prompts given. The run refuses to start while an API key variable is set (ADR 0002). A scenario run uses a scratch folder (`/work/proj` in the file) and replaces the home folder by `/home/user`.
@@ -34,8 +34,8 @@ Besides the SDK messages, a scenario file holds, in the order they happened:
 
 ```
 # version 2: npm install --prefix <dir> @opencode/cli@2.3.0  (binary: <dir>/node_modules/.bin/opencode2)
-npm run record-opencode -w @claude-ui/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|subagent-bg|inline|steer --out <dir> [--model deepseek/deepseek-flash] [--auth <auth.json>]
-npm run cut-turn -w @claude-ui/daemon -- --v1|--v2 <dir>/<scenario>.events.jsonl <out turn-rec-*.json>
+npm run record-opencode -w @agent-deck/daemon -- --v1|--v2 --bin <opencode binary> --scenario plain|permission|question|interrupt|subagent|subagent-bg|inline|steer --out <dir> [--model deepseek/deepseek-flash] [--auth <auth.json>]
+npm run cut-turn -w @agent-deck/daemon -- --v1|--v2 <dir>/<scenario>.events.jsonl <out turn-rec-*.json>
 ```
 
 - The server is started by the daemon's own code in a scratch folder with its own XDG dirs and only a minimal config. The login is not copied: `<dir>/data/opencode/auth.json` is a symlink to `--auth` (default `~/.local/share/opencode/auth.json`).
@@ -50,4 +50,4 @@ npm run cut-turn -w @claude-ui/daemon -- --v1|--v2 <dir>/<scenario>.events.jsonl
 
 `hand-inline-call` (`protocol/test/fixtures/hand-inline-call.jsonl`, `turn-hand-inline-call.json` of both OpenCode versions) is not cut from a recording: it is the parent turn of an inline task, one running call of the daemon's `inline_task` tool that the Stop ends (the real call needs the daemon's MCP server, which the recorders do not run). Its head and tail (the user message, the init line and session id of Claude, the interrupt) are taken from `rec-interrupt`, so the user text of the OpenCode 1 file is that recording's prompt; the call is what is hand-written. The inline run it starts is the `rec-inline` recording.
 
-`hand-fork-call` (`turn-hand-fork-call.json` of both OpenCode versions) is the same for the daemon's `fork` tool: a copy of `hand-inline-call` whose call is `claude-ui-parentxxxx_fork` with the input of `FORK_SPEC` (`test/conformance/drivers.ts`). The fork's own turn is the `rec-inline` recording (a Read of `notes.txt`). Claude's fork run is the real recording `fork-run.jsonl`.
+`hand-fork-call` (`turn-hand-fork-call.json` of both OpenCode versions) is the same for the daemon's `fork` tool: a copy of `hand-inline-call` whose call is `agent-deck-parentxxxx_fork` with the input of `FORK_SPEC` (`test/conformance/drivers.ts`). The fork's own turn is the `rec-inline` recording (a Read of `notes.txt`). Claude's fork run is the real recording `fork-run.jsonl`.

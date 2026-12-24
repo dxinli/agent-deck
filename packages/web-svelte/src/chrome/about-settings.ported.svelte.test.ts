@@ -2,7 +2,7 @@
 // Ported from packages/web/src/about-settings.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { UpdateCheckResult } from "@claude-ui/protocol";
+import type { UpdateCheckResult } from "@agent-deck/protocol";
 import AboutSection from "./about-settings.svelte";
 import type { UpdateInfo } from "./update.ts";
 
@@ -25,10 +25,10 @@ const button = (label: string) => [...el.querySelectorAll("button")].find((b) =>
 const available: UpdateInfo = { version: "0.2.1", current: "0.2.0" };
 
 it("shows the available version even after Not yet hid the notice, and updates from here", async () => {
-  localStorage.setItem("claude-ui.update.dismissed", "0.2.1");
+  localStorage.setItem("agent-deck.update.dismissed", "0.2.1");
   const request = vi.fn(async (m: { type: string }) => (m.type === "update.install" ? { installed: "0.2.1" } : { waitingFor: 0 }));
   await render({ update: available, onCheckUpdate: vi.fn(), request: request as never });
-  expect(row()!.textContent).toContain("claude-ui 0.2.1 is available (you have 0.2.0).");
+  expect(row()!.textContent).toContain("agent-deck 0.2.1 is available (you have 0.2.0).");
   button("Update and restart")!.click(); await settle();
   expect(request.mock.calls.map((c) => c[0])).toEqual([{ type: "update.install" }, { type: "update.restart" }]);
 });

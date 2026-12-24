@@ -1,5 +1,5 @@
 // Connection slice: the socket, the session list, the settings projection, the TUI Session broadcasts and the view cache (TUI-only, ADR-0011).
-import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type CliCapabilities, type CliName, type ListResult, type PermissionCard, type SessionInfo, type SessionListItem, type SettingsResult, type UpdateCheckResult, type FsMediaResult, type RecentProject, type Worktree } from "@agent-deck/protocol";
 import { clearDrafts } from "@web/drafts.ts";
 import { clearSaved } from "@web/editor-persist.ts";
 import { hashId, without } from "@web/app-shell.ts";

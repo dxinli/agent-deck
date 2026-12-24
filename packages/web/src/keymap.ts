@@ -4,7 +4,7 @@ import { FORMAT_KEYS } from "./markdown-format.ts";
 import { t, type Key } from "./i18n.ts";
 import { shortcutTitle } from "./shortcut-titles.ts";
 
-const KEY = "claude-ui.keybindings";
+const KEY = "agent-deck.keybindings";
 
 /** Combos the browser keeps for itself: a page never receives them (Chrome, Edge, Firefox). */
 const RESERVED = ["mod+t", "mod+w", "mod+n", "mod+shift+t", "mod+shift+n", "mod+shift+w", "ctrl+tab", "ctrl+shift+tab", "ctrl+pageup", "ctrl+pagedown", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `mod+${n}`)];

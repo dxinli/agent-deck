@@ -1,5 +1,5 @@
 // MCP servers dialog logic, same behaviour as the Claude Code VS Code extension, own texts.
-import type { ConfigScope, McpAddConfig, McpScopeOption, McpServerInfo } from "@claude-ui/protocol";
+import type { ConfigScope, McpAddConfig, McpScopeOption, McpServerInfo } from "@agent-deck/protocol";
 /** The config capabilities an Engine may lack (Claude has none). */
 type ConfigCapabilities = { mcpScopes: ConfigScope[]; gaps: Partial<Record<"mcpAuth" | "mcpRemoveScope", string>> };
 import { t } from "./i18n.ts";

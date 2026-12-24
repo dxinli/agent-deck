@@ -17,5 +17,5 @@ export const scene: Scene = {
   hash: `#${sessions[0]!.info.id}`,
   sessions,
   projects: [DEMO, DEMO_API],
-  storage: { "claude-ui.tabs": JSON.stringify(sessions.map((s) => s.info.id)), "claude-ui.tab-groups-collapsed": JSON.stringify([DEMO_API]) },
+  storage: { "agent-deck.tabs": JSON.stringify(sessions.map((s) => s.info.id)), "agent-deck.tab-groups-collapsed": JSON.stringify([DEMO_API]) },
 };

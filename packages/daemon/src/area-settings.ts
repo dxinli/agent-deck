@@ -7,7 +7,7 @@ import { ConfigError } from "./config.ts";
 import type { AddonsRequest } from "./addons.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
 import { JiraError, jiraOrigin } from "./jira.ts";
-import type { ProjectRef, Settings, SettingsPatch } from "@claude-ui/protocol";
+import type { ProjectRef, Settings, SettingsPatch } from "@agent-deck/protocol";
 import { jiraOriginsInUse, jiraSettings, ownJiraUrl } from "./project-overrides.ts";
 import { overrideAccounts, withoutOverrideAccount } from "./settings.ts";
 
@@ -222,7 +222,7 @@ export function createSettingsArea(ctx: SettingsAreaContext, conn: Pick<Connecti
 
   const updateRun = async (msg: Msg<"update.check" | "update.install" | "update.restart">, { reply, fail }: Respond) => {
     const updater = ctx.updater;
-    if (!updater) return fail("update_unavailable", "updates are off (source checkout, --no-update-check or not started by claude-ui)");
+    if (!updater) return fail("update_unavailable", "updates are off (source checkout, --no-update-check or not started by agent-deck)");
     try {
       if (msg.type === "update.check") return reply(await updater.checkNow());
       return reply(msg.type === "update.install" ? { installed: await updater.install() } : { waitingFor: updater.restart(msg.now === true) });

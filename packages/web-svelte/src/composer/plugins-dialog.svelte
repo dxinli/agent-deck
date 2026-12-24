@@ -17,7 +17,7 @@
     PluginUpdateFailure,
     PluginUpdateResult,
     PluginWriteResult,
-  } from "@claude-ui/protocol";
+  } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";

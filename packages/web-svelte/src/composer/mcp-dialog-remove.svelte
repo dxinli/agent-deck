@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ConfigScope } from "@claude-ui/protocol";
+  import type { ConfigScope } from "@agent-deck/protocol";
   import { Button } from "@/components/ui/button";
   import { t } from "@/lib/runes/i18n.svelte";
 

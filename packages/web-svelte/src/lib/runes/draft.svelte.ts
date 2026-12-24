@@ -3,7 +3,7 @@ import { DRAFT_DEBOUNCE_MS } from "@web/use-draft.ts";
 import { saveDraft } from "@web/drafts.ts";
 
 // Same event name as use-draft.ts (flushDrafts dispatches it; the constant is private there).
-const FLUSH_EVENT = "claude-ui:flush-drafts";
+const FLUSH_EVENT = "agent-deck:flush-drafts";
 
 /**
  * `text` is what the box holds; `initial` what it started with (the stored draft). Bash mode text (a half-typed command) is not saved.

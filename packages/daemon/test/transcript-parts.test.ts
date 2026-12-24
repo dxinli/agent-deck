@@ -1,7 +1,7 @@
 // @module-tag contract
 // Contracts of the shared transcript part storage and media helpers used by every transcript reader.
 import { describe, expect, it } from "vitest";
-import { TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@claude-ui/protocol";
+import { TUI_TRANSCRIPT_IMAGE_INLINE_MAX, type Part } from "@agent-deck/protocol";
 import { PartWindow, TargetParts, windowPage } from "../src/transcript-parts.ts";
 import { compactMedia, dataUrlMeta, dataUrlOf, trimPage } from "../src/transcript-media.ts";
 

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { emptySession, type SessionView } from "./store.ts";
 import { sessionArtifacts } from "./artifacts.ts";
 

@@ -1,4 +1,4 @@
-// Service worker for Web Push (docs/spec.md "Push notifications"). The payload is a PushPayload from @claude-ui/protocol.
+// Service worker for Web Push (docs/spec.md "Push notifications"). The payload is a PushPayload from @agent-deck/protocol.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 

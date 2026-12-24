@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The whole shell with a fake daemon: connect, session list, tabs, /clear, list versions (port of packages/web/src/app.test.tsx, tab-switch.test.tsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
@@ -103,7 +103,7 @@ describe("connect and open", () => {
   it("the phone tab switcher is a popup that picks the tab", async () => {
     replies["session.list"] = { sessions: [session, second], projects: ["/p/demo", "/p/other"] };
     replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === B ? second : session });
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, B]));
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, B]));
     await mountPage();
     q('[data-testid="tab-switcher"]')!.click();
     await settle();

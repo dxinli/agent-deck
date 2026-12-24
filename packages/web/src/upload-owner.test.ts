@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @module-tag regression
 import { expect, it } from "vitest";
-import { DRAFT_TOKEN } from "@claude-ui/protocol";
+import { DRAFT_TOKEN } from "@agent-deck/protocol";
 import { draftToken, newDraftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry } from "./upload-owner.ts";
 import { vi } from "vitest";
 

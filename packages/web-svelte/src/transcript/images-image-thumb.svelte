@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { parseOmitted } from "@claude-ui/protocol";
+  import { parseOmitted } from "@agent-deck/protocol";
   import X from "@lucide/svelte/icons/x";
   import { cn } from "@web/lib/utils";
   import { trapTab } from "@web/focus-trap.ts";

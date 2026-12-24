@@ -1,6 +1,6 @@
 // The Hub's routing table (CONTEXT.md "Routing class"): the one place that says where each client message goes.
 // A new ClientMessage type without a row here is a typecheck error (and fails side-routes.test.ts).
-import type { ClientMessage } from "@claude-ui/protocol";
+import type { ClientMessage } from "@agent-deck/protocol";
 
 /** What the router does when the destination is a Side (the Hub's own daemon always runs the message as is). */
 export type OnSide = "forward" | "unsupported" | "media" | "page" | "wslApp";

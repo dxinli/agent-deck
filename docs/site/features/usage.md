@@ -19,7 +19,7 @@ Choose which window the ring shows in [Settings › Sessions › Usage](../refer
 
 ## Continue after a limit
 
-When a session stops because of the plan limit, claude-code-ui can send it "continue" once the limit resets.
+When a session stops because of the plan limit, agent-deck can send it "continue" once the limit resets.
 
 1. Turn on **Continue automatically after a usage limit resets** in **Settings › Sessions › Usage**.
 2. A note above the prompt box shows when it will continue. **Cancel automatic continue** stops it.

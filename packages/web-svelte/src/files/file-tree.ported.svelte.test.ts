@@ -4,7 +4,7 @@ import { WithContext, act, constant, createRef, createRoot, h as hx, settle } fr
 import { type ComponentProps } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import FileTree from "./file-tree.svelte";
 import { type FileTreeHandle } from "./file-tree.types.ts";
 import { OpenExternalContext } from "@/lib/context.ts";
@@ -708,7 +708,7 @@ it("GH-392 an outsideRoots repository folder has the icon but no repository menu
 });
 
 // GH-555: copy, cut, paste, drag and drop.
-const DRAG_TYPE = "application/x-claude-ui-entry";
+const DRAG_TYPE = "application/x-agent-deck-entry";
 const pasteEv = (target: Element, files: File[] = []) =>
   act(async () => {
     const e = new Event("paste", { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
@@ -901,7 +901,7 @@ it("GH-645 the open-in-app entries show for this machine and a WSL side, not for
 });
 
 // GH-707: multi-select and drag into the prompt box.
-const ENTRIES = "application/x-claude-ui-entries";
+const ENTRIES = "application/x-agent-deck-entries";
 const click = (el: Element, init: MouseEventInit = {}) => act(async () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init })));
 const sel = (t: ReturnType<typeof setup>) => t.rows().filter((r) => r.getAttribute("aria-selected") === "true").map((r) => r.dataset.path);
 const dragStart = async (el: Element) => {

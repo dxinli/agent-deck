@@ -1,7 +1,7 @@
 <script lang="ts">
   // Card body by tool type; tools without a purpose-built body get the generic JSON view.
   import Check from "@lucide/svelte/icons/check";
-  import { isPromptImage } from "@claude-ui/protocol";
+  import { isPromptImage } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import type { ToolCall } from "@web/store.ts";
   import { readRange, terminalResult, terminalTool, todoItems } from "@web/tools.ts";

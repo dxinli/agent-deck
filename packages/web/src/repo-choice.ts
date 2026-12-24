@@ -1,12 +1,12 @@
 // The repository a project's Changes pane shows (docs/spec.md "Repository selector"): per browser, per project, `rel` relative to the owner cwd.
-import { repoTree, type GitRepo, type GitReposResult, type Worktree } from "@claude-ui/protocol";
+import { repoTree, type GitRepo, type GitReposResult, type Worktree } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectOf } from "./sessions.ts";
 
 /** A repository the git panes read: `path` the canonical top for requests, `dir` the same top spelled from the session cwd for row paths. */
 export type RepoTarget = { path: string; dir: string };
 
-const KEY = "claude-ui.repoChoice";
+const KEY = "agent-deck.repoChoice";
 export const REPO_CHOICE_MAX = 200;
 // Storage blocked: the choices last while the page is open.
 let memory: Record<string, string> | undefined;

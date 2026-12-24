@@ -2,7 +2,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import fuzzysort from "fuzzysort";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { gitEscapes, limiter, pinEnv } from "./git.ts";
 import { runGit } from "./git-runner.ts";
 

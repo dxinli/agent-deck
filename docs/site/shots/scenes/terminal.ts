@@ -13,7 +13,7 @@ export const scene: Scene = {
     session("c3a5e7f9-4b26-4d8a-8f1c-5a2b7d9e4f04", { title: "Upgrade the payment SDK", cwd: DEMO_API, lastActivity: NOW - 26 * 60 * MIN }, [userText("u", "Upgrade."), assistantText("a", "Done.")]),
   ],
   projects: [DEMO, DEMO_API],
-  storage: { "claude-ui.tabs": JSON.stringify([ID]), "claude-ui.terminalOpen": "1", "claude-ui.terminalActive": "t2", "claude-ui.diffStyle": "unified", "claude-ui.diffMode": DIFF_UNCOMMITTED, "claude-ui.paneTabs": PANE_CHANGES },
+  storage: { "agent-deck.tabs": JSON.stringify([ID]), "agent-deck.terminalOpen": "1", "agent-deck.terminalActive": "t2", "agent-deck.diffStyle": "unified", "agent-deck.diffMode": DIFF_UNCOMMITTED, "agent-deck.paneTabs": PANE_CHANGES },
   terminals: {
     t1: {
       title: "Terminal 1",

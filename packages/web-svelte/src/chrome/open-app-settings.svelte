@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Settings, SettingsResult } from "@claude-ui/protocol";
+  import type { Settings, SettingsResult } from "@agent-deck/protocol";
   import type { Request, RequestError } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { t } from "@/lib/runes/i18n.svelte";

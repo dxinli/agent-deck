@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { AddonInfo } from "@claude-ui/protocol";
-import { PALETTE_TOKENS, varNameError } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
+import { PALETTE_TOKENS, varNameError } from "@agent-deck/protocol";
 import { addonThemes, KEYS, SURFACE, swatchOf, terminalTheme, themeCss, THEMES, tokensOf } from "./themes.ts";
 
 const HEX = /^#[0-9a-f]{6}$/;

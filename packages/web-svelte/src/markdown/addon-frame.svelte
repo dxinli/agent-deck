@@ -1,9 +1,9 @@
 <script lang="ts" module>
-  import type { EventMessage } from "@claude-ui/addon-sdk";
+  import type { EventMessage } from "@agent-deck/addon-sdk";
   import type { AddonInfo } from "@web/addons.ts";
   export type AddonRole = "pane" | "band" | "command" | "render";
   export type AddonHandle = { post: (msg: EventMessage) => void };
-  type Reply = { id: string; ok: true; result: unknown } | { id: string; ok: false; error: { code: import("@claude-ui/addon-sdk").ErrorCode; message: string } };
+  type Reply = { id: string; ok: true; result: unknown } | { id: string; ok: false; error: { code: import("@agent-deck/addon-sdk").ErrorCode; message: string } };
   /** Host -> frame. The only `"*"` target: an opaque-origin frame has no other one. */
   export const postTo = (frame: HTMLIFrameElement | null | undefined, msg: EventMessage | Reply) => frame?.contentWindow?.postMessage({ v: 1, ...msg }, "*");
   export const frameUrl = (addon: AddonInfo, entry: string) => addon.base + entry.split("/").map(encodeURIComponent).join("/") + (addon.dev && addon.rev !== undefined ? `?v=${addon.rev}` : "");
@@ -12,8 +12,8 @@
 <script lang="ts">
   // One sandboxed addon iframe and its bridge (docs/spec.md "Addon host", ADR 0006). The frame has an opaque origin: it is told apart by `event.source`,
   // never by origin, and it never receives the token. Every request passes the capability gate (addons.ts) before the host acts.
-  import type { ErrorCode, Requests } from "@claude-ui/addon-sdk";
-  import type { Part } from "@claude-ui/protocol";
+  import type { ErrorCode, Requests } from "@agent-deck/addon-sdk";
+  import type { Part } from "@agent-deck/protocol";
   import { clampHeight, gate, LOG_LEVELS, type AddonLogLevel } from "@web/addons.ts";
   import { wholeParts, type SessionView } from "@web/store.ts";
   import { AddonApiContext } from "@/lib/context";

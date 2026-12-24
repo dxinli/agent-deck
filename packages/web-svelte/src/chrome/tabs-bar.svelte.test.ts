@@ -272,7 +272,7 @@ describe("groups", () => {
   it("chip drag moves the group onto the dropped-on chip's slot", () => {
     const { onMoveGroupTo } = render({ tabs: ["a", "b", "c", "d"] });
     const data = new Map<string, string>();
-    const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types: ["application/x-claude-ui-tab-group"] };
+    const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types: ["application/x-agent-deck-tab-group"] };
     const fire = (el: Element, type: string) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }));
     fire(document.querySelector('[data-group-chip="/home/u/web"]')!, "dragstart");
     fire(document.querySelector('[data-group-chip="/home/u/api"]')!, "drop");

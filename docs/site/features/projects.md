@@ -21,7 +21,7 @@ The project chip of a new session lists **Open project…**, **New project…** 
 
 Notes:
 
-- The work runs on the chosen Side, with its own git setup. A Side on an older claude-ui says to update it.
+- The work runs on the chosen Side, with its own git setup. A Side on an older agent-deck says to update it.
 - A clone belongs to the daemon: closing the browser does not stop it, and the project is added when it ends. The dialog ignores <kbd>Esc</kbd> and outside clicks while a clone runs.
 - git cannot ask for a password or a host key. A clone that needs one fails with a hint: use a credential helper, ssh-agent or `known_hosts`.
 - A local path or `file://` URL works only inside the allowed roots.
@@ -97,5 +97,5 @@ A project remembers the Engine, model and effort of the last session you created
 - You can only open folders inside the allowed **roots** (default: your home folder). See [`--roots`](../reference/cli).
 - Folders that only have sessions from the `claude` CLI show as **recent projects** until you open them.
 - Worktrees under `.claude/worktrees/` can be removed from here, and so can any linked worktree inside the roots (not a locked or symlinked one), also one made by hand. Before it removes one, it tells you how many uncommitted changes and commits you would lose.
-- Removing a worktree deletes the branch claude-code-ui created for it (from **Ticket**, **Name**, a generated name or a worker). A branch you checked out with **Branch**, or made yourself, stays; [Clean up](clean-up) offers to delete it when it is merged.
+- Removing a worktree deletes the branch agent-deck created for it (from **Ticket**, **Name**, a generated name or a worker). A branch you checked out with **Branch**, or made yourself, stays; [Clean up](clean-up) offers to delete it when it is merged.
 - With WSL, Docker or an SSH host, **Open project** also lets you pick a side. See [WSL, Docker & SSH](wsl-docker).

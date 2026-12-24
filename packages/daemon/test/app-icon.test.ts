@@ -9,7 +9,7 @@ import { serveAppIcon } from "../src/app-icon.ts";
 
 const BYTES = Buffer.from("RIFFxxxxWEBP");
 const IMG = `data:image/webp;base64,${BYTES.toString("base64")}`;
-const MANIFEST = { name: "Claude UI", icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] };
+const MANIFEST = { name: "Agent Deck", icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] };
 let dir: string;
 let server: Server;
 let port: number;
@@ -17,7 +17,7 @@ let icon = "";
 let name = "";
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "claude-ui-app-icon-"));
+  dir = mkdtempSync(join(tmpdir(), "agent-deck-app-icon-"));
   writeFileSync(join(dir, "manifest.webmanifest"), JSON.stringify(MANIFEST));
   server = createServer((req, res) => {
     if (!serveAppIcon(req, res, resolve(dir), new URL(req.url ?? "/", "http://x").pathname, () => ({ icon, name }))) res.writeHead(404, { "x-fell-through": "1" }).end();
@@ -87,7 +87,7 @@ it("the manifest swaps its icons for the custom one and keeps the other fields",
   expect(r.headers["content-type"]).toBe("application/manifest+json");
   expect(r.headers["cache-control"]).toBe("no-cache");
   const m = JSON.parse(r.body.toString());
-  expect(m.name).toBe("Claude UI");
+  expect(m.name).toBe("Agent Deck");
   expect(m.icons).toEqual([{ src: expect.stringMatching(/^\/app-icon\?v=[0-9a-f]{8}$/), sizes: "512x512", type: "image/webp", purpose: "any" }]);
   icon = "🚀";
   const e = JSON.parse((await get("/manifest.webmanifest")).body.toString());

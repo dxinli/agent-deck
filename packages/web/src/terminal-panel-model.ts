@@ -1,8 +1,8 @@
 // Terminal panel: the pure parts (the selected terminal per folder, a big paste in parts) shared by the React and Svelte panels.
-import { MAX_TERMINAL_INPUT_BYTES } from "@claude-ui/protocol";
+import { MAX_TERMINAL_INPUT_BYTES } from "@agent-deck/protocol";
 
 /** The selected terminal's ID per project folder (`{ [cwd]: id }`), so a reload selects it again. */
-export const ACTIVE_KEY = "claude-ui.terminalActive";
+export const ACTIVE_KEY = "agent-deck.terminalActive";
 const readMap = (): Record<string, string> => {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(ACTIVE_KEY) ?? "");

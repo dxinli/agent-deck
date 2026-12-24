@@ -2,7 +2,7 @@
 // Ported from packages/web/src/addon-render.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, constant, createRoot, h, settle, type Element as El } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it } from "vitest";
-import type { AddonInfo, Part } from "@claude-ui/protocol";
+import type { AddonInfo, Part } from "@agent-deck/protocol";
 import MessageResponse from "./message-response.svelte";
 import { AddonsContext } from "@/lib/context.ts";
 import type { ToolCall } from "@web/store.ts";

@@ -10,8 +10,8 @@ const vi = computed(() => lang.value.startsWith("vi"));
 
 <template>
   <div class="hero-install">
-    <pre><code><span class="p">$</span> npm install -g claude-code-ui
-<span class="p">$</span> claude-ui</code></pre>
+    <pre><code><span class="p">$</span> npm install -g agent-deck
+<span class="p">$</span> agent-deck</code></pre>
     <p v-if="vi">
       Mở liên kết được in ra. Sau đó bật <b>Cài đặt › Trình khởi chạy › Lối tắt khởi chạy</b> để mở từ menu Start / Applications, không cần terminal.
       <a :href="withBase('/vi/guide/install')">Chi tiết</a>

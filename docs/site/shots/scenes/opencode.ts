@@ -1,6 +1,6 @@
 // The New session tab with the OpenCode engine picked: the Engine chip, the agent and permission choosers, and the model picker open with models grouped by provider and its search field.
-import type { ListResult, ModelInfo } from "@claude-ui/protocol";
-import { ALL_CAPABILITIES } from "@claude-ui/protocol";
+import type { ListResult, ModelInfo } from "@agent-deck/protocol";
+import { ALL_CAPABILITIES } from "@agent-deck/protocol";
 import type { Scene } from "../scene.ts";
 import { scene as newSession } from "./new-session.ts";
 import { MODES } from "../demo.ts";
@@ -15,7 +15,7 @@ const MODELS: ModelInfo[] = [
 
 export const scene: Scene = {
   ...newSession,
-  storage: { "claude-ui.tabs": JSON.stringify(["new"]) },
+  storage: { "agent-deck.tabs": JSON.stringify(["new"]) },
   terminals: undefined,
   replies: {
     "session.list": (): ListResult => ({

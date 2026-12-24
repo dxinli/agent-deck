@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { AddonCandidate, AddonInfo, AddonUpdateCheck, AddonsListResult, ServerMessage } from "@claude-ui/protocol";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import type { AddonCandidate, AddonInfo, AddonUpdateCheck, AddonsListResult, ServerMessage } from "@agent-deck/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createAddons, parseManifest, toInfo } from "../src/addons.ts";
 import { lintAddon } from "../src/addon-lint.ts";
@@ -706,7 +706,7 @@ describe("assets, theme background and typed options (GH-868)", () => {
   });
 });
 
-describe("slots, extends and claudeUi (GH-870)", () => {
+describe("slots, extends and agentDeck (GH-870)", () => {
   const pal = Object.fromEntries(["bg", "card", "side", "fg", "muted", "border", "primary", "pfg", "kw", "str", "fn", "type", "num", "cmt", "varc", "err", "warn", "ok", "info"].map((k) => [k, "#112233"]));
   const make = (name: string, extra: Record<string, unknown>, files: Record<string, string> = {}) => {
     const d = folder(`gh870-${name}-${Math.random().toString(36).slice(2, 8)}`, { name, ...extra });
@@ -759,33 +759,33 @@ describe("slots, extends and claudeUi (GH-870)", () => {
     expect(() => parse(d)).toThrow(re);
   });
 
-  it.each(["*", "1.5.0", ">=1.5", ">=1.5.2", "^1.5", "~1.5", "~1.5.2"])("claudeUi: accepts %s", (v) => {
-    expect(parse(make("cu", { claudeUi: v })).claudeUi).toBe(v);
+  it.each(["*", "1.5.0", ">=1.5", ">=1.5.2", "^1.5", "~1.5", "~1.5.2"])("agentDeck: accepts %s", (v) => {
+    expect(parse(make("cu", { agentDeck: v })).agentDeck).toBe(v);
   });
-  it.each(["1.5", ">1.5", "latest", ">=1", "^", "1.x", ">=1.5 <2", "", 5, ">=1.5.0.1"])("claudeUi: refuses %j", (v) => {
-    expect(() => parse(make("cu", { claudeUi: v }))).toThrow(/claudeUi/);
+  it.each(["1.5", ">1.5", "latest", ">=1", "^", "1.x", ">=1.5 <2", "", 5, ">=1.5.0.1"])("agentDeck: refuses %j", (v) => {
+    expect(() => parse(make("cu", { agentDeck: v }))).toThrow(/agentDeck/);
   });
 
-  describe("claudeUi against the app version", () => {
+  describe("agentDeck against the app version", () => {
     const rec = (d: string) => ({ source: { kind: "local" as const, path: d }, approved: ["ui.pane"], enabled: true });
     it("a newer requirement makes the addon an error with the reason, its manifest still listed and not served", () => {
-      const d = make("newer", { claudeUi: ">=1.6" });
+      const d = make("newer", { agentDeck: ">=1.6" });
       const i = toInfo("newer", rec(d), tmp, "n", undefined, undefined, { appVersion: "1.5.0" });
-      expect(i).toMatchObject({ state: "error", error: "needs Claude UI >=1.6 (this is 1.5.0)" });
+      expect(i).toMatchObject({ state: "error", error: "needs Agent Deck >=1.6 (this is 1.5.0)" });
       expect(i.manifest?.name).toBe("newer");
       expect(i.base).toBeUndefined();
     });
-    it("a met range, no claudeUi, an unknown app version (source checkout) change nothing", () => {
-      for (const [claudeUi, appVersion] of [[">=1.5", "1.5.0"], ["^1.4", "1.5.0"], [undefined, "1.5.0"], [">=9.0", "dev"], [">=9.0", undefined]] as const)
-        expect(toInfo("ok", rec(make("ok", claudeUi ? { claudeUi } : {})), tmp, "n", undefined, undefined, { appVersion }).state).toBe("enabled");
+    it("a met range, no agentDeck, an unknown app version (source checkout) change nothing", () => {
+      for (const [agentDeck, appVersion] of [[">=1.5", "1.5.0"], ["^1.4", "1.5.0"], [undefined, "1.5.0"], [">=9.0", "dev"], [">=9.0", undefined]] as const)
+        expect(toInfo("ok", rec(make("ok", agentDeck ? { agentDeck } : {})), tmp, "n", undefined, undefined, { appVersion }).state).toBe("enabled");
     });
     it("an incompatible addon cannot be enabled and its files are not served", async () => {
-      const d = make("blocked", { claudeUi: ">=2.0" }, { "t.css": "a{}" });
+      const d = make("blocked", { agentDeck: ">=2.0" }, { "t.css": "a{}" });
       const a = createAddons({ dir: join(tmp, "cfg-blocked"), file: join(tmp, "cfg-blocked", "addons.json"), onChanged: () => {}, appVersion: "1.5.0" });
       await a.handle({ type: "addons.install", source: { kind: "local", path: d } } as never);
       await a.handle({ type: "addons.approve", name: "blocked", capabilities: ["ui.pane"] } as never).catch(() => {});
       expect(a.serve("blocked", "pane.html")).toBeUndefined();
-      await expect(a.handle({ type: "addons.setEnabled", name: "blocked", enabled: true } as never)).rejects.toThrow(/needs Claude UI >=2.0 \(this is 1.5.0\)/);
+      await expect(a.handle({ type: "addons.setEnabled", name: "blocked", enabled: true } as never)).rejects.toThrow(/needs Agent Deck >=2.0 \(this is 1.5.0\)/);
     });
   });
 

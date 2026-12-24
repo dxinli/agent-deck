@@ -1,6 +1,6 @@
 <script lang="ts">
   // Reset Current Branch to Here: the mode, the exact command and, for Hard, the files it would lose. Confirm sends `git.reset` with the shown argv. `target` undefined: closed.
-  import type { GitCommitMenu } from "@claude-ui/protocol";
+  import type { GitCommitMenu } from "@agent-deck/protocol";
   import { command, ofRepo, short7 } from "@web/git-branch-model.ts";
   import type { Mode } from "@web/git-requests.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";

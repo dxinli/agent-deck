@@ -1,5 +1,5 @@
 // Open project folder browser: the input is a path inside a root; its last segment filters the folders listed (type-ahead).
-import type { FsEntry } from "@claude-ui/protocol";
+import type { FsEntry } from "@agent-deck/protocol";
 import { inDir, isWinPath, withSep } from "./paths.ts";
 
 /** The directory to list (`dir`, absent = the roots) and the text that filters its folders. A Windows path also splits on "\\". */

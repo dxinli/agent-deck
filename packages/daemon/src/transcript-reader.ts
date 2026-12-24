@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import type { TranscriptMessage } from "@claude-ui/protocol";
+import type { TranscriptMessage } from "@agent-deck/protocol";
 import type { CliTranscriptInfo } from "./cli/adapter.ts";
 import { parseJsonl } from "./transcript.ts";
 import { mapLimit } from "./map-limit.ts";

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The side panel of the whole shell with a fake daemon (ports of packages/web/src/app.test.tsx 646-895, reduced). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";

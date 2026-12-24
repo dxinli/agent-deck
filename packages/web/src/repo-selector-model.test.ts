@@ -1,6 +1,6 @@
 // @module-tag user-visible
-import type { GitRepo } from "@claude-ui/protocol";
-import { repoTree } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
+import { repoTree } from "@agent-deck/protocol";
 import { expect, it } from "vitest";
 import { repoMove, repoRows, repoTypeAhead, truncationNotes } from "./repo-selector-model.ts";
 

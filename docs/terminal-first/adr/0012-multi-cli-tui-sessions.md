@@ -36,7 +36,7 @@ ADR-0011 删除了上游的 SDK 会话、OpenCode Engine 与 Engine 接口（支
 
 - TUI 记录与 `SessionListItem` 新增持久化字段 `cli: "claude" | "codex"`；旧记录缺失时回填 `claude`。
 - `claudeSessionId` 统一改名为 `cliSessionId`（协议、记录、前端，加载旧记录时迁移）；它是 transcript 的会话 ID，含义随 CLI 变化（Claude：UUID；Codex：rollout 的 UUID）。
-- Session ID 不变，仍为 `ccui_<id>`（tmux 名与 API 标识）。
+- Session ID 不变，仍为 `adeck_<id>`（tmux 名与 API 标识）。
 - resume / Continue in TUI 永远使用 transcript 自己的 CLI。
 - 能力表随 `SessionListItem` 以通用 capability flags 下发（不传引擎名给 UI 做分支）。
 
@@ -74,7 +74,7 @@ ADR-0011 删除了上游的 SDK 会话、OpenCode Engine 与 Engine 接口（支
 
 ### 8. 二进制来源与 hooks 注入
 
-- `codex` 从 `PATH` 解析，保留 `CODEX_UI_CODEX_BIN` 覆盖（与 `claude` 的 `CLAUDE_UI_CLAUDE_BIN` 一致）；找不到时报 `codex_missing` 并给安装提示。
+- `codex` 从 `PATH` 解析，保留 `CODEX_UI_CODEX_BIN` 覆盖（与 `claude` 的 `AGENT_DECK_CLAUDE_BIN` 一致）；找不到时报 `codex_missing` 并给安装提示。
 - 版本基线按 spike 时真实安装的版本（hooks 需为 stable 特性）。
 - hooks 注入优先零侵入（spike 验证 `CODEX_HOME` 隔离 / `-c` 覆盖等每会话方式）。
 - **最后手段**：在用户现有 `~/.codex/hooks.json` 中合并一条由环境变量守卫的 hook 命令（仅本服务的 tmux 会话带该环境变量，普通终端 `codex` 直接跳过），并做成可卸载；不得改变用户自己终端 codex 的行为。

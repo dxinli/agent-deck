@@ -2,7 +2,7 @@
 // (`running` / `needs_input` / `idle`) and at most one display-only permission card. It never holds `attached` (that is the
 // manager's overlay) and never publishes `exited` itself: a real SessionEnd is reported as an effect for the manager's one
 // exit path, so `SessionEnd reason=clear|resume` cannot exit the pane.
-import type { PermissionCard } from "@claude-ui/protocol";
+import type { PermissionCard } from "@agent-deck/protocol";
 import type { CliHookEffect, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "../cli/adapter.ts";
 import { isExitReason, type TuiHookEvent } from "./events.ts";
 

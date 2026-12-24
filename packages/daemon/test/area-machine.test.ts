@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MachineInfo, ServerMessage } from "@claude-ui/protocol";
+import type { MachineInfo, ServerMessage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMachineArea } from "../src/area-machine.ts";
 import type { Respond } from "../src/dispatch.ts";

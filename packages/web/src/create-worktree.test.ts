@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // @module-tag smoke
-import type { BranchRow } from "@claude-ui/protocol";
+import type { BranchRow } from "@agent-deck/protocol";
 import { expect, it } from "vitest";
 import { baseOptions, branchKind, branchWithKey, checkoutRef, filterBranches, quickWorktreeTarget } from "./create-worktree.ts";
 

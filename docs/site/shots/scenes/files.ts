@@ -17,7 +17,7 @@ export const scene: Scene = {
     session("c3a5e7f9-4b26-4d8a-8f1c-5a2b7d9e4f04", { title: "Upgrade the payment SDK", cwd: DEMO_API, lastActivity: NOW - 26 * 60 * MIN }, [userText("u", "Upgrade."), assistantText("a", "Done.")]),
   ],
   projects: [DEMO, DEMO_API],
-  storage: { "claude-ui.tabs": JSON.stringify([ID]), "claude-ui.paneTabs": JSON.stringify({ side: "files" }) },
+  storage: { "agent-deck.tabs": JSON.stringify([ID]), "agent-deck.paneTabs": JSON.stringify({ side: "files" }) },
   steps: async (page) => {
     // Widen the side panel (the tree sits beside the editor from 672px), open src/checkout, keep cart.ts open.
     const sep = page.getByRole("separator", { name: "Resize side panel" });

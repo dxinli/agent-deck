@@ -1,35 +1,35 @@
 ---
-description: Trả lời ngắn về claude-code-ui, giao diện web mã nguồn mở cho Claude Code. Nó là gì, cần gì, dùng trên điện thoại, chạy song song nhiều phiên, chi phí, quyền riêng tư và khác gì các dự án tên giống.
+description: Trả lời ngắn về agent-deck, giao diện web mã nguồn mở cho Claude Code. Nó là gì, cần gì, dùng trên điện thoại, chạy song song nhiều phiên, chi phí, quyền riêng tư và khác gì các dự án tên giống.
 faq: true
 ---
 
 # Hỏi đáp
 
-Trả lời ngắn cho những câu hỏi hay gặp nhất về claude-code-ui. Với thông báo lỗi, xem [Xử lý sự cố](../reference/troubleshooting).
+Trả lời ngắn cho những câu hỏi hay gặp nhất về agent-deck. Với thông báo lỗi, xem [Xử lý sự cố](../reference/troubleshooting).
 
-## Về claude-code-ui {#about-it}
+## Về agent-deck {#about-it}
 
 ### Có giao diện web hay GUI nào cho Claude Code không? {#is-there-a-web-ui-or-gui-for-claude-code}
 
-Có. claude-code-ui là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npm install -g claude-code-ui`, khởi động `claude-ui`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Đây là dự án không chính thức, không liên kết với Anthropic.
+Có. agent-deck là giao diện web miễn phí, mã nguồn mở (MIT) cho Claude Code. Chạy `npm install -g agent-deck`, khởi động `agent-deck`, mở đường link nó in ra, và bạn dùng Claude Code ngay trong trình duyệt: phiên trong các tab, yêu cầu cấp quyền thành nút bấm, cây tệp, diff, đồ thị git và terminal cạnh khung chat. Mọi thứ chạy trên máy của bạn. Đây là dự án không chính thức, không liên kết với Anthropic.
 
-### claude-code-ui chính xác là gì? {#what-exactly-is-claude-code-ui}
+### agent-deck chính xác là gì? {#what-exactly-is-agent-deck}
 
-Một máy chủ cục bộ nhỏ (daemon) cộng với một ứng dụng web. Daemon chạy các phiên Claude Code bằng Claude Agent SDK trên máy tính của bạn. Ứng dụng web, mở trong trình duyệt bất kỳ, hiển thị và điều khiển các phiên đó. Gói npm là `claude-code-ui` và lệnh là `claude-ui`.
+Một máy chủ cục bộ nhỏ (daemon) cộng với một ứng dụng web. Daemon chạy các phiên Claude Code bằng Claude Agent SDK trên máy tính của bạn. Ứng dụng web, mở trong trình duyệt bất kỳ, hiển thị và điều khiển các phiên đó. Gói npm là `agent-deck` và lệnh là `agent-deck`.
 
-### Đây có phải CloudCLI ("Claude Code UI") hay claudecodeui không? {#is-it-the-same-project-as-cloudcli-claude-code-ui-or-claudecodeui}
+### Đây có phải CloudCLI ("Claude Code UI") hay claudecodeui không? {#is-it-the-same-project-as-cloudcli-agent-deck-or-claudecodeui}
 
-Không. Đó là các dự án khác, chỉ có tên giống. Dự án này là [cuonghuunguyen/claude-code-ui](https://github.com/cuonghuunguyen/claude-code-ui), phát hành trên npm với tên `claude-code-ui`, lệnh là `claude-ui`. Xem [So sánh với công cụ khác](compare).
+Không. Đó là các dự án khác, chỉ có tên giống. Dự án này là [dxinli/agent-deck](https://github.com/dxinli/agent-deck), phát hành trên npm với tên `agent-deck`, lệnh là `agent-deck`. Xem [So sánh với công cụ khác](compare).
 
 ### Có miễn phí không? {#is-it-free}
 
-Có. claude-code-ui dùng giấy phép MIT và không có gói trả phí. Claude được dùng qua gói đăng ký Claude của chính bạn, giống như CLI `claude`.
+Có. agent-deck dùng giấy phép MIT và không có gói trả phí. Claude được dùng qua gói đăng ký Claude của chính bạn, giống như CLI `claude`.
 
 ## Cài đặt {#setup}
 
 ### Cần gì để chạy? {#what-do-i-need-to-run-it}
 
-Node.js 22 trở lên và Claude Code đã đăng nhập (`claude login`). Trên Linux và WSL cần thêm bộ công cụ C++ cho bảng terminal (`sudo apt install build-essential python3`). Sau đó chạy `npm install -g claude-code-ui` và `claude-ui`. Xem [Cài đặt và chạy lần đầu](install).
+Node.js 22 trở lên và Claude Code đã đăng nhập (`claude login`). Trên Linux và WSL cần thêm bộ công cụ C++ cho bảng terminal (`sudo apt install build-essential python3`). Sau đó chạy `npm install -g agent-deck` và `agent-deck`. Xem [Cài đặt và chạy lần đầu](install).
 
 ### Có cần khóa API của Anthropic không? {#does-it-need-an-anthropic-api-key}
 
@@ -41,13 +41,13 @@ Windows, macOS và Linux. Trên Windows, một bản cài còn chạy được p
 
 ### Có dùng chung được với phiên mở từ CLI `claude` hay VS Code không? {#does-it-work-with-sessions-i-started-in-the-claude-cli-or-vs-code}
 
-Có. Cả hai đọc và ghi cùng lịch sử trong `~/.claude`. Phiên mở trong CLI hay extension VS Code sẽ hiện trong claude-code-ui, và ngược lại.
+Có. Cả hai đọc và ghi cùng lịch sử trong `~/.claude`. Phiên mở trong CLI hay extension VS Code sẽ hiện trong agent-deck, và ngược lại.
 
 ## Sử dụng {#using-it}
 
 ### Có dùng Claude Code từ điện thoại được không? {#can-i-use-claude-code-from-my-phone}
 
-Được. Khởi động daemon bằng `claude-ui --tailscale` rồi quét mã QR nó in ra bằng điện thoại. Bạn có một link HTTPS mà chỉ thiết bị của bạn mở được, ứng dụng cài được lên màn hình chính, và thông báo đẩy báo khi một phiên cần bạn. Xem [Điện thoại và truy cập từ xa](../features/remote-access).
+Được. Khởi động daemon bằng `agent-deck --tailscale` rồi quét mã QR nó in ra bằng điện thoại. Bạn có một link HTTPS mà chỉ thiết bị của bạn mở được, ứng dụng cài được lên màn hình chính, và thông báo đẩy báo khi một phiên cần bạn. Xem [Điện thoại và truy cập từ xa](../features/remote-access).
 
 ### Có chạy song song nhiều phiên Claude Code được không? {#can-i-run-many-claude-code-sessions-in-parallel}
 
@@ -69,7 +69,7 @@ Có. Nó hoạt động như Claude Code: cùng yêu cầu cấp quyền và ch�
 
 ### Mã của tôi có đi qua máy chủ bên thứ ba không? {#does-my-code-go-through-a-third-party-server}
 
-Không. claude-code-ui không có máy chủ, tài khoản hay telemetry. Prompt của bạn gửi tới Anthropic, giống như với CLI `claude`. Lời gọi duy nhất khác là kiểm tra phiên bản trên npm, tắt được bằng `--no-update-check`. Xem [Quyền riêng tư](../reference/privacy).
+Không. agent-deck không có máy chủ, tài khoản hay telemetry. Prompt của bạn gửi tới Anthropic, giống như với CLI `claude`. Lời gọi duy nhất khác là kiểm tra phiên bản trên npm, tắt được bằng `--no-update-check`. Xem [Quyền riêng tư](../reference/privacy).
 
 ### Mở nó ra mạng có an toàn không? {#is-it-safe-to-expose-it-on-the-network}
 

@@ -15,7 +15,7 @@ const available: UpdateInfo = { version: "0.2.1", current: "0.2.0" };
 it("shows the available version and updates from here", async () => {
   const request = vi.fn(async (m: { type: string }) => (m.type === "update.install" ? { installed: "0.2.1" } : { waitingFor: 0 }));
   mountAbout({ update: available, onCheckUpdate: vi.fn(), request });
-  expect(row().textContent).toContain("claude-ui 0.2.1 is available (you have 0.2.0).");
+  expect(row().textContent).toContain("agent-deck 0.2.1 is available (you have 0.2.0).");
   byText("Update and restart")!.click();
   await settle();
   expect(request.mock.calls.map((c) => c[0])).toEqual([{ type: "update.install" }, { type: "update.restart" }]);
@@ -24,12 +24,12 @@ it("shows the available version and updates from here", async () => {
 it("Check for updates: says when this is the latest version", async () => {
   const onCheckUpdate = vi.fn(async () => ({ current: "0.2.0" }));
   mountAbout({ onCheckUpdate });
-  expect(row().textContent).toContain("Checked when claude-ui starts and once a day.");
+  expect(row().textContent).toContain("Checked when agent-deck starts and once a day.");
   expect(byText("Update and restart")).toBeUndefined();
   byText("Check for updates")!.click();
   await settle();
   expect(onCheckUpdate).toHaveBeenCalledOnce();
-  expect(row().textContent).toContain("claude-ui 0.2.0 is the latest version.");
+  expect(row().textContent).toContain("agent-deck 0.2.0 is the latest version.");
 });
 
 it("Check for updates: updates off here, or the daemon's reason", async () => {
@@ -46,7 +46,7 @@ it("Check for updates: updates off here, or the daemon's reason", async () => {
 
 it("an update under way shows its phase and offers no buttons but the check", () => {
   mountAbout({ update: { ...available, state: { phase: "installing" } }, onCheckUpdate: vi.fn() });
-  expect(row().textContent).toContain("Installing claude-ui 0.2.1…");
+  expect(row().textContent).toContain("Installing agent-deck 0.2.1…");
   expect(byText("Update and restart")).toBeUndefined();
   expect((byText("Check for updates") as HTMLButtonElement).disabled).toBe(true);
 });

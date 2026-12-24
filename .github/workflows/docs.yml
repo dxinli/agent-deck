@@ -41,13 +41,13 @@ jobs:
       # Pull requests only check that the site builds (dead links fail it).
       - run: npm run docs:build
       # The docs live on Cloudflare (claudecodeui.cuonghuunguyen.app); GitHub Pages only redirects old
-      # cuonghuunguyen.github.io/claude-code-ui/<path> links there, same path, so indexed URLs keep working.
+      # cuonghuunguyen.github.io/agent-deck/<path> links there, same path, so indexed URLs keep working.
       - if: github.event_name != 'pull_request'
         run: |
           mkdir -p redirect
           cat > redirect/404.html <<'HTML'
           <!doctype html><meta charset="utf-8"><title>Moved</title><meta name="robots" content="noindex">
-          <script>location.replace("https://claudecodeui.cuonghuunguyen.app" + location.pathname.replace(/^\/claude-code-ui/, "") + location.search + location.hash)</script>
+          <script>location.replace("https://claudecodeui.cuonghuunguyen.app" + location.pathname.replace(/^\/agent-deck/, "") + location.search + location.hash)</script>
           <p>Moved to <a href="https://claudecodeui.cuonghuunguyen.app/">claudecodeui.cuonghuunguyen.app</a>.</p>
           HTML
           cp redirect/404.html redirect/index.html

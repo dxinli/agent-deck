@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { defaultRepo, repoDir } from "./repos.ts";
 
 it("repoDir spells the top from the cwd", () => {

@@ -1,20 +1,20 @@
 {
-  "name": "claude-code-ui",
+  "name": "agent-deck",
   "version": "6.0.1",
   "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
   "type": "module",
   "bin": {
-    "claude-ui": "dist/launcher.js"
+    "agent-deck": "dist/launcher.js"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dxinli/claude-code-ui.git",
-    "directory": "packages/claude-ui"
+    "url": "git+https://github.com/dxinli/agent-deck.git",
+    "directory": "packages/agent-deck"
   },
-  "homepage": "https://github.com/dxinli/claude-code-ui",
+  "homepage": "https://github.com/dxinli/agent-deck",
   "bugs": {
-    "url": "https://github.com/dxinli/claude-code-ui/issues"
+    "url": "https://github.com/dxinli/agent-deck/issues"
   },
   "keywords": [
     "claude",
@@ -38,7 +38,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "npm run build -w @claude-ui/web-svelte && node scripts/build.mjs",
+    "build": "npm run build -w @agent-deck/web-svelte && node scripts/build.mjs",
     "prepack": "npm run build",
     "pack-check": "node scripts/pack-check.mjs"
   },

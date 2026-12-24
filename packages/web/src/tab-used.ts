@@ -1,5 +1,5 @@
 // Last time each tab was the shown tab (GH-378 "Close tabs not used for…", auto-close), per browser.
-const KEY = "claude-ui.tab-used";
+const KEY = "agent-deck.tab-used";
 export type Used = Record<string, number>;
 
 const parse = (raw: string | null): Used => {

@@ -1,8 +1,8 @@
 <script lang="ts">
   // New-session tab: the TUI launch block (one click starts the CLI in tmux); the project and worktree pickers are shared.
   import { tick, untrack } from "svelte";
-  import { CLI_NAMES, isCliName, type CliName, type Worktree } from "@claude-ui/protocol";
-  import { branchFolder, branchNameError, normalizeBranchName } from "@claude-ui/protocol";
+  import { CLI_NAMES, isCliName, type CliName, type Worktree } from "@agent-deck/protocol";
+  import { branchFolder, branchNameError, normalizeBranchName } from "@agent-deck/protocol";
   import { lastSegment } from "@web/app-shell.ts";
   import { isImeKey } from "@web/ime.ts";
   import { byRow, projectOf, worktreeName } from "@web/sessions.ts";

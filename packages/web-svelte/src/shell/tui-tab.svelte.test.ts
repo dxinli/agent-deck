@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { flushSync } from "svelte";
 import { emit, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
@@ -90,7 +90,7 @@ beforeEach(() => {
   subscribeCalls.length = 0;
   localStorage.clear();
   // The sidebar lists TUI rows in its own list (SESSION-KINDS §8); these tests act on one.
-  localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
+  localStorage.setItem("agent-deck.sidebarView", JSON.stringify({ kind: "tui" }));
   Object.assign(replies, {
     "session.defaultMode": { mode: "default" },
     "models.list": { models: [] },
@@ -324,7 +324,7 @@ describe("an old Claude Session ID hash", () => {
   it("maps to the TUI row that owns that conversation", async () => {
     replies["session.list"] = { sessions: [{ ...row, cliSessionId: S, state: "idle" }], projects: ["/p/demo"] };
     location.hash = `#${S}`;
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([S]));
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([S]));
     page = renderApp();
     await frames();
     expect(location.hash).toBe(`#${TUI}`);

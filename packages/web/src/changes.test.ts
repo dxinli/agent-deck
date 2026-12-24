@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { Part, ToolStatus } from "@claude-ui/protocol";
+import type { Part, ToolStatus } from "@agent-deck/protocol";
 import { applyEvent, emptySession, withEdits, withPage, withSubscribe, type SessionView } from "./store.ts";
 import { baseline, callStats, fileStats, sessionChanges } from "./changes.ts";
 

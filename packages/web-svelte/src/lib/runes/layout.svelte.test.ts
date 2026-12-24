@@ -24,8 +24,8 @@ it("layout re-renders on save and on another tab's storage event", () => {
   saveLayout(movePane(loadLayout(), "terminal", "side"));
   flushSync();
   expect(seen.at(-1)).toBe("side right");
-  localStorage.setItem("claude-ui.layout", JSON.stringify({ ...DEFAULT_LAYOUT, side: "left" }));
-  window.dispatchEvent(new StorageEvent("storage", { key: "claude-ui.layout" }));
+  localStorage.setItem("agent-deck.layout", JSON.stringify({ ...DEFAULT_LAYOUT, side: "left" }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "agent-deck.layout" }));
   flushSync();
   expect(seen.at(-1)).toBe("bottom left");
   stop();

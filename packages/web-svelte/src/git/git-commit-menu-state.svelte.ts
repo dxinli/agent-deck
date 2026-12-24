@@ -1,5 +1,5 @@
 // Replaces useCommitMenu (git-commit-menu.tsx). Reactive arguments are getters.
-import type { GitCommitMenu, GitCommitMenuResult } from "@claude-ui/protocol";
+import type { GitCommitMenu, GitCommitMenuResult } from "@agent-deck/protocol";
 import type { RequestError } from "@web/client.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { Client } from "./git-branch-menu.types";

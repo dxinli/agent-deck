@@ -19,7 +19,7 @@ Chọn cửa sổ mà vòng tròn hiển thị trong [Cài đặt › Phiên ›
 
 ## Tiếp tục sau khi đạt giới hạn {#continue-after-a-limit}
 
-Khi một phiên dừng vì giới hạn của gói, claude-code-ui có thể gửi "continue" cho phiên đó sau khi giới hạn đặt lại.
+Khi một phiên dừng vì giới hạn của gói, agent-deck có thể gửi "continue" cho phiên đó sau khi giới hạn đặt lại.
 
 1. Bật **Tự động tiếp tục sau khi giới hạn mức dùng được đặt lại** trong **Cài đặt › Phiên › Mức dùng**.
 2. Một ghi chú phía trên ô nhập prompt cho biết khi nào phiên sẽ tiếp tục. **Hủy tự động tiếp tục** sẽ dừng việc đó.

@@ -2,7 +2,7 @@ import { closeSync, type Stats, constants, fstatSync, lstatSync, mkdirSync, open
 import { opendir, open, rm, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, posix, resolve as resolvePath, sep } from "node:path";
-import { CHUNK_BYTES, copyName, fileNameError, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsDeleteResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@claude-ui/protocol";
+import { CHUNK_BYTES, copyName, fileNameError, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsDeleteResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@agent-deck/protocol";
 import { openChecked, OPEN_READ, OPEN_WRITE, readdirChecked, real } from "./fd-check.ts";
 
 export { copyName };

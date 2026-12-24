@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PerfDaemon } from "@claude-ui/protocol";
+  import type { PerfDaemon } from "@agent-deck/protocol";
   import { t } from "@/lib/runes/i18n.svelte";
 
   /** Two lines (RSS, heap) over the last samples, each scaled to the RSS maximum. */

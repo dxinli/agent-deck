@@ -145,7 +145,7 @@ export function dropZone(r: { left: number; top: number; width: number; height: 
   return edge === fy ? "top" : "bottom";
 }
 
-const SPLIT_KEY = "claude-ui.split";
+const SPLIT_KEY = "agent-deck.split";
 let memory: Split | undefined;
 
 // Storage blocked: the split lasts while the page is open.

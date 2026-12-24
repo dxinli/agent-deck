@@ -1,11 +1,11 @@
 # Quyền riêng tư
 
-**Tóm tắt:** mọi thứ nằm trên máy của bạn. Không có máy chủ claude-code-ui, không có tài khoản và không có telemetry.
+**Tóm tắt:** mọi thứ nằm trên máy của bạn. Không có máy chủ agent-deck, không có tài khoản và không có telemetry.
 
 ## Những gì ở lại máy {#what-stays-local}
 
 - **Daemon và ứng dụng web** chạy trên máy tính của bạn. Không có gì được lưu trữ ở nơi khác.
-- **Lịch sử phiên** là các tệp transcript của chính Claude Code trong `~/.claude/projects/`. claude-code-ui không có cơ sở dữ liệu riêng.
+- **Lịch sử phiên** là các tệp transcript của chính Claude Code trong `~/.claude/projects/`. agent-deck không có cơ sở dữ liệu riêng.
 - **Dữ liệu riêng của nó** (token ghép nối, danh sách dự án, cài đặt) nằm trong [thư mục cấu hình](cli#files).
 - **Đăng nhập Claude của bạn** ở lại trong daemon. Nó không bao giờ được gửi tới trình duyệt.
 
@@ -33,6 +33,6 @@
 
 ## Đăng nhập {#login}
 
-claude-code-ui dùng đăng nhập theo gói đăng ký Claude của bạn (`claude login`), không dùng khóa API. Đây là công cụ cá nhân: một người dùng, trên máy của họ, với gói đăng ký của họ.
+agent-deck dùng đăng nhập theo gói đăng ký Claude của bạn (`claude login`), không dùng khóa API. Đây là công cụ cá nhân: một người dùng, trên máy của họ, với gói đăng ký của họ.
 
-Các quyết định thiết kế: [docs/adr](https://github.com/cuonghuunguyen/claude-code-ui/tree/main/docs/adr).
+Các quyết định thiết kế: [docs/adr](https://github.com/dxinli/agent-deck/tree/main/docs/adr).

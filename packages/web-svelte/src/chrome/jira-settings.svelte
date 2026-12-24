@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { jiraIsCloud, jiraUrlProblem, MY_OPEN_JQL, type Settings, type SettingsPatch, type SettingsResult } from "@claude-ui/protocol";
+  import { jiraIsCloud, jiraUrlProblem, MY_OPEN_JQL, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";

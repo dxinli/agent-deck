@@ -11,7 +11,7 @@
   import ReplaceIcon from "@lucide/svelte/icons/replace";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { onMount, untrack } from "svelte";
-  import type { FsGrepResult, FsReplaceResult, ReplaceFile, ReplaceLine } from "@claude-ui/protocol";
+  import type { FsGrepResult, FsReplaceResult, ReplaceFile, ReplaceLine } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { fileCheckState, type FindEntry, lineSegments, loadFindHistory, loadReplaceOpen, matchRows, pushFindHistory, replaceRequestFiles, saveFindHistory, saveReplaceOpen, skippedRows, splitUnsaved } from "@web/find-in-files.ts";
   import { isImeKey } from "@web/ime.ts";

@@ -1,6 +1,6 @@
 <script lang="ts">
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
-  import type { ProjectRef, SettingsResult } from "@claude-ui/protocol";
+  import type { ProjectRef, SettingsResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { jiraOriginOf } from "@web/project-settings.ts";

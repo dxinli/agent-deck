@@ -16,12 +16,12 @@ TUI 的状态在 `claude` 进程内。浏览器关闭、网络断开、服务重
 - tmux server **惰性启动**：首次创建 Session 时拉起；daemon 退出**不杀** tmux（持久化意义所在）。
 - daemon 为每个 Session 保留**一个 Attach PTY**：输入只经它写入；`window-size latest` 让 tmux 跟随它。
 - 输出不走 tmux 客户端差分，而用 `pipe-pane` 把 pane 原始字节写入 FIFO，再进 RingBuffer 广播。
-- 服务启动时对账：存活 tmux → 重连（`capture-pane` 回填）；死 pane → 记退出码后 `exited` 并清理墓碑；注册表的行而 tmux 已死 → `exited`；**无元数据的 `ccui_*` 会话收养**（其余 tmux 会话不碰，见下方 M1 修订）；超过 7 天的 `exited` 清理。
+- 服务启动时对账：存活 tmux → 重连（`capture-pane` 回填）；死 pane → 记退出码后 `exited` 并清理墓碑；注册表的行而 tmux 已死 → `exited`；**无元数据的 `adeck_*` 会话收养**（其余 tmux 会话不碰，见下方 M1 修订）；超过 7 天的 `exited` 清理。
 - MVP 平台：WSL/Linux；Windows 原生（无 tmux）不在范围。
 
 ## 修订（M1，2026-12-11）
 
-M1 把对账的收养语义收窄到 DESIGN §5 与 R6 的字面意思：**一个 `ccui_*` tmux 会话，若其 Session ID 没有注册表记录，就收养**（id 取 `ccui_` 后的 UUID，cwd 取 `pane_current_path`，名称取目录名）；**注册表的行绝不会仅凭一个 tmux 会话被重建**——行存在而 tmux 已死就是 `exited`。计划文档里“只收养注册表内的会话”与“收养注册表外的孤儿”两句话的矛盾以此为准。
+M1 把对账的收养语义收窄到 DESIGN §5 与 R6 的字面意思：**一个 `adeck_*` tmux 会话，若其 Session ID 没有注册表记录，就收养**（id 取 `adeck_` 后的 UUID，cwd 取 `pane_current_path`，名称取目录名）；**注册表的行绝不会仅凭一个 tmux 会话被重建**——行存在而 tmux 已死就是 `exited`。计划文档里“只收养注册表内的会话”与“收养注册表外的孤儿”两句话的矛盾以此为准。
 
 同时明确两件事：
 

@@ -1,5 +1,5 @@
 // Pure data of the Settings dialog: the daemon-side sections (SECTIONS) and the overridden-row set. Copied from settings-dialog.tsx (never import a .tsx).
-import { CLI_NAMES, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@claude-ui/protocol";
+import { CLI_NAMES, type ProjectOverrides, type Settings, type SettingsPatch, type SettingsResult } from "@agent-deck/protocol";
 import type { Key } from "@web/i18n.ts";
 
 export type Category = "App" | "Sessions" | "Integrations" | "System";

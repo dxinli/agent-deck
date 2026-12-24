@@ -65,7 +65,7 @@ The agent can start an inline task in the background (`run_in_background`), for 
 
 - Tools: `Read`, `Grep` and `Glob` by default. `Bash`, `Write`, `Edit` and MCP servers of the session (for example Playwright) only when the agent grants them.
 - Permissions: the mode and rules of the session apply to every tool call. The task never gets more than the session has.
-- No CLAUDE.md, no memory, no skills. The PreToolUse hooks of the session (for example a hook that denies Bash) also run inside an inline task; its other hooks and plugin hooks do not. The task never starts other agents, and never gets the claude-ui or orchestration tools.
+- No CLAUDE.md, no memory, no skills. The PreToolUse hooks of the session (for example a hook that denies Bash) also run inside an inline task; its other hooks and plugin hooks do not. The task never starts other agents, and never gets the agent-deck or orchestration tools.
 - Account: the same as the session (subscription or API key). No separate key.
 
 ## Limits

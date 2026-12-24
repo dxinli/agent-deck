@@ -1,5 +1,5 @@
 // Slash command picker logic: `/` at the start of an empty-argument prompt lists matching commands and skills.
-import type { SlashCommand } from "@claude-ui/protocol";
+import type { SlashCommand } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 export type CommandToken = { start: number; query: string; /** End of the whole word: a caret inside it leaves the rest of the word after the caret. */ end: number; lead: boolean };

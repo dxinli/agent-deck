@@ -1,5 +1,5 @@
 // The one place that tells Side kinds apart: the id prefix, the label, the noun in messages, what a kind does on its own.
-import type { SideCheck, SidePhase, SideSetup } from "@claude-ui/protocol";
+import type { SideCheck, SidePhase, SideSetup } from "@agent-deck/protocol";
 import type { SideProcess, SideTarget } from "./sides.ts";
 
 export type SideKindName = "wsl" | "docker" | "ssh";
@@ -13,10 +13,10 @@ export const kindOf = (id: string): SideKindName | undefined => {
 };
 export const nameOf = (id: string) => id.slice(id.indexOf(":") + 1);
 export const sideTarget = (kind: SideKindName, name: string): SideTarget => ({ id: `${kind}:${name}`, label: `${LABEL[kind]}: ${name}` });
-/** A Side of this kind that reaches `ready` is not started with the Hub until the owner turns "Start with Claude UI" on. */
+/** A Side of this kind that reaches `ready` is not started with the Hub until the owner turns "Start with Agent Deck" on. */
 export const startOptIn = (id: string) => kindOf(id) === "ssh";
 
-export type SpawnArgs = { setup: SideSetup; phase: (p: SidePhase) => void; install?: (i: { bundle: true } | { fallback: string }) => void; pinned?: boolean; bundleOnly?: boolean; /** Attach to the Hub that runs there only; never install or start one. */ attach?: boolean; /** Run `claude-ui update` there instead of the bridge. */ run?: "update" };
+export type SpawnArgs = { setup: SideSetup; phase: (p: SidePhase) => void; install?: (i: { bundle: true } | { fallback: string }) => void; pinned?: boolean; bundleOnly?: boolean; /** Attach to the Hub that runs there only; never install or start one. */ attach?: boolean; /** Run `agent-deck update` there instead of the bridge. */ run?: "update" };
 /** What the Hub needs of a kind: start one Side (probe, install, launch) and check it read-only. */
 export type SideKindImpl = {
   spawn(name: string, o: SpawnArgs): Promise<SideProcess>;

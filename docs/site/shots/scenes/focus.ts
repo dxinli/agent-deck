@@ -1,5 +1,5 @@
 // The Focus page: a permission, a question and a finished turn waiting on the user, one session still working.
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import type { Scene } from "../scene.ts";
 import { assistantText, DEMO, DEMO_API, MIN, NOW, session, toolCall, userText } from "../demo.ts";
 
@@ -70,5 +70,5 @@ export const scene: Scene = {
   hash: "#focus",
   sessions,
   projects: [DEMO, DEMO_API],
-  storage: { "claude-ui.tabs": JSON.stringify([sessions[0]!.info.id, sessions[1]!.info.id, sessions[3]!.info.id]) },
+  storage: { "agent-deck.tabs": JSON.stringify([sessions[0]!.info.id, sessions[1]!.info.id, sessions[3]!.info.id]) },
 };

@@ -27,7 +27,7 @@ describe("drafts", () => {
     expect(loadDraft("c", s)).toBe("");
     saveDraft("a", "", s);
     expect(loadDraft("a", s)).toBe("");
-    expect(s.m.has("claude-ui.draft.a")).toBe(false);
+    expect(s.m.has("agent-deck.draft.a")).toBe(false);
   });
 
   it("keeps the 30 most recently saved drafts", () => {
@@ -37,7 +37,7 @@ describe("drafts", () => {
     expect(loadDraft("k4", s)).toBe("");
     expect(loadDraft("k5", s)).toBe("t5");
     expect(loadDraft(`k${MAX_DRAFTS + 4}`, s)).toBe(`t${MAX_DRAFTS + 4}`);
-    expect([...s.m.keys()].filter((k) => k.startsWith("claude-ui.draft."))).toHaveLength(MAX_DRAFTS);
+    expect([...s.m.keys()].filter((k) => k.startsWith("agent-deck.draft."))).toHaveLength(MAX_DRAFTS);
     // Saving an old one again makes it recent.
     saveDraft("k5", "again", s, 5000);
     saveDraft("new", "x", s, 5001);
@@ -47,11 +47,11 @@ describe("drafts", () => {
 
   it("clearDrafts removes every draft and the index, nothing else", () => {
     const s = memory();
-    s.setItem("claude-ui.token", "tok");
+    s.setItem("agent-deck.token", "tok");
     saveDraft("a", "1", s);
     saveDraft("b", "2", s);
     clearDrafts(s);
-    expect([...s.m.keys()]).toEqual(["claude-ui.token"]);
+    expect([...s.m.keys()]).toEqual(["agent-deck.token"]);
   });
 
   it("survives a storage that throws", () => {

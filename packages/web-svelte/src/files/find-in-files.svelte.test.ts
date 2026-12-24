@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
-import type { FsGrepResult, FsReplaceResult } from "@claude-ui/protocol";
+import type { FsGrepResult, FsReplaceResult } from "@agent-deck/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FIND_HISTORY_KEY } from "@web/find-in-files.ts";
 import FindInFiles from "./find-in-files.svelte";
@@ -311,7 +311,7 @@ it("the toggle shows and hides the replace row and remembers the choice", async 
   await click(q("find-replace-toggle"));
   expect(q("find-replace-toggle").getAttribute("aria-expanded")).toBe("true");
   expect(el.querySelector('[data-testid="find-replace"]')).not.toBeNull();
-  expect(localStorage.getItem("claude-ui.findReplace")).toBe("1");
+  expect(localStorage.getItem("agent-deck.findReplace")).toBe("1");
 });
 
 it("plain Find is unchanged: no checkboxes, marks not struck through", async () => {

@@ -2,7 +2,7 @@
   // "What this container needs" (Open project, Docker): what the install path the container will use needs, a check or cross per item once a check has run.
   import CheckIcon from "@lucide/svelte/icons/check";
   import XIcon from "@lucide/svelte/icons/x";
-  import type { SideCheck } from "@claude-ui/protocol";
+  import type { SideCheck } from "@agent-deck/protocol";
   import { needsOf } from "@web/container-needs-items.ts";
   import { locale, t } from "@/lib/runes/i18n.svelte";
 

@@ -49,7 +49,7 @@ describe("createProcPiHolderProbe", () => {
     expect(createProcPiHolderProbe({ procRoot: file }).supported).toBe(false);
   });
 
-  it("finds live Pi processes from comm or cmdline with their cwd and claude-ui session marker, ignoring others and itself", () => {
+  it("finds live Pi processes from comm or cmdline with their cwd and agent-deck session marker, ignoring others and itself", () => {
     const root = temp("pi-proc-");
     addProc(root, 100, {
       comm: "pi",
@@ -66,7 +66,7 @@ describe("createProcPiHolderProbe", () => {
     });
     // A pid used as the fake daemon: never a holder.
     addProc(root, 102, { comm: "pi", cmdline: ["pi"], cwd: "/state", env: {} });
-    // A user's own terminal pi: no claude-ui marker.
+    // A user's own terminal pi: no agent-deck marker.
     addProc(root, 103, { comm: "pi", cmdline: ["pi"], cwd: "/projects/c", env: { HOME: "/home/u" } });
     // Not Pi: a bare `pi` argument (grep) or unrelated node script is not the Pi CLI.
     addProc(root, 104, { comm: "bash", cmdline: ["bash", "-c", "echo pi"], cwd: "/tmp", env: {} });

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SettingsResult } from "@claude-ui/protocol";
+import type { SettingsResult } from "@agent-deck/protocol";
 import OpenApp from "./open-app-settings.svelte";
 import { q, render, settle, typeInto } from "./settings-test-utils.svelte";
 

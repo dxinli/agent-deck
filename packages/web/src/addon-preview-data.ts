@@ -1,6 +1,6 @@
 // Sample data of the addon preview page (addon-preview.tsx): fixtures only, nothing here talks to a daemon.
 // The views are built with the store's own `applyEvent`, so the real components read them like a live session.
-import { CLI_CAPABILITY_KEYS, type CliCapabilities, type ContextUsage, type Part, type PlanWindow, type SessionInfo, type SessionListItem, type SessionState } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS, type CliCapabilities, type ContextUsage, type Part, type PlanWindow, type SessionInfo, type SessionListItem, type SessionState } from "@agent-deck/protocol";
 import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { NEW_TAB } from "./tabs.ts";
 

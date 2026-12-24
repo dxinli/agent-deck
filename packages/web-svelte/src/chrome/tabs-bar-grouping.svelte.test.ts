@@ -71,7 +71,7 @@ it("by project: the chip tooltip shows the project name and path", async () => {
 });
 
 it("no grouping: no chips, every tab shows its avatar, and tabs move across projects", async () => {
-  localStorage.setItem("claude-ui.tab-groups-collapsed", '["/home/u/api"]');
+  localStorage.setItem("agent-deck.tab-groups-collapsed", '["/home/u/api"]');
   const onMove = vi.fn();
   const el = await mount(h(TabsBar, { ...noop, onMove: onMove, tabs: ["a", "b", "c", "d"], activeId: "c", info: (id: string) => ({ ...INFO[id]!, group: "" }), grouping: "none" }));
   const tab = (id: string) => el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
@@ -115,7 +115,7 @@ it("collapsed state follows the grouping mode", async () => {
   expect(expanded()).toEqual(["true", "true", "true"]);
   await show("project");
   expect(expanded()).toEqual(["false", "true"]);
-  expect(localStorage.getItem("claude-ui.tab-groups-collapsed.worktree")).toBeNull();
+  expect(localStorage.getItem("agent-deck.tab-groups-collapsed.worktree")).toBeNull();
 });
 
 // GH-277: close one session from the group chip menu (compact dropdown and chip context menu).

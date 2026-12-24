@@ -1,4 +1,4 @@
-// The `claude-ui` command (docs/spec.md "Updates"): runs the newest daemon, its own package's or one installed into the versions
+// The `agent-deck` command (docs/spec.md "Updates"): runs the newest daemon, its own package's or one installed into the versions
 // dir by an update, as a child in this terminal. Exit RESTART_CODE: start the newest again; any other exit ends the launcher with it.
 // An installed version that fails at start is marked and the next newest runs instead.
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
@@ -29,7 +29,7 @@ export async function launch(opts: {
   signals?: Pick<NodeJS.Process, "on" | "off">;
   log?: (line: string) => void;
 }): Promise<number> {
-  const spawn = opts.spawn ?? ((cli, args, restarted) => nodeSpawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...process.env, CLAUDE_UI_LAUNCHER: "1", ...(restarted && { [RESTARTED_ENV]: "1" }) } }));
+  const spawn = opts.spawn ?? ((cli, args, restarted) => nodeSpawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...process.env, AGENT_DECK_LAUNCHER: "1", ...(restarted && { [RESTARTED_ENV]: "1" }) } }));
   const signals = opts.signals ?? process;
   const log = opts.log ?? console.error;
   // Only a daemon start restarts on 75 and can fail "to start"; a client command, `update` or help just ends with its code.
@@ -50,7 +50,7 @@ export async function launch(opts: {
       const startedAt = Date.now();
       child = spawn(pick.cli, opts.args, restarted);
       const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>((resolve) => {
-        child!.on("error", (err) => (log(`claude-ui: ${err.message}`), resolve([1, null])));
+        child!.on("error", (err) => (log(`agent-deck: ${err.message}`), resolve([1, null])));
         child!.on("exit", (c, s) => resolve([c, s]));
       });
       if (stopped) return exitCode(code, signal);
@@ -65,7 +65,7 @@ export async function launch(opts: {
         try {
           writeFileSync(join(opts.dir, pick.version, FAILED_MARK), `exit ${code}\n`);
           marked.push(pick.version);
-          log(`claude-ui: ${pick.version} failed to start (exit ${code}); starting the previous version. Retry it by deleting ${join(opts.dir, pick.version)}.`);
+          log(`agent-deck: ${pick.version} failed to start (exit ${code}); starting the previous version. Retry it by deleting ${join(opts.dir, pick.version)}.`);
           continue;
         } catch {}
       }

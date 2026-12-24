@@ -1,16 +1,16 @@
 # Addons {#addons}
 
-An addon changes how claude-ui looks and what it offers in the browser: colour themes, panes next to the chat, a band above the prompt box, slash commands and drawings for code blocks or tool results. You install one from a git repository or a local folder. It is not a [plugin](config-dialogs#how-to-open-them): plugins change Claude Code, addons change this web app.
+An addon changes how agent-deck looks and what it offers in the browser: colour themes, panes next to the chat, a band above the prompt box, slash commands and drawings for code blocks or tool results. You install one from a git repository or a local folder. It is not a [plugin](config-dialogs#how-to-open-them): plugins change Claude Code, addons change this web app.
 
 ## Install an addon {#install}
 
 1. Type `/addons` in the prompt box, or choose **Manage addons** in the [palette](palette).
-2. Choose **Git repository** and enter the URL and, if you want one, a branch, tag or SHA. Or choose **Local folder** and enter an absolute path on the machine that runs claude-ui.
-3. **Install.** claude-ui clones the repository (git runs without any prompt: it uses your credential helper, ssh-agent and ssh keys, and stores nothing), pins the commit and shows the **approval card**.
+2. Choose **Git repository** and enter the URL and, if you want one, a branch, tag or SHA. Or choose **Local folder** and enter an absolute path on the machine that runs agent-deck.
+3. **Install.** agent-deck clones the repository (git runs without any prompt: it uses your credential helper, ssh-agent and ssh keys, and stores nothing), pins the commit and shows the **approval card**.
 
-The `addon.json` of a repository may sit in a subfolder, and one repository may hold several addons (like `npx skills add`). claude-ui looks for `addon.json` files up to three folders deep. One addon found: it installs at once. Several found: a list appears, you check the addons to install and choose **Install selected**. A broken `addon.json` is listed but cannot be checked. Each addon gets its own checkout, approval and updates. A local folder is not searched: its path must be the addon folder.
+The `addon.json` of a repository may sit in a subfolder, and one repository may hold several addons (like `npx skills add`). agent-deck looks for `addon.json` files up to three folders deep. One addon found: it installs at once. Several found: a list appears, you check the addons to install and choose **Install selected**. A broken `addon.json` is listed but cannot be checked. Each addon gets its own checkout, approval and updates. A local folder is not searched: its path must be the addon folder.
 
-Addons live on the Hub (the machine that runs claude-ui) and are active in every browser that connects to it. An addon in a project folder is never run: only addons you install here are.
+Addons live on the Hub (the machine that runs agent-deck) and are active in every browser that connects to it. An addon in a project folder is never run: only addons you install here are.
 
 ## Approve what it can do {#approval}
 
@@ -58,7 +58,7 @@ The card lists what the addon asks for, one plain line each, and the themes, vie
 | `version`, `description` | Shown in the dialog |
 | `capabilities` | The list above; every entry that needs one must be covered |
 | `assets` | `{<id>: {path, label?}}`: image files the addon names by id, see [assets and background](#background). `path` may point to a file that does not exist yet |
-| `claudeUi` | Version range of Claude UI the addon works with, see [compatibility](#compat). Absent: any version |
+| `agentDeck` | Version range of Agent Deck the addon works with, see [compatibility](#compat). Absent: any version |
 | `themes` | `[{id, name, light?, dark?, vars?, background?, options?, slots?, extends?, css?}]`, see [themes](#themes), [slots](#slots) and [extends](#extends). `css`: a `.css` file that applies only while this theme is picked, in the [`addon` cascade layer](addon-parts#cascade) |
 | `css` | Legacy. A `.css` file applied while the addon is enabled, whichever theme is picked, in the [`addon` cascade layer](addon-parts#cascade). Its `:root` and `.dark` rules also reach the built-in themes: use `themes[].css` for a theme |
 | `views` | `[{id, title, entry, kind: "pane" \| "band", phone?}]`. `phone: false` hides the view below 640 px |
@@ -68,7 +68,7 @@ The card lists what the addon asks for, one plain line each, and the themes, vie
 
 Paths are relative, without `..`, and must exist (an `assets` path is the exception: see [assets and background](#background)). A view needs `ui.pane` or `ui.band`, a command needs `ui.command`, a renderer needs its `render.fence:` or `render.tool:` capability; the install says which is missing.
 
-## Talking to claude-ui from a view {#bridge}
+## Talking to agent-deck from a view {#bridge}
 
 A view is an HTML file that loads its own script (inline scripts are blocked). It sends `{v: 1, id, type, ...}` to `parent` with `postMessage` and gets `{v: 1, id, ok, result}` or `{v: 1, id, ok: false, error: {code, message}}` back.
 
@@ -80,17 +80,17 @@ A view is an HTML file that loads its own script (inline scripts are blocked). I
 | `ui.status {text}` | `ui.status` | A status bar entry up to 80 characters; `null` clears it |
 | `ui.toast {text}` | `ui.toast` | A toast up to 200 characters |
 
-Events from claude-ui: `init {addon, view, role, session, theme, mode}`, `theme.changed {theme, mode}`, `command.run {name, args}`, `render {fence: {lang, source}}` or `render {tool: {name, input, result}}`, `session.parts`. **Act only on messages whose `event.source` is `parent`:** every other frame of the page (another addon, an Artifact preview) can post to your frame too. The SDK below drops such messages.
+Events from agent-deck: `init {addon, view, role, session, theme, mode}`, `theme.changed {theme, mode}`, `command.run {name, args}`, `render {fence: {lang, source}}` or `render {tool: {name, input, result}}`, `session.parts`. **Act only on messages whose `event.source` is `parent`:** every other frame of the page (another addon, an Artifact preview) can post to your frame too. The SDK below drops such messages.
 
 ## The SDK {#sdk}
 
-`packages/addon-sdk/` in the repository has two files: `claude-ui-addon.js` (plain JavaScript, no build) and `claude-ui-addon.d.ts` (its types). Copy both into your addon folder and import the first from your view's script:
+`packages/addon-sdk/` in the repository has two files: `agent-deck-addon.js` (plain JavaScript, no build) and `agent-deck-addon.d.ts` (its types). Copy both into your addon folder and import the first from your view's script:
 
 ```js
 // @ts-check
-import { watchSession, setStatus, autoHeight } from "./claude-ui-addon.js";
+import { watchSession, setStatus, autoHeight } from "./agent-deck-addon.js";
 
-autoHeight(); // a band or renderer: tell claude-ui the height of the content
+autoHeight(); // a band or renderer: tell agent-deck the height of the content
 watchSession((parts) => setStatus(`${parts.filter((p) => p.type === "turn_result").length} turns`));
 ```
 
@@ -102,9 +102,9 @@ watchSession((parts) => setStatus(`${parts.filter((p) => p.type === "turn_result
 | `autoHeight()` | Sends the content height now and whenever it changes |
 | `AddonError` | What a refused request rejects with; `code` is `refused`, `bad_request` or `unknown` |
 
-The SDK also sets the page's `color-scheme` to the app's light or dark mode. With `// @ts-check` at the top of a script, VS Code and `tsc --checkJs` report an unknown request, a wrong payload or a field a part does not have. The types change with claude-ui: copy the files again after an update.
+The SDK also sets the page's `color-scheme` to the app's light or dark mode. With `// @ts-check` at the top of a script, VS Code and `tsc --checkJs` report an unknown request, a wrong payload or a field a part does not have. The types change with agent-deck: copy the files again after an update.
 
-To have Claude write an addon for you, install the `addons` plugin from this repository's marketplace (`/plugin marketplace add cuonghuunguyen/claude-code-ui`, then `/plugin install addons@claude-ui`) and ask for one: its `write-addon` skill scaffolds the folder, copies the SDK and checks the types.
+To have Claude write an addon for you, install the `addons` plugin from this repository's marketplace (`/plugin marketplace add dxinli/agent-deck`, then `/plugin install addons@agent-deck`) and ask for one: its `write-addon` skill scaffolds the folder, copies the SDK and checks the types.
 
 ## Themes {#themes}
 
@@ -184,9 +184,9 @@ The theme starts from the base and adds its own on top; the theme's own wins:
 
 When the base cannot be used (no such theme, its addon is not installed or not enabled, a loop, more than 3 links) the theme works without it and the Addons dialog warns `extends-missing`. A malformed value, a theme that extends itself and a loop between themes of the same addon make the manifest invalid.
 
-## Compatibility with Claude UI {#compat}
+## Compatibility with Agent Deck {#compat}
 
-`claudeUi` says which versions of Claude UI the addon works with: `"claudeUi": ">=1.6"`. Forms: `*` (any), `1.6.0` (exactly), `>=1.6` or `>=1.6.2` (this or newer), `^1.6` (same major version, 1.6 or newer), `~1.6` (same minor version). Leave it out and any version is accepted. Outside the range the addon shows the state **Error** with `needs Claude UI >=1.6 (this is 1.5.0)`, it is not enabled and none of its files are served, but it stays in the dialog (a git addon can still check for an update). A source checkout of the app (version `dev`) accepts every range.
+`agentDeck` says which versions of Agent Deck the addon works with: `"agentDeck": ">=1.6"`. Forms: `*` (any), `1.6.0` (exactly), `>=1.6` or `>=1.6.2` (this or newer), `^1.6` (same major version, 1.6 or newer), `~1.6` (same minor version). Leave it out and any version is accepted. Outside the range the addon shows the state **Error** with `needs Agent Deck >=1.6 (this is 1.5.0)`, it is not enabled and none of its files are served, but it stays in the dialog (a git addon can still check for an update). A source checkout of the app (version `dev`) accepts every range.
 
 ## Panes, band and commands {#views}
 
@@ -217,7 +217,7 @@ Capability `ui.effect`. An effect is an HTML page of the addon that draws on its
 
 ## Write and check an addon {#authoring}
 
-Run `claude-ui addon dev <folder>` once: it installs the folder in Dev mode (the daemon watches it) and enables it when it declares no capabilities. It prints the lint warning count and a line `preview: http://127.0.0.1:<port>/#/addon-preview`. Every edit of a file in the folder reloads the manifest, the lint and the CSS without a page reload.
+Run `agent-deck addon dev <folder>` once: it installs the folder in Dev mode (the daemon watches it) and enables it when it declares no capabilities. It prints the lint warning count and a line `preview: http://127.0.0.1:<port>/#/addon-preview`. Every edit of a file in the folder reloads the manifest, the lint and the CSS without a page reload.
 
 Open the **preview page** (that URL, or **Open preview** on the addon's row in Settings › General › Addons). It shows every [part](addon-parts) in every state with the app's own components and sample data: a session that runs, waits for a permission or a question, just finished, is idle or in error; a tool card in each of its six statuses; the tab, sidebar row and send button states; the three plan usage levels; the Focus page; the toast and the command palette. Pick your theme and **Light**, **Dark** or **System** at the top of the page, edit your CSS and watch the page change. **Replay animations** restarts the 1.2 second `data-just-finished` and `data-focus-opened` states. The graph, changes, commit message and terminal need a daemon: the page shows static stand-ins with the same part names and attributes. Lint warnings of the addon are under **Checks** in Settings › General › Addons.
 
@@ -227,10 +227,10 @@ Open the **preview page** (that URL, or **Open preview** on the addon's row in S
 
 ## Claude Code mods {#claude-code-mods}
 
-A Claude Code *mod* is a plugin with a hooks module that hooks engine events and can draw panes, a band, a status entry and toasts in Claude Code's own windows. It is not an addon. What claude-ui does with one (checked on Claude Code 2.1.285, the version bundled with claude-ui, with a throwaway mod):
+A Claude Code *mod* is a plugin with a hooks module that hooks engine events and can draw panes, a band, a status entry and toasts in Claude Code's own windows. It is not an addon. What agent-deck does with one (checked on Claude Code 2.1.285, the version bundled with agent-deck, with a throwaway mod):
 
-- Its hooks module loads only when claude-ui is started with `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` in the environment; without it the mod does nothing in a claude-ui session.
-- With it, the engine hooks run in claude-ui sessions (tool calls, prompts, session start). A command the mod registers works when you type it, but is not listed in the `/` picker.
-- Its panes, status entries and toasts reach claude-ui as small system messages, and claude-ui draws none of them: the timeline shows a gray line such as `system/ui_status`. A mod's pane has no content here.
+- Its hooks module loads only when agent-deck is started with `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` in the environment; without it the mod does nothing in a agent-deck session.
+- With it, the engine hooks run in agent-deck sessions (tool calls, prompts, session start). A command the mod registers works when you type it, but is not listed in the `/` picker.
+- Its panes, status entries and toasts reach agent-deck as small system messages, and agent-deck draws none of them: the timeline shows a gray line such as `system/ui_status`. A mod's pane has no content here.
 
-To change claude-ui itself, write an addon.
+To change agent-deck itself, write an addon.

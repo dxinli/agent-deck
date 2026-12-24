@@ -4,8 +4,8 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
-import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, TuiTranscriptResult } from "@claude-ui/protocol";
-import { CLI_CAPABILITY_KEYS } from "@claude-ui/protocol";
+import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, TuiTranscriptResult } from "@agent-deck/protocol";
+import { CLI_CAPABILITY_KEYS } from "@agent-deck/protocol";
 
 /** One adapter failure as the wire sees it (the manager answers it directly). */
 export type CliFailure = { code: string; message: string };

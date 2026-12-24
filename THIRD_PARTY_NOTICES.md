@@ -4,9 +4,9 @@ Bundled npm packages: their license texts are in `dist/THIRD_PARTY_LICENSES.txt`
 
 ## Docker side bundle (downloaded on the user's computer, not shipped in this package)
 
-For a Docker container, claude-code-ui downloads these on the user's computer, checks each against its published checksum and copies them into the container. This package does not contain or re-host any of them.
+For a Docker container, agent-deck downloads these on the user's computer, checks each against its published checksum and copies them into the container. This package does not contain or re-host any of them.
 
-- **Node.js** (https://nodejs.org), MIT License with third-party components. Its full `LICENSE` is copied into the container next to the binary (`~/.local/share/claude-ui/side/<build>/node/LICENSE`). Its first notice:
+- **Node.js** (https://nodejs.org), MIT License with third-party components. Its full `LICENSE` is copied into the container next to the binary (`~/.local/share/agent-deck/side/<build>/node/LICENSE`). Its first notice:
 
   ```
   Copyright Node.js contributors. All rights reserved.

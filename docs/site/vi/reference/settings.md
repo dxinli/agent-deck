@@ -21,7 +21,7 @@ Phần lớn cài đặt của Ứng dụng chỉ **được lưu trong trình d
 | --- | --- |
 | Chủ đề | Default, Catppuccin, Tokyo Night, Solarized, Nord, Dracula, One, Neon. Đổi màu cùng lúc cho ứng dụng, trình soạn thảo, diff, terminal và đồ thị git. Dracula không có màu sáng: ở chế độ sáng nó hiện Default. Được lưu trong trình duyệt này. |
 | Công tắc của chủ đề | Một chủ đề có thể có công tắc bật/tắt, hiện dưới danh sách chủ đề và chỉ cho chủ đề đang chọn (Neon: **Rain**, **Light rain**). Thay đổi áp dụng ngay và được lưu trong trình duyệt này theo từng chủ đề. |
-| Tên và biểu tượng ứng dụng | Tên và biểu tượng riêng của bạn (emoji hoặc ảnh) cho thẻ trình duyệt và ứng dụng đã cài. **Thay đổi…** mở trình chỉnh sửa; tên trống nghĩa là "Claude UI". Lưu trong daemon: áp dụng cho mọi trình duyệt dùng Claude UI này. Thẻ trình duyệt đổi ngay. Ứng dụng đã cài nhận khi trình duyệt kiểm tra cập nhật lần tới (tối đa một ngày) hoặc sau khi cài lại. |
+| Tên và biểu tượng ứng dụng | Tên và biểu tượng riêng của bạn (emoji hoặc ảnh) cho thẻ trình duyệt và ứng dụng đã cài. **Thay đổi…** mở trình chỉnh sửa; tên trống nghĩa là "Agent Deck". Lưu trong daemon: áp dụng cho mọi trình duyệt dùng Agent Deck này. Thẻ trình duyệt đổi ngay. Ứng dụng đã cài nhận khi trình duyệt kiểm tra cập nhật lần tới (tối đa một ngày) hoặc sau khi cài lại. |
 
 Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ thống, Sáng và Tối bên trong chủ đề.
 
@@ -43,7 +43,7 @@ Nút chủ đề ở góc trên bên phải vẫn chuyển lần lượt Hệ th
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Giữ màn hình sáng | Giữ màn hình bật khi claude-ui đang mở. Xem [Giữ màn hình sáng](../features/keep-awake). |
+| Giữ màn hình sáng | Giữ màn hình bật khi agent-deck đang mở. Xem [Giữ màn hình sáng](../features/keep-awake). |
 | Chỉ khi có phiên đang chạy | Chỉ giữ khi có phiên đang chạy hoặc đang chờ bạn. |
 
 ### Thông báo {#notifications}
@@ -233,21 +233,21 @@ Hiện khi có một bản phân phối WSL, container hoặc máy chủ SSH tro
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Khởi động cùng Claude UI | Khởi động môi trường cùng Claude UI, từ lần khởi động sau. Tắt cũng gỡ các dự án của môi trường khỏi thanh bên. |
-| Tự động cập nhật | Cài bản dựng Claude UI mới từ bundle. Cần bật Khởi động cùng Claude UI. |
-| Cập nhật | Hiện khi Claude UI trên máy chủ SSH cũ hơn bản của bạn: chạy `claude-ui update` ở đó. |
+| Khởi động cùng Agent Deck | Khởi động môi trường cùng Agent Deck, từ lần khởi động sau. Tắt cũng gỡ các dự án của môi trường khỏi thanh bên. |
+| Tự động cập nhật | Cài bản dựng Agent Deck mới từ bundle. Cần bật Khởi động cùng Agent Deck. |
+| Cập nhật | Hiện khi Agent Deck trên máy chủ SSH cũ hơn bản của bạn: chạy `agent-deck update` ở đó. |
 
-Hub do Claude UI khởi động trên một môi trường giữ chạy 30 phút khi không có Claude UI nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào; Hub do bạn khởi động ở đó không bao giờ kết thúc vì mốc này. Xem [WSL, Docker & SSH](../features/wsl-docker).
+Hub do Agent Deck khởi động trên một môi trường giữ chạy 30 phút khi không có Agent Deck nào gắn vào, không có trình duyệt nào kết nối và không có lượt chạy nào; Hub do bạn khởi động ở đó không bao giờ kết thúc vì mốc này. Xem [WSL, Docker & SSH](../features/wsl-docker).
 
 ## Trình khởi chạy {#launcher}
 
-Tùy chọn khởi động của claude-ui trên máy của daemon. Áp dụng từ lần khởi động sau; cờ dòng lệnh hoặc biến môi trường của lần đó được ưu tiên (xem [Tham số CLI](cli)).
+Tùy chọn khởi động của agent-deck trên máy của daemon. Áp dụng từ lần khởi động sau; cờ dòng lệnh hoặc biến môi trường của lần đó được ưu tiên (xem [Tham số CLI](cli)).
 
 | Cài đặt | Chức năng |
 | --- | --- |
-| Lối tắt khởi chạy | Thêm Claude UI vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Khi claude-ui đang chạy, nhấp mở nó trong ứng dụng (PWA) đã cài nếu có, nếu không thì trong trình duyệt; khi chưa chạy thì chạy nó trong cửa sổ terminal. |
+| Lối tắt khởi chạy | Thêm Agent Deck vào Applications (macOS), menu ứng dụng (Linux) hoặc menu Start (Windows). Khi agent-deck đang chạy, nhấp mở nó trong ứng dụng (PWA) đã cài nếu có, nếu không thì trong trình duyệt; khi chưa chạy thì chạy nó trong cửa sổ terminal. |
 | Cổng | Cổng của giao diện web. Mặc định 4280. |
-| Thư mục gốc | Các thư mục claude-ui được mở. Để trống: thư mục home. |
+| Thư mục gốc | Các thư mục agent-deck được mở. Để trống: thư mục home. |
 | Mở trình duyệt khi khởi động | Mở giao diện web trong ứng dụng (PWA) đã cài của máy này nếu có, nếu không thì trong trình duyệt của máy, khi khởi động. |
 | Tailscale | Phục vụ trên tailnet và in liên kết https. |
 | LAN | Nghe thêm trên mạng cục bộ, HTTP thường. Đọc cảnh báo trong hộp thoại. |

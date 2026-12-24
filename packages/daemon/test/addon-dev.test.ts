@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAddons } from "../src/addons.ts";
-import type { AddonsListResult } from "@claude-ui/protocol";
+import type { AddonsListResult } from "@agent-deck/protocol";
 import { canSymlink } from "./symlink-support.ts";
 
 type Listener = (event: string, file: string | null) => void;

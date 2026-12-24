@@ -1,6 +1,6 @@
 // @ts-check
 // Full-window layer while a turn runs (`data-phase="thinking"`): drifting sparks. Clicks, scroll and typing must keep working underneath.
-import { defineEffect } from "./claude-ui-addon.js";
+import { defineEffect } from "./agent-deck-addon.js";
 
 const SPARKS = 60;
 const seeds = Array.from({ length: SPARKS }, (_, i) => ({ x: (i * 0.618) % 1, y: (i * 0.377) % 1, s: 0.3 + ((i * 0.29) % 1) * 0.7 }));

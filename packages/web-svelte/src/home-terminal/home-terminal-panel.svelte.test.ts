@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { MachineInfoResult, SideInfo, TerminalInfo } from "@claude-ui/protocol";
+import type { MachineInfoResult, SideInfo, TerminalInfo } from "@agent-deck/protocol";
 import type { MachineTerminalMessage } from "@web/client.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { q, render, settle } from "@/git/dialogs-test-utils.svelte";

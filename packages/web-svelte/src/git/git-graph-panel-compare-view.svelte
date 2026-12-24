@@ -4,7 +4,7 @@
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
-  import type { FsReadResult, GitDiff, GitDiffResult, GitFileChange } from "@claude-ui/protocol";
+  import type { FsReadResult, GitDiff, GitDiffResult, GitFileChange } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { repoRoot } from "@web/diff-mode.ts";
   import { gitEol } from "@web/git-changes.ts";

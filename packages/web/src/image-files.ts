@@ -1,5 +1,5 @@
 // Pure parts of images.tsx (shared with the Svelte port): read pasted or dropped image files.
-import { imageBlock, isPromptImage } from "@claude-ui/protocol";
+import { imageBlock, isPromptImage } from "@agent-deck/protocol";
 
 /** Data URLs of the files the API accepts as images (png, jpeg, gif, webp); other files are skipped. */
 export async function readImages(files: Iterable<File>): Promise<string[]> {

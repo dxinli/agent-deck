@@ -8,7 +8,7 @@
 //   characters (0600 here and in the settings file). REGISTRY_VERSION stays 1: the field is additive, an older daemon drops
 //   unknown fields and its rows still load; hooks then fail and the sidebars degrade (acceptable on downgrade).
 import { chmodSync, readFileSync, renameSync, statSync } from "node:fs";
-import { isCliName, type CliName } from "@claude-ui/protocol";
+import { isCliName, type CliName } from "@agent-deck/protocol";
 import { UUID } from "../transcript-reader.ts";
 import { createJsonFile } from "../json-file.ts";
 
@@ -17,7 +17,7 @@ export type TuiSessionState = "running" | "exited";
 /** The per-session hook credential shape (GH-7 plan §2.1): 32 random bytes as lowercase hex. */
 const HOOK_TOKEN = /^[0-9a-f]{64}$/;
 
-/** One persisted row (DESIGN section 5's metadata): the tmux name is derived (`ccui_<sessionId>`), never stored twice. */
+/** One persisted row (DESIGN section 5's metadata): the tmux name is derived (`adeck_<sessionId>`), never stored twice. */
 /** Pre-GH-50 persisted key: read only to migrate old registry files on load; never written back. */
 const LEGACY_CLAUDE_SESSION_ID = "claudeSessionId";
 

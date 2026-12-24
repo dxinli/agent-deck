@@ -18,7 +18,7 @@ A real terminal in the session's folder, docked at the bottom of the window by d
 | Windows | `SHELL` if it names a Windows file, else `pwsh`, else Windows PowerShell, else `cmd.exe` |
 | WSL or Docker session | The shell of that side |
 
-For Git Bash on Windows, set `SHELL` to `C:\Program Files\Git\bin\bash.exe` before you start claude-ui.
+For Git Bash on Windows, set `SHELL` to `C:\Program Files\Git\bin\bash.exe` before you start agent-deck.
 
 ## Good to know
 

@@ -45,5 +45,5 @@ export const scene: Scene = {
   themes: ["light", "dark"],
   sessions,
   projects: [DEMO, DEMO_API],
-  storage: { "claude-ui.diffStyle": "unified", "claude-ui.tabs": JSON.stringify([ID]), "claude-ui.paneTabs": PANE_CHANGES },
+  storage: { "agent-deck.diffStyle": "unified", "agent-deck.tabs": JSON.stringify([ID]), "agent-deck.paneTabs": PANE_CHANGES },
 };

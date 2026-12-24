@@ -8,7 +8,7 @@ import { waitConnected } from "./ui.ts";
 export async function openApp(page: Page, daemon: Daemon): Promise<void> {
   await page.addInitScript(() => {
     try {
-      if (!localStorage.getItem("claude-ui.guide")) localStorage.setItem("claude-ui.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" }));
+      if (!localStorage.getItem("agent-deck.guide")) localStorage.setItem("agent-deck.guide", JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" }));
     } catch {}
   });
   await page.goto(`${daemon.origin}/#token=${daemon.token}`);

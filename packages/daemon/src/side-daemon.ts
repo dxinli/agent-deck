@@ -1,7 +1,7 @@
 // The attach server of a Hub (ADR 0009): any Hub on a POSIX machine accepts attaching Hubs on its attach socket, several at once (as browsers
 // connect to it). A Hub started by an attach counts the Grace period while no Hub is attached, no browser is connected and no turn runs.
 import type { Readable, Writable } from "node:stream";
-import type { MachineInfo, PushPayload } from "@claude-ui/protocol";
+import type { MachineInfo, PushPayload } from "@agent-deck/protocol";
 import type { GitRunner } from "./git-runner.ts";
 import { SIDE_SCHEMA, schemaOverlap } from "./side-frame.ts";
 import { runSide, type SideSocket } from "./sides.ts";

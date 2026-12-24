@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MachineInfo } from "@claude-ui/protocol";
+import type { MachineInfo } from "@agent-deck/protocol";
 import { createMachinePolicy, type MachinePolicy } from "../src/machine-policy.ts";
 import {
   machineGrep,

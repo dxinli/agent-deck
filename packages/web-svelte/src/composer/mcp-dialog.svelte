@@ -10,7 +10,7 @@
   // status allows, OAuth with paste-back, tools, add form, remove. Logic and texts in mcp.ts.
   import { untrack } from "svelte";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { ConfigScope, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@claude-ui/protocol";
+  import type { ConfigScope, McpAddConfig, McpAuthResult, McpListResult, McpServerInfo } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import { cn } from "@web/lib/utils";

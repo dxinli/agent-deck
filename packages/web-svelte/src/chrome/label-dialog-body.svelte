@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LABEL_EMOJI_MAX, LABEL_ICON_MAX, LABEL_ICON_PX, LABEL_NAME_MAX, type Label } from "@claude-ui/protocol";
+  import { LABEL_EMOJI_MAX, LABEL_ICON_MAX, LABEL_ICON_PX, LABEL_NAME_MAX, type Label } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import { trapTab } from "@web/focus-trap.ts";
   import { clampPan, rezoom, scaleOf, sourceRect } from "@web/icon-crop.ts";

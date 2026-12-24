@@ -12,9 +12,9 @@ describe("GH-378 tab used stamps", () => {
     expect(seedUsed(u, ["a"], 9)).toBe(u);
   });
   it("GH-378 loadUsed ignores junk; saveUsed merges the max per id with what another window stored", () => {
-    localStorage.setItem("claude-ui.tab-used", "{nope");
+    localStorage.setItem("agent-deck.tab-used", "{nope");
     expect(loadUsed()).toEqual({});
-    localStorage.setItem("claude-ui.tab-used", JSON.stringify({ a: 5, b: "x", c: null, d: 7 }));
+    localStorage.setItem("agent-deck.tab-used", JSON.stringify({ a: 5, b: "x", c: null, d: 7 }));
     expect(loadUsed()).toEqual({ a: 5, d: 7 });
     saveUsed({ a: 3, d: 9 });
     expect(loadUsed()).toEqual({ a: 5, d: 9 });

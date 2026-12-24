@@ -1,5 +1,5 @@
 // Pure helpers of update.tsx (the React file keeps them next to its component, so Svelte has its own copy).
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import type { UpdateInfo } from "@web/update.ts";
 
 export { installUpdate, updateText } from "@web/update.ts";
@@ -13,7 +13,7 @@ export function nextUpdate(u: UpdateInfo | undefined, m: UpdateMessage): UpdateI
   return u && { ...u, state };
 }
 
-export const DISMISSED_KEY = "claude-ui.update.dismissed";
+export const DISMISSED_KEY = "agent-deck.update.dismissed";
 export function dismissed() {
   try {
     return localStorage.getItem(DISMISSED_KEY);

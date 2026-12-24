@@ -1,7 +1,7 @@
 // Read-only grants for single files outside the allowlisted roots (docs/spec.md "Security", GH-1112).
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { FsOutsideResult } from "@claude-ui/protocol";
+import type { FsOutsideResult } from "@agent-deck/protocol";
 
 export type OutsideDeps = { real: (p: string) => string | undefined; refused: (p: string) => boolean; allowed: (p: unknown) => string | undefined };
 export type OutsideFail = { code: "bad_request" | "path_not_allowed" | "not_local" | "not_found" | "not_a_file"; message: string };

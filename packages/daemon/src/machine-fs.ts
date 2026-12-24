@@ -14,8 +14,8 @@ import type {
   MachineInfoResult,
   MachineListResult,
   MachineReadResult,
-} from "@claude-ui/protocol";
-import { MAX_SEARCH_CHARS } from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
+import { MAX_SEARCH_CHARS } from "@agent-deck/protocol";
 import { decodeText, MAX_FILE_BYTES } from "./text-file.ts";
 import { isFailure, openTarget, type Failure, type FsOpResult, type FsOpsContext, fsFailure, fail } from "./fs-ops.ts";
 import { openChecked, OPEN_READ, OPEN_WRITE, readAll, readdirChecked, real, writeAll } from "./fd-check.ts";

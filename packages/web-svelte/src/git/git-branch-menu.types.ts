@@ -21,6 +21,6 @@ export type BranchActionsHost = {
   /** Closes the popup or menu that holds the actions, when there is one. */
   close?: () => void;
   checkout: (ref: string, smart?: boolean) => void;
-  pick: (kind: import("@web/git-branch-model.ts").Kind, info: import("@claude-ui/protocol").GitBranchInfo) => void;
+  pick: (kind: import("@web/git-branch-model.ts").Kind, info: import("@agent-deck/protocol").GitBranchInfo) => void;
   newBranch: (at?: string, label?: string) => void;
 };

@@ -2,7 +2,7 @@
 // TUI Session actions in the whole shell: create, rename, resume, close, delete, external rows and sidebar row clicks (ADR-0011).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync } from "svelte";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CAPABILITIES, TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 

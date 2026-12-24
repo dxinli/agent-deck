@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@claude-ui/protocol";
+import type { GitBranchInfo, GitCommit, GitCommitDetail, GitCommitMenu } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import { forgetRemoteOps } from "@web/git-remote-ops.ts";
 import { forgetRepoChoices } from "@web/repo-choice.ts";

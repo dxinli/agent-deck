@@ -57,7 +57,7 @@ export function createStallLog(seams: StallSeams) {
     if (closed.length > KEEP_WINDOWS) closed.shift();
     if (w.lagTotal < WARN_AT_MS) return;
     const tasks = longTasks ? `, long tasks ${w.longTasks} (max ${seconds(w.longMax)})` : "";
-    seams.warn(`claude-ui: main thread busy ${Math.round((now - w.start) / 1000)}s: lag max ${seconds(w.lagMax)} total ${seconds(w.lagTotal)}${tasks}, msgs ${w.msgs} (${(w.bytes / 2 ** 20).toFixed(1)}MB) parse ${Math.round(w.parseMs)}ms`);
+    seams.warn(`agent-deck: main thread busy ${Math.round((now - w.start) / 1000)}s: lag max ${seconds(w.lagMax)} total ${seconds(w.lagTotal)}${tasks}, msgs ${w.msgs} (${(w.bytes / 2 ** 20).toFixed(1)}MB) parse ${Math.round(w.parseMs)}ms`);
   };
 
   const tick = () => {

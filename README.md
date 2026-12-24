@@ -1,7 +1,7 @@
-# claude-code-ui
+# agent-deck
 
-[![npm](https://img.shields.io/npm/v/claude-code-ui)](https://www.npmjs.com/package/claude-code-ui)
-[![license](https://img.shields.io/npm/l/claude-code-ui)](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/LICENSE)
+[![npm](https://img.shields.io/npm/v/agent-deck)](https://www.npmjs.com/package/agent-deck)
+[![license](https://img.shields.io/npm/l/agent-deck)](https://github.com/dxinli/agent-deck/blob/main/LICENSE)
 [![docs](https://img.shields.io/badge/docs-claudecodeui.cuonghuunguyen.app-blue)](https://claudecodeui.cuonghuunguyen.app/)
 
 A web UI for Claude Code. Run, watch and steer many sessions from your browser or phone. A small local daemon runs everything on your own machine: no cloud, no relay, no telemetry. Unofficial; not affiliated with Anthropic.
@@ -9,8 +9,8 @@ A web UI for Claude Code. Run, watch and steer many sessions from your browser o
 **Docs: https://claudecodeui.cuonghuunguyen.app/**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-dark.png">
-  <img alt="claude-code-ui: projects and sessions on the left, a session in the middle, the changes panel on the right" src="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dxinli/agent-deck/main/docs/site/public/screenshots/workspace-dark.png">
+  <img alt="agent-deck: projects and sessions on the left, a session in the middle, the changes panel on the right" src="https://raw.githubusercontent.com/dxinli/agent-deck/main/docs/site/public/screenshots/workspace-light.png">
 </picture>
 
 ## Install
@@ -18,21 +18,21 @@ A web UI for Claude Code. Run, watch and steer many sessions from your browser o
 You need Node.js 22+ and Claude Code logged in (`claude login`; your subscription is used, no API key). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`).
 
 ```sh
-npm install -g claude-code-ui
-claude-ui
+npm install -g agent-deck
+agent-deck
 ```
 
-It prints a pairing link and a QR code. Open the link to use the app. Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux), so you can start it without a terminal.
+It prints a pairing link and a QR code. Open the link to use the app. Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Agent Deck in the Start menu (Windows), Applications (macOS) or the app menu (Linux), so you can start it without a terminal.
 
-Just trying it? `npx claude-code-ui` runs it without installing.
+Just trying it? `npx agent-deck` runs it without installing.
 
 Let your AI assistant do it: paste this into Claude Code (or any agent with a shell):
 
 ```text
-Install claude-code-ui by following https://claudecodeui.cuonghuunguyen.app/install.md
+Install agent-deck by following https://claudecodeui.cuonghuunguyen.app/install.md
 ```
 
-With the daemon running, other terminals can ask it: `claude-ui status`, `claude-ui sessions` (`--json` for scripts), `claude-ui projects`, `claude-ui workers`, and `claude-ui open` to open the app in the installed app or your browser (`--print` prints the pairing link). `claude-ui open <file|folder>` opens a file in the running app, or asks to add a folder as a project. After `claude-ui update`, run `npm i -g claude-code-ui` to get the new launcher with these commands. To use it from your phone, start it with `claude-ui --tailscale`.
+With the daemon running, other terminals can ask it: `agent-deck status`, `agent-deck sessions` (`--json` for scripts), `agent-deck projects`, `agent-deck workers`, and `agent-deck open` to open the app in the installed app or your browser (`--print` prints the pairing link). `agent-deck open <file|folder>` opens a file in the running app, or asks to add a folder as a project. After `agent-deck update`, run `npm i -g agent-deck` to get the new launcher with these commands. To use it from your phone, start it with `agent-deck --tailscale`.
 
 ## What you get
 
@@ -59,15 +59,15 @@ For AI assistants: [install.md](https://claudecodeui.cuonghuunguyen.app/install.
 
 ## FAQ
 
-**Is this a GUI for Claude Code?** Yes: a free, open-source web UI. `npm install -g claude-code-ui`, run `claude-ui`, open the printed link, and use Claude Code in the browser.
+**Is this a GUI for Claude Code?** Yes: a free, open-source web UI. `npm install -g agent-deck`, run `agent-deck`, open the printed link, and use Claude Code in the browser.
 
-**Can I use Claude Code from my phone?** Yes. `claude-ui --tailscale` prints an HTTPS link and QR code that only your devices can open; the app installs on the Home Screen and sends push notifications.
+**Can I use Claude Code from my phone?** Yes. `agent-deck --tailscale` prints an HTTPS link and QR code that only your devices can open; the app installs on the Home Screen and sends push notifications.
 
 **Can I run many Claude Code sessions in parallel?** Yes. Sessions are tabs grouped by project, each can get its own git worktree, and the Focus page shows every session that waits for you.
 
 **Does it need an API key?** No. It uses your Claude subscription (`claude login`).
 
-**Is it the same as CloudCLI / "Claude Code UI" (claudecodeui)?** No, that is a separate project with a similar name. This one is `cuonghuunguyen/claude-code-ui`, npm package `claude-code-ui`, command `claude-ui`. See [How it compares](https://claudecodeui.cuonghuunguyen.app/guide/compare).
+**Is it the same as CloudCLI / "Claude Code UI" (claudecodeui)?** No, that is a separate project with a similar name. This one is `dxinli/agent-deck`, npm package `agent-deck`, command `agent-deck`. See [How it compares](https://claudecodeui.cuonghuunguyen.app/guide/compare).
 
 ## Security in one paragraph
 
@@ -75,8 +75,8 @@ The daemon can run any command on your machine, so treat access to it like shell
 
 ## Contributing
 
-Build from source, project layout, tests and release steps: [CONTRIBUTING.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/CONTRIBUTING.md). Changes: [CHANGELOG.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/CHANGELOG.md).
+Build from source, project layout, tests and release steps: [CONTRIBUTING.md](https://github.com/dxinli/agent-deck/blob/main/CONTRIBUTING.md). Changes: [CHANGELOG.md](https://github.com/dxinli/agent-deck/blob/main/CHANGELOG.md).
 
 ## License
 
-[MIT](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/LICENSE). Bundled third-party licenses: [THIRD_PARTY_NOTICES.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/THIRD_PARTY_NOTICES.md).
+[MIT](https://github.com/dxinli/agent-deck/blob/main/LICENSE). Bundled third-party licenses: [THIRD_PARTY_NOTICES.md](https://github.com/dxinli/agent-deck/blob/main/THIRD_PARTY_NOTICES.md).

@@ -1,6 +1,6 @@
 // Pure, UI-agnostic model for the whole-machine Filesystem page (ADR 0015).
 // It knows nothing about Svelte, sockets or daemon calls: every request is returned as an explicit effect.
-import type { FsReplaceResult, MachineEntry, MachineInfoResult } from "@claude-ui/protocol";
+import type { FsReplaceResult, MachineEntry, MachineInfoResult } from "@agent-deck/protocol";
 
 /** How a Side's Filesystem view is rooted. */
 export type MachineViewKind = "whole-machine" | "single-root" | "roots-list";

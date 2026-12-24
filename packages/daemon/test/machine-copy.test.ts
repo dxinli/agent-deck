@@ -3,7 +3,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { createRouter, createSides, wslSide, type SideProcess } from "../src/sides.ts";
 
 describe("cross-Side Filesystem copy (ADR 0015)", () => {

@@ -1,4 +1,4 @@
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { resolveRepoChoice } from "./repo-choice.ts";
 
 export type { RepoTarget } from "./repo-choice.ts";

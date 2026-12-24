@@ -1,6 +1,6 @@
 # Thao tác Git {#git-operations}
 
-Commit, rollback, tạo nhánh, stash và xử lý xung đột mà không rời claude-code-ui. Các thao tác ghi nằm ở hai nơi: hộp commit của [Thay đổi](changes) và các menu nhánh, menu commit của [Đồ thị Git](git-graph). Chúng tác động lên kho mã đang chọn (xem [Kho mã](changes#repositories)).
+Commit, rollback, tạo nhánh, stash và xử lý xung đột mà không rời agent-deck. Các thao tác ghi nằm ở hai nơi: hộp commit của [Thay đổi](changes) và các menu nhánh, menu commit của [Đồ thị Git](git-graph). Chúng tác động lên kho mã đang chọn (xem [Kho mã](changes#repositories)).
 
 ![Khung Thay đổi với hộp commit](/screenshots/git.png)
 

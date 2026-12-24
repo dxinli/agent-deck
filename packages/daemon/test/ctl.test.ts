@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { transcriptFile } from "../src/transcript-reader.ts";
 import { utimesSync } from "node:fs";
 import { parseCli, type Cli } from "../src/cli.ts";
@@ -137,7 +137,7 @@ describe("client against a real daemon", () => {
       expect(o.opened).toEqual([`http://127.0.0.1:${port}/#token=${token}`]);
       expect(o.out).toContain("in the browser");
       const app = await run(["open"], { openUrl: async () => "app" });
-      expect(app.out).toContain("Opened claude-ui in the app.");
+      expect(app.out).toContain("Opened agent-deck in the app.");
       const p = await run(["open", "--print"]);
       expect(p.out.trim()).toBe(`http://127.0.0.1:${port}/#token=${token}`);
       expect(p.opened).toEqual([]);
@@ -200,7 +200,7 @@ describe("client against a real daemon", () => {
     const noFile = await run(["status", "--token-file", join(empty, "nope")]);
     expect(noFile.code).toBe(3);
     expect(noFile.err).toContain(`token file not found: ${join(empty, "nope")}`);
-    const viaEnv = await run(["status"], { env: { PORT: String(port), CLAUDE_UI_TOKEN_FILE: join(empty, "envnope") } });
+    const viaEnv = await run(["status"], { env: { PORT: String(port), AGENT_DECK_TOKEN_FILE: join(empty, "envnope") } });
     expect(viaEnv.err).toContain(`token file not found: ${join(empty, "envnope")}`);
   });
   it("no daemon: exit 3 not running; --json error on stderr", async () => {
@@ -216,7 +216,7 @@ describe("client against a real daemon", () => {
 describe("opener failure", () => {
   it("runOpener rejects on a non-zero exit and on a missing command, resolves on 0", async () => {
     await expect(runOpener(process.execPath, ["-e", "process.exit(3)"])).rejects.toThrow(/exited with code 3/);
-    await expect(runOpener("claude-ui-no-such-opener", [])).rejects.toThrow();
+    await expect(runOpener("agent-deck-no-such-opener", [])).rejects.toThrow();
     await expect(runOpener(process.execPath, ["-e", "0"])).resolves.toBeUndefined();
   });
   it("open prints an error and exits 1; nothing says Opened", async () => {
@@ -247,7 +247,7 @@ describe("usage error of the real entry point", () => {
     const r = await new Promise<{ code: number; err: string }>((done) => execFile(process.execPath, ["--import", "tsx", main, "bogus"], { env: { ...process.env, XDG_CONFIG_HOME: tmp("cu-xdg-") } }, (e, _o, err) => done({ code: (e as { code?: number } | null)?.code ?? 0, err })));
     expect(r.code).toBe(2);
     expect(r.err).toContain("unknown command 'bogus'");
-    expect(r.err).toContain("claude-ui --help");
+    expect(r.err).toContain("agent-deck --help");
     expect(r.err).not.toContain("exit, code");
     expect(r.err).not.toContain("Commands:");
   });
@@ -343,7 +343,7 @@ describe("updateLiveHub", () => {
     http.close();
     expect(code).toBe(0);
     expect(seen).toEqual(["update.install", "update.restart"]);
-    expect(out.join("")).toBe(`Installed 9.9.9; the running Claude UI (pid ${process.pid}) restarts when 2 session(s) are idle.\n`);
+    expect(out.join("")).toBe(`Installed 9.9.9; the running Agent Deck (pid ${process.pid}) restarts when 2 session(s) are idle.\n`);
   });
   it("no live daemon.json: undefined, nothing asked", async () => {
     expect(await updateLiveHub({ dir: tmp("cu-ulh-"), env: {}, stdout: () => {}, stderr: () => {} })).toBeUndefined();

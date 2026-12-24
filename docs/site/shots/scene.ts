@@ -1,6 +1,6 @@
 // What a docs scene declares. Typed against the protocol, so a wire change breaks `npm run typecheck`.
-import type { Event, ListResult, Part, ServerMessage, SessionListItem, SubscribeResult } from "@claude-ui/protocol";
-import { TIMELINE_EXCLUDED } from "@claude-ui/protocol";
+import type { Event, ListResult, Part, ServerMessage, SessionListItem, SubscribeResult } from "@agent-deck/protocol";
+import { TIMELINE_EXCLUDED } from "@agent-deck/protocol";
 import type { Page } from "@playwright/test";
 
 export type Theme = "light" | "dark";

@@ -1,5 +1,5 @@
 // The suggestion side of the sidebar search (docs/spec.md "Sidebar search"): which filter names and values the `@` list offers. Loaded on the first `@`.
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t, type Key } from "./i18n.ts";
 import { baseName } from "./paths.ts";
 import { FILTER_KEYS, STATUS_VALUES, isKey, same, statusLabel, type FilterKey, type FilterTag } from "./session-filters.ts";

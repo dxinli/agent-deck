@@ -1,27 +1,27 @@
 # Install & first run
 
-claude-code-ui runs a small local server (the **daemon**) on your computer. You open its web page in a browser.
+agent-deck runs a small local server (the **daemon**) on your computer. You open its web page in a browser.
 
 ## What you need
 
 - **Node.js 22** or newer.
-- **Claude Code, logged in.** Run `claude login` once. claude-code-ui uses your Claude subscription. It does not use an API key.
+- **Claude Code, logged in.** Run `claude login` once. agent-deck uses your Claude subscription. It does not use an API key.
 - **Linux and WSL only:** a C++ toolchain, so the terminal panel can build. On Debian or Ubuntu: `sudo apt install build-essential python3`. Windows and macOS need nothing extra.
 
 ## How to start
 
-1. Install it once and start it. The command is `claude-ui`:
+1. Install it once and start it. The command is `agent-deck`:
    ```sh
-   npm install -g claude-code-ui
-   claude-ui
+   npm install -g agent-deck
+   agent-deck
    ```
-   Just trying it? `npx claude-code-ui` runs it without installing.
+   Just trying it? `npx agent-deck` runs it without installing.
 2. The terminal prints a **pairing link** (`http://127.0.0.1:4280/#token=…`) and a QR code.
 3. Open the link in your browser. The token in the link pairs this browser with the daemon.
 4. Click **Open project** and pick a folder. To start from nothing, use **New project…** or **Clone repository…** in the project chip of the New session tab (see [Projects](../features/projects#new-project-and-clone)).
 5. Type a prompt and press <kbd>Enter</kbd>.
 
-Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens claude-ui in the browser when it runs, else starts it in a terminal window. See [Settings › Launcher](../reference/settings#launcher).
+Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Agent Deck in the Start menu (Windows), Applications (macOS) or the app menu (Linux). A click opens agent-deck in the browser when it runs, else starts it in a terminal window. See [Settings › Launcher](../reference/settings#launcher).
 
 A short **guided tour** shows you around the first time. Skip it, or restart it later in **Settings › Help & diagnostics › Guide**.
 

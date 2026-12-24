@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { SpecSummary } from "@claude-ui/protocol";
+import type { SpecSummary } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import SpecPanel from "./spec-panel.svelte";

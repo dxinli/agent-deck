@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { ProjectOverrides } from "@claude-ui/protocol";
+import type { ProjectOverrides } from "@agent-deck/protocol";
 import { commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
 import { createLocalHistory } from "../src/local-history.ts";
 import { parseSettings } from "../src/settings.ts";

@@ -47,7 +47,7 @@ const options = (stateDir: string, conf: string): TuiManagerOptions =>
   });
 
 describe.runIf(run)("the startup reconcile on a real tmux server", () => {
-  it("a live session reconnects with its backfill; kill-server exits it; a stray ccui_* is adopted", async () => {
+  it("a live session reconnects with its backfill; kill-server exits it; a stray adeck_* is adopted", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "tui-tmux-")));
     const conf = join(dir, "tmux.conf");
     const sid = randomUUID();

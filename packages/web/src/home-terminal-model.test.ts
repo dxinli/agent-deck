@@ -3,7 +3,7 @@
 // @module-tag contract
 
 import { describe, expect, it } from "vitest";
-import type { MachineInfoResult, SideInfo, TerminalInfo } from "@claude-ui/protocol";
+import type { MachineInfoResult, SideInfo, TerminalInfo } from "@agent-deck/protocol";
 import {
   activeHomeTerminal,
   canCreateHomeTerminal,

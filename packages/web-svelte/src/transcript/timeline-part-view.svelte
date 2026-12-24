@@ -1,6 +1,6 @@
 <script lang="ts">
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import type { Part } from "@claude-ui/protocol";
+  import type { Part } from "@agent-deck/protocol";
   import { splitUploads } from "@web/mentions.ts";
   import { splitPasted } from "@web/pasted-text.ts";
   import type { SessionView } from "@web/store.ts";

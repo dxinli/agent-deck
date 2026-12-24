@@ -1,5 +1,5 @@
 // Pure status totals and shell counts (no React); status-bar.tsx re-exports them.
-import { isBackgroundShell } from "@claude-ui/protocol";
+import { isBackgroundShell } from "@agent-deck/protocol";
 import { bashShell, inlineTasksOf, isRunningInline, type Shell } from "./shells.ts";
 import { inlineTaskTool } from "./tools.ts";
 import { wholeParts, type SessionView } from "./store.ts";

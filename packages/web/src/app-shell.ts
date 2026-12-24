@@ -1,5 +1,5 @@
 // Pure helpers of the App shell (App.tsx and the Svelte shell share them).
-import type { Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { BLOCK_TEXT } from "./cleanup.ts";
 import { t as tt } from "./i18n.ts";
 import { isPaneRef } from "./pane-ref.ts";
@@ -7,11 +7,11 @@ import { keepsBranch, removeWorktreeText, timeAgo } from "./sessions.ts";
 import { emptySession } from "./store.ts";
 import { FOCUS_TAB, NEW_TAB, tabFromHash } from "./tabs.ts";
 
-export const TERMINAL_KEY = "claude-ui.terminalOpen";
-export const PANEL_HIDDEN_KEY = "claude-ui.sidePanelHidden";
-export const FILE_TREE_HIDDEN_KEY = "claude-ui.fileTreeHidden";
-export const TERMINAL_HEIGHT_KEY = "claude-ui.terminalHeight";
-export const SIDEBAR_WIDTH_KEY = "claude-ui.sidebarWidth";
+export const TERMINAL_KEY = "agent-deck.terminalOpen";
+export const PANEL_HIDDEN_KEY = "agent-deck.sidePanelHidden";
+export const FILE_TREE_HIDDEN_KEY = "agent-deck.fileTreeHidden";
+export const TERMINAL_HEIGHT_KEY = "agent-deck.terminalHeight";
+export const SIDEBAR_WIDTH_KEY = "agent-deck.sidebarWidth";
 
 /** The active tab lives in the URL hash, so a reload reopens it. */
 export const hashTab = () => tabFromHash(location.hash);

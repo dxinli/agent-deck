@@ -3,7 +3,7 @@
 // GH-564: Annotate (git blame gutter) in the Files-tab editor.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { EditorView } from "@codemirror/view";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { createEditorStore } from "@web/editor-store.ts";

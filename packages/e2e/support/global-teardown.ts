@@ -18,11 +18,11 @@ export default function globalTeardown() {
   assertIsolated(run);
   // Only a run that started a daemon (a log exists) can tell where the daemon wrote; a run with zero scenarios started none.
   const started = existsSync(run) && readdirSync(run).some((n) => /^daemon-w\d+\.log$/.test(n));
-  if (started && !existsSync(join(run, "ui-config", "claude-ui", "token"))) {
+  if (started && !existsSync(join(run, "ui-config", "agent-deck", "token"))) {
     throw new Error(`the daemon never wrote its config under ${run}/ui-config: it ran on another config dir`);
   }
   if (started) assertUploadsIsolated(run);
-  console.log(`e2e isolation: ok, nothing of ${run} in the real claude-ui config dirs`);
+  console.log(`e2e isolation: ok, nothing of ${run} in the real agent-deck config dirs`);
   // steps/fixtures.ts leaves a marker when a scenario failed (an attempt that a retry saved counts: the folder is kept for the log).
   const passed = !existsSync(join(run, "failed.marker"));
   if (!passed || process.env.E2E_KEEP) {

@@ -1,6 +1,6 @@
 // The git marks of the file tree (React: the marks effect of file-tree.tsx). Read while the tree is on screen in a git work tree; a failed read or a plain directory shows none.
 // One `git.diff` per readable listed repository (at most 4 in flight over all runs); each reply draws at once, the previous marks of a repository stay until its reply.
-import type { GitDiffResult, GitRepo } from "@claude-ui/protocol";
+import type { GitDiffResult, GitRepo } from "@agent-deck/protocol";
 import { untrack } from "svelte";
 import { gitRows, createLimiter } from "@web/git-changes.ts";
 import { gitMarks, repoMarks, type RepoRead } from "@web/file-tree-model.ts";

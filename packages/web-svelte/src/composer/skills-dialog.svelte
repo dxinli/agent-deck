@@ -4,7 +4,7 @@
   // token cost and state button. Logic and texts in skills.ts.
   import { untrack } from "svelte";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { SkillRow, SkillsResult, SkillsSetStateResult } from "@claude-ui/protocol";
+  import type { SkillRow, SkillsResult, SkillsSetStateResult } from "@agent-deck/protocol";
   import type { Request, RequestError } from "@web/client.ts";
   import { buildRows, nextState, noticeSlow, noticeUnconfirmed } from "@web/skills.ts";
   import { t } from "@/lib/runes/i18n.svelte";

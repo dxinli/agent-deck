@@ -2,7 +2,7 @@
   // Commit section of the Graph's context menu (docs/spec.md "Layout", Graph tab; GH-562): Copy Revision Number, Undo Commit, Revert Commit, Cherry-Pick and
   // Reset Current Branch to Here for the row under the pointer. The daemon computes what is possible and the exact git command (`git.commitMenu`).
   // The commit actions of `hash`: Copy Revision Number, Cherry-Pick, Compare with Local, Compare Before with Local, then Reset (red), Revert, Undo (HEAD's commit only) and Edit Commit Message.
-  import type { GitCommitMenu } from "@claude-ui/protocol";
+  import type { GitCommitMenu } from "@agent-deck/protocol";
   import type { OpReply } from "@web/git-remote-ops.ts";
   import { ofRepo, short7 } from "@web/git-branch-model.ts";
   import { cn } from "@web/lib/utils";

@@ -2,7 +2,7 @@
 // (linux x64/arm64, glibc 2.28+, libstdc++) installs from the same verified parts as a Docker container, read straight from the
 // host's cache through /mnt: no npm, no network, no compile in the distro, nothing copied or assembled.
 import { join } from "node:path";
-import type { SideSetup, SidePhase } from "@claude-ui/protocol";
+import type { SideSetup, SidePhase } from "@agent-deck/protocol";
 import { wslArgs } from "./sides.ts";
 import { execRun, safeKey, type BundleSource, type Exec } from "./docker-side.ts";
 import { ensureParts, installMethodOf, NODE, nodeDirName, markUsed, parseTarget, partsFor, probeFailReason, pruneCache, PTY, sideBuild, TARGET_PROBE, type BundleTarget } from "./side-bundle.ts";
@@ -24,7 +24,7 @@ export async function prepareWslSide(o: {
   distro: string;
   pkgDir: string;
   setup?: SideSetup;
-  /** Use the pinned Node.js although the distro has one (the found one did not start claude-ui). */
+  /** Use the pinned Node.js although the distro has one (the found one did not start agent-deck). */
   pinned?: boolean;
   exec?: Exec;
   onPhase?: (p: SidePhase) => void;

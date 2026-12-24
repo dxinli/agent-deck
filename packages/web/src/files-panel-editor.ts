@@ -9,7 +9,7 @@ import { syntaxStyle } from "./code-theme.ts";
 
 /** Panel width from which the tree sits beside the editor (Tailwind's `@2xl`, the Changes tab's list rule); below it the tree is a drawer. */
 export const TREE_BESIDE_PX = 672;
-export const TREE_WIDTH_KEY = "claude-ui.filesTreeWidth";
+export const TREE_WIDTH_KEY = "agent-deck.filesTreeWidth";
 
 /** Keys the editor owns: handled here, so the app's shortcuts (defaultPrevented) leave them alone. */
 export const editorKeys = ({ onSave, onSend }: { onSave: () => void; onSend?: (state: EditorState) => void }): KeyBinding[] => [

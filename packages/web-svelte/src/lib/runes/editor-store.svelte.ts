@@ -1,5 +1,5 @@
 // Replaces useEditorStore, useEditorSync (editor-store-react.ts). editorSync runs in one mounted view (the Files tab).
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import type { connect, ConnectionStatus } from "@web/client.ts";
 import type { EditorStore } from "@web/editor-store.ts";
 import { isDirty } from "@web/files.ts";

@@ -1,7 +1,7 @@
 // fs.openExternal: a fixed OS command per platform (no shell, except a Windows .cmd editor launcher) for a path the server already checked.
 import { dirname, posix, win32 } from "node:path";
 import { appendFileSync } from "node:fs";
-import type { EditorId } from "@claude-ui/protocol";
+import type { EditorId } from "@agent-deck/protocol";
 import { runOpener } from "./ctl/commands.ts";
 import { shellEnv } from "./terminals.ts";
 import { winQuote } from "./update.ts";
@@ -100,8 +100,8 @@ export function openCommand(platform: NodeJS.Platform, how: Exclude<OpenWith, "c
 }
 
 /** Starts the command detached; rejects when it cannot start or fails. */
-// The user's environment without the daemon's PORT and CLAUDE_UI_* (as terminals); detached on POSIX so a foreground viewer or IDE outlives the daemon's Ctrl+C.
+// The user's environment without the daemon's PORT and AGENT_DECK_* (as terminals); detached on POSIX so a foreground viewer or IDE outlives the daemon's Ctrl+C.
 export const spawnOpen = (c: OpenCommand) => runOpener(c.cmd, c.args, undefined, { verbatim: c.verbatim, ignoreExit: c.ignoreExit, show: c.show, env: shellEnv(), detached: process.platform !== "win32" });
 
-/** CLAUDE_UI_OPEN_LOG (end-to-end tests): records the command as a JSON line instead of starting an app. */
+/** AGENT_DECK_OPEN_LOG (end-to-end tests): records the command as a JSON line instead of starting an app. */
 export const logOpen = (file: string) => async (c: OpenCommand) => void appendFileSync(file, JSON.stringify({ cmd: c.cmd, args: c.args }) + "\n");

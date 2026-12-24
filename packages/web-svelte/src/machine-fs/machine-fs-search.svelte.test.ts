@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
-import type { FsGrepResult, FsReplaceResult, MachineInfoResult, ReplaceFile } from "@claude-ui/protocol";
+import type { FsGrepResult, FsReplaceResult, MachineInfoResult, ReplaceFile } from "@agent-deck/protocol";
 import { translate } from "@web/i18n.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { q, render } from "@/git/dialogs-test-utils.svelte";

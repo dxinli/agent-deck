@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { SkillRow } from "@claude-ui/protocol";
+import type { SkillRow } from "@agent-deck/protocol";
 import { buildRows, lockText, skillMeta, tokenText } from "./skills.ts";
 
 const skill = (name: string, over: Partial<SkillRow> = {}): SkillRow => ({ name, displayName: name, description: `${name} desc`, source: "user", tokens: 100, state: "on", advertised: true, handles: {}, ...over });

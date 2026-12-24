@@ -11,7 +11,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-The tracker is `dxinli/claude-code-ui` (the `origin` remote). There is no upstream remote any more (ADR-0011: the fork is independent, based on `main`). Pass `--repo dxinli/claude-code-ui` when in doubt; `gh repo set-default dxinli/claude-code-ui` pins it for this clone.
+The tracker is `dxinli/agent-deck` (the `origin` remote). There is no upstream remote any more (ADR-0011: the fork is independent, based on `main`). Pass `--repo dxinli/agent-deck` when in doubt; `gh repo set-default dxinli/agent-deck` pins it for this clone.
 
 ## Pull requests as a triage surface
 

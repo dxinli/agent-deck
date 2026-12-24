@@ -14,7 +14,7 @@ const fakeNpm = (version = "0.2.1"): Runner & { calls: string[][] } => {
   const calls: string[][] = [];
   const run = (async (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);
-    const pkg = join(args[args.indexOf("--prefix") + 1]!, "node_modules", "claude-code-ui");
+    const pkg = join(args[args.indexOf("--prefix") + 1]!, "node_modules", "agent-deck");
     mkdirSync(join(pkg, "dist"), { recursive: true });
     writeFileSync(join(pkg, "package.json"), JSON.stringify({ version }));
     writeFileSync(join(pkg, "dist", "cli.js"), "");
@@ -47,10 +47,10 @@ describe("latestNewer", () => {
     expect(await latestNewer("dev", { fetch: f })).toBeUndefined();
     expect(f).not.toHaveBeenCalled();
   });
-  it("asks <registry>/claude-code-ui/latest", async () => {
+  it("asks <registry>/agent-deck/latest", async () => {
     const f = vi.fn(answer({ version: "0.2.1" }));
     await latestNewer("0.2.0", { fetch: f, registry: "http://127.0.0.1:9" });
-    expect(f.mock.calls[0]![0]).toBe("http://127.0.0.1:9/claude-code-ui/latest");
+    expect(f.mock.calls[0]![0]).toBe("http://127.0.0.1:9/agent-deck/latest");
   });
 });
 
@@ -59,7 +59,7 @@ describe("installVersion", () => {
     const d = dir();
     const run = fakeNpm();
     await installVersion(d, "0.2.1", { run });
-    expect(run.calls[0]).toEqual(["npm", "install", "--prefix", join(d, "0.2.1.partial"), "--omit=dev", "--no-save", "--no-fund", "--no-audit", "--loglevel=error", "--registry", "https://registry.npmjs.org", "claude-code-ui@0.2.1"]);
+    expect(run.calls[0]).toEqual(["npm", "install", "--prefix", join(d, "0.2.1.partial"), "--omit=dev", "--no-save", "--no-fund", "--no-audit", "--loglevel=error", "--registry", "https://registry.npmjs.org", "agent-deck@0.2.1"]);
     expect(readdirSync(d)).toEqual(["0.2.1"]);
     expect(installedVersions(d)).toEqual(["0.2.1"]);
     await installVersion(d, "0.2.1", { run });
@@ -91,7 +91,7 @@ describe("parseRegistry", () => {
     expect(parseRegistry("http://127.0.0.1:41739")).toBe("http://127.0.0.1:41739");
     expect(parseRegistry("http://localhost:4873")).toBe("http://localhost:4873");
     expect(parseRegistry("http://[::1]:4873")).toBe("http://[::1]:4873");
-    for (const bad of ["http://npm.example.com", "ftp://x", "https://x/a b", 'https://x/"&calc', "https://x/%PATH%", "not a url"]) expect(() => parseRegistry(bad)).toThrow("CLAUDE_UI_UPDATE_REGISTRY");
+    for (const bad of ["http://npm.example.com", "ftp://x", "https://x/a b", 'https://x/"&calc', "https://x/%PATH%", "not a url"]) expect(() => parseRegistry(bad)).toThrow("AGENT_DECK_UPDATE_REGISTRY");
   });
 });
 
@@ -287,7 +287,7 @@ describe("winQuote", () => {
   it("wraps in double quotes and doubles trailing backslashes so they cannot escape the closing quote", () => {
     expect(winQuote("--loglevel=error")).toBe('"--loglevel=error"');
     expect(winQuote("C:\\a b\\c")).toBe('"C:\\a b\\c"');
-    expect(winQuote("C:\\claude-ui\\")).toBe('"C:\\claude-ui\\\\"');
+    expect(winQuote("C:\\agent-deck\\")).toBe('"C:\\agent-deck\\\\"');
     expect(winQuote("C:\\x\\\\")).toBe('"C:\\x\\\\\\\\"');
   });
   it.skipIf(process.platform !== "win32")("npm pack of a folder path with a trailing backslash works through runCommand", async () => {

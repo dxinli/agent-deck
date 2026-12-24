@@ -2,7 +2,7 @@
 // @module-tag regression
 // Ported from packages/web/src/media.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import { omittedImage } from "@claude-ui/protocol";
+import { omittedImage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ImageStrip from "@/transcript/images.svelte";
 import { loadMedia, restoreImages } from "@web/media.ts";

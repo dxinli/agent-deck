@@ -1,6 +1,6 @@
 // Custom names and icons of projects and sides (GH-515): the daemon's `labels` setting, kept in one module store so
 // `projectName` (used by every caller) and the avatars follow a change without props.
-import type { Label, Settings, SettingsResult } from "@claude-ui/protocol";
+import type { Label, Settings, SettingsResult } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 
 type Labels = Settings["labels"];

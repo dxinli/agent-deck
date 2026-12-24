@@ -193,10 +193,10 @@ describe("uploads", () => {
 });
 
 describe("defaultUploadsDir", () => {
-  it("is %LOCALAPPDATA%\\claude-ui\\uploads on Windows, else under the config dir", () => {
-    expect(defaultUploadsDir({ LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local", APPDATA: "C:\\R" }, "win32")).toBe(win32.join("C:\\Users\\me\\AppData\\Local", "claude-ui", "uploads"));
+  it("is %LOCALAPPDATA%\\agent-deck\\uploads on Windows, else under the config dir", () => {
+    expect(defaultUploadsDir({ LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local", APPDATA: "C:\\R" }, "win32")).toBe(win32.join("C:\\Users\\me\\AppData\\Local", "agent-deck", "uploads"));
     const env = { APPDATA: "C:\\R", XDG_CONFIG_HOME: undefined };
     expect(defaultUploadsDir(env, "win32", configDir(env, "win32", () => false))).toBe(join(configDir(env, "win32", () => false), "uploads"));
-    expect(defaultUploadsDir({ XDG_CONFIG_HOME: "/x/cfg" }, "linux")).toBe(join("/x/cfg", "claude-ui", "uploads"));
+    expect(defaultUploadsDir({ XDG_CONFIG_HOME: "/x/cfg" }, "linux")).toBe(join("/x/cfg", "agent-deck", "uploads"));
   });
 });

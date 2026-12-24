@@ -1,5 +1,5 @@
 // Pure helpers of the update notice and Settings > About, shared by the React and Svelte clients.
-import type { UpdateState } from "@claude-ui/protocol";
+import type { UpdateState } from "@agent-deck/protocol";
 import type { Request, RequestError } from "./client.ts";
 import { t } from "./i18n.ts";
 

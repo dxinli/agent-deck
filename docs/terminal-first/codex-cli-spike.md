@@ -171,7 +171,7 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 ## 6. 版本基线与负向/意外发现
 
 - 基线：`codex --version` → `codex-cli 0.179.0`；`codex features list | grep hooks` → `hooks stable true`。隔离 home 未写 `[features] hooks=true` 也能用；`multi_agent_v2 stable false`（默认关闭），旧 `multi_agent deprecated true` 且 `spawn_agent` 实际可用（child `multi_agent_version:"v1"`）。更低版本的下限未验证（旧事实来自 0.176.0-alpha.10），适配器版本检查建议以 `>= 0.179.0` 为基线并解析 `codex-cli <semver>`，必要时再校验 `hooks` stage。
-- 0.179 新增后台 shared daemon、app-server、SQLite state/threads、rollout 压缩/迁移等；本调查全部加 `--no-daemon`。**已核对**（2026-12-22，隔离 `CODEX_HOME`）：`codex --no-daemon --help` 明确列出 `--no-daemon  Run without the shared background server, even if it is already running`，`codex --no-daemon --version` 输出 `codex-cli 0.179.0`；启动参数测试覆盖新建/resume。**仍未验证（owner 手工）**：完整 claude-ui 下并发多个真实 Codex Session（各自创建、重启、resume）时的锁/rollout 无争用行为；共享 daemon 自身的影响未在本机多会话实测，生产启动固定 `--no-daemon` 规避。
+- 0.179 新增后台 shared daemon、app-server、SQLite state/threads、rollout 压缩/迁移等；本调查全部加 `--no-daemon`。**已核对**（2026-12-22，隔离 `CODEX_HOME`）：`codex --no-daemon --help` 明确列出 `--no-daemon  Run without the shared background server, even if it is already running`，`codex --no-daemon --version` 输出 `codex-cli 0.179.0`；启动参数测试覆盖新建/resume。**仍未验证（owner 手工）**：完整 agent-deck 下并发多个真实 Codex Session（各自创建、重启、resume）时的锁/rollout 无争用行为；共享 daemon 自身的影响未在本机多会话实测，生产启动固定 `--no-daemon` 规避。
 - 需要调整后续范围的点：① 零侵入 hooks 注入不成立，先定注入策略；② 无 `Notification`/HTTP hook；③ 新会话 ID 启动期只在锁文件名、`SessionStart` 在首 prompt、`/clear` 换 ID；④ 权限请求无 rollout 持久化/无答复 hook；⑤ 子代理 child rollout 混在 sessions 目录且 `session_meta.session_id` 指向父，扫描/外部列表必须过滤；⑥ rollout 格式/存储正在演进（paginated、压缩、迁移），reader 要按 0.179.0 fixture 容错并用隔离真实会话录制 fixtures。
 
 ## 7. 图片粘贴/拖放验证（GH-73）
@@ -183,10 +183,10 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 - **多个图片**：依次输入两个路径（各自带尾随空格）得到 `[Image #1] [Image #2]`。注意 Codex 的 marker 编号按单条 prompt 从 `#1` 开始（两次独立提交的单图 prompt 都记录 `[Image #1]`），rollout 里不同 turn 复用同一编号；`tui.image` 已增加可选 `occurrence`（0-based，按对话回合顺序）并由终端 marker 在缓冲区中的同号出现次序解析，daemon 单测覆盖两回合复用 `#1` 的区分，缺省仍取最新以兼容旧客户端。
 - **非图片**：普通文本文件路径及内容是文本的伪装 `.png` 都保持文本输入，不出现 marker；适配器在写入终端前校验扩展名与 PNG/JPEG/GIF/WebP 文件头，失败返回 `image_unsupported` 且不写终端（prompt 文本不变）。
 - **预览**：对探测会话的真实 rollout 调用共享 `findCodexPromptImage(file, 1, ["/tmp"])` 返回 `{ path: "/tmp/codex-clipboard-…png", root: "/tmp" }`。rollout 尚未写入（未提交的输入行 marker）时原来无映射；现行实现由 daemon `attachImage` 暂存本次 prompt 的上传图（按 `[Image #N]` 顺序，提交 hook 或 rollout stamp 变化时清空），`tui.image` 在 Session uploads 内校验后返回预览，非法/缺失时仍为 `not_found`，UI 不显示预览也不报错。
-- **未验证（owner 手工）**：真实浏览器拖放/粘贴事件到完整 claude-ui daemon（含 `fs.upload` → `tui.imagePaste` 全链路与悬停缩略图）、真实模型回复（mock API 只验证到 rollout/请求 payload）。Web 端 drop 与 paste 共用同一 `fs.upload` + `tui.imagePaste` 路径（且都受 Session 上传目录 allowlist 限制），组件测试覆盖 paste 与 drop 两种事件。
+- **未验证（owner 手工）**：真实浏览器拖放/粘贴事件到完整 agent-deck daemon（含 `fs.upload` → `tui.imagePaste` 全链路与悬停缩略图）、真实模型回复（mock API 只验证到 rollout/请求 payload）。Web 端 drop 与 paste 共用同一 `fs.upload` + `tui.imagePaste` 路径（且都受 Session 上传目录 allowlist 限制），组件测试覆盖 paste 与 drop 两种事件。
 ## 8. 手工验证状态（spec GH-70 follow-ups，2026-12-22）
 
-> 环境：`codex-cli 0.179.0`，所有探测使用隔离 `CODEX_HOME=/tmp/...`（不读写 `~/.codex`），无真实凭据；未启动真实 claude-ui 浏览器会话的项明确列在右列。
+> 环境：`codex-cli 0.179.0`，所有探测使用隔离 `CODEX_HOME=/tmp/...`（不读写 `~/.codex`），无真实凭据；未启动真实 agent-deck 浏览器会话的项明确列在右列。
 > 说明：自动化测试一律不启动真实 CLI（C11）；下表左列是本次实际对真实 `codex` 二进制/隔离 home 的核对结果，右列是仍需 owner 用真实账号/浏览器/交互完成的手工验收。
 
 | 项目 | 已核对（真实 0.179.0 / 隔离 CODEX_HOME / mock 或 CLI 帮助） | 仍需 owner 手工 |
@@ -196,7 +196,7 @@ FREE   # 陈旧文件仍在，/proc/locks 无该项
 | API-key 账号 Test / ephemeral exec（GH-77） | 隔离 home 执行 `codex exec --ephemeral --sandbox read-only --color never --skip-git-repo-check --ignore-user-config -`：无 key 时退出码 1 并报 `Not logged in. Run codex login or set CODEX_API_KEY.`；带假 `CODEX_API_KEY` 时启动但本环境访问模型端点超时，未生成 `sessions/` rollout；确认一次性执行不落持久 session/rollout。成功回复路径由 fake one-shot runner 测试覆盖。 | 用真实 Codex API key（或可用 mock provider）在 Settings 点 Test 看到成功回复，以及无效 key 的拒绝反馈。 |
 | 插件安装/启停/更新（GH-75） | 隔离 home 建本地 `.claude-plugin/marketplace.json` 后：`codex plugin marketplace add <dir>`、`codex plugin add sample@debug` 成功，`config.toml` 写入 `[plugins."sample@debug"] enabled = true`；`plugin list --json --available` 会反映 `enabled = true/false`；移除该表后插件显示为未安装（说明启停表由 Codex 持久化，缺表时只为已列出的已安装插件插入）。远程 marketplace 升级未联网实测；Update 的升级命令/错误分类由 fake runner 测试覆盖。 | 真实远程 Git marketplace 安装、启用/禁用开关往返、Update 升级与失败反馈；确认对话框在真实 Codex 项目显示用户级说明。 |
 | 压缩 `.jsonl.zst` rollout 回放（GH-80） | 自动化测试用真实 zstd 压缩 fixture 覆盖拼接 frame、字节/行上限、截断与损坏降级；真实 Codex 0.179 默认未开启 rollout 压缩，本次未让 Codex 产出 `.zst` 文件。 | 若真实 Codex 启用压缩/迁移，用其实际 `.jsonl.zst` rollout 打开 Transcript 与上下文仪表复核。 |
-| Hook trust 提示（GH-83） | spike §1 与 §5 的真实 0.179 会话已观察到首次/变更 hook 的阻塞式 "Hooks need review" 提示和信任后 `hooks.state` 写入；信任状态只读解析、提示出现/清除由单元与组件测试覆盖。 | 在完整 claude-ui 中用真实 Codex Session 看到提示、在 TUI 信任 hooks 后提示自动消失且侧栏恢复。 |
-| `--no-daemon` 基线（GH-82） | 见 §6：0.179 帮助与 `--no-daemon --version`、spike 全部探测与 launch-command 测试均已使用该参数。 | 完整 claude-ui 中并发两个真实 Codex Session 的创建/重启/resume，确认无锁/rollout 争用。 |
+| Hook trust 提示（GH-83） | spike §1 与 §5 的真实 0.179 会话已观察到首次/变更 hook 的阻塞式 "Hooks need review" 提示和信任后 `hooks.state` 写入；信任状态只读解析、提示出现/清除由单元与组件测试覆盖。 | 在完整 agent-deck 中用真实 Codex Session 看到提示、在 TUI 信任 hooks 后提示自动消失且侧栏恢复。 |
+| `--no-daemon` 基线（GH-82） | 见 §6：0.179 帮助与 `--no-daemon --version`、spike 全部探测与 launch-command 测试均已使用该参数。 | 完整 agent-deck 中并发两个真实 Codex Session 的创建/重启/resume，确认无锁/rollout 争用。 |
 | 粘贴路径与 `/new`（GH-73/GH-81） | §7 的真实 0.179 + 本地 mock Responses provider 实测确认路径输入附加图片、rollout wrapper/`codex-clipboard-*` 与预览解析；§5 的 mock provider + tmux 实测确认 `/new` 新锁/新 rollout/`SessionStart.source:"startup"`；两回合复用 `#1` 的 occurrence 消歧由 daemon 测试覆盖。 | 真实浏览器拖放/粘贴到完整 daemon（同一上传+attach 路径，组件测试已覆盖事件）、真实账号多回合图片悬停预览、`/new` 后在真实 TUI 中继续对话与刷新。 |
 | Claude Sessions 不受影响 | 自动化测试覆盖 Claude 不发 `tui.context`、图片粘贴仍走原有路径输入、登录终端仍发送 legacy `login: true`、配置/技能对话框行为不变。 | 如需，随真实 Claude 会话做一次回归冒烟。 |

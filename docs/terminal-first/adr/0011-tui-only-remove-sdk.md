@@ -6,7 +6,7 @@
 
 ## 背景
 
-上游 `claude-code-ui` 的会话引擎、协议和 UI 围绕 Claude Agent SDK 与 OpenCode Engine 构建；本 fork 原先保留 SDK 会话作为兼容模式（ADR-0006），并承诺改动隔离、每月 rebase（ADR-0004/0010）。
+上游 `agent-deck` 的会话引擎、协议和 UI 围绕 Claude Agent SDK 与 OpenCode Engine 构建；本 fork 原先保留 SDK 会话作为兼容模式（ADR-0006），并承诺改动隔离、每月 rebase（ADR-0004/0010）。
 
 实际使用中 TUI 是唯一需要的形态：
 
@@ -26,7 +26,7 @@
    - 没有 TUI 记录的 transcript（包括以前 SDK 产生的）一律作为**外部终端对话**行出现在唯一会话列表：只读、可查看 transcript/图片；未被活跃 CLI 持有时可 **Continue in TUI** 接管；不能 rename/delete/restart/close。
 5. **协议按 TUI-only 清理**（字段可变）：删除 `mode: "sdk" | "tui"`、`engine`、`model`、`permissionMode`、`effort`、`permissionModes`、`agent`、`capabilities`、`linkedSessionId`、`coordinator*`、`archived`，`tuiState` 并入统一状态 `running/needs_input/idle/exited`，`externalTui` 更名为 `external`；保留 `cliSessionId`、`title`、`lastActivity`、`transcript`、`terminalId`。删除 `tui.handoff`、`session.rename/delete/archive` 与全部 SDK 专属消息/事件；唯一列表由图 `session.list` 提供；只读 Transcript 渲染继续用 `Part` 模型与 `tui.transcript`。
 6. **自写 transcript 读取层**：新增只读本地模块替代 SDK 的 `listSessions` / `getSessionInfo` / `getSessionMessages` / `listSubagents` / `getSubagentMessages`，覆盖列表扫描（head/tail 元数据、增量 patch）、主链拼接、锚点分页、子代理 `subagents/agent-*.jsonl`、图片引用、`resumeTarget`/外部行探测；不做 rename/delete/fork/tag/archive 写操作；删除 `session-scan` 的 SDK worker。
-7. **Claude CLI 来源**：从 `PATH` 解析 `claude`（保留 `CLAUDE_UI_CLAUDE_BIN` 覆盖）；版本显示/更新使用该二进制；找不到时报 `claude_missing`；不再通过 SDK 平台包内置 CLI。
+7. **Claude CLI 来源**：从 `PATH` 解析 `claude`（保留 `AGENT_DECK_CLAUDE_BIN` 覆盖）；版本显示/更新使用该二进制；找不到时报 `claude_missing`；不再通过 SDK 平台包内置 CLI。
 8. **外围功能**：
    - Git commit message 生成保留，改为一次性 `claude -p` 调用；保留 `commitMessageInstruction`（全局+项目）与 `commitMessageModel`（默认 haiku）；删除 Engine 选择器、OpenCode model、warm 开关/进程；取消时 abort 子进程；
    - Claude 账号切换保留：TUI 启动时向 tmux 注入对应凭据环境变量；

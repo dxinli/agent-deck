@@ -1,5 +1,5 @@
 // WSL distros (Windows), running Linux Docker containers and SSH hosts (docs/spec.md "Sides", ADR 0009): the Hub also serves each of them
-// through the Hub of that machine: `claude-ui side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
+// through the Hub of that machine: `agent-deck side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.
 // Frames are JSON lines. hub -> side: {c, o} opens virtual connection c, {c, m} a client message, {c, x} closes it.
@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { perf, type PerfSpanHandle } from "./perf.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { CHUNK_BYTES, LOCAL_SIDE, NODE_MIN, NODE_MIN_MAJOR, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type ClientMessage, type FsChunkResult, type FsWalkResult, type MachineInfo, type PushPayload, type ServerMessage, type SettingsResult, type Settings, type SideCheck, type SideCheckFacts, type SideCheckReason, type SshAddResult, type DockerState, type SideInfo, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import type { BundleSource, Exec } from "./docker-side.ts";
 import type { GitRunOptions, GitRunOutput, GitRunner } from "./git-runner.ts";
 import { SideGone } from "./wsl-git.ts";
@@ -50,13 +50,13 @@ export function parseDistros(out: Buffer) {
 
 /** What a row says when the Hub there cannot work with this one: which side is older decides the way out. */
 export function mismatchMessage(label: string, m: NonNullable<SideInfo["mismatch"]>) {
-  return m.remoteOlder ? `${label} runs Claude UI ${m.remote}, this is ${m.local}: they cannot work together. Update it there; it attaches by itself afterwards.` : `${label} runs Claude UI ${m.remote}, newer than this ${m.local}: they cannot work together. Update this Claude UI.`;
+  return m.remoteOlder ? `${label} runs Agent Deck ${m.remote}, this is ${m.local}: they cannot work together. Update it there; it attaches by itself afterwards.` : `${label} runs Agent Deck ${m.remote}, newer than this ${m.local}: they cannot work together. Update this Agent Deck.`;
 }
 
 /** Appended to a failed Docker start that installed with npm: why the bundle was not used. */
-const fallbackNote = (s: { id: string; fallback?: string }) => (s.fallback ? `\nclaude-ui used npm in the ${NOUN[kindOf(s.id) ?? "wsl"]} because ${s.fallback}.` : "");
+const fallbackNote = (s: { id: string; fallback?: string }) => (s.fallback ? `\nagent-deck used npm in the ${NOUN[kindOf(s.id) ?? "wsl"]} because ${s.fallback}.` : "");
 
-/** A side started with the hub ("Start with Claude UI"): `key`: the claude-ui build it last ran; `update: false`: no automatic update. */
+/** A side started with the hub ("Start with Agent Deck"): `key`: the agent-deck build it last ran; `update: false`: no automatic update. */
 export type SavedSide = { id: string; key?: string; update?: false };
 /** sides.json: `{sides: [...]}`, or a legacy array of IDs (entries without a key). Anything else reads as none. */
 export function parseSaved(raw: unknown): SavedSide[] {
@@ -78,7 +78,7 @@ export const dockerSide = (name: string) => sideTarget("docker", name);
 const kindName = (id: string) => ({ docker: "Docker", ssh: "SSH", wsl: "WSL" })[kindOf(id) ?? "wsl"];
 const isDocker = (id: string) => kindOf(id) === "docker";
 
-/** Setup errors the side's start script reports as `CLAUDE_UI_SETUP <code> <detail>`. */
+/** Setup errors the side's start script reports as `AGENT_DECK_SETUP <code> <detail>`. */
 export function setupMessage(code: string, detail: string, side: string, kind: boolean | "host" = false) {
   const host = kind === "host";
   const docker = kind === true;
@@ -86,23 +86,23 @@ export function setupMessage(code: string, detail: string, side: string, kind: b
     case "npm_missing":
       return `npm is not installed on ${side}. Install Node.js with npm there (e.g. nvm install ${NODE_MIN_MAJOR}), then retry.`;
     case "home_not_writable":
-      return `${side} has no writable home folder: claude-ui is installed in $HOME/.local/share/claude-ui. Make the home folder writable there, then retry.`;
+      return `${side} has no writable home folder: agent-deck is installed in $HOME/.local/share/agent-deck. Make the home folder writable there, then retry.`;
     case "node_missing":
       return host ? `Node.js ${NODE_MIN} or newer is not installed on ${side}. Install it there (e.g. nvm install ${NODE_MIN_MAJOR}), then retry.` : docker ? `Node.js ${NODE_MIN} or newer is not installed in ${side}. Use an image with Node.js ${NODE_MIN_MAJOR}+ (e.g. node:${NODE_MIN_MAJOR}) or install it in the container, then retry.` : `Node.js ${NODE_MIN} or newer is not installed in ${side}. Install it there (e.g. nvm install ${NODE_MIN_MAJOR}), then retry.`;
     case "node_changed":
-      return `The Node.js in ${side} changed while it started. Retry: claude-ui then brings its own Node.js.`;
+      return `The Node.js in ${side} changed while it started. Retry: agent-deck then brings its own Node.js.`;
     case "node_old":
       return docker ? `Node.js ${detail} in ${side} is too old: ${NODE_MIN} or newer is needed. Use an image with Node.js ${NODE_MIN_MAJOR}+ (e.g. node:${NODE_MIN_MAJOR}), then retry.` : `Node.js ${detail} in ${side} is too old: ${NODE_MIN} or newer is needed. Update it there (e.g. nvm install ${NODE_MIN_MAJOR}), then retry.`;
     case "build_tools_missing":
       return `${side} needs make, python3 and g++ to build the terminal support (node-pty). Install them there (Debian/Ubuntu: apt-get install -y make python3 g++; Alpine: apk add make python3 g++), then retry.`;
     case "no_daemon":
-      return `No Claude UI runs in ${side} (its Grace period ran out). Open it again to start one; sessions resume from their transcripts.`;
+      return `No Agent Deck runs in ${side} (its Grace period ran out). Open it again to start one; sessions resume from their transcripts.`;
     case "not_installed":
-      return `claude-ui is not installed in ${side} yet. Install it first.`;
+      return `agent-deck is not installed in ${side} yet. Install it first.`;
     case "unpack_tools_missing":
-      return `${side} needs ${detail.trim() ? detail.trim().split(/\s+/).join(" and ") : "tar and gzip"} to unpack claude-ui. Install ${detail.trim().includes(" ") ? "them" : "it"} ${host ? "on the host" : `in the ${docker ? "container" : "distro"}`} (Debian or Ubuntu: apt-get install -y tar gzip), then retry.`;
+      return `${side} needs ${detail.trim() ? detail.trim().split(/\s+/).join(" and ") : "tar and gzip"} to unpack agent-deck. Install ${detail.trim().includes(" ") ? "them" : "it"} ${host ? "on the host" : `in the ${docker ? "container" : "distro"}`} (Debian or Ubuntu: apt-get install -y tar gzip), then retry.`;
     case "install_failed":
-      return `Installing claude-ui in ${side} failed. Check its network and npm, then retry.${detail ? `\n${detail}` : ""}`;
+      return `Installing agent-deck in ${side} failed. Check its network and npm, then retry.${detail ? `\n${detail}` : ""}`;
     default:
       return `${side} could not start (${code}${detail ? ` ${detail}` : ""}).`;
   }
@@ -110,7 +110,7 @@ export function setupMessage(code: string, detail: string, side: string, kind: b
 
 /**
  * Shell script run in the side: POSIX sh in a container (the image's environment; nvm sourced when present), bash -lic in a WSL
- * distro (nvm and PATH from .bashrc). Checks the Node.js of `engines.node`, then installs this claude-ui's package once per
+ * distro (nvm and PATH from .bashrc). Checks the Node.js of `engines.node`, then installs this agent-deck's package once per
  * `key` (version and build), so no registry or unpublished version matters. wsl: `source` is the Windows package folder (read
  * through /mnt; npm packs it); docker: `source` is the tarball's path in the container. Then runs it.
  */
@@ -135,15 +135,15 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
   if (!docker && bundle?.host && !never) return wslBundleScript(key, mode, bundle, bundle.host, runArgs);
   const src = shq(source);
   return [
-    "say() { printf 'CLAUDE_UI_SETUP %s\\n' \"$*\"; exit 3; }",
+    "say() { printf 'AGENT_DECK_SETUP %s\\n' \"$*\"; exit 3; }",
     ...(docker ? [NVM_LINE] : []),
     USABLE_NODE_FN,
-    'root="$HOME/.local/share/claude-ui/side"',
+    'root="$HOME/.local/share/agent-deck/side"',
     ...(host && !never ? [HOME_CHECK] : []),
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
-    'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
+    'cli="$dir/node_modules/agent-deck/dist/cli.js"',
     // A reattach installs nothing: it bridges from this build's install when there is one, else from the one a running attach-started Hub records in `.live`.
-    ...(runArgs === attachArgs(true) ? ['[ -f "$cli" ] || { live=$(cat "$root/.live" 2>/dev/null); [ -n "$live" ] && [ -f "$live/node_modules/claude-code-ui/dist/cli.js" ] || say no_daemon; dir="$live"; cli="$dir/node_modules/claude-code-ui/dist/cli.js"; }'] : []),
+    ...(runArgs === attachArgs(true) ? ['[ -f "$cli" ] || { live=$(cat "$root/.live" 2>/dev/null); [ -n "$live" ] && [ -f "$live/node_modules/agent-deck/dist/cli.js" ] || say no_daemon; dir="$live"; cli="$dir/node_modules/agent-deck/dist/cli.js"; }'] : []),
     // A bundle install of this build carries its own Node.js; running it needs none in the container or distro (force reinstalls with npm: it does).
     ...(mode !== "force" ? ['if [ -x "$dir/node/bin/node" ] && [ -f "$cli" ]; then :; else'] : []),
     // The side runs on the real binary of the found node (`$n`), never on a shim.
@@ -155,9 +155,9 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
       : [
     mode === "force" ? "if true; then" : 'if [ ! -f "$cli" ]; then',
     docker
-      ? `  [ -f "$src" ] || say install_failed "the claude-ui package was not copied in"`
-      : `  src=$(wslpath -u ${src}) && [ -f "$src/dist/cli.js" ] || say install_failed "the Windows claude-ui package was not found"`,
-    "  printf 'CLAUDE_UI_PHASE %s\\n' installing",
+      ? `  [ -f "$src" ] || say install_failed "the agent-deck package was not copied in"`
+      : `  src=$(wslpath -u ${src}) && [ -f "$src/dist/cli.js" ] || say install_failed "the Windows agent-deck package was not found"`,
+    "  printf 'AGENT_DECK_PHASE %s\\n' installing",
     ...(host ? ["  command -v npm >/dev/null 2>&1 || say npm_missing"] : []),
     // node-pty has no Linux prebuilds: npm install compiles it.
     "  { command -v make && command -v python3 && { command -v g++ || command -v c++; }; } >/dev/null 2>&1 || say build_tools_missing",
@@ -175,9 +175,9 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
     "    done",
     "  fi",
     `  out=$({ [ -z "$nd" ] || export npm_config_nodedir="$nd"; npm install --prefix "$new" ${docker ? "" : "--install-links "}--omit=dev --no-save --no-fund --no-audit --loglevel=error "$src" 2>&1 >/dev/null; }) || { rm -rf "$new"; say install_failed "$(printf '%s' "$out" | tail -n 3 | tr '\\n' ' ')"; }`,
-    '  [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] || { rm -rf "$new"; say install_failed "the package has no dist/cli.js"; }',
+    '  [ -f "$new/node_modules/agent-deck/dist/cli.js" ] || { rm -rf "$new"; say install_failed "the package has no dist/cli.js"; }',
     // The new install must run (node exits non-zero on a missing or unloadable dependency) before it replaces the old one.
-    '  node "$new/node_modules/claude-code-ui/dist/cli.js" --version >/dev/null 2>&1 || { rm -rf "$new"; say install_failed "the new install does not start"; }',
+    '  node "$new/node_modules/agent-deck/dist/cli.js" --version >/dev/null 2>&1 || { rm -rf "$new"; say install_failed "the new install does not start"; }',
     // Swap: mv onto an existing folder would move into it, so the old one moves aside first (put back if the new one cannot move in).
     '  if [ -e "$dir" ]; then mv "$dir" "$old" || { rm -rf "$new"; say install_failed "the old install could not be moved aside"; }; fi',
     '  mv "$new" "$dir" || { rm -rf "$dir" "$new"; [ -e "$old" ] && mv "$old" "$dir"; say install_failed "the new install could not be moved in"; }',
@@ -209,14 +209,14 @@ const HOME_CHECK = 'mkdir -p "$root" 2>/dev/null && [ -w "$root" ] || say home_n
 /** The cli arguments of a Side's run: the bridge between the stdio of the launching process and the attach socket of the Hub there; `--start` starts a Hub when none runs (a launch; a reattach never does). */
 export const attachArgs = (attachOnly: boolean) => (attachOnly ? "side --attach" : "side --attach --start");
 const runDocker = (args: string) => [
-  '[ -n "$CLAUDE_UI_ROOTS" ] || case "$PWD" in /|"$HOME"|"$HOME"/*) export CLAUDE_UI_ROOTS="$HOME" ;; *) export CLAUDE_UI_ROOTS="$HOME:$PWD" ;; esac',
-  "printf 'CLAUDE_UI_PHASE %s\\n' starting",
+  '[ -n "$AGENT_DECK_ROOTS" ] || case "$PWD" in /|"$HOME"|"$HOME"/*) export AGENT_DECK_ROOTS="$HOME" ;; *) export AGENT_DECK_ROOTS="$HOME:$PWD" ;; esac',
+  "printf 'AGENT_DECK_PHASE %s\\n' starting",
   `if [ -x "$dir/node/bin/node" ]; then exec "$dir/node/bin/node" "$cli" ${args}; fi`,
   `exec "\${n:-node}" "$cli" ${args}`,
 ];
 
 /** WSL: the bridge runs on its own Node.js when the install carries one (a bundle install), else on the distro's. */
-const runWsl = (args: string) => ["printf 'CLAUDE_UI_PHASE %s\\n' starting", `if [ -x "$dir/node/bin/node" ]; then exec "$dir/node/bin/node" "$cli" ${args}; fi`, `exec "\${n:-node}" "$cli" ${args}`];
+const runWsl = (args: string) => ["printf 'AGENT_DECK_PHASE %s\\n' starting", `if [ -x "$dir/node/bin/node" ]; then exec "$dir/node/bin/node" "$cli" ${args}; fi`, `exec "\${n:-node}" "$cli" ${args}`];
 
 /** The unpack of the four parts found in `parts` (a folder: the unpacked Docker tar, or the host cache read by a WSL distro) into `$new`. */
 function unpackLines(parts: string, withNode: boolean) {
@@ -232,11 +232,11 @@ function unpackLines(parts: string, withNode: boolean) {
 /** The common end of a bundle install: complete? starts on its own Node.js? then swap it in and sweep the other installs. `before`: lines run on `$new` first. */
 function finishLines(found: boolean, before: string[] = []) {
   return [
-    '  [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] || fail "the bundle is incomplete"',
+    '  [ -f "$new/node_modules/agent-deck/dist/cli.js" ] || fail "the bundle is incomplete"',
     ...before,
     // The new install must run on its Node.js `$nb` (a missing library or a node-pty that does not load shows here) before it replaces the old one.
     // It must print a version, not only exit 0. A found Node.js that fails here is not the end: the hub starts again with its own (`node_unusable`).
-    `  ver "$nb" "$new/node_modules/claude-code-ui/dist/cli.js" || { e=$("$nb" "$new/node_modules/claude-code-ui/dist/cli.js" --version 2>&1 | tail -n 2 | tr '\\n' ' '); ${found ? 'rm -rf "$new"; rm -f "$src"; say node_unusable "$e"' : 'fail "the new install does not start: $e"'}; }`,
+    `  ver "$nb" "$new/node_modules/agent-deck/dist/cli.js" || { e=$("$nb" "$new/node_modules/agent-deck/dist/cli.js" --version 2>&1 | tail -n 2 | tr '\\n' ' '); ${found ? 'rm -rf "$new"; rm -f "$src"; say node_unusable "$e"' : 'fail "the new install does not start: $e"'}; }`,
     '  if [ -e "$dir" ]; then mv "$dir" "$old" || fail "the old install could not be moved aside"; fi',
     '  mv "$new" "$dir" || { rm -rf "$dir" "$new"; [ -e "$old" ] && mv "$old" "$dir"; say install_failed "the new install could not be moved in"; }',
     '  rm -rf "$old"',
@@ -259,18 +259,18 @@ const keepCondition = (b: SideBundle) => `if [ ! -f "$cli" ] || ${b.nodeDir ? '[
 function bundleScript(source: string, key: string, mode: SideSetup, b: SideBundle, host = false, runArgs = attachArgs(false)) {
   const q = shq;
   return [
-    "say() { printf 'CLAUDE_UI_SETUP %s\\n' \"$*\"; exit 3; }",
-    'root="$HOME/.local/share/claude-ui/side"',
+    "say() { printf 'AGENT_DECK_SETUP %s\\n' \"$*\"; exit 3; }",
+    'root="$HOME/.local/share/agent-deck/side"',
     ...(host && mode !== "never" ? [HOME_CHECK] : []),
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
-    'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
+    'cli="$dir/node_modules/agent-deck/dist/cli.js"',
     `src=${q(source)}; ${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}tg=${q(b.target)}`,
     VER_FN,
     ...foundNodeLines(b, true),
     mode === "force" ? "if true; then" : keepCondition(b),
     ...(b.nodeDir ? [] : ['  [ -n "$n" ] || { rm -f "$src"; say node_changed; }']),
-    '  [ -f "$src" ] || say install_failed "the claude-ui bundle was not copied in"',
-    "  printf 'CLAUDE_UI_PHASE %s\\n' installing",
+    '  [ -f "$src" ] || say install_failed "the agent-deck bundle was not copied in"',
+    "  printf 'AGENT_DECK_PHASE %s\\n' installing",
     "  { command -v tar && command -v gzip; } >/dev/null 2>&1 || { rm -f \"$src\"; say unpack_tools_missing \"$(for t in tar gzip; do command -v $t >/dev/null 2>&1 || printf '%s ' $t; done)\"; }",
     '  new="$root/.new-$$"; old="$root/.old-$$"',
     b.nodeDir ? '  nb="$new/node/bin/node"' : '  nb="$n"',
@@ -279,7 +279,7 @@ function bundleScript(source: string, key: string, mode: SideSetup, b: SideBundl
     '  tar -xf "$src" -C "$new/b" 2>/dev/null || fail "the bundle could not be unpacked (is the disk full?)"',
     '  rm -f "$src"',
     ...unpackLines('$new/b', !!b.nodeDir),
-    '  mv "$new/b/app" "$new/node_modules/claude-code-ui" || fail "the claude-ui files could not be unpacked"',
+    '  mv "$new/b/app" "$new/node_modules/agent-deck" || fail "the agent-deck files could not be unpacked"',
     '  rm -rf "$new/b"',
     ...finishLines(!b.nodeDir),
     "fi",
@@ -292,44 +292,44 @@ function bundleScript(source: string, key: string, mode: SideSetup, b: SideBundl
  * WSL setup from the same verified parts (the host's cache, read through /mnt: no tar is sent, nothing is copied to a temp file,
  * the host's files are never removed): needs bash, tar and gzip, no Node.js, npm, network or build tools. `parts.id` in the install
  * names the parts it was made from: when another install under `$root` has the same id and a working Node.js, its `node/` and
- * `node_modules/` (all but claude-ui) are hard-linked (cp -al) instead of unpacked, so a rebuild with the same parts takes seconds.
+ * `node_modules/` (all but agent-deck) are hard-linked (cp -al) instead of unpacked, so a rebuild with the same parts takes seconds.
  * Then the side JS (`dist/side`) is copied in like assembleBundle does, started on its own Node.js and swapped in.
  */
 function wslBundleScript(key: string, mode: SideSetup, b: SideBundle, h: NonNullable<SideBundle["host"]>, runArgs: string) {
   const q = shq;
-  const pkg = JSON.stringify({ name: "claude-code-ui", version: h.version, type: "module" });
+  const pkg = JSON.stringify({ name: "agent-deck", version: h.version, type: "module" });
   return [
-    "say() { printf 'CLAUDE_UI_SETUP %s\\n' \"$*\"; exit 3; }",
-    'root="$HOME/.local/share/claude-ui/side"',
+    "say() { printf 'AGENT_DECK_SETUP %s\\n' \"$*\"; exit 3; }",
+    'root="$HOME/.local/share/agent-deck/side"',
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
-    'cli="$dir/node_modules/claude-code-ui/dist/cli.js"',
+    'cli="$dir/node_modules/agent-deck/dist/cli.js"',
     `${b.nodeDir ? `nd=${q(b.nodeDir)}; ` : ""}tg=${q(b.target)}; id=${q(h.partsId)}`,
     VER_FN,
     // Another install made from the same parts, hard-linked into $new (any failure: the caller unpacks the parts). The hard links
     // assume installs are immutable: nothing writes in place inside node/ or node_modules/ after the swap (a new build is a new
     // folder), so a file shared by two installs never changes under one of them. The candidate must be complete and run.
-    `reuse() { for d in "$root"/*; do [ -d "$d" ] ${mode === "force" ? '&& [ "$d" != "$dir" ] ' : ""}&& [ "$(cat "$d/parts.id" 2>/dev/null)" = "$id" ] && [ -f "$d/node_modules/claude-code-ui/dist/cli.js" ] && ${b.nodeDir ? '[ -x "$d/node/bin/node" ] && "$d/node/bin/node" --version >/dev/null 2>&1' : '[ ! -e "$d/node" ]'} || continue; mkdir -p "$new/node_modules" && ${b.nodeDir ? 'cp -al "$d/node" "$new/node" && ' : ""}for m in "$d"/node_modules/* "$d"/node_modules/.[!.]*; do [ -e "$m" ] || continue; [ "\${m##*/}" = claude-code-ui ] || cp -al "$m" "$new/node_modules/" || return 1; done && return 0; return 1; done; return 1; }`,
+    `reuse() { for d in "$root"/*; do [ -d "$d" ] ${mode === "force" ? '&& [ "$d" != "$dir" ] ' : ""}&& [ "$(cat "$d/parts.id" 2>/dev/null)" = "$id" ] && [ -f "$d/node_modules/agent-deck/dist/cli.js" ] && ${b.nodeDir ? '[ -x "$d/node/bin/node" ] && "$d/node/bin/node" --version >/dev/null 2>&1' : '[ ! -e "$d/node" ]'} || continue; mkdir -p "$new/node_modules" && ${b.nodeDir ? 'cp -al "$d/node" "$new/node" && ' : ""}for m in "$d"/node_modules/* "$d"/node_modules/.[!.]*; do [ -e "$m" ] || continue; [ "\${m##*/}" = agent-deck ] || cp -al "$m" "$new/node_modules/" || return 1; done && return 0; return 1; done; return 1; }`,
     ...foundNodeLines(b, false),
     mode === "force" ? "if true; then" : keepCondition(b),
     ...(b.nodeDir ? [] : ['  [ -n "$n" ] || say node_changed']),
-    `  pd=$(wslpath -u ${q(h.partsDir)} 2>/dev/null) || say install_failed "the verified claude-ui parts were not found from the distro"`,
-    `  sd=$(wslpath -u ${q(h.sideDir)} 2>/dev/null) && [ -f "$sd/cli.js" ] || say install_failed "the claude-ui side files were not found from the distro"`,
-    "  printf 'CLAUDE_UI_PHASE %s\\n' installing",
+    `  pd=$(wslpath -u ${q(h.partsDir)} 2>/dev/null) || say install_failed "the verified agent-deck parts were not found from the distro"`,
+    `  sd=$(wslpath -u ${q(h.sideDir)} 2>/dev/null) && [ -f "$sd/cli.js" ] || say install_failed "the agent-deck side files were not found from the distro"`,
+    "  printf 'AGENT_DECK_PHASE %s\\n' installing",
     "  { command -v tar && command -v gzip; } >/dev/null 2>&1 || say unpack_tools_missing \"$(for t in tar gzip; do command -v $t >/dev/null 2>&1 || printf '%s ' $t; done)\"",
     '  new="$root/.new-$$"; old="$root/.old-$$"',
     b.nodeDir ? '  nb="$new/node/bin/node"' : '  nb="$n"',
     '  fail() { rm -rf "$new"; say install_failed "$1"; }',
     '  rm -rf "$new"; mkdir -p "$new/b" || fail "no folder could be made in $root"',
     // The app: the side JS, its licenses and the plugins folder (dist/side without side.json), then package.json.
-    `  app() { mkdir -p "$new/node_modules/claude-code-ui/dist" || return 1; for f in "$sd"/*.js "$sd/THIRD_PARTY_LICENSES.txt"; do [ -f "$f" ] && { cp "$f" "$new/node_modules/claude-code-ui/dist/" || return 1; }; done; { [ ! -d "$sd/plugins" ] || cp -R "$sd/plugins" "$new/node_modules/claude-code-ui/dist/"; } || return 1; printf '%s' ${shq(pkg)} > "$new/node_modules/claude-code-ui/package.json"; }`,
+    `  app() { mkdir -p "$new/node_modules/agent-deck/dist" || return 1; for f in "$sd"/*.js "$sd/THIRD_PARTY_LICENSES.txt"; do [ -f "$f" ] && { cp "$f" "$new/node_modules/agent-deck/dist/" || return 1; }; done; { [ ! -d "$sd/plugins" ] || cp -R "$sd/plugins" "$new/node_modules/agent-deck/dist/"; } || return 1; printf '%s' ${shq(pkg)} > "$new/node_modules/agent-deck/package.json"; }`,
     // A reused install must start before it is trusted; if not, it is dropped and the parts are unpacked (once).
-    '  reused=; if reuse && app && [ -f "$new/node_modules/claude-code-ui/dist/cli.js" ] && ver "$nb" "$new/node_modules/claude-code-ui/dist/cli.js"; then reused=1; rm -rf "$new/b"; fi',
+    '  reused=; if reuse && app && [ -f "$new/node_modules/agent-deck/dist/cli.js" ] && ver "$nb" "$new/node_modules/agent-deck/dist/cli.js"; then reused=1; rm -rf "$new/b"; fi',
     '  if [ -z "$reused" ]; then',
     '  rm -rf "$new"; mkdir -p "$new/b" || fail "no folder could be made in $root"',
-    '  [ -f "$pd/node-pty.tgz" ] || fail "the verified claude-ui parts were not found from the distro"',
+    '  [ -f "$pd/node-pty.tgz" ] || fail "the verified agent-deck parts were not found from the distro"',
     ...unpackLines("$pd", !!b.nodeDir),
     '  rm -rf "$new/b"',
-    '  app || fail "the claude-ui files could not be copied"',
+    '  app || fail "the agent-deck files could not be copied"',
     "  fi",
     ...finishLines(!b.nodeDir, ['  printf \'%s\\n\' "$id" > "$new/parts.id" || fail "the new install could not be written"']),
     "fi",
@@ -337,11 +337,11 @@ function wslBundleScript(key: string, mode: SideSetup, b: SideBundle, h: NonNull
   ].join("\n");
 }
 
-/** Whether this claude-ui has the build a side installs: dist/cli.js (a Docker side also serves dist/web/index.html). */
+/** Whether this agent-deck has the build a side installs: dist/cli.js (a Docker side also serves dist/web/index.html). */
 export const hasBuild = (pkgDir: string, docker: boolean) => existsSync(join(pkgDir, "dist", "cli.js")) && (!docker || existsSync(join(pkgDir, "dist", "web", "index.html")));
 
 /**
- * Read-only script for `side.check`, run where the setup script runs (same shell, same nvm): prints `CLAUDE_UI_CHECK <k>=<v>` lines
+ * Read-only script for `side.check`, run where the setup script runs (same shell, same nvm): prints `AGENT_DECK_CHECK <k>=<v>` lines
  * (node, make, python3, cxx, package [wsl], writable [docker], then installed and installedKey). It never installs,
  * writes, copies, starts the side, reads a file's contents (but `daemon.json`: port, pid, version, socket path, schema, exec; no token) or prints an environment variable's value: HOME, PATH and NVM_DIR only
  * name places (a writable home folder is reported as the text $HOME).
@@ -351,7 +351,7 @@ export function checkScript(key: string, kind: "wsl" | "docker" | "ssh", source 
   const host = kind === "ssh";
   const probe = host ? TARGET_PROBE_LINES_POSIX : TARGET_PROBE_LINES;
   return [
-    "emit() { printf 'CLAUDE_UI_CHECK %s=%s\\n' \"$1\" \"$2\"; }",
+    "emit() { printf 'AGENT_DECK_CHECK %s=%s\\n' \"$1\" \"$2\"; }",
     ...(docker ? [NVM_LINE] : []),
     "if command -v node >/dev/null 2>&1; then emit node \"$(node -p 'process.versions.node' 2>/dev/null || echo none)\"; else emit node none; fi",
     "command -v make >/dev/null 2>&1 && emit make 1 || emit make 0",
@@ -370,10 +370,10 @@ export function checkScript(key: string, kind: "wsl" | "docker" | "ssh", source 
           ...probe.slice(1),
           "for t in tar gzip git npm; do command -v $t >/dev/null 2>&1 && emit $t 1 || emit $t 0; done",
         ]),
-    'root="$HOME/.local/share/claude-ui/side"',
+    'root="$HOME/.local/share/agent-deck/side"',
     `dir="$root/${key.replace(/[^\w.-]/g, "_")}"`,
     '[ -x "$dir/node/bin/node" ] && emit bundled 1 || emit bundled 0',
-    'if [ -f "$dir/node_modules/claude-code-ui/dist/cli.js" ]; then emit installed current',
+    'if [ -f "$dir/node_modules/agent-deck/dist/cli.js" ]; then emit installed current',
     'else o=; for d in "$root"/*; do [ -d "$d" ] && [ "$d" != "$dir" ] && o="${d##*/}" && break; done',
     '  if [ -n "$o" ]; then emit installed other; emit installedKey "$o"',
     '  elif [ -d "$dir" ]; then emit installed other; emit installedKey "${dir##*/}"',
@@ -407,11 +407,11 @@ type Checked = {
   hub?: { version: string };
 };
 
-/** The `CLAUDE_UI_CHECK` lines of a check script's output (other lines are shell start-up noise); undefined when the script did not get to its last line. */
+/** The `AGENT_DECK_CHECK` lines of a check script's output (other lines are shell start-up noise); undefined when the script did not get to its last line. */
 export function parseCheck(out: string): Checked | undefined {
   const kv = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
-    const m = /^CLAUDE_UI_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
+    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
     if (m) kv.set(m[1]!, m[2]!.trim());
   }
   const inst = kv.get("installed");
@@ -446,9 +446,9 @@ export function checkMessage(reason: SideCheckReason, side: string, o: { docker?
     case "unreachable":
       return `${side} could not be reached${d ? `: ${d}` : ""}. Make sure it is available, then check again.`;
     case "no_build":
-      return "This version of Claude UI has no complete build yet. Wait for a running build to finish, or run npm start, then check again.";
+      return "This version of Agent Deck has no complete build yet. Wait for a running build to finish, or run npm start, then check again.";
     case "package_unreadable":
-      return `${side} cannot read the claude-ui files on Windows. Wait for a running build to finish, then check again.`;
+      return `${side} cannot read the agent-deck files on Windows. Wait for a running build to finish, then check again.`;
     case "node_missing":
       return o.docker ? `Node.js is not installed in ${side}. Use an image with Node.js ${NODE_MIN} or newer (for example node:${NODE_MIN_MAJOR}), or install it in the container. Then check again.` : `Node.js is not installed in ${side}. Install version ${NODE_MIN} or newer there (for example nvm install ${NODE_MIN_MAJOR}). Then check again.`;
     case "node_old":
@@ -456,14 +456,14 @@ export function checkMessage(reason: SideCheckReason, side: string, o: { docker?
     case "build_tools_missing":
       return `${side} needs ${d || "make, python3 and g++"} to install the terminal support. Install ${d ? "it" : "them"} there (Debian or Ubuntu: apt-get install -y make python3 g++; Alpine: apk add make python3 g++). Then check again.`;
     case "unpack_tools_missing":
-      return `${side} needs ${d || "tar and gzip"} to unpack claude-ui. Install ${d.includes(" and ") || !d ? "them" : "it"} in the ${o.noun ?? (o.docker ? "container" : "distro")} (Debian or Ubuntu: apt-get install -y tar gzip). Then check again.`;
+      return `${side} needs ${d || "tar and gzip"} to unpack agent-deck. Install ${d.includes(" and ") || !d ? "them" : "it"} in the ${o.noun ?? (o.docker ? "container" : "distro")} (Debian or Ubuntu: apt-get install -y tar gzip). Then check again.`;
     case "npm_missing":
       return `npm is not installed on ${side}. Install Node.js with npm there (for example nvm install ${NODE_MIN_MAJOR}). Then check again.`;
     case "windows_host":
       return `${side}: Windows SSH hosts are not supported yet.`;
     case "no_writable_path":
-      if (o.noun === "host") return `${side} has no writable home folder: claude-ui is installed in $HOME/.local/share/claude-ui (a writable /tmp does not help). Make the home folder writable there, then check again.`;
-      return `${side} has no folder claude-ui can be put in: /tmp, /dev/shm and the home folder are read-only. Start the container with a writable /tmp (docker run --tmpfs /tmp), then check again.`;
+      if (o.noun === "host") return `${side} has no writable home folder: agent-deck is installed in $HOME/.local/share/agent-deck (a writable /tmp does not help). Make the home folder writable there, then check again.`;
+      return `${side} has no folder agent-deck can be put in: /tmp, /dev/shm and the home folder are read-only. Start the container with a writable /tmp (docker run --tmpfs /tmp), then check again.`;
     case "check_failed":
       return `The check of ${side} did not finish${d ? `: ${d}` : ""}. Check again.`;
   }
@@ -496,7 +496,7 @@ export function verdictOf(o: { key: string; label: string; kind: "wsl" | "docker
   // A bridge through the Hub there needs no build, Node.js or build tools of ours.
   if (c.hub) return { verdict: "installed", key, facts };
   // A Node.js or build-tools block on the npm path says why the bundle is not used.
-  const why = o.install?.method === "npm" && o.install.reason ? ` (claude-ui installs with npm here: ${o.install.reason}.)` : "";
+  const why = o.install?.method === "npm" && o.install.reason ? ` (agent-deck installs with npm here: ${o.install.reason}.)` : "";
   const blocked = (reason: SideCheckReason, detail?: string): SideCheck => ({ verdict: "blocked", reason, message: checkMessage(reason, label, { docker, detail, name: o.name, noun: o.noun }) + (reason === "node_missing" || reason === "node_old" || reason === "build_tools_missing" ? why : ""), key, facts });
   const needsInstall = c.installed !== "current";
   // The container's Node.js matters only when the side runs on it: not for a bundle install, nor for an installed build that carries its own.
@@ -519,7 +519,7 @@ export function verdictOf(o: { key: string; label: string; kind: "wsl" | "docker
   }
   if (c.installed === "current") return { verdict: "installed", key, facts };
   const verdict = c.installed === "other" ? "update" : "install";
-  return { verdict, message: verdict === "update" ? `${label} has an older claude-ui. Update it to use it with this one.` : `claude-ui is not installed in ${label}. Install it to use it.`, key, facts };
+  return { verdict, message: verdict === "update" ? `${label} has an older agent-deck. Update it to use it with this one.` : `agent-deck is not installed in ${label}. Install it to use it.`, key, facts };
 }
 
 /** A blocked verdict for a side that could not be asked (no answer, gone, not running). */
@@ -607,10 +607,10 @@ export function createSides(opts: {
   /** Static sides (WSL distros). */
   targets: SideTarget[];
   /** `install`: a Docker start says how it installs: the bundle, or npm in the container and why (`fallback`). */
-  spawn: (id: string, o: { setup: SideSetup; /** Attach to the Hub that runs there only; never install or start one. */ attach?: boolean; /** Run `claude-ui update` there instead of the bridge. */ run?: "update"; phase: (p: SidePhase) => void; /** The Node.js found there did not start claude-ui: use the pinned one. */ pinned?: boolean; /** Install from the bundle only: when it is not usable the side runs what is installed (setup never), no npm. */ bundleOnly?: boolean; install?: (i: { bundle: true } | { fallback: string }) => void }) => SideProcess | Promise<SideProcess>;
+  spawn: (id: string, o: { setup: SideSetup; /** Attach to the Hub that runs there only; never install or start one. */ attach?: boolean; /** Run `agent-deck update` there instead of the bridge. */ run?: "update"; phase: (p: SidePhase) => void; /** The Node.js found there did not start agent-deck: use the pinned one. */ pinned?: boolean; /** Install from the bundle only: when it is not usable the side runs what is installed (setup never), no npm. */ bundleOnly?: boolean; install?: (i: { bundle: true } | { fallback: string }) => void }) => SideProcess | Promise<SideProcess>;
   /** Writes an SSH host to the ssh config from an `ssh ...` command (`ssh.add`): resolves with the alias; throws the reason. Absent: no ssh on this machine. */
   addSshHost?: (command: string, alias?: string) => string;
-  /** Read-only look at a side that is not running (`side.check`); this claude-ui's build key is `key`. */
+  /** Read-only look at a side that is not running (`side.check`); this agent-deck's build key is `key`. */
   check?: (id: string) => Promise<SideCheck>;
   key?: () => string;
   /** Longest a check may take (default 30 s: a stopped WSL distro boots). */
@@ -636,9 +636,9 @@ export function createSides(opts: {
   restartMs?: number[];
   /** Wait before attach try 1, 2, 3 ... of a dropped pipe; the last repeats (default 2 s, 5 s, 15 s, 30 s). */
   reconnectMs?: number[];
-  /** The Sides that were attached when this Hub last ran (`side-attached.json`): the only ones a Hub start attaches to unless "Start with Claude UI" is on. */
+  /** The Sides that were attached when this Hub last ran (`side-attached.json`): the only ones a Hub start attaches to unless "Start with Agent Deck" is on. */
   attached?: { read(): string[] | undefined; write(ids: string[]): void };
-  /** This claude-ui's version: the local half of a version mismatch with the Hub of a Side. */
+  /** This agent-deck's version: the local half of a version mismatch with the Hub of a Side. */
   version?: string;
   /** Wait before the one retry of a failed auto start (default 30 s). */
   retryMs?: number;
@@ -662,7 +662,7 @@ export function createSides(opts: {
   const changed = () => changeListeners.forEach((l) => l());
   const runningListeners = new Set<() => void>();
   let nextConn = 1;
-  /** Sides with "Start with Claude UI" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
+  /** Sides with "Start with Agent Deck" on: they start again with the next daemon start (a saved ID not seen yet stays saved). */
   const saved = new Map((opts.saved ?? []).map((e) => [e.id, e]));
   const persist = () => opts.save?.([...saved.values()]);
   let closing = false;
@@ -699,12 +699,12 @@ export function createSides(opts: {
     const e = saved.get(id);
     if (closing) return;
     if (!e) {
-      // "Start with Claude UI" off: only a Side attached at the last shutdown is attached again; no Hub is started.
+      // "Start with Agent Deck" off: only a Side attached at the last shutdown is attached again; no Hub is started.
       if (attached.has(id)) start(id, "never", undefined, undefined, true).catch(() => {});
       return;
     }
     const same = (e.key !== undefined && e.key === opts.key?.()) || e.update === false;
-    // "Start with Claude UI" on is the owner's opt-in: the Side is connected and a Hub is started there when none runs (launch, not attach-only).
+    // "Start with Agent Deck" on is the owner's opt-in: the Side is connected and a Hub is started there when none runs (launch, not attach-only).
     start(id, same ? "never" : "needed", undefined, !same, undefined).catch((err) => {
       console.error(`starting ${id} failed:`, (err as Error).message);
       // A setup error is a fault the user fixes ("... then retry"): it waits for Retry. node_changed is transient: it keeps the one retry.
@@ -834,7 +834,7 @@ export function createSides(opts: {
 
   const updateText = (label: string) => `${label} updates when nothing runs there; it attaches by itself afterwards.`;
   /**
-   * Replaces the Hub there: runs `claude-ui update` in the Side (our build is installed first). A Hub the user started installs the registry's latest and
+   * Replaces the Hub there: runs `agent-deck update` in the Side (our build is installed first). A Hub the user started installs the registry's latest and
    * restarts; a Hub an attach started retires (update.ts), and our `--start` bridge then starts this build. Resolves when that command succeeded; the
    * attach again (with backoff, up to the Grace period and a minute without a Hub) runs on in the background. Rejects with the command's last line.
    */
@@ -860,7 +860,7 @@ export function createSides(opts: {
     } catch (e) {
       throw fail((e as Error).message);
     }
-    const last = out.split("\n").map((l) => l.replace(/^claude-ui: /, "").trim()).filter((l) => l && !l.startsWith("CLAUDE_UI_")).at(-1);
+    const last = out.split("\n").map((l) => l.replace(/^agent-deck: /, "").trim()).filter((l) => l && !l.startsWith("AGENT_DECK_")).at(-1);
     if (code !== 0) throw fail(last ?? `the update ended with exit code ${code}`);
     // The Hub there installs and restarts (or retires) when idle: attach again when its pipe is gone; a Hub of this build replaces it.
     void (async () => {
@@ -940,7 +940,7 @@ export function createSides(opts: {
       let stderr = "";
       // The tail below keeps 2000 chars; a long stack would push the crash line out, so it is remembered as it arrives
       // (`partial` carries an unfinished line over to the next chunk).
-      const CRASH = /claude-ui daemon: (?:uncaughtException|unhandledRejection): (.*)/;
+      const CRASH = /agent-deck daemon: (?:uncaughtException|unhandledRejection): (.*)/;
       let crashLine: string | undefined;
       let partial = "";
       proc.stderr.on("data", (d: Buffer) => {
@@ -953,9 +953,9 @@ export function createSides(opts: {
       let dropped = 0;
       let seen = Date.now();
       lines(proc.stdout, (line) => {
-        const phase = /^CLAUDE_UI_PHASE (installing|starting)$/.exec(line.trim());
+        const phase = /^AGENT_DECK_PHASE (installing|starting)$/.exec(line.trim());
         if (phase) return setPhase(s, phase[1] as SidePhase);
-        const setup = /^CLAUDE_UI_SETUP (\S+) ?(.*)$/.exec(line.trim());
+        const setup = /^AGENT_DECK_SETUP (\S+) ?(.*)$/.exec(line.trim());
         if (setup) return void ((setupCode = setup[1]), (setupDetail = setup[2]!.trim()), (setupError = setupMessage(setup[1]!, setup[2]!, s.label, kindOf(s.id) === "ssh" ? "host" : isDocker(s.id))));
         const parsed = parseSideFrame(line);
         if ("error" in parsed) {
@@ -997,7 +997,7 @@ export function createSides(opts: {
             s.beat = setInterval(() => (Date.now() - seen >= 3 * ms ? proc.kill() : write(s, { hb: 1 })), ms);
             s.beat.unref();
           }
-          // An opt-in kind (SSH) is remembered only once "Start with Claude UI" is on; a saved one keeps its key fresh.
+          // An opt-in kind (SSH) is remembered only once "Start with Agent Deck" is on; a saved one keeps its key fresh.
           if (!startOptIn(s.id) || saved.has(s.id)) (saved.set(s.id, { ...saved.get(s.id), id: s.id, key: opts.key?.() }), persist());
           resolve();
           routers.forEach((r) => r.attach(s.id));
@@ -1014,7 +1014,7 @@ export function createSides(opts: {
       proc.on("exit", (code) => {
         clearInterval(s.beat);
         const wasReady = s.state === "ready";
-        // A crashed side logs `claude-ui daemon: uncaughtException: <error>` first; Node's own fatal print ends in frames and a `Node.js vX` trailer.
+        // A crashed side logs `agent-deck daemon: uncaughtException: <error>` first; Node's own fatal print ends in frames and a `Node.js vX` trailer.
         const crash = CRASH.exec(partial)?.[1] ?? crashLine;
         const tail = (
           crash ??
@@ -1041,10 +1041,10 @@ export function createSides(opts: {
         delete s.phase;
         // A Hub there without an attach socket (a release before ADR 0009, or a Windows Hub): a version mismatch too.
         if (!wasReady && setupCode === "hub_no_attach") (mismatched = true), (mismatchText = setMismatch(s, setupDetail, undefined));
-        // The Node.js found there did not start claude-ui: once, start again with the pinned one (never a dead end).
+        // The Node.js found there did not start agent-deck: once, start again with the pinned one (never a dead end).
         if (!wasReady && setupCode === "node_unusable" && !nodeNote) {
-          const why = `it did not start claude-ui${setupDetail ? ` (${setupDetail.slice(0, 200)})` : ""}`;
-          console.error(`side ${s.id}: the Node.js found there ${why}; starting again with claude-ui's own Node.js`);
+          const why = `it did not start agent-deck${setupDetail ? ` (${setupDetail.slice(0, 200)})` : ""}`;
+          console.error(`side ${s.id}: the Node.js found there ${why}; starting again with agent-deck's own Node.js`);
           Object.assign(s, { state: "off", message: undefined, proc: undefined, starting: undefined });
           s.conns.clear();
           start(id, setup, why, bundleOnly).then(resolve, reject);
@@ -1063,7 +1063,7 @@ export function createSides(opts: {
           delete s.lost;
         }
         if ((noDaemon || notInstalled || mismatched) && !updating) setAttached(s.id, false);
-        // An exit of a ready side, or no Hub left in a WSL distro or container (it restarted): it comes back by itself (Starting…) unless it exits again and again. An SSH host starts a Hub on "Start with Claude UI" only.
+        // An exit of a ready side, or no Hub left in a WSL distro or container (it restarted): it comes back by itself (Starting…) unless it exits again and again. An SSH host starts a Hub on "Start with Agent Deck" only.
         const restarting = !s.lost && !mismatched && !updating && (wasReady || (noDaemon && !startOptIn(s.id))) && scheduleRestart(s);
         if (mismatched && updating) delete s.mismatch;
         Object.assign(s, restarting || s.lost ? {} : updating ? { state: "starting", message: updateText(s.label) } : mismatched ? { state: "error", message: mismatchText } : notInstalled ? { state: "off", message: undefined } : noDaemon ? { state: "off", message } : { state: "error", message }, { proc: undefined, starting: undefined });
@@ -1166,7 +1166,7 @@ export function createSides(opts: {
     const ms = opts.checkMs ?? 30_000;
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<SideCheck>((resolve) => (timer = setTimeout(() => resolve(blockedCheck(key, s.label, "unreachable", { docker, detail: "no answer in time" })), ms)));
-    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, s.label, "check_failed", { docker, detail: "this version of Claude UI cannot check it" }))).catch((e) => blockedCheck(key, s.label, "check_failed", { docker, detail: (e as Error).message }));
+    const asked = (opts.check ? opts.check(id) : Promise.resolve(blockedCheck(key, s.label, "check_failed", { docker, detail: "this version of Agent Deck cannot check it" }))).catch((e) => blockedCheck(key, s.label, "check_failed", { docker, detail: (e as Error).message }));
     const p = Promise.race([asked, timeout]).finally(() => (clearTimeout(timer), checking.delete(id)));
     checking.set(id, p);
     return p;
@@ -1234,7 +1234,7 @@ export function createSides(opts: {
       ...[...sides.values()].map(({ id, label, state, message, phase, bundle, fallback, nodeNote, update, updatePending, mismatch, machine }) => ({ id, label, state, ...(machine && { machine }), ...(message && { message }), ...(mismatch && { mismatch }), ...(phase && state === "starting" && { phase }), ...(bundle && state === "starting" && { bundle }), ...(fallback && (state === "starting" || state === "error" || (state === "off" && update)) && { fallback }), ...(nodeNote && state === "starting" && { nodeNote }), ...(saved.has(id) && { autoStart: true as const }), ...(updatePending && state === "ready" && { updatePending: true as const }), ...(saved.get(id)?.update === false && { autoUpdate: false as const }), ...(update && state === "off" && { update: true as const }) })),
       ...[...saved.keys()].filter((id) => !sides.has(id)).map(missingRow),
     ],
-    /** "Start with Claude UI" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
+    /** "Start with Agent Deck" / "Update automatically" (side.prefs). False: no such side. Turning start on starts nothing now. */
     prefs(id: string, p: { start?: boolean; update?: boolean }): boolean {
       if (!sides.has(id) && !saved.has(id)) return false;
       if (p.start === false) {

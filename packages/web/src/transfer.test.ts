@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { CHUNK_BYTES } from "@claude-ui/protocol";
+import { CHUNK_BYTES } from "@agent-deck/protocol";
 import { unzipSync } from "fflate";
 import { planPaste, readFileBlob, readFolderZip, runTransfer, type Item, type Send } from "./transfer.ts";
 

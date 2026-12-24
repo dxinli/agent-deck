@@ -29,7 +29,7 @@ describe("parseRegistry (version, normalise, drop-invalid)", () => {
     const raw = {
       version: 1,
       sessions: [
-        { ...meta({ exitedAt: 5, state: "exited", exitCode: 3 }), future: true, tmuxName: "ccui_x", attached: true },
+        { ...meta({ exitedAt: 5, state: "exited", exitCode: 3 }), future: true, tmuxName: "adeck_x", attached: true },
         { ...meta({ sessionId: "not-a-uuid", name: "bad" }) },
         { ...meta({ cliSessionId: "nope" }) },
         { ...meta(), cwd: 42 },

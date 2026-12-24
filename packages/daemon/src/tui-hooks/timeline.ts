@@ -15,7 +15,7 @@ import {
   type Part,
   type TranscriptMessage,
   type TuiTranscriptResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import { readMainChainOfFile, titleFromPrompt, toTranscriptMessage, TITLE_MAX } from "../transcript-reader.ts";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
 import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";

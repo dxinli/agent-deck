@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// ADR 0009: a real Hub started by an attach (CLAUDE_UI_STARTED_BY=attach) accepts a Hub on its attach socket, says ready (schema, startedBy), and
+// ADR 0009: a real Hub started by an attach (AGENT_DECK_STARTED_BY=attach) accepts a Hub on its attach socket, says ready (schema, startedBy), and
 // exits after its Grace period once the Hub is gone. daemon.json is written while it runs and removed at exit.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -17,7 +17,7 @@ describe.skipIf(process.platform === "win32")("a Hub started by an attach", () =
     dirs.push(home);
     const cfg = join(home, "cfg");
     const sock = join(home, "a.sock");
-    const child = spawn(process.execPath, ["--import", "tsx", main, "--no-open", "--port", "0"], { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: cfg, CLAUDE_UI_CONFIG_DIR: join(cfg, "claude-ui"), CLAUDE_UI_ATTACH_SOCK: sock, CLAUDE_UI_STARTED_BY: "attach" }, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(process.execPath, ["--import", "tsx", main, "--no-open", "--port", "0"], { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: cfg, AGENT_DECK_CONFIG_DIR: join(cfg, "agent-deck"), AGENT_DECK_ATTACH_SOCK: sock, AGENT_DECK_STARTED_BY: "attach" }, stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     child.stderr.on("data", (b) => (err += b));
     const exited = new Promise<number | null>((ok) => child.on("exit", ok));

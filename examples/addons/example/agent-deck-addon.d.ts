@@ -1,12 +1,12 @@
-// Types of the claude-ui addon SDK, bridge v1. MIT license. Keep next to claude-ui-addon.js.
-// claude-ui's own host code imports these types: a request, event or part shape the host sends that this file does not accept fails its typecheck.
+// Types of the agent-deck addon SDK, bridge v1. MIT license. Keep next to agent-deck-addon.js.
+// agent-deck's own host code imports these types: a request, event or part shape the host sends that this file does not accept fails its typecheck.
 
 export type ToolStatus = "pending" | "running" | "done" | "error" | "denied" | "stopped";
 export type SessionState = "running" | "needs_input" | "idle" | "exited";
 export type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
 export type Question = { question: string; header: string; options: { label: string; description: string; preview?: string }[]; multiSelect: boolean };
 
-/** One item of a session, as claude-ui shows it. Narrow by `type`. `parentId`: the subagent part when the part comes from inside a subagent. */
+/** One item of a session, as agent-deck shows it. Narrow by `type`. `parentId`: the subagent part when the part comes from inside a subagent. */
 export type Part = { parentId?: string } & (
   | { type: "user_text"; id: string; text: string; images: string[] }
   | { type: "assistant_text"; id: string; text: string; streaming: boolean }

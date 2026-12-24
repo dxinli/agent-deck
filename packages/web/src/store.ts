@@ -1,5 +1,5 @@
 // Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
-import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@claude-ui/protocol";
+import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@agent-deck/protocol";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
 type SubscribeResult = { logEpoch: string; seq: number; session: unknown; snapshot?: Snapshot; planDirs?: string[] };

@@ -28,15 +28,15 @@ export type Daemon = {
 
 /** The config dirs of the owner's real install: where a test run must never write. */
 export function realConfigDirs(env: NodeJS.ProcessEnv = process.env, home = homedir(), platform: NodeJS.Platform = process.platform): string[] {
-  const dirs = [join(home, ".config", "claude-ui")];
-  if (env.APPDATA) dirs.push(join(env.APPDATA, "claude-ui"));
+  const dirs = [join(home, ".config", "agent-deck")];
+  if (env.APPDATA) dirs.push(join(env.APPDATA, "agent-deck"));
   // The runner's own XDG_CONFIG_HOME is the owner's real config dir, unless it is the run's (a nested run).
   const own = env.E2E_RUN_DIR ? daemonConfigDir(env.E2E_RUN_DIR) : "";
-  const xdg = env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "claude-ui") : "";
+  const xdg = env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "agent-deck") : "";
   if (xdg && xdg !== own && !dirs.includes(xdg)) dirs.push(xdg);
   // The owner's side part cache (daemonEnv gives the run its own): listed so a leak into it is a breach too.
-  const cache = platform === "win32" ? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "claude-ui", "cache", "side") : join(env.XDG_CACHE_HOME || join(home, ".cache"), "claude-ui", "side");
-  if (cache !== (env.E2E_RUN_DIR ? join(cacheHome(env.E2E_RUN_DIR), "claude-ui", "side") : "")) dirs.push(cache);
+  const cache = platform === "win32" ? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "agent-deck", "cache", "side") : join(env.XDG_CACHE_HOME || join(home, ".cache"), "agent-deck", "side");
+  if (cache !== (env.E2E_RUN_DIR ? join(cacheHome(env.E2E_RUN_DIR), "agent-deck", "side") : "")) dirs.push(cache);
   return dirs;
 }
 
@@ -133,8 +133,8 @@ export function daemonEnv(base: NodeJS.ProcessEnv, run: string, port: number, pl
   const env = { ...base };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
-  // Every inherited CLAUDE_UI_* (LAN, bypass, launcher, registry...) stays out; the ones the test needs are set below.
-  for (const key of Object.keys(env)) if (key.startsWith("CLAUDE_UI_")) delete env[key];
+  // Every inherited AGENT_DECK_* (LAN, bypass, launcher, registry...) stays out; the ones the test needs are set below.
+  for (const key of Object.keys(env)) if (key.startsWith("AGENT_DECK_")) delete env[key];
   return {
     ...env,
     XDG_CONFIG_HOME: configHome(run),
@@ -144,13 +144,13 @@ export function daemonEnv(base: NodeJS.ProcessEnv, run: string, port: number, pl
     // On Windows the daemon keeps uploads under LOCALAPPDATA whatever XDG_CONFIG_HOME says, and has no option for it (uploads.ts defaultUploadsDir).
     ...(platform === "win32" ? { LOCALAPPDATA: localAppData(run) } : {}),
     PORT: String(port),
-    CLAUDE_UI_OPEN: "0",
-    CLAUDE_UI_ROOTS: projectsRoot(run),
+    AGENT_DECK_OPEN: "0",
+    AGENT_DECK_ROOTS: projectsRoot(run),
     // The SSH Sides come from this file only (the scenarios that need hosts write it), never from the owner's ~/.ssh/config.
-    CLAUDE_UI_SSH_CONFIG: join(sshDir(run), "config"),
-    CLAUDE_UI_SHORTCUT_DIR: shortcutDir(run),
+    AGENT_DECK_SSH_CONFIG: join(sshDir(run), "config"),
+    AGENT_DECK_SHORTCUT_DIR: shortcutDir(run),
     // Open in an app (GH-612) is recorded, never started.
-    CLAUDE_UI_OPEN_LOG: openLog(run),
+    AGENT_DECK_OPEN_LOG: openLog(run),
     ANTHROPIC_MODEL: "haiku",
   };
 }

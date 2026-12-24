@@ -9,7 +9,7 @@
   // never reach the daemon. Rarely changed rows sit in a collapsed Advanced block.
   // A later setting is one more row in SECTIONS or a section component; a later section joins a group in `groups`.
   import { untrack } from "svelte";
-  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@claude-ui/protocol";
+  import { DEFAULT_COMMIT_INSTRUCTION, LOCAL_SIDE, isCliName, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Settings, type SettingsPatch, type SettingsResult, type SideInfo, type UpdateCheckResult } from "@agent-deck/protocol";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import FolderCogIcon from "@lucide/svelte/icons/folder-cog";
   import type { Request } from "@web/client.ts";

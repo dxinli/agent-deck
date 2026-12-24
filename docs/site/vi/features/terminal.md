@@ -18,7 +18,7 @@ Một terminal thật trong thư mục của phiên, mặc định gắn ở cu�
 | Windows | `SHELL` nếu nó trỏ tới một tệp Windows, nếu không thì `pwsh`, rồi Windows PowerShell, rồi `cmd.exe` |
 | Phiên WSL hoặc Docker | Shell của phía đó |
 
-Với Git Bash trên Windows, đặt `SHELL` thành `C:\Program Files\Git\bin\bash.exe` trước khi khởi động claude-ui.
+Với Git Bash trên Windows, đặt `SHELL` thành `C:\Program Files\Git\bin\bash.exe` trước khi khởi động agent-deck.
 
 ## Cần biết {#good-to-know}
 

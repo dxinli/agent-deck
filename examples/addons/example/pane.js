@@ -1,6 +1,6 @@
 // @ts-check
 // A pane (view "stats"): part counts of the session (watchSession), and one button per bridge call.
-import { call, log, setStatus, toast, watchSession } from "./claude-ui-addon.js";
+import { call, log, setStatus, toast, watchSession } from "./agent-deck-addon.js";
 
 const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
 

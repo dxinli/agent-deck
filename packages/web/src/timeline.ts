@@ -1,5 +1,5 @@
 // Timeline rows (docs/spec.md "Local history", Editor): the Local history entries and the commits of one file, newest first.
-import type { GitCommit, HistoryEntry } from "@claude-ui/protocol";
+import type { GitCommit, HistoryEntry } from "@agent-deck/protocol";
 
 export type TimelineRow =
   | { source: "history"; key: string; time: number; entry: HistoryEntry }

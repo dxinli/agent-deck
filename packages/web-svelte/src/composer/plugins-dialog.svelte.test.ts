@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, PluginUpdateResult } from "@claude-ui/protocol";
+import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, PluginUpdateResult } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { createRoot, type Root } from "@/lib/test-root.svelte.ts";
 import { all, click, q, settle } from "./dialog-test-utils.ts";

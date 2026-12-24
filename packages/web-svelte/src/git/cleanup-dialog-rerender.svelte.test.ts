@@ -2,7 +2,7 @@
 // @module-tag regression
 // Ported from packages/web/src/cleanup-dialog-rerender.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
-import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { SessionListItem, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { afterEach, expect, it } from "vitest";
 import CleanupDialog from "./cleanup-dialog.svelte";

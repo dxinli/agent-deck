@@ -1,6 +1,6 @@
 // The commit message generator settings (GH-984) in one module store, so the commit box reads them without props (the same way as labels.ts):
 // the global `git.commitMessage*` keys and the Project overrides. The daemon decides the real engine; this is only the box's hint.
-import { LOCAL_SIDE, type Settings } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type Settings } from "@agent-deck/protocol";
 
 export type CommitGenerator = { model: string };
 type State = { global: CommitGenerator; overrides: Settings["projects"]["overrides"] };

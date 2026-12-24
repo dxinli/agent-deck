@@ -1,7 +1,7 @@
 // Cache slice: the session list of the last page life, in IndexedDB, shown before the socket opens. SDK event views are gone (ADR-0011).
 import { flushSync } from "svelte";
 import type { DaemonHello } from "@web/client.ts";
-import type { ListResult } from "@claude-ui/protocol";
+import type { ListResult } from "@agent-deck/protocol";
 import { storedToken } from "@web/pairing.ts";
 import { createSaveScheduler, createViewCache, idbFactory, tokenHash, type CacheMeta, type Hydrated } from "@web/view-cache.ts";
 import type { App, CacheSlice } from "./app-types.ts";

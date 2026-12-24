@@ -1,5 +1,5 @@
 // Shared demo data: one invented project, `demo-shop`, and the helpers scenes build from. Never use real names, paths or text here.
-import type { FsEntry, ModelInfo, Part, SessionListItem, SessionState } from "@claude-ui/protocol";
+import type { FsEntry, ModelInfo, Part, SessionListItem, SessionState } from "@agent-deck/protocol";
 import type { SceneSession } from "./scene.ts";
 
 /** The frozen "now" of every scene (the page clock is fixed to it), so relative times read the same on every run. */

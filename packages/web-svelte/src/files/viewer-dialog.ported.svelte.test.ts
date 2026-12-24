@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/viewer-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, collapse, constant, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 import { afterEach, expect, it, vi } from "vitest";

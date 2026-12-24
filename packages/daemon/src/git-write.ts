@@ -4,8 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { rewordArgv, tagCreateArgv } from "@claude-ui/protocol";
-import type { GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@claude-ui/protocol";
+import { rewordArgv, tagCreateArgv } from "@agent-deck/protocol";
+import type { GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@agent-deck/protocol";
 import { gitOperation, gitRefs, hostOf, isHash, pinScope, repoPath, topIn, WorktreeError } from "./git.ts";
 import { branchInfo, branchRef, checkTagName, exclusive, gitBranch, HARDEN, localTagHash, MAX_ERROR, remoteConfigOf, tidy, writeEnv, type RemoteOptions } from "./git-remote.ts";
 import { openChecked, OPEN_READ, readAll, sameFile } from "./fd-check.ts";
@@ -50,7 +50,7 @@ const FROM_STDIN = ["--pathspec-from-file=-", "--pathspec-file-nul"];
  * `files` with their working-tree content; the file and its `.lock` are removed afterwards, also on failure.
  */
 async function withCheckedIndex<T>(top: string, env: NodeJS.ProcessEnv, unborn: boolean, files: string[], fn: (tmp: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
-  const name = `claude-ui-commit-${randomUUID()}.index`;
+  const name = `agent-deck-commit-${randomUUID()}.index`;
   // git's own view of the path for GIT_INDEX_FILE; the daemon's view for the clean-up.
   const gitPath = (await run(top, ["rev-parse", "--git-path", name], env)).out;
   const hostPath = hostOf(top, gitPath);
@@ -625,7 +625,7 @@ export async function gitRollbackHunk(cwd: string, o: { path: unknown; hunk: unk
         if (next === undefined) throw new WorktreeError("stale", "The file changed since the diff was shown");
         o.snapshot(file, "rollback");
         // Atomic: a temp file beside the target (same mode), renamed over it; any error leaves the original. A path swapped for a link meanwhile is replaced, never followed.
-        const tmp = `${file}.claude-ui-${randomUUID()}.tmp`;
+        const tmp = `${file}.agent-deck-${randomUUID()}.tmp`;
         try {
           writeFileSync(tmp, bom ? `\uFEFF${next}` : next, { flag: "wx", mode: st.mode & 0o7777 });
           chmodSync(tmp, st.mode & 0o7777);
@@ -676,7 +676,7 @@ async function switchTo(top: string, args: string[], smart: boolean, env: NodeJS
   }
   const from = (await run(top, ["symbolic-ref", "--short", "-q", "HEAD"], env, { soft: true }).catch(() => ({ out: "" }))).out || "HEAD";
   snapFiles(top, await nameList(top, ["diff", "--name-only", "-z", "--no-renames", "HEAD"], env), "checkout", snap);
-  await run(top, ["stash", "push", "-m", `claude-ui smart checkout ${from} -> ${args[args.length - 1]}`], env);
+  await run(top, ["stash", "push", "-m", `agent-deck smart checkout ${from} -> ${args[args.length - 1]}`], env);
   const stash = (await run(top, ["rev-parse", "refs/stash"], env)).out;
   let switched: string;
   try {

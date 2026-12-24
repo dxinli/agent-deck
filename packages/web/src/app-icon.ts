@@ -1,6 +1,6 @@
 // The app icon and name (docs/spec.md "Settings" › App name and icon): the daemon's `app` setting in a module store, so the favicon
 // and title effect and Settings follow a change from any browser without props.
-import { APP_NAME_DEFAULT, type Settings, type SettingsResult } from "@claude-ui/protocol";
+import { APP_NAME_DEFAULT, type Settings, type SettingsResult } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 
 let cur: Settings["app"] = { icon: "", name: "" };
@@ -16,7 +16,7 @@ export function setApp(app: Settings["app"] | undefined) {
   subs.forEach((f) => f());
 }
 export const getAppIcon = () => cur.icon;
-/** The effective name: the set one, else "Claude UI". */
+/** The effective name: the set one, else "Agent Deck". */
 export const getAppName = () => cur.name || APP_NAME_DEFAULT;
 
 /** Saves the icon and name ("" = the built-in one) and shows them at once; rejects with the daemon's refusal. */

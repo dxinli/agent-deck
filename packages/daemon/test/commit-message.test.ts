@@ -23,11 +23,11 @@ function fakeCli(script: string): { bin: string; cleanup: () => void } {
 }
 function withCli<T>(script: string, fn: (bin: string) => Promise<T>): Promise<T> {
   const c = fakeCli(script);
-  const prev = process.env.CLAUDE_UI_CLAUDE_BIN;
-  process.env.CLAUDE_UI_CLAUDE_BIN = c.bin;
+  const prev = process.env.AGENT_DECK_CLAUDE_BIN;
+  process.env.AGENT_DECK_CLAUDE_BIN = c.bin;
   return fn(c.bin).finally(() => {
-    if (prev === undefined) delete process.env.CLAUDE_UI_CLAUDE_BIN;
-    else process.env.CLAUDE_UI_CLAUDE_BIN = prev;
+    if (prev === undefined) delete process.env.AGENT_DECK_CLAUDE_BIN;
+    else process.env.AGENT_DECK_CLAUDE_BIN = prev;
     c.cleanup();
   });
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   // The new-session tab (TUI launch block, ADR-0011).
-  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { defaultCliOf } from "@web/project-settings.ts";
   import { projectOf } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";

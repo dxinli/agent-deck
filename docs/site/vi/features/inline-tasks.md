@@ -67,7 +67,7 @@ Agent có thể chạy tác vụ nội tuyến ở nền (`run_in_background`), 
 
 - Tool: mặc định `Read`, `Grep`, `Glob`. `Bash`, `Write`, `Edit` và các MCP server của phiên (ví dụ Playwright) chỉ khi agent cấp.
 - Quyền: chế độ và quy tắc của phiên áp dụng cho mọi lần gọi tool. Tác vụ không bao giờ có nhiều quyền hơn phiên.
-- Không CLAUDE.md, không memory, không skill. Hook PreToolUse của phiên (ví dụ hook từ chối Bash) cũng chạy bên trong tác vụ inline; các hook khác và hook của plugin thì không. Tác vụ không khởi động agent khác, và không có tool của claude-ui hay orchestration.
+- Không CLAUDE.md, không memory, không skill. Hook PreToolUse của phiên (ví dụ hook từ chối Bash) cũng chạy bên trong tác vụ inline; các hook khác và hook của plugin thì không. Tác vụ không khởi động agent khác, và không có tool của agent-deck hay orchestration.
 - Tài khoản: giống phiên (gói đăng ký hoặc API key). Không có key riêng.
 
 ## Giới hạn {#limits}

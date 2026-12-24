@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SessionListItem, SessionState } from "@claude-ui/protocol";
+  import type { SessionListItem, SessionState } from "@agent-deck/protocol";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";

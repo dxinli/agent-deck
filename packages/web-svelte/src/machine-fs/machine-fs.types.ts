@@ -1,4 +1,4 @@
-import type { SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import type { EditorStore } from "@web/editor-store.ts";
 

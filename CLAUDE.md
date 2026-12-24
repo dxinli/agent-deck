@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-GitHub Issues on `dxinli/claude-code-ui` (the `origin` remote), via `gh` CLI. `upstream` is the parent fork and is read-only: never create or edit issues there. See `docs/agents/issue-tracker.md`.
+GitHub Issues on `dxinli/agent-deck` (the `origin` remote), via `gh` CLI. `upstream` is the parent fork and is read-only: never create or edit issues there. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

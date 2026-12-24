@@ -19,7 +19,7 @@ import type {
   PluginWriteResult,
   SkillRow,
   SkillsResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import { codexBin, CODEX_MISSING_HINT } from "./codex-bin.ts";
 import { ConfigError, redactUrl, timeoutMessage, withCliTimeout } from "./config.ts";
 import { CODEX_LOGIN_FLOW_TIMEOUT_MS, spawnCodexLogin, type CodexLoginHandle, type CodexLoginRunner } from "./codex-login.ts";

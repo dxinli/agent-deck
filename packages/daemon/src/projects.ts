@@ -39,7 +39,7 @@ export function createProjects({ file, now = Date.now }: { file?: string; now?: 
     get seeded() {
       return store.get().seeded;
     },
-    /** Upgrade from "every transcript cwd is a project": adds the cwds of sessions that have saved claude-ui state, once. */
+    /** Upgrade from "every transcript cwd is a project": adds the cwds of sessions that have saved agent-deck state, once. */
     seed(sessions: { cwd: string; lastActivity: number }[]) {
       store.change((d) => {
         for (const s of sessions) {

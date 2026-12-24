@@ -1,5 +1,5 @@
 // Replaces useRepoChoice, useSelectedRepo (repo-choice-react.ts).
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { repoDir } from "@web/paths.ts";
 import { getRepoChoice, resolveRepoChoice, setRepoChoice, subscribeRepoChoice, type RepoList, type RepoTarget } from "@web/repo-choice.ts";
 import { external } from "../external.svelte.ts";

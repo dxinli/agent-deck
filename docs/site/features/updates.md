@@ -1,6 +1,6 @@
 # Updates
 
-claude-code-ui checks npm for a new version when it starts and once a day, and can update itself.
+agent-deck checks npm for a new version when it starts and once a day, and can update itself.
 
 ## How to update from the app
 
@@ -20,7 +20,7 @@ From the command palette, run **Check for updates**. A new version brings the no
 ## How to update from a terminal
 
 ```sh
-claude-ui update
+agent-deck update
 ```
 
 The next start runs the new version.
@@ -28,8 +28,8 @@ The next start runs the new version.
 ## Good to know
 
 - Updates go into the `versions/` folder of the [config folder](../reference/cli#files). No global install and no `sudo` needed. It also works when you run it with `npx`.
-- `npm i -g claude-code-ui@latest` still works too.
-- If a new version does not start, claude-code-ui starts the previous one and says so. To retry, delete `versions/<version>` in the config folder and restart.
+- `npm i -g agent-deck@latest` still works too.
+- If a new version does not start, agent-deck starts the previous one and says so. To retry, delete `versions/<version>` in the config folder and restart.
 - A source checkout (`npm start`) does not update itself.
-- Turn the check off with `--no-update-check`. Use a registry mirror with `CLAUDE_UI_UPDATE_REGISTRY=https://npm.example.com`.
+- Turn the check off with `--no-update-check`. Use a registry mirror with `AGENT_DECK_UPDATE_REGISTRY=https://npm.example.com`.
 - The check only asks npm for the latest version number. Nothing about you or your sessions is sent.

@@ -247,7 +247,7 @@ export default {
   "sidebar.op.cloning": "Đang sao chép {name}…",
   "sidebar.op.nameRequired": "Nhập tên.",
   "sidebar.op.urlRequired": "Nhập URL kho mã.",
-  "sidebar.op.updateSide": "Cập nhật claude-ui trên {side} để dùng tính năng này.",
+  "sidebar.op.updateSide": "Cập nhật agent-deck trên {side} để dùng tính năng này.",
   // repo-selector.tsx
   "sidebar.repo.filter": "Lọc kho mã",
   "sidebar.repo.repositories": "Kho mã",
@@ -357,8 +357,8 @@ export default {
   "sidebar.needs.found": "đã có:",
   "sidebar.needs.notFound": "chưa có:",
   "sidebar.needs.summary": "Container này cần gì",
-  "sidebar.needs.npmPath": "Claude UI cài bằng npm trong container này.",
-  "sidebar.needs.npmPathReason": "Claude UI cài bằng npm trong container này vì {reason}.",
+  "sidebar.needs.npmPath": "Agent Deck cài bằng npm trong container này.",
+  "sidebar.needs.npmPathReason": "Agent Deck cài bằng npm trong container này vì {reason}.",
   // agents.tsx
   "sidebar.agents.running": "Đang chạy",
   "sidebar.agents.done": "Hoàn tất",

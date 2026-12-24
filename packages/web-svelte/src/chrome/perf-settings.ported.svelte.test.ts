@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/perf-settings.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { PerfReport } from "@claude-ui/protocol";
+import type { PerfReport } from "@agent-deck/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PerformanceSection from "./perf-settings.svelte";
 

@@ -5,7 +5,7 @@
   import FolderIcon from "@lucide/svelte/icons/folder";
   import FolderOpenIcon from "@lucide/svelte/icons/folder-open";
   import XIcon from "@lucide/svelte/icons/x";
-  import { LOCAL_SIDE, type FsDeleteResult, type FsEntry, type FsListResult, type FsPathResult, type FsSearchResult, type GitRepo } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type FsDeleteResult, type FsEntry, type FsListResult, type FsPathResult, type FsSearchResult, type GitRepo } from "@agent-deck/protocol";
   import { downloadBlob } from "@web/download.ts";
   import { ancestors, dropPaths, moveFocus, movePaths, pathKey, repoFolders, repoIconText, repoOfPath, searchRows, sortEntries, typeAhead, visibleRows, type DirState, type Editing, type Row, type TreeModel } from "@web/file-tree-model.ts";
   import { downloadErrorText, nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "@web/file-tree-menu.ts";

@@ -1,6 +1,6 @@
 // Replaces useBranchHost (git-branch-menu.tsx): the dialogs' state and the runners of the branch actions, shared by the context menu and the branch popup.
 // Render `<BranchDialogs {host} />` (git-branch-menu-dialogs.svelte) once.
-import type { GitBranchInfo, GitCommitMenu } from "@claude-ui/protocol";
+import type { GitBranchInfo, GitCommitMenu } from "@agent-deck/protocol";
 import type { RequestError } from "@web/client.ts";
 import { name, ofRepo, type Kind } from "@web/git-branch-model.ts";
 import type { OpReply } from "@web/git-remote-ops.ts";

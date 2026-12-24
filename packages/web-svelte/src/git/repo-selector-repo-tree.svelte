@@ -4,7 +4,7 @@
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import { repoTree, type GitRepo, type GitReposResult } from "@claude-ui/protocol";
+  import { repoTree, type GitRepo, type GitReposResult } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import { repoMove, repoRows, repoTypeAhead, truncationNotes, type RepoRow } from "@web/repo-selector-model.ts";
   import { untrack } from "svelte";

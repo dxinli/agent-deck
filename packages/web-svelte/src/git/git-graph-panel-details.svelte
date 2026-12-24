@@ -1,6 +1,6 @@
 <script lang="ts">
   import ArchiveIcon from "@lucide/svelte/icons/archive";
-  import type { GitCommit, GitCommitDetail, GitFileChange } from "@claude-ui/protocol";
+  import type { GitCommit, GitCommitDetail, GitFileChange } from "@agent-deck/protocol";
   import { DATETIME } from "@web/git-graph-panel-model.ts";
   import { dateFormat } from "@web/i18n.ts";
   import { Button } from "@/components/ui/button";

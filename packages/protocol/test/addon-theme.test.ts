@@ -1,6 +1,6 @@
 // @module-tag contract
 import { describe, expect, it } from "vitest";
-import { extendsChain, optionCss, optionDefault, optionValue, phrasesFor, satisfiesClaudeUi, varNameError, varValueError, type AddonThemeOption } from "../src/index.ts";
+import { extendsChain, optionCss, optionDefault, optionValue, phrasesFor, satisfiesAgentDeck, varNameError, varValueError, type AddonThemeOption } from "../src/index.ts";
 
 describe("addon theme var names", () => {
   it.each(["--glow", "--gojo-glow-2", "--a", "--context-3"])("accepts %s", (n) => expect(varNameError(n)).toBeUndefined());
@@ -90,7 +90,7 @@ describe("typed theme options: a stored value is checked against the type, a bad
   });
 });
 
-describe("claudeUi ranges", () => {
+describe("agentDeck ranges", () => {
   it.each([
     ["*", "0.1.0", true],
     [">=1.6", "1.5.0", false],
@@ -113,7 +113,7 @@ describe("claudeUi ranges", () => {
     [">=1.6", "1.6.0-beta.1", true],
     [">=9.0", "dev", true],
     [">=9.0", undefined, true],
-  ])("%s with app %s is %s", (range, version, ok) => expect(satisfiesClaudeUi(range, version)).toBe(ok));
+  ])("%s with app %s is %s", (range, version, ok) => expect(satisfiesAgentDeck(range, version)).toBe(ok));
 });
 
 describe("extends chain and thinking phrases", () => {

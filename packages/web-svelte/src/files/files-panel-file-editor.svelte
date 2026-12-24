@@ -3,7 +3,7 @@
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
   import type { EditorView } from "codemirror";
   import { untrack, type Snippet } from "svelte";
-  import { LOCAL_SIDE, type FsMediaResult, type GitBlameResult, type GitRepo, type HtmlPreviewResult } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type FsMediaResult, type GitBlameResult, type GitRepo, type HtmlPreviewResult } from "@agent-deck/protocol";
   import { blameEntries, type BlameEntry } from "@web/blame.ts";
   import type { RequestError } from "@web/client.ts";
   import { selectionMention } from "@web/editor-doc.ts";

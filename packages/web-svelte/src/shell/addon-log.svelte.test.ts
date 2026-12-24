@@ -2,7 +2,7 @@
 // Ported from packages/web/src/addon-log.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, createRoot, h as hx, settle, type Element as TestElement } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
 import AddonFrame from "@/markdown/addon-frame.svelte";
 import { LOG_KEY, type AddonApi, type AddonLog, type LogOp } from "@web/addons.ts";
 import { addonLog } from "@/lib/runes/addons.svelte.ts";

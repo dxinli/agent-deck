@@ -2,7 +2,7 @@
 
 # SSH Sides survive their pipe
 
-An SSH Side's Daemon detaches from the ssh pipe that started it and keeps running for a grace period (30 min by default, per host) with no Hub attached; the Hub reattaches with `ssh <host> claude-ui side --attach`, which bridges a new pipe to the Daemon's local socket. WSL and Docker Sides keep dying with their pipe and restarting.
+An SSH Side's Daemon detaches from the ssh pipe that started it and keeps running for a grace period (30 min by default, per host) with no Hub attached; the Hub reattaches with `ssh <host> agent-deck side --attach`, which bridges a new pipe to the Daemon's local socket. WSL and Docker Sides keep dying with their pipe and restarting.
 
 - An ssh pipe drops on laptop sleep, Wi-Fi changes and Hub restarts; a WSL or Docker pipe does not. Dying with the pipe would lose running turns, terminals and pending prompts on every lid close.
 - The bridge runs over plain ssh stdio: the remote opens no port and needs no `AllowStreamLocalForwarding`.

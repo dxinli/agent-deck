@@ -1,6 +1,6 @@
 # GH-546. A real sshd in a throwaway Debian container (support/ssh-host.ts, needs docker, ssh, ssh-keygen, ssh-keyscan, network for apt) and a
-# run-local ssh config (CLAUDE_UI_SSH_CONFIG=<run>/ssh/config): the owner's ~/.ssh is never read or written. The scenarios run in this order on one
-# daemon: the first installs claude-ui on the host, the next ones use the installed Side. A Claude session is not proven here (the host has no
+# run-local ssh config (AGENT_DECK_SSH_CONFIG=<run>/ssh/config): the owner's ~/.ssh is never read or written. The scenarios run in this order on one
+# daemon: the first installs agent-deck on the host, the next ones use the installed Side. A Claude session is not proven here (the host has no
 # Claude login): the owner checks a real session by hand. Skips itself on Windows.
 Feature: Open a project on an SSH host
 

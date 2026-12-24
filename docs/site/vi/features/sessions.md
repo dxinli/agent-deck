@@ -73,9 +73,9 @@ Trên điện thoại, chạm vào bộ chuyển tab để xem mọi tab. Vuốt
 
 ## Cần biết {#good-to-know}
 
-- Phiên có tệp transcript bị xóa bên ngoài claude-ui sẽ rời khỏi danh sách và tab của nó đóng, như sau **Xóa…**.
+- Phiên có tệp transcript bị xóa bên ngoài agent-deck sẽ rời khỏi danh sách và tab của nó đóng, như sau **Xóa…**.
 - `/clear` (hoặc `/reset`, `/new`) bắt đầu một phiên mới trong cùng tab và giữ lại những gì bạn đã gõ.
-- **Đóng khi rảnh:** phiên không có tab nào hiển thị sẽ đóng tiến trình Claude sau 10 phút rảnh. Phiên vẫn nằm trong danh sách. Prompt tiếp theo sẽ tiếp tục nó. Đổi thời gian bằng [`CLAUDE_UI_IDLE_CLOSE_MINUTES`](/vi/reference/cli#environment-variables).
-- **Giải phóng khi rảnh:** mười phút sau khi tiến trình Claude của phiên rảnh đã đóng, claude-ui giải phóng lịch sử trong bộ nhớ của phiên để trả bộ nhớ lại, trong khi dòng của nó vẫn còn. Mở phiên hoặc gửi prompt sẽ khôi phục nó từ transcript. Đổi thời gian bằng [`CLAUDE_UI_IDLE_RELEASE_MINUTES`](/vi/reference/cli#environment-variables); `0` = không bao giờ.
+- **Đóng khi rảnh:** phiên không có tab nào hiển thị sẽ đóng tiến trình Claude sau 10 phút rảnh. Phiên vẫn nằm trong danh sách. Prompt tiếp theo sẽ tiếp tục nó. Đổi thời gian bằng [`AGENT_DECK_IDLE_CLOSE_MINUTES`](/vi/reference/cli#environment-variables).
+- **Giải phóng khi rảnh:** mười phút sau khi tiến trình Claude của phiên rảnh đã đóng, agent-deck giải phóng lịch sử trong bộ nhớ của phiên để trả bộ nhớ lại, trong khi dòng của nó vẫn còn. Mở phiên hoặc gửi prompt sẽ khôi phục nó từ transcript. Đổi thời gian bằng [`AGENT_DECK_IDLE_RELEASE_MINUTES`](/vi/reference/cli#environment-variables); `0` = không bao giờ.
 - Đổi cách nhóm tab (theo dự án, theo worktree, hoặc không nhóm) và bật **Tab gọn** trong [Cài đặt › Bố cục › Tab](/vi/reference/settings#tabs).
 - Nhóm thanh bên **Worktree** và **Dự án** (cũng có trong menu tùy chọn thanh bên), và "Chỉ hiện phiên đang hoạt động", nằm trong [Cài đặt › Bố cục › Thanh bên](/vi/reference/settings#sidebar).

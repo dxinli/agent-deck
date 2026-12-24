@@ -2,7 +2,7 @@
 // No cross-worktree merging and no cloud store; previews reuse `fs.htmlPreview`.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import type { ScratchArtifact } from "@claude-ui/protocol";
+import type { ScratchArtifact } from "@agent-deck/protocol";
 import { ARTIFACT_PREVIEW_MAX } from "./artifact-preview.ts";
 import { SCRATCH_DIR, scratchRootOf } from "./work-scratch.ts";
 

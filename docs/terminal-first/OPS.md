@@ -1,7 +1,7 @@
 # Operations — terminal-first fork (M5)
 
 Scope: WSL2/Linux hosts running the daemon (Hub), Node 22+, `tmux` on `PATH`, Claude Code CLI installed
-and logged in (subscription auth). `claude` is resolved from `PATH` or `CLAUDE_UI_CLAUDE_BIN`; the daemon no
+and logged in (subscription auth). `claude` is resolved from `PATH` or `AGENT_DECK_CLAUDE_BIN`; the daemon no
 longer bundles the CLI through the Agent SDK (ADR-0011). Windows native has no tmux and is out of scope
 (CONSTRAINTS C12).
 
@@ -21,12 +21,12 @@ longer bundles the CLI through the Agent SDK (ADR-0011). Windows native has no t
   (C5).
 - Hook endpoints are loopback-only, per-session-token protected (`POST /api/hooks/<id>/<token>`), and
   never block the TUI (ADR-0008).
-- Automated tests must not start the real `claude` (C11). Point `CLAUDE_UI_CLAUDE_BIN` at a fake TUI
+- Automated tests must not start the real `claude` (C11). Point `AGENT_DECK_CLAUDE_BIN` at a fake TUI
   (see `packages/e2e/perf/fake-tui.mjs`) and use throwaway config dirs.
 
 ## Files and permissions
 
-`<configDir>` is `$XDG_CONFIG_HOME/claude-ui` (default `~/.config/claude-ui`).
+`<configDir>` is `$XDG_CONFIG_HOME/agent-deck` (default `~/.config/agent-deck`).
 
 | Path | Mode | Contents |
 |---|---|---|
@@ -47,8 +47,8 @@ The daemon creates these owner-only; a file copied from elsewhere is `chmod 600`
 (`token`, `tui-sessions.json`, settings). Verify with:
 
 ```sh
-stat -c '%a %U %n' ~/.config/claude-ui/{token,daemon-id,settings.json,tmux.conf,tui-sessions.json}
-find ~/.config/claude-ui/settings ~/.config/claude-ui/tui -maxdepth 1 -printf '%m %u %p\n'
+stat -c '%a %U %n' ~/.config/agent-deck/{token,daemon-id,settings.json,tmux.conf,tui-sessions.json}
+find ~/.config/agent-deck/settings ~/.config/agent-deck/tui -maxdepth 1 -printf '%m %u %p\n'
 ```
 
 Run as the same unprivileged user who owns the code and tmux sessions. Do not run the daemon as root;
@@ -59,16 +59,16 @@ do not share the config dir between users.
 Install the CLI globally (or use the absolute path of a source checkout's launcher), then:
 
 ```ini
-# ~/.config/systemd/user/claude-ui.service
+# ~/.config/systemd/user/agent-deck.service
 [Unit]
-Description=Claude UI daemon
+Description=Agent Deck daemon
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# --no-open: no browser on the host; the pairing URL is printed to the journal. Use the absolute path from `which claude-ui`.
-ExecStart=%h/.local/bin/claude-ui --no-open --port 4280 --roots %h/code
+# --no-open: no browser on the host; the pairing URL is printed to the journal. Use the absolute path from `which agent-deck`.
+ExecStart=%h/.local/bin/agent-deck --no-open --port 4280 --roots %h/code
 Restart=on-failure
 RestartSec=2
 # Only the daemon is signalled: the tmux server is detached and must outlive a stop/restart (C3). The daemon closes its
@@ -82,11 +82,11 @@ WantedBy=default.target
 
 ```sh
 systemctl --user daemon-reload
-systemctl --user enable --now claude-ui.service
+systemctl --user enable --now agent-deck.service
 # Start at boot without an interactive login (WSL: keep systemd enabled in /etc/wsl.conf).
 loginctl enable-linger "$USER"
-journalctl --user -u claude-ui -f
-# Later: systemctl --user restart claude-ui.service
+journalctl --user -u agent-deck -f
+# Later: systemctl --user restart agent-deck.service
 ```
 
 If the service exits on start with a port message, see **Troubleshooting** below. `Restart=on-failure`
@@ -94,12 +94,12 @@ keeps a crash loop visible in the journal instead of hiding it.
 
 ## Upgrading
 
-1. **Release install:** `claude-ui update` (installs the newest registry version; the launcher runs it on
-   the next start) or `npm install -g claude-code-ui@latest`. Then `systemctl --user restart claude-ui`.
-   The launcher keeps the previous version for one rollback (`claude-ui --version` shows what runs).
+1. **Release install:** `agent-deck update` (installs the newest registry version; the launcher runs it on
+   the next start) or `npm install -g agent-deck@latest`. Then `systemctl --user restart agent-deck`.
+   The launcher keeps the previous version for one rollback (`agent-deck --version` shows what runs).
 2. **Source checkout:** `git -C <repo> pull --ff-only && npm ci && npm run build`, then restart the
    daemon. Never `npm install` in a checkout: it can move pinned dependencies; use `npm ci`.
-   The Agent SDK packages are no longer dependencies; provide `claude` via `PATH` or `CLAUDE_UI_CLAUDE_BIN`.
+   The Agent SDK packages are no longer dependencies; provide `claude` via `PATH` or `AGENT_DECK_CLAUDE_BIN`.
 3. TUI sessions survive the restart: tmux keeps them, and the next attach replays `capture-pane` +
    the in-memory ring (ADR-0002/0007). Running panes keep the **old** hook settings until restarted
    (`--settings` is read once at CLI start); restart a TUI session if hook activity stays degraded.
@@ -109,17 +109,17 @@ keeps a crash loop visible in the journal instead of hiding it.
 
 ## Claude Code version: display and update
 
-TUI sessions run the user's `claude` binary: `CLAUDE_UI_CLAUDE_BIN` if set, otherwise `claude` on
+TUI sessions run the user's `claude` binary: `AGENT_DECK_CLAUDE_BIN` if set, otherwise `claude` on
 `PATH` (the daemon no longer bundles a CLI through the Agent SDK). When neither resolves, create/start
 reports `claude_missing`.
 
 ```sh
 # What a TUI session will run (the override wins):
 which claude
-"${CLAUDE_UI_CLAUDE_BIN:-claude}" --version
+"${AGENT_DECK_CLAUDE_BIN:-claude}" --version
 ```
 
-Update Claude Code with its own installer/`claude update`, or point `CLAUDE_UI_CLAUDE_BIN` at a newer
+Update Claude Code with its own installer/`claude update`, or point `AGENT_DECK_CLAUDE_BIN` at a newer
 binary and restart the daemon. Existing TUI panes keep the binary they started with; restart the session
 to switch. `/status` inside the TUI shows the CLI's own version.
 
@@ -146,8 +146,8 @@ tui event=tombstone.cleaned session=<uuid> code=0
 Useful aggregations:
 
 ```sh
-journalctl --user -u claude-ui | grep '^tui event=' | sort | uniq -c
-journalctl --user -u claude-ui | grep 'event=state' | awk '{print $3, $4}' | sort | uniq -c
+journalctl --user -u agent-deck | grep '^tui event=' | sort | uniq -c
+journalctl --user -u agent-deck | grep 'event=state' | awk '{print $3, $4}' | sort | uniq -c
 ```
 
 Hook rejections are rate-limited to one line per reason per minute (a scanner cannot flood the log).
@@ -177,8 +177,8 @@ Creating a TUI Session fails with an install hint instead of degrading: Debian/U
 ### `claude_missing`
 
 Creating or starting a TUI Session fails when no `claude` binary is found on `PATH` and
-`CLAUDE_UI_CLAUDE_BIN` is unset or missing. Install Claude Code CLI, log in, or point
-`CLAUDE_UI_CLAUDE_BIN` at the binary and restart the daemon. The daemon no longer ships the CLI through
+`AGENT_DECK_CLAUDE_BIN` is unset or missing. Install Claude Code CLI, log in, or point
+`AGENT_DECK_CLAUDE_BIN` at the binary and restart the daemon. The daemon no longer ships the CLI through
 the Agent SDK.
 
 ### FIFO loss / Attach PTY death

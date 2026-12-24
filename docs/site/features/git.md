@@ -1,6 +1,6 @@
 # Git operations
 
-Commit, roll back, branch, stash and resolve conflicts without leaving claude-code-ui. The writes sit in two places: the commit box of [Changes](changes) and the branch and commit menus of the [Git graph](git-graph). They act on the selected repository (see [Repositories](changes#repositories)).
+Commit, roll back, branch, stash and resolve conflicts without leaving agent-deck. The writes sit in two places: the commit box of [Changes](changes) and the branch and commit menus of the [Git graph](git-graph). They act on the selected repository (see [Repositories](changes#repositories)).
 
 ![The commit box of the Changes pane, two files checked and a message typed](/screenshots/git.png)
 

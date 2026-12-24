@@ -7,7 +7,7 @@ import { WEB_VERSION } from "./version.ts";
 export type LogLevel = "error" | "warn" | "info" | "log";
 export type LogEntry = { time: number; level: LogLevel; message: string; path: string; version: string };
 
-export const KEY = "claude-ui.browserLogs";
+export const KEY = "agent-deck.browserLogs";
 export const MAX_ENTRIES = 5000;
 export const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 /** Characters (UTF-16 units), not bytes. */
@@ -17,7 +17,7 @@ const BUFFER_MAX = 1000;
 const FLUSH_AT = 100;
 const FLUSH_MS = 1000;
 const BLOCKED_MS = 3000;
-const DB_NAME = "claude-ui-logs";
+const DB_NAME = "agent-deck-logs";
 const STORE = "entries";
 
 // ---- Serialization and redaction ----
@@ -75,8 +75,8 @@ export const toNdjson = (entries: LogEntry[]): string =>
   entries.map((e) => JSON.stringify({ time: new Date(e.time).toISOString(), level: e.level, message: e.message, path: e.path, version: e.version }) + "\n").join("");
 
 const two = (n: number) => String(n).padStart(2, "0");
-/** `claude-ui-browser-logs-YYYY-MM-DD.log`, local date. */
-export const logFileName = (d: Date) => `claude-ui-browser-logs-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.log`;
+/** `agent-deck-browser-logs-YYYY-MM-DD.log`, local date. */
+export const logFileName = (d: Date) => `agent-deck-browser-logs-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.log`;
 
 // ---- IndexedDB ----
 

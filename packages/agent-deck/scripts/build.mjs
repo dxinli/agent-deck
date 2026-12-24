@@ -1,4 +1,4 @@
-// Bundles the daemon + protocol into dist/cli.js, the `claude-ui` launcher into dist/launcher.js, and copies the web build to dist/web (the daemon finds it next to itself).
+// Bundles the daemon + protocol into dist/cli.js, the `agent-deck` launcher into dist/launcher.js, and copies the web build to dist/web (the daemon finds it next to itself).
 // dist/side/: the Docker side bundle's JS (docs/spec.md "Sides").
 // Only native/optional modules stay runtime dependencies: every pure-JS dependency is inlined here and in the side JS,
 // so a global install fetches just node-pty instead of ~50 packages (third-party texts are generated next to both bundles).

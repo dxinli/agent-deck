@@ -12,7 +12,7 @@ describe("pullRequestOf", () => {
     expect(pullRequestOf("https://host.example/users/ann/repos/dots/pull-requests/2/overview")?.repo).toBe("~ann/dots");
   });
   it("GitHub, GitLab (subgroups), Bitbucket Cloud (no refs)", () => {
-    expect(pullRequestOf("https://github.com/cuonghuunguyen/claude-code-ui/pull/160/files")).toEqual({ host: "github.com", repo: "cuonghuunguyen/claude-code-ui", number: 160, refs: ["refs/pull/160/head"] });
+    expect(pullRequestOf("https://github.com/dxinli/agent-deck/pull/160/files")).toEqual({ host: "github.com", repo: "dxinli/agent-deck", number: 160, refs: ["refs/pull/160/head"] });
     expect(pullRequestOf("https://gitlab.example.com/grp/sub/app/-/merge_requests/12/diffs")).toEqual({ host: "gitlab.example.com", repo: "grp/sub/app", number: 12, refs: ["refs/merge-requests/12/head"] });
     expect(pullRequestOf("https://bitbucket.org/ws/app/pull-requests/3")).toEqual({ host: "bitbucket.org", repo: "ws/app", number: 3, refs: [] });
   });
@@ -23,7 +23,7 @@ describe("pullRequestOf", () => {
 
 describe("remoteRepoOf / isRemoteOf", () => {
   it("https, ssh:// with port, scp-like; Bitbucket scm/ and ~user", () => {
-    expect(remoteRepoOf("https://github.com/Cuonghuunguyen/claude-code-ui.git")).toEqual({ host: "github.com", path: "cuonghuunguyen/claude-code-ui" });
+    expect(remoteRepoOf("https://github.com/Dxinli/Agent-Deck.git")).toEqual({ host: "github.com", path: "dxinli/agent-deck" });
     expect(remoteRepoOf("git@github.com:o/r.git")).toEqual({ host: "github.com", path: "o/r" });
     expect(remoteRepoOf("ssh://git@bitbucket.example.com:7999/proj/web-app.git")).toEqual({ host: "bitbucket.example.com", path: "proj/web-app" });
     expect(remoteRepoOf("https://ann@bitbucket.example.com/scm/team/core-lib.git")).toEqual({ host: "bitbucket.example.com", path: "team/core-lib" });

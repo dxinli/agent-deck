@@ -10,8 +10,8 @@ export const DIFF_MODES: { value: DiffMode; label: string; git: boolean }[] = [
 ];
 export type DiffScope = "project" | "all";
 
-const MODE_KEY = "claude-ui.diffMode";
-const SCOPE_KEY = "claude-ui.diffScope";
+const MODE_KEY = "agent-deck.diffMode";
+const SCOPE_KEY = "agent-deck.diffScope";
 
 export function loadDiffMode(): DiffMode {
   try {

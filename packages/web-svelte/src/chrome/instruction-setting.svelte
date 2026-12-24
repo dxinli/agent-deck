@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { COMMIT_INSTRUCTION_MAX } from "@claude-ui/protocol";
+  import { COMMIT_INSTRUCTION_MAX } from "@agent-deck/protocol";
   import { isImeKey } from "@web/ime.ts";
 
   /** A multi-line text setting (Settings › Git, commit message instruction): saved when the box loses focus (Ctrl/Cmd+Enter leaves it); a changed `value` resets the draft to the saved value. */

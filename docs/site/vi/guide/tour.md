@@ -13,7 +13,7 @@ Màn hình có bốn phần. Mỗi phần liên kết tới trang riêng.
 
 ## Các từ bạn sẽ gặp {#words-you-will-see}
 
-- **Daemon:** máy chủ nhỏ mà claude-code-ui chạy trên máy tính của bạn. Nó quản lý mọi phiên.
+- **Daemon:** máy chủ nhỏ mà agent-deck chạy trên máy tính của bạn. Nó quản lý mọi phiên.
 - **Dự án:** thư mục bạn đã mở bằng **Mở dự án**.
 - **Phiên:** một cuộc trò chuyện với Claude trong một thư mục.
 - **Lượt:** một prompt và mọi việc Claude làm cho prompt đó.

@@ -3,7 +3,7 @@
   // It keeps the shared Side + path editor state (transport `machine`) and stays read-only outside the Side's roots
   // even for a Host-local browser, so GH-1112's single-file read-only grant is not widened into whole-directory access.
   import { untrack } from "svelte";
-  import type { MachineInfoResult } from "@claude-ui/protocol";
+  import type { MachineInfoResult } from "@agent-deck/protocol";
   import type { EditorStore } from "@web/editor-store.ts";
   import type { EditorTransport } from "@web/files.ts";
   import { isPathInside, normalizeMachinePath } from "@web/machine-fs-model.ts";

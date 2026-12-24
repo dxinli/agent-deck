@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { PERF_CLIENT_MARKS, type PerfReport } from "@claude-ui/protocol";
+  import { PERF_CLIENT_MARKS, type PerfReport } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { downloadBlob } from "@web/download.ts";
   import { WEB_VERSION } from "@web/version.ts";
@@ -30,7 +30,7 @@
   const cpu = $derived(d?.memory.flatMap((m) => (m.cpu === undefined ? [] : [m.cpu])) ?? []);
   const exportJson = () => {
     if (!report) return;
-    downloadBlob(`claude-ui-perf-${stamp(new Date())}.json`, new Blob([JSON.stringify({ app: { web: WEB_VERSION }, report }, null, 2)], { type: "application/json" }));
+    downloadBlob(`agent-deck-perf-${stamp(new Date())}.json`, new Blob([JSON.stringify({ app: { web: WEB_VERSION }, report }, null, 2)], { type: "application/json" }));
   };
   const clear = () => void request({ type: "perf.clear" }).then(load, (e: unknown) => (error = e instanceof Error ? e.message : String(e)));
 </script>

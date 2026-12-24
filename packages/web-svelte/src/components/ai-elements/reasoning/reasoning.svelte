@@ -53,7 +53,7 @@
   });
 
   // Auto-close when streaming ends (once only, and only if it ever streamed).
-  // claude-ui: only a block that auto-opened auto-closes; one the user opened stays open (also after it ended closed).
+  // agent-deck: only a block that auto-opened auto-closes; one the user opened stays open (also after it ended closed).
   $effect(() => {
     if (isExplicitlyClosed || !hasEverStreamed || isStreaming || hasAutoClosed) return;
     if (!isOpen) {

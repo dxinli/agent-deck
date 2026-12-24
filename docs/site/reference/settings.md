@@ -22,7 +22,7 @@ Most App settings are **kept in this browser** only. Sessions, Orchestration, En
 | Theme | Default, Catppuccin, Tokyo Night, Solarized, Nord, Dracula, One, Neon. Recolors the app, the editor, diffs, the terminal and the git graph at once. Dracula has no light colors: in light mode it shows Default. Kept in this browser. |
 | Theme switches | A theme may have on/off switches, shown under the theme list for the picked theme only (Neon: **Rain**, **Light rain**). A change applies at once and is kept in this browser per theme. |
 
-| App name and icon | Your own name and icon (an emoji or an image) for the browser tab and the installed app. **Change…** opens the editor; an empty name means "Claude UI". Saved in the daemon: it applies to every browser of this Claude UI. The tab changes at once. An installed app takes it when the browser next checks for updates (up to a day) or after you reinstall it. |
+| App name and icon | Your own name and icon (an emoji or an image) for the browser tab and the installed app. **Change…** opens the editor; an empty name means "Agent Deck". Saved in the daemon: it applies to every browser of this Agent Deck. The tab changes at once. An installed app takes it when the browser next checks for updates (up to a day) or after you reinstall it. |
 
 The theme button at the top right still cycles System, Light and Dark inside the theme.
 
@@ -44,7 +44,7 @@ The theme button at the top right still cycles System, Light and Dark inside the
 
 | Setting | Does |
 | --- | --- |
-| Keep screen awake | Holds the screen on while claude-ui is open. See [Keep screen awake](../features/keep-awake). |
+| Keep screen awake | Holds the screen on while agent-deck is open. See [Keep screen awake](../features/keep-awake). |
 | Only while a session is running | Holds it only while a session runs or waits for you. |
 
 ### Notifications
@@ -234,21 +234,21 @@ Shown when a WSL distro, container or SSH host is listed. This computer is alway
 
 | Setting | Does |
 | --- | --- |
-| Start with Claude UI | Starts the side with Claude UI, from the next start. Off also removes the side's projects from the sidebar. |
-| Update automatically | Installs a new Claude UI build from the bundle. Needs Start with Claude UI. |
-| Update | Shown when the Claude UI on an SSH host is older than yours: runs `claude-ui update` there. |
+| Start with Agent Deck | Starts the side with Agent Deck, from the next start. Off also removes the side's projects from the sidebar. |
+| Update automatically | Installs a new Agent Deck build from the bundle. Needs Start with Agent Deck. |
+| Update | Shown when the Agent Deck on an SSH host is older than yours: runs `agent-deck update` there. |
 
-A Hub that Claude UI started on a side keeps running for 30 minutes with no Claude UI attached, no browser connected and no turn running; a Hub you started there never ends by it. See [WSL, Docker & SSH](../features/wsl-docker).
+A Hub that Agent Deck started on a side keeps running for 30 minutes with no Agent Deck attached, no browser connected and no turn running; a Hub you started there never ends by it. See [WSL, Docker & SSH](../features/wsl-docker).
 
 ## Launcher
 
-Start options of claude-ui on the daemon's computer. They apply from the next start; a command-line flag or an environment variable of that start wins (see [CLI flags](cli)).
+Start options of agent-deck on the daemon's computer. They apply from the next start; a command-line flag or an environment variable of that start wins (see [CLI flags](cli)).
 
 | Setting | Does |
 | --- | --- |
-| Launcher shortcut | Adds Claude UI to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens claude-ui in the installed app (PWA) when there is one, else in the browser, when it runs; else it starts in a terminal window. |
+| Launcher shortcut | Adds Agent Deck to Applications (macOS), the app menu (Linux) or the Start menu (Windows). A click opens agent-deck in the installed app (PWA) when there is one, else in the browser, when it runs; else it starts in a terminal window. |
 | Port | Port of the web UI. Default 4280. |
-| Roots | Directories claude-ui may open. Empty: the home directory. |
+| Roots | Directories agent-deck may open. Empty: the home directory. |
 | Open browser at start | Opens the web UI in this computer's installed app (PWA) if there is one, else in its browser, at start. |
 | Tailscale | Serves on your tailnet and prints the https link. |
 | LAN | Also listens on the local network, plain HTTP. Read the warning in the dialog. |

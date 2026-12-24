@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import RepoSelector from "./repo-selector.svelte";
 import { render, settle } from "./dialogs-test-utils.svelte";

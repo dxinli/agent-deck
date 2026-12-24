@@ -1,5 +1,5 @@
 // Reopen closed tab: the last closed session tabs with their place in the strip, kept per browser.
-const KEY = "claude-ui.closed-tabs";
+const KEY = "agent-deck.closed-tabs";
 export const MAX_CLOSED = 10;
 
 export type ClosedTab = { id: string; at: number };

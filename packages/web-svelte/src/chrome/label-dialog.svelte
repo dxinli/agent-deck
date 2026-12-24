@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Label } from "@claude-ui/protocol";
+  import type { Label } from "@agent-deck/protocol";
   import { Dialog } from "@/components/ui/dialog";
   import Body from "./label-dialog-body.svelte";
 

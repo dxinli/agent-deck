@@ -11,7 +11,7 @@ import { CLAUDE_MISSING_HINT, claudeBin } from "./claude-bin.ts";
 import { claudeEnv } from "./claude-env.ts";
 import { CODEX_MISSING_HINT, codexBin } from "./codex-bin.ts";
 import { PI_MISSING_HINT, piBin } from "./pi-bin.ts";
-import { DEFAULT_COMMIT_INSTRUCTION, type Settings } from "@claude-ui/protocol";
+import { DEFAULT_COMMIT_INSTRUCTION, type Settings } from "@agent-deck/protocol";
 
 /** The Claude model when none is set (`git.commitMessageModel`): one-shot, cheap and fast. */
 export const DEFAULT_COMMIT_MODEL = "haiku";
@@ -188,7 +188,7 @@ export async function generateCodexCommitMessage(o: { cwd: string; prompt: strin
   } catch (e) {
     throw new WorktreeError("generate_failed", `${(e as Error).message}. ${CODEX_MISSING_HINT}`);
   }
-  const dir = mkdtempSync(join(tmpdir(), "claude-ui-commit-"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-commit-"));
   const outFile = join(dir, "message.txt");
   try {
     let r: CliResult;

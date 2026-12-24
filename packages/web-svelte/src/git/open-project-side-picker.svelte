@@ -4,7 +4,7 @@
   // button; nothing is installed without it. A side that turns out installed starts at once (setup
   // never: installs nothing) and the browser opens. Docker asks for the container first. A typed path of another side switches to it and only checks it.
   import { onMount, untrack, type Snippet } from "svelte";
-  import { LOCAL_SIDE, type DockerState, type FsEntry, type RecentProject, type SideCheck, type SideInfo, type SideSetup } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type DockerState, type FsEntry, type RecentProject, type SideCheck, type SideInfo, type SideSetup } from "@agent-deck/protocol";
   import { DOCKER_HINT, defaultTarget, fromMnt, fromWslUnc, kindsOf, loadSide, loadSideFor, localIsWindows, saveSide, saveSideFor, sideKind, sideNameOf, sideTitle, type SideKind } from "@web/side-info.ts";
   import type { PanelState, RunMode } from "@web/side-panel-logic.ts";
   import { Button } from "@/components/ui/button";

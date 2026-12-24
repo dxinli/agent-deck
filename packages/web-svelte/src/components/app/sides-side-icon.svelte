@@ -3,7 +3,7 @@
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import ServerIcon from "@lucide/svelte/icons/server";
   import TerminalSquareIcon from "@lucide/svelte/icons/terminal-square";
-  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { sideKind } from "@web/side-info.ts";
   import { cn } from "@web/lib/utils";
   import { SideLabel, SideState } from "@/lib/context";

@@ -1,11 +1,11 @@
 # Privacy
 
-**Short version:** everything stays on your machine. There is no claude-code-ui server, no account and no telemetry.
+**Short version:** everything stays on your machine. There is no agent-deck server, no account and no telemetry.
 
 ## What stays local
 
 - **The daemon and the web app** run on your computer. Nothing is hosted elsewhere.
-- **Session history** is Claude Code's own transcript files in `~/.claude/projects/`. claude-code-ui keeps no database of its own.
+- **Session history** is Claude Code's own transcript files in `~/.claude/projects/`. agent-deck keeps no database of its own.
 - **Its own data** (pairing token, project list, settings) is in the [config folder](cli#files).
 - **Your Claude login** stays in the daemon. It is never sent to the browser.
 
@@ -33,6 +33,6 @@
 
 ## Login
 
-claude-code-ui uses your Claude subscription login (`claude login`), not an API key. It is a personal tool: one user, on their own machine, with their own subscription.
+agent-deck uses your Claude subscription login (`claude login`), not an API key. It is a personal tool: one user, on their own machine, with their own subscription.
 
-Design decisions: [docs/adr](https://github.com/cuonghuunguyen/claude-code-ui/tree/main/docs/adr).
+Design decisions: [docs/adr](https://github.com/dxinli/agent-deck/tree/main/docs/adr).

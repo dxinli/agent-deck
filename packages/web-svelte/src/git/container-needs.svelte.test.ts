@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { SideCheck, SideInfo } from "@claude-ui/protocol";
+import type { SideCheck, SideInfo } from "@agent-deck/protocol";
 import { needsOf } from "@web/container-needs-items.ts";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -63,7 +63,7 @@ describe("What this container needs", () => {
     show(ContainerNeeds, { check: muslCheck });
     expect(needRows()[0]).toBe("false Node.js 22 or newer");
     expect(needRows()).toContain("true Network access to the npm registry");
-    expect(document.querySelector('[data-testid="needs-path"]')!.textContent!.trim()).toBe("Claude UI installs with npm inside this container because the container uses musl (for example Alpine); the bundle needs glibc.");
+    expect(document.querySelector('[data-testid="needs-path"]')!.textContent!.trim()).toBe("Agent Deck installs with npm inside this container because the container uses musl (for example Alpine); the bundle needs glibc.");
   });
 });
 
@@ -74,7 +74,7 @@ describe("side panel", () => {
 
   it("Docker bundle check: reachable, container target, install button, the needs guide; WSL has no guide", () => {
     show(SidePanel, { side: docker(), state: { check: bundleCheck }, ...noop });
-    expect(rowTexts()).toEqual(["ReachableYes,running", "Containerx86_64,glibc2.36:bundle", "claude-uiforthisbuildNotinstalled"]);
+    expect(rowTexts()).toEqual(["ReachableYes,running", "Containerx86_64,glibc2.36:bundle", "agent-deckforthisbuildNotinstalled"]);
     expect(document.querySelector('[data-testid="side-install"]')!.textContent!.trim()).toBe("Install");
     expect(document.querySelector('[data-testid="container-needs"]')).not.toBeNull();
     show(SidePanel, { side: wsl(), state: { check: bundleCheck }, ...noop });
@@ -85,19 +85,19 @@ describe("side panel", () => {
   it("a running compatible Hub: ok row, its text and no Install button", () => {
     const hub: SideCheck = { verdict: "installed", key: "k", facts: { reachable: true, running: true, installed: "none", buildTools: { make: false, python3: false, cxx: false }, hub: { version: "1.2.1" } } };
     show(SidePanel, { side: docker(), state: { check: hub }, ...noop });
-    expect(rowTexts()).toEqual(["ReachableYes,running", "claude-uiforthisbuildClaudeUI1.2.1isrunning"]);
-    expect(document.body.textContent).toContain("Claude UI 1.2.1 runs here. It is used as it is.");
+    expect(rowTexts()).toEqual(["ReachableYes,running", "agent-deckforthisbuildAgentDeck1.2.1isrunning"]);
+    expect(document.body.textContent).toContain("Agent Deck 1.2.1 runs here. It is used as it is.");
     expect(document.querySelector('[data-testid="side-install"]')).toBeNull();
   });
 
   it("progress: preparing, downloading, unpacking for a bundle, the npm fallback reason", () => {
     const busy = { busy: { mode: "needed" } };
     show(SidePanel, { side: wsl({ state: "starting" }), state: busy, ...noop });
-    expect(texts("side-progress")[0]).toMatch(/^Preparing claude-ui…/);
+    expect(texts("side-progress")[0]).toMatch(/^Preparing agent-deck…/);
     show(SidePanel, { side: wsl({ state: "starting", phase: "downloading", bundle: true }), state: busy, ...noop });
     expect(texts("side-progress")[0]).toMatch(/^Downloading Node\.js and Claude Code…/);
     show(SidePanel, { side: wsl({ state: "starting", phase: "installing", bundle: true }), state: busy, ...noop });
-    expect(texts("side-progress")[0]).toMatch(/^Unpacking claude-ui in the distro…/);
+    expect(texts("side-progress")[0]).toMatch(/^Unpacking agent-deck in the distro…/);
     show(SidePanel, { side: docker({ state: "starting", phase: "installing", fallback: "the container uses musl" }), state: busy, ...noop });
     expect(texts("side-progress")[0]).toMatch(/^Installing \(npm, can take minutes\)…/);
     expect(texts("side-fallback")[0]).toBe("Installing with npm in the container because the container uses musl.");

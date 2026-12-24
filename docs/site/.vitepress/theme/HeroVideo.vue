@@ -28,7 +28,7 @@ onMounted(() => {
       preload="metadata"
       width="1280"
       height="720"
-      aria-label="claude-code-ui in 40 seconds: install, sessions, git graph, command palette, workers and phone notifications"
+      aria-label="agent-deck in 40 seconds: install, sessions, git graph, command palette, workers and phone notifications"
     ></video>
     <p class="watch-link">
       <a :href="withBase(lang === 'vi-VN' ? '/vi/demo' : '/demo')">{{ lang === "vi-VN" ? "Xem video trên trang riêng →" : "Watch the video on its own page →" }}</a>

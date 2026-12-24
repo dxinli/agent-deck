@@ -35,7 +35,7 @@ Findings go in the report and your RESULT only. State the commit SHA you checked
 
 - Do NOT add, edit or reply to comments on the ticket or any pull request. Do NOT create PR tasks, approve, merge or decline. Report in your RESULT and report files instead.
 - Do NOT open a pull request. Push only when the HANDOFF and the playbook allow it for your role.
-- Never start an app on the user's own port or with the real claude-ui config directory. Use the port you were given.
+- Never start an app on the user's own port or with the real agent-deck config directory. Use the port you were given.
 - Never post findings anywhere. The user decides what reaches a pull request.
 
 ## RESULT (your final reply STARTS with this block; text after line 3 may be cut)

@@ -3,7 +3,7 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { FsEntry, RecentProject } from "@claude-ui/protocol";
+  import type { FsEntry, RecentProject } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import { browse, matchFolders } from "@web/folders.ts";
   import { isImeKey } from "@web/ime.ts";

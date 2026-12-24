@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Project CLI default resolution for the new-session launch block: Project override, else global default, else Claude.
 import { describe, expect, it } from "vitest";
-import type { Worktree } from "@claude-ui/protocol";
+import type { Worktree } from "@agent-deck/protocol";
 import { defaultCliOf } from "./project-settings.ts";
 
 const worktrees: Record<string, Worktree[]> = {

@@ -1,6 +1,6 @@
 # Svelte 5 replaces React for the web UI
 
-The web UI (`packages/web-svelte`) is a Svelte 5 app and is the only web app; the React app is removed (it stays in git history, last at the commit before this change). `packages/web` keeps the pure logic (store, reducers, models, i18n catalogs, tokens, public assets) that the Svelte app imports as `@web/...`; it has no build of its own. The daemon, the e2e suite and the published package serve `packages/web-svelte/dist`. `CLAUDE_UI_WEB_ROOT` still overrides the web root.
+The web UI (`packages/web-svelte`) is a Svelte 5 app and is the only web app; the React app is removed (it stays in git history, last at the commit before this change). `packages/web` keeps the pure logic (store, reducers, models, i18n catalogs, tokens, public assets) that the Svelte app imports as `@web/...`; it has no build of its own. The daemon, the e2e suite and the published package serve `packages/web-svelte/dist`. `AGENT_DECK_WEB_ROOT` still overrides the web root.
 
 ## Why
 

@@ -3,7 +3,7 @@
 //   npm test
 //   node scripts/temp-leak.mjs after  [snapshot.json]   prints the new names, grouped by prefix; exit 1 when there are any
 // The temp folder is the real one (TEMP/TMP/TMPDIR of this shell, not of the run: vitest.global.ts points the run at its own root, removed at the end).
-// A name made by another program in the meantime shows up too: read the prefixes (the suite's own are mkdtemp prefixes such as claude-ui-, ocp-, rw-).
+// A name made by another program in the meantime shows up too: read the prefixes (the suite's own are mkdtemp prefixes such as agent-deck-, ocp-, rw-).
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

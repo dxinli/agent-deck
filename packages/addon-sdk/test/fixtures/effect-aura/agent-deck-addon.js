@@ -1,6 +1,6 @@
-// claude-ui addon SDK, bridge v1 (docs/site/features/addons.md). MIT license.
-// Copy this file and claude-ui-addon.d.ts into your addon folder and import it from your view's script. No build.
-// Types: add `// @ts-check` to your script; the editor reads claude-ui-addon.d.ts next to this file.
+// agent-deck addon SDK, bridge v1 (docs/site/features/addons.md). MIT license.
+// Copy this file and agent-deck-addon.d.ts into your addon folder and import it from your view's script. No build.
+// Types: add `// @ts-check` to your script; the editor reads agent-deck-addon.d.ts next to this file.
 // Every request carries an id and the host answers with the same id. The frame has no token, cookie or storage.
 
 const pending = new Map();

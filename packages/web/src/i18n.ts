@@ -18,7 +18,7 @@ export const LOCALES: Record<string, Catalog> = Object.fromEntries(
 );
 export type LocalePref = "system" | string;
 
-const KEY = "claude-ui.locale";
+const KEY = "agent-deck.locale";
 
 /** The first browser language with a catalog (by its primary subtag: `vi-VN` -> `vi`), else English. */
 export function browserLocale(langs: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]): string {

@@ -1,5 +1,5 @@
 // Copied from the React source (the types live in a .tsx; never import a .tsx). Owner may extend, never remove.
-import type { FsDeleteResult, FsEntry } from "@claude-ui/protocol";
+import type { FsDeleteResult, FsEntry } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import type { Clash } from "@web/transfer.ts";
 

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { ArtifactListResult, HtmlPreviewResult, Part, ScratchArtifact } from "@claude-ui/protocol";
+import type { ArtifactListResult, HtmlPreviewResult, Part, ScratchArtifact } from "@agent-deck/protocol";
 import { emptySession, type SessionView } from "@web/store.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";

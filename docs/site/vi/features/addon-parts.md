@@ -1,6 +1,6 @@
 # Phần giao diện của addon {#addon-parts}
 
-Addon giao diện tạo kiểu cho claude-ui bằng CSS. Để tìm phần tử cần tạo kiểu, hãy chọn một **phần** (part): phần tử có `data-part="<tên>"`. Tên của một phần là ổn định. Tên class và giá trị `data-testid` của ứng dụng thì không: chúng có thể đổi ở bất kỳ bản phát hành nào và làm hỏng giao diện của bạn.
+Addon giao diện tạo kiểu cho agent-deck bằng CSS. Để tìm phần tử cần tạo kiểu, hãy chọn một **phần** (part): phần tử có `data-part="<tên>"`. Tên của một phần là ổn định. Tên class và giá trị `data-testid` của ứng dụng thì không: chúng có thể đổi ở bất kỳ bản phát hành nào và làm hỏng giao diện của bạn.
 
 ```css
 :root[data-theme="addon:my-addon:night"] [data-part="user-message"] {

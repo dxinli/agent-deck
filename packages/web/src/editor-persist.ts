@@ -1,12 +1,12 @@
 // Open editor tabs survive a reload (docs/spec.md "Editor tabs", GH-366): the tab list in localStorage (per browser), unsaved drafts in sessionStorage
 // (this browser tab only). Every storage access is guarded: a blocked or full storage skips the write (the unload warning still guards unsaved edits).
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import type { EditorTransport, Tab } from "./files.ts";
 import { isDirty } from "./files.ts";
 import { editorKey, editorKeyParts } from "./pane-ref.ts";
 
-const LIST_KEY = "claude-ui.editorTabs";
-const DRAFTS_KEY = "claude-ui.editorDrafts";
+const LIST_KEY = "agent-deck.editorTabs";
+const DRAFTS_KEY = "agent-deck.editorDrafts";
 
 /** `side` + `path`: the editor identity (ADR 0015); `transport` defaults to "fs" (`machine` for the Filesystem page). */
 export type SavedTab = { path: string; side: string; transport?: EditorTransport; preview?: boolean; item?: boolean; outside?: boolean; htmlView?: "preview" };

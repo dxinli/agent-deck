@@ -1,5 +1,5 @@
 // Pure helpers of the tool cards, shared by tool-card.tsx and the Svelte port.
-import { isPromptImage, type Part, type ToolStatus } from "@claude-ui/protocol";
+import { isPromptImage, type Part, type ToolStatus } from "@agent-deck/protocol";
 import type { ToolUIPart } from "ai";
 import { t as tr } from "./i18n.ts";
 import { fileSize } from "./files.ts";

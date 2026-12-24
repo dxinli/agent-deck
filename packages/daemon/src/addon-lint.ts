@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { ASSET_LARGE_BYTES, EFFECT_TARGETS, effectAttrs, extendsChain, PARTS, type AddonAssetState, type AddonLint, type AddonManifest, type AddonTheme } from "@claude-ui/protocol";
+import { ASSET_LARGE_BYTES, EFFECT_TARGETS, effectAttrs, extendsChain, PARTS, type AddonAssetState, type AddonLint, type AddonManifest, type AddonTheme } from "@agent-deck/protocol";
 import { CssScanError, MAX_THEME_CSS, scopeCss, skipToken, themeRoot } from "./addon-css.ts";
 
 const PART_BY_NAME = new Map(PARTS.map((p) => [p.name as string, p]));

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Settings } from "@claude-ui/protocol";
+import type { Settings } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { TEST_CAPABILITIES, TEST_CLI_CAPABILITIES } from "@web/test-fixtures.ts";
 import SettingsDialog from "./settings-dialog.svelte";
@@ -33,7 +33,7 @@ const SETTINGS = {
 
 type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex" };
 async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli }: Extra = {}) {
-  localStorage.removeItem("claude-ui.settingsGroup");
+  localStorage.removeItem("agent-deck.settingsGroup");
   let settings = { ...SETTINGS, ...(defaultCli && { sessions: { defaultCli } }), projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
@@ -79,7 +79,7 @@ describe("Settings dialog", () => {
     expect(q("settings-appearance")).toBeNull();
     expect(q("settings-git")).not.toBeNull();
     expect(q("settings-group-files")!.getAttribute("aria-selected")).toBe("true");
-    expect(localStorage.getItem("claude-ui.settingsGroup")).toBe("files");
+    expect(localStorage.getItem("agent-deck.settingsGroup")).toBe("files");
   });
 
   it("arrow keys move through the groups (roving tabindex), Home and End jump", async () => {

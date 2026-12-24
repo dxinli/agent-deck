@@ -103,14 +103,14 @@ const BASE_CAPABILITIES: CliCapabilities = {
   permissionCard: { supported: false, reason: "Pi has no built-in permission prompts; its extension UI prompts only mark Needs input." },
   continueInTui: { supported: false, reason: PI_CONTINUE_GAP },
   subagents: { supported: false, reason: "Pi core has no subagent feature." },
-  accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; claude-ui does not switch Pi accounts." },
+  accountSwitch: { supported: false, reason: "Pi manages provider credentials with its own /login and auth.json; agent-deck does not switch Pi accounts." },
   imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: false },
   contextMeter: { supported: true, contextMeterQuery: true },
 };
 
 /** Pi's launch command: interactive TUI in the recorded cwd; new passes `--session-id`, resume passes `--session`. The
- *  launch exports the conversation id for the live-holder probe (claude-ui-managed processes only; user terminals have
+ *  launch exports the conversation id for the live-holder probe (agent-deck-managed processes only; user terminals have
  *  no marker). */
 export const piStartCommand = ({
   cwd,
@@ -354,7 +354,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     const promise = (async () => {
       let isolatedDir: string | undefined;
       try {
-        isolatedDir = mkdtempSync(join(tmpdir(), "claude-ui-pi-models-"));
+        isolatedDir = mkdtempSync(join(tmpdir(), "agent-deck-pi-models-"));
         const res = await listModelsRun(bin, ["--offline", "--list-models"], {
           PI_CODING_AGENT_DIR: isolatedDir,
           PI_CODING_AGENT_SESSION_DIR: join(isolatedDir, "sessions"),
@@ -520,7 +520,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   };
 
   /** Fail-closed adoption gate: any unmarked terminal Pi process anywhere may have opened this conversation with hidden
-   *  arguments (Pi does not chdir on `--session`/`--resume`), so only no Pi process (or only claude-ui-managed processes
+   *  arguments (Pi does not chdir on `--session`/`--resume`), so only no Pi process (or only agent-deck-managed processes
    *  for other conversations) proves the conversation free. */
   const mayHold = (id: string): boolean => {
     if (!holderProbe.supported) return true;
@@ -606,10 +606,10 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     async preflight(bin: string): Promise<CliFailure | undefined> {
       const ver = await version(bin);
       if (!ver) {
-        return { code: "pi_version_unsupported", message: `Could not determine the Pi CLI version. claude-ui requires pi >= ${PI_MIN_VERSION}.` };
+        return { code: "pi_version_unsupported", message: `Could not determine the Pi CLI version. agent-deck requires pi >= ${PI_MIN_VERSION}.` };
       }
       if (!meetsPiBaseline(ver)) {
-        return { code: "pi_version_unsupported", message: `Pi CLI ${ver} is not supported. claude-ui requires pi >= ${PI_MIN_VERSION}; upgrade Pi CLI and try again.` };
+        return { code: "pi_version_unsupported", message: `Pi CLI ${ver} is not supported. agent-deck requires pi >= ${PI_MIN_VERSION}; upgrade Pi CLI and try again.` };
       }
       return undefined;
     },

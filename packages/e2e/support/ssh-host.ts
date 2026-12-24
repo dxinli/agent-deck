@@ -1,5 +1,5 @@
 // A throwaway sshd for the SSH Side acceptance (GH-546): a Debian container (glibc, so the bundle covers it) with sshd, git and tar, key login only,
-// no Claude login. Everything ssh reads lives under <run>/ssh (the config the daemon gets as CLAUDE_UI_SSH_CONFIG, the keys, known_hosts): the owner's ~/.ssh is never touched.
+// no Claude login. Everything ssh reads lives under <run>/ssh (the config the daemon gets as AGENT_DECK_SSH_CONFIG, the keys, known_hosts): the owner's ~/.ssh is never touched.
 // Pure Node (no Playwright import). Needs `docker`, `ssh`, `ssh-keygen`, `ssh-keyscan` on PATH and network for the image and apt.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -49,7 +49,7 @@ export async function startSshHost(run: string): Promise<SshHost> {
   // A worker that restarts (a retry) finds the keys of the first one: ssh-keygen would ask to overwrite.
   for (const k of ["id_ok", "id_ok.pub", "id_bad", "id_bad.pub"]) rmSync(join(dir, k), { force: true });
   for (const k of ["id_ok", "id_bad"]) sh("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, k)]);
-  const name = `claude-ui-e2e-sshd-${process.pid}`;
+  const name = `agent-deck-e2e-sshd-${process.pid}`;
   sh("docker", ["run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::22", "-e", `PUBKEY=${readFileSync(join(dir, "id_ok.pub"), "utf8").trim()}`, "debian:bookworm-slim", "sh", "-c", BOOT], 120_000);
   const stop = () => {
     try {

@@ -1,11 +1,11 @@
 // Draft constants and events shared with the prompt box (the box itself saves through web-svelte/src/lib/runes/draft.svelte.ts).
 
 export const DRAFT_DEBOUNCE_MS = 400;
-const FLUSH_EVENT = "claude-ui:flush-drafts";
+const FLUSH_EVENT = "agent-deck:flush-drafts";
 /** Saves every open box's text now. A box that moves (a session docked or undocked) mounts anew before the old one unmounts and flushes. */
 export const flushDrafts = () => dispatchEvent(new Event(FLUSH_EVENT));
 
-const WRITTEN_EVENT = "claude-ui:draft-written";
+const WRITTEN_EVENT = "agent-deck:draft-written";
 /** A draft was saved for `key` from outside its box (the Focus chip): a mounted box for that key shows it. */
 export const announceDraft = (key: string) => dispatchEvent(new CustomEvent(WRITTEN_EVENT, { detail: key }));
 export const onDraftWritten = (key: string, fn: () => void) => {

@@ -47,7 +47,7 @@ export function pipe(d: ReturnType<typeof daemon>["d"], hello?: [number, number]
 export function noDaemon(): SideProcess {
   const stdout = new PassThrough();
   const exit = new EventEmitter();
-  setTimeout(() => (stdout.write("CLAUDE_UI_SETUP no_daemon\n"), exit.emit("exit", 3)), 1);
+  setTimeout(() => (stdout.write("AGENT_DECK_SETUP no_daemon\n"), exit.emit("exit", 3)), 1);
   return { stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => {}, on: (e, l) => exit.on(e, l) };
 }
 

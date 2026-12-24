@@ -4,7 +4,7 @@ import { scene as sessions } from "./sessions.ts";
 
 export const scene: Scene = {
   ...sessions,
-  storage: { ...sessions.storage, "claude-ui.tabCompact": "1", "claude-ui.tab-groups-collapsed": "[]" },
+  storage: { ...sessions.storage, "agent-deck.tabCompact": "1", "agent-deck.tab-groups-collapsed": "[]" },
   steps: async (page) => {
     await page.getByTestId("tab-group-chip").nth(1).click({ button: "right" });
     await page.waitForSelector('[data-testid="tab-group-context-menu"]');

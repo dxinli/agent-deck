@@ -3,7 +3,7 @@
 - **Date:** 2026-12-11 (local; the full suite finished just after local midnight, 2026-12-12)
 - **Code under test:** `f2734ba8` (`feat/terminal-first`, merge of M3) on `GH-9-m4-parity`. No product code changed in this milestone; the evidence below is the milestone's deliverable.
 - **Environment:** WSL2 Linux 6.6.87.2-microsoft-standard-WSL2; Node 24.22.2; npm 11.19.1; Playwright 1.64.1 driving Chromium 159.0.8154.6 headless.
-- **Isolation:** every run started its own daemon with a unique loopback port, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_UI_ROOTS`, and a throwaway project root. API-key variables were unset (subscription login only). No run touched the real config dirs. Every daemon and browser was stopped at the end.
+- **Isolation:** every run started its own daemon with a unique loopback port, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `CLAUDE_CONFIG_DIR`, `AGENT_DECK_ROOTS`, and a throwaway project root. API-key variables were unset (subscription login only). No run touched the real config dirs. Every daemon and browser was stopped at the end.
 
 ## P0 — shell screenshot parity
 
@@ -104,7 +104,7 @@ Stored in the operator's notes workspace, not committed:
 - **Date:** 2026-12-12
 - **Code under test:** `GH-10-m5-hardening`, based on `feat/terminal-first` at `9e51712a` (M4). The tests and the perf harness are in this change.
 - **Environment:** WSL2 Linux `6.6.87.2-microsoft-standard-WSL2` on x86-64; AMD Ryzen 7 8745H (16 cores, 19.5 GB RAM); Node `24.22.2`; npm `11.19.1`; Playwright `1.64.1` driving Chromium `159.0.8154.6` (headless, the installed `chromium-1255` via `executablePath`, because the pinned download was unavailable — the same workaround as M4).
-- **Isolation:** the perf harness and every test run use a unique loopback port, throwaway `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`CLAUDE_CONFIG_DIR`, a throwaway project root, and a private tmux socket under the throwaway state dir. `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` are unset. No real `claude` runs anywhere: the perf pane runs `packages/e2e/perf/fake-tui.mjs` through `CLAUDE_UI_CLAUDE_BIN`, and the unit/integration tests use the fake tmux/PTY/FIFO seams (C11). Every daemon, browser and private tmux server was stopped at the end.
+- **Isolation:** the perf harness and every test run use a unique loopback port, throwaway `XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`CLAUDE_CONFIG_DIR`, a throwaway project root, and a private tmux socket under the throwaway state dir. `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` are unset. No real `claude` runs anywhere: the perf pane runs `packages/e2e/perf/fake-tui.mjs` through `AGENT_DECK_CLAUDE_BIN`, and the unit/integration tests use the fake tmux/PTY/FIFO seams (C11). Every daemon, browser and private tmux server was stopped at the end.
 
 ## Q1 — latency (A3)
 
@@ -164,7 +164,7 @@ The same run measured Q1 on one session: key-to-echo p95 **47.0 ms** (under the 
 
 ## Renderer decision (ADR-0005)
 
-**DOM renderer kept; `@xterm/addon-webgl` was not added.** The addon is not in the lockfile, and a targeted install (`npm install --save-exact @xterm/addon-webgl@0.19.0 -w @claude-ui/web-svelte`) was refused by the environment's permission classifier because the brief fixes dependency management to `npm ci` only. Per the brief ("if it cannot be added cleanly, keep the DOM renderer and record why") the DOM renderer remains. This is not a measured loss: with the DOM renderer the session-area output-to-paint p95 is **20.6 ms** under the 24×80 @ 30 fps load, comfortably inside the 100 ms budget, and the 10-minute trace shows no sustained memory growth (above). The comparison "with WebGL" is not available in this environment; a future change that adds the addon must verify `npm ls @anthropic-ai/claude-agent-sdk @pierre/diffs` still reports the pinned `0.3.285` / `1.5.1`.
+**DOM renderer kept; `@xterm/addon-webgl` was not added.** The addon is not in the lockfile, and a targeted install (`npm install --save-exact @xterm/addon-webgl@0.19.0 -w @agent-deck/web-svelte`) was refused by the environment's permission classifier because the brief fixes dependency management to `npm ci` only. Per the brief ("if it cannot be added cleanly, keep the DOM renderer and record why") the DOM renderer remains. This is not a measured loss: with the DOM renderer the session-area output-to-paint p95 is **20.6 ms** under the 24×80 @ 30 fps load, comfortably inside the 100 ms budget, and the 10-minute trace shows no sustained memory growth (above). The comparison "with WebGL" is not available in this environment; a future change that adds the addon must verify `npm ls @anthropic-ai/claude-agent-sdk @pierre/diffs` still reports the pinned `0.3.285` / `1.5.1`.
 
 ## Resize arbitration (C4, A7 step 2)
 
@@ -189,14 +189,14 @@ The existing daemon origin tests (`server.test.ts` › "WebSocket auth and origi
 
 ## Fail-fast and operations (A6, R10, Q8)
 
-- **Port conflict:** `packages/daemon/src/port-conflict.ts` maps `EADDRINUSE` on `server.listen` to one message with the platform's check commands (`ss`/`lsof`, `netstat`/`Get-NetTCPConnection`, macOS `lsof`), the WSL mirrored-networking hint (`netstat` in PowerShell, `networkingMode=nat` + `wsl --shutdown`), and `claude-ui --port <n>`; the daemon exits 1 instead of printing a stack trace. Wired in `main.ts`; unit-tested in `port-conflict.test.ts`.
+- **Port conflict:** `packages/daemon/src/port-conflict.ts` maps `EADDRINUSE` on `server.listen` to one message with the platform's check commands (`ss`/`lsof`, `netstat`/`Get-NetTCPConnection`, macOS `lsof`), the WSL mirrored-networking hint (`netstat` in PowerShell, `networkingMode=nat` + `wsl --shutdown`), and `agent-deck --port <n>`; the daemon exits 1 instead of printing a stack trace. Wired in `main.ts`; unit-tested in `port-conflict.test.ts`.
 - **tmux missing:** `tmux_missing` now carries the per-package-manager install command (`apt`/`dnf`/`pacman`/`brew`); asserted in `tmux.test.ts`, surfaced unchanged for create and restart. There is no silent no-tmux fallback (C12).
 - **FIFO loss:** the runtime re-establishes the pipe-pane writer and re-opens the reader **once**; a second loss marks the session `exited`. A repair failure exits instead of streaming blind. Tested in `runtime.test.ts` (reconnect once, a live chunk still reaches a listener, second loss exits; failed repair exits). Manager wiring re-runs `ensureFifo` + `pipe-pane`.
 - **Attach PTY death:** existing one-respawn policy retained and now logs the exit; the second death exits (existing `runtime.test.ts`).
 - **Dead tombstones:** recorded with the exit code, killed, and their stale FIFO removed; the dead-tombstone reconcile test now asserts the FIFO is gone. Stale `exited` rows older than 7 days are pruned (existing test).
 - **Partial FIFO sweep:** pruned and `gone` rows also remove their FIFO; restart/create recreates it.
 - **Structured logs:** `packages/daemon/src/tui-log.ts` emits `tui event=<name> key=value …` for `session.created`, `state` transitions (with `previous`), `attach`/`detach` (with listener count), `reconnect`, `pty.respawn`, `pty.exit` (exit code), `fifo.reconnect`/`fifo.lost`, `hook.rejected` (redacted reason), `tombstone.cleaned`, and adoption. Values are explicitly chosen (never a token/body/input) and quotes/escapes whitespace. Format is unit-tested in `tui-log.test.ts`; redaction is asserted in the security matrix.
-- **Ops doc:** `docs/terminal-first/OPS.md` covers the trust/isolation warning, the systemd user unit + `loginctl enable-linger`, upgrade steps (`claude-ui update`, `npm ci` only, pinned dependency check), `claude` version display/update (`CLAUDE_UI_CLAUDE_BIN` or the SDK-bundled CLI), 0600/0700 config/state files with a verification command, log fields/aggregations, and troubleshooting for the port, tmux, FIFO/PTY and hook cases.
+- **Ops doc:** `docs/terminal-first/OPS.md` covers the trust/isolation warning, the systemd user unit + `loginctl enable-linger`, upgrade steps (`agent-deck update`, `npm ci` only, pinned dependency check), `claude` version display/update (`AGENT_DECK_CLAUDE_BIN` or the SDK-bundled CLI), 0600/0700 config/state files with a verification command, log fields/aggregations, and troubleshooting for the port, tmux, FIFO/PTY and hook cases.
 - **Optional leftovers:** `tui.media` was not added — the transcript timeline already turns images beyond the inline/budget caps into typed `omittedImage` markers (`tui-hooks/timeline.ts`). Tail-based transcript paging is already the `tui.transcript` `before`/`limit` contract from M2. The FIFO sweep above was cheap and is included.
 
 ## Full suite (release-style)

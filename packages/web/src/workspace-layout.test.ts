@@ -186,12 +186,12 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     });
     try {
       persistToStorage(ws({ active: A }), ws({ active: FS }));
-      expect(store.get("claude-ui.standalone-active")).toBe(FS);
+      expect(store.get("agent-deck.standalone-active")).toBe(FS);
       saveTabs([A, FS]);
       expect(loadWorkspace("", true)).toMatchObject({ active: FS, tabs: [A, FS] });
       expect(loadWorkspace(`#${A}`, true)).toMatchObject({ active: A, tabs: [A, FS] });
       persistToStorage(ws({ active: FS }), ws({ active: A }));
-      expect(store.has("claude-ui.standalone-active")).toBe(false);
+      expect(store.has("agent-deck.standalone-active")).toBe(false);
       expect(loadWorkspace("", true).active).toBeUndefined();
     } finally {
       vi.unstubAllGlobals();

@@ -54,12 +54,12 @@ it("a chip shows unread when nothing more urgent runs; needs input beats running
 });
 
 it("compact: every group is its chip, the active tab stays after its chip, the stored collapse set is untouched", async () => {
-  localStorage.setItem("claude-ui.tab-groups-collapsed", '["/p/beta"]');
+  localStorage.setItem("agent-deck.tab-groups-collapsed", '["/p/beta"]');
   const el = await mount(h(TabsBar, { ...noop, compact: true, tabs: ["a1", "a2", "b1"], activeId: "a2", info: (id: string) => INFO[id]! }));
   expect(chips(el).map((c) => squash(c.textContent))).toEqual(["alpha2", "beta1"].map((x) => squash(x as string)));
   expect(tabIds(el)).toEqual(["a2"]);
   expect(order(el)).toEqual([A, "a2", B]);
-  expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBe('["/p/beta"]');
+  expect(localStorage.getItem("agent-deck.tab-groups-collapsed")).toBe('["/p/beta"]');
   expect(chip(el, A).getAttribute("aria-haspopup")).toBe("menu");
 });
 
@@ -84,7 +84,7 @@ it("compact: a chip click lists the group's tabs; picking one selects it and the
   expect(items()[1]!.querySelector("svg.animate-spin")).not.toBeNull();
   expect(items()[1]!.getAttribute("aria-label")).toMatch(/Second, running$/);
   // The click opened the menu; it did not touch the collapse set.
-  expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBeNull();
+  expect(localStorage.getItem("agent-deck.tab-groups-collapsed")).toBeNull();
   items()[1]!.click(); await settleDom();
   expect(onSelect).toHaveBeenCalledWith("a2");
   await settle();
@@ -246,7 +246,7 @@ it("close group: a middle click on a chip asks to close its tabs; compact does n
   await middle(chip(el, B));
   expect(onCloseGroup).toHaveBeenLastCalledWith(B, ["b1"]);
   expect(chip(el, B).getAttribute("aria-expanded")).toBe("true");
-  expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBeNull();
+  expect(localStorage.getItem("agent-deck.tab-groups-collapsed")).toBeNull();
 });
 
 it("close group: not compact, the chip's context menu has Collapse, Move left (off at the first group), Move right and Close group", async () => {

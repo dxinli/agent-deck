@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe("claudeBin", () => {
-  it("finds claude on PATH (an executable file) and honours CLAUDE_UI_CLAUDE_BIN", () => {
+  it("finds claude on PATH (an executable file) and honours AGENT_DECK_CLAUDE_BIN", () => {
     const root = mkdtempSync(join(tmpdir(), "claude-bin-"));
     dirs.push(root);
     const dir = join(root, "bin");
@@ -24,13 +24,13 @@ describe("claudeBin", () => {
     const env = { PATH: dir, ...(process.platform === "win32" && { PATHEXT: ".EXE" }) };
     expect(findClaudeBin(env as NodeJS.ProcessEnv, process.platform)).toBe(bin);
     expect(claudeBin(env as NodeJS.ProcessEnv, process.platform)).toBe(bin);
-    expect(findClaudeBin({ ...env, CLAUDE_UI_CLAUDE_BIN: file } as NodeJS.ProcessEnv, process.platform)).toBe(file);
+    expect(findClaudeBin({ ...env, AGENT_DECK_CLAUDE_BIN: file } as NodeJS.ProcessEnv, process.platform)).toBe(file);
   });
 
   it("returns undefined / throws with an install hint when no CLI is installed or the override is wrong", () => {
-    const env = { PATH: join(tmpdir(), "no-claude-here"), CLAUDE_UI_CLAUDE_BIN: join(tmpdir(), "missing-claude") };
+    const env = { PATH: join(tmpdir(), "no-claude-here"), AGENT_DECK_CLAUDE_BIN: join(tmpdir(), "missing-claude") };
     expect(findClaudeBin(env as NodeJS.ProcessEnv, process.platform)).toBeUndefined();
-    expect(() => claudeBin(env as NodeJS.ProcessEnv, process.platform)).toThrow(/CLAUDE_UI_CLAUDE_BIN|not installed/);
-    expect(() => claudeBin({ PATH: "" } as NodeJS.ProcessEnv, process.platform)).toThrow(/CLAUDE_UI_CLAUDE_BIN|not installed/);
+    expect(() => claudeBin(env as NodeJS.ProcessEnv, process.platform)).toThrow(/AGENT_DECK_CLAUDE_BIN|not installed/);
+    expect(() => claudeBin({ PATH: "" } as NodeJS.ProcessEnv, process.platform)).toThrow(/AGENT_DECK_CLAUDE_BIN|not installed/);
   });
 });

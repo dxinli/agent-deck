@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync } from "node:fs";
 import { isAbsolute, join, posix, win32 } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { FsReplaceResult, ReplaceFile, ReplaceLine, ReplaceSkip } from "@claude-ui/protocol";
+import type { FsReplaceResult, ReplaceFile, ReplaceLine, ReplaceSkip } from "@agent-deck/protocol";
 import { openChecked, OPEN_READ, readAll, writeAll } from "./fd-check.ts";
 import { cutLine, GREP_LIMITS, matcher } from "./grep.ts";
 

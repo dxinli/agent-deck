@@ -52,7 +52,7 @@ const A = permissions.sessions[0]!.info.id;
 const B = focus.sessions[2]!.info.id;
 
 export const TIKTOK: Record<string, Scene> = {
-  "phone-permission": { ...PHONE, hash: `#${BASH_ID}`, sessions: bashSessions, projects: [DEMO], storage: { "claude-ui.tabs": JSON.stringify([BASH_ID]) } },
+  "phone-permission": { ...PHONE, hash: `#${BASH_ID}`, sessions: bashSessions, projects: [DEMO], storage: { "agent-deck.tabs": JSON.stringify([BASH_ID]) } },
   "phone-diff": { ...permissions, ...PHONE },
   "phone-focus": { ...focus, ...PHONE },
   "desktop-workers": {
@@ -60,7 +60,7 @@ export const TIKTOK: Record<string, Scene> = {
     hash: `#${COORD}`,
     sessions: workerSessions,
     projects: [DEMO],
-    storage: { "claude-ui.tabs": JSON.stringify([COORD]), "claude-ui.paneTabs": PANE_CHANGES },
+    storage: { "agent-deck.tabs": JSON.stringify([COORD]), "agent-deck.paneTabs": PANE_CHANGES },
     steps: async (page) => void (await page.getByText("4 workers").click()),
   },
   "desktop-split": {
@@ -69,7 +69,7 @@ export const TIKTOK: Record<string, Scene> = {
     hash: `#${A}`,
     sessions: [permissions.sessions[0]!, focus.sessions[2]!],
     projects: permissions.projects,
-    storage: { "claude-ui.tabs": JSON.stringify([A, B]), "claude-ui.split": JSON.stringify({ dir: "row", ids: [A, B], at: 0, ratio: 0.5 }) },
+    storage: { "agent-deck.tabs": JSON.stringify([A, B]), "agent-deck.split": JSON.stringify({ dir: "row", ids: [A, B], at: 0, ratio: 0.5 }) },
   },
   "desktop-workspace": { ...permissions, ...DESKTOP },
   "desktop-focus": { ...focus, ...DESKTOP },

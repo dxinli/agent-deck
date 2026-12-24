@@ -1,6 +1,6 @@
 <script lang="ts">
   // The dialog before a push, force push, pull, merge or rebase: the exact git command; Confirm sends it with the hashes the menu showed. `dialog` undefined: closed.
-  import type { GitBranchInfo } from "@claude-ui/protocol";
+  import type { GitBranchInfo } from "@agent-deck/protocol";
   import { command, commits, name, ofRepo, ownerSentence, short7, type Kind } from "@web/git-branch-model.ts";
   import type { OpReply } from "@web/git-remote-ops.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";

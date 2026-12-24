@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CodexAccountInfo, SettingsResult } from "@claude-ui/protocol";
+  import type { CodexAccountInfo, SettingsResult } from "@agent-deck/protocol";
   import CheckIcon from "@lucide/svelte/icons/check";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import type { Request, RequestError } from "@web/client.ts";

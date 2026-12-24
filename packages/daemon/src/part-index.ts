@@ -1,7 +1,7 @@
 // Materialized view of a session's event log (docs/spec.md "Event log and sequence numbers", paged subscribe): the same fold the
 // client's applyEvent does, kept so the daemon can send whole-turn pages instead of replaying every delta.
-import { HEAD_PART_TYPES, isArtifactPublish, isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, planOfCall, PAGE_PARTS, PAGE_TURNS, TIMELINE_EXCLUDED } from "@claude-ui/protocol";
-import type { Event, Part, PosPart, SessionState, TimelinePage } from "@claude-ui/protocol";
+import { HEAD_PART_TYPES, isArtifactPublish, isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, planOfCall, PAGE_PARTS, PAGE_TURNS, TIMELINE_EXCLUDED } from "@agent-deck/protocol";
+import type { Event, Part, PosPart, SessionState, TimelinePage } from "@agent-deck/protocol";
 
 type Entry = { part: Part; pos: number; seq: number };
 const EDIT_TOOLS = new Set(["Edit", "Write"]);

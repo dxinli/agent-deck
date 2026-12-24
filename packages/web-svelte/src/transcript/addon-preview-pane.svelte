@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SessionState } from "@claude-ui/protocol";
+  import type { SessionState } from "@agent-deck/protocol";
   import type { SessionView } from "@web/store.ts";
   import SessionArea from "./addon-preview-session-area.svelte";
   import Timeline from "./timeline.svelte";

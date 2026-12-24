@@ -38,7 +38,7 @@
     "backdrop": { "path": "art/backdrop.jpg", "label": "Window background in dark mode: add your own image here" },
     "ring": { "path": "art/ring.svg", "label": "Loader mark: add your own image here" }
   },
-  "claudeUi": ">=1.5",
+  "agentDeck": ">=1.5",
   "css": "theme.css",
   "views": [
     { "id": "stats", "title": "Stats", "entry": "pane.html", "kind": "pane", "phone": false },

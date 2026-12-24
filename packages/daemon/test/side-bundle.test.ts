@@ -5,7 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { NODE_MIN, nodeMinOf } from "@claude-ui/protocol";
+import { NODE_MIN, nodeMinOf } from "@agent-deck/protocol";
 import { describe, expect, it } from "vitest";
 import { assembleBundle, bundleTargetOf, ensureParts, installMethodOf, markUsed, NODE_OK_JS, NODE_OK_TOKEN, parseTarget, partsCached, partsFor, probeFailReason, pruneCache, removeStale, sideCacheDir, TARGET_PROBE, USABLE_NODE_FN, writeTar, type Part } from "../src/side-bundle.ts";
 
@@ -28,8 +28,8 @@ const SYS = () => {
 
 describe("target", () => {
   it("parses the probe lines and skips noise", () => {
-    expect(parseTarget("motd\nCLAUDE_UI_CHECK arch=x86_64\nCLAUDE_UI_CHECK libc=glibc\nCLAUDE_UI_CHECK glibc=2.36\nCLAUDE_UI_CHECK cxxrt=1\n")).toEqual({ arch: "x86_64", libc: "glibc", glibc: "2.36", cxxRuntime: true });
-    expect(parseTarget("CLAUDE_UI_CHECK arch=aarch64\nCLAUDE_UI_CHECK libc=musl\nCLAUDE_UI_CHECK cxxrt=0\n")).toEqual({ arch: "aarch64", libc: "musl", cxxRuntime: false });
+    expect(parseTarget("motd\nAGENT_DECK_CHECK arch=x86_64\nAGENT_DECK_CHECK libc=glibc\nAGENT_DECK_CHECK glibc=2.36\nAGENT_DECK_CHECK cxxrt=1\n")).toEqual({ arch: "x86_64", libc: "glibc", glibc: "2.36", cxxRuntime: true });
+    expect(parseTarget("AGENT_DECK_CHECK arch=aarch64\nAGENT_DECK_CHECK libc=musl\nAGENT_DECK_CHECK cxxrt=0\n")).toEqual({ arch: "aarch64", libc: "musl", cxxRuntime: false });
     expect(parseTarget("nothing")).toBeUndefined();
   });
 
@@ -47,7 +47,7 @@ describe("target", () => {
   });
 
   it("macOS (os=Darwin) gets a darwin bundle without any libc check; another OS is named in the reason", () => {
-    expect(parseTarget("CLAUDE_UI_CHECK arch=arm64\nCLAUDE_UI_CHECK libc=unknown\nCLAUDE_UI_CHECK cxxrt=0\nCLAUDE_UI_CHECK os=Darwin\n")).toEqual({ arch: "arm64", libc: "unknown", cxxRuntime: false, os: "Darwin" });
+    expect(parseTarget("AGENT_DECK_CHECK arch=arm64\nAGENT_DECK_CHECK libc=unknown\nAGENT_DECK_CHECK cxxrt=0\nAGENT_DECK_CHECK os=Darwin\n")).toEqual({ arch: "arm64", libc: "unknown", cxxRuntime: false, os: "Darwin" });
     const mac = { os: "Darwin", libc: "unknown" as const, cxxRuntime: false };
     expect(bundleTargetOf({ arch: "arm64", ...mac }, "host")).toEqual({ target: "darwin-arm64" });
     expect(bundleTargetOf({ arch: "x86_64", ...mac }, "host")).toEqual({ target: "darwin-x64" });
@@ -67,15 +67,15 @@ describe("target", () => {
   });
 
   it("parses foundnode; installMethodOf picks found or pinned Node.js on the bundle path", () => {
-    const g = "CLAUDE_UI_CHECK arch=x86_64\nCLAUDE_UI_CHECK libc=glibc\nCLAUDE_UI_CHECK glibc=2.36\nCLAUDE_UI_CHECK cxxrt=1\n";
-    expect(installMethodOf(parseTarget(`${g}CLAUDE_UI_CHECK foundnode=1`), true)).toEqual({ method: "bundle", target: "linux-x64", node: "found" });
-    expect(installMethodOf(parseTarget(`${g}CLAUDE_UI_CHECK foundnode=0`), true)).toMatchObject({ node: "pinned" });
+    const g = "AGENT_DECK_CHECK arch=x86_64\nAGENT_DECK_CHECK libc=glibc\nAGENT_DECK_CHECK glibc=2.36\nAGENT_DECK_CHECK cxxrt=1\n";
+    expect(installMethodOf(parseTarget(`${g}AGENT_DECK_CHECK foundnode=1`), true)).toEqual({ method: "bundle", target: "linux-x64", node: "found" });
+    expect(installMethodOf(parseTarget(`${g}AGENT_DECK_CHECK foundnode=0`), true)).toMatchObject({ node: "pinned" });
     expect(installMethodOf(parseTarget(g), true)).toMatchObject({ node: "pinned" });
-    expect(installMethodOf(parseTarget(g.replace("glibc\n", "musl\n") + "CLAUDE_UI_CHECK foundnode=1"), true)).toMatchObject({ method: "npm" });
+    expect(installMethodOf(parseTarget(g.replace("glibc\n", "musl\n") + "AGENT_DECK_CHECK foundnode=1"), true)).toMatchObject({ method: "npm" });
   });
 
   it("NODE_MIN comes from engines.node; another shape throws", () => {
-    expect(NODE_MIN).toBe(JSON.parse(readFileSync(new URL("../../claude-ui/package.json", import.meta.url), "utf8")).engines.node.replace(">=", ""));
+    expect(NODE_MIN).toBe(JSON.parse(readFileSync(new URL("../../agent-deck/package.json", import.meta.url), "utf8")).engines.node.replace(">=", ""));
     expect(nodeMinOf(">=22.1")).toBe("22.1");
     expect(() => nodeMinOf("^22")).toThrow(/engines\.node/);
   });
@@ -114,7 +114,7 @@ describe("target", () => {
   it.skipIf(!hasTar)("usable_node: the real binary behind a shim; refuses a node that fails the rule or whose real path is not a runnable file", () => {
     const bin = tmp("un-");
     const real = join(bin, "real-node");
-    const fake = (path: string, o: { exec: string; ok?: boolean }) => writeFileSync(path, `#!/bin/sh\ncase "$1" in -e) ${o.ok === false ? "echo no" : "echo claude-ui-node-ok"};; -p) echo '${o.exec}';; esac\n`, { mode: 0o755 });
+    const fake = (path: string, o: { exec: string; ok?: boolean }) => writeFileSync(path, `#!/bin/sh\ncase "$1" in -e) ${o.ok === false ? "echo no" : "echo agent-deck-node-ok"};; -p) echo '${o.exec}';; esac\n`, { mode: 0o755 });
     fake(real, { exec: real });
     const shim = join(bin, "shim");
     mkdirSync(shim);
@@ -144,9 +144,9 @@ describe("target", () => {
 
 describe("cache dir", () => {
   it("XDG_CACHE_HOME, else ~/.cache; Windows LOCALAPPDATA", () => {
-    expect(sideCacheDir({ XDG_CACHE_HOME: "/c" }, "/home/u", "linux")).toBe(join("/c", "claude-ui", "side"));
-    expect(sideCacheDir({}, "/home/u", "linux")).toBe(join("/home/u", ".cache", "claude-ui", "side"));
-    expect(sideCacheDir({ LOCALAPPDATA: "C:\\L" }, "C:\\U", "win32")).toBe(join("C:\\L", "claude-ui", "cache", "side"));
+    expect(sideCacheDir({ XDG_CACHE_HOME: "/c" }, "/home/u", "linux")).toBe(join("/c", "agent-deck", "side"));
+    expect(sideCacheDir({}, "/home/u", "linux")).toBe(join("/home/u", ".cache", "agent-deck", "side"));
+    expect(sideCacheDir({ LOCALAPPDATA: "C:\\L" }, "C:\\U", "win32")).toBe(join("C:\\L", "agent-deck", "cache", "side"));
   });
 });
 
@@ -318,10 +318,10 @@ describe("parts", () => {
   });
 });
 
-// Deletes folders: only claude-ui's own side cache, never the current version's folder.
+// Deletes folders: only agent-deck's own side cache, never the current version's folder.
 describe("pruneCache and markUsed", () => {
   const DAY = 24 * 3_600_000;
-  const root = () => join(tmp("home-"), "claude-ui", "side");
+  const root = () => join(tmp("home-"), "agent-deck", "side");
   const folder = (cache: string, name: string, daysOld?: number, mark = false) => {
     const d = join(cache, name);
     mkdirSync(d, { recursive: true });
@@ -369,9 +369,9 @@ describe("pruneCache and markUsed", () => {
     expect(existsSync(join(c, "0.8.0"))).toBe(false);
   });
 
-  it("refuses a folder that is not claude-ui's side cache, and an empty keep: nothing is removed", { tags: ["regression"] }, () => {
+  it("refuses a folder that is not agent-deck's side cache, and an empty keep: nothing is removed", { tags: ["regression"] }, () => {
     const home = tmp("home-");
-    for (const bad of [home, join(home, "Documents"), join(home, ".cache"), join(home, "side"), join(home, "other", "side"), join(home, "claude-ui")]) {
+    for (const bad of [home, join(home, "Documents"), join(home, ".cache"), join(home, "side"), join(home, "other", "side"), join(home, "agent-deck")]) {
       folder(bad, "old", 100);
       pruneCache(bad, "1.0.0");
       expect(existsSync(join(bad, "old", "part"))).toBe(true);
@@ -441,7 +441,7 @@ describe.skipIf(!hasTar)("tar", () => {
     const x = join(d, "x");
     mkdirSync(x);
     execFileSync("tar", ["-xf", out, "-C", x]);
-    expect(JSON.parse(readFileSync(join(x, "app/package.json"), "utf8"))).toEqual({ name: "claude-code-ui", version: "1.2.3", type: "module" });
+    expect(JSON.parse(readFileSync(join(x, "app/package.json"), "utf8"))).toEqual({ name: "agent-deck", version: "1.2.3", type: "module" });
     expect(existsSync(join(x, "app/dist/side.json"))).toBe(false);
   });
 });
@@ -476,14 +476,14 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     const home = tmp("bh-");
     const tar = await makeBundle(home);
     const r = run(home, setupScript(tar, KEY, "docker", "needed", B));
-    expect(r.stdout).toContain("CLAUDE_UI_PHASE installing");
+    expect(r.stdout).toContain("AGENT_DECK_PHASE installing");
     expect(r.stdout).toContain("bundled side started");
-    const dir = join(home, ".local/share/claude-ui/side", KEY);
+    const dir = join(home, ".local/share/agent-deck/side", KEY);
     expect(existsSync(join(dir, "node/bin/node"))).toBe(true);
     expect(existsSync(join(dir, "node/bin/npm"))).toBe(false);
     expect(readdirSync(join(dir, "node_modules/node-pty/prebuilds"))).toEqual(["linux-x64"]);
     expect(existsSync(join(dir, "node_modules/@anthropic-ai"))).toBe(false);
-    expect(readFileSync(join(dir, "node_modules/claude-code-ui/dist/cli.js"), "utf8")).toBe("side");
+    expect(readFileSync(join(dir, "node_modules/agent-deck/dist/cli.js"), "utf8")).toBe("side");
     expect(existsSync(tar)).toBe(false);
     // needed again: installed, nothing unpacked; never (no Node.js in PATH needed): runs the bundled one.
     const again = run(home, setupScript(tar, KEY, "docker", "needed", B));
@@ -498,18 +498,18 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     /** A node on PATH that passes the usable_node rule and answers the side's --version and --side. */
     const nodeIn = () => {
       const bin = tmp("fn-");
-      writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) echo "$0";; esac\nfor a in "$@"; do case "$a" in --version) echo 1.2.3; exit 0;; side) echo "found node side started"; exit 0;; esac; done\n`, { mode: 0o755 });
+      writeFileSync(join(bin, "node"), `#!/bin/sh\ncase "$1" in -e) echo agent-deck-node-ok;; -p) echo "$0";; esac\nfor a in "$@"; do case "$a" in --version) echo 1.2.3; exit 0;; side) echo "found node side started"; exit 0;; esac; done\n`, { mode: 0o755 });
       return bin;
     };
     const runOn = (home: string, script: string, path: string) => spawnSync("sh", ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: `${path}:${SYS()}`, HOME: home, ANTHROPIC_API_KEY: "x" } });
-    const sideDir = (home: string) => join(home, ".local/share/claude-ui/side", KEY);
+    const sideDir = (home: string) => join(home, ".local/share/agent-deck/side", KEY);
 
     it("unpacks without node/, runs the side on the found Node.js", async () => {
       const { setupScript } = await import("../src/sides.ts");
       const home = tmp("bh-");
       const tar = await makeBundle(home, { noNode: true });
       const r = runOn(home, setupScript(tar, KEY, "docker", "needed", F), nodeIn());
-      expect(r.stdout).toContain("CLAUDE_UI_PHASE installing");
+      expect(r.stdout).toContain("AGENT_DECK_PHASE installing");
       expect(r.stdout).toContain("found node side started");
       expect(existsSync(join(sideDir(home), "node"))).toBe(false);
       expect(existsSync(join(sideDir(home), "node_modules/node-pty/prebuilds/linux-x64/pty.node"))).toBe(true);
@@ -518,17 +518,17 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     it("the new install must print a version: a node that exits 0 and prints nothing is node_unusable (found) or install_failed (pinned), never swapped in", async () => {
       const { setupScript } = await import("../src/sides.ts");
       const silent = tmp("fs-");
-      writeFileSync(join(silent, "node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) echo "$0";; esac\nexit 0\n`, { mode: 0o755 });
+      writeFileSync(join(silent, "node"), `#!/bin/sh\ncase "$1" in -e) echo agent-deck-node-ok;; -p) echo "$0";; esac\nexit 0\n`, { mode: 0o755 });
       const home = tmp("bh-");
       const tar = await makeBundle(home, { noNode: true });
       const r = runOn(home, setupScript(tar, KEY, "docker", "needed", F), silent);
-      expect(r.stdout).toMatch(/^CLAUDE_UI_SETUP node_unusable/m);
+      expect(r.stdout).toMatch(/^AGENT_DECK_SETUP node_unusable/m);
       expect(existsSync(sideDir(home))).toBe(false);
       expect(existsSync(tar)).toBe(false);
       // Pinned: its own node exits 0 and prints nothing for --version: install_failed, old install untouched.
       const home2 = tmp("bh-");
       const r2 = run(home2, setupScript(await makeBundle(home2, { silent: true }), KEY, "docker", "needed", B));
-      expect(r2.stdout).toMatch(/^CLAUDE_UI_SETUP install_failed the new install does not start/m);
+      expect(r2.stdout).toMatch(/^AGENT_DECK_SETUP install_failed the new install does not start/m);
       expect(existsSync(sideDir(home2))).toBe(false);
     });
 
@@ -537,7 +537,7 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
       const home = tmp("bh-");
       runOn(home, setupScript(await makeBundle(home, { noNode: true }), KEY, "docker", "needed", F), nodeIn());
       const r = runOn(home, setupScript(await makeBundle(home), KEY, "docker", "needed", B), "/nonexistent");
-      expect(r.stdout).toContain("CLAUDE_UI_PHASE installing");
+      expect(r.stdout).toContain("AGENT_DECK_PHASE installing");
       expect(r.stdout).toContain("bundled side started");
       expect(existsSync(join(sideDir(home), "node/bin/node"))).toBe(true);
     });
@@ -556,9 +556,9 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
       const home = tmp("bh-");
       const tar = await makeBundle(home, { noNode: true });
       const r = runOn(home, setupScript(tar, KEY, "docker", "needed", F), "/nonexistent");
-      expect(r.stdout).toContain("CLAUDE_UI_SETUP node_changed");
+      expect(r.stdout).toContain("AGENT_DECK_SETUP node_changed");
       expect(existsSync(tar)).toBe(false);
-      expect(existsSync(join(home, ".local/share/claude-ui/side"))).toBe(false);
+      expect(existsSync(join(home, ".local/share/agent-deck/side"))).toBe(false);
     });
   });
 
@@ -569,8 +569,8 @@ describe.skipIf(!hasTar)("bundle setup script in sh (fake HOME, fake Node.js)", 
     run(home, setupScript(good, KEY, "docker", "needed", B));
     const bad = await makeBundle(home, { nodeFails: true });
     const r = run(home, setupScript(bad, KEY, "docker", "force", B));
-    expect(r.stdout).toMatch(/CLAUDE_UI_SETUP install_failed the new install does not start: libstdc\+\+/);
-    expect(readdirSync(join(home, ".local/share/claude-ui/side"))).toEqual([KEY]);
+    expect(r.stdout).toMatch(/AGENT_DECK_SETUP install_failed the new install does not start: libstdc\+\+/);
+    expect(readdirSync(join(home, ".local/share/agent-deck/side"))).toEqual([KEY]);
     expect(existsSync(bad)).toBe(false);
   });
 });

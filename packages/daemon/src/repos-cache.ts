@@ -1,4 +1,4 @@
-import type { GitReposResult } from "@claude-ui/protocol";
+import type { GitReposResult } from "@agent-deck/protocol";
 
 /** `git.repos` replies kept for `ttl` ms per key (cwd, git settings, open files); `fresh` loads again and replaces the entry; a rejected load is not kept. */
 export function createReposCache({ ttl = 10_000, max = 64, now = Date.now }: { ttl?: number; max?: number; now?: () => number } = {}) {

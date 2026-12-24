@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join, matchesGlob } from "node:path";
-import type { HistoryEntry, HistoryReason } from "@claude-ui/protocol";
+import type { HistoryEntry, HistoryReason } from "@agent-deck/protocol";
 import { createJsonFile } from "./json-file.ts";
 import { openChecked, OPEN_READ, readAll } from "./fd-check.ts";
 

@@ -18,7 +18,7 @@ const tempDir = (prefix: string) => {
 
 describe("precompressDir", () => {
   it("writes .br (and no .gz) that decompress to the original, only where the file is big and compressible enough", async () => {
-    const dir = tempDir("claude-ui-precompress-");
+    const dir = tempDir("agent-deck-precompress-");
     mkdirSync(join(dir, "assets"));
     const big = "const a = 1;\n".repeat(500);
     writeFileSync(join(dir, "assets", "app.js"), big);
@@ -39,8 +39,8 @@ describe("precompressDir", () => {
   });
 
   it("reuses cached results by content hash and compresses misses on worker threads", async () => {
-    const dir = tempDir("claude-ui-precompress-");
-    const cacheDir = tempDir("claude-ui-precompress-cache-");
+    const dir = tempDir("agent-deck-precompress-");
+    const cacheDir = tempDir("agent-deck-precompress-cache-");
     mkdirSync(join(dir, "assets"));
     const big = "const a = 1;\n".repeat(500);
     writeFileSync(join(dir, "assets", "app.js"), big);

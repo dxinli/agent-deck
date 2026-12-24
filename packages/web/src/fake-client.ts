@@ -1,7 +1,7 @@
 // Stands in for client.ts in the docs screenshots (docs/site/shots/vite.config.ts redirects every import of client.ts here): the same API,
 // answered from scripted data instead of a daemon. Types and helpers come from the real module; only `connect` is replaced.
 // Generic on purpose: the data comes from docs/site/shots through `useFakeDaemon`, this file knows nothing about scenes.
-import type { ServerMessage, SessionsSearchResult } from "@claude-ui/protocol";
+import type { ServerMessage, SessionsSearchResult } from "@agent-deck/protocol";
 import { connect as realConnect } from "./client.ts";
 
 export * from "./client.ts";

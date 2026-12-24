@@ -6,7 +6,7 @@
 
 ## 1. 上下文
 
-上游 `claude-code-ui` 的会话区由 Claude Agent SDK 驱动：`claude-engine.ts` 把 SDK 消息转成 Part/Event，`web-svelte/src/transcript/*` 渲染时间线；OpenCode 1/2 是另外两个 Engine。它们看不到 TUI 内置的 `/ship`、`/steward`，也没有 TUI 的补全和权限弹窗。
+上游 `agent-deck` 的会话区由 Claude Agent SDK 驱动：`claude-engine.ts` 把 SDK 消息转成 Part/Event，`web-svelte/src/transcript/*` 渲染时间线；OpenCode 1/2 是另外两个 Engine。它们看不到 TUI 内置的 `/ship`、`/steward`，也没有 TUI 的补全和权限弹窗。
 
 本 fork 已删除全部 SDK 会话与 OpenCode Engine（ADR-0011），**TUI Session 是唯一的 Session 形态**：
 
@@ -27,7 +27,7 @@ Browser
         ▼
 Daemon（Node/TS；TUI-only）
   ├── TuiSessionManager ── CliAdapter registry（claude | codex | pi）── tmux (<stateDir>/tmux.sock) ── CLI TUI
-  │     （Claude：PATH 或 CLAUDE_UI_CLAUDE_BIN；Codex：PATH 或 CODEX_UI_CODEX_BIN；Pi：PATH 或 PI_UI_PI_BIN）
+  │     （Claude：PATH 或 AGENT_DECK_CLAUDE_BIN；Codex：PATH 或 CODEX_UI_CODEX_BIN；Pi：PATH 或 PI_UI_PI_BIN）
   │     ├── Attach PTY（每 Session 一个）
   │     ├── pipe-pane → FIFO → RingBuffer → WS
   │     └── capture-pane → reconcile / replay
@@ -68,7 +68,7 @@ type SessionInfo = {
   cli: "claude" | "codex" | "pi"; // 该 Session 的 CLI，创建时固定（GH-50、ADR-0014）
   capabilities: Record<CliCapabilityKey, { supported: boolean; reason?: string }>; // 由 adapter 支持表派生
   terminalId?: string;     // 可 Attach 的终端 id（tui:<sessionId>）
-  external?: true;         // 外部终端对话：无 claude-ui 记录，只读
+  external?: true;         // 外部终端对话：无 agent-deck 记录，只读
   cliSessionId?: string;   // 拥有的 transcript（/clear 后可变；旧记录的 claudeSessionId 加载时迁移）
 };
 // SessionListItem 另含 title、lastActivity、transcript 等
@@ -134,12 +134,12 @@ create → running ⇄ needs_input → idle
 - **对账**（启动时）：
   - tmux 存活 → 以 pane pid 的 CLI holder 修正该记录拥有的 Claude Session ID，再重连 + `capture-pane` 回填（重接一次 pipe-pane，旧 daemon 的 `cat` 先移除）；
   - tmux 已死 → `exited`；死 pane 墓碑 → 记退出码后清理；
-  - 无元数据的 `ccui_*` → 收养（读 `pane_current_path`，生成名称；id 取 `ccui_<uuid>` 的 UUID）；
+  - 无元数据的 `adeck_*` → 收养（读 `pane_current_path`，生成名称；id 取 `adeck_<uuid>` 的 UUID）；
   - 超过 7 天的 `exited` → 清理；
   - 对账**不 attach、不 resume**：会话列在列表里，由操作者手动 Attach。
-- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、CLI（`cli`）、名称、cwd、创建时间、状态、CLI Session ID（`cliSessionId`），以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`ccui_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
+- **元数据**：`<stateDir>/tui-sessions.json`（0600），只存 Session ID、CLI（`cli`）、名称、cwd、创建时间、状态、CLI Session ID（`cliSessionId`），以及 `exited` 行的退出码/退出时间；tmux 名由 Session ID 派生（`adeck_<id>`），不重复存储。Message 仍是 transcript 的唯一 store。
 - **列表（一段对话一行）**：唯一列表由 `session.list` 提供，来自自写 transcript 读取层。TUI 记录行优先（按其 `cliSessionId` 认领 transcript）；没有 TUI 记录的 transcript 作为**外部终端对话**行（`external: true`）出现。不再有 SDK catalogue 重复行、`linkedSessionId` 或 `transcript-kinds.json`。
-- **外部终端对话行**：没有 claude-ui TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话，以及终端直接运行的 `codex` 留下的 rollout）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（Claude 取 holder 的 `busy`/`waiting`/`idle`，Codex 用 `thread-writer-locks/<id>.lock` 的非阻塞 `flock` 探测，不看文件存在），终端退出后点击该行或 Continue in TUI 可直接接管为 claude-ui TUI（`external` + `state: "exited"` 的只读行）。Codex 外部行由多适配器扫描产生（`cli: "codex"` + Codex capability 标记），过滤子代理 child rollout，cwd 必须位于 allowlist roots 内。Pi 外部行同样由多适配器扫描产生（`cli: "pi"`）；Linux 上用只读 `/proc` 持有者探测（`cli/pi-holders.ts`，GH-88）：claude-ui 启动的进程以 `PI_UI_CLI_SESSION_ID` 精确归属，任何未标记终端 `pi`、不可检查 Pi 进程或不确定快照都 fail closed（所有外部 Pi 行 live/只读，Continue in TUI 拒绝 `session_running`）；无可读 `/proc` 的平台 `continueInTui` 为 capability gap，UI 隐藏 Continue，行保持只读。探针不创建/锁定/修改任何 Pi 文件。
+- **外部终端对话行**：没有 agent-deck TUI 记录的 transcript（包括以前 SDK 产生的、终端 `claude` 直接运行的对话，以及终端直接运行的 `codex` 留下的 rollout）：网页只读 transcript/图片，不能 attach（PTY 不在 daemon 手里）、不能 Restart/Close/Rename/Delete；被活跃终端 CLI 持有时不可接管（Claude 取 holder 的 `busy`/`waiting`/`idle`，Codex 用 `thread-writer-locks/<id>.lock` 的非阻塞 `flock` 探测，不看文件存在），终端退出后点击该行或 Continue in TUI 可直接接管为 agent-deck TUI（`external` + `state: "exited"` 的只读行）。Codex 外部行由多适配器扫描产生（`cli: "codex"` + Codex capability 标记），过滤子代理 child rollout，cwd 必须位于 allowlist roots 内。Pi 外部行同样由多适配器扫描产生（`cli: "pi"`）；Linux 上用只读 `/proc` 持有者探测（`cli/pi-holders.ts`，GH-88）：agent-deck 启动的进程以 `PI_UI_CLI_SESSION_ID` 精确归属，任何未标记终端 `pi`、不可检查 Pi 进程或不确定快照都 fail closed（所有外部 Pi 行 live/只读，Continue in TUI 拒绝 `session_running`）；无可读 `/proc` 的平台 `continueInTui` 为 capability gap，UI 隐藏 Continue，行保持只读。探针不创建/锁定/修改任何 Pi 文件。
 - **Continue in TUI**：仅外部终端对话行（未被 live CLI 持有）可用，用 `tui.create { resumeSessionId, cli }` 把已有 transcript 恢复成一个新的 TUI Session；`cli` 取外部行的 CLI，不能被全局默认改写（Codex 走 `codex resume -C <recorded-cwd> <id>`）。另一个活 CLI 持有时拒绝（`session_running`），需先退出它。没有 Continue in SDK，也没有 handoff。
 
 ## 6. 数据流
@@ -149,7 +149,7 @@ create → running ⇄ needs_input → idle
 1. 分配 Session ID、Claude Session ID。
 2. 写 metadata（0600）。
 3. 写 per-session settings（hooks）。
-4. `tmux -S <stateDir>/tmux.sock -f <conf> new-session -d -s ccui_<id> -c <cwd> -x 120 -y 36 '<cmd>'`。
+4. `tmux -S <stateDir>/tmux.sock -f <conf> new-session -d -s adeck_<id> -c <cwd> -x 120 -y 36 '<cmd>'`。
 5. 建 FIFO（0600），`pipe-pane -o 'exec cat > <fifo>'`。
 6. 启动 Attach PTY（最后一次 size），`attach-session`。
 7. 订阅者从 PTY/FIFO 读取；Web 端 `tui.attach` 拿 `terminalId`。
@@ -196,15 +196,15 @@ set -g window-size latest
 
 | 用途 | 命令 |
 |---|---|
-| 创建 | `tmux -S <stateDir>/tmux.sock -f <conf> new-session -d -s ccui_<id> -c <cwd> -x 120 -y 36 <cmd>` |
-| 存在 | `tmux -S <stateDir>/tmux.sock has-session -t ccui_<id>` |
-| 附着 | `tmux -S <stateDir>/tmux.sock attach-session -t ccui_<id>`（在 PTY 下） |
-| 管道 | `tmux -S <stateDir>/tmux.sock pipe-pane -t ccui_<id> -o 'exec cat > <fifo>'` |
-| 取消管道 | `tmux -S <stateDir>/tmux.sock pipe-pane -t ccui_<id>` |
-| 是否死亡 | `tmux -S <stateDir>/tmux.sock display-message -t ccui_<id> -p '#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_current_path}'` |
+| 创建 | `tmux -S <stateDir>/tmux.sock -f <conf> new-session -d -s adeck_<id> -c <cwd> -x 120 -y 36 <cmd>` |
+| 存在 | `tmux -S <stateDir>/tmux.sock has-session -t adeck_<id>` |
+| 附着 | `tmux -S <stateDir>/tmux.sock attach-session -t adeck_<id>`（在 PTY 下） |
+| 管道 | `tmux -S <stateDir>/tmux.sock pipe-pane -t adeck_<id> -o 'exec cat > <fifo>'` |
+| 取消管道 | `tmux -S <stateDir>/tmux.sock pipe-pane -t adeck_<id>` |
+| 是否死亡 | `tmux -S <stateDir>/tmux.sock display-message -t adeck_<id> -p '#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_current_path}'` |
 | 列表 | `tmux -S <stateDir>/tmux.sock list-sessions -F '#{session_name}'` |
-| 截图 | `tmux -S <stateDir>/tmux.sock capture-pane -t ccui_<id> -p -e` |
-| 杀死 | `tmux -S <stateDir>/tmux.sock kill-session -t ccui_<id>` |
+| 截图 | `tmux -S <stateDir>/tmux.sock capture-pane -t adeck_<id> -p -e` |
+| 杀死 | `tmux -S <stateDir>/tmux.sock kill-session -t adeck_<id>` |
 
 启动命令（参数必须正确引用；由 adapter 的 `launchCommand` 生成，不按 CLI 名分支）：
 
@@ -295,7 +295,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **图片条**：Transcript 只读。
 - **Parity**：P0/P1/P2 见 REQUIREMENTS R8（删掉的 SDK UI 不在对比范围）。
 - 复用 `terminal-panel-terminal-view.svelte` 的 xterm 初始化、选择、复制/粘贴、`ResizeObserver` 逻辑；抽成共享 `terminal-view`，避免复制两份。
-- **Filesystem tab / HOME Terminal**：标题栏按 Filesystem、Terminal 顺序放两个无文字图标入口，tooltip 分别为 `Filesystem` 与 `Terminal (HOME)`；窄屏沿用 `max-sm:hidden`，由命令面板提供 “Open filesystem / Open terminal at HOME”，不新增全局快捷键。Filesystem 为每台 Side 一个 standalone main-area tab，首次打开在 Side 的 HOME，树内使用从 `/` 开始的绝对路径面包屑、HOME 快捷按钮和“上一级”，首版不提供自由输入路径框，也不加浏览器式后退/前进历史；目录与最近位置按浏览器、按 Side 记忆。目录按需展开、刷新按钮重读根与展开目录，不做后台监听；读失败的目录只在对应节点显示错误行并可重试。Remote browser 的 Filesystem 只看到 allowlist roots：多个 roots 顶层是合成的 Roots 列表，单个 root 直接进入；面包屑从顶层 root 起算且 root 以上不可点击，Up 停在顶层 root；HOME 快捷按钮仅当 HOME 位于某个 root 内可用，否则禁用并说明；指向 roots 外的符号链接只显示条目和越界标记，不跟随、不显示目标路径。find-in-files 与批量 Replace 只作用于显式选中的非 `/` 目录，不进入嵌套挂载点，Replace 保留预览和确认；`/` 时禁用。HOME Terminal 为每台 Side 一个 main-area 页面，复用完整 `TerminalPanel`，页面内可开多个 Shell Terminal；只有 active open 后才启动第一个 shell。页面只列示从 HOME Terminal 入口创建、带 `home` 归属的一组 Shell Terminal，同一 Side 的浏览器共享；关闭页面只 detach，显式关闭 shell 才结束，最后一个 shell 退出后保留空态与 `New terminal`。两者激活时隐藏 dock、禁用 panel toggle；标签和活动 tab hash 存入 `claude-ui.tabs`，不跨浏览器、不存 daemon、不生成可分享 URL。主区 standalone 标签始终带 Side（`Filesystem · <side>`、`Terminal · <side>`）；编辑器标签平时只显示文件名，不同 Side 出现同名/同显示路径冲突时加 Side 后缀。standalone 页面可以作为普通主标签打开或与一个 Session 组成 split，但不能由两个 standalone 单独组成 split。编辑器状态以 `Side + 规范化路径` 标识，同一 Side 的同一文件在所有 Files 入口共享标签/草稿/冲突，不同 Side 的同绝对路径隔离；Filesystem 的编辑器标签条显示该 Side 的全部打开标签，不随浏览目录过滤，Session Files tab 保持现有目录过滤。标签列表与草稿沿用 `editor-persist`（`localStorage` / `sessionStorage`，后者仅当前浏览器标签页），整机路径同样按 `Side + 路径` 保存在浏览器本地，不存 Daemon、不写 Local history。标题栏入口按“当前 session 的 Side → 活动 standalone 的 Side → New session 已选项目的 Side → Hub”解析；页面标题中的 Side 下拉菜单列出所有已配置 Side，暂不可用的项显示状态并禁用且不隐式启动。选择另一 Side 只打开或聚焦目标 Side 已有标签，保留当前 Side 标签与 shell，不原地改身份；已打开的 standalone 页面在 Side 暂不可用时保留并显示状态/重试，恢复后回原目录，只有配置移除 Side 才清理其标签。浏览器失去整机信任或 Side 的 roots 缩小后，停在越界路径的标签保留路径并显示无权访问/重试，已有草稿保持只读，不自动改写回 roots 顶层。
+- **Filesystem tab / HOME Terminal**：标题栏按 Filesystem、Terminal 顺序放两个无文字图标入口，tooltip 分别为 `Filesystem` 与 `Terminal (HOME)`；窄屏沿用 `max-sm:hidden`，由命令面板提供 “Open filesystem / Open terminal at HOME”，不新增全局快捷键。Filesystem 为每台 Side 一个 standalone main-area tab，首次打开在 Side 的 HOME，树内使用从 `/` 开始的绝对路径面包屑、HOME 快捷按钮和“上一级”，首版不提供自由输入路径框，也不加浏览器式后退/前进历史；目录与最近位置按浏览器、按 Side 记忆。目录按需展开、刷新按钮重读根与展开目录，不做后台监听；读失败的目录只在对应节点显示错误行并可重试。Remote browser 的 Filesystem 只看到 allowlist roots：多个 roots 顶层是合成的 Roots 列表，单个 root 直接进入；面包屑从顶层 root 起算且 root 以上不可点击，Up 停在顶层 root；HOME 快捷按钮仅当 HOME 位于某个 root 内可用，否则禁用并说明；指向 roots 外的符号链接只显示条目和越界标记，不跟随、不显示目标路径。find-in-files 与批量 Replace 只作用于显式选中的非 `/` 目录，不进入嵌套挂载点，Replace 保留预览和确认；`/` 时禁用。HOME Terminal 为每台 Side 一个 main-area 页面，复用完整 `TerminalPanel`，页面内可开多个 Shell Terminal；只有 active open 后才启动第一个 shell。页面只列示从 HOME Terminal 入口创建、带 `home` 归属的一组 Shell Terminal，同一 Side 的浏览器共享；关闭页面只 detach，显式关闭 shell 才结束，最后一个 shell 退出后保留空态与 `New terminal`。两者激活时隐藏 dock、禁用 panel toggle；标签和活动 tab hash 存入 `agent-deck.tabs`，不跨浏览器、不存 daemon、不生成可分享 URL。主区 standalone 标签始终带 Side（`Filesystem · <side>`、`Terminal · <side>`）；编辑器标签平时只显示文件名，不同 Side 出现同名/同显示路径冲突时加 Side 后缀。standalone 页面可以作为普通主标签打开或与一个 Session 组成 split，但不能由两个 standalone 单独组成 split。编辑器状态以 `Side + 规范化路径` 标识，同一 Side 的同一文件在所有 Files 入口共享标签/草稿/冲突，不同 Side 的同绝对路径隔离；Filesystem 的编辑器标签条显示该 Side 的全部打开标签，不随浏览目录过滤，Session Files tab 保持现有目录过滤。标签列表与草稿沿用 `editor-persist`（`localStorage` / `sessionStorage`，后者仅当前浏览器标签页），整机路径同样按 `Side + 路径` 保存在浏览器本地，不存 Daemon、不写 Local history。标题栏入口按“当前 session 的 Side → 活动 standalone 的 Side → New session 已选项目的 Side → Hub”解析；页面标题中的 Side 下拉菜单列出所有已配置 Side，暂不可用的项显示状态并禁用且不隐式启动。选择另一 Side 只打开或聚焦目标 Side 已有标签，保留当前 Side 标签与 shell，不原地改身份；已打开的 standalone 页面在 Side 暂不可用时保留并显示状态/重试，恢复后回原目录，只有配置移除 Side 才清理其标签。浏览器失去整机信任或 Side 的 roots 缩小后，停在越界路径的标签保留路径并显示无权访问/重试，已有草稿保持只读，不自动改写回 roots 顶层。
 
 ## 12. 失败模式与恢复
 
@@ -375,7 +375,7 @@ Codex 事件映射（`codex-hooks.ts`）：`SessionStart`（含 `/clear` 新 id�
 - **数据**：启动时删除 `transcript-kinds.json`、`sessions.json`；旧 `settings.json` 中已删字段读取忽略、保存丢弃；不写/不删任何 transcript（C5）。
 - **旧 transcript**：没有 TUI 记录的 transcript（含旧 SDK transcript）都作为外部终端对话行出现在唯一列表（只读、可 Continue in TUI 接管）；不可 rename/delete/restart/close。
 - **旧浏览器状态**：旧 SDK tab/hash 按 Claude Session ID 找到 transcript → 重映射到外部行；找不到则移除；旧侧栏 kind 存储忽略，SDK view cache 丢弃。
-- **Claude CLI**：从 `PATH` 解析 `claude`（`CLAUDE_UI_CLAUDE_BIN` 可覆盖）；版本显示/更新使用该二进制；找不到报 `claude_missing`。
+- **Claude CLI**：从 `PATH` 解析 `claude`（`AGENT_DECK_CLAUDE_BIN` 可覆盖）；版本显示/更新使用该二进制；找不到报 `claude_missing`。
 - **Codex CLI**：从 `PATH` 解析 `codex`（`CODEX_UI_CODEX_BIN` 可覆盖）；找不到报 `codex_missing` 并给出安装提示，不影响 Claude。启动前校验 `codex-cli >= 0.179.0` 且 `codex features list` 的 `hooks` 为 stable/enabled（`codex_version_unsupported` / `codex_hooks_unsupported`）。
 - **Capability 表**：`session.list` 另带 `cliCapabilities`（每个 CLI 的能力表），使 UI 在任何 Session 创建前就能按 CLI 门控控件；能力缺失时 UI 显示原因。Codex 只读 transcript 读取与标题（GH-53）、Codex hook 注入/payload（GH-52）、外部 Codex 行/Continue in TUI（GH-55，持有者探测经非阻塞 `flock` 验证可靠）均已实现。六个原 Claude 专属能力（GH-58..GH-63 / GH-68）已补齐，两个 CLI 的能力表现在都全部 supported：
   - **accountSwitch**：全局 `codex.account` + Project `account` 覆盖，保存的 Codex API key 在启动 Codex Session 时作为 `CODEX_API_KEY` 注入（Settings › Accounts 与 Project settings 可切换）；Default 用 Codex 自己的登录/环境，Settings 提供 `codex login` 入口。每个保存的 Codex API key 账号行有 Test：在一次性隔离 `CODEX_HOME` 中运行最小 ephemeral 只读 `codex exec`（该 key 作 `CODEX_API_KEY`，无 rollout/session），不改活动账号或项目覆盖，结果只留在对话框内、不保存不广播；成功/拒绝/缺 key/未安装 Codex 均给出明确反馈（与 Claude token 账号 Test 同模式）。

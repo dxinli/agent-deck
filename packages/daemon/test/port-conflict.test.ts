@@ -10,7 +10,7 @@ describe("port conflict message (R10, A6)", () => {
     expect(text).toContain("port 4280 is already in use");
     expect(text).toContain("ss -ltnp 'sport = :4280'");
     expect(text).toContain("lsof -nP -iTCP:4280 -sTCP:LISTEN");
-    expect(text).toContain("claude-ui --port <n>");
+    expect(text).toContain("agent-deck --port <n>");
     expect(text).toContain("PORT=<n>");
     expect(text).not.toContain("WSL hint");
   });

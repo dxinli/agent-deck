@@ -1,7 +1,7 @@
 // @ts-check
 // A billowing flame around the target box: 140 points on the rounded outline, pushed outwards by layered sine noise; 3 paths per frame
 // (outer glow, body, core). Typing (input pulses) raises the flame for a moment.
-import { defineEffect } from "./claude-ui-addon.js";
+import { defineEffect } from "./agent-deck-addon.js";
 
 const POINTS = 140;
 const RADIUS = 12;

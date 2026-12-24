@@ -16,7 +16,7 @@ export function installHint(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): 
   if (platform === "darwin") return "Tailscale is not installed: https://tailscale.com/download/mac (the CLI is inside the app)";
   if (platform === "win32") return "Tailscale is not installed: https://tailscale.com/download/windows";
   const linux = "Tailscale is not installed: curl -fsSL https://tailscale.com/install.sh | sh, then sudo tailscale up and sudo tailscale set --operator=$USER";
-  return env.WSL_DISTRO_NAME ? `Tailscale is not installed in this WSL distro. ${linux.replace("Tailscale is not installed: ", "")}\nOr run claude-ui on Windows: it reaches WSL projects too (README Windows with WSL).` : linux;
+  return env.WSL_DISTRO_NAME ? `Tailscale is not installed in this WSL distro. ${linux.replace("Tailscale is not installed: ", "")}\nOr run agent-deck on Windows: it reaches WSL projects too (README Windows with WSL).` : linux;
 }
 
 type Obj = Record<string, unknown>;
@@ -113,7 +113,7 @@ export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpa
   child.on("exit", (code) => {
     if (stopped) return;
     const err = lastErr.join("\n");
-    o.log(`tailscale serve exited (code ${code}); claude-ui keeps running on localhost.${err ? `\n${err}` : ""}${o.platform === "linux" && /denied/i.test(err) ? "\nRun once: sudo tailscale set --operator=$USER" : ""}`);
+    o.log(`tailscale serve exited (code ${code}); agent-deck keeps running on localhost.${err ? `\n${err}` : ""}${o.platform === "linux" && /denied/i.test(err) ? "\nRun once: sudo tailscale set --operator=$USER" : ""}`);
   });
   return { stop: () => ((stopped = true), void child.stdin!.end()) };
 }

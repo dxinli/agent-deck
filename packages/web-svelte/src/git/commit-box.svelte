@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareIcon from "@lucide/svelte/icons/square";
-  import type { GitBranchInfo, GitBranchResult, GitCommitMessageResult, GitCommitResult, GitLogResult } from "@claude-ui/protocol";
+  import type { GitBranchInfo, GitBranchResult, GitCommitMessageResult, GitCommitResult, GitLogResult } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
   import { COMMIT_ASK_EVENT, takeCommitAsk } from "@web/commit-ask.ts";
   import { commitPaths } from "@web/git-changes.ts";

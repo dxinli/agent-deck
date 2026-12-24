@@ -1,7 +1,7 @@
 <script lang="ts">
   // Create worktree modal (GH-447, docs/spec.md "Worktrees"): a new worktree's branch from a Jira Ticket, an existing Branch or a free Name.
   // The daemon creates it (`worktree.create`); errors (a taken folder or branch: `exists`) show here and the modal stays open.
-  import type { WorktreeCreateResult } from "@claude-ui/protocol";
+  import type { WorktreeCreateResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import Body from "./create-worktree-dialog-body.svelte";
 

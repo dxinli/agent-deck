@@ -4,7 +4,7 @@
   import FolderInputIcon from "@lucide/svelte/icons/folder-input";
   import type { EditorView } from "codemirror";
   import { untrack } from "svelte";
-  import { LOCAL_SIDE } from "@claude-ui/protocol";
+  import { LOCAL_SIDE } from "@agent-deck/protocol";
   import type { EditorStore } from "@web/editor-store.ts";
   import type { EditorTransport } from "@web/files.ts";
   import { cn } from "@web/lib/utils";

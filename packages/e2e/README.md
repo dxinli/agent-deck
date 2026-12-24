@@ -1,4 +1,4 @@
-# @claude-ui/e2e
+# @agent-deck/e2e
 
 Scripted acceptance tests: Cucumber `.feature` files compiled by [playwright-bdd](https://vitalets.github.io/playwright-bdd/) and run by Playwright against a **real daemon and the real Claude Code CLI** on `PATH` (TUI sessions, ADR-0011). Local only: it needs tmux and the CLI subscription login (`claude login`, ADR 0002), so it is not part of `npm test` and not run in CI.
 
@@ -24,7 +24,7 @@ Everything after `--` goes to `playwright test`. Environment:
 
 | Variable | Effect |
 |---|---|
-| `E2E_SCRATCH` | Where run folders go (default `<tmp>/claude-ui-e2e`) |
+| `E2E_SCRATCH` | Where run folders go (default `<tmp>/agent-deck-e2e`) |
 | `E2E_EVIDENCE_DIR` | Where `Then I capture` screenshots go (default `<run>/evidence`) |
 | `E2E_PORT` | Daemon port (default: a free one; never 4280 or the port of your own daemon) |
 | `E2E_SKIP_BUILD=1` | Skip the `packages/web-svelte` build at the start (the daemon serves `packages/web-svelte/dist`) |
@@ -32,9 +32,9 @@ Everything after `--` goes to `playwright test`. Environment:
 
 ## What a run does
 
-- Builds the web app, then starts its **own daemon**: a free port, `XDG_CONFIG_HOME=<run>/ui-config`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` unset (subscription login only), every inherited `CLAUDE_UI_*` unset, on Windows `LOCALAPPDATA=<run>/localappdata` (the daemon keeps uploads there, not under `XDG_CONFIG_HOME`), roots `<run>/projects`. The daemon is stopped by PID tree (`taskkill /T /F /PID` on Windows, the process group elsewhere), never by name.
+- Builds the web app, then starts its **own daemon**: a free port, `XDG_CONFIG_HOME=<run>/ui-config`, `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` unset (subscription login only), every inherited `AGENT_DECK_*` unset, on Windows `LOCALAPPDATA=<run>/localappdata` (the daemon keeps uploads there, not under `XDG_CONFIG_HOME`), roots `<run>/projects`. The daemon is stopped by PID tree (`taskkill /T /F /PID` on Windows, the process group elsewhere), never by name.
 - Each scenario gets a scratch project `<run>/projects/<scenario>-r<retry>` whose `.claude/settings.json` sets `permissions.defaultMode` to `default`, so a write asks first whatever your own Claude settings say.
-- A guard fails the run if the run folder shows up in your real claude-ui config (`%APPDATA%\claude-ui`, `~/.config/claude-ui`) or if the daemon did not write its `daemon.json` under `<run>/ui-config`.
+- A guard fails the run if the run folder shows up in your real agent-deck config (`%APPDATA%\agent-deck`, `~/.config/agent-deck`) or if the daemon did not write its `daemon.json` under `<run>/ui-config`.
 - Claude Code keeps transcripts of the scratch projects in `~/.claude/projects/<encoded path>` (the login lives there); the run does not delete them.
 - One worker, one retry at most, 240 s per scenario, 120 s for each turn. Assertions are on structure (reply shown, card shown, turn ended), never on reply wording.
 
@@ -47,7 +47,7 @@ Everything after `--` goes to `playwright test`. Environment:
 
 ## Debug loop
 
-A paused run you drive with `playwright-cli`. Run it in the background; the runner writes its own PID to `<run>/runner.pid`. The run folder is printed as `e2e run folder: <path>` at the top of `debug.log` (it is `<E2E_SCRATCH or tmp/claude-ui-e2e>/<stamp>-<pid>`, also in `E2E_RUN_DIR` inside the run).
+A paused run you drive with `playwright-cli`. Run it in the background; the runner writes its own PID to `<run>/runner.pid`. The run folder is printed as `e2e run folder: <path>` at the top of `debug.log` (it is `<E2E_SCRATCH or tmp/agent-deck-e2e>/<stamp>-<pid>`, also in `E2E_RUN_DIR` inside the run).
 
 ```sh
 npm run e2e -- reconnect.feature -g "phone" --debug=cli > debug.log 2>&1 &

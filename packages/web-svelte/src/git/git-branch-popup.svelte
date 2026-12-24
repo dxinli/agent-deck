@@ -8,7 +8,7 @@
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
-  import type { GitBranchResult } from "@claude-ui/protocol";
+  import type { GitBranchResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { ALL, HEAD } from "@web/git-graph-panel-model.ts";
   import { cn } from "@web/lib/utils";

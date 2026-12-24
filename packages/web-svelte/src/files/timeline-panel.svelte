@@ -8,7 +8,7 @@
   import HistoryIcon from "@lucide/svelte/icons/history";
   import ListFilterIcon from "@lucide/svelte/icons/list-filter";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import type { FsReadResult, GitCommit, GitLogResult, HistoryEntry, HistoryListResult } from "@claude-ui/protocol";
+  import type { FsReadResult, GitCommit, GitLogResult, HistoryEntry, HistoryListResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { repoOfPath } from "@web/file-tree-model.ts";
   import type { Key } from "@web/i18n.ts";
@@ -32,8 +32,8 @@
   type History = Extract<TimelineRow, { source: "history" }>;
   type Data = { path: string; entries: HistoryEntry[]; commits: GitCommit[]; error?: string };
 
-  const OPEN_KEY = "claude-ui.timeline.open";
-  const FILTER_KEY = "claude-ui.timeline.filter";
+  const OPEN_KEY = "agent-deck.timeline.open";
+  const FILTER_KEY = "agent-deck.timeline.filter";
   const noop = () => {};
 
   function loadOpen(): boolean {

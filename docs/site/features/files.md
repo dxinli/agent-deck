@@ -39,7 +39,7 @@ Right-click (long press, or <kbd>Shift</kbd>+<kbd>F10</kbd>) a file or folder:
 | **Delete** (<kbd>Delete</kbd>) | Deletes it after you confirm. |
 | **Cut**, **Copy**, **Paste** | Moves or copies files and folders. See [Copy, cut, paste and drag](#copy-cut-paste-and-drag). |
 | **Copy path**, **Copy relative path** | Copies the path. |
-| **Reveal in Finder** (**Reveal in File Explorer** on Windows, **Open Containing Folder** on Linux) | Shows the file or folder in the file manager of the computer that runs claude-code-ui. |
+| **Reveal in Finder** (**Reveal in File Explorer** on Windows, **Open Containing Folder** on Linux) | Shows the file or folder in the file manager of the computer that runs agent-deck. |
 | **Open in** *editor* | Opens the file or folder in VS Code, Cursor or IntelliJ IDEA, when it is installed on that computer. |
 | **Open with Default App** | Opens a file with the app your system picked for its type. Not for folders. |
 | **Open in tab** | Moves the file into its own tab next to its session (also middle click on the row). See [Panes & layout](panes#one-file-or-one-artifact-as-a-tab). |
@@ -48,7 +48,7 @@ Right-click (long press, or <kbd>Shift</kbd>+<kbd>F10</kbd>) a file or folder:
 
 ### Open in the file manager, an editor or the default app
 
-The three **Reveal**, **Open in** and **Open with Default App** items start a program on the computer that runs claude-code-ui, not on the computer of your browser. They show in every browser you paired (a phone, a Tailscale or LAN address too) for a file on that computer or in a WSL [side](wsl-docker). If nobody looks at that computer's screen, you see nothing happen. A Docker or an SSH side does not get them. A browser that is not on that computer shows **Open Containing Folder** instead of the name of the file manager. On Linux, **Open Containing Folder** opens the folder without selecting the file. The same items are in the menus of Changes rows. The command palette has **Open in file manager** (no default key) for the open file, the selected Changes row or the session folder. **Settings › Files & Git › Open in app** can add your own editor command.
+The three **Reveal**, **Open in** and **Open with Default App** items start a program on the computer that runs agent-deck, not on the computer of your browser. They show in every browser you paired (a phone, a Tailscale or LAN address too) for a file on that computer or in a WSL [side](wsl-docker). If nobody looks at that computer's screen, you see nothing happen. A Docker or an SSH side does not get them. A browser that is not on that computer shows **Open Containing Folder** instead of the name of the file manager. On Linux, **Open Containing Folder** opens the folder without selecting the file. The same items are in the menus of Changes rows. The command palette has **Open in file manager** (no default key) for the open file, the selected Changes row or the session folder. **Settings › Files & Git › Open in app** can add your own editor command.
 
 ## HTML preview
 
@@ -64,10 +64,10 @@ An `.html` or `.htm` file tab has two buttons above the editor: **Source** (defa
 **Open file by path…** (command palette, no default key, and a button on the New session tab) asks for an absolute path and opens it as a file tab of no session. It works for a file inside a project and for any file outside.
 
 - The tab has no session actions: no **Add to prompt**, **Quote** or <kbd>Alt</kbd>+<kbd>K</kbd>. The breadcrumb shows as text.
-- A file outside the allowed folders ([`--roots`](../reference/cli)) asks first: "Open a file outside the allowed folders?". **Open read-only** opens it with a **Read-only** badge and no **Save**. The permission lasts until claude-ui restarts. Then the tab asks again.
-- Only a browser on the computer that runs claude-ui can open a file outside the allowed folders. A phone or a remote browser gets an error.
+- A file outside the allowed folders ([`--roots`](../reference/cli)) asks first: "Open a file outside the allowed folders?". **Open read-only** opens it with a **Read-only** badge and no **Save**. The permission lasts until agent-deck restarts. Then the tab asks again.
+- Only a browser on the computer that runs agent-deck can open a file outside the allowed folders. A phone or a remote browser gets an error.
 - A folder is refused. The preview of images, media and HTML does not work for a file outside the allowed folders. UNC and device paths are refused.
-- From a terminal, `claude-ui open <file>` does the same (see [CLI flags](../reference/cli)).
+- From a terminal, `agent-deck open <file>` does the same (see [CLI flags](../reference/cli)).
 
 ## Copy, cut, paste and drag
 

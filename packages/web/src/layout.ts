@@ -69,11 +69,11 @@ export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes"
 export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "tickets", "artifacts", "files", "graph", "terminal"];
 export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
 
-const LAYOUT_KEY = "claude-ui.layout";
-const DOCK_KEY = "claude-ui.terminalDock"; // GH-354, read once as a migration
+const LAYOUT_KEY = "agent-deck.layout";
+const DOCK_KEY = "agent-deck.terminalDock"; // GH-354, read once as a migration
 /** GH-381: the last selected pane per dock area, and overall (the narrow pane switcher's value), per browser. */
 export type PaneTabs = Partial<Record<DockArea, PaneId>> & { narrow?: PaneId | "session" };
-const TABS_KEY = "claude-ui.paneTabs";
+const TABS_KEY = "agent-deck.paneTabs";
 const NO_TABS: PaneTabs = {};
 const DEFAULT_JSON = JSON.stringify(DEFAULT_LAYOUT);
 const isPane = isPaneId;

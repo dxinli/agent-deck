@@ -1,6 +1,6 @@
 // The daemon's message dispatch (CONTEXT.md "Area"): every client message type has exactly one handler, owned by one area module.
 // `areas.ts` builds the areas of one connection; `createDispatch` merges their handlers into one lookup table.
-import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
+import type { ClientMessage, ServerMessage } from "@agent-deck/protocol";
 import type { Conn } from "./server.ts";
 
 export type ClientType = ClientMessage["type"];

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { readFileSync } from "node:fs";
-import { createAdapter, type Part } from "@claude-ui/protocol";
+import { createAdapter, type Part } from "@agent-deck/protocol";
 import { expect, it } from "vitest";
 import { applyEvent, emptySession, type ToolCall } from "./store.ts";
 import { cardTarget, isFileTarget, latestPlan, latestPlanCall, planWaiting } from "./viewer.ts";

@@ -1,6 +1,6 @@
 # Thông báo {#notifications}
 
-claude-code-ui báo cho bạn khi một phiên cần phản hồi hoặc đã xong. Có ba loại.
+agent-deck báo cho bạn khi một phiên cần phản hồi hoặc đã xong. Có ba loại.
 
 | Loại | Hiển thị ở đâu | Cần |
 | --- | --- | --- |

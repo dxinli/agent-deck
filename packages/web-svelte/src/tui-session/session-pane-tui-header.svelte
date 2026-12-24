@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ContextUsage, SessionInfo } from "@claude-ui/protocol";
+  import type { ContextUsage, SessionInfo } from "@agent-deck/protocol";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { gapReason } from "@web/cli-capabilities.ts";
@@ -31,7 +31,7 @@
     target?: ActionTarget;
     /** The session menu's action (Resume / Close session / Delete). */
     onAction?: (a: SessionAction) => void;
-    /** A terminal CLI outside claude-ui runs this conversation: read-only here, no lifecycle actions. */
+    /** A terminal CLI outside agent-deck runs this conversation: read-only here, no lifecycle actions. */
     external?: boolean;
     /** The Session's latest context window usage (tui.context); absent hides the meter. */
     contextUsage?: ContextUsage;

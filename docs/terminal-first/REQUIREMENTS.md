@@ -5,7 +5,7 @@
 
 ## 1. 目标
 
-让一名操作者通过 Windows/手机浏览器、经 Tailscale，在 WSL/Linux 主机上使用**真正的 Claude Code TUI**，包括 `/ship`、`/steward` 这类 TUI 内置交互命令；同时保留上游 `claude-code-ui` 的壳（files / git / worktree / settings / addons / 通知等）。
+让一名操作者通过 Windows/手机浏览器、经 Tailscale，在 WSL/Linux 主机上使用**真正的 Claude Code TUI**，包括 `/ship`、`/steward` 这类 TUI 内置交互命令；同时保留上游 `agent-deck` 的壳（files / git / worktree / settings / addons / 通知等）。
 
 本 fork 只保留 **TUI Session** 一种会话形态：上游 SDK 会话、OpenCode 1/2 引擎及其依赖功能已删除（ADR-0011）。
 
@@ -20,7 +20,7 @@
 ## 3. 用户与环境
 
 - 一名操作者；单机。
-- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`CLAUDE_UI_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。Pi CLI 可选：从 `PATH` 解析（`PI_UI_PI_BIN` 可覆盖），基线 `pi >= 1.11.0`；缺失或版本不合格只阻止 Pi 会话创建并给出明确错误/安装提示，不影响 Claude/Codex。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
+- 主机：WSL2/Linux（仅 Hub 本机）；Node 22+；tmux 可用；Claude Code CLI 已安装并登录（从 `PATH` 解析，`AGENT_DECK_CLAUDE_BIN` 可覆盖）。Codex CLI 可选：从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 可覆盖），基线 `codex-cli >= 0.179.0` 且 `hooks stable true`；缺失或版本不合格只阻止 Codex 会话创建并给出明确错误/安装提示，不影响 Claude。Pi CLI 可选：从 `PATH` 解析（`PI_UI_PI_BIN` 可覆盖），基线 `pi >= 1.11.0`；缺失或版本不合格只阻止 Pi 会话创建并给出明确错误/安装提示，不影响 Claude/Codex。TUI Session 的 cwd 限本机；Side 上的目录不作为 TUI 的 cwd（见 R15）。
 - 客户端：Windows 浏览器、手机浏览器；经 Tailscale 访问。
 - 服务：本 fork 的 daemon（Node/TS，TUI-only），单进程。
 
@@ -68,7 +68,7 @@ Attach 后看到真实 Claude Code TUI：颜色、Unicode/CJK、光标、滚屏�
 Session 由 tmux 保活；服务重启后能重新 Attach。启动时对账：
 - tmux 存活 → 重连 + `capture-pane` 回填 Replay；
 - tmux 已死 → `exited`；
-- 无元数据的 `ccui_*` 会话 → 收养；
+- 无元数据的 `adeck_*` 会话 → 收养；
 - 超过 7 天的 `exited` → 清理。
 - 验收：A1、A6。
 - 约束：C3。
@@ -97,7 +97,7 @@ token/cookie/Origin 校验；hook 端点仅 loopback；per-session token 0600；
 ### R10 运维与 Claude CLI
 
 端口冲突 fail-fast；配置 0600；systemd user unit + linger；结构化日志；升级；`claude` 版本显示/更新。
-- `claude` 从 `PATH` 解析（`CLAUDE_UI_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
+- `claude` 从 `PATH` 解析（`AGENT_DECK_CLAUDE_BIN` 覆盖）；找不到时报 `claude_missing`；不再从 SDK 平台包解析 CLI。
 - `codex` 从 `PATH` 解析（`CODEX_UI_CODEX_BIN` 覆盖）；找不到时报 `codex_missing`；启动前检查版本与 hooks baseline；适配器只启动交互式 TUI（无 `codex exec --json`/app-server/ACP）。
 - `pi` 从 `PATH` 解析（`PI_UI_PI_BIN` 覆盖）；找不到时报 `pi_missing`；启动前检查版本 `>= 1.11.0`（`pi_version_unsupported`）；适配器只启动交互式 TUI（无 `--mode rpc`/`--mode json`/SDK）。
 - 验收：A5、A6。

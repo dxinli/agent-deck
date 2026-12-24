@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // A session docked in the side panel (ports of packages/web/src/app.test.tsx 5865-6290, reduced). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
@@ -25,7 +25,7 @@ beforeEach(async () => {
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
   });
-  localStorage.setItem("claude-ui.tabs", JSON.stringify([A, B]));
+  localStorage.setItem("agent-deck.tabs", JSON.stringify([A, B]));
   location.hash = `#${A}`;
   page = renderApp();
   await settle();

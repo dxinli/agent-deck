@@ -1,7 +1,7 @@
 <script lang="ts">
   // The HOME Terminal page's xterm (ADR 0015): the shared TerminalView with the machine.terminal.* wire callbacks.
   // It never uses terminal.*: the group is the Side's `home` Shell Terminals, shared by every browser.
-  import type { MachineTerminalAttachResult } from "@claude-ui/protocol";
+  import type { MachineTerminalAttachResult } from "@agent-deck/protocol";
   import type { ConnectionStatus, MachineTerminalMessage } from "@web/client.ts";
   import { inputParts } from "@web/terminal-panel-model.ts";
   import TerminalView from "@/lib/terminal-view.svelte";

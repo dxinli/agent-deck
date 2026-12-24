@@ -1,6 +1,6 @@
 # Keep screen awake
 
-Stops the screen from turning off while claude-ui is open, so you can watch a long session run.
+Stops the screen from turning off while agent-deck is open, so you can watch a long session run.
 
 ![The coffee button in the titlebar](/screenshots/keep-awake.png)
 

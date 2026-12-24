@@ -1,20 +1,20 @@
 {
-  "name": "claude-ui",
+  "name": "agent-deck",
   "private": true,
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @claude-ui/web-svelte",
+    "build": "npm run build -w @agent-deck/web-svelte",
     "install:local": "node scripts/release-local.mjs",
-    "prestart": "npm run build -w claude-code-ui",
+    "prestart": "npm run build -w agent-deck",
     "start": "tsx packages/daemon/src/main.ts",
-    "dev": "npm run dev -w @claude-ui/daemon & npm run dev -w @claude-ui/web-svelte",
+    "dev": "npm run dev -w @agent-deck/daemon & npm run dev -w @agent-deck/web-svelte",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p docs/site",
-    "e2e": "npm run e2e -w @claude-ui/e2e --",
-    "e2e:steps": "npm run steps -w @claude-ui/e2e",
-    "e2e:stop": "npm run stop -w @claude-ui/e2e --",
+    "e2e": "npm run e2e -w @agent-deck/e2e --",
+    "e2e:steps": "npm run steps -w @agent-deck/e2e",
+    "e2e:stop": "npm run stop -w @agent-deck/e2e --",
     "test": "vitest run",
     "test:full": "vitest run",
     "test:changed": "vitest run --changed",

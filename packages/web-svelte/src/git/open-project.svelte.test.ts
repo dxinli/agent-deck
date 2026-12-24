@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { FsEntry, RecentProject, SideCheck, SideInfo } from "@claude-ui/protocol";
+import type { FsEntry, RecentProject, SideCheck, SideInfo } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, click, key, list, q, render, settle, typeInto } from "./open-project-test-utils.svelte.ts";
 
@@ -15,30 +15,30 @@ describe("browser", () => {
   it("starts inside the only root and lists its folders, no dot folders, no files", async () => {
     await render();
     expect(input().value).toBe("/home/u/");
-    expect(rows()).toEqual(["claude-ui/", "api/"]);
+    expect(rows()).toEqual(["agent-deck/", "api/"]);
   });
 
   it("type-ahead filters, Tab lists the highlighted folder's subfolders, Enter picks the listed folder", async () => {
     const props = await render();
-    await type("/home/u/cl");
-    expect(rows()).toEqual(["claude-ui/"]);
+    await type("/home/u/ag");
+    expect(rows()).toEqual(["agent-deck/"]);
     await press("Tab");
-    expect(input().value).toBe("/home/u/claude-ui/");
+    expect(input().value).toBe("/home/u/agent-deck/");
     expect(rows()).toEqual(["packages/", "docs/"]);
     await press("Enter");
-    expect(props.onPick).toHaveBeenCalledWith("/home/u/claude-ui");
+    expect(props.onPick).toHaveBeenCalledWith("/home/u/agent-deck");
   });
 
   it("Enter with a filter picks the best match; clicking a row lists its subfolders, Open picks the listed folder", async () => {
     const props = await render();
-    await type("/home/u/a");
+    await type("/home/u/ap");
     await press("Enter");
     expect(props.onPick).toHaveBeenLastCalledWith("/home/u/api");
     await type("/home/u/");
     await click(document.querySelectorAll('[data-testid="folder-row"]')[0]!);
     expect(rows()).toEqual(["packages/", "docs/"]);
     await click(q("open-folder"));
-    expect(props.onPick).toHaveBeenLastCalledWith("/home/u/claude-ui");
+    expect(props.onPick).toHaveBeenLastCalledWith("/home/u/agent-deck");
   });
 
   it("shows the daemon's refusal and an empty match", async () => {
@@ -129,7 +129,7 @@ describe("recent projects", () => {
   it("show only at the start level; Tab descends into the first folder; Enter picks a recent only after ArrowDown", async () => {
     const props = await render({ recent });
     await press("Tab");
-    expect(input().value).toBe("/home/u/claude-ui/");
+    expect(input().value).toBe("/home/u/agent-deck/");
     expect(recents()).toHaveLength(0);
     expect(document.body.textContent).not.toContain("Recent projects");
     await type("/home/u/");
@@ -192,7 +192,7 @@ describe("side chooser", () => {
     expect(document.activeElement).toBe(input());
     await click(q("open-folder"));
     expect(props.onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
-    expect(localStorage.getItem("claude-ui.side")).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side")).toBe("wsl:Ubuntu");
   });
 
   it("a failed install says what to do and puts the focus on Retry; Retry installs again in the same mode", async () => {
@@ -236,7 +236,7 @@ describe("side chooser", () => {
 
   it("a remembered installed side starts when the dialog opens, then shows the browser", async () => {
     localStorage.clear();
-    localStorage.setItem("claude-ui.side", "wsl:Ubuntu");
+    localStorage.setItem("agent-deck.side", "wsl:Ubuntu");
     const onStartSide = vi.fn(async () => {});
     const onCheckSide = vi.fn(async () => chk("installed"));
     const props = { open: true, onOpenChange: () => {}, list: sideList, onPick: async () => {}, sides: sides(), onStartSide, onCheckSide };

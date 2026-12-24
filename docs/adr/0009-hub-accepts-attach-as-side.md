@@ -1,12 +1,12 @@
 # One Hub per machine; a Hub attaches to the Hub of a Side machine
 
-A Side machine (SSH host, WSL distro, Docker container) may already run a Hub of its user. A separate `--side` process beside it wrote the same config files and could resume the same session, so two SDK processes appended to one transcript. Instead, `claude-ui side --attach` reads `daemon.json` there: a live Hub whose frame schema range `[min, max]` overlaps ours is attached through its attach socket; with no Hub running, the attaching Hub installs its own build and starts a Hub, then attaches. The `--side` mode and its separate state dir are removed. Side is a role of a Hub, not a process.
+A Side machine (SSH host, WSL distro, Docker container) may already run a Hub of its user. A separate `--side` process beside it wrote the same config files and could resume the same session, so two SDK processes appended to one transcript. Instead, `agent-deck side --attach` reads `daemon.json` there: a live Hub whose frame schema range `[min, max]` overlaps ours is attached through its attach socket; with no Hub running, the attaching Hub installs its own build and starts a Hub, then attaches. The `--side` mode and its separate state dir are removed. Side is a role of a Hub, not a process.
 
 ## Rules
 
 - A Hub the user started is never stopped, restarted or reconfigured by an attaching Hub; its policy (allowed roots, bypass, default mode) is the ceiling for attached sessions.
 - A Hub started by attach listens on 127.0.0.1 like any Hub, and exits after the grace period once no Hub is attached, no browser is connected and no turn runs.
-- Schema mismatch with a running Hub: no attach and no fallback process. The row shows the versions and an Update button that runs `claude-ui update` there; after the restart it attaches by itself.
+- Schema mismatch with a running Hub: no attach and no fallback process. The row shows the versions and an Update button that runs `agent-deck update` there; after the restart it attaches by itself.
 - The attached Hub stops for good: the row shows the disconnect and Retry, which attaches again or starts a Hub.
 - The attach socket accepts the same OS user only (mode 0700), no token.
 - Several Hubs may attach to one Hub at once, as several browsers connect to it; the takeover rule and Hub id of SSH Sides go away.

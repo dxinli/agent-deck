@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Claude UI",
-  "short_name": "Claude UI",
+  "name": "Agent Deck",
+  "short_name": "Agent Deck",
   "description": "Browser UI for Claude Code sessions on your machine",
   "start_url": "/",
   "scope": "/",

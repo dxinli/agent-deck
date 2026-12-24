@@ -41,7 +41,7 @@ it("says logs are unavailable when storage is blocked", async () => {
   expect(q<HTMLButtonElement>("settings-browser-logs-clear")!.disabled).toBe(true);
 });
 
-it("Export downloads claude-ui-browser-logs-<date>.log", async () => {
+it("Export downloads agent-deck-browser-logs-<date>.log", async () => {
   const logger = fake();
   URL.createObjectURL = vi.fn(() => "blob:x");
   URL.revokeObjectURL = vi.fn();
@@ -52,7 +52,7 @@ it("Export downloads claude-ui-browser-logs-<date>.log", async () => {
   await mountLogs(logger);
   await click("settings-browser-logs-export");
   expect(logger.exportText).toHaveBeenCalled();
-  expect(names[0]).toMatch(/^claude-ui-browser-logs-\d{4}-\d{2}-\d{2}\.log$/);
+  expect(names[0]).toMatch(/^agent-deck-browser-logs-\d{4}-\d{2}-\d{2}\.log$/);
 });
 
 it("Clear asks first and clears on confirm", async () => {
@@ -75,7 +75,7 @@ it("Keep browser logs switch turns capture off", async () => {
   await mountLogs(logger);
   expect(q("settings-browser-logs-keep")!.getAttribute("aria-checked")).toBe("true");
   await click("settings-browser-logs-keep");
-  expect(localStorage.getItem("claude-ui.browserLogs")).toBe("off");
+  expect(localStorage.getItem("agent-deck.browserLogs")).toBe("off");
   expect(logger.setEnabled).toHaveBeenCalledWith(false);
   expect(q("settings-browser-logs-status")!.textContent).toBe("Off: nothing is kept.");
 });

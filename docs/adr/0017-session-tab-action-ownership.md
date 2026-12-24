@@ -6,7 +6,7 @@ Handoff belongs to the Session's own **header menu**:
 
 - An owned TUI Session's header has one `⋯` trigger that opens the session menu filtered to lifecycle and handoff: Resume / Close session, Continue in SDK, and Delete. Continue in SDK is disabled with its reason while the Session runs and enabled once it exits; it uses the existing handoff flow. Rename and Copy session ID stay in the sidebar row menu, because Rename edits the row inline and Copy session ID is the Session's identity.
 - An SDK Session's header gains a `⋯` trigger only when the Session is a potentially resumable Claude SDK Session (Claude engine, transcript present, valid Claude Session ID). Its menu contains only Continue in TUI: disabled with a reason while the Session is running or needs input, enabled when idle. Choosing it uses the existing reverse-handoff flow to open or re-key the resulting TUI tab, and daemon refusals show as readable errors.
-- An external TUI Session (a terminal outside claude-ui owns the PTY) has no header `⋯`: it has no lifecycle actions and no handoff action.
+- An external TUI Session (a terminal outside agent-deck owns the PTY) has no header `⋯`: it has no lifecycle actions and no handoff action.
 - Double-clicking a tab title still renames it: that is an accelerator for the session menu's Rename, not a second menu item.
 
 Triggers may be many; menu ownership may not overlap. A Session's lifecycle stays in its sidebar row menu, and the handoff actions appear only in the Session's own header menu.

@@ -59,7 +59,7 @@ UI text only through `t()`. No literal UI strings (`i18n-hardcoded.test.ts` scan
 ## Tests
 - Port only React tests that are `user-visible` or `regression` for that component; a package contract only where it is one. First line `// @module-tag user-visible|regression|contract`.
 - jsdom project `web-svelte` (root `vitest.config.ts`): `mount` / `flushSync` / `unmount` from `svelte`; runes in tests need the `*.svelte.test.ts` name. Component hosts that need snippets are `*-host.svelte`. No snapshot tests.
-- `npx vitest run --project web-svelte <path>`; React project is `web`. Typecheck: `npm run typecheck -w @claude-ui/web-svelte` (needs `packages/web-svelte/node_modules/.bin/svelte-check` if `npx` cannot find it).
+- `npx vitest run --project web-svelte <path>`; React project is `web`. Typecheck: `npm run typecheck -w @agent-deck/web-svelte` (needs `packages/web-svelte/node_modules/.bin/svelte-check` if `npx` cannot find it).
 
 ## Ownership
 | Area | Folder | React files |
@@ -82,4 +82,4 @@ An area edits only its folder, its React files (to extract pure logic into a new
 See `MARKDOWN-SPIKE.md` (go/no-go and chosen path).
 
 ## Commands
-`npm run dev:svelte`, `npm run build:svelte`, `CLAUDE_UI_WEB_ROOT=packages/web-svelte/dist npm start` serves the Svelte build from the daemon.
+`npm run dev:svelte`, `npm run build:svelte`, `AGENT_DECK_WEB_ROOT=packages/web-svelte/dist npm start` serves the Svelte build from the daemon.

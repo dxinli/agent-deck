@@ -21,7 +21,7 @@ Chip dự án của phiên mới liệt kê **Mở dự án…**, **Dự án m�
 
 Ghi chú:
 
-- Việc chạy trên Side đã chọn, với thiết lập git riêng của nó. Side chạy claude-ui cũ hơn sẽ báo cần cập nhật.
+- Việc chạy trên Side đã chọn, với thiết lập git riêng của nó. Side chạy agent-deck cũ hơn sẽ báo cần cập nhật.
 - Một lần clone thuộc về daemon: đóng trình duyệt không dừng nó, và dự án được thêm khi nó kết thúc. Hộp thoại bỏ qua <kbd>Esc</kbd> và bấm ra ngoài khi clone đang chạy.
 - git không thể hỏi mật khẩu hay host key. Lần clone cần chúng sẽ thất bại kèm gợi ý: dùng credential helper, ssh-agent hoặc `known_hosts`.
 - Đường dẫn cục bộ hoặc URL `file://` chỉ dùng được trong các thư mục gốc cho phép.
@@ -97,5 +97,5 @@ Dự án nhớ Engine, model và effort của phiên bạn tạo gần nhất tr
 - Bạn chỉ mở được các thư mục nằm trong **roots** cho phép (mặc định: thư mục home của bạn). Xem [`--roots`](/vi/reference/cli).
 - Thư mục chỉ có phiên từ CLI `claude` hiện là **dự án gần đây** cho đến khi bạn mở chúng.
 - Worktree dưới `.claude/worktrees/` có thể được gỡ từ đây, và mọi worktree liên kết nằm trong roots cũng vậy (trừ worktree bị khóa hoặc là symlink), kể cả worktree tạo thủ công. Trước khi gỡ, ứng dụng cho bạn biết sẽ mất bao nhiêu thay đổi chưa commit và bao nhiêu commit.
-- Gỡ worktree sẽ xóa nhánh mà claude-code-ui đã tạo cho nó (từ **Ticket**, **Tên**, tên tự tạo hoặc một worker). Nhánh bạn checkout bằng **Nhánh**, hoặc tự tạo, vẫn còn; [Dọn dẹp](/vi/features/clean-up) đề nghị xóa nó khi đã được merge.
+- Gỡ worktree sẽ xóa nhánh mà agent-deck đã tạo cho nó (từ **Ticket**, **Tên**, tên tự tạo hoặc một worker). Nhánh bạn checkout bằng **Nhánh**, hoặc tự tạo, vẫn còn; [Dọn dẹp](/vi/features/clean-up) đề nghị xóa nó khi đã được merge.
 - Với WSL, Docker hoặc máy chủ SSH, **Mở dự án** cũng cho phép bạn chọn một môi trường. Xem [WSL, Docker & SSH](/vi/features/wsl-docker).

@@ -1,35 +1,35 @@
 ---
-description: Short answers about claude-code-ui, the open-source web UI for Claude Code. What it is, what it needs, phone use, parallel sessions, cost, privacy and how it differs from similarly named projects.
+description: Short answers about agent-deck, the open-source web UI for Claude Code. What it is, what it needs, phone use, parallel sessions, cost, privacy and how it differs from similarly named projects.
 faq: true
 ---
 
 # FAQ
 
-Short answers to the questions people ask most about claude-code-ui. For error messages, see [Troubleshooting](../reference/troubleshooting).
+Short answers to the questions people ask most about agent-deck. For error messages, see [Troubleshooting](../reference/troubleshooting).
 
 ## About it
 
 ### Is there a web UI or GUI for Claude Code?
 
-Yes. claude-code-ui is a free, open-source (MIT) web UI for Claude Code. Run `npm install -g claude-code-ui`, start `claude-ui`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. It is unofficial and not affiliated with Anthropic.
+Yes. agent-deck is a free, open-source (MIT) web UI for Claude Code. Run `npm install -g agent-deck`, start `agent-deck`, open the link it prints, and you use Claude Code in your browser: sessions in tabs, permission prompts as buttons, file tree, diffs, a git graph and a terminal next to the chat. It runs on your own machine. It is unofficial and not affiliated with Anthropic.
 
-### What exactly is claude-code-ui?
+### What exactly is agent-deck?
 
-A small local server (the daemon) plus a web app. The daemon runs Claude Code sessions with the Claude Agent SDK on your computer. The web app, opened in any browser, shows and steers them. The npm package is `claude-code-ui` and the command is `claude-ui`.
+A small local server (the daemon) plus a web app. The daemon runs Claude Code sessions with the Claude Agent SDK on your computer. The web app, opened in any browser, shows and steers them. The npm package is `agent-deck` and the command is `agent-deck`.
 
 ### Is it the same project as CloudCLI ("Claude Code UI") or claudecodeui?
 
-No. Those are separate projects with similar names. This one is [cuonghuunguyen/claude-code-ui](https://github.com/cuonghuunguyen/claude-code-ui), published on npm as `claude-code-ui`, with the command `claude-ui`. See [How it compares](compare).
+No. Those are separate projects with similar names. This one is [dxinli/agent-deck](https://github.com/dxinli/agent-deck), published on npm as `agent-deck`, with the command `agent-deck`. See [How it compares](compare).
 
 ### Is it free?
 
-Yes. claude-code-ui is MIT licensed and has no paid tier. Claude itself is used through your own Claude subscription, as with the `claude` CLI.
+Yes. agent-deck is MIT licensed and has no paid tier. Claude itself is used through your own Claude subscription, as with the `claude` CLI.
 
 ## Setup
 
 ### What do I need to run it?
 
-Node.js 22 or newer and Claude Code logged in (`claude login`). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`). Then run `npm install -g claude-code-ui` and `claude-ui`. See [Install & first run](install).
+Node.js 22 or newer and Claude Code logged in (`claude login`). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`). Then run `npm install -g agent-deck` and `agent-deck`. See [Install & first run](install).
 
 ### Does it need an Anthropic API key?
 
@@ -41,13 +41,13 @@ Windows, macOS and Linux. On Windows, one install can also run sessions inside W
 
 ### Does it work with sessions I started in the `claude` CLI or VS Code?
 
-Yes. Both read and write the same history in `~/.claude`. A session started in the CLI or the VS Code extension shows up in claude-code-ui, and the other way round.
+Yes. Both read and write the same history in `~/.claude`. A session started in the CLI or the VS Code extension shows up in agent-deck, and the other way round.
 
 ## Using it
 
 ### Can I use Claude Code from my phone?
 
-Yes. Start the daemon with `claude-ui --tailscale` and scan the QR code it prints with your phone. You get an HTTPS link that only your own devices can reach, the app installs on the Home Screen, and push notifications tell you when a session needs you. See [Phone & remote access](../features/remote-access).
+Yes. Start the daemon with `agent-deck --tailscale` and scan the QR code it prints with your phone. You get an HTTPS link that only your own devices can reach, the app installs on the Home Screen, and push notifications tell you when a session needs you. See [Phone & remote access](../features/remote-access).
 
 ### Can I run many Claude Code sessions in parallel?
 
@@ -69,7 +69,7 @@ Yes. It behaves like Claude Code: the same permission prompts and modes, models,
 
 ### Does my code go through a third-party server?
 
-No. There is no claude-code-ui server, account or telemetry. Your prompts go to Anthropic, the same as with the `claude` CLI. The only other call is a version check to npm, which you can turn off with `--no-update-check`. See [Privacy](../reference/privacy).
+No. There is no agent-deck server, account or telemetry. Your prompts go to Anthropic, the same as with the `claude` CLI. The only other call is a version check to npm, which you can turn off with `--no-update-check`. See [Privacy](../reference/privacy).
 
 ### Is it safe to expose it on the network?
 

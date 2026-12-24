@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { GitCommit } from "@claude-ui/protocol";
+  import type { GitCommit } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
   import { DATETIME, when } from "@web/git-graph-panel-model.ts";
   import type { GraphRow } from "@web/git-graph.ts";

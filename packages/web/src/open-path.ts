@@ -1,5 +1,5 @@
 // Opening a file by path (GH-1112): the daemon says whether it is inside the roots, already granted or needs the user's confirm.
-import type { FsOutsideResult } from "@claude-ui/protocol";
+import type { FsOutsideResult } from "@agent-deck/protocol";
 import type { Request, RequestError } from "./client.ts";
 import { t } from "./i18n.ts";
 

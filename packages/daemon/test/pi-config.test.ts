@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SkillRow } from "@claude-ui/protocol";
+import type { SkillRow } from "@agent-deck/protocol";
 import { ConfigError } from "../src/config.ts";
-import type { McpListResult } from "@claude-ui/protocol";
+import type { McpListResult } from "@agent-deck/protocol";
 import { createPiConfig, type PiRunner } from "../src/pi-config.ts";
 import type { PiLoginHandle, PiLoginRunner } from "../src/pi-login.ts";
 
@@ -114,7 +114,7 @@ describe("Pi config: MCP", () => {
         { value: "project", description: "This project only, in .pi/mcp.json" },
       ],
       scopeNotes: {
-        project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+        project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; agent-deck does not approve project trust.",
       },
     });
   });
@@ -248,7 +248,7 @@ describe("Pi config: MCP", () => {
     const cfg = createPiConfig({ agentDir, home: join(agentDir, "home"), runner: async () => ({ code: 0, stdout: "", stderr: "" }), login: login.runner, onChanged: (kind, c) => changes.push([kind, c]) });
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { remote: { url: "https://mcp.example.com/mcp" } } }));
-    // Pi owns the credential store: claude-ui never writes mcp-auth.json or project trust.
+    // Pi owns the credential store: agent-deck never writes mcp-auth.json or project trust.
     writeFileSync(join(agentDir, "mcp-auth.json"), JSON.stringify({ marker: "pi-owned" }));
     const pending = cfg.mcp({ type: "mcp.authenticate", cwd, name: "remote" }, cwd) as Promise<{ authUrl?: string; requiresUserAction: boolean }>;
     await tick();
@@ -451,7 +451,7 @@ describe("Pi config: packages and skills", () => {
         { value: "project", description: "This project only, in .pi/settings.json" },
       ],
       scopeNotes: {
-        project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+        project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; agent-deck does not approve project trust.",
       },
     });
     await cfg.plugins({ type: "plugins.install", cwd, pluginId: "npm:@example/other", scope: "project" }, cwd);

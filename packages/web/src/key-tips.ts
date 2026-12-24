@@ -1,6 +1,6 @@
 // Key promoter (docs/spec.md "Keyboard shortcuts" › Shortcut tips): per-browser click counters and the tips switch. Nothing reaches the daemon.
 
-export const KEY_TIPS_KEY = "claude-ui.key-tips";
+export const KEY_TIPS_KEY = "agent-deck.key-tips";
 /** Click counts that show a tip. */
 export const TIP_AT: readonly number[] = [2, 5, 10];
 const MAX = TIP_AT[TIP_AT.length - 1]!;

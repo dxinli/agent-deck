@@ -1,5 +1,5 @@
 // Pure helpers of Settings > Performance (React: perf-settings.tsx).
-import type { HistSummary, PerfWorst } from "@claude-ui/protocol";
+import type { HistSummary, PerfWorst } from "@agent-deck/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
 
 export const POLL_MS = 5000;

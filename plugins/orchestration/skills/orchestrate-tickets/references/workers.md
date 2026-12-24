@@ -1,9 +1,9 @@
-# Workers — the claude-ui orchestration tools
+# Workers — the agent-deck orchestration tools
 
-A worker is an ordinary claude-ui session that a coordinator started. The user sees it in the
+A worker is an ordinary agent-deck session that a coordinator started. The user sees it in the
 web app like any other session, gets its push notifications, and can answer its questions
 there. The coordinator drives it through the `mcp__orchestration__*` tools, which exist only
-in claude-ui sessions while orchestration is on (Settings → Orchestration). A worker has them
+in agent-deck sessions while orchestration is on (Settings → Orchestration). A worker has them
 too: it may start workers of its own, two levels deep and 4 per coordinator at most
 (`references/tree-flow.md`). Workers may also use the `Agent`
 tool for subagents (a different thing: a subagent run lives inside one session).
@@ -62,7 +62,7 @@ after the worktree is removed.
 
 ## Events
 
-`worker_wait` returns the events not read yet, else waits up to `timeoutMs`. Because claude-ui
+`worker_wait` returns the events not read yet, else waits up to `timeoutMs`. Because agent-deck
 already sent a notice, the events are there: call it with no `timeoutMs` and do not loop. Answer every notice with one `worker_wait`, even one that looks stale: it can be the only wake-up for events still queued.
 
 | Type | Carries | Meaning |

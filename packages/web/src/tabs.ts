@@ -178,7 +178,7 @@ export const tabFromHash = (hash: string) => {
   const raw = safeDecode(hash.slice(1));
   return parseRef(raw) && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };
-/** `#open-file=<path>` / `#open-folder=<path>` (`claude-ui open <path>`, GH-1112); undefined for any other hash. */
+/** `#open-file=<path>` / `#open-folder=<path>` (`agent-deck open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
   const m = /^#open-(file|folder)=(.*)$/.exec(hash);
   const path = m ? safeDecode(m[2]!) : "";
@@ -194,7 +194,7 @@ export const runHash = (id: string, run?: string) => tabHash(id) + (run ? `/agen
 /** The project's custom name (GH-515), else its folder name. */
 export const projectName = (cwd: string) => projectLabel(cwd)?.name ?? baseName(cwd);
 
-const KEY = "claude-ui.tabs";
+const KEY = "agent-deck.tabs";
 
 export function loadTabs(): string[] {
   try {
@@ -213,7 +213,7 @@ export function saveTabs(tabs: string[]) {
   }
 }
 
-const STANDALONE_ACTIVE_KEY = "claude-ui.standalone-active";
+const STANDALONE_ACTIVE_KEY = "agent-deck.standalone-active";
 
 /** The active standalone page of this browser (never in the URL hash); undefined for a session, Focus or none. */
 export function loadStandaloneActive(): string | undefined {
@@ -234,7 +234,7 @@ export function saveStandaloneActive(id: string | undefined) {
   }
 }
 
-const PINNED_KEY = "claude-ui.pinned-tabs";
+const PINNED_KEY = "agent-deck.pinned-tabs";
 
 /** Pinned session tabs (GH-359), per browser. */
 export function loadPinned(): string[] {
@@ -254,7 +254,7 @@ export function savePinned(ids: string[]) {
   }
 }
 
-const collapsedKey = (mode: "project" | "worktree") => (mode === "project" ? "claude-ui.tab-groups-collapsed" : "claude-ui.tab-groups-collapsed.worktree");
+const collapsedKey = (mode: "project" | "worktree") => (mode === "project" ? "agent-deck.tab-groups-collapsed" : "agent-deck.tab-groups-collapsed.worktree");
 
 /** Group keys whose tab group is collapsed, per browser and grouping mode. Until by worktree has its own set, it starts from the old one (it held raw cwds before the setting existed). */
 export function loadCollapsed(mode: "project" | "worktree" = "project"): Set<string> {

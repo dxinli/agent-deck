@@ -1,5 +1,5 @@
 // One mapping of the daemon's settings to the app's derived settings, for both settings.get (connect, reconnect) and settings_changed.
-import { isCliName, type ClaudeAccountInfo, type CliName, type Settings, type SettingsResult } from "@claude-ui/protocol";
+import { isCliName, type ClaudeAccountInfo, type CliName, type Settings, type SettingsResult } from "@agent-deck/protocol";
 import { setApp } from "./app-icon.ts";
 import { setLabels } from "./labels.ts";
 import { setCommitGenerator } from "./commit-generator.ts";

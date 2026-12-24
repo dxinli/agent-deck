@@ -1,7 +1,7 @@
 // The read-only live Pi holder probe (GH-88, ADR-0014; C5): Pi 1.11.0 has no session lock, keeps no session file
 // descriptor open and overwrites its process title/argv with `pi`, so neither a session id nor a session path is
 // observable. On Linux `/proc` still reveals that a process is Pi, its launch working directory (Pi does not chdir on
-// `--session`/`--resume`, verified against 1.11.0) and its initial environment. claude-ui launches its own Pi TUI
+// `--session`/`--resume`, verified against 1.11.0) and its initial environment. agent-deck launches its own Pi TUI
 // Sessions with an internal session-id environment marker so those exact conversations are identifiable; every other
 // (user terminal) Pi process is treated conservatively: it may have opened any conversation through its hidden
 // arguments, so adoption must fail closed while one runs.
@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/** The internal environment variable a claude-ui launch adds to its Pi process: the CLI conversation it was started for. */
+/** The internal environment variable a agent-deck launch adds to its Pi process: the CLI conversation it was started for. */
 export const PI_HOLDER_SESSION_ENV = "PI_UI_CLI_SESSION_ID";
 
 /** One live Pi process the probe could inspect. */
@@ -19,7 +19,7 @@ export type PiLiveProcess = {
   pid: number;
   /** The process launch directory from `/proc/<pid>/cwd`; absent when unreadable. */
   cwd?: string;
-  /** The CLI conversation id claude-ui launched this process for (`PI_UI_CLI_SESSION_ID`), when present. */
+  /** The CLI conversation id agent-deck launched this process for (`PI_UI_CLI_SESSION_ID`), when present. */
   managedSessionId?: string;
 };
 

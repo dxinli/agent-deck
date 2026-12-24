@@ -2,7 +2,7 @@
 // (Cloud only) and branch template in settings.json (global, each replaceable per Project, GH-894), the token of the URL's origin in secrets.json. Auth by URL: `*.atlassian.net` = Cloud (email + API
 // token, Basic, /rest/api/3), else Data Center / Server (personal access token, Bearer, /rest/api/2). The token never leaves this module
 // except in the Authorization header to the configured base URL; no error message carries it.
-import { jiraIsCloud, jiraKeyOf, jiraUrlProblem, MY_OPEN_JQL, type JiraTicket, type ProjectRef } from "@claude-ui/protocol";
+import { jiraIsCloud, jiraKeyOf, jiraUrlProblem, MY_OPEN_JQL, type JiraTicket, type ProjectRef } from "@agent-deck/protocol";
 
 export type JiraErrorCode = "jira_not_configured" | "jira_auth" | "jira_unreachable" | "jira_failed";
 export class JiraError extends Error {

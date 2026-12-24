@@ -1,7 +1,7 @@
 // The Pi CLI's config dialogs (ADR-0014): MCP servers through `pi mcp …` and the Pi mcp.json files, Pi packages through
 // `pi install/remove/list/update` and settings.json, and skills + prompt templates listed read-only from Pi's discovery
 // locations. The dialog wire shapes stay the same so the web UI needs no CLI branch. User-initiated MCP and package
-// edits are the only Pi config writes claude-ui performs (C5 exception in ADR-0014); session JSONL, auth.json,
+// edits are the only Pi config writes agent-deck performs (C5 exception in ADR-0014); session JSONL, auth.json,
 // models.json, trust.json and caches stay read-only.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import type {
   PluginWriteResult,
   SkillRow,
   SkillsResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import { PI_MISSING_HINT, piAgentDir, piBin } from "./pi-bin.ts";
 import { isObj } from "./pi-util.ts";
 import { resolvePiSettingsPackageResources, resolvePiSettingsPackages, type PiPackageContext } from "./pi-packages.ts";
@@ -38,7 +38,7 @@ const PI_MCP_SCOPES: McpScopeOption[] = [
   { value: "project", description: "This project only, in .pi/mcp.json" },
 ];
 const PI_MCP_SCOPE_NOTES: NonNullable<McpListResult["scopeNotes"]> = {
-  project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+  project: "Pi ignores this project's MCP servers until you trust the project in Pi. Trust it in Pi itself; agent-deck does not approve project trust.",
 };
 /** Pi package scopes and project-trust note (ADR-0014): user is <agentDir>/settings.json, project is <cwd>/.pi/settings.json; Pi has no local scope. */
 const PI_PACKAGE_SCOPES: McpScopeOption[] = [
@@ -46,7 +46,7 @@ const PI_PACKAGE_SCOPES: McpScopeOption[] = [
   { value: "project", description: "This project only, in .pi/settings.json" },
 ];
 const PI_PACKAGE_SCOPE_NOTES: NonNullable<McpListResult["scopeNotes"]> = {
-  project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; claude-ui does not approve project trust.",
+  project: "Pi ignores this project's packages and package settings until you trust the project in Pi. Trust it in Pi itself; agent-deck does not approve project trust.",
 };
 type PiMcpScope = "user" | "project";
 const piMcpScope = (scope: unknown): PiMcpScope => {

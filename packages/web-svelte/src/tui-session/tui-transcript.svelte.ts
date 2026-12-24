@@ -1,7 +1,7 @@
 // The TUI Session's read-only transcript panel store (GH-7 plan §2.6): request/reply pages on the daemon's `tui.transcript`
 // (the transcript file is the store), plus the merge rules for `transcript.changed` and older pages. No SDK session, no
 // `session.subscribe`, no event feed: the panel only ever reads parts (C1/C2/C13).
-import type { ContextUsage, Part, TuiTranscriptResult } from "@claude-ui/protocol";
+import type { ContextUsage, Part, TuiTranscriptResult } from "@agent-deck/protocol";
 import { emptySession, type SessionView } from "@web/store.ts";
 import type { Client } from "@/files/terminal-panel.types.ts";
 

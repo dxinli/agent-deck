@@ -1,7 +1,7 @@
 // App shortcuts Commit and Push (shortcuts.ts git.commit, git.push): the app reveals the Changes tab and asks the shown commit box.
 // Kept out of commit-box.tsx so App.tsx does not load the Changes tab's code. A box that mounts right after the ask takes it.
 export type CommitAsk = "commit" | "push";
-export const COMMIT_ASK_EVENT = "claude-ui:commit-ask";
+export const COMMIT_ASK_EVENT = "agent-deck:commit-ask";
 let pending: { what: CommitAsk; at: number } | undefined;
 
 export function askCommitBox(what: CommitAsk) {

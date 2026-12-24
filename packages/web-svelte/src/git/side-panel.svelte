@@ -7,7 +7,7 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import type { SideInfo } from "@claude-ui/protocol";
+  import type { SideInfo } from "@agent-deck/protocol";
   import { splitMessage } from "@web/side-info.ts";
   import { actionOf, fixText, phaseText, rowsOf, verdictText, type PanelState, type RunMode } from "@web/side-panel-logic.ts";
   import { Button } from "@/components/ui/button";

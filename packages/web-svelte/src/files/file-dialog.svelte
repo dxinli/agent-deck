@@ -1,7 +1,7 @@
 <script lang="ts">
   // File dialog: the Files tab (tree, tabs, editor) in a large modal over the same editor store (docs/spec.md "Session view UX › File dialog").
   // Opened by Pop out and from the timeline (Read cards, file references). Esc or Close closes it; focus is trapped and returns to the opener.
-  import type { GitRepo } from "@claude-ui/protocol";
+  import type { GitRepo } from "@agent-deck/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { EditorStore } from "@web/editor-store.ts";
   import { trapTab } from "@web/focus-trap.ts";

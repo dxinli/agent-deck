@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { BranchRow, JiraTicket } from "@claude-ui/protocol";
+import type { BranchRow, JiraTicket } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import { resetPageForTests } from "@web/recommendations.ts";
 import CreateWorktreeDialog from "./create-worktree-dialog.svelte";
@@ -90,7 +90,7 @@ it("Branch: rows with Local / Remote, a branch in another worktree is disabled, 
   await click(confirm());
   expect(calls.find((c) => c.type === "worktree.create")).toEqual({ type: "worktree.create", cwd: R, checkout: "refs/remotes/origin/feat/remote" });
   expect(onCreated).toHaveBeenCalled();
-  expect(localStorage.getItem("claude-ui.worktreeSource")).toBe("branch");
+  expect(localStorage.getItem("agent-deck.worktreeSource")).toBe("branch");
 });
 
 it("Branch: offline shows the local list with a hint", async () => {
