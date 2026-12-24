@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  // Shell of the config dialogs (MCP servers, plugins, skills; docs/spec.md "Config dialogs"): the "Open project" modal look
+  // Shell of the config dialogs (MCP servers, plugins, skills): the "Open project" modal look
   // (OpenCode dialog tokens), a full-height sheet below sm, Esc or Close returns the focus to the shown prompt box.
   import type { Snippet } from "svelte";
   import XIcon from "@lucide/svelte/icons/x";

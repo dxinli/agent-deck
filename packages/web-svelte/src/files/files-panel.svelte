@@ -1,5 +1,5 @@
 <script lang="ts">
-  // File tree and CodeMirror editor tabs (docs/spec.md "Layout", "Editor"). Files are read and saved through the daemon.
+  // File tree and CodeMirror editor tabs ("Editor"). Files are read and saved through the daemon.
   // Tabs are keyed by absolute path and kept across sessions; the panel shows those inside `cwd`. `onSend` gets an `@path#lines` mention.
   // `openPath` (quick open) opens that file in a tab, then `onOpened` clears it.
   // `watch`: more paths for this connection's fs.watch list (fs.watch replaces it), e.g. the changes tab's files.

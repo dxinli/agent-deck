@@ -1,4 +1,4 @@
-// App-wide settings (docs/spec.md "Settings"): settings.json in the config dir, shared by the daemons of one user like projects.json.
+// App-wide settings: settings.json in the config dir, shared by the daemons of one user like projects.json.
 // A new setting = a field in `Settings`, `DEFAULTS` and `CHECKS`; the store, the wire messages and the dialog's patch need no change.
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";

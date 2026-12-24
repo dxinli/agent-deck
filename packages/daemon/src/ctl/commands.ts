@@ -1,4 +1,4 @@
-// The client commands (docs/spec.md "CLI"): status, open (also `open <path>`), sessions, projects, workers. Text by default, `--json` for scripts.
+// The client commands: status, open (also `open <path>`), sessions, projects, workers. Text by default, `--json` for scripts.
 // The token is never written to stdout or stderr except by `open --print`.
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
@@ -15,7 +15,7 @@ export type ClientIo = {
   dir: string;
   stdout: (s: string) => void;
   stderr: (s: string) => void;
-  /** Opens `url`; resolves "app" when the installed app took it (docs/spec.md "Launcher shortcut"), else the browser did. */
+  /** Opens `url`; resolves "app" when the installed app took it, else the browser did. */
   openUrl: (url: string) => Promise<"app" | "browser" | void>;
   /** The folder a relative `open` path resolves against; default `process.cwd()`. */
   cwd?: string;

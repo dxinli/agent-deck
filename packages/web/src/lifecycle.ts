@@ -1,4 +1,4 @@
-// Lifecycle attributes for addon themes (docs/site/features/addon-parts.md "Lifecycle"):
+// Lifecycle attributes for addon themes (packages/addon-sdk/agent-deck-addon.d.ts "Lifecycle"):
 // data-phase and data-just-finished. Derived on the client from the TUI Session state.
 import type { SessionState } from "@agent-deck/protocol";
 

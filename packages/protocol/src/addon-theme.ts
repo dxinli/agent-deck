@@ -1,4 +1,4 @@
-// Theme vars of an addon theme (docs/site/features/addons.md "Themes", docs/spec.md Addons "Theme vars").
+// Theme vars of an addon theme (docs/architecture/addons.md "Themes", Addons "Theme vars").
 // A var name and value go into a <style> text: the daemon checks a manifest with these functions and the web app checks again before it writes the rule.
 import type { AddonThemeOption } from "./wire.ts";
 

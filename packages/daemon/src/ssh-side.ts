@@ -1,4 +1,4 @@
-// SSH sides (docs/spec.md "Sides"): hosts from ~/.ssh/config, the system `ssh` as transport, install from the Hub's bundle cache over ssh stdin.
+// SSH sides: hosts from ~/.ssh/config, the system `ssh` as transport, install from the Hub's bundle cache over ssh stdin.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse as parsePath, sep } from "node:path";

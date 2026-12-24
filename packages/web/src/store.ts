@@ -1,4 +1,4 @@
-// Per-session client store keyed by part id; events apply idempotently by seq (docs/spec.md "Client state").
+// Per-session client store keyed by part id; events apply idempotently by seq.
 import { isAttention, isBackgroundShell, isEditOf, isPlanFileWrite, partHash, KNOWN_MAX, TIMELINE_EXCLUDED, type AgentInfo, type ContextUsage, type Cursor, type Effort, type Event, type Part, type PermissionMode, type PosPart, type QueuedPrompt, type RefPart, type SearchHit, type SessionState, type SlashCommand, type Snapshot, type TimelinePage, type TodoItem } from "@agent-deck/protocol";
 import { CONTEXT_TOOLS } from "./tools.ts";
 
@@ -9,7 +9,7 @@ export type QuestionRequest = Extract<Part, { type: "question" }>;
 export type TimelineItem = { kind: "part"; part: Part } | { kind: "context"; id: string; calls: ToolCall[] };
 
 export type SessionView = {
-  /** Daemon run the seqs belong to (docs/spec.md "Event log and sequence numbers"). */
+  /** Daemon run the seqs belong to. */
   logEpoch?: string;
   lastSeq: number;
   state: SessionState;
@@ -53,11 +53,11 @@ export type SessionView = {
   lastTodos: TodoItem[];
   order: string[];
   parts: Map<string, Part>;
-  /** Paging (docs/spec.md "Event log and sequence numbers"): the cursor of the oldest loaded turn; absent = the whole session is loaded. */
+  /** Paging: the cursor of the oldest loaded turn; absent = the whole session is loaded. */
   older?: Cursor;
   /**
    * The bottom cursor of every loaded page segment except the oldest, newest first; `older` is the oldest segment's bottom.
-   * The page budget drops the oldest segments at these boundaries (docs/spec.md "Client state"); absent = one segment.
+ * The page budget drops the oldest segments at these boundaries; absent = one segment.
    */
   boundaries?: Cursor[];
   /** Parts of the not loaded region that whole-session features need (subagent runs, turn results, running background shells, loaded on demand Edit/Write calls), in pos order. */
@@ -330,7 +330,7 @@ export function withPage(s: SessionView, before: string, page: TimelinePage): Se
   };
 }
 
-/** A shown view keeps this many page segments: the newest one plus three older (about 1600 parts; docs/spec.md "Client state"). */
+/** A shown view keeps this many page segments: the newest one plus three older (about 1600 parts). */
 export const SHOWN_SEGMENTS = 4;
 /** A background view keeps this many page segments: the newest page. */
 export const BACKGROUND_SEGMENTS = 1;

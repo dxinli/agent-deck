@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Changes tab, git modes: a changed image as images (docs/spec.md "Layout"): before (file at the base commit) and after (disk), both through fs.media.
+  // Changes tab, git modes: a changed image as images: before (file at the base commit) and after (disk), both through fs.media.
   import { cn } from "@web/lib/utils";
   import { t } from "@/lib/runes/i18n.svelte";
   import ImagePaneView from "./image-diff-pane.svelte";

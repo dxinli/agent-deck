@@ -1,4 +1,4 @@
-// Tabs bar (docs/spec.md "Layout"): open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
+// Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
 import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
@@ -6,7 +6,7 @@ import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
 
-/** Id of the Focus page's pinned tab (docs/spec.md "Focus"): never in the stored tab list, never closable. */
+/** Id of the Focus page's pinned tab: never in the stored tab list, never closable. */
 export const FOCUS_TAB = "focus";
 
 export const openTab = (tabs: string[], id: string) => (tabs.includes(id) ? tabs : [...tabs, id]);

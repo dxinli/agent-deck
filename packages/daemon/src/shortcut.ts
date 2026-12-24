@@ -1,4 +1,4 @@
-// The OS launcher shortcut (docs/spec.md "Launcher shortcut"): a macOS app, a Linux .desktop entry or a Windows Start menu .lnk that
+// The OS launcher shortcut: a macOS app, a Linux.desktop entry or a Windows Start menu.lnk that
 // opens agent-deck in the browser when it runs, else starts it in a terminal. Generators are pure; createShortcut writes the files.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";

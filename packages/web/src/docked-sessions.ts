@@ -1,4 +1,4 @@
-// Docked sessions (GH-401, docs/spec.md "Layout"): a session tab shown in the side or bottom panel instead of the tabs bar, per browser.
+// Docked sessions (GH-401): a session tab shown in the side or bottom panel instead of the tabs bar, per browser.
 // The id stays in the stored tab list (`agent-deck.tabs`); this map says which dock holds it. Narrow screens ignore the map.
 import type { DockArea } from "./layout.ts";
 import { ownerOf } from "./pane-ref.ts";

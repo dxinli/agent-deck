@@ -1,4 +1,4 @@
-// Updates (docs/spec.md "Updates"): the daemon checks the npm registry for a newer agent-deck, installs it on request into
+// Updates: the daemon checks the npm registry for a newer agent-deck, installs it on request into
 // its own versions dir (`npm install --prefix`, no global install, no sudo) and exits with RESTART_CODE once every session is
 // idle; the launcher (launcher.ts) then starts the newest installed version.
 import { spawn } from "node:child_process";

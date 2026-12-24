@@ -1,4 +1,4 @@
-// Browser logs (docs/spec.md "Client state" > "Browser logs"): console.error/warn/info/log, window `error` and `unhandledrejection` of this
+// Browser logs (> "Browser logs"): console.error/warn/info/log, window `error` and `unhandledrejection` of this
 // browser are kept in IndexedDB (newest 5000 entries, 7 days) so a bug report can include them. Nothing leaves the device unless the user
 // exports the file. The logger must never break the app and never log about itself: every storage failure is swallowed silently.
 import { storedToken } from "./pairing.ts";

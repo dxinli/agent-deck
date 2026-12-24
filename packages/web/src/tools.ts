@@ -1,4 +1,4 @@
-// Tool knowledge for tool cards (docs/spec.md "Session view UX").
+// Tool knowledge for tool cards.
 import type { TodoItem } from "@agent-deck/protocol";
 import { lineStats } from "./diff-stats.ts";
 import type { ToolCall } from "./store.ts";

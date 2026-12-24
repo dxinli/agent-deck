@@ -1,4 +1,4 @@
-// Tab grouping setting (docs/spec.md "Layout"): how the titlebar strip groups open tabs; kept per browser.
+// Tab grouping setting: how the titlebar strip groups open tabs; kept per browser.
 import type { Worktree } from "@agent-deck/protocol";
 import { mergedProject, projectCwd, projectOf, type MergeContext } from "./sessions.ts";
 import { projectName } from "./tabs.ts";

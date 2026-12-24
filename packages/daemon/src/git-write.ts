@@ -1,4 +1,4 @@
-// Git writes of the Changes tab (docs/spec.md "Layout", Changes tab; wire `git.commitFiles`): started by a click, so the
+// Git writes of the Changes tab (Changes tab; wire `git.commitFiles`): started by a click, so the
 // repository's hooks run like in a terminal; they never prompt. Later Git ops (rollback, checkout) extend this module.
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -111,7 +111,7 @@ export async function gitCommitFiles(cwd: string, o: { paths: unknown; message: 
   });
 }
 
-// ---- Merge, rebase, and the conflict banner's Continue and Abort (docs/spec.md "Layout", Graph and Changes tabs) ----
+// ---- Merge, rebase, and the conflict banner's Continue and Abort (Graph and Changes tabs) ----
 
 /** The reply of a merge, rebase, continue or abort. */
 export type Written = { output: string; refs: string | null; operation?: GitOperation };
@@ -248,7 +248,7 @@ export async function gitAbort(cwd: string, o: { kind: unknown; snapshot: Snapsh
   });
 }
 
-// ---- Graph commit menu: Undo Commit, Revert Commit, Cherry-Pick, Reset Current Branch to Here (docs/spec.md "Layout", Graph tab) ----
+// ---- Graph commit menu: Undo Commit, Revert Commit, Cherry-Pick, Reset Current Branch to Here (Graph tab) ----
 
 const MAX_LOSE = 50;
 const shortRef = (r: string) => r.replace(/^refs\/(heads|remotes)\//, "");
@@ -273,7 +273,7 @@ function hasAmendBang(top: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   return known;
 }
 
-/** Edit Commit Message: the mode that works for `hash`, or the reason it does not (checks in the order of docs/spec.md `git.commitMenu`). */
+/** Edit Commit Message: the mode that works for `hash`, or the reason it does not (checks in the order of `git.commitMenu`). */
 async function rewordCheck(top: string, hash: string, head: string, parents: number, current: string, env: NodeJS.ProcessEnv, ancestor: (a: string, b: string) => Promise<boolean>, upstream = ""): Promise<"amend" | "rebase" | string> {
   if (parents > 1) return "Merge commit: edit its message in a terminal";
   if (!(await ancestor(hash, "HEAD"))) return `Not on ${current}`;
@@ -729,7 +729,7 @@ export async function gitBranchCreate(cwd: string, o: { name: unknown; at?: unkn
   });
 }
 
-// ---- Tags: New Tag, and the local data of Remove Tag (docs/spec.md "Layout", Graph tab; wire `git.tagCreate`, `git.tag`) ----
+// ---- Tags: New Tag, and the local data of Remove Tag (Graph tab; wire `git.tagCreate`, `git.tag`) ----
 
 const MAX_TAG_MESSAGE = 10_000;
 const MAX_REMOTES = 20;
@@ -787,7 +787,7 @@ export async function gitTagCreate(cwd: string, o: { hash: unknown; name: unknow
 
 const MAX_REWORD = 10_000;
 /**
- * Graph Edit Commit Message (docs/spec.md `git.reword`): `commit --amend` of HEAD, or an `amend! <hash>` commit and an autosquash rebase for an older commit,
+ * Graph Edit Commit Message: `commit --amend` of HEAD, or an `amend! <hash>` commit and an autosquash rebase for an older commit,
  * as the menu showed it (`commitInfo`). A stop on conflicts is a success whose reply has `operation`.
  * A signing repository (`commit.gpgSign`): every git call ends at `writeConfig.signTimeout` or on `signal` with "signing did not finish", and the repository is put back as before.
  */
@@ -914,7 +914,7 @@ export async function gitCheckout(cwd: string, o: { ref: unknown; smart?: unknow
   });
 }
 
-// ---- Stash (docs/spec.md "Layout", Graph tab; wire `git.stash*`) ----
+// ---- Stash (Graph tab; wire `git.stash*`) ----
 
 /**
  * Local history entries of what a dropped stash holds: its tracked changes (`<hash>^1..<hash>`) and, when it has one, its untracked-files commit (`<hash>^3`),

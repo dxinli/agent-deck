@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/guide-app.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// App wiring of the guided tour (docs/spec.md "First-use guide"), with a fake daemon connection.
+// App wiring of the guided tour, with a fake daemon connection.
 import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";

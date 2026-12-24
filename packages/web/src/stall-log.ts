@@ -1,4 +1,4 @@
-// Main-thread stall log (docs/spec.md "Browser logs"): a page that stops reading its socket cannot take the daemon's ping off the wire,
+// Main-thread stall log: a page that stops reading its socket cannot take the daemon's ping off the wire,
 // so a drop on a phone shows whether the page was busy. A timer lag sampler works everywhere (Safari has no "longtask" entries);
 // long tasks are added where the browser reports them. One console.warn per 10 s window, only when the window lost ≥ 500 ms,
 // and the last 30 s ride on the reconnect note to the daemon log (client.ts).

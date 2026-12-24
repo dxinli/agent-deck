@@ -1,4 +1,4 @@
-// Scoped theme CSS (GH-868, docs/spec.md "Addon themes and CSS"): the daemon rewrites the CSS file of an addon theme (`themes[].css`)
+// Scoped theme CSS (GH-868): the daemon rewrites the CSS file of an addon theme (`themes[].css`)
 // when it serves it, so every rule applies only while that theme is picked. The web app loads the result into the addon's cascade layer.
 //
 // Form: CSS nesting under `:root[data-theme="addon:<name>:<id>"]`. `@scope` was tried first and rejected: inside `@scope (:root[...])` the

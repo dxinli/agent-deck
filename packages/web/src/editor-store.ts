@@ -1,4 +1,4 @@
-// Shared editor tab state (docs/spec.md "Editor"): the Files tab and the file dialog are two views of one store, so open tabs, unsaved
+// Shared editor tab state: the Files tab and the file dialog are two views of one store, so open tabs, unsaved
 // drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
 // Reuse: #399 (a file as a main-area tab) renders one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
 import type { EditorState } from "@codemirror/state";

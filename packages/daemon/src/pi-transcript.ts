@@ -1,4 +1,4 @@
-// The read-only Pi session reader (ADR-0014, docs/terminal-first/pi-cli-spike.md; C5): its own parser over Pi's v3
+// The read-only Pi session reader (ADR-0014; C5): its own parser over Pi's v3
 // session JSONL (`<agent-dir>/sessions/--<encoded-cwd>--/<ts>_<id>.jsonl` or a flat configured sessionDir). Pi stores
 // entries as an `id`/`parentId` tree; the active branch is the path from the cached `/tree` leaf (a stamped in-memory
 // hint, ignored once a new entry changes the file) or the last entry in the file to a root. The reader

@@ -1,4 +1,4 @@
-// Claude writes a commit message for the checked files (docs/spec.md, Commit box; wire `git.commitMessage`): one-shot
+// Claude writes a commit message for the checked files (Commit box; wire `git.commitMessage`): one-shot
 // `claude -p` on the user's Claude Code CLI (ADR-0011; the agent SDK is gone). The diff comes from `gitCommitDiff`;
 // nothing is logged.
 import { spawn } from "node:child_process";

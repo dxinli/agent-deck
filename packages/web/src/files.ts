@@ -1,4 +1,4 @@
-// Editor tab state (docs/spec.md "Editor"): the disk version the tab is based on, the user's draft, and a pending conflict.
+// Editor tab state: the disk version the tab is based on, the user's draft, and a pending conflict.
 import { LOCAL_SIDE, type FsMediaResult, type FsReadResult } from "@agent-deck/protocol";
 import type { RequestError } from "./client.ts";
 import { t } from "./i18n.ts";

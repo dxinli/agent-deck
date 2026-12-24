@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Rollback of the Changes tab, Uncommitted mode (docs/spec.md "Layout"): the confirmation dialog of the checked files or one row; the row menu is rollback-dialog-rollback-menu.svelte.
+  // Rollback of the Changes tab, Uncommitted mode: the confirmation dialog of the checked files or one row; the row menu is rollback-dialog-rollback-menu.svelte.
   import { untrack } from "svelte";
   import type { GitRollbackPreview, GitRollbackPreviewResult } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";

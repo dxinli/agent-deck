@@ -1,4 +1,4 @@
-// Which plan usage window the titlebar ring shows (docs/spec.md "Plan usage meter"): per browser, like the other Settings.
+// Which plan usage window the titlebar ring shows: per browser, like the other Settings.
 import type { PlanWindow } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 

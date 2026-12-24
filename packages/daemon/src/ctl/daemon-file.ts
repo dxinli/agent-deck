@@ -1,4 +1,4 @@
-// `<config>/daemon.json`: where a running daemon listens (docs/spec.md "CLI"). No token. Written when it listens, removed when it exits.
+// `<config>/daemon.json`: where a running daemon listens. No token. Written when it listens, removed when it exits.
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

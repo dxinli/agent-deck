@@ -1,4 +1,4 @@
-// GH-1146, docs/spec.md "Inline visualizations": the component kit of visualize fences, written into the frame shell (packages/daemon/src/visualize.ts) and into the standalone page of the Download button (packages/web/src/visualize-block.tsx).
+// GH-1146,: the component kit of visualize fences, written into the frame shell (packages/daemon/src/visualize.ts) and into the standalone page of the Download button (packages/web/src/visualize-block.tsx).
 // PUBLIC CONTRACT: old transcripts re-render with the current kit. Class names, element names, attributes and variant words are add-only: never rename or remove.
 // Every CSS rule sits under :where() (specificity 0), so the fence's own CSS always wins. No eval / new Function (the frame CSP has no unsafe-eval); neither string may contain a closing script or style tag (the shell embeds them in its own script).
 // Not exported from the package index on purpose: it stays out of the web entry chunk (subpath "@agent-deck/protocol/visualize-kit").

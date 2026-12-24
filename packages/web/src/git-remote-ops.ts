@@ -1,4 +1,4 @@
-// Remote operations of the Graph (docs/spec.md "Layout", Graph tab), per repository path: they outlive a GraphPanel remount (repository switch).
+// Remote operations of the Graph (Graph tab), per repository path: they outlive a GraphPanel remount (repository switch).
 import type { GitCommitFilesResult, GitOperationKind, GitRemoteResult, GitRollbackResult, GitWriteResult } from "@agent-deck/protocol";
 import type { connect, RequestError } from "./client.ts";
 import type { RemoteRequest } from "./git-requests.ts";

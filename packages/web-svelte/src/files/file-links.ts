@@ -1,4 +1,4 @@
-// File references in markdown (docs/spec.md "Session view UX", "Editor"): inline code like `src/a.ts:12` and relative links open the Files tab.
+// File references in markdown ("Editor"): inline code like `src/a.ts:12` and relative links open the Files tab.
 // The pure parts are in @web/file-refs.ts (shared with React); the contexts are keys of src/lib/context.ts.
 import type { Component } from "svelte";
 import { fileLinks } from "@web/file-refs.ts";

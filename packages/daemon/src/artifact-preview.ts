@@ -6,7 +6,7 @@ import { MEDIA_TYPES } from "./media.ts";
 /** Largest previewable page: the Artifact tool's own page limit. */
 export const ARTIFACT_PREVIEW_MAX = 16 << 20;
 
-/** The CSP of a preview page, one directive per entry with its reason; relax here only (docs/spec.md "Security"). */
+/** The CSP of a preview page, one directive per entry with its reason; relax here only. */
 export const ARTIFACT_CSP = [
   "sandbox allow-scripts", // opaque origin also on a top-level load: no cookies, storage, parent DOM; no popups, forms, top navigation
   "default-src 'none'", // no fetch/XHR/image/script/frame/navigation requests (WebRTC is not governed by CSP in browsers: not blocked)

@@ -1,5 +1,4 @@
-// The Pi CLI adapter (ADR-0014): the interactive Pi TUI behind the CliAdapter seam. Verified facts live in
-// docs/terminal-first/pi-cli-spike.md: `pi` starts the interactive TUI (fullscreen by default); `--session-id <uuid>`
+// The Pi CLI adapter (ADR-0014): the interactive Pi TUI behind the CliAdapter seam. Verified facts: `pi` starts the interactive TUI (fullscreen by default); `--session-id <uuid>`
 // creates/open a session in the cwd; `--session <uuid>` resumes an existing session or fails loudly; Pi has no native
 // permission prompt and no session lock. The adapter writes one per-session `--extension <file>` that posts Pi lifecycle
 // events to the loopback endpoint, reads the v3 tree JSONL read-only (active branch from a stamped `session_tree` leaf

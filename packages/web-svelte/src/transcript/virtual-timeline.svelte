@@ -27,7 +27,7 @@
   }
 
   /**
-   * Session timeline that renders only the items in or near the viewport (docs/spec.md "Session view UX").
+ * Session timeline that renders only the items in or near the viewport.
    * Sticks to the bottom while at the bottom: on append, while the last item grows and when the viewport shrinks; opens at the bottom.
    * `footer` renders after the last item, not windowed (the Thinking row; pending prompts). 12px below the items, none when empty.
    * `reveal`: scrolls this item key to the top of the viewport (palette Rewind); a new object scrolls again.

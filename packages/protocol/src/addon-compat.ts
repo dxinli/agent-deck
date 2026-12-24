@@ -1,4 +1,4 @@
-// `agentDeck` of an addon manifest: the Agent Deck versions it works with (docs/site/features/addons.md "Compatibility").
+// `agentDeck` of an addon manifest: the Agent Deck versions it works with (docs/architecture/addons.md "Compatibility").
 // A small own comparator, no semver dependency. Forms: `*`, `x.y.z`, `>=x.y`, `>=x.y.z`, `^x.y[.z]`, `~x.y[.z]`.
 
 const RANGE = /^(?:\*|(\d{1,6}\.\d{1,6}\.\d{1,6})|(>=|\^|~)(\d{1,6}\.\d{1,6}(?:\.\d{1,6})?))$/;

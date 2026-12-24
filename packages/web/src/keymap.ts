@@ -1,4 +1,4 @@
-// The user's keybindings (docs/spec.md "Keyboard shortcuts"): overrides of the defaults in shortcuts.ts, kept per browser.
+// The user's keybindings: overrides of the defaults in shortcuts.ts, kept per browser.
 import { IS_MAC, SHORTCUTS, altGrChar, canon, isAltCode, matchesKey, parseSpec, defaultSpec, shortcutById, type Shortcut } from "./shortcuts.ts";
 import { FORMAT_KEYS } from "./markdown-format.ts";
 import { t, type Key } from "./i18n.ts";

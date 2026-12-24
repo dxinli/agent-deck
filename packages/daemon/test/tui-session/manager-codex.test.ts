@@ -26,7 +26,7 @@ const ID2 = "bbbbbbbb-1111-2222-3333-444444444444";
 const CHILD = "cccccccc-1111-2222-3333-444444444444";
 const REC = "dddddddd-1111-2222-3333-444444444444";
 
-// Recorded /new session from real codex-cli 0.179.0 (docs/terminal-first/codex-cli-spike.md §5): the old thread and the
+// Recorded /new session from real codex-cli 0.179.0: the old thread and the
 // fresh thread started by /new, sanitized (paths replaced) into the Codex fixture home.
 const NEW_THREAD_FIXTURE = fileURLToPath(new URL("../fixtures/codex/new-thread", import.meta.url));
 const NEW_THREAD_OLD = "01a29daa-0bcd-77c1-8682-a7414f808aa5";

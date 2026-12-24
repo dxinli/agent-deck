@@ -1,4 +1,4 @@
-// Pi hooks (ADR-0014, docs/terminal-first/pi-cli-spike.md): Pi has no hook config or hook transport. The adapter writes
+// Pi hooks (ADR-0014): Pi has no hook config or hook transport. The adapter writes
 // one small TypeScript extension per TUI Session (`<hooksDir>/pi-<sessionId>.ts`, 0600) and launches Pi with
 // `--extension <file>`. The extension observes Pi lifecycle events and POSTs compact payloads to the session's loopback
 // endpoint (the same URL/token shape as Claude/Codex). Its one input transform (GH-87) attaches a pasted image from THIS

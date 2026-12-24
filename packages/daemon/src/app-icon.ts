@@ -1,4 +1,4 @@
-// The app icon and name (docs/spec.md "Static files"): /app-icon serves the `app.icon` setting as an image, /manifest.webmanifest
+// The app icon and name: /app-icon serves the `app.icon` setting as an image, /manifest.webmanifest
 // swaps in that icon and the `app.name`. Both are unauthenticated like the static files (an installed app fetches them without the token).
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";

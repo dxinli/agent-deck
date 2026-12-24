@@ -1,6 +1,6 @@
 <script lang="ts">
   // Spec pane: the project's `.scratch/<feature>/spec.md` files; skills own spec, ticket and artifact
-  // content (docs/terminal-first/adr/0016-skills-own-spec-tickets-artifacts.md).
+  // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type { SpecListResult, SpecReadResult, SpecSummary } from "@agent-deck/protocol";
   import { inDir } from "@web/paths.ts";

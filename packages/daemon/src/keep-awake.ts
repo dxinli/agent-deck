@@ -1,4 +1,4 @@
-// Keep computer awake (GH-523, docs/spec.md "Keep computer awake"): one OS sleep inhibitor child, held while wanted.
+// Keep computer awake (GH-523): one OS sleep inhibitor child, held while wanted.
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join } from "node:path";

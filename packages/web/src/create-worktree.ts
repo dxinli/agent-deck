@@ -1,4 +1,4 @@
-// Create worktree modal logic (GH-447, docs/spec.md "Worktrees"): Branch source choice, branch rows, Base picker options.
+// Create worktree modal logic (GH-447): Branch source choice, branch rows, Base picker options.
 import { jiraKeyOf, pullRequestOf, type BranchRow, type PullRequestLink } from "@agent-deck/protocol";
 import { t, type Key } from "./i18n.ts";
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Collapsible `<details>` sections in Markdown (GH-1052, docs/spec.md "Collapsible sections"): a card with a clickable summary row, closed unless `open` is set.
+  // Collapsible `<details>` sections in Markdown (GH-1052): a card with a clickable summary row, closed unless `open` is set.
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";

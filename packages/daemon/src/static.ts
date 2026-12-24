@@ -1,4 +1,4 @@
-// Static files of the built web app (docs/spec.md "Static files"): cache headers, ETag/304, precompressed
+// Static files of the built web app: cache headers, ETag/304, precompressed
 // .br/.gz variants written by the web build, and a 404 (not index.html) for a missing asset.
 import { createReadStream, statSync, type Stats } from "node:fs";
 import { readFile } from "node:fs/promises";

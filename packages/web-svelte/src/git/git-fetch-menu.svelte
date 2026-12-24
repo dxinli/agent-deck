@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Split Fetch button of the Graph tab (docs/spec.md "Layout", Graph tab): the left part fetches all remotes; the chevron opens
+  // Split Fetch button of the Graph tab (Graph tab): the left part fetches all remotes; the chevron opens
   // the actions of the current branch (same BranchActions as the chip's context menu), with no branch picker.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";

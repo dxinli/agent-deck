@@ -1,4 +1,4 @@
-// Split view (docs/spec.md "Split view", GH-356): the session area shows a session and another session or a splittable pane (GH-398) side by side or stacked. `activeId` stays the single source of truth for "the current session": the active split always shows it.
+// Split view (GH-356): the session area shows a session and another session or a splittable pane (GH-398) side by side or stacked. `activeId` stays the single source of truth for "the current session": the active split always shows it.
 import { FOCUS_TAB, NEW_TAB, closeTab } from "./tabs.ts";
 import { isPaneRef, isStandalone, kindOf, ownerOf, splittable } from "./pane-ref.ts";
 import { t } from "./i18n.ts";

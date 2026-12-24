@@ -1,4 +1,4 @@
-// Fixed-memory histogram of non-negative millisecond values (docs/spec.md "Performance monitor"): log-linear buckets of ~4 % width
+// Fixed-memory histogram of non-negative millisecond values: log-linear buckets of ~4 % width
 // from 0.1 ms to ~11 min; count, sum and max are exact. Plain JSON, so daemon and web share it.
 export const HIST_BUCKETS = 400;
 export type Histogram = { n: number; sum: number; max: number; buckets: number[] };

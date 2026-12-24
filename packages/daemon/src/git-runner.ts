@@ -1,4 +1,4 @@
-// The one place git processes of `git.ts` start (docs/spec.md "Layout", Graph tab): in a worker thread, so the spawn cost
+// The one place git processes of `git.ts` start (Graph tab): in a worker thread, so the spawn cost
 // does not land on the main event loop. `setGitRunner` swaps the runner (tests; `wsl-git.ts` routes WSL projects).
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { Worker } from "node:worker_threads";

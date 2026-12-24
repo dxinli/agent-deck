@@ -1,4 +1,4 @@
-// Popup viewer targets (docs/spec.md "Session view UX"): what a card or a palette command opens.
+// Popup viewer targets: what a card or a palette command opens.
 import { planOfCall, type Part } from "@agent-deck/protocol";
 import type { SessionView, ToolCall } from "./store.ts";
 import { pendingPermission, wholeParts } from "./store.ts";

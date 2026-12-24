@@ -1,5 +1,4 @@
-// The Codex CLI adapter (GH-51, spec GH-47): the interactive Codex TUI behind the CliAdapter seam. Verified facts live
-// in docs/terminal-first/codex-cli-spike.md: `codex --no-daemon` starts the interactive TUI without the shared background
+// The Codex CLI adapter (GH-51, spec GH-47): the interactive Codex TUI behind the CliAdapter seam. Verified facts: `codex --no-daemon` starts the interactive TUI without the shared background
 // server (GH-82; verified in 0.179.0), `codex --no-daemon resume -C <cwd> <id>` resumes with the recorded cwd, a new
 // session has no id at launch (lock file first, rollout `session_meta` after the first prompt), and rollouts live under
 // `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (or compressed `.jsonl.zst`, read transparently and

@@ -47,12 +47,12 @@ export function choose(c: SlashCommand, typed = ""): { send: string } | { text: 
   return c.argumentHint && !full ? { text: `/${c.name} ` } : { send: `/${c.name}` };
 }
 
-/** /btw (docs/spec.md "Aside"): the question after it ("" when none); undefined for any other text. Handled by the web app, never sent. */
+/** /btw: the question after it ("" when none); undefined for any other text. Handled by the web app, never sent. */
 export const asideOf = (text: string) => /^\/btw(?:\s+([\s\S]*))?$/.exec(text.trim())?.[1]?.trim() ?? (text.trim() === "/btw" ? "" : undefined);
 /** The picker row of /btw. */
 export const ASIDE_COMMAND: SlashCommand = { name: "btw", get description() { return t("app.slash.btw"); }, argumentHint: "<question>" };
 
-/** /quick-compact (docs/spec.md "Quick compact"): typed alone it digests the session into a new one; handled by the web app, never sent. */
+/** /quick-compact: typed alone it digests the session into a new one; handled by the web app, never sent. */
 export const isQuickCompact = (text: string) => text.trim() === "/quick-compact";
 /** The picker row of /quick-compact. */
 export const QUICK_COMPACT_COMMAND: SlashCommand = { name: "quick-compact", get description() { return t("app.slash.quickCompact"); }, argumentHint: "" };

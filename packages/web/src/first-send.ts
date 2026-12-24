@@ -1,4 +1,4 @@
-// First send of the new-session tab (docs/spec.md "New-session first send"): the timeout of its requests, the timing marks and
+// First send of the new-session tab: the timeout of its requests, the timing marks and
 // which failures leave the first message possibly taken by the daemon.
 import type { PerfClientMark } from "@agent-deck/protocol";
 

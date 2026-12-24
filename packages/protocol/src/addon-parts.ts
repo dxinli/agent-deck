@@ -1,4 +1,4 @@
-// Stable parts of the app UI for addon themes (docs/site/features/addon-parts.md, docs/spec.md "Addon themes and CSS").
+// Stable parts of the app UI for addon themes (packages/addon-sdk/agent-deck-addon.d.ts).
 // A part is an element the app marks with `data-part="<name>"` next to its `data-testid`. `data-testid` is a test hook and may change; a part name may not.
 // A part is removed only after one minor release in which it is marked `deprecated`.
 
@@ -90,7 +90,7 @@ const META: { [K in PartName]?: Omit<AddonPart, "name" | "since"> } = {
 
 export const PARTS: readonly AddonPart[] = PART_NAMES.map((name) => ({ name, since: "1.5", ...META[name] }));
 
-/** Effect targets of `ui.effect` v1 (docs/spec.md "Addon effects"): `window` and the parts that do not scroll with content. A part inside a scrolling list (messages, sessions, files) is not one yet. */
+/** Effect targets of `ui.effect` v1: `window` and the parts that do not scroll with content. A part inside a scrolling list (messages, sessions, files) is not one yet. */
 export const EFFECT_TARGETS = [
   "window",
   "titlebar",

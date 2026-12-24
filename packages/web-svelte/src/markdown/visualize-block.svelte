@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Inline visualizations (GH-690, docs/spec.md "Inline visualizations"): the HTML drawn in a sandboxed frame of the daemon's /visualize shell page.
+  // Inline visualizations (GH-690): the HTML drawn in a sandboxed frame of the daemon's /visualize shell page.
   // The frame mounts only while the block is near the viewport (its last height stays as the placeholder); "Show code" returns the source.
   import { untrack } from "svelte";
   import DownloadIcon from "@lucide/svelte/icons/download";

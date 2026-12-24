@@ -1,4 +1,4 @@
-// Sleep detection (GH-518, docs/spec.md "Sleep detection"): a wall-clock gap between two checks means the machine slept.
+// Sleep detection (GH-518): a wall-clock gap between two checks means the machine slept.
 export const SLEEP_CHECK_MS = 15_000;
 export const SLEEP_GAP_MS = 60_000;
 /** A sleep older than this is not sent to a new connection (owner decision). */

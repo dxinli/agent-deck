@@ -10,12 +10,12 @@ import { applyColorTheme, applyTheme, loadColorTheme, loadPref } from "@web/them
 import App from "./shell/app-root.svelte";
 import "./index.css";
 
-// First thing, before the theme or the app write any agent-deck.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").
+// First thing, before the theme or the app write any agent-deck.* key: the guided tour starts only in a browser that has none.
 takeFirstUseSnapshot();
 
-// Keep console errors, window errors and rejections of this browser for the bug report export (docs/spec.md "Browser logs"). Before the service worker registration so its failure is kept.
+// Keep console errors, window errors and rejections of this browser for the bug report export. Before the service worker registration so its failure is kept.
 startBrowserLogs();
-// After the console capture: its busy-page lines (docs/spec.md "Browser logs") reach the export and, with a reconnect, the daemon log.
+// After the console capture: its busy-page lines reach the export and, with a reconnect, the daemon log.
 stallLog.start();
 
 // Spinners and theme effects at 25 frames a second, not 60: each frame repaints the page (frame-cap.ts).

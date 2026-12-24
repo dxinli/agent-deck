@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  // Key promoter toast (docs/spec.md "Keyboard shortcuts" › Shortcut tips): after the 2nd, 5th and 10th mouse click on a command button,
+  // Key promoter toast (› Shortcut tips): after the 2nd, 5th and 10th mouse click on a command button,
   // a toast names its shortcut, or offers to assign one. Never on touch; never takes focus; role=status (polite).
   import { recordClick, setKeyTipsOn } from "@web/key-tips.ts";
   import { shortcutTitle } from "@web/shortcut-titles.ts";

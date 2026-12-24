@@ -1,4 +1,4 @@
-// Wire request shapes of the Graph tab operations (docs/spec.md "Layout"), React-free so both UIs share them.
+// Wire request shapes of the Graph tab operations, React-free so both UIs share them.
 export type Mode = "soft" | "mixed" | "hard";
 export type CommitActionRequest =
   | { type: "git.undoCommit" | "git.revert" | "git.cherryPick"; cwd: string; hash: string; headRef: string; headHash: string; argv: string[]; exact?: true }

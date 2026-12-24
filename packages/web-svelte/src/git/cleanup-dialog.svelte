@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Clean up dialog (GH-377, docs/spec.md "Layout"): bulk removal of worktrees and workers with daemon-computed safety badges.
+  // Clean up dialog (GH-377): bulk removal of worktrees and workers with daemon-computed safety badges.
   import type { SessionListItem, SessionState, Worktree } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import type { CleanupResult, CleanupScope } from "@web/cleanup.ts";

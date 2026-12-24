@@ -1,4 +1,4 @@
-// The `agent-deck` command (docs/spec.md "Updates"): runs the newest daemon, its own package's or one installed into the versions
+// The `agent-deck` command: runs the newest daemon, its own package's or one installed into the versions
 // dir by an update, as a child in this terminal. Exit RESTART_CODE: start the newest again; any other exit ends the launcher with it.
 // An installed version that fails at start is marked and the next newest runs instead.
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";

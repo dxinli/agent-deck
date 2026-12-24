@@ -1,4 +1,4 @@
-// The CodeMirror side of the editor's file helpers (docs/spec.md "Editor"). Apart from files.ts so App, which needs only the tab state there, does not pull @codemirror/state into the entry chunk.
+// The CodeMirror side of the editor's file helpers. Apart from files.ts so App, which needs only the tab state there, does not pull @codemirror/state into the entry chunk.
 import { Compartment, EditorState, Text, type TransactionSpec } from "@codemirror/state";
 import { mentionRel } from "./files.ts";
 import { mentionPath } from "./mentions.ts";

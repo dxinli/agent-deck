@@ -1,4 +1,4 @@
-// Changes tab view modes (docs/spec.md "Layout"): what the panel diffs (session changes, uncommitted work, work against a branch),
+// Changes tab view modes: what the panel diffs (session changes, uncommitted work, work against a branch),
 // the session scope filter and the default mode of Settings. All per browser, like the tab grouping.
 import { t } from "./i18n.ts";
 

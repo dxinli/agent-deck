@@ -1,4 +1,4 @@
-// Latest refs stamp per folder (docs/spec.md "Layout", Graph tab): fed by git.status replies, read by the Graph tab.
+// Latest refs stamp per folder (Graph tab): fed by git.status replies, read by the Graph tab.
 
 const stamps = new Map<string, string>();
 const subs = new Set<() => void>();

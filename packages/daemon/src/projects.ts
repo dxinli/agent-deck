@@ -1,4 +1,4 @@
-// Added projects (docs/spec.md "Projects"): only directories the user added in the web app (or that a session of this app started in).
+// Added projects: only directories the user added in the web app (or that a session of this app started in).
 // Kept in a small file in the config dir; the transcripts stay the only session store (ADR 0018).
 import { createJsonFile } from "./json-file.ts";
 

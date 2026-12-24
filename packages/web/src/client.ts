@@ -63,7 +63,7 @@ export function connect(opts: {
   onStatus?: (s: ConnectionStatus) => void;
   /** Test seam: replaces the browser's visibilitychange / pageshow / online (wake.ts). Returns the unsubscribe. */
   wakeEvents?: WakeEvents;
-  /** Test seams of the wake probe (docs/spec.md "Reconnect"). */
+  /** Test seams of the wake probe. */
   probeAfterMs?: number;
   probeTimeoutMs?: number;
   /** Test seams of the batched apply: the clock of the 8 ms drain budget, and the stall log the counters go to. */

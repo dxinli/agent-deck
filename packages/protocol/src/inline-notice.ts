@@ -1,4 +1,4 @@
-// Background inline task (GH-1075, docs/spec.md "Inline tasks"): the placeholder result the `inline_task` call returns at once, and the
+// Background inline task (GH-1075): the placeholder result the `inline_task` call returns at once, and the
 // end notice the daemon sends into the parent conversation later, in Claude Code's <task-notification> format. One format for all adapters.
 
 export const INLINE_TASK_TOOL = "mcp__agent-deck__inline_task";

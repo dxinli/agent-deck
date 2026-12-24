@@ -1,4 +1,4 @@
-// Git of a project in a WSL distro opened by its Windows path (`\\wsl$\<D>\...`, docs/spec.md "Sides"): runs inside the
+// Git of a project in a WSL distro opened by its Windows path (`\\wsl$\<D>\...`): runs inside the
 // distro, never Windows git over the UNC path (spawn refuses a UNC cwd; safe.directory; slow).
 import { homedir } from "node:os";
 import { wslPathOf } from "@agent-deck/protocol";

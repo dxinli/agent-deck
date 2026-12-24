@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Keyboard shortcuts dialog (docs/spec.md "Keyboard shortcuts"): every shortcut by group, a filter, and a recorder to rebind one (per browser).
+  // Keyboard shortcuts dialog: every shortcut by group, a filter, and a recorder to rebind one (per browser).
   import { bind, bindingError, conflictOf, getOverrides, isChanged, pressError, resetAll, resetBinding, specFromEvent, subscribeKeymap } from "@web/keymap.ts";
   import { PREFIX_KEYS } from "@web/leader.ts";
   import { FORMAT_KEYS } from "@web/markdown-format.ts";

@@ -1,4 +1,4 @@
-// Rows of the Changes tab's git modes (docs/spec.md "Layout"): a `git.diff` reply as the panel's file list.
+// Rows of the Changes tab's git modes: a `git.diff` reply as the panel's file list.
 import type { GitDiff, GitRepo } from "@agent-deck/protocol";
 import type { Stats } from "./changes.ts";
 import { joinPath } from "./paths.ts";

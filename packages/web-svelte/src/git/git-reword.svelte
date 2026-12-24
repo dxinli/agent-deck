@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  // Edit Commit Message of the Graph's commit menu (docs/spec.md "Layout", Graph tab; GH-667): a dialog with the full message and the exact git
+  // Edit Commit Message of the Graph's commit menu (Graph tab; GH-667): a dialog with the full message and the exact git
   // command(s). The argv builder lives in the protocol package: the daemon runs the request only when it computes the same argv.
   import { rewordArgv, type GitCommitMenu, type GitCommitResult } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";

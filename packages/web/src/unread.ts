@@ -1,4 +1,4 @@
-// Unread markers (docs/spec.md "Layout"): a TUI Session changed since this browser last showed it.
+// Unread markers: a TUI Session changed since this browser last showed it.
 import { APP_NAME_DEFAULT } from "@agent-deck/protocol";
 
 /** Where this browser last showed a session in a focused, visible tab. Kept by session id. */

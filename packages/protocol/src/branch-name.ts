@@ -1,4 +1,4 @@
-// Branch-name rules of the Create worktree modal (docs/spec.md "Worktrees", GH-447), shared by the daemon and the web app.
+// Branch-name rules of the Create worktree modal (GH-447), shared by the daemon and the web app.
 import { jiraKeyInBranch } from "./pull-request.ts";
 import { worktreeNameError } from "./wire.ts";
 

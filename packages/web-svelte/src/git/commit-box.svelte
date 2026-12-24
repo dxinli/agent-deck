@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Commit box of the Changes tab, Uncommitted mode (docs/spec.md "Layout"): the message, Amend, Commit and Commit and Push of the checked files.
+  // Commit box of the Changes tab, Uncommitted mode: the message, Amend, Commit and Commit and Push of the checked files.
   import { untrack } from "svelte";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareIcon from "@lucide/svelte/icons/square";

@@ -40,7 +40,7 @@
 </script>
 
 <script lang="ts">
-  // The effect host (capability `ui.effect`, docs/spec.md "Addon effects", ADR 0022): one sandboxed canvas frame per matching target, placed over it
+  // The effect host (capability `ui.effect`,, ADR 0022): one sandboxed canvas frame per matching target, placed over it
   // (`above`) or behind the app (`below`, window only), never under the pointer or the keyboard. The frame gets geometry, state flags, public `data-*`
   // attribute values, pulses and theme colours: never text, session data or the token. Pure rules in @web/addon-effects.ts.
   import { capFrames, effectSpecs, FADE_MS, specKey, watchdog, whenMatches } from "@web/addon-effects.ts";

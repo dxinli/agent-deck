@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The theme background (docs/spec.md "Addon themes and CSS" › Background): `<div data-part="backdrop">` fixed behind the app, only while the current addon theme has an image whose file exists for the current mode.
+  // The theme background (› Background): `<div data-part="backdrop">` fixed behind the app, only while the current addon theme has an image whose file exists for the current mode.
   import { enabledAddons } from "@web/addons.ts";
   import { addonThemes, backgroundOf } from "@web/themes.ts";
   import { AddonsContext } from "@/lib/context";
