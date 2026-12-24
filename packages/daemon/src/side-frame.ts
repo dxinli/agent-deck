@@ -14,8 +14,9 @@ export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 export type Schema = readonly [number, number];
 // shortcut: CLAUDE_UI_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
 const testSchema = /^(\d+),(\d+)$/.exec(process.env.CLAUDE_UI_TEST_SCHEMA ?? "");
-// 2: the ready frame carries the Side's machine facts (platform, HOME, roots) for the Filesystem tab / HOME Terminal (ADR 0015).
-export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [1, 2];
+// The ready frame may carry the Side's machine facts (platform, HOME, roots; ADR 0015): an optional additive field, so
+// the schema range stays [1, 1] (older peers strip the unknown key and the Hub falls back when `machine` is absent).
+export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [1, 1];
 export const schemaOverlap = (a: Schema, b: Schema) => a[0] <= b[1] && b[0] <= a[1];
 const schema = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]);
 
