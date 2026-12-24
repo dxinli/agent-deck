@@ -1,0 +1,78 @@
+# 会话
+
+一个 **Session** 是一个 CLI 在一个工作目录里的一次对话。只有两种：
+- **TUI Session**：由 Daemon 在 tmux 里运行、浏览器能驱动；有记录（`tui-sessions.json`）。
+- **External terminal conversation**：没有 TUI 记录、只有 Transcript 的只读条目（用户自己在终端里跑的 CLI 也算）。
+
+TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没有 SDK 会话、没有 handoff。
+
+## 数据模型
+
+会话记录（`packages/daemon/src/tui-session/registry.ts`，存 `tui-sessions.json`）大致有：
+
+- `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork` 可能改变它）、`cwd`
+- `state`：`running` | `needs_input` | `idle` | `exited`；`attached` 是单独的徽标（有浏览器连着）
+- `userTitle`（用户改的标题）、`hookToken`、`exit` 信息
+
+**tmux 名是推导出来的**：`adeck_<sessionId>`，不在记录里存第二遍。terminal-id 的命名空间见 `packages/protocol/src/tui.ts`。
+
+## tmux 契约
+
+- tmux server 的 socket 固定为 `<configDir>/tmux.sock`，配置 `<configDir>/tmux.conf`（`tmux -S <sock> -f <conf>`）。
+- 一个 TUI Session = 一个 tmux 会话（一个窗口），里面是真实的 CLI 进程（`claude` / `codex` / `pi`）。
+- 输入/尺寸：Daemon 持有一个 **Attach PTY**（`tmux attach` 客户端）。键盘输入只经这个 PTY 写入；**只有 Attach PTY 的尺寸生效**，多客户端时以最新一次 Resize 为准；Daemon 不直接 `resize-window`。
+- 输出：`pipe-pane` 把 pane 输出写进 `<configDir>/tui/<id>.fifo`；Daemon 读 FIFO，填有界 **RingBuffer**，推给浏览器（xterm.js）。
+- 重连/回放：新浏览器连接时先发 `capture-pane` 快照（tmux 的 scrollback），再按 RingBuffer 补 Replay。
+- 有界：RingBuffer、输出帧、输入队列都有上限；慢客户端丢分块，靠 Replay 恢复；裁剪不切断转义序列/代理对。
+- 退出：Daemon 退出时关闭自己的 Attach PTY，**tmux 会话全部保留**（C3）。tmux 惰性启动。
+
+## 状态与对账（reconcile）
+
+- Daemon 启动时做一轮对账：读 `tui-sessions.json`，列 tmux 里所有 `adeck_*` 会话，按 Session ID 对上；记录丢了但 tmux 还在的会话（名是 `adeck_<uuid>`）可以认回来；tmux 里没有了的记录标为 exited（transcript 还在，可以 Resume）。
+- reconcile 只认 `adeck_*` 前缀；别的 tmux 会话不碰。
+- 状态来源：hook 事件 + transcript 读取 + tmux pane 是否活着；外部 CLI 做的回合靠 transcript 同步。
+
+## Transcript（只读）
+
+CLI 自己写的 JSONL，agent-deck **只读**：
+
+| CLI | 位置 |
+|---|---|
+| Claude Code | `~/.claude/projects/<encoded-cwd>/<cliSessionId>.jsonl`（尊重 `CLAUDE_CONFIG_DIR`） |
+| Codex | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`（或 `.jsonl.zst`，有界解压后读） |
+| Pi | `<agent-dir>/sessions/--<encoded-cwd>--/<ts>_<id>.jsonl`（或配置的 `sessionDir`），v3 的 `id`/`parentId` 树 |
+
+- **标题**：Claude 用 `custom-title` > `ai-title` > 旧 `summary` > 第一句用户 prompt > 文件夹名；Codex 用 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，退回第一句 prompt / 文件夹名；Pi 类似（第一条用户消息）。`last-prompt` 从不作标题。
+- **规范化为 Part**：`assistant_text`、`tool_call`、`permission_request` 等；`tool_call` 与 `tool_result` 按 `toolUseId` 合成 Tool card；subagent 在同一条 transcript 里渲染成 Subagent run 卡。
+- **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出。要接管时用 **Continue in TUI**：若没有 CLI 占着这个对话就收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。
+- 外部会话的 transcript 永不写入；TUI 的删除只杀 tmux，不动 transcript。
+
+## Hooks（尽力而为的旁路）
+
+- Claude：每个会话一份 `--settings <configDir>/settings/<id>.json`，里面是 hook 命令与 token。
+- Codex：在 `$CODEX_HOME/hooks.json` 里加带环境变量守卫的条目（只在 agent-deck 启动的进程里生效）。
+- Pi：每个会话一个 `--extension <hooksDir>/pi-<id>.ts`。
+- Hook 回调到 Hub 的 loopback 端点，带 per-session token（0600）；有超时，**永不阻塞 TUI**；失败/超时/未授权只降级侧栏状态（比如 "degraded"）。
+- 事件映射成 Part/Activity/Permission request：权限请求卡片是只读展示，真正的答案是用户在 TUI 里点。
+
+## CLI adapter 与能力表
+
+- 每个 CLI 一个 `CliAdapter`（`packages/daemon/src/cli/{claude,codex,pi}.ts`）：找二进制、版本预检、启动/恢复命令（只跑交互式 TUI，不用非交互模式）、hooks、transcript 读取、占用检测、图片附件、能力表（`CliCapabilities`，`packages/protocol/src/cli.ts`）。
+- 缺某 CLI 的二进制或版本不支持，只影响该 CLI 的会话创建（`codex_missing`、`pi_version_unsupported` 等错误码），不影响别的 CLI。
+- **Default CLI**：`tui.create` 没给 CLI 时 → Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`。旧记录默认 `claude`。
+- **Claude account**：Default / CLI 登录 / `claude setup-token` 的有名 token，在 Settings 或 Project settings 选；Hub 本地存储；启动 tmux 会话时注入 CLI 环境。
+- 配置对话框（MCP、skills、plugins）调用 CLI 自己的配置命令或写 CLI 自己的配置文件；作用域是 CLI 的 config scope（local/user/project）。
+
+## 失败模式与恢复
+
+- Daemon 挂/重启：tmux 会话活着；重启后对账认领；浏览器重连后先看快照再补 Replay。
+- 浏览器断线：会话照跑；重连时重新 attach。
+- FIFO 丢失 / Attach PTY 死亡：重建 Attach PTY 或 FIFO，会话不丢。
+- transcript 文件读不了/被移走：该会话显示为 gone / 不列出，但不删任何东西。
+- hook 不可用：侧栏状态降级，会话照常。
+- CLI 进程退出：tmux 会话进入 exited，界面显示 "会话已结束" 并可 Resume。
+
+## 性能与测试
+
+- 性能预算与回归门禁见 ADR-0009；`packages/e2e/perf/` 有测量脚本。
+- 测试不启动真实 CLI（C11）：用 fake PTY/tmux 与录制的 transcript fixture。

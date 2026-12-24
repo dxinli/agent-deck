@@ -7,7 +7,7 @@ export const SEND_MODES: { value: SendMode; label: string }[] = [
   { value: "queue", get label() { return t("settings.sendMode.queue"); } },
 ];
 
-const KEY = "claude-ui.sendMode";
+const KEY = "agent-deck.sendMode";
 // Storage blocked: the choice lasts while the page is open.
 let memory: SendMode = "steer";
 /** An unknown stored value is steer. */

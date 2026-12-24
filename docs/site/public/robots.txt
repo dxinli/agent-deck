@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://claudecodeui.cuonghuunguyen.app/sitemap.xml

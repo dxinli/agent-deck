@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createTuiArea, type TuiAreaContext } from "../../src/area-tui.ts";
 import { createTerminalArea } from "../../src/area-terminal.ts";

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { AvailablePlugin, McpScopeOption } from "@claude-ui/protocol";
+import type { AvailablePlugin, McpScopeOption } from "@agent-deck/protocol";
 import { chipOf, failureDialog, filterAvailable, formatInstalls, marketplaceLink, marketplaceText, nextReloadFailed, pluginLabel, pluginScopeNote, pluginScopeOptions, showsMarketplaces, updateNotice } from "./plugins.ts";
 
 const avail = (name: string, installCount: number, extra: Partial<AvailablePlugin> = {}): AvailablePlugin => ({ pluginId: `${name}@m`, name, marketplaceName: "m", official: false, installCount, ...extra });

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { MachineInfoResult } from "@claude-ui/protocol";
+import type { MachineInfoResult } from "@agent-deck/protocol";
 import { editorKey } from "@web/pane-ref.ts";
 import {
   breadcrumbs,

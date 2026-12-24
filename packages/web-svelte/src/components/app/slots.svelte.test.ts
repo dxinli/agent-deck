@@ -3,7 +3,7 @@
 // Theme slots (GH-870): the loader, done icon and send icon of an addon theme replace the built-in marks while the asset file exists; Thinking phrases replace the label.
 import { WithContext, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
 import { AddonsContext } from "@/lib/context.ts";
 import { setLocalePref } from "@web/i18n.ts";
 import SlotsTestHost from "./slots-test-host.svelte";

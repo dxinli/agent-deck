@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { APP_ICON_MAX, APP_ICON_PX, APP_NAME_DEFAULT } from "@claude-ui/protocol";
+  import { APP_ICON_MAX, APP_ICON_PX, APP_NAME_DEFAULT } from "@agent-deck/protocol";
   import { saveApp } from "@web/app-icon.ts";
   import type { Request } from "@web/client.ts";
   import LabelIcon from "@/components/app/label-icon.svelte";

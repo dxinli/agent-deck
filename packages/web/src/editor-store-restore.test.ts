@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import type { connect } from "./client.ts";
 import { emptySaved, type Saved, type SavedTab } from "./editor-persist.ts";
 import { createEditorStore } from "./editor-store.ts";

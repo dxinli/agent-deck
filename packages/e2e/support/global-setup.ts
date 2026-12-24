@@ -16,12 +16,12 @@ export default function globalSetup() {
   console.log(`e2e evidence:   ${evidenceDir(run)}`);
   if (process.env.E2E_SKIP_BUILD === "1") return;
   // The daemon serves packages/web-svelte/dist; build it once per run.
-  const res = spawnSync("npm run build -w @claude-ui/web-svelte", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
+  const res = spawnSync("npm run build -w @agent-deck/web-svelte", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
   if (res.status !== 0) throw new Error(`web build failed:\n${res.stdout}\n${res.stderr}`);
-  // The Side features (SSH, Docker, WSL) install the claude-ui package into a host: without packages/claude-ui/dist (cli.js, side/) the hub reports "no complete build" and offers no Install.
+  // The Side features (SSH, Docker, WSL) install the agent-deck package into a host: without packages/agent-deck/dist (cli.js, side/) the hub reports "no complete build" and offers no Install.
   // shortcut: only a missing dist is built; a stale one is the owner's to rebuild (npm run build), as for npm start.
-  if (["cli.js", "side/cli.js"].some((f) => !existsSync(join(REPO_ROOT, "packages", "claude-ui", "dist", f)))) {
-    const pkg = spawnSync("npm run build -w claude-code-ui", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
-    if (pkg.status !== 0) throw new Error(`claude-ui package build failed:\n${pkg.stdout}\n${pkg.stderr}`);
+  if (["cli.js", "side/cli.js"].some((f) => !existsSync(join(REPO_ROOT, "packages", "agent-deck", "dist", f)))) {
+    const pkg = spawnSync("npm run build -w agent-deck", { cwd: REPO_ROOT, shell: true, encoding: "utf8" });
+    if (pkg.status !== 0) throw new Error(`agent-deck package build failed:\n${pkg.stdout}\n${pkg.stderr}`);
   }
 }

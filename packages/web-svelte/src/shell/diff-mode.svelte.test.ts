@@ -11,7 +11,7 @@ it("loadDiffMode defaults to uncommitted and keeps a saved mode; an unknown stor
   expect(loadDiffMode()).toBe("uncommitted");
   saveDiffMode("session");
   expect(loadDiffMode()).toBe("session");
-  localStorage.setItem("claude-ui.diffMode", "nonsense");
+  localStorage.setItem("agent-deck.diffMode", "nonsense");
   expect(loadDiffMode()).toBe("uncommitted");
 });
 

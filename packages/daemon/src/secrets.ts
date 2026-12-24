@@ -4,7 +4,7 @@
 // one token. The token of the global URL's origin is also written as `jiraToken` + `jiraOrigin`, the format of older daemons sharing the file.
 import { randomUUID } from "node:crypto";
 import { createJsonFile } from "./json-file.ts";
-import { LABEL_NAME_MAX } from "@claude-ui/protocol";
+import { LABEL_NAME_MAX } from "@agent-deck/protocol";
 import { nameOk } from "./settings.ts";
 
 // `legacy` lives in memory only: the file held a token without its origin (saved before GH-487).

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Viewer tab for image, SVG, video and audio files (docs/spec.md "Editor"): the bytes come from the daemon's /media URL.
   // Keyed by the media URL by the parent: a new URL (file changed) resets the failure and the size.
-  import type { FsMediaResult } from "@claude-ui/protocol";
+  import type { FsMediaResult } from "@agent-deck/protocol";
   import { fileSize, mediaKind } from "@web/files.ts";
   import { baseName } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";

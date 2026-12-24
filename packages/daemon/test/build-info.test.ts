@@ -30,7 +30,7 @@ describe("createBuildInfo", () => {
   });
 
   const install = (dir: string, v: string, { complete = true, failed = false } = {}) => {
-    const cli = join(dir, v, "node_modules", "claude-code-ui", "dist");
+    const cli = join(dir, v, "node_modules", "agent-deck", "dist");
     mkdirSync(cli, { recursive: true });
     if (complete) writeFileSync(join(cli, "cli.js"), "x");
     if (failed) writeFileSync(join(dir, v, "failed-start"), "");
@@ -44,7 +44,7 @@ describe("createBuildInfo", () => {
     install(dir, "0.6.0", { failed: true });
     expect(createBuildInfo({ version: "0.4.1", versionsDir: dir }).stale()).toBeUndefined();
     install(dir, "0.4.2");
-    expect(createBuildInfo({ version: "0.4.1", versionsDir: dir }).stale()).toBe("claude-ui 0.4.2 is installed but this daemon still runs 0.4.1; it runs after a restart.");
+    expect(createBuildInfo({ version: "0.4.1", versionsDir: dir }).stale()).toBe("agent-deck 0.4.2 is installed but this daemon still runs 0.4.1; it runs after a restart.");
     expect(createBuildInfo({ version: "0.4.2", versionsDir: dir }).stale()).toBeUndefined();
   });
 

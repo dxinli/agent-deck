@@ -392,7 +392,7 @@ it("markdown tab: Source / Preview / Split (aria-pressed), the preview renders t
   expect(t.el.querySelector("[data-testid=md-preview]")).toBeNull();
   await t.click(btn("preview"));
   expect(btn("preview").getAttribute("aria-pressed")).toBe("true");
-  expect(localStorage.getItem("claude-ui.markdown-view")).toBe("preview");
+  expect(localStorage.getItem("agent-deck.markdown-view")).toBe("preview");
   await ((await new Promise((r) => setTimeout(r, 50)))); await settle();
   const pane = t.el.querySelector<HTMLElement>("[data-testid=md-preview]")!;
   expect(pane.getAttribute("aria-label")).toBe("Markdown preview");
@@ -416,7 +416,7 @@ it("markdown tab: Source / Preview / Split (aria-pressed), the preview renders t
 
 it("markdown preview: a table has no max height (Streamdown's 300px cap is off)", { tags: ["regression"] }, async () => {
   localStorage.clear();
-  localStorage.setItem("claude-ui.markdown-view", "preview");
+  localStorage.setItem("agent-deck.markdown-view", "preview");
   const rows = Array.from({ length: 40 }, (_, i) => `| r${i} | v${i} |`).join("\n");
   const t = treePanel({ read: () => ({ content: `| a | b |\n|---|---|\n${rows}\n`, mtime: 1 }) });
   await t.show({ openPath: "/p/docs/table.md" });
@@ -429,7 +429,7 @@ it("markdown preview: a table has no max height (Streamdown's 300px cap is off)"
 });
 
 it("markdown tab below md: no Split button, a stored Split shows the Preview", async () => {
-  localStorage.setItem("claude-ui.markdown-view", "split");
+  localStorage.setItem("agent-deck.markdown-view", "split");
   const original = window.matchMedia;
   window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} })) as never;
   const t = mdPanel();
@@ -444,7 +444,7 @@ it("markdown tab below md: no Split button, a stored Split shows the Preview", a
 });
 
 it("a link and a path in the markdown preview open that file in a tab, resolved from the markdown file's folder; an open at a line shows the source", async () => {
-  localStorage.setItem("claude-ui.markdown-view", "preview");
+  localStorage.setItem("agent-deck.markdown-view", "preview");
   const t = mdPanel();
   await t.show({ openPath: "/p/docs/guide.md" });
   await ((await new Promise((r) => setTimeout(r, 50)))); await settle();
@@ -458,7 +458,7 @@ it("a link and a path in the markdown preview open that file in a tab, resolved 
   await t.show({ openPath: "/p/docs/guide.md", openLine: 3 });
   expect(t.el.querySelector("[data-testid=md-view-source]")!.getAttribute("aria-pressed")).toBe("true");
   expect(t.el.querySelector("[data-testid=md-preview]")).toBeNull();
-  expect(localStorage.getItem("claude-ui.markdown-view")).toBe("preview");
+  expect(localStorage.getItem("agent-deck.markdown-view")).toBe("preview");
   t.root.render(null); await settle();
   localStorage.clear();
 });
@@ -476,7 +476,7 @@ it("a relative image in the markdown preview loads through fs.media from the fil
   const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
   const el = document.createElement("div");
   const root = createRoot(el);
-  localStorage.setItem("claude-ui.markdown-view", "preview");
+  localStorage.setItem("agent-deck.markdown-view", "preview");
   root.render(FilesPanel, { client: client, status: "connected", cwd: "/p", onSend: () => {}, showTree: true, onToggleTree: () => {}, openPath: "/p/docs/guide.md" }); await settle();
   await ((await new Promise((r) => setTimeout(r, 80)))); await settle();
   const pane = el.querySelector("[data-testid=md-preview]")!;
@@ -534,7 +534,7 @@ it("two quick single clicks: an older, slower answer does not take the preview t
 });
 
 it("a markdown file opened at a line shows its source only for that open", async () => {
-  localStorage.setItem("claude-ui.markdown-view", "preview");
+  localStorage.setItem("agent-deck.markdown-view", "preview");
   const t = mdPanel();
   await t.show({ openPath: "/p/docs/guide.md", openLine: 2 });
   expect(t.el.querySelector("[data-testid=md-preview]")).toBeNull();

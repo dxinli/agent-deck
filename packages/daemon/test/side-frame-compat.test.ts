@@ -1,5 +1,5 @@
 // @module-tag contract
-// GH-549 / ADR 0009: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
+// GH-549 / ADR 0023: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
@@ -86,7 +86,7 @@ describe("an attach server serves the lines a Hub writes", () => {
 
 });
 
-// ADR 0009: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.
+// ADR 0023: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.
 it("schemaOverlap: ranges that share a number overlap", () => {
   expect(schemaOverlap([1, 1], [1, 1])).toBe(true);
   expect(schemaOverlap([1, 2], [2, 3])).toBe(true);
@@ -96,6 +96,6 @@ it("schemaOverlap: ranges that share a number overlap", () => {
 
 const mismatch = (remoteOlder: boolean) => ({ local: "1.2.0", remote: "1.0.0", localSchema: [1, 1] as [number, number], remoteOlder });
 it("mismatchMessage: an older remote is updated there, a newer remote means updating this Hub", () => {
-  expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Claude UI 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
-  expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Claude UI 1.0.0, newer than this 1.2.0: they cannot work together. Update this Claude UI.");
+  expect(mismatchMessage("SSH: box", mismatch(true))).toBe("SSH: box runs Agent Deck 1.0.0, this is 1.2.0: they cannot work together. Update it there; it attaches by itself afterwards.");
+  expect(mismatchMessage("SSH: box", mismatch(false))).toBe("SSH: box runs Agent Deck 1.0.0, newer than this 1.2.0: they cannot work together. Update this Agent Deck.");
 });

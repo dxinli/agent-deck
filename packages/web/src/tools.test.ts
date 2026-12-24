@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { applyEvent, emptySession, timeline } from "./store.ts";
 import { artifactPreviewable, artifactTitle, artifactSummary, claudeUrl, editFiles, filePath, isClaudeUrl, todoItems, todoSummary, toolSummary } from "./tools.ts";
 
@@ -215,12 +215,12 @@ describe("artifactTitle", () => {
 });
 
 describe("terminal tools (GH-709)", () => {
-  it("terminalTool names only the claude-ui terminal tools", async () => {
+  it("terminalTool names only the agent-deck terminal tools", async () => {
     const { terminalTool } = await import("./tools.ts");
-    expect(terminalTool("mcp__claude-ui__terminal_run")).toBe("terminal_run");
-    expect(terminalTool("mcp__claude-ui__terminal_list")).toBe("terminal_list");
+    expect(terminalTool("mcp__agent-deck__terminal_run")).toBe("terminal_run");
+    expect(terminalTool("mcp__agent-deck__terminal_list")).toBe("terminal_list");
     expect(terminalTool("mcp__other__terminal_run")).toBeUndefined();
-    expect(terminalTool("mcp__claude-ui__inline_task")).toBeUndefined();
+    expect(terminalTool("mcp__agent-deck__inline_task")).toBeUndefined();
   });
   it("terminalResult reads the JSON of a string or text-block output, else undefined", async () => {
     const { terminalResult } = await import("./tools.ts");
@@ -240,9 +240,9 @@ describe("terminal tools (GH-709)", () => {
 describe("inline task helpers (GH-734)", () => {
   const ok = { status: "done", text: "found it", model: "haiku", turns: 3, tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0 }, filesChanged: ["a.ts"], durationMs: 1500 };
 
-  it("inlineTaskTool matches only the claude-ui inline_task tool", async () => {
+  it("inlineTaskTool matches only the agent-deck inline_task tool", async () => {
     const { inlineTaskTool } = await import("./tools.ts");
-    expect(inlineTaskTool("mcp__claude-ui__inline_task")).toBe(true);
+    expect(inlineTaskTool("mcp__agent-deck__inline_task")).toBe(true);
     expect(inlineTaskTool("mcp__other__inline_task")).toBe(false);
     expect(inlineTaskTool("Task")).toBe(false);
   });

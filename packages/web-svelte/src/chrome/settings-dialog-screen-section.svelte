@@ -5,7 +5,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import Section from "./settings-dialog-section.svelte";
   import type { Daemon, Save } from "./settings-dialog.ts";
-  import type { Settings } from "@claude-ui/protocol";
+  import type { Settings } from "@agent-deck/protocol";
 
   /** The Keep screen awake rows: this browser only; the titlebar button and the palette command change the same setting. */
   let { settings, daemon, saving, save }: { settings?: Settings; daemon?: Daemon; saving: boolean; save: Save } = $props();

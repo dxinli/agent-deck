@@ -5,10 +5,10 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { quote } from "./quote.ts";
 
-/** One `ccui_*` tmux session as the reconcile probe reads it: its pane is alive, its exit code, its cwd, its command. */
+/** One `adeck_*` tmux session as the reconcile probe reads it: its pane is alive, its exit code, its cwd, its command. */
 export type PaneProbe = { dead: boolean; exitCode?: number; cwd: string; command: string };
 
-/** The startup reconcile probe: every session name and the pane of each `ccui_*` one. */
+/** The startup reconcile probe: every session name and the pane of each `adeck_*` one. */
 export type ReconcileProbe = { names: string[]; panes: Map<string, PaneProbe> };
 
 /** One tmux run: its exit status and captured output. */
@@ -197,7 +197,7 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
     async listSessions(): Promise<string[]> {
       return (await exec(["list-sessions", "-F", "#{session_name}"])).split("\n").map((l) => l.trim()).filter(Boolean);
     },
-    /** The startup reconcile's one round (ADR-0002): listSessions, then one display-message per `ccui_*` name. A gone name between the
+    /** The startup reconcile's one round (ADR-0002): listSessions, then one display-message per `adeck_*` name. A gone name between the
      *  two calls is no data for that name; a server that is not running is an empty result, not an error. */
     async reconcileProbe(): Promise<ReconcileProbe> {
       let names: string[];
@@ -210,7 +210,7 @@ export function createTmuxAdapter(o: TmuxAdapterOptions) {
       const panes = new Map<string, PaneProbe>();
       const tpl = "#{pane_dead} #{pane_dead_status} #{pane_current_path} #{pane_current_command}";
       for (const name of names) {
-        if (!name.startsWith("ccui_")) continue;
+        if (!name.startsWith("adeck_")) continue;
         let out: string;
         try {
           out = await exec(["display-message", "-t", name, "-p", tpl]);

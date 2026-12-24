@@ -1,6 +1,6 @@
 // Codex hooks (GH-52, ADR-0012 fallback, docs/terminal-first/codex-cli-spike.md): Codex has no native per-session hook
 // injection and no HTTP hook transport. The adapter merges ONE static command hook per Codex event into
-// `$CODEX_HOME/hooks.json` (env-guarded, removable, idempotent), and every claude-ui tmux launch exports
+// `$CODEX_HOME/hooks.json` (env-guarded, removable, idempotent), and every agent-deck tmux launch exports
 // `CODEX_UI_HOOK_SESSION=<sessionId>`. The command runs a shared node bridge that exits 0 immediately unless that env
 // var is set (ordinary terminal codex skips it), then POSTs the hook payload to the session's loopback endpoint using
 // the URL/token in a 0600 per-session marker (`codex-<sessionId>.json`). The command string is static across sessions
@@ -8,7 +8,7 @@
 // This module is Codex-only: no Claude settings, event names or payload fields are assumed here.
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { PermissionCard } from "@claude-ui/protocol";
+import type { PermissionCard } from "@agent-deck/protocol";
 import { quote } from "../tui-session/quote.ts";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
 

@@ -1,5 +1,5 @@
 // File tree context menu (GH-360): the items per target as data, the error texts of the write operations and the name selection of the inline input.
-import type { FsEntry, GitRepo } from "@claude-ui/protocol";
+import type { FsEntry, GitRepo } from "@agent-deck/protocol";
 import { t as tr } from "./i18n.ts";
 import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 

@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { themeById, tokensOf } from "./themes.ts";
-import type { AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
 import { addonThemes } from "./themes.ts";
 import { applyAddonCss, applyAddonThemes, applyColorTheme, applyTheme, getThemeOptions, loadColorTheme, setColorTheme, setThemeOption } from "./theme.ts";
 
@@ -24,19 +24,19 @@ beforeEach(() => {
 describe("colour theme", () => {
   it("loadColorTheme: missing or unknown value is default", () => {
     expect(loadColorTheme()).toBe("default");
-    localStorage.setItem("claude-ui.colorTheme", "nope");
+    localStorage.setItem("agent-deck.colorTheme", "nope");
     expect(loadColorTheme()).toBe("default");
-    localStorage.setItem("claude-ui.colorTheme", "nord");
+    localStorage.setItem("agent-deck.colorTheme", "nord");
     expect(loadColorTheme()).toBe("nord");
   });
 
   it("setColorTheme sets data-theme, writes storage; default removes the attribute", () => {
     setColorTheme("catppuccin");
     expect(root.getAttribute("data-theme")).toBe("catppuccin");
-    expect(localStorage.getItem("claude-ui.colorTheme")).toBe("catppuccin");
+    expect(localStorage.getItem("agent-deck.colorTheme")).toBe("catppuccin");
     setColorTheme("default");
     expect(root.hasAttribute("data-theme")).toBe(false);
-    expect(localStorage.getItem("claude-ui.colorTheme")).toBe("default");
+    expect(localStorage.getItem("agent-deck.colorTheme")).toBe("default");
   });
 
   it("theme options: data-opt-<id> is on by default, follows the current theme only, and a stored off is kept", () => {
@@ -45,15 +45,15 @@ describe("colour theme", () => {
     expect(root.getAttribute("data-opt-rain-light")).toBe("off");
     setThemeOption("neon", "rain", false);
     expect(root.getAttribute("data-opt-rain")).toBe("off");
-    expect(JSON.parse(localStorage.getItem("claude-ui.theme-options")!)).toEqual({ neon: { rain: false } });
+    expect(JSON.parse(localStorage.getItem("agent-deck.theme-options")!)).toEqual({ neon: { rain: false } });
     setColorTheme("nord");
     expect(root.hasAttribute("data-opt-rain")).toBe(false);
     applyColorTheme("neon");
     expect(root.getAttribute("data-opt-rain")).toBe("off");
     expect(getThemeOptions(themeById("neon")).map((o) => [o.id, o.label, o.value])).toEqual([["rain", "Rain", false], ["rain-light", "Light rain", false]]);
-    localStorage.setItem("claude-ui.theme-options", '{"neon":{"rain":"no"}}');
+    localStorage.setItem("agent-deck.theme-options", '{"neon":{"rain":"no"}}');
     expect(getThemeOptions(themeById("neon"))[0]!.value).toBe(true);
-    localStorage.setItem("claude-ui.theme-options", "not json");
+    localStorage.setItem("agent-deck.theme-options", "not json");
     expect(getThemeOptions(themeById("neon"))[0]!.value).toBe(true);
   });
 
@@ -64,7 +64,7 @@ describe("colour theme", () => {
   });
 
   it("injects one style element with the generated theme blocks", () => {
-    const css = document.getElementById("claude-ui-themes")?.textContent ?? "";
+    const css = document.getElementById("agent-deck-themes")?.textContent ?? "";
     expect(css).toContain(':root[data-theme="nord"].dark');
   });
 
@@ -93,9 +93,9 @@ describe("addon themes and CSS (GH-516)", () => {
   const sheets = () => [...document.querySelectorAll("style[id^='addon-css-']")].map((l) => [l.id, l.textContent]);
 
   it("a stored addon theme id is kept before addons load", () => {
-    localStorage.setItem("claude-ui.colorTheme", "addon:example:dusk");
+    localStorage.setItem("agent-deck.colorTheme", "addon:example:dusk");
     expect(loadColorTheme()).toBe("addon:example:dusk");
-    localStorage.setItem("claude-ui.colorTheme", 'addon:x"y:z');
+    localStorage.setItem("agent-deck.colorTheme", 'addon:x"y:z');
     expect(loadColorTheme()).toBe("default");
   });
 
@@ -103,10 +103,10 @@ describe("addon themes and CSS (GH-516)", () => {
     const palette = Object.fromEntries(["bg", "card", "side", "fg", "muted", "border", "primary", "pfg", "kw", "str", "fn", "type", "num", "cmt", "varc", "err", "warn", "ok", "info"].map((k) => [k, "#101010"]));
     const a = { ...addon("example"), manifest: { ...addon("example").manifest!, themes: [{ id: "dusk", name: "D", dark: palette }] } };
     applyAddonThemes(addonThemes([a]));
-    expect(document.getElementById("claude-ui-addon-themes")!.textContent).toContain('[data-theme="addon:example:dusk"].dark');
+    expect(document.getElementById("agent-deck-addon-themes")!.textContent).toContain('[data-theme="addon:example:dusk"].dark');
     applyAddonThemes([]);
-    expect(document.querySelectorAll("#claude-ui-addon-themes")).toHaveLength(1);
-    expect(document.getElementById("claude-ui-addon-themes")!.textContent).toBe("");
+    expect(document.querySelectorAll("#agent-deck-addon-themes")).toHaveLength(1);
+    expect(document.getElementById("agent-deck-addon-themes")!.textContent).toBe("");
   });
 
   it("addon theme options: the option default applies once the addons arrive", () => {
@@ -220,9 +220,9 @@ describe("addon themes and CSS (GH-516)", () => {
   });
 
   it("the colour rules of built-in and addon themes are in the host layer, so an addon sheet (later layer) beats them", () => {
-    expect(document.getElementById("claude-ui-themes")!.textContent).toMatch(/^@layer host \{/);
+    expect(document.getElementById("agent-deck-themes")!.textContent).toMatch(/^@layer host \{/);
     const palette = Object.fromEntries(["bg", "card", "side", "fg", "muted", "border", "primary", "pfg", "kw", "str", "fn", "type", "num", "cmt", "varc", "err", "warn", "ok", "info"].map((k) => [k, "#101010"]));
     applyAddonThemes(addonThemes([{ ...addon("example"), manifest: { ...addon("example").manifest!, themes: [{ id: "dusk", name: "D", dark: palette }] } }]));
-    expect(document.getElementById("claude-ui-addon-themes")!.textContent).toMatch(/^@layer host \{[\s\S]*addon:example:dusk[\s\S]*\}$/);
+    expect(document.getElementById("agent-deck-addon-themes")!.textContent).toMatch(/^@layer host \{[\s\S]*addon:example:dusk[\s\S]*\}$/);
   });
 });

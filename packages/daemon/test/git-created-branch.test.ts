@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Created branch (GH-447, ADR 0005): every branch claude-ui creates is marked `branch.<name>.claudeUiCreated = true`; removal deletes a marked branch.
+// Created branch (GH-447, ADR 0021): every branch agent-deck creates is marked `branch.<name>.agentDeckCreated = true`; removal deletes a marked branch.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ afterEach(() => setGitRunner(undefined));
 const lockConfig = (n: number) => {
   let left = n;
   setGitRunner((o) => {
-    if (left > 0 && o.args.includes("config") && o.args.some((a) => a.endsWith(".claudeUiCreated"))) {
+    if (left > 0 && o.args.includes("config") && o.args.some((a) => a.endsWith(".agentDeckCreated"))) {
       left--;
       return Promise.reject(Object.assign(new Error("Command failed"), { stderr: "error: could not lock config file .git/config: File exists", code: 255, killed: false }));
     }
@@ -42,7 +42,7 @@ const plain = () => {
   commit(main, "a.txt");
   return { main, opts: { allowed: () => true, claudeDir: realpathSync(mkdtempSync(join(tmpdir(), "wtcb-c-"))) } };
 };
-const marked = (main: string, branch: string) => out(main, "config", "--type=bool", "--get", `branch.${branch}.claudeUiCreated`) === "true";
+const marked = (main: string, branch: string) => out(main, "config", "--type=bool", "--get", `branch.${branch}.agentDeckCreated`) === "true";
 const has = (main: string, branch: string) => out(main, "rev-parse", "--verify", "-q", `refs/heads/${branch}`) !== "";
 
 describe("Created branch marker", () => {
@@ -55,7 +55,7 @@ describe("Created branch marker", () => {
     expect(marked(main, "main")).toBe(false);
   });
 
-  it("remove deletes a marked branch even with commits no other branch holds; a branch made outside claude-ui stays", async () => {
+  it("remove deletes a marked branch even with commits no other branch holds; a branch made outside agent-deck stays", async () => {
     const { main, opts } = plain();
     const r = await createWorktree(main, { ...opts, name: "fix", branch: "fix" });
     commit(r.path, "f.txt");
@@ -89,7 +89,7 @@ describe("Created branch marker", () => {
       const r = await createWorktree(main, { ...opts, name: "held", branch: "held" });
       expect(has(main, r.branch)).toBe(true);
       expect(marked(main, "held")).toBe(false);
-      expect(warn.mock.calls.some((c) => String(c[0]).includes("claudeUiCreated"))).toBe(true);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("agentDeckCreated"))).toBe(true);
       // Released during the retries: marked.
       setTimeout(() => rmSync(lock, { force: true }), 120);
       writeFileSync(lock, "");
@@ -151,7 +151,7 @@ describe("Created branch marker", () => {
     const { main, opts } = plain();
     run(main, "branch", "worktree-mine");
     const r = await createWorktree(main, { ...opts, checkout: "refs/heads/worktree-mine" });
-    expect(out(main, "config", "--type=bool", "--get", "branch.worktree-mine.claudeUiCreated")).toBe("false");
+    expect(out(main, "config", "--type=bool", "--get", "branch.worktree-mine.agentDeckCreated")).toBe("false");
     await removeWorktree(main, r.path, () => true);
     expect(has(main, "worktree-mine")).toBe(true);
     // A legacy worktree-* branch without a mark is still deleted.

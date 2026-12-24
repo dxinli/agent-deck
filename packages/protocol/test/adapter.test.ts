@@ -117,7 +117,7 @@ describe("adapter on recorded tool session", () => {
         ["Bash", "denied"],
       ]);
       for (const p of last("tool_call")) expect(p.id).toBe(p.toolUseId);
-      expect(last("tool_call")[3]!.input).toMatchObject({ command: "touch /tmp/claude-ui-gh3-probe" });
+      expect(last("tool_call")[3]!.input).toMatchObject({ command: "touch /tmp/agent-deck-gh3-probe" });
     }
     {
       const results = last("tool_result");
@@ -1165,7 +1165,7 @@ describe("adapter on a recorded fork run (GH-718, SDK 0.3.285)", () => {
 });
 
 describe("background inline task (GH-1075)", () => {
-  const TOOL = "mcp__claude-ui__inline_task";
+  const TOOL = "mcp__agent-deck__inline_task";
   const callMsg = { type: "assistant", uuid: "a1", parent_tool_use_id: null, message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "toolu_bg", name: TOOL, input: { prompt: "Run the test suite\nmore", run_in_background: true } }] } };
   const placeholderMsg = { type: "user", uuid: "r1", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: [{ type: "text", text: JSON.stringify(inlinePlaceholder("toolu_bg", "Run the test suite")) }] }] } };
   const final = { status: "done", text: "2 failing: a.test.ts:3", model: "claude-haiku-4-5", turns: 2, tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, filesChanged: [], durationMs: 5 };

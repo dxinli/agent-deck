@@ -1,5 +1,5 @@
 // Sidebar helpers for the session list (docs/spec.md "Layout").
-import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, type WorktreeStatusResult } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type SessionListItem, type SessionState, type Worktree, type WorktreeStatusResult } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectName } from "./tabs.ts";
 import { t, type Key } from "./i18n.ts";
@@ -303,7 +303,7 @@ export function timeAgo(ms: number, now = Date.now()) {
   return t("common.time.days", { n: Math.floor(m / 1440) });
 }
 
-const KEY = "claude-ui.collapsed";
+const KEY = "agent-deck.collapsed";
 
 /** Working directories whose sidebar group is collapsed in this browser. */
 export function loadCollapsed(): Set<string> {
@@ -390,9 +390,9 @@ export function classicGroup(g: SessionGroup): { group: SessionGroup; branch: Ma
 export type SidebarLayout = "default" | "classic";
 /** `merge`: the projects of one repository on several Sides or clones are one group (mergeRepositories). */
 export type SidebarView = { alwaysSelect: boolean; dayHeaders: boolean; layout: SidebarLayout; merge: boolean; needsAttention: boolean; sort: SidebarSort };
-const VIEW_KEY = "claude-ui.sidebarView";
+const VIEW_KEY = "agent-deck.sidebarView";
 /** Fired on `window` by saveSidebarView. */
-export const VIEW_EVENT = "claude-ui:sidebar-view";
+export const VIEW_EVENT = "agent-deck:sidebar-view";
 const VIEW_DEFAULT: SidebarView = { alwaysSelect: false, dayHeaders: true, layout: "default", merge: true, needsAttention: false, sort: "recent" };
 
 export function loadSidebarView(): SidebarView {

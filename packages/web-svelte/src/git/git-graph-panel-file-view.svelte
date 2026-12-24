@@ -1,7 +1,7 @@
 <script lang="ts">
   // The diff of one file: both sides come from `load` (read again when `loadKey` changes); `back` names the view the Back button returns to.
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
-  import type { GitFileChange } from "@claude-ui/protocol";
+  import type { GitFileChange } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { diffThemes } from "@web/code-palette.ts";
   import { readFailure } from "@web/files.ts";

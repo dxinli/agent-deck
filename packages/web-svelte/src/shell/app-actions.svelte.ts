@@ -1,5 +1,5 @@
 // Actions slice: rename, delete, projects (open, create, clone, remove), worktrees, Clean up, labels, project settings, sidebar row state (TUI-only, ADR-0011).
-import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeBranchesResult, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { ProjectOpenResult, SessionListItem, SessionState, WorktreeBranchesResult, WorktreeCreateResult, WorktreeRemoveResult, WorktreeStatusResult } from "@agent-deck/protocol";
 import type { CloneProgressMessage, Request, RequestError } from "@web/client.ts";
 import { lastSegment, type RemovingWt } from "@web/app-shell.ts";
 import { ignoredText, type CleanupScope } from "@web/cleanup.ts";

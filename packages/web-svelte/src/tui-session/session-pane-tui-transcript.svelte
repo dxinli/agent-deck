@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ContextUsage, TuiTranscriptMediaResult } from "@claude-ui/protocol";
+  import type { ContextUsage, TuiTranscriptMediaResult } from "@agent-deck/protocol";
   import type { Client } from "@/files/terminal-panel.types.ts";
   import { MediaContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -48,7 +48,7 @@
     loadedKey = key;
     void store.load(client, sessionId, { merge: tick > 0, cwd });
   });
-  /** An external row has no claude-ui record, so the daemon polls no transcript for it: refresh the newest page while
+  /** An external row has no agent-deck record, so the daemon polls no transcript for it: refresh the newest page while
    *  the terminal keeps writing (the panel follows the bottom; a reader scrolled up stays where they are). */
   const EXTERNAL_POLL_MS = 3000;
   $effect(() => {

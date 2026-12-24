@@ -1,12 +1,12 @@
 // @module-tag user-visible
 // Ported from packages/web/src/repo-choice.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { settle } from "@/lib/test-root.svelte.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { forgetRepoChoices, getRepoChoice, repoLabel, repoProjectKey, resolveRepoChoice, selectorVisible, setRepoChoice, subscribeRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { repoChoice, selectedRepo } from "@/lib/runes/repo-choice.svelte.ts";
 
-const KEY = "claude-ui.repoChoice";
+const KEY = "agent-deck.repoChoice";
 const r = (rel: string, kind: GitRepo["kind"], extra: Partial<GitRepo> = {}): GitRepo => ({ path: rel ? `/p/${rel}` : "/p", rel, kind, ...(kind !== "main" && { parent: "/p" }), ...extra });
 const main = r("", "main");
 const sub = r("libs/lib", "submodule");

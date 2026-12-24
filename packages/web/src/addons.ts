@@ -1,11 +1,11 @@
-// Addons in the web app (docs/spec.md "Frontend" › Addons dialog; ADR 0006): the list the daemon sent, shared by context, and the pure helpers on it.
-import type { RequestType } from "@claude-ui/addon-sdk";
-import type { AddonInfo, AddonSource, SlashCommand } from "@claude-ui/protocol";
+// Addons in the web app (docs/spec.md "Frontend" › Addons dialog; ADR 0022): the list the daemon sent, shared by context, and the pure helpers on it.
+import type { RequestType } from "@agent-deck/addon-sdk";
+import type { AddonInfo, AddonSource, SlashCommand } from "@agent-deck/protocol";
 import { ASIDE_COMMAND, DIALOG_COMMANDS } from "./commands.ts";
 import type { Key } from "./i18n.ts";
 import type { AddonPaneId } from "./layout.ts";
 
-export type { AddonCandidate, AddonInfo, AddonSource, AddonsListResult, AddonUpdateCheck } from "@claude-ui/protocol";
+export type { AddonCandidate, AddonInfo, AddonSource, AddonsListResult, AddonUpdateCheck } from "@agent-deck/protocol";
 
 /** One line of an addon's log: a refused or invalid bridge call (warn) or a `log` call of the addon. Kept per browser in localStorage, the last LOG_MAX per addon. */
 export type AddonLogLevel = "info" | "warn" | "error";
@@ -17,7 +17,7 @@ export const LOG_MAX = 200;
 /** Log lines an addon may add per second; more are dropped (an addon must not stall the host). */
 export const LOG_RATE = 20;
 export const LOG_LEVELS: readonly AddonLogLevel[] = ["info", "warn", "error"];
-export const LOG_KEY = "claude-ui.addonLog";
+export const LOG_KEY = "agent-deck.addonLog";
 
 /** `log` with `e` added to `addon`'s entries in time order (a line of another tab can be older), the oldest dropped past LOG_MAX. A new Map: React state. */
 export const addLog = (log: AddonLog, addon: string, e: AddonLogEntry): AddonLog => new Map(log).set(addon, [...(log.get(addon) ?? []), e].sort((x, y) => x.at - y.at).slice(-LOG_MAX));
@@ -115,7 +115,7 @@ export function rendererConflicts(addons: AddonInfo[]): Record<string, string[]>
 /** What a bridge request needs: null = nothing, else the capability. Any type not listed (prompt.submit, fs, shell, permission, ...) is refused whatever was approved. */
 const GATE: Record<string, string | null> = { "ui.ready": null, "session.read": "session.read", "prompt.insert": "prompt.insert", "ui.status": "ui.status", "ui.toast": "ui.toast", log: "log" } satisfies Record<RequestType, string | null>;
 
-/** The capability gate of the bridge (ADR 0006): pure, no DOM. */
+/** The capability gate of the bridge (ADR 0022): pure, no DOM. */
 export function gate(type: string, approved: readonly string[]): { ok: true } | { ok: false; code: "refused" | "unknown"; message: string } {
   if (!Object.hasOwn(GATE, type)) return { ok: false, code: "unknown", message: `${type} is not available to addons` };
   const need = GATE[type];

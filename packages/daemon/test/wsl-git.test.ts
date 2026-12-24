@@ -95,7 +95,7 @@ describe("wslEnv remote switches", () => {
     // Continue must not open an editor: the repository-write env crosses.
     expect(wslEnv({ GIT_EDITOR: "true" }, "Ubuntu")).toEqual({ GIT_EDITOR: "true" });
     // The temporary index of a commit: its value is already git's own (POSIX) path.
-    expect(wslEnv({ GIT_INDEX_FILE: "/repo/.git/claude-ui-commit-x.index" }, "Ubuntu")).toEqual({ GIT_INDEX_FILE: "/repo/.git/claude-ui-commit-x.index" });
+    expect(wslEnv({ GIT_INDEX_FILE: "/repo/.git/agent-deck-commit-x.index" }, "Ubuntu")).toEqual({ GIT_INDEX_FILE: "/repo/.git/agent-deck-commit-x.index" });
   });
 
   it("GCM_INTERACTIVE reaches the Windows credential manager: WSLENV names it and is appended to the distro's own value", async () => {

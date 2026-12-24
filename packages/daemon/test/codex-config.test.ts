@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ConfigKind } from "@claude-ui/protocol";
+import type { ConfigKind } from "@agent-deck/protocol";
 import { ConfigError } from "../src/config.ts";
 import { createCodexConfig, setMcpEnabledInConfig, setPluginEnabledInConfig, skillFrontmatter, upsertPluginEnabledInConfig, type CodexRunResult } from "../src/codex-config.ts";
 import { codexLoginAuthUrl, type CodexLoginRunner } from "../src/codex-login.ts";

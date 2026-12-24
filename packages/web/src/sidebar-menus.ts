@@ -1,5 +1,5 @@
 // Pure parts of the sidebar context menus (GH-358): menu entries.
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import type { SessionGroup, WorktreeRow } from "./sessions.ts";
 import { t } from "./i18n.ts";
 

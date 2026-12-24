@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { HistoryReason } from "@claude-ui/protocol";
+import type { HistoryReason } from "@agent-deck/protocol";
 import { gitDiff, gitOperation } from "../src/git.ts";
 import { gitBranch } from "../src/git-remote.ts";
 import { gitAbort, gitContinue, gitMergeRebase } from "../src/git-write.ts";

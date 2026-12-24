@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Part } from "@claude-ui/protocol";
+  import type { Part } from "@agent-deck/protocol";
   import type { ToolCall } from "@web/store.ts";
   import { BackgroundShellContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";

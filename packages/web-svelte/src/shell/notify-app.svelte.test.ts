@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // In-app notifications in the whole shell (TUI cards from state changes), push focus and open session.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, settle, tuiState } from "./app-test-utils.svelte.ts";
 
@@ -60,7 +60,7 @@ describe("in-app notifications", () => {
   });
 
   it("in-app notifications off makes no card", async () => {
-    localStorage.setItem("claude-ui.inAppNotifications", "off");
+    localStorage.setItem("agent-deck.inAppNotifications", "off");
     page.unmount();
     document.body.innerHTML = "";
     page = renderApp();

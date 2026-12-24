@@ -2,7 +2,7 @@
 // Ported from packages/web/src/add-ssh-host.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot } from "@/lib/test-root.svelte.ts";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@agent-deck/protocol";
 import OpenProjectDialog from "./open-project.svelte";
 
 let root: ReturnType<typeof createRoot> | undefined;

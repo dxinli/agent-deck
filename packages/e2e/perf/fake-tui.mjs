@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Claude Code TUI for the Q1/Q2 harness (C11: automated runs never start the real `claude`). It draws a fixed
 // 24x80 full-screen frame at FAKE_TUI_FPS (30 by default) with a unique `TICK <n>` on the last row, and echoes every
-// stdin chunk immediately as `ECHO:<hex>` so key-to-echo can be measured end to end. Point CLAUDE_UI_CLAUDE_BIN at this
+// stdin chunk immediately as `ECHO:<hex>` so key-to-echo can be measured end to end. Point AGENT_DECK_CLAUDE_BIN at this
 // file; the TUI manager passes the usual --session-id/--settings arguments, which it ignores.
 const fps = Number(process.env.FAKE_TUI_FPS ?? "30");
 const rows = 24;
@@ -19,7 +19,7 @@ function frame(n) {
       s += "\x1b[38;5;114m" + `FAKE TUI 24x80 ${String(n).padStart(6, "0")}`.padEnd(cols, " ") + "\x1b[0m";
     } else {
       // A little colour and text on every row: the parser does real work, the bytes stay ASCII (easy markers).
-      const line = `row ${String(r).padStart(2, "0")} | ${"claude-code-ui terminal-first performance frame ".repeat(2)}`.slice(0, cols);
+      const line = `row ${String(r).padStart(2, "0")} | ${"agent-deck terminal-first performance frame ".repeat(2)}`.slice(0, cols);
       s += `\x1b[38;5;${240 + (r % 8)}m` + line.padEnd(cols, " ") + "\x1b[0m";
     }
   }

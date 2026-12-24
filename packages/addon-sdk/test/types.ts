@@ -1,5 +1,5 @@
 // Type tests, run by `npm run typecheck` (tsconfig.json of this package): each @ts-expect-error must be an error.
-import { call, log, on, setStatus } from "../claude-ui-addon.js";
+import { call, log, on, setStatus } from "../agent-deck-addon.js";
 
 void call("ui.toast", { text: "ok" });
 void call("session.read").then((r) => r.parts.filter((p) => p.type === "tool_call").map((p) => p.tool));

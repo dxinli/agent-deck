@@ -16,7 +16,7 @@ import {
 
 const dirs: string[] = [];
 const temp = () => {
-  const dir = mkdtempSync(join(tmpdir(), "claude-ui-tracker-"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-tracker-"));
   dirs.push(dir);
   return dir;
 };

@@ -11,7 +11,7 @@ export function inhibitorFor(platform: NodeJS.Platform, pid: number, path = proc
   if (platform === "darwin") return exists("/usr/bin/caffeinate") ? { cmd: "/usr/bin/caffeinate", args: ["-i", "-w", String(pid)] } : undefined;
   if (platform !== "linux") return undefined;
   const dir = path.split(delimiter).find((d) => isAbsolute(d) && exists(join(d, "systemd-inhibit")));
-  return dir ? { cmd: join(dir, "systemd-inhibit"), args: ["--what=idle:sleep", "--who=claude-ui", "--why=Session running", "cat"] } : undefined;
+  return dir ? { cmd: join(dir, "systemd-inhibit"), args: ["--what=idle:sleep", "--who=agent-deck", "--why=Session running", "cat"] } : undefined;
 }
 
 export function createKeepAwake(o: { inhibitor?: Inhibitor; spawn?: typeof nodeSpawn }) {

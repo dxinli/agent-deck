@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CLI_CAPABILITY_KEYS, type ServerMessage, type SessionListItem } from "@claude-ui/protocol";
+import { CLI_CAPABILITY_KEYS, type ServerMessage, type SessionListItem } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiListener, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
@@ -374,13 +374,13 @@ describe("the persisted registry (M1)", () => {
 });
 
 describe("SHOULD-FIX regressions (manager)", () => {
-  it("the full ccui_<sessionId> name and the capture-pane backfill seeded into the ring", async () => {
+  it("the full adeck_<sessionId> name and the capture-pane backfill seeded into the ring", async () => {
     const r = recording("BACKFILL-TEXT");
     const { mgr } = setup({ run: r.run });
     const created = await mgr.create({ cwd: REAL, name: "demo" });
     const id = (created as { session: { id: string } }).session.id;
     // DESIGN section 7: the tmux name is the whole session id (M1's reconcile maps it unambiguously).
-    expect(r.calls.some((c) => c.includes(`ccui_${id}`))).toBe(true);
+    expect(r.calls.some((c) => c.includes(`adeck_${id}`))).toBe(true);
     const attached = await mgr.attach(id, {}, { onOutput: () => {} });
     expect(Buffer.from((attached as { scrollback: string }).scrollback, "base64").toString("utf8")).toContain("BACKFILL-TEXT");
   });

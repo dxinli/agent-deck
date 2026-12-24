@@ -51,8 +51,8 @@ const setup = (o: Partial<TuiRuntimeOptions> = {}) => {
   const states: string[] = [];
   const rt = createTuiRuntime({
     sessionId: "s1",
-    tmuxName: "ccui_s1",
-    attachArgv: ["tmux", "-S", "/sock", "attach-session", "-t", "ccui_s1"],
+    tmuxName: "adeck_s1",
+    attachArgv: ["tmux", "-S", "/sock", "attach-session", "-t", "adeck_s1"],
     cwd: "/repo",
     fifoPath: "/state/tui/s1.fifo",
     ring: new TuiRingBuffer(1024),
@@ -163,8 +163,8 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     let pty = fakePty();
     const rt = createTuiRuntime({
       sessionId: "s2",
-      tmuxName: "ccui_s2",
-      attachArgv: ["tmux", "attach-session", "-t", "ccui_s2"],
+      tmuxName: "adeck_s2",
+      attachArgv: ["tmux", "attach-session", "-t", "adeck_s2"],
       cwd: "/repo",
       fifoPath: "/state/tui/s2.fifo",
       spawnPty: vi.fn(() => ((spawns++, pty = fakePty())) as never),
@@ -196,8 +196,8 @@ describe("the Attach PTY of a TUI Session (fake PTY, fake FIFO)", () => {
     const pty = fakePty();
     const rt = createTuiRuntime({
       sessionId: "s3",
-      tmuxName: "ccui_s3",
-      attachArgv: ["tmux", "attach-session", "-t", "ccui_s3"],
+      tmuxName: "adeck_s3",
+      attachArgv: ["tmux", "attach-session", "-t", "adeck_s3"],
       cwd: "/repo",
       fifoPath: "/state/tui/s3.fifo",
       spawnPty: vi.fn(() => (spawns++, pty)) as never,

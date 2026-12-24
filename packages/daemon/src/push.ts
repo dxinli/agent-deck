@@ -1,18 +1,18 @@
 // Web Push (docs/spec.md "Push notifications"): VAPID keys and subscriptions in the config dir, same rules as Orca (MIT; behaviour only, no code).
-// The payload is encrypted for the subscribing browser only (ADR 0003); the push service sees ciphertext.
+// The payload is encrypted for the subscribing browser only (ADR 0019); the push service sees ciphertext.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import webpush from "web-push";
-import type { Event, Part, PushPayload, SessionState, WebPushSubscription } from "@claude-ui/protocol";
+import type { Event, Part, PushPayload, SessionState, WebPushSubscription } from "@agent-deck/protocol";
 import { configDir } from "./token.ts";
 
 export const FINISH_DELAY_MS = 1500;
 export const MIN_GAP_MS = 5000;
 /** Web Push allows ~4 KB of plaintext per message. */
 export const MAX_PAYLOAD_BYTES = 3800;
-const SUBJECT = process.env.CLAUDE_UI_VAPID_SUBJECT ?? "https://github.com/cuonghuunguyen/claude-code-ui";
+const SUBJECT = process.env.AGENT_DECK_VAPID_SUBJECT ?? "https://github.com/dxinli/agent-deck";
 
 type PendingPart = Extract<Part, { type: "permission_request" | "question" }>;
 type Tracked = { state: SessionState; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** Open detached questions of a coordinator (GH-851): no finished push while one is open. */ detached: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
@@ -180,7 +180,7 @@ export function osNotifyCommand({ title, body }: { title: string; body: string }
     return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]];
   }
   // "--": a title or body starting with "-" (a Markdown list line) is text, not an option.
-  return ["notify-send", ["--app-name=claude-ui", "--", title, body]];
+  return ["notify-send", ["--app-name=agent-deck", "--", title, body]];
 }
 
 /** Shows a desktop notification on the daemon's machine; rejects when the command is missing or fails. */

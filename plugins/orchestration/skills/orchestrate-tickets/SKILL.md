@@ -1,7 +1,7 @@
 ---
 name: orchestrate-tickets
 description: >-
-  Coordinate claude-ui worker sessions over a batch of tickets through a staged pipeline:
+  Coordinate agent-deck worker sessions over a batch of tickets through a staged pipeline:
   pull the backlog from the project's tracker, plan each ticket with an opus worker, implement
   it with a sonnet worker in its own git worktree, prove it with human-like Playwright UI
   testing and screenshot evidence, push and watch the CI build, open the pull request and get
@@ -10,11 +10,11 @@ description: >-
   ticket playbook. All findings land in local reports; the agent never comments on tickets or
   pull requests. Use when the user asks to orchestrate, run or work through a set of tickets or
   issues with parallel agents: "orchestrate these tickets", "work through the backlog",
-  "chạy backlog", "spawn worker cho mấy ticket này". Needs a claude-ui session with
+  "chạy backlog", "spawn worker cho mấy ticket này". Needs a agent-deck session with
   orchestration on; the coordinator stays live to route worker questions.
 ---
 
-# Orchestrate tickets with claude-ui workers
+# Orchestrate tickets with agent-deck workers
 
 You are the **coordinator**. You read tickets, write worker prompts, route questions, move
 tickets and deliver. You do not edit code.
@@ -49,11 +49,11 @@ Jenkins job here, it belongs in an adapter or a playbook.
 ## 0. Preflight — a hard gate, not a survey
 
 1. **Orchestration is on.** Call `worker_list`. If the `mcp__orchestration__*` tools are not in
-   this session, you are not a claude-ui session with orchestration on: stop and tell the user
-   to turn it on (claude-ui Settings → Orchestration) and start the coordinator from the
-   claude-ui web app, in a project on the same side (Windows, WSL, container) as the repos.
+   this session, you are not a agent-deck session with orchestration on: stop and tell the user
+   to turn it on (agent-deck Settings → Orchestration) and start the coordinator from the
+   agent-deck web app, in a project on the same side (Windows, WSL, container) as the repos.
    A coordinator starts workers on its own side only.
-2. **The repo is a claude-ui project.** `worker_start` with `project` (or `repo`) only accepts a
+2. **The repo is a agent-deck project.** `worker_start` with `project` (or `repo`) only accepts a
    project the user added; `worker_targets` lists them. If it is not one, ask the user to add it
    in the web app.
 3. **The playbook exists and is complete.** Find it (`references/playbook.md`). No playbook, or
@@ -62,8 +62,8 @@ Jenkins job here, it belongs in an adapter or a playbook.
    also ships the agent types `orchestration:planner`, `orchestration:implementer`,
    `orchestration:ui-tester` and `orchestration:reviewer`. `worker_start` with an `agent` that is
    not installed is refused with the list of agent types: if it is, tell the user to install the
-   plugin (`claude plugin install orchestration@claude-ui`) or use the hub flow (below). The tree
-   flow uses two levels of workers (claude-ui's fixed depth limit).
+   plugin (`claude plugin install orchestration@agent-deck`) or use the hub flow (below). The tree
+   flow uses two levels of workers (agent-deck's fixed depth limit).
 5. **Every tool the playbook needs is present.** The playbook's Profile names one adapter per
    role; each adapter file has a "Gate" line with a cheap read-only check. Run every check.
    Plus the skills the stages name: `pr-review` (review), `playwright-cli` or the playwright
@@ -227,7 +227,7 @@ Reading tickets and PRs is encouraged; the ticket's comments are usually the bet
 - **One ticket, one worktree, one branch** named by the playbook (default `<KEY>-<slug>`). The
   first worker of a ticket creates it with `worker_start{project, branch, base}`; every later
   stage starts with `worker_start{worktree: <folder name>, project}`.
-- **claude-ui infers no conflicts and schedules nothing.** Decide the sequencing yourself and
+- **agent-deck infers no conflicts and schedules nothing.** Decide the sequencing yourself and
   say it out loud before starting anything, so the user can override it: tickets sharing a
   file, touching test infrastructure, or needing the same app port get chained. Rules and caps
   in `references/planning.md`. Default caps: **3** live workers, **2** acceptance workers.
@@ -241,16 +241,16 @@ Reading tickets and PRs is encouraged; the ticket's comments are usually the bet
 
 ## 5. Coordinator loop — event-driven, until every ticket is terminal
 
-You do not poll. After starting or messaging workers, **end your turn**. claude-ui sends a
+You do not poll. After starting or messaging workers, **end your turn**. agent-deck sends a
 notice into this conversation when a worker has news; then call `worker_wait` **once** and
 handle every event it returns. Never call `worker_wait` in a loop: each call is a full model
 request.
-While workers run, claude-ui may send a message starting with `[claude-ui keep-warm]` to keep your
+While workers run, agent-deck may send a message starting with `[agent-deck keep-warm]` to keep your
 prompt cache warm. It is not a worker notice: reply "ok", call no tool, no `worker_wait`.
 
 | Event | Do | Never |
 |---|---|---|
-| `turn_end`, `RESULT: succeeded` | Update the ledger. Make the forward moves the stage earned. claude-ui closes a finished worker itself (`turn_end` with `closed: true`); call `worker_close` only when the event lacks `closed` (kept open, setting off, a tab shows it, a background task or a worker of its own still runs). Start the next stage **in the same turn**. | Transition the ticket on the implementer's word. Acceptance moves it. |
+| `turn_end`, `RESULT: succeeded` | Update the ledger. Make the forward moves the stage earned. agent-deck closes a finished worker itself (`turn_end` with `closed: true`); call `worker_close` only when the event lacks `closed` (kept open, setting off, a tab shows it, a background task or a worker of its own still runs). Start the next stage **in the same turn**. | Transition the ticket on the implementer's word. Acceptance moves it. |
 | `turn_end`, `RESULT: failed` | The stage is red. `worker_send` the implementer the report path and the failing case; after its fix, re-run the stage on a fresh worker. Count the attempt. | Fix it yourself, or transition forward. |
 | `turn_end`, `RESULT: blocked` | Read why. "needs plan" → start stage 0. Anything else → tell the user. | Improvise around it. |
 | `turn_end`, no RESULT block | Not settled. `worker_read` it, then `worker_send` "finish, then end with the RESULT block". Not an attempt. | Treat it as success. |

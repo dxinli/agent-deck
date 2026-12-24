@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { MAX_UPLOAD_BYTES } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   expirePiCard,

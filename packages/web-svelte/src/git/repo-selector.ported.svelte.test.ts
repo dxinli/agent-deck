@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/repo-selector.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import RepoSelector from "./repo-selector.svelte";
 

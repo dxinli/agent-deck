@@ -1,5 +1,5 @@
 // Replaces useBranchInfo (git-branch-menu.tsx): `git.branch` of a local branch `ref`: `info` once loaded, else `error`. A remote or an unknown ref reads nothing.
-import type { GitBranchInfo, GitBranchResult } from "@claude-ui/protocol";
+import type { GitBranchInfo, GitBranchResult } from "@agent-deck/protocol";
 import type { RequestError } from "@web/client.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { Client } from "./git-branch-menu.types";

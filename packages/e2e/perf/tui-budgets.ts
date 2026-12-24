@@ -1,7 +1,7 @@
 // Q1/Q2 budget harness for the terminal-first fork (M5, ADR-0009, A3). Not part of `npm test` or the Cucumber suite:
 //   npx tsx packages/e2e/perf/tui-budgets.ts [--runs 3 --duration-min 10 --latency-ms 15 --keys 40 --label tailscale]
 // It starts its own daemon (throwaway XDG/CLAUDE dirs, unique loopback port, private tmux socket), runs the fake TUI
-// (`fake-tui.mjs` via CLAUDE_UI_CLAUDE_BIN: never the real claude, C11), opens Chromium/Playwright, and measures:
+// (`fake-tui.mjs` via AGENT_DECK_CLAUDE_BIN: never the real claude, C11), opens Chromium/Playwright, and measures:
 //   key-to-echo p50/p95 (keydown -> the echo painted), output-to-paint p50/p95 (frame received -> painted),
 //   reconnect (network down -> connected and a new frame), replay first screen (navigation -> terminal painted),
 //   and, with --duration-min > 0, browser heap/daemon RSS over that load at 24x80 @ 30 fps + long tasks.
@@ -26,7 +26,7 @@ const opt = {
   latencyMs: Number(arg("latency-ms", "15")),
   keys: Number(arg("keys", "40")),
   label: arg("label", "run"),
-  reportDir: resolve(arg("report-dir", "") || mkdtempSync(join(tmpdir(), "ccui-budgets-report-"))),
+  reportDir: resolve(arg("report-dir", "") || mkdtempSync(join(tmpdir(), "adeck-budgets-report-"))),
   webRoot: resolve(arg("web-root", "") || join(fileURLToPath(new URL("../../..", import.meta.url)), "packages/web-svelte/dist")),
 };
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -34,13 +34,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(opt.reportDir, { recursive: true });
 
 // Isolated config BEFORE importing the daemon modules (configDir/token/tmux all read the environment at import/use).
-const run = mkdtempSync(join(tmpdir(), "ccui-budgets-"));
+const run = mkdtempSync(join(tmpdir(), "adeck-budgets-"));
 const project = join(run, "projects", "demo");
 for (const d of [join(run, "xdg"), join(run, "claude"), join(run, "state"), project]) mkdirSync(d, { recursive: true });
 process.env.XDG_CONFIG_HOME = join(run, "xdg");
 process.env.XDG_CACHE_HOME = join(run, "cache");
 process.env.CLAUDE_CONFIG_DIR = join(run, "claude");
-process.env.CLAUDE_UI_OPEN = "0";
+process.env.AGENT_DECK_OPEN = "0";
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_AUTH_TOKEN;
 // A shell wrapper: the TUI start command unsets PATH, and node must be reached by an absolute path.
@@ -48,19 +48,19 @@ const fakeTui = join(here, "fake-tui.mjs");
 const wrapper = join(run, "fake-tui.sh");
 writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeTui)} "$@"\n`);
 chmodSync(wrapper, 0o755);
-process.env.CLAUDE_UI_CLAUDE_BIN = wrapper;
+process.env.AGENT_DECK_CLAUDE_BIN = wrapper;
 
 const { createDaemon } = await import("../../daemon/src/server.ts");
 const { loadToken } = await import("../../daemon/src/token.ts");
-const { WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX } = await import("@claude-ui/protocol");
+const { WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX } = await import("@agent-deck/protocol");
 
-const token = loadToken(process.env.XDG_CONFIG_HOME + "/claude-ui");
+const token = loadToken(process.env.XDG_CONFIG_HOME + "/agent-deck");
 const daemon = createDaemon({
   webRoot: opt.webRoot,
   token,
   roots: [project],
   privateDir: join(run, "state"),
-  // SDK sessions are unused in this harness; the TUI manager runs the fake binary from CLAUDE_UI_CLAUDE_BIN. The
+  // SDK sessions are unused in this harness; the TUI manager runs the fake binary from AGENT_DECK_CLAUDE_BIN. The
   // harmless fake query keeps the daemon's plan-usage probe quiet.
   query: (() => {
     const q = (async function* () {})();
@@ -166,7 +166,7 @@ const installedChromium = (() => {
 const browser = await chromium.launch({ headless: true, ...(installedChromium ? { executablePath: installedChromium } : {}) });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 // Pair this browser without a #token= navigation; every document (reloads included) starts paired.
-await context.addInitScript(`localStorage.setItem("claude-ui.token", ${JSON.stringify(token)});`);
+await context.addInitScript(`localStorage.setItem("agent-deck.token", ${JSON.stringify(token)});`);
 // Page-side perf recorder: frames + paint, key events, long tasks, first terminal screen, connection status, bytes.
 await context.addInitScript(`(() => {
   const p = (window.__tuiperf = { recv: [], paint: [], lt: [], key: [], sent: [], status: [], seq: 0, frames: 0, firstScreenAt: -1, attachAt: -1, connectedAt: -1, bytes: 0, inputs: 0 });
@@ -308,7 +308,7 @@ const rtt = async () => {
   for (let i = 0; i < 7; i++) {
     const ms = await page.evaluate(
       `(() => new Promise((resolve) => {
-        const ws = new WebSocket("ws://" + location.host + "/ws", ["claude-ui", ${JSON.stringify(`${TOKEN_PROTOCOL_PREFIX}${token}`)}]);
+        const ws = new WebSocket("ws://" + location.host + "/ws", ["agent-deck", ${JSON.stringify(`${TOKEN_PROTOCOL_PREFIX}${token}`)}]);
         let t0 = 0;
         const reqId = "rtt-" + Math.random();
         const done = (v) => { try { ws.close(); } catch {} resolve(v); };
@@ -584,7 +584,7 @@ const concurrentRun = async () => {
     const p = await context.newPage();
     // Pages of one context share localStorage, and the app restores every persisted tab: each page keeps only its own
     // session tab, so the 3 pages really run 3 sessions rather than re-mounting each other's terminals.
-    await p.addInitScript(`(() => { try { const id = location.hash.slice(1); if (id) { localStorage.setItem("claude-ui.tabs", JSON.stringify([id])); localStorage.removeItem("claude-ui.split"); } } catch {} })()`);
+    await p.addInitScript(`(() => { try { const id = location.hash.slice(1); if (id) { localStorage.setItem("agent-deck.tabs", JSON.stringify([id])); localStorage.removeItem("agent-deck.split"); } } catch {} })()`);
     await p.goto(`${base}/#${id}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await p.waitForSelector('[data-testid="terminal-view"] .xterm-rows', { timeout: 60_000 });
     for (let n = 0; n < 60 && !(await p.evaluate("!!(window.__tuiperf && window.__tuiperf.recv.some((r) => r.text.includes('TICK ')))")); n++) await sleep(100);

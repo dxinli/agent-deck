@@ -1,6 +1,6 @@
 <script lang="ts">
   // The `overlays` part 4 (App.tsx 5067-5106): the popup viewer and the file dialog, mounted from their first open.
-  import type { GitRepo } from "@claude-ui/protocol";
+  import type { GitRepo } from "@agent-deck/protocol";
   import { gapReason } from "@web/cli-capabilities.ts";
   import { projectOf } from "@web/sessions.ts";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";

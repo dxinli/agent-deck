@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
 import { createTuiManager } from "../../src/tui-session/manager.ts";

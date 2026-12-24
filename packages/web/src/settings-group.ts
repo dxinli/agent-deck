@@ -1,5 +1,5 @@
 // The remembered Settings group, outside the dialog so App can set it (saveGroup) without importing the dialog (a lazy chunk).
-const GROUP_KEY = "claude-ui.settingsGroup";
+const GROUP_KEY = "agent-deck.settingsGroup";
 /** Groups merged into larger ones (GH-1078: 11 groups): a remembered old id, or an old id a caller asks for, opens the group that holds its section now. */
 const MOVED: Record<string, string> = {
   timeline: "general",
@@ -62,5 +62,5 @@ export const saveGroup = (id: string) => {
 
 
 /** An event asking App to open Settings at a group (the commit box's "Open settings" link has no App callback). */
-export const OPEN_SETTINGS_EVENT = "claude-ui:open-settings";
+export const OPEN_SETTINGS_EVENT = "agent-deck:open-settings";
 export const askSettings = (group: string) => dispatchEvent(new CustomEvent<string>(OPEN_SETTINGS_EVENT, { detail: group }));

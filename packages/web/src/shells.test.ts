@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { expect, it } from "vitest";
 import { shellsOf } from "./shells.ts";
 import { applyEvent, emptySession } from "./store.ts";

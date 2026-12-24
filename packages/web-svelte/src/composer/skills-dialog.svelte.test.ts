@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SkillRow } from "@claude-ui/protocol";
+import type { SkillRow } from "@agent-deck/protocol";
 import type { Request } from "@web/client.ts";
 import SkillsDialog from "./skills-dialog.svelte";
 

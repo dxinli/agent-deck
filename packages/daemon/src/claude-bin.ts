@@ -1,13 +1,13 @@
 // Where the Claude Code CLI comes from (ADR-0011, OPS "Claude Code CLI"): the user's own `claude` on PATH (or
-// CLAUDE_UI_CLAUDE_BIN overriding it). claude-ui no longer bundles a CLI through an agent SDK.
+// AGENT_DECK_CLAUDE_BIN overriding it). agent-deck no longer bundles a CLI through an agent SDK.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 const namesOf = (platform: NodeJS.Platform) => (platform === "win32" ? ["claude.exe", "claude.cmd", "claude.bat", "claude"] : ["claude"]);
 
-/** The CLI path, or undefined when none is installed. `env`: PATH and CLAUDE_UI_CLAUDE_BIN. */
+/** The CLI path, or undefined when none is installed. `env`: PATH and AGENT_DECK_CLAUDE_BIN. */
 export function findClaudeBin(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists = existsSync): string | undefined {
-  const override = env.CLAUDE_UI_CLAUDE_BIN?.trim();
+  const override = env.AGENT_DECK_CLAUDE_BIN?.trim();
   if (override) return exists(override) ? override : undefined;
   const path = env.PATH ?? env.Path ?? "";
   for (const dir of path.split(delimiter)) {
@@ -34,12 +34,12 @@ export function findClaudeBin(env: NodeJS.ProcessEnv = process.env, platform: No
 export function claudeBin(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   const bin = findClaudeBin(env, platform);
   if (bin) return bin;
-  const override = env.CLAUDE_UI_CLAUDE_BIN?.trim();
+  const override = env.AGENT_DECK_CLAUDE_BIN?.trim();
   throw new Error(
     override
-      ? `CLAUDE_UI_CLAUDE_BIN=${override} does not point to an existing Claude Code CLI`
-      : "the Claude Code CLI (claude) is not installed or not on PATH; install Claude Code or set CLAUDE_UI_CLAUDE_BIN",
+      ? `AGENT_DECK_CLAUDE_BIN=${override} does not point to an existing Claude Code CLI`
+      : "the Claude Code CLI (claude) is not installed or not on PATH; install Claude Code or set AGENT_DECK_CLAUDE_BIN",
   );
 }
 
-export const CLAUDE_MISSING_HINT = "Install Claude Code (https://claude.com/claude-code) and make sure `claude` is on PATH, or set CLAUDE_UI_CLAUDE_BIN to its path.";
+export const CLAUDE_MISSING_HINT = "Install Claude Code (https://claude.com/claude-code) and make sure `claude` is on PATH, or set AGENT_DECK_CLAUDE_BIN to its path.";

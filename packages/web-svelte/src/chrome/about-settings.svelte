@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { UpdateCheckResult } from "@claude-ui/protocol";
+  import type { UpdateCheckResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { WEB_VERSION } from "@web/version.ts";
   import { t } from "@/lib/runes/i18n.svelte";

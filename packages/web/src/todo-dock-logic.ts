@@ -1,5 +1,5 @@
 // Pure parts of the todo dock, shared by todo-dock.tsx and the Svelte port.
-import type { SessionState, TodoItem } from "@claude-ui/protocol";
+import type { SessionState, TodoItem } from "@agent-deck/protocol";
 import { t as tr } from "./i18n.ts";
 
 /**
@@ -10,7 +10,7 @@ export const showTodoDock = (state: SessionState, items: TodoItem[], blocked: bo
   !blocked && (state === "running" || state === "needs_input") && items.some((i) => i.status !== "completed");
 
 // Collapsed or not, kept per browser across reloads.
-const COLLAPSED_KEY = "claude-ui.todoDockCollapsed";
+const COLLAPSED_KEY = "agent-deck.todoDockCollapsed";
 export const loadOpen = () => {
   try {
     return localStorage.getItem(COLLAPSED_KEY) !== "1";

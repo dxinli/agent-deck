@@ -4,7 +4,7 @@
 // One ticket per file; Status: and Blocked by: near the top; acceptance checkboxes below.
 import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { SpecReadResult, SpecSummary, TicketAcceptance, TicketDetail, TicketSummary } from "@claude-ui/protocol";
+import type { SpecReadResult, SpecSummary, TicketAcceptance, TicketDetail, TicketSummary } from "@agent-deck/protocol";
 
 export const SCRATCH_DIR = ".scratch";
 export const MAX_SCRATCH_TEXT_BYTES = 1 << 20;

@@ -5,7 +5,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import type { MachineInfoResult, SideInfo, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@claude-ui/protocol";
+  import type { MachineInfoResult, SideInfo, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
   import type { MachineTerminalMessage, RequestError } from "@web/client.ts";
   import type { Key } from "@web/i18n.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";

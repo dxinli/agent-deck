@@ -1,8 +1,8 @@
 // Panels slice: the side and bottom panel, pane selection per session, Files/Changes/Graph state, the popup viewer and the file dialog (TUI-only, ADR-0011).
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
-import type { GitRepo, GitStatusResult, FsSearchResult } from "@claude-ui/protocol";
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";

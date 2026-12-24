@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SkillRow } from "@claude-ui/protocol";
+  import type { SkillRow } from "@agent-deck/protocol";
   import { skillMeta, type Row } from "@web/skills.ts";
   import { locale as localeRune } from "@/lib/runes/i18n.svelte";
   import StateControl from "./skills-dialog-state-control.svelte";

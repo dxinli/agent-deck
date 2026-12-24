@@ -1,7 +1,7 @@
 // @module-tag contract
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AddonError, call, defineEffect, insertPrompt, on, watchSession, type Part } from "../claude-ui-addon.js";
+import { AddonError, call, defineEffect, insertPrompt, on, watchSession, type Part } from "../agent-deck-addon.js";
 
 // In a top-level test window `parent` is the window itself: that is the host here. Requests are caught at postMessage.
 const sent: Record<string, unknown>[] = [];
@@ -65,7 +65,7 @@ it("the example addon's and the effect fixture's copies of the SDK are the same 
   const { readFile } = await import("node:fs/promises");
   // Tests run from the repository root.
   for (const dir of ["examples/addons/example", "packages/addon-sdk/test/fixtures/effect-aura"])
-    for (const f of ["claude-ui-addon.js", "claude-ui-addon.d.ts"]) expect(await readFile(`${dir}/${f}`, "utf8"), `${dir}/${f}`).toBe(await readFile(`packages/addon-sdk/${f}`, "utf8"));
+    for (const f of ["agent-deck-addon.js", "agent-deck-addon.d.ts"]) expect(await readFile(`${dir}/${f}`, "utf8"), `${dir}/${f}`).toBe(await readFile(`packages/addon-sdk/${f}`, "utf8"));
 });
 
 describe("defineEffect", () => {

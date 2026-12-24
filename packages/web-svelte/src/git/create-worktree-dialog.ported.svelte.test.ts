@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/create-worktree-dialog.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, collapse, createRoot, settle, type Root } from "@/lib/test-root.svelte.ts";
-import type { BranchRow, JiraTicket, ProjectOverrides } from "@claude-ui/protocol";
+import type { BranchRow, JiraTicket, ProjectOverrides } from "@agent-deck/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Request } from "@web/client.ts";
 import CreateWorktreeDialog from "./create-worktree-dialog.svelte";

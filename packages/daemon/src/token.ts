@@ -4,10 +4,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
 
-/** $XDG_CONFIG_HOME/claude-ui or ~/.config/claude-ui; on Windows without XDG_CONFIG_HOME %APPDATA%\claude-ui, unless the old dir exists (its pairing and state stay). */
+/** $XDG_CONFIG_HOME/agent-deck or ~/.config/agent-deck; on Windows without XDG_CONFIG_HOME %APPDATA%\agent-deck, unless the old dir exists (its pairing and state stay). */
 export function configDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync) {
-  const xdg = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "claude-ui");
-  return platform === "win32" && env.APPDATA && !env.XDG_CONFIG_HOME && !exists(xdg) ? win32.join(env.APPDATA, "claude-ui") : xdg;
+  const xdg = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-deck");
+  return platform === "win32" && env.APPDATA && !env.XDG_CONFIG_HOME && !exists(xdg) ? win32.join(env.APPDATA, "agent-deck") : xdg;
 }
 
 export function loadToken(dir = configDir()): string {
@@ -49,7 +49,7 @@ export function loadDaemonId(dir = configDir(), log: (message: string) => void =
   }
   return id;
 }
-const perRun = (log: (message: string) => void, e: Error, id = randomUUID()) => (log(`claude-ui: daemon-id not usable (${e.message}); this run uses a temporary id, a browser's cached sessions will not match after a restart`), id);
+const perRun = (log: (message: string) => void, e: Error, id = randomUUID()) => (log(`agent-deck: daemon-id not usable (${e.message}); this run uses a temporary id, a browser's cached sessions will not match after a restart`), id);
 
 /** The token goes in the fragment: browsers never send it to the server, so it stays out of request lines. */
 export const pairingUrl = (origin: string, token: string) => `${origin}/#token=${token}`;

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/changes-panel.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, constant, createElement, createRoot, h, settle, squash } from "@/lib/test-root.svelte.ts";
-import type { GitDiff, GitOperation, GitStatus, Part } from "@claude-ui/protocol";
+import type { GitDiff, GitOperation, GitStatus, Part } from "@agent-deck/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSelect as openSelectTrigger, pickItem } from "@/chrome/settings-test-utils.svelte.ts";
 import PaneTabs from "@/shell/pane-tabs.svelte";
@@ -143,7 +143,7 @@ const rows = () => [...el.querySelectorAll("[data-testid=changed-file]")].map((b
 
 it("below md: an accordion of the files (icon, folder/name, kind, stats), each diff unified under its row; Expand all / Collapse all; no filter, no ←/→", async () => {
   narrow = true;
-  localStorage.setItem("claude-ui.diffStyle", "split");
+  localStorage.setItem("agent-deck.diffStyle", "split");
   const write = (id: string, file_path: string): Part => ({ type: "tool_call", id, toolUseId: id, tool: "Write", input: { file_path, content: "n\n" }, status: "done" });
   const created: Part = { type: "tool_result", id: "w1:result", toolUseId: "w1", output: "ok", isError: false, original: null };
   const client = fakeClient({ "/p/src/u.js": "n\n", "/p/README.md": "a = 2\n" });
@@ -209,7 +209,7 @@ it.each([
   },
 ])("$name: a Windows project joins every directory with / (no mixed separators)", async ({ narrow: isNarrow, files, parts, selector, expected }) => {
   if (isNarrow) narrow = true;
-  else localStorage.setItem("claude-ui.changesListView", "list");
+  else localStorage.setItem("agent-deck.changesListView", "list");
   const client = fakeClient(files as Record<string, string>);
   root.render(ChangesPanel, { client: client, view: view(parts()), cwd: "C:\\p", onOpen: () => {} }); await settle();
   await flush();
@@ -896,7 +896,7 @@ describe("a moved submodule", () => {
 });
 
 // Repository selector (GH-390): `git.repos` entries and the list prop of the panel.
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 const own = (path: string): GitRepo => ({ path, rel: "", kind: "main", branch: "main" });
 const nested = (top: string, rel: string, parent: string, extra: Partial<GitRepo> = {}): GitRepo => ({ path: `${top}/${rel}`, rel, kind: "nested", parent, branch: "dev", ...extra });
 const submodule = (top: string, rel: string, extra: Partial<GitRepo> = {}): GitRepo => ({ ...nested(top, rel, top), kind: "submodule", ...extra });

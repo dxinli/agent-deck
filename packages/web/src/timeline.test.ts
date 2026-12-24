@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import type { GitCommit, HistoryEntry } from "@claude-ui/protocol";
+import type { GitCommit, HistoryEntry } from "@agent-deck/protocol";
 import { previousOf, timelineRows, visibleRows } from "./timeline.ts";
 
 const e = (id: string, time: number): HistoryEntry => ({ id, time, reason: "save", size: 1 });

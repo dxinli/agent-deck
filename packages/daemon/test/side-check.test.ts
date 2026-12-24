@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import type { ClientMessage, ServerMessage, SideCheck } from "@claude-ui/protocol";
+import type { ClientMessage, ServerMessage, SideCheck } from "@agent-deck/protocol";
 import { NODE_OK_JS } from "../src/side-bundle.ts";
 import { HUB_PROBE } from "../src/hub-probe.ts";
 import { blockedCheck, checkMessage, checkScript, createRouter, createSides, parseCheck, setupScript, verdictOf, wslSide, dockerSide, type SideProcess } from "../src/sides.ts";
@@ -29,7 +29,7 @@ describe("checkScript", () => {
       // Redirects only into /dev/null or other file descriptors.
       for (const m of s.matchAll(/\d?>>?\s*([^\s;&|)]+)/g)) expect(m[1]).toMatch(/^(\/dev\/null|&\d)$/);
       expect(s).not.toMatch(/<\s*[^\s(]/);
-      expect(s).toContain("CLAUDE_UI_CHECK");
+      expect(s).toContain("AGENT_DECK_CHECK");
     });
   }
 
@@ -63,7 +63,7 @@ describe("checkScript", () => {
 });
 
 describe("parseCheck", () => {
-  const out = (lines: string[]) => lines.map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+  const out = (lines: string[]) => lines.map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   it("parseCheck: reads every fact and skips shell noise; no node, an empty writable list and the WSL package flag; docker target, tools and own-Node flag; undefined without the last line or without any line", () => {
     {
       const r = parseCheck(`Welcome to Ubuntu\n${out(["node=22.4.0", "make=1", "python3=0", "cxx=1", "writable=/tmp,/dev/shm", "installed=other", "installedKey=0.4.0-1"])}\nmotd\r\n`);
@@ -86,8 +86,8 @@ describe("parseCheck", () => {
 });
 
 describe("a live Hub there (GH-619)", () => {
-  const hubLine = (schema: [number, number]) => `CLAUDE_UI_CHECK hub=${Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema, exec: ["/n", "/c.js"] })).toString("base64")}`;
-  const base0 = ["installed=none"].map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+  const hubLine = (schema: [number, number]) => `AGENT_DECK_CHECK hub=${Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema, exec: ["/n", "/c.js"] })).toString("base64")}`;
+  const base0 = ["installed=none"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   it("parseCheck picks a compatible Hub, not an incompatible one", () => {
     expect(parseCheck(`${base0}\n${hubLine([1, 1])}`)!.hub).toEqual({ version: "1.2.1" });
     expect(parseCheck(`${base0}\n${hubLine([0, 0])}`)!.hub).toBeUndefined();
@@ -167,14 +167,14 @@ describe("verdictOf", () => {
       // npm (musl, other CPU, no dist/side): Node.js and build tools as before, with the reason.
       const npm = verdict({ node: undefined }, { install: { method: "npm", reason: "the container uses musl (for example Alpine); the bundle needs glibc" } });
       expect(npm.reason).toBe("node_missing");
-      expect(npm.message).toContain("claude-ui installs with npm here:");
+      expect(npm.message).toContain("agent-deck installs with npm here:");
       expect(verdict({ make: false }, { install: { method: "npm", reason: "r" } }).reason).toBe("build_tools_missing");
       expect(verdict({ make: false }).reason).toBe("build_tools_missing");
     }
     {
       const r = verdict({ node: undefined, target: { arch: "x86_64", libc: "musl", cxxRuntime: true }, tools: { tar: true, gzip: true, npm: false, git: true, cxxRuntime: true } }, { kind: "docker", install: { method: "npm", reason: "the container uses musl" }, network: false });
       expect(r.reason).toBe("node_missing");
-      expect(r.message).toContain("claude-ui installs with npm here: the container uses musl.");
+      expect(r.message).toContain("agent-deck installs with npm here: the container uses musl.");
       expect(r.facts).toMatchObject({ target: { arch: "x86_64", libc: "musl" }, install: { method: "npm", reason: "the container uses musl" }, tools: { git: true, npm: false }, network: false });
     }
   });
@@ -194,7 +194,7 @@ describe("setupScript modes", () => {
       const s = setupScript(kind === "docker" ? "/tmp/a.tgz" : "C:\\p", KEY, kind, "never");
       expect(s).toContain("say not_installed");
       expect(s).not.toMatch(/npm install|wslpath|\$src|src=/);
-      expect(s).toContain("CLAUDE_UI_PHASE %s\\n' starting");
+      expect(s).toContain("AGENT_DECK_PHASE %s\\n' starting");
       expect(s).not.toContain("installing");
     }
   });
@@ -216,20 +216,20 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
     const home = dir("chk-home-");
     const bin = dir("chk-bin-");
     const log = join(dir("chk-log-"), "calls.log");
-    const root = join(home, ".local/share/claude-ui/side");
+    const root = join(home, ".local/share/agent-deck/side");
     const pkg = (name: string) => {
-      mkdirSync(join(root, name, "node_modules/claude-code-ui/dist"), { recursive: true });
-      writeFileSync(join(root, name, "node_modules/claude-code-ui/dist/cli.js"), "x");
+      mkdirSync(join(root, name, "node_modules/agent-deck/dist"), { recursive: true });
+      writeFileSync(join(root, name, "node_modules/agent-deck/dist/cli.js"), "x");
     };
     if (o.install === "current") pkg(KEY);
     if (o.install === "no-binary") pkg(KEY);
     if (o.install === "other") pkg("0.4.0-1");
     if (o.credentials !== false) (mkdirSync(join(home, ".claude")), writeFileSync(join(home, ".claude/.credentials.json"), "SECRET-DO-NOT-READ"));
     // A fake node answers `-p` (the version), `-v` and `--version`; run as the side it prints a marker.
-    if (o.node !== false) writeFileSync(join(bin, "node"), `#!/bin/sh\necho "node $*" >> '${log}'\ncase "$1" in -e) if [ "${(o.node ?? "22.4.0").split(".")[0]}" -ge 22 ]; then echo claude-ui-node-ok; fi;; -p) case "$2" in *execPath*) echo "$0";; *split*) echo ${(o.node ?? "22.4.0").split(".")[0]};; *) echo ${o.node ?? "22.4.0"};; esac;; -v) echo v${o.node ?? "22.4.0"};; *) echo side started;; esac\n`, { mode: 0o755 });
+    if (o.node !== false) writeFileSync(join(bin, "node"), `#!/bin/sh\necho "node $*" >> '${log}'\ncase "$1" in -e) if [ "${(o.node ?? "22.4.0").split(".")[0]}" -ge 22 ]; then echo agent-deck-node-ok; fi;; -p) case "$2" in *execPath*) echo "$0";; *split*) echo ${(o.node ?? "22.4.0").split(".")[0]};; *) echo ${o.node ?? "22.4.0"};; esac;; -v) echo v${o.node ?? "22.4.0"};; *) echo side started;; esac\n`, { mode: 0o755 });
     if (o.tools !== false) for (const t of ["make", "python3", "g++"]) writeFileSync(join(bin, t), "#!/bin/sh\n", { mode: 0o755 });
     // npm only logs (and fakes a complete install into the --prefix).
-    writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> '${log}'\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\nmkdir -p "$p/node_modules/claude-code-ui/dist"\necho x > "$p/node_modules/claude-code-ui/dist/cli.js"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> '${log}'\nwhile [ "$1" != --prefix ]; do shift; done; p=$2\nmkdir -p "$p/node_modules/agent-deck/dist"\necho x > "$p/node_modules/agent-deck/dist/cli.js"\n`, { mode: 0o755 });
     // The check runs with nothing but the fakes on PATH; the setup script also needs rm, mv and mkdir.
     const run = (script: string, system = false) => spawnSync(SH, ["-c", script], { cwd: home, encoding: "utf8", env: { PATH: system ? `${bin}:/usr/bin:/bin` : bin, HOME: home } });
     const calls = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
@@ -255,7 +255,7 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
       expect(c.parsed).toMatchObject({ node: "22.4.0", make: true, python3: true, cxx: true, installed: "none" });
       expect(c.unchanged).toBe(true);
       expect(c.calls().filter((l) => l.startsWith("npm"))).toEqual([]);
-      // Node only answered version and detection questions, never ran the claude-ui entry.
+      // Node only answered version and detection questions, never ran the agent-deck entry.
       expect(c.calls().filter((l) => /cli\.js|--side/.test(l))).toEqual([]);
       expect(c.parsed).toMatchObject({ foundNode: true });
     }
@@ -294,18 +294,18 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
       const b = box({});
       const r = b.run(setupScript("/tmp/x.tgz", KEY, "docker", "never"));
       expect(r.status).toBe(3);
-      expect(r.stdout).toContain("CLAUDE_UI_SETUP not_installed");
+      expect(r.stdout).toContain("AGENT_DECK_SETUP not_installed");
       expect(b.calls().some((l) => l.startsWith("npm"))).toBe(false);
       expect(existsSync(b.root)).toBe(false);
       const ok = box({ install: "current" });
       const s = ok.run(setupScript("/tmp/x.tgz", KEY, "docker", "never"));
-      expect(s.stdout).toContain("CLAUDE_UI_PHASE starting");
+      expect(s.stdout).toContain("AGENT_DECK_PHASE starting");
       expect(s.stdout).toContain("side started");
       expect(ok.calls().some((l) => l.startsWith("npm"))).toBe(false);
     }
     {
       const b = box({ install: "other" });
-      expect(b.run(setupScript("/tmp/x.tgz", KEY, "docker", "never")).stdout).toContain("CLAUDE_UI_SETUP not_installed");
+      expect(b.run(setupScript("/tmp/x.tgz", KEY, "docker", "never")).stdout).toContain("AGENT_DECK_SETUP not_installed");
       expect(readdirSync(b.root)).toEqual(["0.4.0-1"]);
     }
   });
@@ -313,7 +313,7 @@ describe.skipIf(!hasSh || process.platform === "win32")("the check and setup scr
     const f = box({ install: "current" });
     writeFileSync(join(f.home, "side.tgz"), "");
     const r = f.run(setupScript(join(f.home, "side.tgz"), KEY, "docker", "force"), true);
-    expect(r.stdout).toContain("CLAUDE_UI_PHASE installing");
+    expect(r.stdout).toContain("AGENT_DECK_PHASE installing");
     expect(r.stdout).toContain("side started");
     expect(f.calls().filter((l) => l.startsWith("npm install"))).toHaveLength(1);
     const n = box({ install: "current" });
@@ -421,12 +421,12 @@ describe("side.check in the hub", () => {
     expect(sides.list().find((s) => s.id === "docker:dev")).toMatchObject({ state: "starting", phase: "packing", fallback: expect.stringContaining("musl") });
     expect(sides.list().find((s) => s.id === "docker:b")).toMatchObject({ state: "starting", phase: "downloading", bundle: true });
     expect(sides.list().find((s) => s.id === "docker:b")!.fallback).toBeUndefined();
-    out.write("CLAUDE_UI_SETUP node_missing\n");
+    out.write("AGENT_DECK_SETUP node_missing\n");
     await new Promise((r) => setTimeout(r, 5));
     exit.emit("exit", 3);
     const msg = await started;
     expect(msg).toContain("Node.js 22 or newer is not installed");
-    expect(msg).toContain("claude-ui used npm in the container because the container uses musl");
+    expect(msg).toContain("agent-deck used npm in the container because the container uses musl");
     expect(sides.list().find((s) => s.id === "docker:dev")).toMatchObject({ state: "error", fallback: expect.stringContaining("musl") });
   });
 
@@ -438,10 +438,10 @@ describe("side.check in the hub", () => {
     sides.onChange(() => changes.push(JSON.stringify(sides.list()[1])));
     const started = sides.start("docker:dev", "never").catch((e: Error) => e.message);
     await new Promise((r) => setTimeout(r, 5));
-    out.write("CLAUDE_UI_PHASE installing\n");
+    out.write("AGENT_DECK_PHASE installing\n");
     await new Promise((r) => setTimeout(r, 5));
     expect(sides.list()[1]).toEqual({ id: "docker:dev", label: "Docker: dev", state: "starting", phase: "installing" });
-    out.write("CLAUDE_UI_SETUP not_installed\n");
+    out.write("AGENT_DECK_SETUP not_installed\n");
     await new Promise((r) => setTimeout(r, 5));
     exit.emit("exit", 3);
     expect(await started).toContain("not installed");

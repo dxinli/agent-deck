@@ -21,8 +21,8 @@ const checks = (port: number, platform: NodeJS.Platform): string[] => {
 /** The whole fail-fast message: what happened, who to ask, the WSL trap, and how to start elsewhere. */
 export function portConflictMessage(o: PortConflictOptions): string {
   const lines = [
-    `claude-ui: port ${o.port} is already in use.`,
-    `Another process (another Claude UI, or something else) is listening ${o.lan ? "on this port of every interface" : "on this port"}.`,
+    `agent-deck: port ${o.port} is already in use.`,
+    `Another process (another Agent Deck, or something else) is listening ${o.lan ? "on this port of every interface" : "on this port"}.`,
     "Check who owns it:",
     ...checks(o.port, o.platform).map((c) => `  ${c}`),
   ];
@@ -32,7 +32,7 @@ export function portConflictMessage(o: PortConflictOptions): string {
       `Run \`netstat -ano | findstr :${o.port}\` in PowerShell (or switch %UserProfile%\\.wslconfig to \`networkingMode=nat\`, then \`wsl --shutdown\`).`,
     );
   }
-  lines.push(`Start Claude UI on another port: claude-ui --port <n> (or set PORT=<n>).`);
+  lines.push(`Start Agent Deck on another port: agent-deck --port <n> (or set PORT=<n>).`);
   return lines.join("\n");
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { parseSshCommand, type SshTarget } from "@claude-ui/protocol";
+  import { parseSshCommand, type SshTarget } from "@agent-deck/protocol";
 
   const FIELD = "h-9 w-full rounded-md bg-secondary/60 px-3 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring max-md:h-11 max-md:text-base";
   const SAMPLE = "ssh user@host -p 22 -i ~/.ssh/key -J jump";

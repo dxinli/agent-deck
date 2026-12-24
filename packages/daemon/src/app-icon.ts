@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { APP_ICON_PX } from "@claude-ui/protocol";
+import { APP_ICON_PX } from "@agent-deck/protocol";
 
 const DATA = /^data:(image\/(?:png|webp|jpeg));base64,(.+)$/;
 const xml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

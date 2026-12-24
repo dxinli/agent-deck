@@ -1,5 +1,5 @@
 // Commands slice: the command list, palette, shortcuts, prefix key, quick open, find in files and config dialogs (TUI-only, ADR-0011).
-import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from "@claude-ui/protocol";
+import type { FsGrepResult, FsReplaceResult, McpListResult, SlashCommand } from "@agent-deck/protocol";
 import { appCommands, shortcutFor } from "@web/app-commands.ts";
 import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";

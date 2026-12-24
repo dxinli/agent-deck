@@ -9,7 +9,7 @@ import { HUB_PROBE, parseHub } from "../src/hub-probe.ts";
 import { findHub, hubBridgeScript, hubExec } from "../src/side-attach.ts";
 
 const info = (o: Record<string, unknown> = {}) => ({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/x/attach.sock", schema: [1, 1], exec: ["/usr/bin/node", "/a b/cli.js"], ...o });
-const line = (v: unknown) => `motd\nCLAUDE_UI_CHECK hub=${Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64")}\nbye\r\n`;
+const line = (v: unknown) => `motd\nAGENT_DECK_CHECK hub=${Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64")}\nbye\r\n`;
 
 describe("parseHub", () => {
   it("parseHub returns exec and version of a live compatible Hub, past login noise; refuses a Hub it cannot bridge through", () => {
@@ -18,7 +18,7 @@ describe("parseHub", () => {
     }
     {
       for (const v of [info({ schema: [0, 0] }), info({ schema: [1] }), info({ attach: undefined }), info({ exec: undefined }), info({ exec: [] }), info({ exec: ["node", "/c.js"] }), info({ exec: ["/n", 1] }), info({ exec: ["/n", ""] }), info({ version: undefined }), "not json"]) expect(parseHub(line(v))).toBeUndefined();
-      expect(parseHub("CLAUDE_UI_CHECK hub=%%%")).toBeUndefined();
+      expect(parseHub("AGENT_DECK_CHECK hub=%%%")).toBeUndefined();
       expect(parseHub("no hub line")).toBeUndefined();
     }
   });
@@ -73,14 +73,14 @@ describe.skipIf(process.platform === "win32")("HUB_PROBE in a real sh", () => {
   /** `socket`: a real Unix socket at `attach` (the probe tests `-S`). */
   const cfg = async (pid: number, socket = true) => {
     const x = realpathSync(mkdtempSync(join(tmpdir(), "hub-")));
-    mkdirSync(join(x, "claude-ui"));
+    mkdirSync(join(x, "agent-deck"));
     // The socket lives in a short folder: a socket path over 104 bytes (macOS) is cut silently, and the run's temp root makes tmpdir() paths that long.
     const s = mkdtempSync("/tmp/hub-");
     short.push(s);
     const sock = join(s, "attach.sock");
     if (socket) await new Promise<void>((r) => servers.push(createServer().listen(sock, r)));
     const text = JSON.stringify(info({ pid, attach: sock })) + "\n";
-    writeFileSync(join(x, "claude-ui", "daemon.json"), text);
+    writeFileSync(join(x, "agent-deck", "daemon.json"), text);
     return { x, text };
   };
   // spawnSync would block the event loop that serves the socket: the probe runs async.
@@ -88,7 +88,7 @@ describe.skipIf(process.platform === "win32")("HUB_PROBE in a real sh", () => {
   it("prints the file of a live pid with a socket", async () => {
     const { x, text } = await cfg(process.pid);
     const out = await run(x);
-    expect(Buffer.from(out.trim().replace("CLAUDE_UI_CHECK hub=", ""), "base64").toString()).toBe(text);
+    expect(Buffer.from(out.trim().replace("AGENT_DECK_CHECK hub=", ""), "base64").toString()).toBe(text);
     expect(out.trim().split("\n")).toHaveLength(1);
   });
   it("prints nothing for a dead pid, a missing socket (stale file, reused pid) or no file", async () => {

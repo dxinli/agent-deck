@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { applyLaunch } from "./launch-queue.ts";
 
-describe("launch queue (claude-ui open into the open app window)", () => {
+describe("launch queue (agent-deck open into the open app window)", () => {
   const loc = () => ({ origin: "http://127.0.0.1:4744", hash: "#old" });
   it("sets the hash of a same-origin launch URL: pairing token and session deep link", () => {
     const l = loc();

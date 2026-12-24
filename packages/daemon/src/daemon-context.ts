@@ -2,7 +2,7 @@
 // Type only. Each area narrows it with `Pick<DaemonContext, ...>`, so a test fakes only what its area reads. TUI-only (ADR-0011).
 import type { OutsideGrants } from "./outside-grants.ts";
 import type { Conn, DaemonOptions } from "./server.ts";
-import type { MachineInfo, ServerMessage, Settings } from "@claude-ui/protocol";
+import type { MachineInfo, ServerMessage, Settings } from "@agent-deck/protocol";
 import type { createSettings } from "./settings.ts";
 import type { createSecrets } from "./secrets.ts";
 import type { createJira } from "./jira.ts";
@@ -14,7 +14,7 @@ import type { codexTestOutcome } from "./codex-test.ts";
 import type { GitRequestContext } from "./git-request.ts";
 import type { CreateWorktreeOptions, gitEscapes, gitStatus, limiter, listRepos } from "./git.ts";
 import type { createLocalHistory } from "./local-history.ts";
-import type { MediaReadResult, WorktreeRemoveResult } from "@claude-ui/protocol";
+import type { MediaReadResult, WorktreeRemoveResult } from "@agent-deck/protocol";
 import type { ServerResponse } from "node:http";
 import type { createReplaceUndo } from "./replace.ts";
 import type { FsOpsContext } from "./fs-ops.ts";
@@ -27,9 +27,9 @@ import type { createCodexConfig } from "./codex-config.ts";
 import type { createPiConfig } from "./pi-config.ts";
 import type { createListVersions } from "./list-versions.ts";
 import type { Projects } from "./projects.ts";
-import type { ListResult } from "@claude-ui/protocol";
+import type { ListResult } from "@agent-deck/protocol";
 import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
-import type { CliName } from "@claude-ui/protocol";
+import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 
 /** Piece of a media file: undefined when it can no longer be read (gone, outside the roots, side stopped). */

@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// `claude-ui side --attach`: the bridge between ssh stdio and the attach socket of the Hub of the machine (ADR 0009).
+// `agent-deck side --attach`: the bridge between ssh stdio and the attach socket of the Hub of the machine (ADR 0023).
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -56,7 +56,7 @@ it("a live Hub without an attach socket: prints hub_no_attach with its version a
   writeDaemonFile(dir, info());
   const r = run();
   expect(await r.done).toBe(3);
-  expect(String(r.stdout.read())).toBe("CLAUDE_UI_SETUP hub_no_attach 1.1.0\n");
+  expect(String(r.stdout.read())).toBe("AGENT_DECK_SETUP hub_no_attach 1.1.0\n");
 });
 
 it("a dead pid and --start: starts a Hub, then connects once its daemon.json appears", async () => {
@@ -71,7 +71,7 @@ it("a dead pid and --start: starts a Hub, then connects once its daemon.json app
 it("no Hub and no --start: no_daemon, exit 3", async () => {
   const r = run();
   expect(await r.done).toBe(3);
-  expect(String(r.stdout.read())).toBe("CLAUDE_UI_SETUP no_daemon\n");
+  expect(String(r.stdout.read())).toBe("AGENT_DECK_SETUP no_daemon\n");
 });
 
 it("a live Hub whose socket refuses, then a new daemon.json with a listening socket: bridges, never starts a second Hub", async () => {
@@ -89,29 +89,29 @@ it("nothing appears within waitMs: --start ran once, then no_daemon", async () =
   const r = run({ start, waitMs: 300 });
   expect(await r.done).toBe(3);
   expect(start).toHaveBeenCalledTimes(1);
-  expect(String(r.stdout.read())).toBe("CLAUDE_UI_SETUP no_daemon\n");
+  expect(String(r.stdout.read())).toBe("AGENT_DECK_SETUP no_daemon\n");
 });
 
-it("the attach socket path is CLAUDE_UI_ATTACH_SOCK, else next to daemon.json", () => {
-  expect(attachSocketPath({}, "/home/u/.config/claude-ui", 1, "linux")).toBe(join("/home/u/.config/claude-ui", "attach.sock"));
-  expect(attachSocketPath({ CLAUDE_UI_ATTACH_SOCK: "/x/y.sock" }, "/home/u/.config/claude-ui")).toBe("/x/y.sock");
+it("the attach socket path is AGENT_DECK_ATTACH_SOCK, else next to daemon.json", () => {
+  expect(attachSocketPath({}, "/home/u/.config/agent-deck", 1, "linux")).toBe(join("/home/u/.config/agent-deck", "attach.sock"));
+  expect(attachSocketPath({ AGENT_DECK_ATTACH_SOCK: "/x/y.sock" }, "/home/u/.config/agent-deck")).toBe("/x/y.sock");
 });
 
-it("a too long path falls back to XDG_RUNTIME_DIR, else /tmp/claude-ui-<uid>", () => {
+it("a too long path falls back to XDG_RUNTIME_DIR, else /tmp/agent-deck-<uid>", () => {
   const cfg = "/h/" + "x".repeat(100);
-  expect(attachSocketPath({ XDG_RUNTIME_DIR: "/run/user/1000" }, cfg, 1000, "linux")).toBe(join("/run/user/1000/claude-ui-attach.sock"));
-  expect(attachSocketPath({}, cfg, 1000, "linux")).toBe(join("/tmp/claude-ui-1000/attach.sock"));
-  expect(attachSocketPath({ XDG_RUNTIME_DIR: "/r/" + "y".repeat(100) }, cfg, 7, "darwin")).toBe(join("/tmp/claude-ui-7/attach.sock"));
+  expect(attachSocketPath({ XDG_RUNTIME_DIR: "/run/user/1000" }, cfg, 1000, "linux")).toBe(join("/run/user/1000/agent-deck-attach.sock"));
+  expect(attachSocketPath({}, cfg, 1000, "linux")).toBe(join("/tmp/agent-deck-1000/attach.sock"));
+  expect(attachSocketPath({ XDG_RUNTIME_DIR: "/r/" + "y".repeat(100) }, cfg, 7, "darwin")).toBe(join("/tmp/agent-deck-7/attach.sock"));
   // The limit is 103 bytes on macOS, 107 on Linux.
   const at = (n: number) => "/" + "h".repeat(n - "/attach.sock".length - 1);
   expect(attachSocketPath({}, at(103), 1, "darwin")).toContain("attach.sock");
-  expect(attachSocketPath({}, at(104), 1, "darwin")).toBe(join("/tmp/claude-ui-1/attach.sock"));
+  expect(attachSocketPath({}, at(104), 1, "darwin")).toBe(join("/tmp/agent-deck-1/attach.sock"));
   expect(attachSocketPath({}, at(107), 1, "linux")).toContain("hhh");
-  expect(attachSocketPath({}, at(108), 1, "linux")).toBe(join("/tmp/claude-ui-1/attach.sock"));
+  expect(attachSocketPath({}, at(108), 1, "linux")).toBe(join("/tmp/agent-deck-1/attach.sock"));
 });
 
 it("a Daemon records its install folder next to the installs, for the sweep", () => {
-  expect(liveInstall(join("/h/.local/share/claude-ui/side/1.2-3/node_modules/claude-code-ui/dist/cli.js"))).toEqual({ file: join("/h/.local/share/claude-ui/side/.live"), dir: join("/h/.local/share/claude-ui/side/1.2-3") });
+  expect(liveInstall(join("/h/.local/share/agent-deck/side/1.2-3/node_modules/agent-deck/dist/cli.js"))).toEqual({ file: join("/h/.local/share/agent-deck/side/.live"), dir: join("/h/.local/share/agent-deck/side/1.2-3") });
   expect(liveInstall(join("/src/packages/daemon/src/main.ts"))).toBeUndefined();
 });
 

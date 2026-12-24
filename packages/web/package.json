@@ -1,5 +1,5 @@
 {
-  "name": "@claude-ui/web",
+  "name": "@agent-deck/web",
   "private": true,
   "type": "module",
   "scripts": {

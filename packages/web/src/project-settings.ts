@@ -1,6 +1,6 @@
 // Project overrides in the web app (docs/spec.md "Project settings"): lookup, whole-map writes and the draft defaults. The daemon applies the
 // Permission mode, Claude account, inline task model and local history itself; the new-session tab reads Engine, model and effort here.
-import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@claude-ui/protocol";
+import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type Settings, type SettingsResult, type Worktree } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 import { projectOf } from "./sessions.ts";
 

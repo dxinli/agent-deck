@@ -5,8 +5,8 @@ import { constants } from "node:os";
  * (Node 15+ raises it as one), still end the process with code 1 after the line is written. A swallowed fault would leave the daemon in an unknown state.
  */
 export function logExit(proc: Pick<NodeJS.Process, "on">, log: (line: string) => void) {
-  proc.on("uncaughtExceptionMonitor", (err, origin) => log(`claude-ui daemon: ${origin}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`));
-  proc.on("exit", (code) => log(`claude-ui daemon: exit, code ${code}`));
+  proc.on("uncaughtExceptionMonitor", (err, origin) => log(`agent-deck daemon: ${origin}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`));
+  proc.on("exit", (code) => log(`agent-deck daemon: exit, code ${code}`));
 }
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { clearSaved, loadSaved, parseSaved, toSaved, writeSaved } from "./editor-persist.ts";
 import { opened, openedMedia, type Tab } from "./files.ts";
 import { editorKey } from "./pane-ref.ts";
@@ -68,8 +68,8 @@ it("v2 round-trips Side, transport, editor keys and drafts; the same path on two
 it("write then load round-trips; clearSaved removes both keys", () => {
   const s = toSaved({ tabs: { [key("/p/d")]: dirty("/p/d") }, activePath: key("/p/d"), recent: [key("/p/d")] });
   writeSaved(s);
-  expect(localStorage.getItem("claude-ui.editorTabs")).toBeTruthy();
-  expect(sessionStorage.getItem("claude-ui.editorDrafts")).toBeTruthy();
+  expect(localStorage.getItem("agent-deck.editorTabs")).toBeTruthy();
+  expect(sessionStorage.getItem("agent-deck.editorDrafts")).toBeTruthy();
   expect(loadSaved()).toEqual(s);
   clearSaved();
   expect(loadSaved()).toEqual({ tabs: [], recent: [], drafts: {} });
@@ -80,13 +80,13 @@ it("parseSaved keeps the conflict flag of a draft", () => {
 });
 
 it("a failed drafts write removes the stale drafts key and reports false; a good write reports true", () => {
-  sessionStorage.setItem("claude-ui.editorDrafts", '{"/p/d":{"draft":"old","mtime":1}}');
+  sessionStorage.setItem("agent-deck.editorDrafts", '{"/p/d":{"draft":"old","mtime":1}}');
   const s = toSaved({ tabs: { [key("/p/d")]: dirty("/p/d") }, recent: [] });
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation((k) => {
-    if (k === "claude-ui.editorDrafts") throw new DOMException("full", "QuotaExceededError");
+    if (k === "agent-deck.editorDrafts") throw new DOMException("full", "QuotaExceededError");
   });
   expect(writeSaved(s)).toBe(false);
-  expect(sessionStorage.getItem("claude-ui.editorDrafts")).toBeNull();
+  expect(sessionStorage.getItem("agent-deck.editorDrafts")).toBeNull();
   set.mockRestore();
   expect(writeSaved(s)).toBe(true);
 });

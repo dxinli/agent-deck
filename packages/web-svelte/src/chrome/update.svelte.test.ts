@@ -26,7 +26,7 @@ it("available -> installing -> waiting -> restarting, and the install then resta
   const request = vi.fn(async (m: { type: string }) => (m.type === "update.install" ? { installed: "0.2.1" } : { waitingFor: 1 }));
   show(available, request);
   expect(toast()!.textContent).toContain("Update available");
-  expect(toast()!.textContent).toContain("claude-ui 0.2.1 is available (you have 0.2.0).");
+  expect(toast()!.textContent).toContain("agent-deck 0.2.1 is available (you have 0.2.0).");
   expect(button("Not yet")!.className).toContain("pointer-coarse:min-h-11");
   button("Update and restart")!.click();
   await settle();
@@ -34,7 +34,7 @@ it("available -> installing -> waiting -> restarting, and the install then resta
 
   let u = nextUpdate(available, { type: "update_state", phase: "installing" })!;
   show(u, request);
-  expect(toast()!.textContent).toContain("Installing claude-ui 0.2.1…");
+  expect(toast()!.textContent).toContain("Installing agent-deck 0.2.1…");
   expect(document.querySelectorAll("button")).toHaveLength(0);
 
   u = nextUpdate(u, { type: "update_state", phase: "waiting", waitingFor: 1, terminals: 2 })!;
@@ -45,7 +45,7 @@ it("available -> installing -> waiting -> restarting, and the install then resta
 
   u = nextUpdate(u, { type: "update_state", phase: "restarting" })!;
   show(u, request);
-  expect(toast()!.textContent).toContain("Restarting claude-ui 0.2.1…");
+  expect(toast()!.textContent).toContain("Restarting agent-deck 0.2.1…");
 });
 
 it("open terminals only: the notice says the restart closes them and waits for Restart now", () => {

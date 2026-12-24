@@ -4,9 +4,9 @@ Bundled npm packages: their license texts are in `dist/THIRD_PARTY_LICENSES.txt`
 
 ## Docker side bundle (downloaded on the user's computer, not shipped in this package)
 
-For a Docker container, claude-code-ui downloads these on the user's computer, checks each against its published checksum and copies them into the container. This package does not contain or re-host any of them.
+For a Docker container, agent-deck downloads these on the user's computer, checks each against its published checksum and copies them into the container. This package does not contain or re-host any of them.
 
-- **Node.js** (https://nodejs.org), MIT License with third-party components. Its full `LICENSE` is copied into the container next to the binary (`~/.local/share/claude-ui/side/<build>/node/LICENSE`). Its first notice:
+- **Node.js** (https://nodejs.org), MIT License with third-party components. Its full `LICENSE` is copied into the container next to the binary (`~/.local/share/agent-deck/side/<build>/node/LICENSE`). Its first notice:
 
   ```
   Copyright Node.js contributors. All rights reserved.
@@ -31,7 +31,6 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
   ```
 
 - **node-pty** (https://github.com/microsoft/node-pty), the npm package with its Linux prebuilds, MIT License: the text under "node-pty" below; the package's `LICENSE` is copied into the container with it.
-- **Claude Agent SDK and Claude Code** (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/claude-agent-sdk-linux-<arch>`): © Anthropic PBC, under Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance). Fetched from the npm registry by the user's computer; not redistributed by this project.
 
 ## OpenCode
 
@@ -41,35 +40,6 @@ For a Docker container, claude-code-ui downloads these on the user's computer, c
 MIT License
 
 Copyright (c) 2025 opencode
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-The daemon depends on these npm packages to talk to OpenCode 2 (`packages/daemon/package.json`, `@opencode/client` pinned to 2.3.0):
-
-- **@opencode/client**, **@opencode/protocol**, **@opencode/schema** 2.3.0: https://github.com/anomalyco/opencode, MIT License. The packages ship no LICENSE file; the license text above (Copyright (c) 2025 opencode) is the one of that repository.
-- **effect** 4.1.0 (a dependency of the three packages): https://github.com/Effect-TS/effect, MIT License, with its own copyright line:
-
-```
-MIT License
-
-Copyright (c) 2023 Effectful Technologies Inc
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -614,34 +584,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-## jsonc-parser
-
-- **jsonc-parser** 3.3.1 (https://github.com/microsoft/node-jsonc-parser), MIT License, Copyright (c) Microsoft. The daemon uses it to edit OpenCode's `opencode.json` without losing comments. Its license text:
-
-  ```
-  The MIT License (MIT)
-  
-  Copyright (c) Microsoft
-  
-  Permission is hereby granted, free of charge, to any person obtaining a copy
-  of this software and associated documentation files (the "Software"), to deal
-  in the Software without restriction, including without limitation the rights
-  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-  copies of the Software, and to permit persons to whom the Software is
-  furnished to do so, subject to the following conditions:
-  
-  The above copyright notice and this permission notice shall be included in all
-  copies or substantial portions of the Software.
-  
-  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-  SOFTWARE.
-  ```
 
 ## Svelte markdown renderer (packages/web-svelte/src/markdown)
 

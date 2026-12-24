@@ -285,7 +285,7 @@ export default {
   "session.mcp.scopeOption.projectHintOpenCode": "Everyone on this project, via opencode.json",
   "session.mcp.scopeOption.userHintOpenCode": "You, in every project, via ~/.config/opencode/opencode.json",
   "session.mcpDialog.savedLater": "Saved. It applies when the sessions of this folder are idle.",
-  "session.mcpDialog.signInOpened": "OpenCode opened the sign-in page on the computer that runs claude-ui. Finish signing in there.",
+  "session.mcpDialog.signInOpened": "OpenCode opened the sign-in page on the computer that runs agent-deck. Finish signing in there.",
   "session.mcpDialog.callbackHintOpenCode": "After sign-in the page says the authorization failed. Copy that page's address and paste it here:",
   "session.mcp.form.nameEmpty": "Enter a server name.",
   "session.mcp.form.nameInvalid": "{name} is not a valid name: use only letters, digits, - and _.",

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Settings } from "@claude-ui/protocol";
+  import type { Settings } from "@agent-deck/protocol";
   import { IN_APP_EVENT, loadInApp, saveInApp } from "@web/notify.ts";
   import Switch from "@/components/app/switch.svelte";
   import { t } from "@/lib/runes/i18n.svelte";

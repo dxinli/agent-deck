@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Part } from "@claude-ui/protocol";
+  import type { Part } from "@agent-deck/protocol";
   import { t } from "@/lib/runes/i18n.svelte";
 
   let { part }: { part: Extract<Part, { type: "turn_result" }> } = $props();

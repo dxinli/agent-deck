@@ -2,7 +2,7 @@
 // Ported from packages/web/src/backdrop.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { WithContext, act, createRoot, h, settle, type Root } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
 import { AddonsContext } from "@/lib/context.ts";
 import Backdrop from "./backdrop.svelte";
 import { applyAddonThemes, applyColorTheme, applyTheme } from "@web/theme.ts";
@@ -69,8 +69,8 @@ it("shows the backdrop and data-backdrop only while the asset file of the curren
   await show(addon({ "bg-dark": false, "bg-phone": true }));
   expect(host.querySelector('[data-part="backdrop"]')).toBeNull();
   expect(root.hasAttribute("data-backdrop")).toBe(false);
-  expect(document.getElementById("claude-ui-addon-themes")!.textContent).toContain('[data-theme="addon:acme:void"].dark');
-  expect(document.getElementById("claude-ui-addon-themes")!.textContent).not.toContain("--backdrop-image");
+  expect(document.getElementById("agent-deck-addon-themes")!.textContent).toContain('[data-theme="addon:acme:void"].dark');
+  expect(document.getElementById("agent-deck-addon-themes")!.textContent).not.toContain("--backdrop-image");
 });
 
 it("the theme rule carries the image (encoded same-origin URL), the mobile image, the veil and the panel alpha", async () => {

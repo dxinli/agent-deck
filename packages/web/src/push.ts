@@ -1,5 +1,5 @@
 // This browser's Web Push subscription (docs/spec.md "Push notifications"): one on/off toggle.
-import type { PushKeyResult } from "@claude-ui/protocol";
+import type { PushKeyResult } from "@agent-deck/protocol";
 import type { connect } from "./client.ts";
 
 type Client = ReturnType<typeof connect>;

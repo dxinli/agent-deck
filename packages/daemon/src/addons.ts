@@ -1,4 +1,4 @@
-// Addons (docs/spec.md "Addons", ADR 0006): browser customizations installed from git or a local folder on the Hub.
+// Addons (docs/spec.md "Addons", ADR 0022): browser customizations installed from git or a local folder on the Hub.
 // The daemon validates the manifest, keeps what the owner approved, pins git checkouts to a SHA and serves the files of enabled addons.
 import { lstatSync, mkdirSync, watch as fsWatch, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -19,8 +19,8 @@ import type {
   AddonUpdateCheck,
   AddonsListResult,
   ClientMessage,
-} from "@claude-ui/protocol";
-import { ADDON_GRAPH_SIZE, ASSET_EXT, claudeUiError, EFFECT_ATTR, MAX_EFFECT_BLEED, MAX_EFFECTS, claudeUiMessage, extendsChain, MAX_ADDON_ASSETS, MAX_THEME_OPTIONS, MAX_THEME_VARS, numberOk, optionError, parseExtends, phrasesError, satisfiesClaudeUi, SLOT_ASSETS, varNameError, varValueError } from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
+import { ADDON_GRAPH_SIZE, ASSET_EXT, agentDeckError, EFFECT_ATTR, MAX_EFFECT_BLEED, MAX_EFFECTS, agentDeckMessage, extendsChain, MAX_ADDON_ASSETS, MAX_THEME_OPTIONS, MAX_THEME_VARS, numberOk, optionError, parseExtends, phrasesError, satisfiesAgentDeck, SLOT_ASSETS, varNameError, varValueError } from "@agent-deck/protocol";
 import { ConfigError } from "./config.ts";
 import { assetKey, assetType, ARTIFACT_ASSET_HEADERS } from "./artifact-preview.ts";
 import { BATCH_SSH, runGit, type GitRunner } from "./git-runner.ts";
@@ -329,9 +329,9 @@ export function parseManifest(raw: unknown, root: string): AddonManifest {
     return { id: tid, name: str(t.name, `themes[${tid}].name`, 64), ...(light && { light }), ...(dark && { dark }), ...(vars && { vars }), ...(background && { background }), ...(options.length && { options }), ...(slots && { slots }), ...(ext && { extends: ext }), ...(css && { css }) } satisfies AddonTheme;
   });
   checkExtends(name, themes);
-  const claudeUi = raw.claudeUi === undefined ? undefined : raw.claudeUi;
-  if (claudeUi !== undefined) {
-    const why = claudeUiError(claudeUi);
+  const agentDeck = raw.agentDeck === undefined ? undefined : raw.agentDeck;
+  if (agentDeck !== undefined) {
+    const why = agentDeckError(agentDeck);
     if (why) throw bad(why);
   }
   const viewIds = new Set<string>();
@@ -366,7 +366,7 @@ export function parseManifest(raw: unknown, root: string): AddonManifest {
     capabilities,
     themes,
     ...(assets && { assets }),
-    ...(claudeUi !== undefined && { claudeUi: claudeUi as string }),
+    ...(agentDeck !== undefined && { agentDeck: agentDeck as string }),
     ...(raw.css !== undefined && { css: pathOk(root, raw.css, ".css", "css") }),
     views,
     commands,
@@ -474,13 +474,13 @@ function load(root: string, name: string): { manifest: AddonManifest } | { error
   }
 }
 
-/** Why this app version cannot run the manifest (`claudeUi` outside the range), else undefined. `appVersion` absent or not `x.y.z` (a source checkout): every range is met. */
-export const incompatible = (m: AddonManifest, appVersion: string | undefined): string | undefined => (m.claudeUi !== undefined && appVersion !== undefined && !satisfiesClaudeUi(m.claudeUi, appVersion) ? claudeUiMessage(m.claudeUi, appVersion) : undefined);
+/** Why this app version cannot run the manifest (`agentDeck` outside the range), else undefined. `appVersion` absent or not `x.y.z` (a source checkout): every range is met. */
+export const incompatible = (m: AddonManifest, appVersion: string | undefined): string | undefined => (m.agentDeck !== undefined && appVersion !== undefined && !satisfiesAgentDeck(m.agentDeck, appVersion) ? agentDeckMessage(m.agentDeck, appVersion) : undefined);
 
-/** `appVersion`: the app version `claudeUi` is checked against. `find`: looks a theme up in the addons that run (a theme of a disabled or missing addon is not found), for the `extends-missing` lint. */
+/** `appVersion`: the app version `agentDeck` is checked against. `find`: looks a theme up in the addons that run (a theme of a disabled or missing addon is not found), for the `extends-missing` lint. */
 export type AddonContext = { appVersion?: string; find?: (addon: string, theme: string) => AddonTheme | undefined };
 
-/** The wire form of a stored addon; the URL never leaves with userinfo. `nonce`: set when files are served (base of an enabled addon). `last` (dev mode): the last good manifest, used with `error` when addon.json does not load right now. `rev`: dev mode revision. A manifest whose `claudeUi` does not include `ctx.appVersion` gives state `error` with the reason, the manifest still listed. */
+/** The wire form of a stored addon; the URL never leaves with userinfo. `nonce`: set when files are served (base of an enabled addon). `last` (dev mode): the last good manifest, used with `error` when addon.json does not load right now. `rev`: dev mode revision. A manifest whose `agentDeck` does not include `ctx.appVersion` gives state `error` with the reason, the manifest still listed. */
 export function toInfo(name: string, r: Record_, dir: string, nonce = "", last?: AddonManifest, rev?: number, ctx: AddonContext = {}): AddonInfo {
   const source: AddonSource = r.source.kind === "git" ? { ...r.source, url: redactUrls(r.source.url) } : r.source;
   const root = rootOf(dir, name, r);
@@ -497,7 +497,7 @@ export function toInfo(name: string, r: Record_, dir: string, nonce = "", last?:
 
 const err = (code: string, msg: string) => new ConfigError(code, msg);
 
-/** `watch`, `devDebounceMs`: dev mode's file watcher and its debounce (tests inject both). `appVersion`: the app version the manifests' `claudeUi` is checked against (the daemon's build version; absent or `dev`: no check). */
+/** `watch`, `devDebounceMs`: dev mode's file watcher and its debounce (tests inject both). `appVersion`: the app version the manifests' `agentDeck` is checked against (the daemon's build version; absent or `dev`: no check). */
 export function createAddons(opts: { dir: string; file: string; git?: GitRunner; onChanged: () => void; watch?: WatchFn; devDebounceMs?: number; appVersion?: string }) {
   const dir = resolve(opts.dir);
   const store = createJsonFile<State>(opts.file, parseState, "addons");

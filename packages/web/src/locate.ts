@@ -46,7 +46,7 @@ export function createShakeDetector(o = SHAKE) {
   };
 }
 
-const KEY = "claude-ui.shakeLocate";
+const KEY = "agent-deck.shakeLocate";
 const listeners = new Set<() => void>();
 // Storage blocked: the choice lasts while the page is open.
 let memory = true;

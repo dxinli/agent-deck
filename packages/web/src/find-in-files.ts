@@ -1,7 +1,7 @@
 // Find in files (Ctrl+Shift+F): the pure parts of the panel: search history, flat match list, highlight segments, prefill from a selection.
-import { MAX_SEARCH_CHARS, type FsGrepResult, type FsReplaceResult, type GrepFile, type ReplaceSkip } from "@claude-ui/protocol";
+import { MAX_SEARCH_CHARS, type FsGrepResult, type FsReplaceResult, type GrepFile, type ReplaceSkip } from "@agent-deck/protocol";
 
-export const FIND_HISTORY_KEY = "claude-ui.findHistory";
+export const FIND_HISTORY_KEY = "agent-deck.findHistory";
 export const MAX_FIND_HISTORY = 20;
 export type FindEntry = { query: string; globs: string };
 
@@ -63,7 +63,7 @@ export function selectionQuery(el: Element | null = document.activeElement): str
   return text && text.trim() && !/[\r\n]/.test(text) && text.length <= MAX_SEARCH_CHARS ? text : undefined;
 }
 
-export const REPLACE_OPEN_KEY = "claude-ui.findReplace";
+export const REPLACE_OPEN_KEY = "agent-deck.findReplace";
 /** Whether the replace row was left open (the user's last choice in this browser). */
 export function loadReplaceOpen(): boolean {
   try {

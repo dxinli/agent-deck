@@ -60,7 +60,7 @@
   });
   // The kit is a lazy chunk (about 20 KB). A failed chunk load (offline, stale build) must not lose the download: the page is saved without the kit.
   async function download() {
-    const k = await import("@claude-ui/protocol/visualize-kit").catch((e: unknown) => (console.error("visualize: component kit not loaded, saving the page without it", e), undefined));
+    const k = await import("@agent-deck/protocol/visualize-kit").catch((e: unknown) => (console.error("visualize: component kit not loaded, saving the page without it", e), undefined));
     downloadText(name, standaloneHtml(code, name.replace(/\.html?$/i, ""), k && { css: k.VISUALIZE_KIT_CSS, js: k.VISUALIZE_KIT_JS }), "text/html");
   }
 </script>

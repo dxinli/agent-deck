@@ -1,5 +1,5 @@
 {
-  "name": "@claude-ui/daemon",
+  "name": "@agent-deck/daemon",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,10 +8,9 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@claude-ui/protocol": "*",
+    "@agent-deck/protocol": "*",
     "fuzzysort": "^3.1.0",
     "ignore": "^5.3.2",
-    "jsonc-parser": "3.3.1",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "web-push": "^3.6.7",

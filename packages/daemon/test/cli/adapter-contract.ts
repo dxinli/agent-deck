@@ -5,7 +5,7 @@
 // and build adapter-native hook payloads.
 import { readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLI_CAPABILITY_KEYS, type CliAdapter } from "../../src/cli/adapter.ts";
 import type { TuiManager } from "../../src/tui-session/manager.ts";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, expect, it } from "vitest";
-import type { AddonInfo } from "@claude-ui/protocol";
+import type { AddonInfo } from "@agent-deck/protocol";
 import { parseCli, type Cli } from "../src/cli.ts";
 import { request } from "../src/ctl/connect.ts";
 import { runClient } from "../src/ctl/commands.ts";

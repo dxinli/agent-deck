@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { EditorState } from "@codemirror/state";
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { expect, it, vi } from "vitest";
 import type { connect } from "./client.ts";
 import { createEditorStore } from "./editor-store.ts";

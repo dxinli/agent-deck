@@ -12,7 +12,7 @@
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import { untrack, type Snippet } from "svelte";
-  import { LOCAL_SIDE, type GitRepo } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type GitRepo } from "@agent-deck/protocol";
   import { loadListWidth, saveListWidth } from "@web/changes-panel-prefs.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";

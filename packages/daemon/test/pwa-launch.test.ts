@@ -34,7 +34,7 @@ describe("detectPwa", () => {
   const shim = (id: string, over: Record<string, string> = {}) =>
     plist({ CrAppModeShortcutID: id, CrBundleIdentifier: "com.google.Chrome", CrAppModeUserDataDir: `${dataDir}/-/Web Applications/_crx_${id}`, ...over });
   const marker = (profile: string, id = ID) => ({ [`${dataDir}/${profile}/Web Applications/Manifest Resources/${id}/icon.png`]: "" });
-  const chromeShim = "/h/Applications/Chrome Apps.localized/Claude UI.app/Contents/Info.plist";
+  const chromeShim = "/h/Applications/Chrome Apps.localized/Agent Deck.app/Contents/Info.plist";
 
   it("macOS: the shim of this id and port finds browser binary and profile; another port, localhost or no shim: none", () => {
     const files = { [chromeBin]: "", [chromeShim]: shim(ID), ...marker("Default") };
@@ -63,7 +63,7 @@ describe("detectPwa", () => {
     const files = {
       [chromeBin]: "",
       [brave]: "",
-      "/h/Applications/Brave Browser Apps.localized/Claude UI.app/Contents/Info.plist": shim(ID, { CrBundleIdentifier: "com.brave.Browser", CrAppModeUserDataDir: `${bd}/-/Web Applications/_crx_${ID}` }),
+      "/h/Applications/Brave Browser Apps.localized/Agent Deck.app/Contents/Info.plist": shim(ID, { CrBundleIdentifier: "com.brave.Browser", CrAppModeUserDataDir: `${bd}/-/Web Applications/_crx_${ID}` }),
       [`${bd}/Default/Web Applications/Manifest Resources/${ID}/i`]: "",
       [chromeShim]: shim(ID),
       ...marker("Profile 2"),
@@ -79,7 +79,7 @@ describe("detectPwa", () => {
   });
   it("Windows: a Start Menu .lnk with the app id, the browser binary and the profile folder", () => {
     const env = { APPDATA: "C:\\Users\\u\\AppData\\Roaming", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local", ProgramFiles: "C:\\Program Files" };
-    const lnkPath = "C:\\Users\\u\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Chrome Apps\\Claude UI.lnk";
+    const lnkPath = "C:\\Users\\u\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Chrome Apps\\Agent Deck.lnk";
     const bin = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
     const ud = "C:\\Users\\u\\AppData\\Local\\Google\\Chrome\\User Data";
     const files = {

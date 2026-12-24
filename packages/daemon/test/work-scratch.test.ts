@@ -18,7 +18,7 @@ import {
 
 const dirs: string[] = [];
 const tempProject = () => {
-  const dir = mkdtempSync(join(tmpdir(), "claude-ui-work-"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-work-"));
   dirs.push(dir);
   mkdirSync(join(dir, ".scratch", "login-flow", "issues"), { recursive: true });
   return dir;
@@ -52,7 +52,7 @@ describe("work-scratch specs", () => {
 
   it("refuses a .scratch that is a symlink", () => {
     const cwd = tempProject();
-    const outside = mkdtempSync(join(tmpdir(), "claude-ui-work-out-"));
+    const outside = mkdtempSync(join(tmpdir(), "agent-deck-work-out-"));
     dirs.push(outside);
     rmSync(join(cwd, ".scratch"), { recursive: true, force: true });
     symlinkSync(outside, join(cwd, ".scratch"));

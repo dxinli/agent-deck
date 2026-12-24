@@ -1,5 +1,5 @@
 {
-  "name": "@claude-ui/web-svelte",
+  "name": "@agent-deck/web-svelte",
   "private": true,
   "type": "module",
   "scripts": {

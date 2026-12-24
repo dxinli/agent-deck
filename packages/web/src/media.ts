@@ -1,5 +1,5 @@
 // Base64 payloads a transcript page left out (GH-274): loaded through the MediaContext loader when shown (tui.transcriptMedia), cached per part.
-import { parseOmitted } from "@claude-ui/protocol";
+import { parseOmitted } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** Loads the URL of payload `index` of a part (tui.transcriptMedia). */

@@ -1,5 +1,5 @@
 // Which plan usage window the titlebar ring shows (docs/spec.md "Plan usage meter"): per browser, like the other Settings.
-import type { PlanWindow } from "@claude-ui/protocol";
+import type { PlanWindow } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 export type UsageRing = "highest" | "session" | "weekly";
@@ -11,7 +11,7 @@ export const USAGE_RINGS: { value: UsageRing; label: string }[] = [
 /** The window kind each choice shows (the daemon's `kind`, never the label). */
 const KIND: Record<Exclude<UsageRing, "highest">, string> = { session: "session", weekly: "weekly_all" };
 
-const KEY = "claude-ui.usageRing";
+const KEY = "agent-deck.usageRing";
 export const loadUsageRing = (): UsageRing => {
   try {
     const v = localStorage.getItem(KEY);

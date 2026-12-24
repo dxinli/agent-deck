@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { FsDeleteResult, MachineEntry, MachineInfoResult, MachineListResult, MachineReadResult, SideInfo } from "@claude-ui/protocol";
+import type { FsDeleteResult, MachineEntry, MachineInfoResult, MachineListResult, MachineReadResult, SideInfo } from "@agent-deck/protocol";
 import { createEditorStore } from "@web/editor-store.ts";
 import { translate } from "@web/i18n.ts";
 import { isPathInside } from "@web/machine-fs-model.ts";

@@ -2,7 +2,7 @@
 // Ported from packages/web/src/open-app-settings.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
-import type { SettingsResult } from "@claude-ui/protocol";
+import type { SettingsResult } from "@agent-deck/protocol";
 import OpenAppSection from "./open-app-settings.svelte";
 import { customEditor } from "@web/open-external-menu.ts";
 

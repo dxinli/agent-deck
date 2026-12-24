@@ -23,7 +23,7 @@ it("an override wins, null disables, reset restores the default", () => {
 
 it("overrides are saved in localStorage", () => {
   bind("sidebar.toggle", "mod+alt+b");
-  expect(JSON.parse(localStorage.getItem("claude-ui.keybindings")!)).toEqual({ "sidebar.toggle": "mod+alt+b" });
+  expect(JSON.parse(localStorage.getItem("agent-deck.keybindings")!)).toEqual({ "sidebar.toggle": "mod+alt+b" });
 });
 
 it("unknown ids and invalid specs are dropped on load; garbage gives no overrides", () => {

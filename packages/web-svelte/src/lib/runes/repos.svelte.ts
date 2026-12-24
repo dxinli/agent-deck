@@ -1,5 +1,5 @@
 // Replaces useRepos (repos-react.ts).
-import type { GitRepo, GitReposResult } from "@claude-ui/protocol";
+import type { GitRepo, GitReposResult } from "@agent-deck/protocol";
 import type { connect, RequestError } from "@web/client.ts";
 
 type Client = ReturnType<typeof connect>;

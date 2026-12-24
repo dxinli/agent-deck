@@ -2,7 +2,7 @@
 // Each test file stays its own module graph, so the panel is not loaded yet when it moves a pane. Import this module first: the mocks here
 // are registered before the app is imported. A test file that gates the panel (vi.mock of @/files/terminal-panel.svelte) declares that mock itself.
 import { afterEach, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 
 export const ID = "11111111-2222-3333-4444-555555555555";
@@ -49,7 +49,7 @@ export async function start(layout: unknown) {
     "terminal.list": { terminals: [{ id: "t1", title: "Terminal 1" }] },
     "terminal.attach": { buffer: "" },
   });
-  localStorage.setItem("claude-ui.layout", JSON.stringify(layout));
+  localStorage.setItem("agent-deck.layout", JSON.stringify(layout));
   location.hash = `#${ID}`;
   page = renderApp();
   el = page.el;

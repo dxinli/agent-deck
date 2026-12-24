@@ -1,3 +1,5 @@
-# markdown-style
+# markdown-style 插件
 
-Rule `response-format.md` for claude-ui: replies open with the shortest complete answer and fold the depth in `<details>` sections, which claude-ui renders as collapsible cards. claude-ui loads this plugin itself, always (no setting); it needs no install. Its `SessionStart` hook adds the rule to a Claude session at `startup`, `clear` and `compact`; OpenCode sessions get the same text with every prompt.
+给 Claude 的回答格式规则（`response-format.md`）：先给最短的完整答案，细节折进 `<details>` 里（agent-deck 把它们渲染成可折叠卡片）。
+
+这是一个 Claude Code 插件：通过 marketplace 安装后，`SessionStart` hook 会在 `startup`、`clear`、`compact` 时把规则放进会话上下文。agent-deck 应用本身当前不会自动加载它。

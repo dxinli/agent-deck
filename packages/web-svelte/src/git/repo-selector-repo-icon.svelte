@@ -2,7 +2,7 @@
   // The VS Code Repositories view's icons: an archive for a submodule, a repo glyph otherwise.
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import BookMarkedIcon from "@lucide/svelte/icons/book-marked";
-  import type { GitRepo } from "@claude-ui/protocol";
+  import type { GitRepo } from "@agent-deck/protocol";
   import { cn } from "@web/lib/utils";
 
   interface Props {

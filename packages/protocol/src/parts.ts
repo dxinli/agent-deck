@@ -3,7 +3,7 @@
 import type { PermissionUpdate } from "./transcript.ts";
 
 /** How a session asks before a tool runs; the modes an Engine offers are in `EngineCapabilities.permissionModes`. */
-/** `config` (OpenCode only): no rules of claude-ui's own; OpenCode's permission config and the agent decide. */
+/** `config` (OpenCode only): no rules of agent-deck's own; OpenCode's permission config and the agent decide. */
 export type PermissionMode = "config" | "default" | "acceptEdits" | "bypassPermissions" | "plan" | "dontAsk" | "auto";
 /** Thinking effort levels a model can offer. */
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";

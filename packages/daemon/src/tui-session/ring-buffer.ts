@@ -2,7 +2,7 @@
 // reliably UTF-8 and a string round-trip would mangle them (the terminal.output wire convention carries base64 for `tui:` ids).
 // Trimming cuts where no escape sequence or code point can be split: after a newline, at an ESC start, at a UTF-8 start.
 import { Buffer } from "node:buffer";
-import { MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES } from "@claude-ui/protocol";
+import { MAX_TUI_FRAME_BYTES, TUI_RING_BUFFER_BYTES } from "@agent-deck/protocol";
 
 // The wire's own caps (the protocol package is the single source): the ring is 1 MiB (ADR-0007), one merged output frame is
 // at most 256 KiB before base64 (DESIGN section 8). Re-exported for the daemon's modules and tests.

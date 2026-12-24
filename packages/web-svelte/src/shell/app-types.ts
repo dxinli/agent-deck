@@ -1,6 +1,6 @@
 // The shell state, split in slices (docs: development-docs/GH-1153/shell-design.md). Every slice is built by app-<slice>.svelte.ts.
 // TUI-only (ADR-0011): no SDK session view, follow, aside, discussion, worker or plan state exists.
-import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { CliCapabilities, CliName, GitRepo, ListResult, PermissionCard, RecentProject, SessionInfo, SessionListItem, SessionState, UpdateCheckResult, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import type { connect, ConnectionStatus, Request } from "@web/client.ts";
 import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layout.ts";
 import type { SessionView } from "@web/store.ts";
@@ -253,7 +253,7 @@ export interface CmdsSlice {
   palette: { start?: string } | undefined; paletteOpener: Element | null; readonly prefixOn: boolean;
   quickOpen: boolean; quickOpenQuery: string; quickOpenOwner: Owner | undefined; readonly canQuickOpen: boolean; showQuickOpen(): void; hideQuickOpen(restoreFocus: boolean): void;
   findOpen: boolean; readonly findQuery: string | undefined; readonly findReplace: boolean; showFind(withReplace?: boolean): void; hideFind(restoreFocus: boolean): void;
-  grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@claude-ui/protocol").FsGrepResult>; replaceFiles(cwd: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@claude-ui/protocol").FsReplaceResult>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<import("@claude-ui/protocol").FsReplaceResult>;
+  grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@agent-deck/protocol").FsGrepResult>; replaceFiles(cwd: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@agent-deck/protocol").FsReplaceResult>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<import("@agent-deck/protocol").FsReplaceResult>;
   shortcutsOpen: boolean; shortcutsEdit: string | undefined; closeShortcuts(): void;
   mcp: DialogOf<{ cwd: string }>; skillsDialog: DialogOf<{ cwd: string }>;
   shellsDialog: DialogOf<{ sessionId?: string }>; plugins: DialogOf<{ cwd: string }>;

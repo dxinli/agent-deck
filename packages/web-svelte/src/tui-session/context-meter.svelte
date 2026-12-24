@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ContextUsage } from "@claude-ui/protocol";
+  import type { ContextUsage } from "@agent-deck/protocol";
   import { full, RING_C, RING_R, ringOffset } from "@web/context-meter-logic.ts";
   import { t } from "@/lib/runes/i18n.svelte";
 

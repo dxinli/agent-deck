@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import type { Worktree } from "@claude-ui/protocol";
+import type { Worktree } from "@agent-deck/protocol";
 import type { MergeContext } from "./sessions.ts";
 import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup } from "./tab-grouping.ts";
 
@@ -51,18 +51,18 @@ it("the setting defaults to by project, survives a reload, and garbage falls bac
   saveTabGrouping("none");
   expect(loadTabGrouping()).toBe("none");
   saveTabGrouping("project");
-  expect(localStorage.getItem("claude-ui.tabGrouping")).toBeNull();
-  localStorage.setItem("claude-ui.tabGrouping", "bogus");
+  expect(localStorage.getItem("agent-deck.tabGrouping")).toBeNull();
+  localStorage.setItem("agent-deck.tabGrouping", "bogus");
   expect(loadTabGrouping()).toBe("project");
 });
 
 it("compact tabs: off by default, kept per browser, and storage failures do not throw", () => {
   expect(loadTabCompact()).toBe(false);
   saveTabCompact(true);
-  expect(localStorage.getItem("claude-ui.tabCompact")).toBe("1");
+  expect(localStorage.getItem("agent-deck.tabCompact")).toBe("1");
   expect(loadTabCompact()).toBe(true);
   saveTabCompact(false);
-  expect(localStorage.getItem("claude-ui.tabCompact")).toBeNull();
+  expect(localStorage.getItem("agent-deck.tabCompact")).toBeNull();
   const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
   expect(loadTabCompact()).toBe(false);

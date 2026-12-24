@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createRoot, h, settle } from "@/lib/test-root.svelte.ts";
-import { omittedImage, type ServerMessage, type SessionInfo } from "@claude-ui/protocol";
+import { omittedImage, type ServerMessage, type SessionInfo } from "@agent-deck/protocol";
 import { TEST_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import type { SessionAction } from "@web/session-action.ts";
 import SessionPaneTui from "./session-pane-tui.svelte";

@@ -1,6 +1,6 @@
 <script lang="ts">
   // The image of a tool result (Read, MCP screenshots): inline, or loaded with session.media when the snapshot left it out; PDFs and other types show only the caption.
-  import { isPromptImage } from "@claude-ui/protocol";
+  import { isPromptImage } from "@agent-deck/protocol";
   import { MediaContext } from "@/lib/context";
   import { mediaSrc } from "@/lib/runes/media.svelte";
   import MediaPlaceholder from "./media-notice.svelte";

@@ -99,7 +99,7 @@ export class ControlClient {
     if (msg.type === "control_request" && msg.request_id) {
       // The CLI may ask the host to allow a tool or run a dialog; control queries never prompt, but answer so the CLI never waits.
       const subtype = msg.request?.subtype;
-      const body = subtype === "can_use_tool" ? { behavior: "deny", message: "claude-ui config query" } : { subtype: "error", error: `unsupported control request ${String(subtype ?? "")}` };
+      const body = subtype === "can_use_tool" ? { behavior: "deny", message: "agent-deck config query" } : { subtype: "error", error: `unsupported control request ${String(subtype ?? "")}` };
       this.write({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: body } });
     }
   }
@@ -121,7 +121,7 @@ export class ControlClient {
   async request<T extends Record<string, unknown> = Record<string, unknown>>(subtype: string, fields: Record<string, unknown> = {}, timeoutMs = THROWAWAY_TIMEOUT_MS): Promise<T> {
     if (subtype !== "initialize") await this.init.catch(() => {});
     if (this.closed) return Promise.reject(this.exitError ?? new ControlError("cli_failed", "the CLI is closed"));
-    const id = `ccui-${++this.nextId}`;
+    const id = `adeck-${++this.nextId}`;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);

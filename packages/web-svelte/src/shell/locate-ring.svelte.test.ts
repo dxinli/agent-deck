@@ -3,7 +3,7 @@
 // GH-517: shake to locate rings the active tab (or its group chip) and the active sidebar row.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import TabsBar from "@/chrome/tabs-bar.svelte";
 import { type TabInfo } from "@/chrome/tabs-bar.ts";
@@ -121,7 +121,7 @@ it("ringLocate scrolls nearest, smooth unless reduced motion; the ring is static
 });
 
 it("the shake reveals a row hidden by a collapsed group or the search, rings it and keeps the focus", async () => {
-  localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
+  localStorage.setItem("agent-deck.collapsed", JSON.stringify(["/p/alpha"]));
   await mount({ sessionId: "a" });
   expect(document.querySelector('[data-session-id="a"]')).toBeNull();
   const input = document.createElement("input");
@@ -134,7 +134,7 @@ it("the shake reveals a row hidden by a collapsed group or the search, rings it 
 });
 
 it("a closed drawer (sidebar off screen) stays as it is: no expand, no ring", async () => {
-  localStorage.setItem("claude-ui.collapsed", JSON.stringify(["/p/alpha"]));
+  localStorage.setItem("agent-deck.collapsed", JSON.stringify(["/p/alpha"]));
   const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 300, right: -20, left: -320, top: 0, bottom: 800, height: 800, x: -320, y: 0, toJSON() {} });
   await mount({ sessionId: "a" });
   await shake();

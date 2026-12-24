@@ -1,13 +1,13 @@
-// Updates (docs/spec.md "Updates"): the daemon checks the npm registry for a newer claude-code-ui, installs it on request into
+// Updates (docs/spec.md "Updates"): the daemon checks the npm registry for a newer agent-deck, installs it on request into
 // its own versions dir (`npm install --prefix`, no global install, no sudo) and exits with RESTART_CODE once every session is
 // idle; the launcher (launcher.ts) then starts the newest installed version.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ServerMessage, UpdateCheckResult, UpdateState } from "@claude-ui/protocol";
+import type { ServerMessage, UpdateCheckResult, UpdateState } from "@agent-deck/protocol";
 import { configDir } from "./token.ts";
 
-export const PACKAGE = "claude-code-ui";
+export const PACKAGE = "agent-deck";
 export const REGISTRY = "https://registry.npmjs.org";
 /** Exit code of a daemon that wants the launcher to start it again (EX_TEMPFAIL). */
 export const RESTART_CODE = 75;
@@ -63,7 +63,7 @@ export function pruneVersions(dir: string, current: string) {
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 /**
- * `CLAUDE_UI_UPDATE_REGISTRY`: a registry mirror (or a local fake one). https only, plain http only on loopback; a plain URL
+ * `AGENT_DECK_UPDATE_REGISTRY`: a registry mirror (or a local fake one). https only, plain http only on loopback; a plain URL
  * (no quotes, spaces or `%`: it reaches npm's command line, a shell on Windows). Undefined when unset; throws when invalid.
  */
 export function parseRegistry(value: string | undefined): string | undefined {
@@ -74,7 +74,7 @@ export function parseRegistry(value: string | undefined): string | undefined {
     url = new URL(v);
   } catch {}
   const ok = url && /^https?:\/\/[\w.:@/\[\]-]+$/.test(v) && (url.protocol === "https:" || LOOPBACK.has(url.hostname));
-  if (!ok) throw new Error("CLAUDE_UI_UPDATE_REGISTRY must be an https URL (http only for 127.0.0.1, localhost or [::1]) of letters, digits and . : @ / - _");
+  if (!ok) throw new Error("AGENT_DECK_UPDATE_REGISTRY must be an https URL (http only for 127.0.0.1, localhost or [::1]) of letters, digits and . : @ / - _");
   return v;
 }
 
@@ -212,7 +212,7 @@ export function createUpdater(opts: {
      * goes to every connection. Not on an attach-started Hub: it updates with the Hub that attached (code update_unavailable).
      */
     async checkNow(): Promise<UpdateCheckResult> {
-      if (opts.retire) throw Object.assign(new Error("this Claude UI was started by another computer and updates with it"), { code: "update_unavailable" });
+      if (opts.retire) throw Object.assign(new Error("this Agent Deck was started by another computer and updates with it"), { code: "update_unavailable" });
       const latest = await registryLatest(opts);
       found(isVersion(opts.current) && compareVersions(latest, opts.current) > 0 ? latest : undefined);
       return { current: opts.current, ...(available && { latest: available }) };

@@ -1,13 +1,14 @@
-## What the user sees
+## 用户看到什么
 
-<!-- One or two lines. The PR title is the changelog line. -->
+<!-- 一两句话。PR 标题就是 changelog 那一行。 -->
 
-## Checklist
+## 清单
 
-- [ ] Engine feature: a scenario or check in `packages/daemon/test/conformance`, a proof entry in `proofs.ts`, and a support-table entry per adapter (`supported` or `{ gap: reason }`).
-- [ ] Each new test: the risk it covers is written below (`docs/testing.md`).
-- [ ] Added lines scanned for personal and internal data (hostnames, emails, home paths, tokens, other trackers' keys).
+- [ ] 新增测试：在下面写明每张测试覆盖的风险（`docs/testing.md`）。
+- [ ] 测试带了 keep-group tag（`// @module-tag user-visible|regression|contract`）。
+- [ ] 行为变了就更新对应文档（`docs/`、`CONTEXT.md`）；有取舍就加 ADR（`docs/adr/`）。
+- [ ] 扫描过新增行里的内部/个人数据（主机名、邮箱、家目录、token、别的 tracker 的键）。
 
-## Risk each new test covers
+## 每张新测试覆盖的风险
 
-<!-- test name: the failure it catches -->
+<!-- 测试名：它能抓住的失败 -->

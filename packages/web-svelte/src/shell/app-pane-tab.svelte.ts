@@ -1,6 +1,6 @@
-// Pane tab slice: Files / Git graph / Plan / Artifacts / file / artifact / terminal / addon tabs in the main area, open by path, `claude-ui open` hashes
+// Pane tab slice: Files / Git graph / Plan / Artifacts / file / artifact / terminal / addon tabs in the main area, open by path, `agent-deck open` hashes
 // (App.tsx 776-779, 2202-2223, 3085-3175, 3176-3236, 3588 (goToRequest 3387-3398), 3976-3982).
-import type { FsOutsideResult } from "@claude-ui/protocol";
+import type { FsOutsideResult } from "@agent-deck/protocol";
 import { enabledAddons, paneIdsOf } from "@web/addons.ts";
 import { areaOf, isAddonPane, loadLayout, paneLabel, type PaneId } from "@web/layout.ts";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
@@ -8,7 +8,7 @@ import { dirName, inDir } from "@web/paths.ts";
 import { editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PaneTabSlice } from "./app-types.ts";
 import { raf, sticky, watch } from "./runes.svelte.ts";
@@ -68,7 +68,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     bumpFocus(ref);
   };
 
-  /** Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `claude-ui open <folder>`. */
+  /** Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `agent-deck open <folder>`. */
   let pathDialog = $state.raw<{ value: string; error?: string }>();
   let outsideAsk = $state.raw<{ path: string; done: (ok: boolean) => void }>();
   const lastOutside = sticky(() => outsideAsk);
@@ -101,7 +101,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     pathDialog = undefined;
     void openByPath(v);
   };
-  // `claude-ui open <path>` (GH-1112) opens the page at #open-file=<path> or #open-folder=<path>: handled once the list is known, the hash replaced first (no loop).
+  // `agent-deck open <path>` (GH-1112) opens the page at #open-file=<path> or #open-folder=<path>: handled once the list is known, the hash replaced first (no loop).
   const handleOpenHash = () => {
     const o = openFromHash(location.hash);
     if (!o) return;

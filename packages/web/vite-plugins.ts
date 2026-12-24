@@ -40,5 +40,5 @@ export function preloadInter(): Plugin {
   };
 }
 
-// The claude-code-ui package version, shown in Settings > About (`__APP_VERSION__`; "dev" where not defined).
-export const appVersion: string = JSON.parse(readFileSync(fileURLToPath(new URL("../claude-ui/package.json", import.meta.url)), "utf8")).version ?? "dev";
+// The agent-deck package version, shown in Settings > About (`__APP_VERSION__`; "dev" where not defined).
+export const appVersion: string = JSON.parse(readFileSync(fileURLToPath(new URL("../agent-deck/package.json", import.meta.url)), "utf8")).version ?? "dev";

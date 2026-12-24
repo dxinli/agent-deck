@@ -1,5 +1,5 @@
 // The artifacts of a session (GH-176): one row per published artifact, derived from the whole-session parts.
-import { isArtifactPublish } from "@claude-ui/protocol";
+import { isArtifactPublish } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { wholeParts, type SessionView } from "./store.ts";
 import { artifactPreviewable, artifactSummary, claudeUrl } from "./tools.ts";

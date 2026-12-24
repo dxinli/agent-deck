@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import BoxIcon from "@lucide/svelte/icons/box";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { SideInfo } from "@claude-ui/protocol";
+  import type { SideInfo } from "@agent-deck/protocol";
   import { isImeKey } from "@web/ime.ts";
   import { sideName, sideNameOf, type SideKind } from "@web/side-info.ts";
   import { cn } from "@web/lib/utils";

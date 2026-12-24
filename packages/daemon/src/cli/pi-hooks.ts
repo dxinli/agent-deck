@@ -8,7 +8,7 @@
 // state has no Permission Card.
 import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@claude-ui/protocol";
+import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@agent-deck/protocol";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
 import { isObj } from "../pi-util.ts";
 import { PI_IMAGE_MAP_FILE } from "./pi-images.ts";
@@ -655,6 +655,6 @@ export function expirePiCard(prev: CliHookState): CliHookReduceResult {
   return { next: prev, effect: {}, changed: false };
 }
 
-/** No trust prompt: Pi loads `-e` extensions because claude-ui passed them explicitly; project trust is separate. */
+/** No trust prompt: Pi loads `-e` extensions because agent-deck passed them explicitly; project trust is separate. */
 export const PI_HOOK_FILE_EXT_RE = EXT_RE;
 export const PI_HOOK_UUID_RE = UUID_RE;

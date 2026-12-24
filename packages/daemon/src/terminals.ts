@@ -6,7 +6,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, win32 } from "node:path";
 import { spawn, type IPty } from "node-pty";
-import type { TerminalInfo } from "@claude-ui/protocol";
+import type { TerminalInfo } from "@agent-deck/protocol";
 
 /** Scrollback replayed on attach, in UTF-16 units. */
 const BUFFER_CHARS = 256 * 1024;
@@ -192,8 +192,8 @@ export function stop(t: PtyMaster) {
   t.pendingBytes = 0;
 }
 
-/** The daemon's own settings (PORT, CLAUDE_UI_*) stay out of the shell: `npm start` there must not bind the daemon's port. The rest is the user's env, like a VS Code terminal. */
-export const shellEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PORT" && !k.startsWith("CLAUDE_UI_"))) as Record<string, string>;
+/** The daemon's own settings (PORT, AGENT_DECK_*) stay out of the shell: `npm start` there must not bind the daemon's port. The rest is the user's env, like a VS Code terminal. */
+export const shellEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "PORT" && !k.startsWith("AGENT_DECK_"))) as Record<string, string>;
 
 /** Not existsSync: a Microsoft Store pwsh is a 0-byte App Execution Alias on PATH; stat fails on it, lstat and CreateProcess do not. */
 const onDisk = (path: string) => {
@@ -477,7 +477,7 @@ export function createTerminals(root = nodePtyRoot(), platform = process.platfor
   function fail(t: Terminal, what: "input" | "output", err: Error) {
     if (terminals.get(t.id) !== t) return; // already closed: the queued input was meant for a shell that is gone
     console.warn(`terminal ${t.id}: ${what} pipe failed (${err.message}); closing the terminal`);
-    t.listeners.forEach((l) => l.output(`\r\n[claude-ui: terminal ${what} failed (${err.message}); the terminal is closed]\r\n`));
+    t.listeners.forEach((l) => l.output(`\r\n[agent-deck: terminal ${what} failed (${err.message}); the terminal is closed]\r\n`));
     if (t.ready) return closeTerminal(t); // node-pty reports the exit (onExit)
     // Before the first output node-pty defers IPty.kill() and never emits 'exit' (both wait for the output pipe):
     // kill through the agent and end the terminal here.

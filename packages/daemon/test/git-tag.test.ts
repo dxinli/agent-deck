@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { tagCreateArgv, tagDeleteArgv, tagDeleteRemoteArgv } from "@claude-ui/protocol";
+import { tagCreateArgv, tagDeleteArgv, tagDeleteRemoteArgv } from "@agent-deck/protocol";
 import { setGitRunner, threadRunner } from "../src/git-runner.ts";
 import { gitTagDelete, gitTagRemote } from "../src/git-remote.ts";
 import { gitTag, gitTagCreate, gitTagSigning, writeConfig } from "../src/git-write.ts";

@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PARTS, type AddonManifest } from "@claude-ui/protocol";
+import { PARTS, type AddonManifest } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { lintAddon, lintCss } from "../src/addon-lint.ts";
 

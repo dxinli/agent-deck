@@ -1,5 +1,5 @@
 // Added projects (docs/spec.md "Projects"): only directories the user added in the web app (or that a session of this app started in).
-// Kept in a small file in the config dir; the transcripts stay the only session store (ADR 0001).
+// Kept in a small file in the config dir; the transcripts stay the only session store (ADR 0018).
 import { createJsonFile } from "./json-file.ts";
 
 /**
@@ -39,7 +39,7 @@ export function createProjects({ file, now = Date.now }: { file?: string; now?: 
     get seeded() {
       return store.get().seeded;
     },
-    /** Upgrade from "every transcript cwd is a project": adds the cwds of sessions that have saved claude-ui state, once. */
+    /** Upgrade from "every transcript cwd is a project": adds the cwds of sessions that have saved agent-deck state, once. */
     seed(sessions: { cwd: string; lastActivity: number }[]) {
       store.change((d) => {
         for (const s of sessions) {

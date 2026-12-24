@@ -7,7 +7,7 @@ import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, ls
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { isPromptImage, MAX_UPLOAD_BYTES } from "@claude-ui/protocol";
+import { isPromptImage, MAX_UPLOAD_BYTES } from "@agent-deck/protocol";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",

@@ -10,7 +10,17 @@ import { applyColorTheme, applyTheme, loadColorTheme, loadPref } from "@web/them
 import App from "./shell/app-root.svelte";
 import "./index.css";
 
-// First thing, before the theme or the app write any claude-ui.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").
+// One-time migration from the old `claude-ui.*` keys (deleted after every browser has loaded once): copy to `agent-deck.*`,
+// drop the old key. Before takeFirstUseSnapshot so an existing browser stays "not fresh" and skips the guided tour.
+for (let i = localStorage.length - 1; i >= 0; i--) {
+  const k = localStorage.key(i);
+  if (!k?.startsWith("claude-ui.")) continue;
+  const next = `agent-deck.${k.slice("claude-ui.".length)}`;
+  if (localStorage.getItem(next) === null) localStorage.setItem(next, localStorage.getItem(k) ?? "");
+  localStorage.removeItem(k);
+}
+
+// First thing, before the theme or the app write any agent-deck.* key: the guided tour starts only in a browser that has none (docs/spec.md "First-use guide").
 takeFirstUseSnapshot();
 
 // Keep console errors, window errors and rejections of this browser for the bug report export (docs/spec.md "Browser logs"). Before the service worker registration so its failure is kept.
@@ -28,7 +38,7 @@ applyTheme(loadPref())();
 // Pasting the pairing URL into an already open tab only changes the fragment; reload to reconnect with the token.
 addEventListener("hashchange", () => location.hash.includes("token=") && location.reload());
 
-// An installed app window that `claude-ui open` focuses gets the launch URL here (manifest launch_handler); its fragment goes through the hashchange handlers.
+// An installed app window that `agent-deck open` focuses gets the launch URL here (manifest launch_handler); its fragment goes through the hashchange handlers.
 consumeLaunches();
 
 reloadOnStalePage();

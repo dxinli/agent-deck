@@ -6,8 +6,8 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { ServerMessage } from "@claude-ui/protocol";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import { createDaemon } from "../src/server.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";

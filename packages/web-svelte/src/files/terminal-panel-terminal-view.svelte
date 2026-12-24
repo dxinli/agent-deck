@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TerminalAttachResult } from "@claude-ui/protocol";
+  import type { TerminalAttachResult } from "@agent-deck/protocol";
   import { inputParts } from "@web/terminal-panel-model.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { Client } from "./terminal-panel.types.ts";

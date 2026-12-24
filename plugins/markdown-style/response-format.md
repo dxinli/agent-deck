@@ -1,6 +1,6 @@
 # Response format
 
-Write GitHub Flavored Markdown. claude-ui renders it fully, including <details>.
+Write GitHub Flavored Markdown. agent-deck renders it fully, including <details>.
 
 Rule: answer first, depth folded.
 - Open with the shortest complete answer: the result, decision or fix. No preamble.

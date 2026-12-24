@@ -41,7 +41,7 @@ if (process.env.VITEST_REAL_TMPDIR === undefined) {
   });
 }
 
-// The daemon's config dir ($XDG_CONFIG_HOME/claude-ui) holds the tmux socket and the TUI session registry: a test daemon
+// The daemon's config dir ($XDG_CONFIG_HOME/agent-deck) holds the tmux socket and the TUI session registry: a test daemon
 // without privateDir must never reach the user's real daemon (its reconcile would kill the live sessions there).
 if (process.env.VITEST_ISOLATED_XDG !== "1") {
   const xdg = mkdtempSync(join(tmpdir(), "vitest-xdg-"));
@@ -51,7 +51,7 @@ if (process.env.VITEST_ISOLATED_XDG !== "1") {
 
 // The read-only git checks behind the permission tiers fail closed after 5 s per git process (a failed check is "unsafe"/"high"). On Windows in a full suite one git call
 // stalled past that twice (tests that took 6.3 and 6.7 s and got the closed answer), so the tests give it 30 s there; the product default is untouched.
-if (process.platform === "win32") process.env.CLAUDE_UI_GIT_READONLY_TIMEOUT_MS ??= "30000";
+if (process.platform === "win32") process.env.AGENT_DECK_GIT_READONLY_TIMEOUT_MS ??= "30000";
 
 // A failing `execFileSync` (the git calls of the test setups) says only "Command failed: <cmd>" when the process left no stderr: it was killed or died at start.
 // Status, signal and stderr go into the message, so a failure shows which of the two it was.

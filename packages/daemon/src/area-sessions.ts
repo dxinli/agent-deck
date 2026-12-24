@@ -3,7 +3,7 @@
 // Per-connection state: the running transcript search; `close` stops it.
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { MAX_SEARCH_CHARS, MAX_UPLOAD_BYTES, MIN_SEARCH_CHARS, type SessionIdsResult } from "@claude-ui/protocol";
+import { MAX_SEARCH_CHARS, MAX_UPLOAD_BYTES, MIN_SEARCH_CHARS, type SessionIdsResult } from "@agent-deck/protocol";
 import type { SessionsTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";

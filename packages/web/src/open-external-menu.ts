@@ -1,5 +1,5 @@
 // GH-612: "Reveal in file manager / Open in editor / Open with default app" entries of the file context menus, as data.
-import { editorLabel, LOCAL_SIDE, type EditorId } from "@claude-ui/protocol";
+import { editorLabel, LOCAL_SIDE, type EditorId } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 export type ExternalHow = "reveal" | "default" | EditorId | "custom";

@@ -11,7 +11,7 @@ import {
   parseMountInfo,
   unescapeMountInfo,
 } from "../src/machine-policy.ts";
-import type { MachineInfo } from "@claude-ui/protocol";
+import type { MachineInfo } from "@agent-deck/protocol";
 
 const info = (o: Partial<MachineInfo> = {}): MachineInfo => ({ platform: "linux", home: "/home/u", roots: ["/srv/a", "/srv/b"], ...o });
 

@@ -3,7 +3,7 @@
 // Reuse: #399 (a file as a main-area tab) renders one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type FsWriteResult, type MachineReadResult } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type FsWriteResult, type MachineReadResult } from "@agent-deck/protocol";
 import type { connect, RequestError } from "./client.ts";
 import { t as tr } from "./i18n.ts";
 import { baseName, inDir } from "./paths.ts";

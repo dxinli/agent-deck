@@ -1,5 +1,5 @@
 // Pure parts of the question panel (no React): shared by question.tsx and the Svelte port.
-import type { InputError, Question } from "@claude-ui/protocol";
+import type { InputError, Question } from "@agent-deck/protocol";
 
 /** `other`: the Other free text, undefined while Other is not chosen. */
 export type Choice = { chosen: string[]; other?: string };

@@ -65,7 +65,7 @@ export function watchChain(
   try {
     child = spawnWatcher(script(chain.map((a) => a.pid), opts.self ?? process.pid));
   } catch (e) {
-    log(`claude-ui daemon: parent watch not started: ${(e as Error).message}`);
+    log(`agent-deck daemon: parent watch not started: ${(e as Error).message}`);
     return undefined;
   }
   let out = "", fired = false;
@@ -75,10 +75,10 @@ export function watchChain(
       const a = chain.find((c) => c.pid === Number(m[1]));
       if (a && !fired) (fired = true, onGone(a));
     }
-    for (const m of out.matchAll(/^SKIP (.+)\r?\n/gm)) log(`claude-ui daemon: parent watch skips pid ${m[1]}`);
+    for (const m of out.matchAll(/^SKIP (.+)\r?\n/gm)) log(`agent-deck daemon: parent watch skips pid ${m[1]}`);
     out = out.slice(out.lastIndexOf("\n") + 1);
   });
-  child.on("error", (e: Error) => log(`claude-ui daemon: parent watch failed: ${e.message}`));
-  child.on("exit", () => !fired && log("claude-ui daemon: parent watch ended without a result; not watching"));
+  child.on("error", (e: Error) => log(`agent-deck daemon: parent watch failed: ${e.message}`));
+  child.on("exit", () => !fired && log("agent-deck daemon: parent watch ended without a result; not watching"));
   return () => child.kill();
 }

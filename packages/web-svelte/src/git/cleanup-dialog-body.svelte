@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { untrack } from "svelte";
-  import type { SessionListItem, SessionState, Worktree, WorktreeCachedResult, WorktreeStatusResult } from "@claude-ui/protocol";
+  import type { SessionListItem, SessionState, Worktree, WorktreeCachedResult, WorktreeStatusResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { cleanupCandidates, cleanupItems, confirmLabel, defaultSelection, filterRows, rowLabel, rowSafety, runCleanup, summaryText, type CleanupResult, type CleanupScope, type Filter, type Row } from "@web/cleanup.ts";
   import { trapTab } from "@web/focus-trap.ts";

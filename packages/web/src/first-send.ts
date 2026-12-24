@@ -1,6 +1,6 @@
 // First send of the new-session tab (docs/spec.md "New-session first send"): the timeout of its requests, the timing marks and
 // which failures leave the first message possibly taken by the daemon.
-import type { PerfClientMark } from "@claude-ui/protocol";
+import type { PerfClientMark } from "@agent-deck/protocol";
 
 /** Per request of the first send (create, each setting, prompt or command). A false timeout is safe: the retry is idempotent on the daemon. */
 export const FIRST_SEND_TIMEOUT_MS = 15_000;

@@ -1,5 +1,5 @@
 // Tabs slice: grouping, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
-import { LOCAL_SIDE } from "@claude-ui/protocol";
+import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
 import { isDirty } from "@web/files.ts";
 import { baseName, dirName, relPath } from "@web/paths.ts";

@@ -13,14 +13,14 @@ const store = (entries: Record<string, string>) => {
 describe("first-use snapshot", () => {
   it("is fresh with no keys, or only the token and the theme", () => {
     expect(takeFirstUseSnapshot(store({}))).toBe(true);
-    expect(takeFirstUseSnapshot(store({ "claude-ui.token": "t", "claude-ui.theme": "dark" }))).toBe(true);
-    expect(takeFirstUseSnapshot(store({ "claude-ui.colorTheme": "nord", "claude-ui.locale": "vi" }))).toBe(true);
+    expect(takeFirstUseSnapshot(store({ "agent-deck.token": "t", "agent-deck.theme": "dark" }))).toBe(true);
+    expect(takeFirstUseSnapshot(store({ "agent-deck.colorTheme": "nord", "agent-deck.locale": "vi" }))).toBe(true);
     expect(wasFreshBrowser()).toBe(true);
     expect(takeFirstUseSnapshot(store({ other: "1" }))).toBe(true);
   });
-  it("is not fresh with any other claude-ui key", () => {
-    expect(takeFirstUseSnapshot(store({ "claude-ui.tabs": "[]" }))).toBe(false);
-    expect(takeFirstUseSnapshot(store({ "claude-ui.token": "t", "claude-ui.sidebarWidth": "300" }))).toBe(false);
+  it("is not fresh with any other agent-deck key", () => {
+    expect(takeFirstUseSnapshot(store({ "agent-deck.tabs": "[]" }))).toBe(false);
+    expect(takeFirstUseSnapshot(store({ "agent-deck.token": "t", "agent-deck.sidebarWidth": "300" }))).toBe(false);
   });
 });
 

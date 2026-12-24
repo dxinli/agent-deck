@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import { forgetRepoChoices, getRepoChoice } from "@web/repo-choice.ts";
 import { treeClipboard } from "@web/tree-clipboard.ts";
@@ -470,7 +470,7 @@ it("Cut then Paste on a folder sends fs.rename with dir and calls onMoved; the c
   expect(t.row("/p/README.md").className).not.toContain("opacity-60");
 });
 
-const DRAG_TYPE = "application/x-claude-ui-entry";
+const DRAG_TYPE = "application/x-agent-deck-entry";
 const dropEv = async (target: Element, data: Record<string, string>) => {
   const e = new Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown };
   e.dataTransfer = { types: Object.keys(data), getData: (k: string) => data[k] ?? "", files: [], items: [] };
@@ -491,7 +491,7 @@ it("dropping a tree row on a folder asks first, then moves; a drop onto its own 
   expect(q("tree-drop-dialog")).toBeNull();
 });
 
-const ENTRIES = "application/x-claude-ui-entries";
+const ENTRIES = "application/x-agent-deck-entries";
 const dragStart = async (el: Element) => {
   const data: Record<string, string> = {};
   const e = new Event("dragstart", { bubbles: true }) as Event & { dataTransfer: unknown };

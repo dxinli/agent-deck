@@ -1,4 +1,4 @@
-// `claudeUi` of an addon manifest: the Claude UI versions it works with (docs/site/features/addons.md "Compatibility").
+// `agentDeck` of an addon manifest: the Agent Deck versions it works with (docs/site/features/addons.md "Compatibility").
 // A small own comparator, no semver dependency. Forms: `*`, `x.y.z`, `>=x.y`, `>=x.y.z`, `^x.y[.z]`, `~x.y[.z]`.
 
 const RANGE = /^(?:\*|(\d{1,6}\.\d{1,6}\.\d{1,6})|(>=|\^|~)(\d{1,6}\.\d{1,6}(?:\.\d{1,6})?))$/;
@@ -9,9 +9,9 @@ const parts = (s: string): V => {
 };
 const cmp = (a: V, b: V) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
-/** Why a `claudeUi` value is refused, else undefined. */
-export const claudeUiError = (range: unknown): string | undefined =>
-  typeof range === "string" && RANGE.test(range) ? undefined : "claudeUi: a version range such as >=1.5, ^1.5, ~1.5.2, 1.5.0 or *";
+/** Why a `agentDeck` value is refused, else undefined. */
+export const agentDeckError = (range: unknown): string | undefined =>
+  typeof range === "string" && RANGE.test(range) ? undefined : "agentDeck: a version range such as >=1.5, ^1.5, ~1.5.2, 1.5.0 or *";
 
 /** The app version as numbers: `1.5.0` (a suffix such as `-beta.1` is ignored); undefined for `dev` or anything else (then every range is met). */
 export const appVersionOf = (v: string | undefined): V | undefined => {
@@ -20,7 +20,7 @@ export const appVersionOf = (v: string | undefined): V | undefined => {
 };
 
 /** Whether `version` meets `range`. A malformed range or a version that is not `x.y.z` (a source checkout) is met. `^` keeps the major (the minor while the major is 0, the patch too while both are 0), `~` keeps the minor. */
-export function satisfiesClaudeUi(range: string, version: string | undefined): boolean {
+export function satisfiesAgentDeck(range: string, version: string | undefined): boolean {
   const v = appVersionOf(version);
   const m = RANGE.exec(range);
   if (!v || !m || range === "*") return true;
@@ -33,5 +33,5 @@ export function satisfiesClaudeUi(range: string, version: string | undefined): b
   return v[0] === 0 && v[1] === base[1] && (m[3]!.split(".").length < 3 || base[1] > 0 || v[2] === base[2]); // ^0.0.z: that patch only, as in npm
 }
 
-/** `needs Claude UI >=1.6 (this is 1.5.0)` */
-export const claudeUiMessage = (range: string, version: string) => `needs Claude UI ${range} (this is ${version})`;
+/** `needs Agent Deck >=1.6 (this is 1.5.0)` */
+export const agentDeckMessage = (range: string, version: string) => `needs Agent Deck ${range} (this is ${version})`;

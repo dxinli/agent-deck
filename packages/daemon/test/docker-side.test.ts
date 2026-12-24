@@ -24,7 +24,7 @@ function fakeNpm(result: { code: number | null; output: string } = { code: 0, ou
   const calls: string[][] = [];
   const npm: Runner = async (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (result.code === 0) writeFileSync(join(args[args.indexOf("--pack-destination") + 1]!, "claude-code-ui-0.2.0.tgz"), "tgz");
+    if (result.code === 0) writeFileSync(join(args[args.indexOf("--pack-destination") + 1]!, "agent-deck-0.2.0.tgz"), "tgz");
     return result;
   };
   return { calls, npm };
@@ -64,21 +64,21 @@ describe("docker sides", () => {
   });
 
   const execs = (f: { calls: string[][] }) => f.calls.filter((c) => c[1] === "exec");
-  const tgzOf = (cacheDir: string, key: string) => join(cacheDir, key, "claude-code-ui-0.2.0.tgz");
+  const tgzOf = (cacheDir: string, key: string) => join(cacheDir, key, "agent-deck-0.2.0.tgz");
 
   it("packs the package once per build and streams it into the container through docker exec stdin, not docker cp", async () => {
     const pkgDir = pkg();
     const cacheDir = dir("cache-");
     const n = fakeNpm();
-    const f = fake({ inspect: { code: 0, stdout: "true\n" }, exec: { code: 0, stdout: "/tmp/claude-ui-side-0.2.0-1.tgz\n" } });
+    const f = fake({ inspect: { code: 0, stdout: "true\n" }, exec: { code: 0, stdout: "/tmp/agent-deck-side-0.2.0-1.tgz\n" } });
     const run = (key: string) => prepareDockerSide({ name: "dev", pkgDir, key, cacheDir, exec: f.exec, npm: n.npm }).then((r) => r.path);
-    expect(await run("0.2.0-1")).toBe("/tmp/claude-ui-side-0.2.0-1.tgz");
+    expect(await run("0.2.0-1")).toBe("/tmp/agent-deck-side-0.2.0-1.tgz");
     expect(n.calls).toEqual([["npm", "pack", pkgDir, "--ignore-scripts", "--pack-destination", join(cacheDir, "0.2.0-1.partial"), "--loglevel=error"]]);
     expect(f.calls.some((c) => c[1] === "cp")).toBe(false);
     expect(execs(f)).toHaveLength(1);
     expect(execs(f)[0]!.slice(0, 5)).toEqual(["docker", "exec", "-i", "dev", "sh"]);
     expect(execs(f)[0]!.join(" ")).toContain("cat >");
-    expect(execs(f)[0]!.slice(-3, -1)).toEqual(["/tmp", "claude-ui-side-0.2.0-1.tgz"]);
+    expect(execs(f)[0]!.slice(-3, -1)).toEqual(["/tmp", "agent-deck-side-0.2.0-1.tgz"]);
     expect(f.stdin[f.calls.findIndex((c) => c[1] === "exec")]).toBe(tgzOf(cacheDir, "0.2.0-1"));
     await run("0.2.0-1");
     expect(n.calls).toHaveLength(1);
@@ -96,17 +96,17 @@ describe("docker sides", () => {
       if (args[0] === "inspect") return { code: 0, stdout: isMounts(args) ? RO_ROOT : "true\n", stderr: "" };
       const dirArg = args[args.length - 3]!;
       tried.push(dirArg);
-      return dirArg === "HOME" ? { code: 0, stdout: "/home/esaca/claude-ui-side-k.tgz\n", stderr: "" } : { code: 1, stdout: "", stderr: `sh: 1: cannot create ${dirArg}/claude-ui-side-k.tgz: Read-only file system
+      return dirArg === "HOME" ? { code: 0, stdout: "/home/esaca/agent-deck-side-k.tgz\n", stderr: "" } : { code: 1, stdout: "", stderr: `sh: 1: cannot create ${dirArg}/agent-deck-side-k.tgz: Read-only file system
 ` };
     };
-    expect((await prepareDockerSide({ name: "esaca", pkgDir: pkg(), key: "k", cacheDir: dir("cache-"), exec, npm: fakeNpm().npm })).path).toBe("/home/esaca/claude-ui-side-k.tgz");
+    expect((await prepareDockerSide({ name: "esaca", pkgDir: pkg(), key: "k", cacheDir: dir("cache-"), exec, npm: fakeNpm().npm })).path).toBe("/home/esaca/agent-deck-side-k.tgz");
     expect(tried).toEqual(["/tmp", "/dev/shm", "HOME"]);
   });
 
   it("no writable path: the message names the tried paths; a fully read-only file system is said so", async () => {
     const ro = fake({ inspect: { code: 0, stdout: "true\n" }, exec: { code: 1, stderr: "sh: 1: cannot create /tmp/x.tgz: Read-only file system\n" } });
     const err = await prepareDockerSide({ name: "dev", pkgDir: pkg(), key: "k", cacheDir: dir("cache-"), exec: ro.exec, npm: fakeNpm().npm }).catch((e: Error) => e.message);
-    expect(err).toContain("Copying claude-ui into Docker: dev failed");
+    expect(err).toContain("Copying agent-deck into Docker: dev failed");
     expect(err).toContain("/tmp, /dev/shm, $HOME");
     expect(err).toMatch(/file system is read-only/);
     const other = fake({ inspect: { code: 0, stdout: "true\n" }, exec: { code: 1, stderr: "cat: write error: No space left on device\n" } });
@@ -136,8 +136,8 @@ describe("docker sides", () => {
     it("everything writable: only docker cp is called", async () => {
       const cacheDir = dir("cache-");
       const f = fake({ inspect: { code: 0, stdout: "true\n" }, mounts: { code: 0, stdout: WRITABLE } });
-      expect(await go(f, cacheDir)).toBe("/tmp/claude-ui-side-k.tgz");
-      expect(cps(f)).toEqual([["docker", "cp", tgzOf(cacheDir, "k"), "dev:/tmp/claude-ui-side-k.tgz"]]);
+      expect(await go(f, cacheDir)).toBe("/tmp/agent-deck-side-k.tgz");
+      expect(cps(f)).toEqual([["docker", "cp", tgzOf(cacheDir, "k"), "dev:/tmp/agent-deck-side-k.tgz"]]);
       expect(execs(f)).toEqual([]);
     });
 
@@ -160,15 +160,15 @@ describe("docker sides", () => {
     });
 
     it("docker cp fails: the exec fallback takes the file", async () => {
-      const f = fake({ inspect: { code: 0, stdout: "true\n" }, mounts: { code: 0, stdout: WRITABLE }, cp: { code: 1, stderr: "Error: unlinkat /tmp: device or resource busy\n" }, exec: { code: 0, stdout: "/tmp/claude-ui-side-k.tgz\n" } });
-      expect(await go(f)).toBe("/tmp/claude-ui-side-k.tgz");
+      const f = fake({ inspect: { code: 0, stdout: "true\n" }, mounts: { code: 0, stdout: WRITABLE }, cp: { code: 1, stderr: "Error: unlinkat /tmp: device or resource busy\n" }, exec: { code: 0, stdout: "/tmp/agent-deck-side-k.tgz\n" } });
+      expect(await go(f)).toBe("/tmp/agent-deck-side-k.tgz");
       expect(cps(f)).toHaveLength(1);
       expect(execs(f)).toHaveLength(1);
     });
 
     it("the check fails: docker cp is tried anyway, then the fallback", async () => {
       const ok = fake({ inspect: { code: 0, stdout: "true\n" }, mounts: { code: 1, stderr: "boom" } });
-      expect(await go(ok)).toBe("/tmp/claude-ui-side-k.tgz");
+      expect(await go(ok)).toBe("/tmp/agent-deck-side-k.tgz");
       expect(cps(ok)).toHaveLength(1);
       expect(execs(ok)).toHaveLength(0);
       const bad = fake({ inspect: { code: 0, stdout: "true\n" }, mounts: { code: 1, stderr: "boom" }, cp: { code: 1, stderr: "cp: no" }, exec: { code: 0, stdout: "/dev/shm/x.tgz\n" } });
@@ -218,12 +218,12 @@ describe("docker sides", () => {
     const gone = join(pkgDir, "dist", "web", "assets", "a.js");
     const bad = fakeNpm({ code: 1, output: `npm error code ENOENT\nnpm error syscall open\nnpm error path ${gone}\nnpm error errno -2\nnpm error enoent ENOENT: no such file or directory, open '${gone}'\n\n` });
     const err = await prepareDockerSide({ name: "dev", pkgDir, key: "k1", cacheDir, exec: f.exec, npm: bad.npm }).catch((e: Error) => e.message);
-    expect(err).toContain("Packing claude-ui for Docker: dev failed");
+    expect(err).toContain("Packing agent-deck for Docker: dev failed");
     expect(err).toContain(gone);
     expect(err).toContain("wait for the build to finish, then retry");
     expect(existsSync(join(cacheDir, "k1.partial"))).toBe(false);
     // A missing file outside dist (a bad argument) is no build in progress: no wait hint.
-    const elsewhere = join(dir("else-"), "claude-ui");
+    const elsewhere = join(dir("else-"), "agent-deck");
     const arg = fakeNpm({ code: 1, output: `npm error code ENOENT\nnpm error path ${elsewhere}\nnpm error enoent ENOENT: no such file or directory, open '${elsewhere}'\n` });
     const err3 = await prepareDockerSide({ name: "dev", pkgDir: pkg(), key: "k6", cacheDir, exec: f.exec, npm: arg.npm }).catch((e: Error) => e.message);
     expect(err3).toContain(`(missing: ${elsewhere})`);
@@ -247,7 +247,7 @@ describe("docker sides", () => {
 });
 
 describe("checkDockerSide (side.check of a container)", () => {
-  const out = (lines: string[]) => lines.map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+  const out = (lines: string[]) => lines.map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   const ALL = ["node=22.4.0", "foundnode=1", "make=1", "python3=1", "cxx=1", "credentials=1", "writable=/tmp", "installed=none"];
   const running = { inspect: { code: 0, stdout: "true\n" } };
   const run = (answers: Record<string, Answer>, pkgDir = pkg()) => {
@@ -276,7 +276,7 @@ describe("checkDockerSide (side.check of a container)", () => {
     const exec = r.f.calls[3]!;
     expect(exec.slice(0, 4)).toEqual(["docker", "exec", "dev", "sh"]);
     expect(exec).not.toContain("-i");
-    expect(exec[5]).toContain("CLAUDE_UI_CHECK");
+    expect(exec[5]).toContain("AGENT_DECK_CHECK");
     expect(exec[5]).not.toMatch(/\bcat\b/);
     expect(r.f.stdin.every((s) => s === undefined)).toBe(true);
     expect(r.npm.calls).toEqual([]);
@@ -327,7 +327,7 @@ describe("checkDockerSide (side.check of a container)", () => {
 });
 
 describe("prepareDockerSide: the host-assembled bundle", () => {
-  const probeOut = (arch: string, libc = "glibc") => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1"].map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+  const probeOut = (arch: string, libc = "glibc") => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   const sideBuildPkg = (withSide = true) => {
     const d = pkg();
     if (withSide) {
@@ -352,8 +352,8 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     };
     return { calls, exec };
   }
-  // The cache root is named like the real one: pruneCache only touches claude-ui's side cache.
-  const sideRoot = () => join(dir("home-"), "claude-ui", "side");
+  // The cache root is named like the real one: pruneCache only touches agent-deck's side cache.
+  const sideRoot = () => join(dir("home-"), "agent-deck", "side");
   const go = (o: { arch?: string; libc?: string; fetch?: typeof fetch; cacheRoot?: string; withSide?: boolean; probe?: Answer; bundleOnly?: boolean }) => {
     const d = docker(o.arch, o.libc, o.probe);
     const phases: string[] = [];
@@ -366,7 +366,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
   it("x86_64 glibc: downloads, packs and copies one tar; the second container downloads nothing", async () => {
     const a = go({});
     const r = await a.result;
-    expect(r.path).toBe("/tmp/claude-ui-side-1.0.0-1.tar");
+    expect(r.path).toBe("/tmp/agent-deck-side-1.0.0-1.tar");
     expect(r.bundle).toEqual({ target: "linux-x64", nodeDir: expect.stringMatching(/^node-v[\d.]+-linux-x64$/) });
     expect(a.phases).toEqual(["downloading", "packing", "copying"]);
     expect(a.installs).toEqual([{ bundle: true }]);
@@ -383,7 +383,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
     const listed: string[] = [];
     const exec: Exec = async (_cmd, args) => {
       if (args[0] === "inspect") return { code: 0, stdout: isMounts(args) ? WRITABLE : "true\n", stderr: "" };
-      if (args[0] === "exec" && args.some((x) => x.includes("uname -m"))) return scripts.push(args.at(-1)!), { code: 0, stdout: `${probeOut("x86_64")}\nCLAUDE_UI_CHECK foundnode=1`, stderr: "" };
+      if (args[0] === "exec" && args.some((x) => x.includes("uname -m"))) return scripts.push(args.at(-1)!), { code: 0, stdout: `${probeOut("x86_64")}\nAGENT_DECK_CHECK foundnode=1`, stderr: "" };
       if (args[0] === "cp") listed.push(...execFileSync("tar", ["-tf", args[1]!], { encoding: "utf8" }).split("\n").filter(Boolean));
       return { code: 0, stdout: "", stderr: "" };
     };
@@ -500,9 +500,9 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
 
   it("a cache the host cannot write falls back with could not keep, naming the folder", { tags: ["regression"] }, async () => {
     const home = dir("home-");
-    mkdirSync(join(home, "claude-ui"), { recursive: true });
-    writeFileSync(join(home, "claude-ui", "side"), "a file where the cache folder should be");
-    const g = go({ cacheRoot: join(home, "claude-ui", "side") });
+    mkdirSync(join(home, "agent-deck"), { recursive: true });
+    writeFileSync(join(home, "agent-deck", "side"), "a file where the cache folder should be");
+    const g = go({ cacheRoot: join(home, "agent-deck", "side") });
     const r = await g.result;
     expect(r.bundle).toBeUndefined();
     expect(g.installs).toEqual([{ fallback: expect.stringMatching(/^the host could not keep .* in its cache /) }]);
@@ -541,7 +541,7 @@ describe("prepareDockerSide: the host-assembled bundle", () => {
 });
 
 describe("checkDockerSide: the bundle's parts fact", () => {
-  const lines = (l: string[]) => l.map((x) => `CLAUDE_UI_CHECK ${x}`).join("\n");
+  const lines = (l: string[]) => l.map((x) => `AGENT_DECK_CHECK ${x}`).join("\n");
   const stdout = lines(["arch=x86_64", "libc=glibc", "glibc=2.36", "cxxrt=1", "foundnode=0", "credentials=1", "writable=/tmp", "installed=none"]);
   const pkgSide = (side = true) => {
     const d = pkg();
@@ -557,7 +557,7 @@ describe("checkDockerSide: the bundle's parts fact", () => {
   };
 
   it("every part file in the cache: cached; a cold cache: download; nothing is downloaded or written", { tags: ["regression"] }, async () => {
-    const cacheRoot = join(dir("home-"), "claude-ui", "side");
+    const cacheRoot = join(dir("home-"), "agent-deck", "side");
     const cold = await check({ cacheRoot });
     expect(cold.facts.install).toEqual({ method: "bundle", parts: "download" });
     expect(existsSync(cacheRoot)).toBe(false);

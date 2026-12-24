@@ -1,6 +1,6 @@
 <script lang="ts">
   import FolderIcon from "@lucide/svelte/icons/folder";
-  import type { MachineEntry, MachineInfoResult } from "@claude-ui/protocol";
+  import type { MachineEntry, MachineInfoResult } from "@agent-deck/protocol";
   import type { Client } from "./machine-fs.types";
   import { cn } from "@web/lib/utils";
   import { ft } from "./i18n";

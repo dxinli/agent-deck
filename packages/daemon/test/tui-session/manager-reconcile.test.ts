@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
@@ -234,7 +234,7 @@ describe("start() reconcile", () => {
     expect(t.calls.some((c) => c.includes("pipe-pane"))).toBe(false);
   });
 
-  it("an orphan ccui_<uuid> is adopted with that id, its folder name, and is never killed", async () => {
+  it("an orphan adeck_<uuid> is adopted with that id, its folder name, and is never killed", async () => {
     const t = tmux({ sessions: [tmuxNameOf(ID), "work"] });
     const s = setup({ run: t.run });
     s.seed([]);

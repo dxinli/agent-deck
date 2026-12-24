@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ServerMessage } from "@agent-deck/protocol";
 import { createSecrets } from "../src/secrets.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
@@ -102,7 +102,7 @@ describe("worktree.create per Branch source", () => {
     const c = await client(await daemon({ root, repo }));
     expect(await c.request({ type: "worktree.create", cwd: repo, branch: "fix-login-u" })).toMatchObject({ result: { path: join(repo, ".claude", "worktrees", "fix-login-u"), branch: "fix-login-u" } });
     expect(await c.request({ type: "worktree.create", cwd: repo, branch: "feat/x" })).toMatchObject({ result: { path: join(repo, ".claude", "worktrees", "feat-x"), branch: "feat/x" } });
-    expect(git(repo, "config", "--get", "branch.feat/x.claudeUiCreated")).toBe("true");
+    expect(git(repo, "config", "--get", "branch.feat/x.agentDeckCreated")).toBe("true");
     expect(await c.request({ type: "worktree.create", cwd: repo, branch: "feat/x" })).toMatchObject({ code: "exists" });
     expect(await c.request({ type: "worktree.create", cwd: repo, branch: "-x" })).toMatchObject({ code: "bad_name" });
     expect(await c.request({ type: "worktree.create", cwd: repo, branch: 5 })).toMatchObject({ code: "bad_name" });

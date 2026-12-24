@@ -9,7 +9,7 @@
     TicketSummary,
     TicketUpdateAction,
     TrackerState,
-  } from "@claude-ui/protocol";
+  } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";

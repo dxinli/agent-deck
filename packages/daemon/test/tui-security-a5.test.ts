@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import { APP_CSP } from "../src/static.ts";
 import { createDaemon } from "../src/server.ts";
 import { createTuiManager } from "../src/tui-session/manager.ts";
@@ -169,7 +169,7 @@ describe("A5: command injection through tmux/shell arguments", () => {
     const run: TmuxRunner = async (argv) => (calls.push(argv), { status: 0, stdout: "", stderr: "" });
     const adapter = createTmuxAdapter({ socket: "/state/tmux.sock", configFile: "/conf/tmux.conf", run });
     const evil = "/repo/it's $(touch /tmp/x); `id`\n";
-    await adapter.newSession("ccui_x", evil, 80, 24, startCommand({ cwd: evil, claudeBin: "/bin/true", sessionId: "s" }));
+    await adapter.newSession("adeck_x", evil, 80, 24, startCommand({ cwd: evil, claudeBin: "/bin/true", sessionId: "s" }));
     const argv = calls[0]!;
     // One `new-session` word list; the cwd is its own element and the start command is one whole element.
     expect(argv).toContain(evil);

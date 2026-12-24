@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, click, key, q, render, settle, typeInto } from "./open-project-test-utils.svelte.ts";
 

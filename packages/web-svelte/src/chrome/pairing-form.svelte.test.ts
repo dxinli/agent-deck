@@ -41,7 +41,7 @@ it("a value that is not a pairing link or token shows an error and asks the daem
   expect(error()!.getAttribute("role")).toBe("alert");
   expect(input().getAttribute("aria-describedby")).toBe(error()!.id);
   expect(fetchMock).not.toHaveBeenCalled();
-  expect(localStorage.getItem("claude-ui.token")).toBeNull();
+  expect(localStorage.getItem("agent-deck.token")).toBeNull();
 });
 
 it("a token the daemon accepts (204) is stored and the page reloads; the token is sent only as a bearer header", async () => {
@@ -50,7 +50,7 @@ it("a token the daemon accepts (204) is stored and the page reloads; the token i
   paste(`https://box.tail1234.ts.net/#token=${TOKEN}`);
   await submit();
   expect(fetchMock).toHaveBeenCalledWith("/auth", { headers: { authorization: `Bearer ${TOKEN}` } });
-  expect(localStorage.getItem("claude-ui.token")).toBe(TOKEN);
+  expect(localStorage.getItem("agent-deck.token")).toBe(TOKEN);
   expect(reload).toHaveBeenCalledOnce();
   expect(input().value).toBe("");
 });
@@ -60,7 +60,7 @@ it("a token the daemon refuses (401) shows the message and stores nothing", asyn
   paste(TOKEN);
   await submit();
   expect(error()!.textContent).toContain("does not accept that token");
-  expect(localStorage.getItem("claude-ui.token")).toBeNull();
+  expect(localStorage.getItem("agent-deck.token")).toBeNull();
   expect(reload).not.toHaveBeenCalled();
 });
 
@@ -69,5 +69,5 @@ it("an unreachable daemon shows its own message", async () => {
   paste(TOKEN);
   await submit();
   expect(error()!.textContent).toBe("Cannot reach the daemon.");
-  expect(localStorage.getItem("claude-ui.token")).toBeNull();
+  expect(localStorage.getItem("agent-deck.token")).toBeNull();
 });

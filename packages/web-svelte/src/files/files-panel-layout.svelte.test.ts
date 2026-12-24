@@ -222,7 +222,7 @@ it("the beside tree column resizes with the drag handle and remembers its width"
   const sep = q("[data-testid=files-tree-resizer]")!;
   expect(sep.getAttribute("role")).toBe("separator");
   sep.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); await settle();
-  expect(Number(localStorage.getItem("claude-ui.filesTreeWidth"))).toBeGreaterThan(160);
+  expect(Number(localStorage.getItem("agent-deck.filesTreeWidth"))).toBeGreaterThan(160);
 });
 
 it("path header: the breadcrumb, then Pop out in the Files tab; Open in editor (not Pop out) in the dialog, only inside cwd; 44px below md", async () => {

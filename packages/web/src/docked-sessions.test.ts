@@ -24,9 +24,9 @@ it("saveDocked / loadDocked: stored per browser, the same object while the store
   saveDocked({ [A]: "side" });
   expect(loadDocked()).toEqual({ [A]: "side" });
   expect(loadDocked()).toBe(loadDocked());
-  expect(localStorage.getItem("claude-ui.dockedSessions")).toBe(JSON.stringify({ [A]: "side" }));
+  expect(localStorage.getItem("agent-deck.dockedSessions")).toBe(JSON.stringify({ [A]: "side" }));
   saveDocked({});
-  expect(localStorage.getItem("claude-ui.dockedSessions")).toBeNull();
+  expect(localStorage.getItem("agent-deck.dockedSessions")).toBeNull();
 });
 
 it("neighbourAfterDock: the strip tab right of the id, else left, else none; docked tabs are skipped", () => {

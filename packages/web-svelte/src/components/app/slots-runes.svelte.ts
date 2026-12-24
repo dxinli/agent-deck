@@ -1,5 +1,5 @@
 // Replaces useSendIcon, useThinkingPhrase (slots.tsx). Call at component init.
-import { phrasesFor } from "@claude-ui/protocol";
+import { phrasesFor } from "@agent-deck/protocol";
 import { SlotsContext } from "@/lib/context";
 import { locale } from "@/lib/runes/i18n.svelte";
 

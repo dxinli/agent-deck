@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { createProjectArea } from "../src/area-project.ts";
 import type { Respond } from "../src/dispatch.ts";
 import { cloneUrlError, parseProgress, runClone, type CloneRun } from "../src/project-clone.ts";

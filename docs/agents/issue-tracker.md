@@ -1,45 +1,41 @@
-# Issue tracker: GitHub
+# Issue tracker：GitHub
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+本仓库的 issue 和 spec 都在 GitHub Issues 里，所有操作都用 `gh` CLI。
 
-## Conventions
+## 约定
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
-- **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
-- **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
-- **Comment on an issue**: `gh issue comment <number> --body "..."`
-- **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: `gh issue close <number> --comment "..."`
+- **建 issue**：`gh issue create --title "..." --body "..."`。多行正文用 heredoc。
+- **读 issue**：`gh issue view <number> --comments`；用 `jq` 过滤评论，同时取 labels。
+- **列 issue**：`gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`，按需加 `--label` 和 `--state`。
+- **评论**：`gh issue comment <number> --body "..."`
+- **加/去标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`
+- **关闭**：`gh issue close <number> --comment "..."`
 
-The tracker is `dxinli/claude-code-ui` (the `origin` remote). There is no upstream remote any more (ADR-0011: the fork is independent, based on `main`). Pass `--repo dxinli/claude-code-ui` when in doubt; `gh repo set-default dxinli/claude-code-ui` pins it for this clone.
+tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（ADR-0011：fork 独立演进，以 `main` 为基准）。不确定时显式带 `--repo dxinli/agent-deck`；`gh repo set-default dxinli/agent-deck` 可以给这个 clone 固定默认值。
 
-## Pull requests as a triage surface
+## 把 PR 当需求入口？
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
+**不。**（如果将来要接收外部 PR 当 feature request，把这里改成 `yes`。）
 
-When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
+## Skill 说“发布到 issue tracker”时
 
-- **Read a PR**: `gh pr view <number> --comments` and `gh pr diff <number>` for the diff.
-- **List external PRs for triage**: `gh pr list --state open --json number,title,body,labels,author,authorAssociation,comments` then keep only `authorAssociation` of `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, or `NONE` (drop `OWNER`/`MEMBER`/`COLLABORATOR`).
-- **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
+建一个 GitHub issue。
 
-GitHub shares one number space across issues and PRs, so a bare `#42` may be either: resolve with `gh pr view 42` and fall back to `gh issue view 42`.
+## Skill 说“取相关 ticket”时
 
-## When a skill says "publish to the issue tracker"
+跑 `gh issue view <number> --comments`。
 
-Create a GitHub issue.
+## Wayfinding 操作
 
-## When a skill says "fetch the relevant ticket"
+给 `/wayfinder` 用：**map** 是一个带子 issue 的 issue。
 
-Run `gh issue view <number> --comments`.
+- **Map**：一个打了 `wayfinder:map` 标签的 issue，正文是 Notes / Decisions-so-far / Fog。`gh issue create --label wayfinder:map`。
+- **子 ticket**：用 GitHub sub-issue 挂在 map 下（`gh api` 的 sub-issues 端点）。没开 sub-issue 时把子 issue 放进 map 正文的 task list，并在子 issue 顶部写 `Part of #<map>`。标签 `wayfinder:<type>`（`research`/`prototype`/`grilling`/`task`）。被认领后 assign 给驱动它的人。
+- **阻塞**：用 GitHub 原生 issue dependencies（`gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`，`<blocker-db-id>` 是阻塞者的数字数据库 id，不是 `#number` 也不是 `node_id`）。`issue_dependencies_summary.blocked_by` 是还开着的阻塞数。用不了 dependencies 时，退回到子 issue 顶部的一行 `Blocked by: #<n>, #<n>`。所有阻塞都关了才算解除。
+- **找前沿**：列 map 下开着的子 issue，去掉有未闭阻塞的、有 assignee 的；map 顺序第一个就是。
+- **认领**：`gh issue edit <n> --add-assignee @me`，是会话的第一次写操作。
+- **解决**：`gh issue comment <n> --body "<答案>"` → `gh issue close <n>` → 在 map 的 Decisions-so-far 里追加一条指针。
 
-## Wayfinding operations
+## 本地 tracker（可选）
 
-Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
-
-- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
-- **Child ticket**: an issue linked to the map as a GitHub sub-issue (`gh api` on the sub-issues endpoint). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
-- **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). GitHub reports `issue_dependencies_summary.blocked_by` (open blockers only, the live gate). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
-- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
-- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+如果某个 Project 的 `docs/agents/issue-tracker.md` 写的是 `.scratch` 或 `local markdown`，daemon 会把它的 tracker 识别为本地：ticket 放在 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016）。

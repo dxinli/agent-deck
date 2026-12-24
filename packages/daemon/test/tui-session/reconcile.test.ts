@@ -4,7 +4,7 @@ import { decide, SEVEN_DAYS, tmuxNameOf, type PaneInfo } from "../../src/tui-ses
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
 
 // The startup reconcile decision table (plan section 2, rows 1-10) as a pure function: every registry row and every
-// ccui_* tmux session classified without fs or tmux. A wrong call loses a live session or leaves a dead tombstone.
+// adeck_* tmux session classified without fs or tmux. A wrong call loses a live session or leaves a dead tombstone.
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const CLAUDE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -60,8 +60,8 @@ describe("decide: a registry row against tmux reality", () => {
   });
 });
 
-describe("decide: a ccui_* tmux session against the registry", () => {
-  it("row 5: an orphan ccui_<uuid> is adopted with that id (a lost registry keeps M0's session ids)", () => {
+describe("decide: a adeck_* tmux session against the registry", () => {
+  it("row 5: an orphan adeck_<uuid> is adopted with that id (a lost registry keeps M0's session ids)", () => {
     const name = tmuxNameOf(ID);
     expect(decide([], live([name, pane({ cwd: "/repo/work tree" })]), { now: NOW })).toEqual([
       { kind: "adopt", sessionId: ID, cwd: "/repo/work tree", pane: pane({ cwd: "/repo/work tree" }) },
@@ -69,14 +69,14 @@ describe("decide: a ccui_* tmux session against the registry", () => {
   });
 
   it("row 5: an orphan with a non-UUID name gets a fresh Session ID", () => {
-    expect(decide([], live(["ccui_legacy", pane()]), { now: NOW, newId: () => "NEW" })).toEqual([{ kind: "adopt", sessionId: "NEW", cwd: "/repo", pane: pane() }]);
+    expect(decide([], live(["adeck_legacy", pane()]), { now: NOW, newId: () => "NEW" })).toEqual([{ kind: "adopt", sessionId: "NEW", cwd: "/repo", pane: pane() }]);
   });
 
   it("row 6: an orphan in a forbidden cwd is refused (killed)", () => {
     expect(decide([], live([tmuxNameOf(ID), pane({ cwd: "/etc" })]), { now: NOW, cwdOk: (cwd) => cwd === "/repo" })).toEqual([{ kind: "refuse", tmuxName: tmuxNameOf(ID), cwd: "/etc" }]);
   });
 
-  it("row 7: a non-ccui tmux session is never touched", () => {
+  it("row 7: a non-adeck tmux session is never touched", () => {
     expect(decide([], live(["work", pane()]), { now: NOW })).toEqual([]);
   });
 

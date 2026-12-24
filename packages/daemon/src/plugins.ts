@@ -11,7 +11,7 @@ import type {
   PluginUpdateFailure,
   PluginUpdateResult,
   ReloadResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import { ConfigError, type CliRunner } from "./config.ts";
 
 export type PluginsRequest = Extract<ClientMessage, { type: `plugins.${string}` | `marketplace.${string}` }>;

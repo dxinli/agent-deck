@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Event, Part } from "@claude-ui/protocol";
+import type { Event, Part } from "@agent-deck/protocol";
 import { createNotifier, createPush, FINISH_DELAY_MS, fitPayload, MAX_PAYLOAD_BYTES, osNotify, osNotifyCommand, type Run } from "../src/push.ts";
 
 // File modes are POSIX: on Windows chmod only sets the read-only flag.
@@ -370,7 +370,7 @@ describe("desktop notification", () => {
     const calls: [string, string[], object][] = [];
     const m = mk();
     await createPush({ ...m, notify: (p) => osNotify(p, "linux", fakeRun(calls)) }).send(pl);
-    expect(calls).toEqual([["notify-send", ["--app-name=claude-ui", "--", "My session", "Needs input · Bash: ls"], { timeout: 10_000, windowsHide: true }]]);
+    expect(calls).toEqual([["notify-send", ["--app-name=agent-deck", "--", "My session", "Needs input · Bash: ls"], { timeout: 10_000, windowsHide: true }]]);
     expect(m.send).not.toHaveBeenCalled();
     expect(calls[0]![2]).not.toHaveProperty("shell");
   });
@@ -409,7 +409,7 @@ describe("desktop notification", () => {
   });
 
   it("linux: text is literal argv after --", () => {
-    expect(osNotifyCommand({ title: "-x", body: evil }, "linux")).toEqual(["notify-send", ["--app-name=claude-ui", "--", "-x", evil]]);
+    expect(osNotifyCommand({ title: "-x", body: evil }, "linux")).toEqual(["notify-send", ["--app-name=agent-deck", "--", "-x", evil]]);
   });
 
   it("macOS: text is on run argv arguments after --, the script is constant", () => {
@@ -515,7 +515,7 @@ describe("notifier: worker notifications off (GH-387)", () => {
   };
 
   it("a keep-warm tick's turn end pushes no finished notification; the next real turn does", () => {
-    n.observe(ev({ type: "user_text", id: "k", text: "[claude-ui keep-warm] Nothing to do." } as Part, "c"));
+    n.observe(ev({ type: "user_text", id: "k", text: "[agent-deck keep-warm] Nothing to do." } as Part, "c"));
     n.observe(state("running", "c"));
     n.observe(ev({ type: "assistant_text", id: "a", text: "ok", streaming: false }, "c"));
     n.observe(ev({ type: "session_state", id: "session_state", state: "idle", keepWarm: true }, "c"));

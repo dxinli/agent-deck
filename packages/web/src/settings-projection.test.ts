@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { Settings, SettingsResult } from "@claude-ui/protocol";
+import type { Settings, SettingsResult } from "@agent-deck/protocol";
 import { applySettingsChanged, fromSettingsGet } from "./settings-projection.ts";
 
 const base = {

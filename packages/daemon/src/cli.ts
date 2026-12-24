@@ -1,14 +1,14 @@
 import { delimiter } from "node:path";
 import { parseArgs } from "node:util";
-import type { Settings } from "@claude-ui/protocol";
+import type { Settings } from "@agent-deck/protocol";
 
-export const HELP = `Usage: claude-ui [options]
-       claude-ui update    install the latest version; the next start runs it
-       claude-ui <command> [command options]    talk to the running daemon on this machine
+export const HELP = `Usage: agent-deck [options]
+       agent-deck update    install the latest version; the next start runs it
+       agent-deck <command> [command options]    talk to the running daemon on this machine
 
 Commands:
   status                       daemon up, version, port, session counts
-  open [sessionId|path] [--print]   open claude-ui, one session, a file (outside --roots it asks for a
+  open [sessionId|path] [--print]   open agent-deck, one session, a file (outside --roots it asks for a
                                read-only confirm in the browser) or a folder (asks to add it as a project);
                                --print prints the link (without an argument the link holds the token)
   sessions, ls                 list sessions [--project <dir>] [--state <state>] [--archived]
@@ -17,31 +17,31 @@ Commands:
                                enable it when it needs no approval; an addon with capabilities waits for approval
                                in the Addons dialog
 Command options: --json (machine output), --port <n> (default: daemon.json of the running daemon, PORT, 4280),
-  --token-file <path> (default: CLAUDE_UI_TOKEN_FILE, <config dir>/token). Exit codes: 0 ok, 1 daemon
+  --token-file <path> (default: AGENT_DECK_TOKEN_FILE, <config dir>/token). Exit codes: 0 ok, 1 daemon
   error, 2 usage, 3 daemon not running or no token.
 
 Options (a flag overrides its environment variable, which overrides Settings › Launcher):
   --port <n>          port                                   (PORT, default 4280)
   --roots <paths>     allowlisted directories, separated like PATH
-                                                             (CLAUDE_UI_ROOTS, default: home directory)
+                                                             (AGENT_DECK_ROOTS, default: home directory)
   --hostname <name>   HTTPS name of a private VPN proxy, e.g. tailscale serve
-                                                             (CLAUDE_UI_HOSTNAME)
+                                                             (AGENT_DECK_HOSTNAME)
   --tailscale         serve on your tailnet with tailscale serve and print its https link
-                                                             (CLAUDE_UI_TAILSCALE=1)
+                                                             (AGENT_DECK_TAILSCALE=1)
   --lan               also listen on the local network, plain HTTP: the token is
                       readable on the network; no browser push, Copy or app install
-                                                             (CLAUDE_UI_LAN=1)
-  --no-update-check   do not check npm for a newer version   (CLAUDE_UI_UPDATE_CHECK=0)
+                                                             (AGENT_DECK_LAN=1)
+  --no-update-check   do not check npm for a newer version   (AGENT_DECK_UPDATE_CHECK=0)
   --no-os-notify      no desktop notification on this machine when no browser
-                      is subscribed to push                  (CLAUDE_UI_OS_NOTIFY=0)
+                      is subscribed to push                  (AGENT_DECK_OS_NOTIFY=0)
   --no-open           do not open the web UI in this machine's browser at start
-                                                             (CLAUDE_UI_OPEN=0)
+                                                             (AGENT_DECK_OPEN=0)
   -v, --version       print the version
   -h, --help          print this help
 `;
 
 /** Printed under a usage error; the full HELP is for `--help`. */
-export const USAGE_HINT = "Usage: claude-ui [options] | claude-ui update | claude-ui status|open|sessions|projects|addon dev <path> [options]\nRun claude-ui --help for the options.";
+export const USAGE_HINT = "Usage: agent-deck [options] | agent-deck update | agent-deck status|open|sessions|projects|addon dev <path> [options]\nRun agent-deck --help for the options.";
 
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
@@ -99,7 +99,7 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   const cmd = word === undefined ? undefined : CLIENT_CMDS[word];
   if (word !== undefined && word !== "update" && !cmd) return { kind: "error", message: RESERVED.includes(word) ? `'${word}' is not implemented yet` : `unknown command '${word}'` };
   if (cmd) {
-    if (cmd === "addon" && (positionals[1] !== "dev" || positionals[2] === undefined)) return { kind: "error", message: "usage: claude-ui addon dev <path>" };
+    if (cmd === "addon" && (positionals[1] !== "dev" || positionals[2] === undefined)) return { kind: "error", message: "usage: agent-deck addon dev <path>" };
     const extra = positionals.slice(cmd === "open" ? 2 : cmd === "addon" ? 3 : 1);
     if (extra.length) return { kind: "error", message: `unexpected argument '${extra[0]}'` };
     const bad = ["print", "project", "state", "archived"].find((f) => (values as Record<string, unknown>)[f] !== undefined && !CLIENT_FLAGS[cmd].includes(f));
@@ -129,31 +129,31 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   const rawPort = values.port ?? env.PORT ?? String(saved?.port ?? 4280);
   const port = Number(rawPort);
   if (!/^\d+$/.test(rawPort) || port > 65535) return { kind: "error", message: `invalid port: ${rawPort}` };
-  const hostname = values.hostname ?? env.CLAUDE_UI_HOSTNAME;
-  const explicitTailscale = values.tailscale ?? (env.CLAUDE_UI_TAILSCALE !== undefined ? env.CLAUDE_UI_TAILSCALE === "1" : undefined);
-  if (explicitTailscale && hostname) return { kind: "error", message: "--tailscale sets the hostname itself; drop --hostname / CLAUDE_UI_HOSTNAME" };
+  const hostname = values.hostname ?? env.AGENT_DECK_HOSTNAME;
+  const explicitTailscale = values.tailscale ?? (env.AGENT_DECK_TAILSCALE !== undefined ? env.AGENT_DECK_TAILSCALE === "1" : undefined);
+  if (explicitTailscale && hostname) return { kind: "error", message: "--tailscale sets the hostname itself; drop --hostname / AGENT_DECK_HOSTNAME" };
   const tailscale = explicitTailscale ?? (!hostname && saved?.tailscale === true);
-  const rawIdle = env.CLAUDE_UI_IDLE_CLOSE_MINUTES ?? "10";
-  if (!/^\d+$/.test(rawIdle)) return { kind: "error", message: `invalid CLAUDE_UI_IDLE_CLOSE_MINUTES: ${rawIdle}` };
-  const rawRelease = env.CLAUDE_UI_IDLE_RELEASE_MINUTES ?? "10";
-  if (!/^\d+$/.test(rawRelease)) return { kind: "error", message: `invalid CLAUDE_UI_IDLE_RELEASE_MINUTES: ${rawRelease}` };
+  const rawIdle = env.AGENT_DECK_IDLE_CLOSE_MINUTES ?? "10";
+  if (!/^\d+$/.test(rawIdle)) return { kind: "error", message: `invalid AGENT_DECK_IDLE_CLOSE_MINUTES: ${rawIdle}` };
+  const rawRelease = env.AGENT_DECK_IDLE_RELEASE_MINUTES ?? "10";
+  if (!/^\d+$/.test(rawRelease)) return { kind: "error", message: `invalid AGENT_DECK_IDLE_RELEASE_MINUTES: ${rawRelease}` };
   return {
     kind: "run",
     port,
-    roots: values.roots ?? env.CLAUDE_UI_ROOTS ? (values.roots ?? env.CLAUDE_UI_ROOTS)!.split(delimiter).filter(Boolean) : saved?.roots.length ? saved.roots : home.split(delimiter).filter(Boolean),
+    roots: values.roots ?? env.AGENT_DECK_ROOTS ? (values.roots ?? env.AGENT_DECK_ROOTS)!.split(delimiter).filter(Boolean) : saved?.roots.length ? saved.roots : home.split(delimiter).filter(Boolean),
     hostname,
-    lan: values.lan ?? (env.CLAUDE_UI_LAN !== undefined ? env.CLAUDE_UI_LAN === "1" : saved?.lan ?? false),
+    lan: values.lan ?? (env.AGENT_DECK_LAN !== undefined ? env.AGENT_DECK_LAN === "1" : saved?.lan ?? false),
     ...(tailscale && { tailscale: true as const }),
     idleCloseMinutes: Number(rawIdle),
     idleReleaseMinutes: Number(rawRelease),
-    ...(off(values["no-update-check"], env.CLAUDE_UI_UPDATE_CHECK, saved?.updateCheck) && { updateCheck: false as const }),
-    ...(off(values["no-os-notify"], env.CLAUDE_UI_OS_NOTIFY, saved?.osNotify) && { osNotify: false as const }),
-    ...(off(values["no-open"], env.CLAUDE_UI_OPEN, saved?.open) && { open: false as const }),
+    ...(off(values["no-update-check"], env.AGENT_DECK_UPDATE_CHECK, saved?.updateCheck) && { updateCheck: false as const }),
+    ...(off(values["no-os-notify"], env.AGENT_DECK_OS_NOTIFY, saved?.osNotify) && { osNotify: false as const }),
+    ...(off(values["no-open"], env.AGENT_DECK_OPEN, saved?.open) && { open: false as const }),
   };
 }
 
 /** Set by the launcher on a start after an update restart (exit 75): the browser from the first start reconnects by itself. */
-export const RESTARTED_ENV = "CLAUDE_UI_RESTARTED";
+export const RESTARTED_ENV = "AGENT_DECK_RESTARTED";
 
 /**
  * Whether a daemon start opens the web UI in this machine's browser: not after an update restart, not over SSH (the browser

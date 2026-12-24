@@ -7,7 +7,7 @@
   import SearchIcon from "@lucide/svelte/icons/search";
   import XIcon from "@lucide/svelte/icons/x";
   import { onMount, untrack } from "svelte";
-  import type { FsGrepResult, FsReplaceResult, GrepLine, MachineInfoResult } from "@claude-ui/protocol";
+  import type { FsGrepResult, FsReplaceResult, GrepLine, MachineInfoResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { lineSegments, skippedRows } from "@web/find-in-files.ts";
   import type { Key } from "@web/i18n.ts";

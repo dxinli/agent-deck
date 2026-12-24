@@ -1,5 +1,5 @@
 // Pure helpers and class strings of sidebar.tsx for Svelte.
-import type { SessionState } from "@claude-ui/protocol";
+import type { SessionState } from "@agent-deck/protocol";
 import { t } from "@web/i18n.ts";
 import type { ParsedQuery } from "@web/session-filters.ts";
 import { projectIs, stateName } from "@web/sessions.ts";

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
-import type { SessionListItem, Worktree, WorktreeStatusResult } from "@claude-ui/protocol";
+import type { SessionListItem, Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
 import CleanupDialog from "./cleanup-dialog.svelte";

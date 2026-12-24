@@ -1,15 +1,11 @@
-# Triage Labels
+# Triage 标签
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+5 个规范标签（与 `packages/daemon/src/work-tracker.ts` 里的 `TRIAGE_ROLES` 一致）：
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
-
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
-
-Edit the right-hand column to match whatever vocabulary you actually use.
+| 标签 | 含义 |
+|---|---|
+| `needs-triage` | 维护者需要评估这个 issue |
+| `needs-info` | 等报告者补充信息 |
+| `ready-for-agent` | 已经写清楚，可以交给 agent 做 |
+| `ready-for-human` | 需要人来处理 |
+| `wontfix` | 不会处理 |

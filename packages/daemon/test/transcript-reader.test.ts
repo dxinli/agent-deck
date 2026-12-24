@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAdapter } from "@claude-ui/protocol";
+import { createAdapter } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   clearTranscriptReaderCache,

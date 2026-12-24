@@ -1,5 +1,5 @@
 // Annotate (GH-564): per-line entries of a git blame, pure (the CodeMirror gutter is blame-gutter.ts).
-import type { GitBlame } from "@claude-ui/protocol";
+import type { GitBlame } from "@agent-deck/protocol";
 import { dateFormat, t } from "./i18n.ts";
 
 /** One line of the gutter. `label`: text shown at the first line of a run of one commit, empty on the others. `hash`: null = not committed. */

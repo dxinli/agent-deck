@@ -60,7 +60,7 @@ describe("language choice", () => {
     setLocalePref("vi");
     expect(getLocale()).toBe("vi");
     expect(document.documentElement.lang).toBe("vi");
-    expect(localStorage.getItem("claude-ui.locale")).toBe("vi");
+    expect(localStorage.getItem("agent-deck.locale")).toBe("vi");
     setLocalePref("system");
     expect(getLocale()).toBe("en");
     expect(document.documentElement.lang).toBe("en");

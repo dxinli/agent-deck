@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { GitDiff, GitStatus, Part } from "@claude-ui/protocol";
+import type { GitDiff, GitStatus, Part } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import { saveDiffMode, sessionDiffChoice } from "@web/diff-mode.ts";
 import { forgetRemoteOps } from "@web/git-remote-ops.ts";
@@ -115,7 +115,7 @@ it("desktop defaults to split; the unified/split choice is kept per browser acro
 
 it("below md: an accordion of the files, each diff unified under its row; Expand all / Collapse all; no filter", async () => {
   narrow = true;
-  localStorage.setItem("claude-ui.diffStyle", "split");
+  localStorage.setItem("agent-deck.diffStyle", "split");
   const client = fakeClient({ "/p/src/u.js": "n\n", "/p/README.md": "a = 2\n" });
   const write: Part = { type: "tool_call", id: "w1", toolUseId: "w1", tool: "Write", input: { file_path: "/p/src/u.js", content: "n\n" }, status: "done" };
   const created: Part = { type: "tool_result", id: "w1:result", toolUseId: "w1", output: "ok", isError: false, original: null };
@@ -147,7 +147,7 @@ it("wide: single-child folders compact into one row; the list view shows files b
   expect(q("changes-list-view")!.getAttribute("aria-label")).toBe("View as list");
   await click(q("changes-list-view"));
   expect(list()).toEqual(["8px|a/b/c/x.ts", "8px|a/b/c/y.ts", "8px|z.md"]);
-  expect(localStorage.getItem("claude-ui.changesListView")).toBe("list");
+  expect(localStorage.getItem("agent-deck.changesListView")).toBe("list");
   await show(client, parts);
   expect(q("changes-list-view")!.getAttribute("aria-pressed")).toBe("true");
   expect(list()).toHaveLength(3);

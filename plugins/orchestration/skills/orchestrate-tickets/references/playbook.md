@@ -108,7 +108,7 @@ Then the coordinator:
 
 ## Example profiles
 
-claude-ui (playbook in the repo, `.claude/skills/implement-issue/SKILL.md`):
+agent-deck (playbook in the repo, `.claude/skills/implement-issue/SKILL.md`):
 
 ```
 tracker: github-issues   states: started → —, implemented → —, in-review → —

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { FsEntry } from "@claude-ui/protocol";
+import type { FsEntry } from "@agent-deck/protocol";
 import { browse, matchFolders } from "./folders.ts";
 
 const roots = ["/home/u", "/srv"];

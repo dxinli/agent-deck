@@ -6,7 +6,7 @@ import type { ChildProcess } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { ROUTES } from "./side-routes.ts";
-import { PERF_CLIENT_MARKS, newHistogram, percentile, record, summarize, type Histogram, type PerfDaemon, type PerfSpanName, type PerfWorst } from "@claude-ui/protocol";
+import { PERF_CLIENT_MARKS, newHistogram, percentile, record, summarize, type Histogram, type PerfDaemon, type PerfSpanName, type PerfWorst } from "@agent-deck/protocol";
 
 /** Every ClientMessage type, from the routing table (side-routes.ts); any other request type is counted as "other". */
 export const KNOWN_TYPES: ReadonlySet<string> = new Set(Object.keys(ROUTES));

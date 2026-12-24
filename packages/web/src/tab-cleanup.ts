@@ -1,5 +1,5 @@
 // Clean up tabs (GH-378): rule-based bulk close over tab + session facts. Pure; App builds the facts.
-import type { SessionState } from "@claude-ui/protocol";
+import type { SessionState } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { NEW_TAB } from "./tabs.ts";
 
@@ -45,7 +45,7 @@ export type TabFacts = {
   transcript: boolean;
   /** Queued prompts or a scheduled continue: counts as running. */
   busy: boolean;
-  /** claude-ui.tab-used stamp (ms); undefined = never stamped. */
+  /** agent-deck.tab-used stamp (ms); undefined = never stamped. */
   lastUsed?: number;
 };
 /** `shown`: tabs on screen besides the active one (the other split, GH-356): kept like the active tab. */
@@ -110,7 +110,7 @@ export function autoCloseTargets(facts: TabFacts[], c: CleanupContext, after: Au
 /** True when a run is due: never ran, or last run ≥ AUTO_CLOSE_EVERY_MS ago. */
 export const autoCloseDue = (now: number, lastRun: number | undefined) => lastRun === undefined || now - lastRun >= AUTO_CLOSE_EVERY_MS;
 
-const KEY = "claude-ui.tabAutoClose";
+const KEY = "agent-deck.tabAutoClose";
 export function loadAutoClose(): AutoClose {
   try {
     const v = localStorage.getItem(KEY);

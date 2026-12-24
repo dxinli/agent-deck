@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ContextUsage, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@claude-ui/protocol";
-  import { tuiTerminalId } from "@claude-ui/protocol";
+  import type { ContextUsage, PermissionCard, SessionInfo, TuiAttachResult, TuiContextResult, TuiImageResult } from "@agent-deck/protocol";
+  import { tuiTerminalId } from "@agent-deck/protocol";
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ConnectionStatus } from "@web/client.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
@@ -49,7 +49,7 @@
   let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   const isPhone = phone();
-  /** A terminal CLI outside claude-ui runs this conversation: no attachable PTY here, only the read-only transcript. */
+  /** A terminal CLI outside agent-deck runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
   const continueSupported = $derived(s.capabilities?.continueInTui?.supported !== false);
   /** The header's `...` menu: lifecycle only (the surface hides Rename and Copy session ID). A live `tui.state` wins over
@@ -277,7 +277,7 @@
 
 {#if !external && exited}
   <!-- A closed session is a state of the tab, not a dead tab: the last screen stays readable and Resume is one explicit
-       click away (the same lifecycle action as the header's `...` menu, ADR 0017). -->
+       click away (the same lifecycle action as the header's `...` menu). -->
   <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-closed-bar">
     <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-closed-notice">{t("tui.closed")}</p>
     {@render actionButton(t("sidebar.action.restart"), "restart", "tui-resume")}
@@ -287,7 +287,7 @@
 {#if external}
   <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-external">
     {#if exited && continueSupported}
-      <!-- The outside terminal has exited: the conversation is free, so Continue in TUI adopts it into a claude-ui TUI
+      <!-- The outside terminal has exited: the conversation is free, so Continue in TUI adopts it into a agent-deck TUI
            Session (an external row has no record to restart; this is the same action as the sidebar menu's). -->
       <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-external-exited">
         <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-external-exited-notice">{t("tui.externalExited")}</p>

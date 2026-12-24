@@ -5,7 +5,7 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import { untrack } from "svelte";
-  import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@claude-ui/protocol";
+  import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { baseName } from "@web/paths.ts";

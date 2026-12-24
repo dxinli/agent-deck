@@ -3,7 +3,7 @@
 // App wiring of the guided tour (docs/spec.md "First-use guide"), with a fake daemon connection.
 import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { setFreshBrowser, GUIDE_KEY } from "@web/guide.ts";
 import { adapt, STEPS, type GuideStep } from "@web/guide-steps.ts";
@@ -97,7 +97,7 @@ describe("first use", () => {
   it("a fresh browser on a daemon with no projects gets the welcome card; Start tour moves on to the Add project step and Back returns; Ctrl+K opens no palette while the tour shows, and the app is inert", async () => {
     setFreshBrowser(true);
     await mount();
-    expect(tour()?.textContent).toContain("Welcome to Claude UI");
+    expect(tour()?.textContent).toContain("Welcome to Agent Deck");
     expect(tour()!.textContent).toContain("Step 1 of 6");
     expect(saved()).toMatchObject({ origin: "new", basics: "pending", session: "pending" });
     [...tour()!.querySelectorAll("button")].find((b) => b.textContent === "Start tour")!.click(); await settle();
@@ -111,7 +111,7 @@ describe("first use", () => {
   });
 
   it("a browser that has used the app (not fresh) gets no tour and is marked existing", async () => {
-    localStorage.setItem("claude-ui.tabs", "[]");
+    localStorage.setItem("agent-deck.tabs", "[]");
     await mount();
     expect(tour()).toBeNull();
     expect(saved()).toEqual({ v: 1, origin: "existing", basics: "offered", session: "offered" });
@@ -326,7 +326,7 @@ describe("keys follow the user's keymap", () => {
 
 describe("a tour that ends where nothing was focused", () => {
   it("palette Show guide with no session: the control the palette was opened from has the focus after Esc (the tour's own return)", async () => {
-    localStorage.setItem("claude-ui.tabs", "[]");
+    localStorage.setItem("agent-deck.tabs", "[]");
     await mount();
     const from = document.querySelector<HTMLElement>('[data-testid="tab-new"]')!;
     Object.defineProperty(from, "getClientRects", { value: () => [{}] });
@@ -344,7 +344,7 @@ describe("a tour that ends where nothing was focused", () => {
 
 describe("a palette-started tour that ends with nothing to return to", () => {
   it("opened with nothing focused and no session shown: Esc lands on the New session button, not on the page", async () => {
-    localStorage.setItem("claude-ui.tabs", "[]");
+    localStorage.setItem("agent-deck.tabs", "[]");
     await mount();
     const plus = document.querySelector<HTMLElement>('[data-testid="tab-new"]')!;
     Object.defineProperty(plus, "getClientRects", { value: () => [{}] });

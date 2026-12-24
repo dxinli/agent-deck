@@ -1,6 +1,6 @@
 // Pure side helpers (no React, no JSX); sides.tsx re-exports them.
-import { LOCAL_SIDE, type DockerState, type SideInfo } from "@claude-ui/protocol";
-import type { Label } from "@claude-ui/protocol";
+import { LOCAL_SIDE, type DockerState, type SideInfo } from "@agent-deck/protocol";
+import type { Label } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** The side lookups of a session list: `sides` absent or only local = one side. */
@@ -46,7 +46,7 @@ export function sideStatus(side: SideInfo | undefined): SideStatus | undefined {
   if (side.state === "ready") return side.updatePending ? { text: t("side.updatePending") } : undefined;
   if (side.state === "starting") return { text: t("side.starting") };
   if (side.state === "reconnecting") return { text: t("side.reconnecting") };
-  // The Hub there cannot work with this one (ADR 0009): both versions; Update only when the one there is older.
+  // The Hub there cannot work with this one (ADR 0023): both versions; Update only when the one there is older.
   if (side.state === "error" && side.mismatch) return { text: t(side.mismatch.remoteOlder ? "side.mismatch" : "side.mismatchNewer", { remote: side.mismatch.remote, local: side.mismatch.local }), ...(side.mismatch.remoteOlder && { action: "updateRemote" as const }) };
   if (side.state === "error") return { ...sideMessage(side.message ?? t("side.couldNotStart")), action: "retry" };
   // The Hub there ended (Grace period) (Grace period): off with the way back, until the next start.
@@ -60,9 +60,9 @@ export const sideTitle = (s: SideInfo, names: Record<string, Label>) => (Object.
 /** The daemon's own side is Windows: drive-letter paths are local, POSIX paths belong to another side. */
 export const localIsWindows = (sides: SideInfo[]) => sides.find((s) => s.id === LOCAL_SIDE)?.label === "Windows";
 
-export { fromMnt, fromWslUnc } from "@claude-ui/protocol";
+export { fromMnt, fromWslUnc } from "@agent-deck/protocol";
 
-const SIDE_KEY = "claude-ui.side";
+const SIDE_KEY = "agent-deck.side";
 export const loadSide = () => {
   try {
     return localStorage.getItem(SIDE_KEY) ?? undefined;

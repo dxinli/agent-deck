@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TicketDetail, TicketSummary, TrackerState } from "@claude-ui/protocol";
+import type { TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
 import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;

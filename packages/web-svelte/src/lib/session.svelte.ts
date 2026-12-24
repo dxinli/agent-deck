@@ -1,4 +1,4 @@
-import type { Event } from "@claude-ui/protocol";
+import type { Event } from "@agent-deck/protocol";
 import { SvelteMap } from "svelte/reactivity";
 import { applyEvent, emptySession, timeline, type SessionView, type TimelineItem } from "@web/store.ts";
 

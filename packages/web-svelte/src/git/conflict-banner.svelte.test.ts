@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
-import type { GitOperation } from "@claude-ui/protocol";
+import type { GitOperation } from "@agent-deck/protocol";
 import type { connect } from "@web/client.ts";
 import { forgetRemoteOps, remoteOpOf } from "@web/git-remote-ops.ts";
 import ConflictBanner from "./conflict-banner.svelte";

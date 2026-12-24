@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, expect, it, vi } from "vitest";
-import type { Label } from "@claude-ui/protocol";
+import type { Label } from "@agent-deck/protocol";
 import LabelDialog from "./label-dialog.svelte";
 import { q, render, settle, typeInto } from "./settings-test-utils.svelte";
 

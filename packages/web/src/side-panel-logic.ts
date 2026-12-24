@@ -1,5 +1,5 @@
 // The text and decisions of the side panel (pure; shared by the React and Svelte components).
-import { NODE_MIN, NODE_MIN_MAJOR, type SideCheck, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { NODE_MIN, NODE_MIN_MAJOR, type SideCheck, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** What a button asks `side.start` for: a setup mode, or "plain" (a hub without side.check: no setup field). */

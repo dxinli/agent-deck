@@ -4,7 +4,7 @@
 //   node scripts/release-local.mjs --no-bump       keep the current version
 //   node scripts/release-local.mjs --no-install    only bump/build/pack (the tarball stays in the temp folder)
 //   node scripts/release-local.mjs --keep-tarball  keep the tarball after a successful global install
-// The version lives in packages/claude-ui/package.json and the workspace entry in package-lock.json; nothing is committed.
+// The version lives in packages/agent-deck/package.json and the workspace entry in package-lock.json; nothing is committed.
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const pkgDir = join(root, "packages", "claude-ui");
+const pkgDir = join(root, "packages", "agent-deck");
 const pkgFile = join(pkgDir, "package.json");
 const lockFile = join(root, "package-lock.json");
 const BUMP_KINDS = new Set(["patch", "minor", "major"]);
@@ -44,7 +44,7 @@ const parseArgs = (argv) => {
 
 const bumpVersion = (version, kind) => {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version);
-  if (!m) fail(`unsupported version '${version}' in packages/claude-ui/package.json`);
+  if (!m) fail(`unsupported version '${version}' in packages/agent-deck/package.json`);
   let major = Number(m[1]);
   let minor = Number(m[2]);
   let patch = Number(m[3]);
@@ -86,8 +86,8 @@ const main = () => {
     pkg.version = next;
     writeJson(pkgFile, pkg);
     const lock = JSON.parse(readFileSync(lockFile, "utf8"));
-    const workspace = lock.packages?.["packages/claude-ui"];
-    if (!workspace) fail("package-lock.json has no packages/claude-ui entry");
+    const workspace = lock.packages?.["packages/agent-deck"];
+    if (!workspace) fail("package-lock.json has no packages/agent-deck entry");
     workspace.version = next;
     writeJson(lockFile, lock);
     console.log(`== version ${current} -> ${next}`);
@@ -96,7 +96,7 @@ const main = () => {
   }
 
   console.log("== build");
-  run(["run", "build", "-w", "claude-code-ui"]);
+  run(["run", "build", "-w", "agent-deck"]);
 
   console.log(`== pack to ${tmpdir()}`);
   const packed = JSON.parse(run(["pack", "--ignore-scripts", "--pack-destination", tmpdir(), "--json"], { cwd: pkgDir, capture: true }));
@@ -108,10 +108,10 @@ const main = () => {
   if (install) {
     console.log(`== npm install -g ${tarball}`);
     run(["install", "-g", "--no-audit", "--no-fund", "--prefer-offline", tarball]);
-    if (keepTarball) console.log(`\ninstalled claude-code-ui ${pkg.version} globally; tarball kept at ${tarball}`);
+    if (keepTarball) console.log(`\ninstalled agent-deck ${pkg.version} globally; tarball kept at ${tarball}`);
     else {
       rmSync(tarball, { force: true });
-      console.log(`\ninstalled claude-code-ui ${pkg.version} globally; removed ${tarball}`);
+      console.log(`\ninstalled agent-deck ${pkg.version} globally; removed ${tarball}`);
     }
   } else {
     console.log(`\nskipped global install (--no-install); tarball kept at ${tarball}`);

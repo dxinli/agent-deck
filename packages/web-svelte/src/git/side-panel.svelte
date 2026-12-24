@@ -7,7 +7,7 @@
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
   import MinusIcon from "@lucide/svelte/icons/minus";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import type { SideInfo } from "@claude-ui/protocol";
+  import type { SideInfo } from "@agent-deck/protocol";
   import { splitMessage } from "@web/side-info.ts";
   import { actionOf, fixText, phaseText, rowsOf, verdictText, type PanelState, type RunMode } from "@web/side-panel-logic.ts";
   import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@
     state: PanelState;
     onRun: (mode: RunMode) => void;
     onCheck: () => void;
-    /** `side.updateRemote`: the Hub there is older and cannot work with this one (ADR 0009). */
+    /** `side.updateRemote`: the Hub there is older and cannot work with this one (ADR 0023). */
     onUpdateRemote?: () => void;
   };
   let { side, state: panel, onRun, onCheck, onUpdateRemote }: Props = $props();

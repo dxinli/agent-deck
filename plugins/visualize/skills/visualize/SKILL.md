@@ -4,10 +4,10 @@ description: Draw a ```visualize fence beside the text whenever the reply covers
 ---
 # visualize
 
-One ```` ```visualize ```` fence per visual. claude-ui draws it inline in a sandboxed frame.
+One ```` ```visualize ```` fence per visual. agent-deck draws it inline in a sandboxed frame.
 
 How:
-1. Write the visual as a self-contained HTML fragment (no `<html>` wrapper) with the Write tool to `visualize/<short-name>.html` inside the claude-ui uploads folder: the additional working directory whose path ends in `/uploads/<session id>`.
+1. Write the visual as a self-contained HTML fragment (no `<html>` wrapper) with the Write tool to `visualize/<short-name>.html` inside the agent-deck uploads folder: the additional working directory whose path ends in `/uploads/<session id>`.
 2. In the reply, put only that file's absolute path in the fence:
 
 ```visualize
@@ -79,7 +79,7 @@ With components:
 
 # Images
 
-Every image the reply points the user at — a screenshot you took, a before/after shot, a generated chart, a picture in the repo — goes in as Markdown `![alt](path)`, one per line, with its absolute path or a path relative to the session folder. claude-ui draws it inline, loaded from the session's machine, local or SSH side.
+Every image the reply points the user at — a screenshot you took, a before/after shot, a generated chart, a picture in the repo — goes in as Markdown `![alt](path)`, one per line, with its absolute path or a path relative to the session folder. agent-deck draws it inline, loaded from the session's machine, local or SSH side.
 
 - A path in backticks or plain text draws nothing: the user sees a file name, not the picture. Never write "Screenshot: `/tmp/x/after.png`" or a list of `.png` names; write `![after](/tmp/x/after.png)`.
 - Several shots: one `![...](...)` each, with a short alt text naming what it shows (`![dark mode](...)`, `![phone 390px](...)`).

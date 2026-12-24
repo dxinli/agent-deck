@@ -19,7 +19,7 @@ const dir = (p: string) => {
 afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
 const hasTools = process.platform !== "win32" && ["sh", "tar", "gzip"].every((t) => spawnSync(t, ["--version"]).status !== null);
 
-const probeOut = (arch: string, libc = "glibc", foundnode?: string) => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1", ...(foundnode ? ["foundnode=" + foundnode] : [])].map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+const probeOut = (arch: string, libc = "glibc", foundnode?: string) => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1", ...(foundnode ? ["foundnode=" + foundnode] : [])].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
 const sha = (b: string) => createHash("sha256").update(b).digest("hex");
 const sideBuildPkg = (withSide = true) => {
   const d = dir("wsl-pkg-");
@@ -35,8 +35,8 @@ const offline = (async () => {
   throw new TypeError("fetch failed");
 }) as unknown as typeof fetch;
 
-// Named like the real cache: pruneCache only touches claude-ui's side cache.
-const sideRoot = () => join(dir("wsl-home-"), "claude-ui", "side");
+// Named like the real cache: pruneCache only touches agent-deck's side cache.
+const sideRoot = () => join(dir("wsl-home-"), "agent-deck", "side");
 
 describe("prepareWslSide", () => {
   function go(o: { foundnode?: string; seen?: unknown[]; arch?: string; libc?: string; fetch?: typeof fetch; cacheRoot?: string; withSide?: boolean; setup?: "never" | "needed" | "force" }) {
@@ -177,15 +177,15 @@ describe("setupScript for a WSL distro: bundle, npm fallback, never", () => {
       // Only the install's own temp and old folders are removed: nothing under the part folder.
       for (const l of s.split("\n").filter((l) => /\brm\b/.test(l))) expect(l, l).not.toMatch(/\$pd|\$sd/);
       expect(s).toContain('exec "$dir/node/bin/node" "$cli" side --attach --start');
-      expect(s).toContain("CLAUDE_UI_PHASE %s\\n' installing");
-      expect(s).toContain("CLAUDE_UI_PHASE %s\\n' starting");
+      expect(s).toContain("AGENT_DECK_PHASE %s\\n' installing");
+      expect(s).toContain("AGENT_DECK_PHASE %s\\n' starting");
       expect(s).not.toContain("not_logged_in");
     }
   });
 
-  it("the fast path: an install with an equal parts.id and a working Node.js is hard-linked, claude-ui excepted; written before the swap", () => {
+  it("the fast path: an install with an equal parts.id and a working Node.js is hard-linked, agent-deck excepted; written before the swap", () => {
     const s = setupScript("C:\\pkg", "1.0.0-1", "wsl", "needed", bundle);
-    for (const part of ['"$d/parts.id"', "cp -al", '"${m##*/}" = claude-code-ui', '"$d/node/bin/node" --version', 'printf \'%s\\n\' "$id" > "$new/parts.id"']) expect(s).toContain(part);
+    for (const part of ['"$d/parts.id"', "cp -al", '"${m##*/}" = agent-deck', '"$d/node/bin/node" --version', 'printf \'%s\\n\' "$id" > "$new/parts.id"']) expect(s).toContain(part);
     expect(s.indexOf('> "$new/parts.id"')).toBeLessThan(s.indexOf('mv "$new" "$dir"'));
     expect(s).toContain('if [ ! -f "$cli" ] || [ ! -x "$dir/node/bin/node" ]; then');
     // force installs again from the parts: the install of the same key is no source.
@@ -209,7 +209,7 @@ describe("setupScript for a WSL distro: bundle, npm fallback, never", () => {
 });
 
 describe("checkWslSide: the install method follows the distro's target and this build", () => {
-  const lines = (l: string[]) => l.map((x) => `CLAUDE_UI_CHECK ${x}`).join("\n");
+  const lines = (l: string[]) => l.map((x) => `AGENT_DECK_CHECK ${x}`).join("\n");
   const pkgWith = (side: boolean) => {
     const d = sideBuildPkg(side);
     mkdirSync(join(d, "dist"), { recursive: true });
@@ -227,7 +227,7 @@ describe("checkWslSide: the install method follows the distro's target and this 
   });
 
   it("the parts fact: cold cache says download, every part file cached says cached; without a bundle source there is none", { tags: ["regression"] }, async () => {
-    const cacheRoot = join(dir("wsl-home-"), "claude-ui", "side");
+    const cacheRoot = join(dir("wsl-home-"), "agent-deck", "side");
     const d = pkgWith(true);
     const exec = async () => ({ code: 0, stdout: lines(["make=0", "python3=0", "cxx=0", "credentials=1", "package=1", ...glibc, "tar=1", "gzip=1", "git=1", "npm=1", "bundled=0", "installed=none"]), stderr: "" });
     const src = { cacheRoot, version: "1.0.0", parts };
@@ -283,9 +283,9 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     writeFileSync(join(sideDir, "plugins/visualize/skills/visualize/SKILL.md"), "skill");
     writeFileSync(join(sideDir, "THIRD_PARTY_LICENSES.txt"), "licenses");
     writeFileSync(join(bin, "wslpath"), '#!/bin/sh\nprintf "%s\\n" "$2"\n', { mode: 0o755 });
-    const root = join(home, ".local/share/claude-ui/side");
+    const root = join(home, ".local/share/agent-deck/side");
     // A node that passes the usable_node rule (the host's is no linux node on macOS) and runs the rest on the host's.
-    writeFileSync(join(bin, "found-node"), `#!/bin/sh\ncase "$1" in -e) echo claude-ui-node-ok;; -p) echo "$0";; *) exec '${process.execPath}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "found-node"), `#!/bin/sh\ncase "$1" in -e) echo agent-deck-node-ok;; -p) echo "$0";; *) exec '${process.execPath}' "$@";; esac\n`, { mode: 0o755 });
     const run = (key: string, mode: "needed" | "force" | "never", id = "id-1", extra: Record<string, string> = {}, found = false) => {
       if (found) copyFileSync(join(bin, "found-node"), join(bin, "node"));
       else rmSync(join(bin, "node"), { force: true });
@@ -302,15 +302,15 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     const w = world();
     const before = w.hostFiles();
     const r = w.run("1.0.0-1", "needed");
-    expect(r.out).toContain("CLAUDE_UI_PHASE installing");
+    expect(r.out).toContain("AGENT_DECK_PHASE installing");
     expect(r.out).toContain("side started");
     expect(r.entries).toEqual(["1.0.0-1"]);
     const d = installed(w.root, "1.0.0-1");
     expect(statSync(join(d, "node/bin/node")).mode & 0o111).toBeTruthy();
     expect(readdirSync(join(d, "node_modules/node-pty/prebuilds"))).toEqual([TARGET]);
-    for (const f of ["claude-code-ui/dist/cli.js", "claude-code-ui/dist/chunk.js", "claude-code-ui/dist/THIRD_PARTY_LICENSES.txt", "claude-code-ui/dist/plugins/visualize/skills/visualize/SKILL.md"]) expect(existsSync(join(d, "node_modules", f)), f).toBe(true);
+    for (const f of ["agent-deck/dist/cli.js", "agent-deck/dist/chunk.js", "agent-deck/dist/THIRD_PARTY_LICENSES.txt", "agent-deck/dist/plugins/visualize/skills/visualize/SKILL.md"]) expect(existsSync(join(d, "node_modules", f)), f).toBe(true);
     expect(existsSync(join(d, "node_modules/@anthropic-ai"))).toBe(false);
-    expect(JSON.parse(readFileSync(join(d, "node_modules/claude-code-ui/package.json"), "utf8"))).toEqual({ name: "claude-code-ui", version: "1.0.0", type: "module" });
+    expect(JSON.parse(readFileSync(join(d, "node_modules/agent-deck/package.json"), "utf8"))).toEqual({ name: "agent-deck", version: "1.0.0", type: "module" });
     expect(readFileSync(join(d, "parts.id"), "utf8").trim()).toBe("id-1");
     expect(w.hostFiles()).toEqual(before);
     // Installed: needed does nothing, not even the installing phase.
@@ -328,13 +328,13 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     expect(r.out).not.toContain("install_failed");
     expect(r.entries).toEqual(["1.0.0-2"]);
     const d = installed(w.root, "1.0.0-2");
-    expect(existsSync(join(d, "node_modules/claude-code-ui/dist/cli.js"))).toBe(true);
+    expect(existsSync(join(d, "node_modules/agent-deck/dist/cli.js"))).toBe(true);
     expect(readFileSync(join(d, "parts.id"), "utf8").trim()).toBe("id-1");
     expect(existsSync(join(d, "b"))).toBe(false);
     // Other parts: no reuse, and the parts are gone: the install fails and the old one stays.
     const other = w.run("1.0.0-3", "needed", "id-2");
     expect(other.status).toBe(3);
-    expect(other.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*parts were not found/m);
+    expect(other.out).toMatch(/^AGENT_DECK_SETUP install_failed .*parts were not found/m);
     expect(other.entries).toEqual(["1.0.0-2"]);
   });
 
@@ -349,12 +349,12 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     // npm install of this build: cli.js, no node/bin/node.
     const v = world();
     const npmDir = installed(v.root, "1.0.0-1");
-    mkdirSync(join(npmDir, "node_modules/claude-code-ui/dist"), { recursive: true });
-    writeFileSync(join(npmDir, "node_modules/claude-code-ui/dist/cli.js"), "old npm build");
+    mkdirSync(join(npmDir, "node_modules/agent-deck/dist"), { recursive: true });
+    writeFileSync(join(npmDir, "node_modules/agent-deck/dist/cli.js"), "old npm build");
     const r = v.run("1.0.0-1", "needed");
     expect(r.out).toContain("side started");
     expect(existsSync(join(npmDir, "node/bin/node"))).toBe(true);
-    expect(readFileSync(join(npmDir, "node_modules/claude-code-ui/dist/cli.js"), "utf8")).toContain("side started");
+    expect(readFileSync(join(npmDir, "node_modules/agent-deck/dist/cli.js"), "utf8")).toContain("side started");
   });
 
   it("a part that does not unpack leaves the old install; the host files stay", () => {
@@ -364,7 +364,7 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     const before = w.hostFiles();
     const r = w.run("1.0.0-2", "needed", "id-2");
     expect(r.status).toBe(3);
-    expect(r.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*node-pty could not be unpacked/m);
+    expect(r.out).toMatch(/^AGENT_DECK_SETUP install_failed .*node-pty could not be unpacked/m);
     expect(r.entries).toEqual(["1.0.0-1"]);
     expect(w.hostFiles()).toEqual(before);
   });
@@ -390,7 +390,7 @@ describe.skipIf(!hasTools)("the WSL bundle script, run", () => {
     expect(again.entries).toEqual(["1.0.0-2"]);
     expect(existsSync(join(installed(w.root, "1.0.0-2"), "node"))).toBe(false);
     const pinned = w.run("1.0.0-3", "needed", "node-24|x");
-    expect(pinned.out).toMatch(/^CLAUDE_UI_SETUP install_failed .*parts were not found/m);
+    expect(pinned.out).toMatch(/^AGENT_DECK_SETUP install_failed .*parts were not found/m);
   });
 
   it("a reused install that does not start is dropped and the parts are unpacked once", () => {

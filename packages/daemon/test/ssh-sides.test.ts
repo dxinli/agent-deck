@@ -26,7 +26,7 @@ function registry(spawn: () => SideProcess, saved: SavedSide[] = []) {
 const row = (s: ReturnType<typeof createSides>, id: string) => s.list().find((x) => x.id === id)!;
 
 describe("SSH Side in the registry", () => {
-  it("is listed off as SSH: <alias>; once ready it is not saved: Start with Claude UI is off by default", async () => {
+  it("is listed off as SSH: <alias>; once ready it is not saved: Start with Agent Deck is off by default", async () => {
     const { sides, saves } = registry(() => proc());
     expect(row(sides, "ssh:box")).toEqual({ id: "ssh:box", label: "SSH: box", state: "off" });
     await sides.start("ssh:box");
@@ -36,7 +36,7 @@ describe("SSH Side in the registry", () => {
     sides.close();
   });
 
-  it("Start with Claude UI on: saved, and the next Hub start connects and starts a Daemon by itself; off again forgets it", async () => {
+  it("Start with Agent Deck on: saved, and the next Hub start connects and starts a Daemon by itself; off again forgets it", async () => {
     const { sides, saves } = registry(() => proc());
     expect(sides.prefs("ssh:box", { start: true })).toBe(true);
     expect(saves.at(-1)).toEqual([{ id: "ssh:box" }]);

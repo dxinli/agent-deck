@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zstdCompressSync } from "node:zlib";
-import { omittedImage, parseOmitted, type Part } from "@claude-ui/protocol";
+import { omittedImage, parseOmitted, type Part } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
 

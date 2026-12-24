@@ -1,4 +1,4 @@
-// GH-1016: `claude-ui open` and the daemon's auto-open start the installed claude-ui app (Chromium PWA) instead of a browser tab.
+// GH-1016: `agent-deck open` and the daemon's auto-open start the installed agent-deck app (Chromium PWA) instead of a browser tab.
 // Detection reads the OS entry Chromium writes at install; launch runs the browser binary with `--app-launch-url-for-shortcuts-menu-item`
 // (the only flag that delivers a fragment such as `#token=` or `#<sessionId>` to an app window). docs/spec.md "Launcher shortcut".
 import { createHash } from "node:crypto";
@@ -139,7 +139,7 @@ function detectWin(fs: PwaFs, appId: string): PwaFound | undefined {
   }
 }
 
-/** The installed claude-ui app of `origin` (its manifest id is `<origin>/`) on this computer, or undefined when none is: the OS entry Chromium writes at install proves it, the profile folder names the profile. */
+/** The installed agent-deck app of `origin` (its manifest id is `<origin>/`) on this computer, or undefined when none is: the OS entry Chromium writes at install proves it, the profile folder names the profile. */
 export function detectPwa(fs: PwaFs, origin: string): PwaFound | undefined {
   const appId = chromiumAppId(`${origin}/`);
   try {

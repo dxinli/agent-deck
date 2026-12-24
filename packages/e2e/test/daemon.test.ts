@@ -34,21 +34,21 @@ describe("ownerPorts", () => {
   });
 });
 
-const SIDE = join("/home/u", ".cache", "claude-ui", "side");
+const SIDE = join("/home/u", ".cache", "agent-deck", "side");
 describe("realConfigDirs", () => {
-  it("lists ~/.config/claude-ui and %APPDATA%\\claude-ui", () => {
-    expect(realConfigDirs({ APPDATA: "/ap" }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), join("/ap", "claude-ui"), SIDE]);
-    expect(realConfigDirs({}, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), SIDE]);
+  it("lists ~/.config/agent-deck and %APPDATA%\\agent-deck", () => {
+    expect(realConfigDirs({ APPDATA: "/ap" }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "agent-deck"), join("/ap", "agent-deck"), SIDE]);
+    expect(realConfigDirs({}, "/home/u", "linux")).toEqual([join("/home/u", ".config", "agent-deck"), SIDE]);
   });
   it("adds the runner's own XDG_CONFIG_HOME, unless it is the run's", () => {
-    expect(realConfigDirs({ XDG_CONFIG_HOME: "/x" }, "/home/u", "linux")).toContain(join("/x", "claude-ui"));
-    expect(realConfigDirs({ XDG_CONFIG_HOME: join("/r", "ui-config"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), SIDE]);
-    expect(realConfigDirs({ XDG_CONFIG_HOME: join("/home/u", ".config") }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "claude-ui"), SIDE]);
+    expect(realConfigDirs({ XDG_CONFIG_HOME: "/x" }, "/home/u", "linux")).toContain(join("/x", "agent-deck"));
+    expect(realConfigDirs({ XDG_CONFIG_HOME: join("/r", "ui-config"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "agent-deck"), SIDE]);
+    expect(realConfigDirs({ XDG_CONFIG_HOME: join("/home/u", ".config") }, "/home/u", "linux")).toEqual([join("/home/u", ".config", "agent-deck"), SIDE]);
   });
   it("lists the owner's side part cache (XDG_CACHE_HOME or ~/.cache; Windows LOCALAPPDATA), unless it is the run's", { tags: ["regression"] }, () => {
-    expect(realConfigDirs({ XDG_CACHE_HOME: "/xc" }, "/home/u", "linux")).toContain(join("/xc", "claude-ui", "side"));
-    expect(realConfigDirs({ XDG_CACHE_HOME: join("/r", "cache"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).not.toContain(join("/r", "cache", "claude-ui", "side"));
-    expect(realConfigDirs({ LOCALAPPDATA: "/la" }, "/home/u", "win32")).toContain(join("/la", "claude-ui", "cache", "side"));
+    expect(realConfigDirs({ XDG_CACHE_HOME: "/xc" }, "/home/u", "linux")).toContain(join("/xc", "agent-deck", "side"));
+    expect(realConfigDirs({ XDG_CACHE_HOME: join("/r", "cache"), E2E_RUN_DIR: "/r" }, "/home/u", "linux")).not.toContain(join("/r", "cache", "agent-deck", "side"));
+    expect(realConfigDirs({ LOCALAPPDATA: "/la" }, "/home/u", "win32")).toContain(join("/la", "agent-deck", "cache", "side"));
   });
 });
 
@@ -62,16 +62,16 @@ describe("killCommand", () => {
 });
 
 describe("daemonEnv", () => {
-  const env = daemonEnv({ ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_UI_HOSTNAME: "h", KEEP: "1", XDG_CONFIG_HOME: "/real" }, join("/run"), 5555);
+  const env = daemonEnv({ ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", AGENT_DECK_HOSTNAME: "h", KEEP: "1", XDG_CONFIG_HOME: "/real" }, join("/run"), 5555);
   it("drops the API key variables", () => {
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
     expect(env.KEEP).toBe("1");
   });
-  it("drops every inherited CLAUDE_UI_* and sets only the ones the test needs", () => {
-    const e = daemonEnv({ CLAUDE_UI_LAN: "1", CLAUDE_UI_ALLOW_BYPASS: "1", CLAUDE_UI_CLAUDE_BIN: "x", CLAUDE_UI_OPEN: "1", OTHER: "o" }, "/run", 5555);
-    expect(Object.keys(e).filter((k) => k.startsWith("CLAUDE_UI_")).sort()).toEqual(["CLAUDE_UI_OPEN", "CLAUDE_UI_OPEN_LOG", "CLAUDE_UI_ROOTS", "CLAUDE_UI_SHORTCUT_DIR", "CLAUDE_UI_SSH_CONFIG"]);
-    expect(e.CLAUDE_UI_OPEN).toBe("0");
+  it("drops every inherited AGENT_DECK_* and sets only the ones the test needs", () => {
+    const e = daemonEnv({ AGENT_DECK_LAN: "1", AGENT_DECK_ALLOW_BYPASS: "1", AGENT_DECK_CLAUDE_BIN: "x", AGENT_DECK_OPEN: "1", OTHER: "o" }, "/run", 5555);
+    expect(Object.keys(e).filter((k) => k.startsWith("AGENT_DECK_")).sort()).toEqual(["AGENT_DECK_OPEN", "AGENT_DECK_OPEN_LOG", "AGENT_DECK_ROOTS", "AGENT_DECK_SHORTCUT_DIR", "AGENT_DECK_SSH_CONFIG"]);
+    expect(e.AGENT_DECK_OPEN).toBe("0");
     expect(e.OTHER).toBe("o");
   });
   it("on Windows gives the daemon its own LOCALAPPDATA (uploads go there); elsewhere leaves it", () => {
@@ -90,7 +90,7 @@ describe("daemonEnv", () => {
     expect(env.XDG_CONFIG_HOME).toBe(join("/run", "ui-config"));
     expect(env.PORT).toBe("5555");
     expect(env.ANTHROPIC_MODEL).toBe("haiku");
-    expect(env.CLAUDE_UI_OPEN).toBe("0");
+    expect(env.AGENT_DECK_OPEN).toBe("0");
   });
 });
 
@@ -135,10 +135,10 @@ describe("uploads guard", () => {
 });
 
 describe("isolationBreaches", () => {
-  const run = "C:\\Temp\\claude-ui-e2e\\20261017-1";
+  const run = "C:\\Temp\\agent-deck-e2e\\20261017-1";
   it("finds the run path in a real config file, either slash style", () => {
     expect(isolationBreaches(run, { "projects.json": JSON.stringify([{ path: run + "\\projects\\x" }]) })).toEqual(["projects.json"]);
-    expect(isolationBreaches(run, { "sessions.json": JSON.stringify({ cwd: "C:/Temp/claude-ui-e2e/20261017-1/projects/x" }) })).toEqual(["sessions.json"]);
+    expect(isolationBreaches(run, { "sessions.json": JSON.stringify({ cwd: "C:/Temp/agent-deck-e2e/20261017-1/projects/x" }) })).toEqual(["sessions.json"]);
   });
   it("ignores files that do not mention the run", () => {
     expect(isolationBreaches(run, { "projects.json": "[]" })).toEqual([]);
@@ -154,11 +154,11 @@ describe("assertUploadsIsolated", () => {
     tmp.push(base);
     const run = join(base, "run");
     const real = join(base, "real");
-    mkdirSync(join(run, "ui-config", "claude-ui"), { recursive: true });
-    mkdirSync(join(real, "claude-ui", "uploads"), { recursive: true });
-    if (opts.sessions) writeFileSync(join(run, "ui-config", "claude-ui", "sessions.json"), JSON.stringify({ [id]: {} }));
-    if (opts.ownUploads) mkdirSync(join(run, "localappdata", "claude-ui", "uploads"), { recursive: true });
-    for (const f of opts.realFolders) mkdirSync(join(real, "claude-ui", "uploads", f));
+    mkdirSync(join(run, "ui-config", "agent-deck"), { recursive: true });
+    mkdirSync(join(real, "agent-deck", "uploads"), { recursive: true });
+    if (opts.sessions) writeFileSync(join(run, "ui-config", "agent-deck", "sessions.json"), JSON.stringify({ [id]: {} }));
+    if (opts.ownUploads) mkdirSync(join(run, "localappdata", "agent-deck", "uploads"), { recursive: true });
+    for (const f of opts.realFolders) mkdirSync(join(real, "agent-deck", "uploads", f));
     return { run, env: { LOCALAPPDATA: real } };
   };
   it("passes when the uploads are under the run and the real folder has none of its sessions", () => {

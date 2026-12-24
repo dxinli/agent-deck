@@ -40,7 +40,7 @@ function origin() {
   run(dir, "clone", "-q", "o.git", "main");
   return { dir, s, main: join(dir, "main"), opts: { allowed: () => true, claudeDir: tmp() } };
 }
-const marked = (main: string, b: string) => out(main, "config", "--type=bool", "--get", `branch.${b}.claudeUiCreated`) === "true";
+const marked = (main: string, b: string) => out(main, "config", "--type=bool", "--get", `branch.${b}.agentDeckCreated`) === "true";
 
 describe("createWorktree: a new branch named by the user", () => {
   it("branch feat/x: folder feat-x, marked, from the default base", async () => {

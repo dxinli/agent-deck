@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { release } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem } from "@claude-ui/protocol";
+import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem } from "@agent-deck/protocol";
 import type { Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken, request, resolvePort, tokenPath } from "./connect.ts";
 import { readDaemonFile } from "./daemon-file.ts";
@@ -51,7 +51,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
         if (cli.json) json({ running: true, port, ...(info && { version: info.version, pid: info.pid, startedAt: info.startedAt }), sessions: { total: live.length, byState }, needsInput: byState.needs_input ?? 0, projects: l.projects.length, ...(sides && { sides }) });
         else
           out(
-            `claude-ui${info ? ` ${info.version}` : ""} running on 127.0.0.1:${port}${info ? ` (pid ${info.pid}, since ${info.startedAt})` : ""}\n` +
+            `agent-deck${info ? ` ${info.version}` : ""} running on 127.0.0.1:${port}${info ? ` (pid ${info.pid}, since ${info.startedAt})` : ""}\n` +
               `sessions: ${live.length}${live.length ? ` (${Object.entries(byState).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}, needs input: ${byState.needs_input ?? 0}, projects: ${l.projects.length}` +
               (sides?.length ? `\nsides: ${sides.map((s) => `${s.label} ${s.state}`).join(", ")}` : ""),
           );
@@ -139,13 +139,13 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
           throw new CtlError(1, "open_failed", `cannot open a browser: ${(e as Error).message}; use --print`);
         }
         const into = where === "app" ? "the app" : "the browser";
-        out(opened ? `${opened} in ${into}.` : `Opened claude-ui in ${into}.`);
+        out(opened ? `${opened} in ${into}.` : `Opened agent-deck in ${into}.`);
         return 0;
       }
     }
   } catch (e) {
     if (!(e instanceof CtlError)) throw e;
-    io.stderr((cli.json ? JSON.stringify({ error: { code: e.code, message: e.message } }) : `claude-ui: ${e.message}`) + "\n");
+    io.stderr((cli.json ? JSON.stringify({ error: { code: e.code, message: e.message } }) : `agent-deck: ${e.message}`) + "\n");
     return e.exit;
   }
 }
@@ -183,27 +183,27 @@ export function openInBrowser(url: string): Promise<void> {
   return runOpener(cmd, args);
 }
 
-/** Asks a running Hub to install its update and restart once idle (an attach-started Hub: to retire). The calls behind `claude-ui update` and a user start's retire. */
+/** Asks a running Hub to install its update and restart once idle (an attach-started Hub: to retire). The calls behind `agent-deck update` and a user start's retire. */
 export async function askUpdate(port: number, token: string): Promise<{ installed: string; waitingFor: number }> {
   const { installed } = await request<{ installed: string }>(port, token, { type: "update.install" });
   const { waitingFor } = await request<{ waitingFor: number }>(port, token, { type: "update.restart" });
   return { installed, waitingFor };
 }
 
-/** `claude-ui update` with a Hub running here: the Hub installs and restarts itself. Resolves with the exit code; undefined when no Hub answers (then the caller installs). */
+/** `agent-deck update` with a Hub running here: the Hub installs and restarts itself. Resolves with the exit code; undefined when no Hub answers (then the caller installs). */
 export async function updateLiveHub(io: { dir: string; env: NodeJS.ProcessEnv; stdout: (s: string) => void; stderr: (s: string) => void }): Promise<number | undefined> {
   const d = readDaemonFile(io.dir);
   if (!d || !pidAlive(d.pid)) return undefined;
   try {
     const tp = tokenPath({ env: io.env, dir: io.dir });
     const r = await askUpdate(d.port, readToken(tp.file, tp.explicit));
-    io.stdout(d.startedBy === "attach" ? `The Claude UI started by another computer's attach (pid ${d.pid}) ends ${r.waitingFor ? `when ${r.waitingFor} running turn(s) end` : "now"}; the next attach starts the current build.\n` : `Installed ${r.installed}; the running Claude UI (pid ${d.pid}) ${r.waitingFor ? `restarts when ${r.waitingFor} session(s) are idle` : "restarts now"}.\n`);
+    io.stdout(d.startedBy === "attach" ? `The Agent Deck started by another computer's attach (pid ${d.pid}) ends ${r.waitingFor ? `when ${r.waitingFor} running turn(s) end` : "now"}; the next attach starts the current build.\n` : `Installed ${r.installed}; the running Agent Deck (pid ${d.pid}) ${r.waitingFor ? `restarts when ${r.waitingFor} session(s) are idle` : "restarts now"}.\n`);
     return 0;
   } catch (e) {
     if (!(e instanceof CtlError)) throw e;
     // No Hub answers, or it has no updater (--no-update-check, not started by the launcher): install as without a Hub.
     if (e.exit === 3 || e.code === "update_unavailable") return undefined;
-    io.stderr(`claude-ui: ${e.message}\n`);
+    io.stderr(`agent-deck: ${e.message}\n`);
     return 1;
   }
 }

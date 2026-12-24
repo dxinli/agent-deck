@@ -1,5 +1,5 @@
 // Keep screen awake (GH-361): a Screen Wake Lock held while this page is visible. Per-browser setting, no daemon involved.
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { shownState, type SessionView } from "./store.ts";
 import { t } from "./i18n.ts";
 
@@ -7,7 +7,7 @@ export type KeepAwakeSetting = { on: boolean; onlyRunning: boolean };
 /** off: setting off · held: lock held · idle: on, "only while running" is set and nothing runs · hidden: on, the page is not visible · pending: on and wanted, the lock is on its way or was dropped and is asked for again · refused: the browser rejected the request · unsupported: no API here. */
 export type KeepAwakeStatus = "off" | "held" | "idle" | "hidden" | "pending" | "refused" | "unsupported";
 
-const KEY = "claude-ui.keepAwake";
+const KEY = "agent-deck.keepAwake";
 export const OFF: KeepAwakeSetting = { on: false, onlyRunning: false };
 const listeners = new Set<() => void>();
 // Storage blocked: the choice lasts while the page is open.

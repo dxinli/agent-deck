@@ -1,4 +1,4 @@
-// dist/launcher.js, the package's `claude-ui` bin (launcher.ts); dist/cli.js beside it is this package's daemon.
+// dist/launcher.js, the package's `agent-deck` bin (launcher.ts); dist/cli.js beside it is this package's daemon.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { launch } from "./launcher.ts";

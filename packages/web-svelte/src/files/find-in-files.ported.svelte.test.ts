@@ -2,7 +2,7 @@
 // Ported from packages/web/src/find-in-files.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { FsGrepResult, FsReplaceResult } from "@claude-ui/protocol";
+import type { FsGrepResult, FsReplaceResult } from "@agent-deck/protocol";
 import FindInFiles from "./find-in-files.svelte";
 import { type FindQuery, type FindReplace } from "./find-in-files.types.ts";
 import { FIND_HISTORY_KEY } from "@web/find-in-files.ts";

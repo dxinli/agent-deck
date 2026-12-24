@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { NODE_MIN } from "@claude-ui/protocol";
+import { NODE_MIN } from "@agent-deck/protocol";
 import { REGISTRY } from "./update.ts";
 
 export type BundleTarget = "linux-x64" | "linux-arm64" | "darwin-x64" | "darwin-arm64";
@@ -31,11 +31,11 @@ export const PTY = { name: "node-pty", version: "1.2.0-beta.15", integrity: "sha
 const MIN_GLIBC = [2, 28] as const;
 
 /**
- * Read-only sh lines that print the container's target as `CLAUDE_UI_CHECK` lines: arch (`uname -m`), libc (glibc, musl,
+ * Read-only sh lines that print the container's target as `AGENT_DECK_CHECK` lines: arch (`uname -m`), libc (glibc, musl,
  * unknown), the glibc version and whether libstdc++ (the C++ runtime Node.js and node-pty link) is there. Part of the check script.
  */
 const TARGET_PROBE_BASE = [
-  "emit() { printf 'CLAUDE_UI_CHECK %s=%s\\n' \"$1\" \"$2\"; }",
+  "emit() { printf 'AGENT_DECK_CHECK %s=%s\\n' \"$1\" \"$2\"; }",
   'emit arch "$(uname -m 2>/dev/null)"',
   'g=$(getconf GNU_LIBC_VERSION 2>/dev/null); m=; for f in /lib/ld-musl-* /usr/lib/ld-musl-*; do [ -e "$f" ] && m=1; done',
   'if [ -n "$g" ]; then emit libc glibc; emit glibc "${g#glibc }"',
@@ -53,9 +53,9 @@ export const NVM_LINE = 'nvm="${NVM_DIR:-$HOME/.nvm}/nvm.sh"; [ -s "$nvm" ] && .
  * bundle's arch (node-pty ships x64 and arm64 prebuilds only) and no Bun or Deno answering to the name `node`.
  */
 export const NODE_OK_JS =
-  'const v=process.versions,a=v.node.split(".").map(Number),m=process.argv[1].split(".").map(Number);let c=0;for(let i=0;i<3&&!c;i++)c=(a[i]||0)-(m[i]||0);process.stdout.write(c>=0&&(process.platform==="linux"||process.argv[3]==="posix"&&process.platform!=="win32")&&(!process.argv[2]||process.arch===process.argv[2])&&!v.bun&&!v.deno?"claude-ui-node-ok":"no")';
+  'const v=process.versions,a=v.node.split(".").map(Number),m=process.argv[1].split(".").map(Number);let c=0;for(let i=0;i<3&&!c;i++)c=(a[i]||0)-(m[i]||0);process.stdout.write(c>=0&&(process.platform==="linux"||process.argv[3]==="posix"&&process.platform!=="win32")&&(!process.argv[2]||process.arch===process.argv[2])&&!v.bun&&!v.deno?"agent-deck-node-ok":"no")';
 /** What NODE_OK_JS prints: the shell compares the output, not the exit code (a shim whose execPath is /bin/true exits 0 and prints nothing). */
-export const NODE_OK_TOKEN = "claude-ui-node-ok";
+export const NODE_OK_TOKEN = "agent-deck-node-ok";
 /** `ver <node> <cli.js>`: the side's `--version` must print a version (a digit first), not just exit 0. */
 export const VER_FN = 'ver() { case "$("$1" "$2" --version 2>/dev/null)" in [0-9]*|dev) return 0;; esac; return 1; }';
 
@@ -76,11 +76,11 @@ export const DOCKER_PROBE = [NVM_LINE, ...TARGET_PROBE_LINES].join("\n");
 
 export type ContainerTarget = { arch: string; libc: "glibc" | "musl" | "unknown"; glibc?: string; cxxRuntime: boolean; /** A Node.js in range is in the target (the bundle then leaves its own out). */ node?: boolean; /** `uname -s` (SSH hosts only; absent: Linux). */ os?: string };
 
-/** The target from `CLAUDE_UI_CHECK` lines (other lines are shell noise); undefined without an arch line. */
+/** The target from `AGENT_DECK_CHECK` lines (other lines are shell noise); undefined without an arch line. */
 export function parseTarget(out: string): ContainerTarget | undefined {
   const kv = new Map<string, string>();
   for (const line of out.split(/\r?\n/)) {
-    const m = /^CLAUDE_UI_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
+    const m = /^AGENT_DECK_CHECK ([a-zA-Z0-9]+)=(.*)$/.exec(line.trim());
     if (m) kv.set(m[1]!, m[2]!.trim());
   }
   const arch = kv.get("arch");
@@ -108,17 +108,17 @@ export function bundleTargetOf(t: Partial<ContainerTarget>, noun: "container" | 
   return { target: `linux-${arch}` };
 }
 
-/** Why a container or distro installs with npm when the bundle is not used, or the bundle target. `build`: this claude-ui's dist/side. */
+/** Why a container or distro installs with npm when the bundle is not used, or the bundle target. `build`: this agent-deck's dist/side. */
 export function installMethodOf(target: Partial<ContainerTarget> | undefined, build: boolean, noun: "container" | "distro" | "host" = "container"): { method: "bundle"; target: BundleTarget; node: "found" | "pinned" } | { method: "npm"; reason: string } {
-  if (!build) return { method: "npm", reason: `this claude-ui build has no ${noun} bundle (build it again with npm start or npm run build)` };
+  if (!build) return { method: "npm", reason: `this agent-deck build has no ${noun} bundle (build it again with npm start or npm run build)` };
   const t = bundleTargetOf(target ?? {}, noun);
   return "target" in t ? { method: "bundle", target: t.target, node: target?.node ? "found" : "pinned" } : { method: "npm", reason: t.reason };
 }
 
-/** Where the hub keeps verified parts: `$XDG_CACHE_HOME/claude-ui/side` (default ~/.cache), Windows `%LOCALAPPDATA%\claude-ui\cache\side`. */
+/** Where the hub keeps verified parts: `$XDG_CACHE_HOME/agent-deck/side` (default ~/.cache), Windows `%LOCALAPPDATA%\agent-deck\cache\side`. */
 export function sideCacheDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), platform: NodeJS.Platform = process.platform) {
-  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "claude-ui", "cache", "side");
-  return join(env.XDG_CACHE_HOME || join(home, ".cache"), "claude-ui", "side");
+  if (platform === "win32") return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "agent-deck", "cache", "side");
+  return join(env.XDG_CACHE_HOME || join(home, ".cache"), "agent-deck", "side");
 }
 
 /** One downloaded part: a fixed URL with a pinned SHA-256, or a registry package (pinned integrity, else the registry's). */
@@ -332,7 +332,7 @@ export async function assembleBundle(o: { partFiles: Record<string, string>; sid
       ...Object.entries(o.partFiles).map(([name, path]) => ({ name, path })),
       ...js.map((f) => ({ name: `app/dist/${f}`, path: join(o.sideDir, f) })),
       ...plugins.map((rel) => ({ name: `app/dist/plugins/${rel.split(sep).join("/")}`, path: join(o.sideDir, "plugins", rel) })),
-      { name: "app/package.json", data: Buffer.from(JSON.stringify({ name: "claude-code-ui", version: o.version, type: "module" })) },
+      { name: "app/package.json", data: Buffer.from(JSON.stringify({ name: "agent-deck", version: o.version, type: "module" })) },
     ]);
   } catch (e) {
     rmSync(out, { force: true });
@@ -360,8 +360,8 @@ export function markUsed(cacheRoot: string, version: string) {
   }
 }
 
-/** claude-ui's own side cache only (`.../claude-ui/side`, Windows `...\claude-ui\cache\side`): a prune deletes folders, so any other path is refused. */
-const isSideCache = (root: string) => basename(root) === "side" && resolve(root).split(sep).includes("claude-ui");
+/** agent-deck's own side cache only (`.../agent-deck/side`, Windows `...\agent-deck\cache\side`): a prune deletes folders, so any other path is refused. */
+const isSideCache = (root: string) => basename(root) === "side" && resolve(root).split(sep).includes("agent-deck");
 
 /**
  * Removes the version folders of `cacheRoot` (`<cacheRoot>/<version>`) that were not used for 7 days. Never `keep` (the current

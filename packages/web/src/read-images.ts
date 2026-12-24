@@ -1,5 +1,5 @@
 // Prompt images: read pasted/dropped files as data URLs. Pure (no React); images.tsx and the Svelte prompt box import it.
-import { imageBlock, isPromptImage } from "@claude-ui/protocol";
+import { imageBlock, isPromptImage } from "@agent-deck/protocol";
 
 /** Data URLs of the files the API accepts as images (png, jpeg, gif, webp); other files are skipped. */
 export async function readImages(files: Iterable<File>): Promise<string[]> {

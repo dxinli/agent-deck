@@ -1,5 +1,5 @@
 // Pure helpers of the plan meter (no React); plan-meter.tsx and the Svelte port import them.
-import type { PlanUsage, PlanWindow } from "@claude-ui/protocol";
+import type { PlanUsage, PlanWindow } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { clockText } from "./plan-meter-clock.ts";
 

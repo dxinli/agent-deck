@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { HistoryReason } from "@claude-ui/protocol";
+import type { HistoryReason } from "@agent-deck/protocol";
 import { gitBranchCreate, gitCheckout } from "../src/git-write.ts";
 
 vi.setConfig({ testTimeout: process.platform === "win32" ? 120_000 : 60_000 });

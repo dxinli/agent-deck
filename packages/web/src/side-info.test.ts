@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { SideInfo } from "@claude-ui/protocol";
+import type { SideInfo } from "@agent-deck/protocol";
 import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideReadyForMachine, sideStatus, sideTitle } from "./side-info.ts";
 
 it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
@@ -84,7 +84,7 @@ describe("sideStatus", () => {
   });
   it("a version mismatch says so: Update action when the remote is older, none when this Hub is older", () => {
     const m = (remoteOlder: boolean) => side({ id: "ssh:box", state: "error", mismatch: { local: "2.0.0", remote: "1.0.0", localSchema: [2, 2] as [number, number], remoteOlder } });
-    expect(sideStatus(m(true))).toEqual({ text: "Claude UI 1.0.0 there, 2.0.0 here: they cannot work together.", action: "updateRemote" });
+    expect(sideStatus(m(true))).toEqual({ text: "Agent Deck 1.0.0 there, 2.0.0 here: they cannot work together.", action: "updateRemote" });
     const newer = sideStatus(m(false));
     expect(newer?.action).toBeUndefined();
     expect(newer?.text).not.toBe(sideStatus(m(true))?.text);

@@ -1,6 +1,6 @@
 // Lifecycle attributes for addon themes (docs/site/features/addon-parts.md "Lifecycle"):
 // data-phase and data-just-finished. Derived on the client from the TUI Session state.
-import type { SessionState } from "@claude-ui/protocol";
+import type { SessionState } from "@agent-deck/protocol";
 
 export type Phase = "thinking" | "waiting" | "idle";
 

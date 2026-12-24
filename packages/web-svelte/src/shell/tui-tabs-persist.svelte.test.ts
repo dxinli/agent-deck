@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { replies, renderApp, resetFakeDaemon, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
 
@@ -100,7 +100,7 @@ beforeEach(() => {
   xterm.all = [];
   localStorage.clear();
   // The sidebar lists TUI rows in its own list (SESSION-KINDS §8); these tests open them.
-  localStorage.setItem("claude-ui.sidebarView", JSON.stringify({ kind: "tui" }));
+  localStorage.setItem("agent-deck.sidebarView", JSON.stringify({ kind: "tui" }));
   Object.assign(replies, {
     "session.list": { sessions: [row(A, "/p/a", "A"), row(B, "/p/b", "B")], projects: ["/p/a", "/p/b"] },
     "models.list": { models: [] },
@@ -118,8 +118,8 @@ afterEach(() => {
 
 describe("two TUI tabs (C4)", () => {
   it("R12 a split of two TUI sessions renders both terminals; only the focused split sends input/resize", async () => {
-    localStorage.setItem("claude-ui.tabs", JSON.stringify([A, B]));
-    localStorage.setItem("claude-ui.split", JSON.stringify({ dir: "row", ids: [A, B], at: 0, ratio: 0.5 }));
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([A, B]));
+    localStorage.setItem("agent-deck.split", JSON.stringify({ dir: "row", ids: [A, B], at: 0, ratio: 0.5 }));
     location.hash = `#${A}`;
     page = renderApp();
     await frames();

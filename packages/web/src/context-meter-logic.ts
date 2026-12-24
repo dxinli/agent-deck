@@ -1,5 +1,5 @@
 // Pure helpers of the context meter (no React); context-meter.tsx and the Svelte port import them.
-import type { ContextUsage } from "@claude-ui/protocol";
+import type { ContextUsage } from "@agent-deck/protocol";
 import { numberFormat } from "./i18n.ts";
 import type { Totals } from "./status-totals.ts";
 

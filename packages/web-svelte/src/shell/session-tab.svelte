@@ -1,6 +1,6 @@
 <script lang="ts">
   // One TUI Session tab's pane: the terminal (no SDK view, ADR-0011).
-  import type { SessionInfo } from "@claude-ui/protocol";
+  import type { SessionInfo } from "@agent-deck/protocol";
   import { lazyModule } from "@/lib/runes/lazy-module.svelte";
   import { useApp } from "./app-context.ts";
 

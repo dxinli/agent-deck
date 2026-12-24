@@ -3,7 +3,7 @@
 // shortcut: bytes of a cross-Daemon copy pass Side -> Hub -> browser -> Hub -> Side as base64, one chunk pair at a time. Fine on one machine; upgrade to
 // 2-4 chunks in flight, or a Hub-side job, when users copy big trees between Sides over a slow link.
 // shortcut: closing the tab mid-copy leaves the hidden staging name `.<name>.partial-<hex>` in the target folder; delete it by hand (docs/spec.md).
-import { CHUNK_BYTES, copyName, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@claude-ui/protocol";
+import { CHUNK_BYTES, copyName, TRANSFER_MAX_BYTES, TRANSFER_MAX_ENTRIES, type FsChunkResult, type FsPathResult, type FsWalkEntry, type FsWalkResult } from "@agent-deck/protocol";
 import { Zip, ZipPassThrough } from "fflate";
 import { isWinPath, joinPath, sepOf } from "./paths.ts";
 

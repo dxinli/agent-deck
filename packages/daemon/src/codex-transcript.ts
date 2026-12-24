@@ -19,7 +19,7 @@ import {
   type ContextUsage,
   type Part,
   type TuiTranscriptResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { codexImageBases, parseCodexImageDataUrl, readCodexImageData, validateCodexImage } from "./codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";

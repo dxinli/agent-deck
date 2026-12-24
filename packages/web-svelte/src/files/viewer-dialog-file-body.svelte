@@ -2,7 +2,7 @@
   // The file read-only: CodeMirror, or the media viewer for images, SVG, video and audio. A snapshot at open; Reload re-reads it.
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type { EditorView } from "@codemirror/view";
-  import type { FsMediaResult, FsReadResult } from "@claude-ui/protocol";
+  import type { FsMediaResult, FsReadResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { mediaKind, readFailure } from "@web/files.ts";
   import type { Snippet } from "svelte";

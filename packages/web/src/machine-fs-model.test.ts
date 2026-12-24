@@ -3,7 +3,7 @@
 // @module-tag contract
 
 import { describe, expect, it } from "vitest";
-import type { FsReplaceResult, MachineEntry, MachineInfoResult } from "@claude-ui/protocol";
+import type { FsReplaceResult, MachineEntry, MachineInfoResult } from "@agent-deck/protocol";
 import {
   canConfirmReplace,
   cancelReplacePreview,

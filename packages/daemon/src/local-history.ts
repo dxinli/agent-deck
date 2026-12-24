@@ -1,10 +1,10 @@
-// Local history (docs/spec.md "Local history", ADR 0010): the content a write is about to replace, kept per file in the config dir.
+// Local history (docs/spec.md "Local history", ADR 0024): the content a write is about to replace, kept per file in the config dir.
 // One entry point: `before(path, reason, content?)`. It only enqueues; one drain loop does the disk work.
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join, matchesGlob } from "node:path";
-import type { HistoryEntry, HistoryReason } from "@claude-ui/protocol";
+import type { HistoryEntry, HistoryReason } from "@agent-deck/protocol";
 import { createJsonFile } from "./json-file.ts";
 import { openChecked, OPEN_READ, readAll } from "./fd-check.ts";
 

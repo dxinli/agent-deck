@@ -1,6 +1,6 @@
 // Addon effects (capability `ui.effect`, docs/spec.md "Addon effects"): the pure rules of the effect host (addon-effects.tsx). No DOM writes here.
-import type { EffectState } from "@claude-ui/addon-sdk";
-import { EFFECT_TARGETS, MAX_EFFECT_FRAMES, effectAttrs, type AddonEffect, type AddonInfo } from "@claude-ui/protocol";
+import type { EffectState } from "@agent-deck/addon-sdk";
+import { EFFECT_TARGETS, MAX_EFFECT_FRAMES, effectAttrs, type AddonEffect, type AddonInfo } from "@agent-deck/protocol";
 import { enabledAddons } from "./addons.ts";
 
 /** Canvas area cap after the pixel ratio, and the ratio cap. */

@@ -1,22 +1,22 @@
 ---
 name: write-addon
 description: >-
-  Write, extend or fix a claude-ui addon: a folder with addon.json and sandboxed HTML views that
+  Write, extend or fix a agent-deck addon: a folder with addon.json and sandboxed HTML views that
   adds a colour theme, a pane next to the chat, a band above the prompt box, a slash command
-  `/<addon>:<cmd>` or a renderer for a code-fence language or a tool's result to the claude-ui web
-  app. Scaffolds the manifest, copies the typed addon SDK (claude-ui-addon.js + .d.ts), writes
-  `// @ts-check` view scripts and type-checks them. Use when the user asks for a claude-ui addon,
+  `/<addon>:<cmd>` or a renderer for a code-fence language or a tool's result to the agent-deck web
+  app. Scaffolds the manifest, copies the typed addon SDK (agent-deck-addon.js + .d.ts), writes
+  `// @ts-check` view scripts and type-checks them. Use when the user asks for a agent-deck addon,
   theme, pane, band, addon command or renderer, or to change one. Not for Claude Code plugins,
-  skills, hooks or mods: those change Claude Code, an addon changes the claude-ui browser app.
+  skills, hooks or mods: those change Claude Code, an addon changes the agent-deck browser app.
 ---
 
-# Write a claude-ui addon
+# Write a agent-deck addon
 
-An addon is a folder. claude-ui serves its files as committed (no build) into iframes with
+An addon is a folder. agent-deck serves its files as committed (no build) into iframes with
 `sandbox="allow-scripts"`: no cookies, no storage, no parent DOM, no inline scripts, no network
 except the `net:` origins the owner approves. Everything else goes through the bridge, which the
-SDK wraps. Full reference: `docs/site/features/addons.md` in the claude-ui repository
-(https://github.com/cuonghuunguyen/claude-code-ui/blob/main/docs/site/features/addons.md).
+SDK wraps. Full reference: `docs/architecture/addons.md` in the agent-deck repository
+(https://github.com/dxinli/agent-deck/blob/main/docs/architecture/addons.md).
 Complete working example: `examples/addons/example/`.
 
 ## 1. Pin down what the addon does
@@ -54,25 +54,25 @@ an update needs approval again.
 ```
 <addon>/
   addon.json
-  claude-ui-addon.js      # SDK, copied, never edited
-  claude-ui-addon.d.ts    # SDK types, copied, never edited
+  agent-deck-addon.js      # SDK, copied, never edited
+  agent-deck-addon.d.ts    # SDK types, copied, never edited
   <view>.html, <view>.js  # one pair per view, command handler or renderer
   jsconfig.json           # only for the type check
 ```
 
-Copy the SDK of the claude-ui version the user runs (`claude-ui --version` prints it):
+Copy the SDK of the agent-deck version the user runs (`agent-deck --version` prints it):
 
 ```sh
-v=$(claude-ui --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
-for f in claude-ui-addon.js claude-ui-addon.d.ts; do
-  curl -fsSL "https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/v$v/packages/addon-sdk/$f" -o "$f" ||
-  curl -fsSL "https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/packages/addon-sdk/$f" -o "$f"
+v=$(agent-deck --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+for f in agent-deck-addon.js agent-deck-addon.d.ts; do
+  curl -fsSL "https://raw.githubusercontent.com/dxinli/agent-deck/v$v/packages/addon-sdk/$f" -o "$f" ||
+  curl -fsSL "https://raw.githubusercontent.com/dxinli/agent-deck/main/packages/addon-sdk/$f" -o "$f"
 done
 ```
 
-From a claude-ui checkout, copy `packages/addon-sdk/claude-ui-addon.{js,d.ts}` instead. A tag
+From a agent-deck checkout, copy `packages/addon-sdk/agent-deck-addon.{js,d.ts}` instead. A tag
 without the SDK (older than the SDK) falls back to `main`; then tell the user the SDK may be
-newer than their claude-ui.
+newer than their agent-deck.
 
 `addon.json`:
 
@@ -100,13 +100,13 @@ newer than their claude-ui.
 - `themes[].background`: `{light?: {image, mobile?}, dark?: {...}, veil?: 0..1, panelAlpha?: 0..1}`: `image` and `mobile` are asset ids (an unknown id fails install). Shown as `[data-part="backdrop"]` behind the app only while the theme is picked and the image file of the current mode exists; `mobile` below 768 px; `veil` = page background over the image; `panelAlpha` = opacity of the main panels (`--panel-alpha`, default 1). `<html data-backdrop>` is set while it shows. No file: the theme works without a background.
 - `themes[].slots`: `loader`, `done-icon`, `send-icon` = an asset id (the file may be missing: the built-in mark stays); `thinking-phrases` = `{<lang>: [phrases]}` (`en`, `vi` or `xx` / `xx-XX`; at most 4 languages, 12 phrases each, 1 to 60 characters of plain text). `loader` replaces the spinner of a running tool call, session row and tab (part `loader`), `done-icon` the check of a finished tool call (part `done-icon`), `send-icon` the arrow of the send button, phrases the "Thinking" text (one per turn). The images are decorative 16 px `<img>`: animate them in `css` (`[data-part="loader"] img`). `<html>` has `data-slot-<name>` while a slot is in effect.
 - `themes[].extends`: `"<theme>"` (same addon) or `"<addon>:<theme>"`: the base's css, vars, background, slots and options apply under the theme's own; the palette is the theme's own (a mode it lacks comes from the base). At most 3 links. A missing target, a disabled addon or a loop is only the lint `extends-missing` (the theme works alone); a malformed value, a self-reference or a loop inside the addon fails the install.
-- `claudeUi` (top level): `*`, `1.5.0`, `>=1.5`, `^1.5`, `~1.5`. Outside it the addon is in state `error` (`needs Claude UI >=1.6 (this is 1.5.0)`) and not served. Omit it for any version.
+- `agentDeck` (top level): `*`, `1.5.0`, `>=1.5`, `^1.5`, `~1.5`. Outside it the addon is in state `error` (`needs Agent Deck >=1.6 (this is 1.5.0)`) and not served. Omit it for any version.
 - `themes[].options` (at most 8): `{id, label, type?, ...}`: `boolean` (default; `default?`), `select` (`choices: [{value, label}]` 2 to 12, `value` `[a-z0-9-]+`, `default?`), `range` (`min`, `max`, `step`, `default`: numbers, at most 3 decimals), `color` (`default` `#rrggbb`). Each shows as a control in Settings > Appearance and sets `--opt-<id>` on `<html>` while the theme is picked (boolean `0`/`1`, select the value, range the number, color the hex) plus `data-opt-<id>` for boolean (`on`/`off`) and select. Read them in `css`: `calc(var(--opt-density) * 0.4)`, `:root[data-opt-mood="storm"] ...`.
 - `themes[].vars`: `{light?, dark?}`, each a map `"--name": value` (at most 64): your own custom properties, set only while the theme is picked, read in `css` as `var(--name)`. Not the tokens the palette sets (`--background`, `--primary`, `--syntax-*`, `--graph-*`; `--context-*` are free). Value up to 200 characters, no `; { } < > \ @ /*` or newline, balanced brackets and quotes, no `url()` / `image-set()`.
 - Palette key `graph`: 8 `#rrggbb` colours for the Git graph lanes (`--graph-1..8`, the first 6 also `--context-1..6`); optional, 3:1 on `card`.
 - `themes[].css`: a `.css` for that theme only (needs Chrome 120, Safari 17.2 or Firefox 117; older browsers show the palette and vars only) (the daemon scopes it: a rule applies only while the theme is picked). Write plain selectors; `:root`, `html`, `.dark` still mean `<html>`. Prefer this over the top-level `css`. `@font-face` and `@property` stay global: prefix their names with the addon name. The daemon renames `@keyframes`, `@counter-style` and `@font-palette-values` per theme (and the `animation` / `list-style` / `font-palette` references), so a `@keyframes spin` cannot replace the app's own. A leading `*` also matches the root; start a `::-webkit-scrollbar` selector with `:root`, else it matches inside the root only. Css that is broken or over 512 KB is served empty (palette stays). Move a legacy top-level `css` into `themes[].css`.
 - `css` (legacy): one `.css` applied while enabled, for every theme (its `:root` and `.dark` token rules then override built-in themes too), in a cascade layer after the app's own styles: it wins without `!important` (inline `style` attributes and the unlayered library CSS of CodeMirror `.cm-*`, xterm `.xterm*`, KaTeX `.katex*` and the code highlighter need it); it cannot load external images or `@import`.
-  Select app elements with `[data-part="<name>"]` (stable parts, list: `docs/site/features/addon-parts.md`),
+  Select app elements with `[data-part="<name>"]` (stable parts; the part names are the `AddonPart` types in `agent-deck-addon.d.ts`),
   never `[data-testid=...]` or Tailwind class names: those change without notice.
   React to the session with lifecycle attributes (list and budget: "Lifecycle" in the same doc): `data-phase="thinking|waiting|idle"` on `session-area` and `<html>`, `data-just-finished` on `session-area` (1200 ms after a turn ends), `data-focus-opened` on `focus-page`, `<html data-motion="on|off">` (reduced motion: give a still version), `<html data-page-hidden>` (the app pauses all animations then). Animate `transform` and `opacity` only.
   The Addons dialog lists lint warnings (Checks) per addon, never blocking: `[data-testid]` selectors, unknown or deprecated `[data-part]` names (and `^=` `$=` `*=` `|=` values no part matches; a near name is suggested), `@font-face` / `@property` / top-level `@keyframes` names without the addon prefix (name them `<addon>-spin`), top-level `css` next to themes (move it to `themes[].css`), unparsable or over-512 KB css (over 256 KB warns), and palette text pairs under 4.5:1 contrast (`low-contrast`). Fix every one.
@@ -126,12 +126,12 @@ Each `.html` loads its script as a module and has no inline script or style:
 `jsconfig.json`:
 
 ```json
-{ "compilerOptions": { "checkJs": true, "strict": true, "target": "ES2023", "module": "ESNext", "moduleResolution": "Bundler", "lib": ["ES2023", "DOM", "DOM.Iterable"], "noEmit": true }, "exclude": ["claude-ui-addon.js", "*.test.mjs"] }
+{ "compilerOptions": { "checkJs": true, "strict": true, "target": "ES2023", "module": "ESNext", "moduleResolution": "Bundler", "lib": ["ES2023", "DOM", "DOM.Iterable"], "noEmit": true }, "exclude": ["agent-deck-addon.js", "*.test.mjs"] }
 ```
 
 ## 3. Write the views with the SDK
 
-Start every script with `// @ts-check` and import from `./claude-ui-addon.js`.
+Start every script with `// @ts-check` and import from `./agent-deck-addon.js`.
 
 | SDK | Use for |
 | --- | --- |
@@ -148,7 +148,7 @@ Start every script with `// @ts-check` and import from `./claude-ui-addon.js`.
 Parts: narrow by `p.type`. The useful ones: `user_text` and `assistant_text` (`text`),
 `tool_call` (`tool`, `input`, `status`), `tool_result` (`toolUseId`, `output`, `isError`),
 `turn_result` (`durationMs`, `costUsd`, `usage`), `todo_update` (`items`), `subagent`. The full
-union is `Part` in `claude-ui-addon.d.ts`. A part is sent again when it changes (same `id`):
+union is `Part` in `agent-deck-addon.d.ts`. A part is sent again when it changes (same `id`):
 key by `id`, as `watchSession` does.
 
 Rules:
@@ -169,13 +169,13 @@ Rules:
 2. Logic: run each `*.test.mjs`.
 3. Manifest: every path exists; every view, command and renderer has its capability; no unused
    capability.
-4. Run it (needs the user's claude-ui running; ask before touching their install): `/addons` in the
+4. Run it (needs the user's agent-deck running; ask before touching their install): `/addons` in the
    prompt box › **Local folder** › absolute path of the addon › **Install** › **Approve and
    enable**. A local folder is re-read when the dialog opens: after an edit, reopen the dialog
    (and reload the page for view scripts). A row in **Error** names what failed; a refused call
    shows a toast and is listed under the addon's row.
 
-5. Dev loop and preview (needs the user's claude-ui running): `claude-ui addon dev <folder>` installs the
+5. Dev loop and preview (needs the user's agent-deck running): `agent-deck addon dev <folder>` installs the
    folder in Dev mode, enables it when it has no capabilities and prints
    `preview: http://127.0.0.1:<port>/#/addon-preview`. That page shows every part in every state (running,
    error, permission, Focus, tool card statuses), light and dark, with a theme and mode picker; CSS edits

@@ -42,15 +42,15 @@ describe("keep awake setting", () => {
     saveKeepAwake({ on: true, onlyRunning: true });
     expect(l).toHaveBeenCalled();
     expect(loadKeepAwake()).toEqual({ on: true, onlyRunning: true });
-    expect(JSON.parse(localStorage.getItem("claude-ui.keepAwake")!)).toEqual({ on: true, onlyRunning: true });
+    expect(JSON.parse(localStorage.getItem("agent-deck.keepAwake")!)).toEqual({ on: true, onlyRunning: true });
     off();
   });
 
   it("a change written by another page reaches the subscriber without a reload", () => {
     const l = vi.fn();
     const off = subscribeKeepAwake(l);
-    localStorage.setItem("claude-ui.keepAwake", JSON.stringify({ on: true, onlyRunning: false }));
-    window.dispatchEvent(new StorageEvent("storage", { key: "claude-ui.keepAwake" }));
+    localStorage.setItem("agent-deck.keepAwake", JSON.stringify({ on: true, onlyRunning: false }));
+    window.dispatchEvent(new StorageEvent("storage", { key: "agent-deck.keepAwake" }));
     expect(l).toHaveBeenCalledTimes(1);
     window.dispatchEvent(new StorageEvent("storage", { key: "other" }));
     expect(l).toHaveBeenCalledTimes(1);

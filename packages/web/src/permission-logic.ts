@@ -1,5 +1,5 @@
 // Pure parts of the permission panel (no React): shared by permission.tsx and the Svelte port.
-import type { PermissionUpdate } from "@claude-ui/protocol";
+import type { PermissionUpdate } from "@agent-deck/protocol";
 import { t as tr } from "./i18n.ts";
 import type { PermissionRequest } from "./store.ts";
 

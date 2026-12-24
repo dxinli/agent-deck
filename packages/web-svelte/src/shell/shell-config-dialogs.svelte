@@ -1,6 +1,6 @@
 <script lang="ts">
   // The `overlays` part 3: the open-path dialogs, Open project, the config dialogs (MCP, addons, plugins, settings) and addon command frames.
-  import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@claude-ui/protocol";
+  import type { FsListResult, SideCheck, SideSetup, SshAddResult } from "@agent-deck/protocol";
   import { projectOf } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import { pushSupported } from "@web/push.ts";

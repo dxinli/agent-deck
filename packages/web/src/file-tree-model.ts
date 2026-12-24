@@ -1,5 +1,5 @@
 // The file tree as data (docs/spec.md "Layout", Side panel): visible rows, keyboard moves, type-ahead and git marks. No React.
-import type { FsEntry, GitRepo } from "@claude-ui/protocol";
+import type { FsEntry, GitRepo } from "@agent-deck/protocol";
 import type { GitRow } from "./git-changes.ts";
 import { t } from "./i18n.ts";
 import { baseName, inDir, isWinPath, joinPath, repoDir } from "./paths.ts";

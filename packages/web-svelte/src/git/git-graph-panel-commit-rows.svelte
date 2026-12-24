@@ -1,7 +1,7 @@
 <script lang="ts">
   // The virtualized rows of the commit list. Owns the virtualizer: a scroll updates this component only, not the Graph panel (toolbar, branch popup, dialogs).
   // `scroller`: the scrolling element (read lazily, it mounts after this component). `bind:this` gives `scrollToIndex`.
-  import type { GitCommit } from "@claude-ui/protocol";
+  import type { GitCommit } from "@agent-deck/protocol";
   import type { GraphRow } from "@web/git-graph.ts";
   import { createVirtualizer, observeElementRect } from "@tanstack/svelte-virtual";
   import { untrack } from "svelte";

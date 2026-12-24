@@ -3,7 +3,7 @@
 // under hard decompressed-byte and line-size caps, and only ever opens the source file for reading (C5): nothing is
 // written, migrated, decompressed in place or deleted. Corrupt or unsupported input degrades to undefined/empty via
 // the callers' existing fallbacks rather than throwing into the session list.
-import { closeSync, createReadStream, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import * as zlib from "node:zlib";
 import { createJsonlLineSource, STREAM_CHUNK_BYTES, STREAM_SLICE_MS, streamJsonl, type StreamLine, type StreamRowResult, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 
@@ -106,6 +106,44 @@ export function readRolloutPrefix(file: string, maxBytes = ROLLOUT_PREFIX_BYTES)
   }
 }
 
+/**
+ * End offset of the zstd frame (or skippable frame) starting at `pos`, or -1 when the bytes do not (yet) hold a whole
+ * frame: the RFC 8878 frame layout, frame header + block headers (raw / RLE / compressed; 3-byte little-endian header
+ * with the last-block flag) + optional 4-byte checksum.
+ */
+function zstdFrameEnd(buf: Buffer, pos: number): number {
+  if (pos + 4 > buf.length) return -1;
+  const magic = buf.readUInt32LE(pos);
+  if ((magic & 0xfffffff0) === 0x184d2a50) {
+    if (pos + 8 > buf.length) return -1;
+    const end = pos + 8 + buf.readUInt32LE(pos + 4);
+    return end <= buf.length ? end : -1;
+  }
+  if (magic !== 0xfd2fb528) return -1;
+  let p = pos + 4;
+  if (p >= buf.length) return -1;
+  const fhd = buf[p++]!;
+  const fcsFlag = fhd >> 6;
+  const single = (fhd >> 5) & 1;
+  const checksum = (fhd >> 2) & 1;
+  const dictFlag = fhd & 3;
+  if (!single) p += 1; // window descriptor
+  p += [0, 1, 2, 4][dictFlag]!;
+  p += [single ? 1 : 0, 2, 4, 8][fcsFlag]!;
+  for (;;) {
+    if (p + 3 > buf.length) return -1;
+    const h = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16);
+    p += 3;
+    const type = (h >> 1) & 3;
+    if (type === 3) return -1; // reserved block type
+    p += type === 1 ? 1 : h >>> 3; // an RLE block holds one byte, whatever its size
+    if (p > buf.length) return -1;
+    if (h & 1) break; // last block
+  }
+  if (checksum) p += 4;
+  return p <= buf.length ? p : -1;
+}
+
 /** Streams JSONL rows from a plain or `.jsonl.zst` rollout; decompressed input is byte- and line-capped. */
 export async function streamRolloutJsonl(
   file: string,
@@ -125,28 +163,55 @@ export async function streamRolloutJsonl(
     const s = statSync(file);
     st = { size: s.size, ino: s.ino, mtimeMs: s.mtimeMs };
   } catch {
-    // The read stream reports the missing/unreadable file as an error below.
+    // The read below reports the missing/unreadable file as an error.
   }
-  const rs = createReadStream(file, { highWaterMark: STREAM_CHUNK_BYTES });
-  const zs = make();
-  rs.on("error", (e) => zs.destroy(e));
-  rs.pipe(zs);
   const source = createJsonlLineSource({ start: 0, maxLineBytes: maxLine, sliceMs, onRow });
   let capped = false;
+  // A Codex rollout appends, so a `.jsonl.zst` holds concatenated frames. Node 22's zstd streams (and its one-shot call)
+  // stop after the first frame, so each frame is cut out of the compressed bytes and goes through its own stream.
+  // (Node 23+ would take all frames in one stream; the rows are the same.)
+  const fd = openSync(file, "r");
   try {
-    for await (const raw of zs) {
-      if (source.stopped) break;
-      let chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
-      if (source.end + chunk.length > maxBytes) {
-        chunk = chunk.subarray(0, Math.max(0, maxBytes - source.end));
-        capped = true;
+    let pending = Buffer.alloc(0);
+    let eof = false;
+    const refill = (): boolean => {
+      const chunk = Buffer.allocUnsafe(STREAM_CHUNK_BYTES);
+      const n = readSync(fd, chunk, 0, STREAM_CHUNK_BYTES, null);
+      if (n <= 0) {
+        eof = true;
+        return false;
       }
-      if (chunk.length && (await source.push(chunk))) break;
-      if (capped || source.stopped) break;
+      pending = pending.length ? Buffer.concat([pending, chunk.subarray(0, n)]) : chunk.subarray(0, n);
+      return true;
+    };
+    while (!source.stopped && !capped) {
+      let end = zstdFrameEnd(pending, 0);
+      while (end < 0 && !eof && refill()) end = zstdFrameEnd(pending, 0);
+      if (end < 0) {
+        if (pending.length) throw new Error(`${file}: truncated or corrupt zstd frame`);
+        break;
+      }
+      const frame = pending.subarray(0, end);
+      pending = pending.subarray(end);
+      const zs = make();
+      zs.end(frame);
+      try {
+        for await (const raw of zs) {
+          if (source.stopped) break;
+          let chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+          if (source.end + chunk.length > maxBytes) {
+            chunk = chunk.subarray(0, Math.max(0, maxBytes - source.end));
+            capped = true;
+          }
+          if (chunk.length && (await source.push(chunk))) break;
+          if (capped || source.stopped) break;
+        }
+      } finally {
+        zs.destroy();
+      }
     }
   } finally {
-    rs.destroy();
-    zs.destroy();
+    closeSync(fd);
   }
   let trailing = false;
   if (!capped && !source.stopped) trailing = source.finish().trailingRow;

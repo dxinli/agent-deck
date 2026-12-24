@@ -1,82 +1,113 @@
-# claude-code-ui
+# agent-deck
 
-[![npm](https://img.shields.io/npm/v/claude-code-ui)](https://www.npmjs.com/package/claude-code-ui)
-[![license](https://img.shields.io/npm/l/claude-code-ui)](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/LICENSE)
-[![docs](https://img.shields.io/badge/docs-claudecodeui.cuonghuunguyen.app-blue)](https://claudecodeui.cuonghuunguyen.app/)
+在你自己机器（们）上运行**终端 coding agent 会话**的浏览器工作台。
 
-A web UI for Claude Code. Run, watch and steer many sessions from your browser or phone. A small local daemon runs everything on your own machine: no cloud, no relay, no telemetry. Unofficial; not affiliated with Anthropic.
+真实跑一个终端里的 `claude`（Claude Code CLI）、`codex`（Codex CLI）或 `pi`（Pi CLI）：会话在 tmux + PTY 里，浏览器用 xterm 渲染真实终端——不抓屏、不把 TUI 解析成聊天。旁边配上文件、git、终端、Spec/Tickets/Artifacts 和 addons。一个 Hub 还可以把 WSL、Docker、SSH 主机上的 Side 挂在自己下面。
 
-**Docs: https://claudecodeui.cuonghuunguyen.app/**
+> 当前版本 **7.0.0**（从 `claude-code-ui` 改名，见 `CHANGELOG.md` 和 `docs/adr/0017-…`）。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-dark.png">
-  <img alt="claude-code-ui: projects and sessions on the left, a session in the middle, the changes panel on the right" src="https://raw.githubusercontent.com/cuonghuunguyen/claude-code-ui/main/docs/site/public/screenshots/workspace-light.png">
-</picture>
+## 你需要什么
 
-## Install
+- Node.js 22+
+- tmux 3.2+（`tmux -V` 能看到）
+- 至少一个 CLI：`claude`、`codex` 或 `pi`（按需装，各自登录好）
+- Linux / macOS / Windows（Windows 上通过 WSL）
 
-You need Node.js 22+ and Claude Code logged in (`claude login`; your subscription is used, no API key). On Linux and WSL also a C++ toolchain for the terminal panel (`sudo apt install build-essential python3`).
+## 安装与启动
+
+这个项目不发布 npm 包，从源码构建并本机安装：
 
 ```sh
-npm install -g claude-code-ui
-claude-ui
+git clone https://github.com/dxinli/agent-deck.git
+cd agent-deck
+npm install
+npm run build
+node scripts/release-local.mjs --no-bump   # 打包并全局安装 agent-deck 命令
 ```
 
-It prints a pairing link and a QR code. Open the link to use the app. Then add the launcher: **Settings › Launcher › Launcher shortcut** puts Claude UI in the Start menu (Windows), Applications (macOS) or the app menu (Linux), so you can start it without a terminal.
+然后运行：
 
-Just trying it? `npx claude-code-ui` runs it without installing.
-
-Let your AI assistant do it: paste this into Claude Code (or any agent with a shell):
-
-```text
-Install claude-code-ui by following https://claudecodeui.cuonghuunguyen.app/install.md
+```sh
+agent-deck
 ```
 
-With the daemon running, other terminals can ask it: `claude-ui status`, `claude-ui sessions` (`--json` for scripts), `claude-ui projects`, `claude-ui workers`, and `claude-ui open` to open the app in the installed app or your browser (`--print` prints the pairing link). `claude-ui open <file|folder>` opens a file in the running app, or asks to add a folder as a project. After `claude-ui update`, run `npm i -g claude-code-ui` to get the new launcher with these commands. To use it from your phone, start it with `claude-ui --tailscale`.
+它会打印配对链接和二维码，打开链接即用。常用参数：
 
-## What you get
+```sh
+agent-deck --port 4280          # 指定端口（默认自动选）
+agent-deck --roots ~/code       # 允许的项目根目录（默认 home）
+agent-deck --tailscale          # 通过 Tailscale Serve 给手机等设备 HTTPS 访问
+agent-deck --lan                # 0.0.0.0 明文 HTTP（局域网；会提示风险）
+agent-deck --hostname app.lan   # 用已有的 HTTPS 反向代理域名
+agent-deck --no-open            # 不自动打开浏览器
+agent-deck --version / --help
+```
 
-- Sessions in tabs, grouped by project. They keep running when the browser closes.
-- Same behavior as Claude Code: permission prompts, modes, models, slash commands, skills, `/rewind`. Sessions from the `claude` CLI show up too.
-- A Focus page and notifications for everything that waits for you.
-- File tree and editor, diffs, a git graph and a terminal next to the chat.
-- Works on a phone and installs as an app (over HTTPS).
-- [Addons](https://claudecodeui.cuonghuunguyen.app/features/addons): themes, panes, a band, slash commands and drawings for code blocks, installed from git.
-- [Inline visualizations](https://claudecodeui.cuonghuunguyen.app/features/visualize): Claude draws charts, diagrams and small widgets in its replies, in a sandboxed frame.
-- Windows with WSL, and Docker containers, from one install.
+不想装全局，也可以在仓库里直接跑：`npm start`（先 `npm run build`）。
 
-Read more:
-[Install & first run](https://claudecodeui.cuonghuunguyen.app/guide/install) ·
-[Quick tour](https://claudecodeui.cuonghuunguyen.app/guide/tour) ·
-[Keyboard shortcuts](https://claudecodeui.cuonghuunguyen.app/reference/shortcuts) ·
-[CLI flags](https://claudecodeui.cuonghuunguyen.app/reference/cli) ·
-[Troubleshooting](https://claudecodeui.cuonghuunguyen.app/reference/troubleshooting) ·
-[Privacy](https://claudecodeui.cuonghuunguyen.app/reference/privacy) ·
-[FAQ](https://claudecodeui.cuonghuunguyen.app/guide/faq) ·
-[How it compares](https://claudecodeui.cuonghuunguyen.app/guide/compare)
+## 你会得到什么
 
-For AI assistants: [install.md](https://claudecodeui.cuonghuunguyen.app/install.md) (install steps for an agent), [llms.txt](https://claudecodeui.cuonghuunguyen.app/llms.txt) (index) and [llms-full.txt](https://claudecodeui.cuonghuunguyen.app/llms-full.txt) (all docs in one file).
+- **TUI Session**：一个会话 = 一个 CLI 在一个目录里的真实终端。会话在 tmux 里，关掉浏览器或重启 daemon 都还在；Daemon 重启后自动认领。
+- **会话列表与标签**：按 Project 分组；支持多个 CLI（Claude Code / Codex / Pi），默认 CLI 可在 Settings 和 Project settings 改。终端里自己开的 CLI 会话也会以只读的 External terminal conversation 出现，可以 "Continue in TUI" 收编。
+- **语义旁路**：只读 Transcript 面板（对话、工具卡、subagent run）、Permission Card、标题与状态（running / needs input / idle / exited）；hooks 尽力而为，不阻塞 TUI。
+- **文件与 Git**：Files 树 + 编辑器（CodeMirror）+ 图片/媒体查看、find/replace、Local history 与 Timeline；Changes（diff、commit、rollback、冲突条）、Git graph、分支切换与 worktree（Created branch 会随 worktree 一起删）、pull request 入口。
+- **Filesystem tab 与 HOME Terminal**：Host-local browser 可以看整机文件和 Side 的 HOME 终端；Remote browser 只看允许的根。
+- **多机（Hub + Side）**：把 WSL 发行版、Docker 容器、SSH 主机当 Side 挂上来；Hub 把会话、终端和路径请求路由过去，SSH Side 的会话在管道断开后仍然活着。
+- **Spec / Tickets / Artifacts**：`.scratch/<slug>/spec.md`、`issues/NN-slug.md` 或 GitHub Issues（按 Project 的 issue tracker）、`.scratch/**/*.html` 预览。
+- **Addons**：主题、面板、slash command、消息/代码块渲染器，从 git 或本地目录安装，按能力授权，在 sandbox iframe 里运行。
+- **PWA 与通知**：手机可安装、Web Push 通知；无 push 时用系统桌面通知。
+- **键盘**：命令面板、quick open、可重绑的快捷键与 prefix 键。
 
-## FAQ
+## 终端里的 client 命令
 
-**Is this a GUI for Claude Code?** Yes: a free, open-source web UI. `npm install -g claude-code-ui`, run `claude-ui`, open the printed link, and use Claude Code in the browser.
+在 daemon 运行时，另一个终端可以问它：
 
-**Can I use Claude Code from my phone?** Yes. `claude-ui --tailscale` prints an HTTPS link and QR code that only your devices can open; the app installs on the Home Screen and sends push notifications.
+```sh
+agent-deck status                  # 状态（--json 给脚本用）
+agent-deck open                    # 打开应用（--print 打印配对链接）
+agent-deck open <file|folder>      # 在应用里打开文件，或要求把目录加成 Project
+agent-deck sessions                # 会话列表（--project、--state）
+agent-deck projects                # Project 列表
+agent-deck workers                 # 保留命令（当前恒为空）
+agent-deck addon dev <path>        # 本地 addon 开发模式
+agent-deck update                  # 查新版本
+```
 
-**Can I run many Claude Code sessions in parallel?** Yes. Sessions are tabs grouped by project, each can get its own git worktree, and the Focus page shows every session that waits for you.
+Client command 从不启动 daemon，也不创建 token；它通过 config 目录里的 `daemon.json` 找到运行中的 daemon。
 
-**Does it need an API key?** No. It uses your Claude subscription (`claude login`).
+## 配置与数据
 
-**Is it the same as CloudCLI / "Claude Code UI" (claudecodeui)?** No, that is a separate project with a similar name. This one is `cuonghuunguyen/claude-code-ui`, npm package `claude-code-ui`, command `claude-ui`. See [How it compares](https://claudecodeui.cuonghuunguyen.app/guide/compare).
+- config 目录：`$XDG_CONFIG_HOME/agent-deck`（默认 `~/.config/agent-deck`）；Windows 上 `%APPDATA%\agent-deck`。
+- 里面有：`token`、`daemon.json`、`settings.json`、`projects.json`、`sides.json`、`tui-sessions.json`、`tmux.sock`、`history/`、`addons/`、`uploads/` 等。
+- 会话的对话历史不在这里：Claude 在 `~/.claude/projects/…`，Codex 在 `$CODEX_HOME/sessions/…`，Pi 在 Pi 的 agent 目录里——agent-deck 只读它们。
+- 环境变量（如 `AGENT_DECK_ROOTS`、`AGENT_DECK_HOSTNAME`、`AGENT_DECK_TAILSCALE`）与完整的 CLI 参数表见 `docs/reference/cli.md`。
 
-## Security in one paragraph
+## 从 6.x（claude-code-ui）升级
 
-The daemon can run any command on your machine, so treat access to it like shell access. It listens on `127.0.0.1` only (unless `--lan`), every connection needs the pairing token, sessions stay inside `--roots`, and permission prompts are on by default. Keep the pairing link private. Details: [Privacy](https://claudecodeui.cuonghuunguyen.app/reference/privacy).
+7.0.0 把产品名从 `claude-code-ui` 改成了 `agent-deck`，config 目录、环境变量、tmux 前缀等也随之改了。升级步骤（一次性，只跑一次）：
 
-## Contributing
+```sh
+# 1. 停掉旧的 claude-ui daemon（Ctrl-C 或 kill 掉 daemon.json 里的 pid）——tmux 里的会话不会被杀
+# 2. 运行一次性迁移脚本（先 --dry-run 看清单）
+node scripts/migrate-from-claude-ui.mjs --dry-run
+node scripts/migrate-from-claude-ui.mjs
+# 3. 装好新版本后启动 agent-deck，旧会话会被自动认领
+```
 
-Build from source, project layout, tests and release steps: [CONTRIBUTING.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/CONTRIBUTING.md). Changes: [CHANGELOG.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/CHANGELOG.md).
+迁移脚本会：把 config 目录搬到 `agent-deck`、把 tmux 会话 `ccui_<id>` 改名成 `adeck_<id>`、改写已装 addon 的 `addon.json` 字段、改写各仓库里的 `branch.*.claudeUiCreated` 标记。浏览器里的 localStorage（`claude-ui.*` → `agent-deck.*`）由网页端一次性拷贝。shell / systemd 里的 `CLAUDE_UI_*` 请手动改成 `AGENT_DECK_*`。每台 Side 上各跑一次同样的脚本。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| `AGENTS.md` | 给 coding agent 的项目说明（也是给新同事的入口） |
+| `CONTEXT.md` | 术语表 |
+| `docs/architecture/` | 系统设计：overview / sessions / sides / protocol / addons |
+| `docs/reference/` | CLI、settings、快捷键、运维 |
+| `docs/adr/` | 决策记录 |
+| `docs/testing.md` | 测试策略与关键旅程 |
+| `docs/agents/` | issue tracker、triage 标签、domain docs 约定 |
 
 ## License
 
-[MIT](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/LICENSE). Bundled third-party licenses: [THIRD_PARTY_NOTICES.md](https://github.com/cuonghuunguyen/claude-code-ui/blob/main/THIRD_PARTY_NOTICES.md).
+MIT

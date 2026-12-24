@@ -1,5 +1,5 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { grp, type PaletteItem } from "./palette-types.ts";
 import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";

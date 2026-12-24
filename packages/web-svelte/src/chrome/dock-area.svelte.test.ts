@@ -163,7 +163,7 @@ describe("DockHeader", () => {
   });
 
   describe("drags of other kinds (accepts)", () => {
-    const TAB = "application/x-claude-ui-tab";
+    const TAB = "application/x-agent-deck-tab";
 
     it("a pane tab with `accepts` takes a strip tab drag: insertion bar, drop calls onDropTab with the tab it is before", () => {
       const onDropTab = vi.fn();
@@ -198,7 +198,7 @@ describe("DropStrip", () => {
     flushSync();
     return { fns, strip: document.body.firstElementChild! };
   };
-  const TAB = "application/x-claude-ui-tab";
+  const TAB = "application/x-agent-deck-tab";
 
   it("names its area and takes the dropped pane", () => {
     const { fns, strip } = mountStrip();

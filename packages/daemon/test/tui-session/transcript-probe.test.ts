@@ -44,9 +44,13 @@ describe("newestFor", () => {
     writeFileSync(join(folder, `${A}.jsonl`), "x".repeat(500));
     await new Promise((r) => setTimeout(r, 5));
     writeFileSync(join(folder, `${B}.jsonl`), "y");
-    const seen = statSync(join(folder, `${A}.jsonl`));
-    utimesSync(join(folder, `${B}.jsonl`), seen.atimeMs / 1000, seen.mtimeMs / 1000); // equal mtime, created later
-    expect(statSync(join(folder, `${B}.jsonl`)).mtimeMs).toBe(seen.mtimeMs);
+    // A whole-millisecond value: utimesSync takes seconds as a float, and a raw mtimeMs / 1000 round trip can land one
+    // nanosecond off (it did on CI), which breaks the equal-mtime tie this test is about.
+    const same = 1_700_000_000_000;
+    utimesSync(join(folder, `${A}.jsonl`), same / 1000, same / 1000);
+    utimesSync(join(folder, `${B}.jsonl`), same / 1000, same / 1000); // equal mtime, created later
+    expect(statSync(join(folder, `${B}.jsonl`)).mtimeMs).toBe(same);
+    expect(statSync(join(folder, `${A}.jsonl`)).mtimeMs).toBe(same);
     expect(await newestFor(dir, CWD)).toBe(B);
   });
 

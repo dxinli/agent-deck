@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { rewordArgv } from "@claude-ui/protocol";
+import { rewordArgv } from "@agent-deck/protocol";
 import { gitCommitMenu, gitReword, writeConfig } from "../src/git-write.ts";
 import { gitDiff } from "../src/git.ts";
 

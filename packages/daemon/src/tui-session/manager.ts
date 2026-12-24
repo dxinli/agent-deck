@@ -6,8 +6,8 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { CliName, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptResult } from "@claude-ui/protocol";
-import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@claude-ui/protocol";
+import type { CliName, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptResult } from "@agent-deck/protocol";
+import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
 import { createTmuxAdapter, tmuxMissingMessage, type TmuxAdapter, type TmuxAdapterOptions } from "./tmux.ts";
@@ -1275,7 +1275,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         sweepFifo(p.sessionId);
         changed = true;
       } else if (p.kind === "adopt") {
-        // Row 5: a live ccui_* with no row: the name's id when it is ccui_<uuid> (a lost registry keeps the ids).
+        // Row 5: a live adeck_* with no row: the name's id when it is adeck_<uuid> (a lost registry keeps the ids).
         // A create during the probe already owns this id and its runtime: not an orphan (guarded above).
         // A live CLI's transcript is the conversation it is really in; else the newest of the folder; else a fresh id.
         const a = defaultAdapter;
@@ -1308,7 +1308,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         }
         changed = true;
       } else if (p.kind === "refuse") {
-        // Row 6: an orphan in a forbidden cwd is ours to clean (it was ccui_*, never shown).
+        // Row 6: an orphan in a forbidden cwd is ours to clean (it was adeck_*, never shown).
         try {
           await adapter.killSessionQuiet(p.tmuxName);
           tuiLog("session.refused", { tmux: p.tmuxName });
@@ -1478,7 +1478,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       if (closed) return;
       const plans = decide(entries, live, { now: now(), cwdOk, newId: randomUUID });
-      // Nothing to reconcile (no rows, no ccui_* tmux session): no save, no list refresh (a browser's first
+      // Nothing to reconcile (no rows, no adeck_* tmux session): no save, no list refresh (a browser's first
       // session.list already answers the empty list; a stray broadcast would make unrelated clients refresh).
       let changed = entries.length || plans.length ? await applyPlan(plans) : false;
       // The same empty-row rule at startup: an exited record left by an older daemon whose conversation never existed

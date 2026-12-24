@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // @module-tag smoke
-// GH-549 / ADR 0009: Hub restart reattach, several Hubs on one Hub and updates of an SSH Side. In-process attach servers, fake timers, no ssh.
+// GH-549 / ADR 0023: Hub restart reattach, several Hubs on one Hub and updates of an SSH Side. In-process attach servers, fake timers, no ssh.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -44,7 +44,7 @@ describe("Hub restart", () => {
     d.close();
   });
 
-  it("a host not attached at shutdown is not contacted at Hub start, also when saved with Start with Claude UI off elsewhere", async () => {
+  it("a host not attached at shutdown is not contacted at Hub start, also when saved with Start with Agent Deck off elsewhere", async () => {
     const { d } = daemon();
     const h = hub(d, { attached: store([]).attached });
     await vi.advanceTimersByTimeAsync(60 * MIN);
@@ -54,7 +54,7 @@ describe("Hub restart", () => {
     d.close();
   });
 
-  it("Start with Claude UI on (saved): the Hub connects at start and starts a Daemon when none runs (launch, not attach-only)", async () => {
+  it("Start with Agent Deck on (saved): the Hub connects at start and starts a Daemon when none runs (launch, not attach-only)", async () => {
     const { d } = daemon({ build: safeKey("k") });
     const h = hub(d, { attached: store([]).attached, saved: [{ id: "ssh:box", key: "k" }], key: () => "k" });
     await vi.advanceTimersByTimeAsync(50);
@@ -121,7 +121,7 @@ describe("two Hubs", () => {
 });
 
 describe("update and mismatch", () => {
-  /** A Hub of build "new"; `update` runs (`claude-ui update` there) are counted and exit 0. */
+  /** A Hub of build "new"; `update` runs (`agent-deck update` there) are counted and exit 0. */
   function updHub(d: ReturnType<typeof daemon>["d"], extra: Partial<Parameters<typeof createSides>[0]> = {}) {
     const updates: number[] = [];
     const sides = createSides({

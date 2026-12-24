@@ -1,5 +1,5 @@
 // Types of the Project settings dialog's rows (copied from project-settings-dialog.tsx).
-import type { ProjectOverrides } from "@claude-ui/protocol";
+import type { ProjectOverrides } from "@agent-deck/protocol";
 
 export type Option = { value: string; label: string };
 export type Change = { [K in keyof ProjectOverrides]?: ProjectOverrides[K] | undefined };

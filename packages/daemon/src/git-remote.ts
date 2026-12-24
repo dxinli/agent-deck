@@ -2,8 +2,8 @@
 // started by a click, so the repository's hooks run like in a terminal; they never prompt for credentials.
 import { isAbsolute, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HARDEN, pullRequestPageOf, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@claude-ui/protocol";
-import type { GitBranchInfo, GitBranchResult } from "@claude-ui/protocol";
+import { HARDEN, pullRequestPageOf, tagDeleteArgv, tagDeleteRemoteArgv, wslHostPath, wslPathOf } from "@agent-deck/protocol";
+import type { GitBranchInfo, GitBranchResult } from "@agent-deck/protocol";
 import { ceilingEnv, gitDirsOf, gitOperation, gitRefs, isHash, real, topIn, WorktreeError } from "./git.ts";
 import { BATCH_SSH, runGit } from "./git-runner.ts";
 import { redact } from "./plugins.ts";

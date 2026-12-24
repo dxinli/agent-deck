@@ -1,5 +1,5 @@
 {
-  "name": "@claude-ui/e2e",
+  "name": "@agent-deck/e2e",
   "private": true,
   "type": "module",
   "scripts": {

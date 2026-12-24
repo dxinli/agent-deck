@@ -4,7 +4,7 @@
   // WSL distros and Docker containers: a kind row (machine, WSL, Docker) with a distro or container dropdown above the browser picks
   // whose folders it lists (VS Code's "Connect to WSL", then the folder); Docker lists the containers first.
   import XIcon from "@lucide/svelte/icons/x";
-  import { LOCAL_SIDE, type FsEntry, type SideInfo, type DockerState, type SideSetup, type SideCheck, type RecentProject } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type FsEntry, type SideInfo, type DockerState, type SideSetup, type SideCheck, type RecentProject } from "@agent-deck/protocol";
   import { trapTab } from "@web/focus-trap.ts";
   import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
   import { t } from "@/lib/runes/i18n.svelte";

@@ -2,7 +2,7 @@
 // The single TUI-only sidebar session list: grouping, search, menus, worktrees, badges and header actions.
 import { flushSync, mount, unmount, type ComponentProps } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem, SessionState, Worktree } from "@claude-ui/protocol";
+import type { SessionListItem, SessionState, Worktree } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
 import Host from "./sidebar-host.svelte";

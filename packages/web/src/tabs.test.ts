@@ -53,7 +53,7 @@ describe("tabs", () => {
     expect(new Set(nine.map((c) => avatarColor(c, avatarColors(nine)))).size).toBe(9);
   });
 
-  it("claude-ui open <path> links (GH-1112): #open-file= and #open-folder= parse, a Windows path survives, other hashes and a standalone tab hash are not these", () => {
+  it("agent-deck open <path> links (GH-1112): #open-file= and #open-folder= parse, a Windows path survives, other hashes and a standalone tab hash are not these", () => {
     const win = String.raw`C:\a b\x.ts`;
     expect(openFromHash("#open-file=" + encodeURIComponent("/x/a b.ts"))).toEqual({ kind: "file", path: "/x/a b.ts" });
     expect(openFromHash("#open-folder=" + encodeURIComponent("/x/dir"))).toEqual({ kind: "folder", path: "/x/dir" });
@@ -96,7 +96,7 @@ describe("tabs storage", () => {
     }
     saveStandaloneActive(undefined);
     expect(loadStandaloneActive()).toBeUndefined();
-    localStorage.setItem("claude-ui.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
+    localStorage.setItem("agent-deck.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
     expect(loadStandaloneActive()).toBeUndefined();
   });
 
@@ -104,9 +104,9 @@ describe("tabs storage", () => {
     expect(loadPinned()).toEqual([]);
     savePinned(["x", "y"]);
     expect(loadPinned()).toEqual(["x", "y"]);
-    store.set("claude-ui.pinned-tabs", "{oops");
+    store.set("agent-deck.pinned-tabs", "{oops");
     expect(loadPinned()).toEqual([]);
-    store.set("claude-ui.pinned-tabs", JSON.stringify(["x", 3, "x"]));
+    store.set("agent-deck.pinned-tabs", JSON.stringify(["x", 3, "x"]));
     expect(loadPinned()).toEqual(["x"]);
   });
 
@@ -117,11 +117,11 @@ describe("tabs storage", () => {
 
   it("garbage in storage gives no tabs", () => {
     expect(loadTabs()).toEqual([]);
-    store.set("claude-ui.tabs", "{");
+    store.set("agent-deck.tabs", "{");
     expect(loadTabs()).toEqual([]);
-    store.set("claude-ui.tabs", JSON.stringify({ a: 1 }));
+    store.set("agent-deck.tabs", JSON.stringify({ a: 1 }));
     expect(loadTabs()).toEqual([]);
-    store.set("claude-ui.tabs", JSON.stringify(["a", 3, "a"]));
+    store.set("agent-deck.tabs", JSON.stringify(["a", 3, "a"]));
     expect(loadTabs()).toEqual(["a"]);
   });
 });
@@ -194,8 +194,8 @@ describe("tab groups by project", () => {
     saveCollapsed(new Set(["/a/wt"]), "worktree");
     expect([...loadCollapsed("project")]).toEqual(["/a"]);
     expect([...loadCollapsed("worktree")]).toEqual(["/a/wt"]);
-    expect(localStorage.getItem("claude-ui.tab-groups-collapsed")).toBe('["/a"]');
-    localStorage.setItem("claude-ui.tab-groups-collapsed", "oops");
+    expect(localStorage.getItem("agent-deck.tab-groups-collapsed")).toBe('["/a"]');
+    localStorage.setItem("agent-deck.tab-groups-collapsed", "oops");
     expect(loadCollapsed().size).toBe(0);
   });
 

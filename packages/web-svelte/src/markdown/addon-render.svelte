@@ -2,7 +2,7 @@
   // Addon renderers (GH-516, docs/spec.md "Addon host"): a code fence or a tool result drawn by an addon's frame instead of the built-in view.
   // The frame mounts only while the block is near the viewport (its last height stays as the placeholder), and "Show raw" returns the built-in view.
   import type { Snippet } from "svelte";
-  import type { FenceRender, ToolRender } from "@claude-ui/addon-sdk";
+  import type { FenceRender, ToolRender } from "@agent-deck/addon-sdk";
   import { rendererFor } from "@web/addons.ts";
   import { AddonsContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";

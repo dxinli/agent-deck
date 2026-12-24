@@ -19,7 +19,7 @@ import {
   type ContextUsage,
   type Part,
   type TuiTranscriptResult,
-} from "@claude-ui/protocol";
+} from "@agent-deck/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 import { isObj } from "./pi-util.ts";

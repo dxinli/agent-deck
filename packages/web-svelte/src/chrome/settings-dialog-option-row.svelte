@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { optionType } from "@claude-ui/protocol";
+  import { optionType } from "@agent-deck/protocol";
   import type { OptionState } from "@web/theme.ts";
   import Switch from "@/components/app/switch.svelte";
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";

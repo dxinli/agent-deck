@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import type { MachineInfo, MachinePlatform } from "@claude-ui/protocol";
+import type { MachineInfo, MachinePlatform } from "@agent-deck/protocol";
 
 /** A machine Filesystem view is supported on POSIX Sides; native Windows is disabled in the first version. */
 export function machinePlatformSupported(platform: MachinePlatform): boolean {

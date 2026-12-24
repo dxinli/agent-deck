@@ -11,7 +11,7 @@
   import UploadIcon from "@lucide/svelte/icons/upload";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import { LOCAL_SIDE, type FsDeleteResult, type FsPathResult, type MachineEntry, type MachineInfoResult, type MachineListResult, type SideInfo } from "@claude-ui/protocol";
+  import { LOCAL_SIDE, type FsDeleteResult, type FsPathResult, type MachineEntry, type MachineInfoResult, type MachineListResult, type SideInfo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
   import { isDirty, tabsForSide } from "@web/files.ts";

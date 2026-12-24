@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import type { McpServerInfo } from "@claude-ui/protocol";
+import type { McpServerInfo } from "@agent-deck/protocol";
 import { actionsFor, buildAdd, canRemove, errorLine, groupServers, paletteOrder, safeAuthUrl, scopeLabel, scopeNote, scopeOptions, type AddForm } from "./mcp.ts";
 
 const s = (name: string, status: string, scope?: string, type = "stdio", extra: Partial<McpServerInfo> = {}): McpServerInfo => ({ name, status, scope, config: { type }, ...extra });

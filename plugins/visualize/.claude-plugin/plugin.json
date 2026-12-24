@@ -1,8 +1,8 @@
 {
   "name": "visualize",
   "version": "0.1.0",
-  "description": "Draw charts, diagrams and small interactive widgets inline in claude-ui replies: the visualize skill.",
-  "author": { "name": "claude-ui" },
+  "description": "Draw charts, diagrams and small interactive widgets inline in agent-deck replies: the visualize skill.",
+  "author": { "name": "agent-deck" },
   "license": "MIT",
-  "homepage": "https://github.com/cuonghuunguyen/claude-code-ui"
+  "homepage": "https://github.com/dxinli/agent-deck"
 }

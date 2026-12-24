@@ -23,19 +23,19 @@ export type GuideHost = GuideActions & {
   closeDrawer?: () => void;
 };
 
-export const GUIDE_KEY = "claude-ui.guide";
+export const GUIDE_KEY = "agent-deck.guide";
 /** The only keys that do not make a browser non-fresh (written on every page load or by pairing). */
-const FRESH_IGNORED = new Set(["claude-ui.token", "claude-ui.theme", "claude-ui.colorTheme", "claude-ui.locale"]);
+const FRESH_IGNORED = new Set(["agent-deck.token", "agent-deck.theme", "agent-deck.colorTheme", "agent-deck.locale"]);
 
 let freshBrowser = false;
 
-/** Call first thing in main.tsx, before anything writes a `claude-ui.*` key. Storage that throws: not fresh. */
+/** Call first thing in main.tsx, before anything writes a `agent-deck.*` key. Storage that throws: not fresh. */
 export function takeFirstUseSnapshot(storage: Pick<Storage, "length" | "key"> = localStorage): boolean {
   try {
     freshBrowser = true;
     for (let i = 0; i < storage.length; i++) {
       const k = storage.key(i);
-      if (k?.startsWith("claude-ui.") && !FRESH_IGNORED.has(k)) freshBrowser = false;
+      if (k?.startsWith("agent-deck.") && !FRESH_IGNORED.has(k)) freshBrowser = false;
     }
   } catch {
     freshBrowser = false;

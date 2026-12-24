@@ -1,7 +1,7 @@
 <script lang="ts">
   // Test host of sidebar.svelte.test.ts: the Side contexts and the tooltip provider the list expects from the shell.
   import type { ComponentProps } from "svelte";
-  import type { SideInfo } from "@claude-ui/protocol";
+  import type { SideInfo } from "@agent-deck/protocol";
   import { TooltipProvider } from "@/components/ui/tooltip";
   import { SideLabel, SideState } from "@/lib/context";
   import SessionList from "./sidebar.svelte";

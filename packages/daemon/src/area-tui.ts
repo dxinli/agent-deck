@@ -7,7 +7,7 @@ import { basename } from "node:path";
 import type { TuiTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { CLI_NAMES, isCliName, isPromptImage, tuiTerminalId } from "@claude-ui/protocol";
+import { CLI_NAMES, isCliName, isPromptImage, tuiTerminalId } from "@agent-deck/protocol";
 import { mediaType } from "./media.ts";
 
 export type TuiAreaContext = Pick<DaemonContext, "allowed" | "isRemoving" | "tui" | "addProject" | "media">;

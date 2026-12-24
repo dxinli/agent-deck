@@ -1,6 +1,6 @@
-// SSH Side after a Hub restart (GH-549, ADR 0009): see features/ssh-side-reattach.feature. POSIX with docker and the ssh tools only.
+// SSH Side after a Hub restart (GH-549, ADR 0023): see features/ssh-side-reattach.feature. POSIX with docker and the ssh tools only.
 // Shared steps (throwaway host, choose host, Settings › Sides, Grace, unreachable, kill ssh) live in ssh-side.steps.ts / ssh-side-survive.steps.ts;
-// the Hub the user starts in the host and the second Claude UI live in one-hub.steps.ts.
+// the Hub the user starts in the host and the second Agent Deck live in one-hub.steps.ts.
 import { expect } from "@playwright/test";
 import { hubPids } from "../support/ssh-hub.ts";
 import { Then, When } from "./fixtures.ts";

@@ -31,7 +31,7 @@ const candidates = [
 const chrome = candidates.find((p) => existsSync(p));
 if (!chrome) throw new Error("No Chrome/Edge found: set CHROME=<path>");
 
-const tmp = mkdtempSync(join(tmpdir(), "claude-ui-icons-"));
+const tmp = mkdtempSync(join(tmpdir(), "agent-deck-icons-"));
 try {
   for (const [name, svg, size] of targets) {
     const page = join(tmp, "page.html");

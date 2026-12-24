@@ -9,7 +9,7 @@ import { launch, newest } from "../src/launcher.ts";
 import { FAILED_MARK, versionCli } from "../src/update.ts";
 
 const install = (dir: string, v: string) => {
-  mkdirSync(join(dir, v, "node_modules", "claude-code-ui", "dist"), { recursive: true });
+  mkdirSync(join(dir, v, "node_modules", "agent-deck", "dist"), { recursive: true });
   writeFileSync(versionCli(dir, v), "");
 };
 const own = { cli: "/own/dist/cli.js", version: "0.2.0" };

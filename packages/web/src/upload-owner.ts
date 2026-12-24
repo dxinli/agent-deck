@@ -1,5 +1,5 @@
 // The new-session tab's upload token (GH-281): uploads made before the session exists are claimed by `session.create {draft}`.
-const KEY = "claude-ui.draftUpload";
+const KEY = "agent-deck.draftUpload";
 export type UploadOwner = { sessionId: string } | { draft: string };
 
 /** The new-session tab's upload owner: the session its failed first prompt left in the same project (token spent), else the draft token. */

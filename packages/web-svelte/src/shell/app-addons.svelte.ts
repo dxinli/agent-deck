@@ -1,5 +1,5 @@
 // Addons slice: the addon list, the host side of the addon bridge, command frames, themes and CSS, the preview route (App.tsx 390-400, 481-488, 1619, 3430-3481).
-import type { AddonsListResult } from "@claude-ui/protocol";
+import type { AddonsListResult } from "@agent-deck/protocol";
 import { EMPTY_ADDONS, enabledAddons, logAllowed, type AddonApi, type AddonCommandRun, type AddonsState } from "@web/addons.ts";
 import { loadDraft, saveDraft } from "@web/drafts.ts";
 import { isPreviewHash } from "@web/addon-preview-route.ts";

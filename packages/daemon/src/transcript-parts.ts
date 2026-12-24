@@ -1,6 +1,6 @@
 // Shared bounded part storage for the read-only transcript readers (Claude timeline, Codex rollouts, Pi sessions):
 // a deduped tail window with O(1) eviction, a streaming target-page ring, and the window pagination rule they share.
-import { TUI_TRANSCRIPT_PARTS_MAX, type Part } from "@claude-ui/protocol";
+import { TUI_TRANSCRIPT_PARTS_MAX, type Part } from "@agent-deck/protocol";
 
 /** Minimal part sink: every converter feeds one. */
 export type Sink = { add(part: Part): void };

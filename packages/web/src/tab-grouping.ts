@@ -1,5 +1,5 @@
 // Tab grouping setting (docs/spec.md "Layout"): how the titlebar strip groups open tabs; kept per browser.
-import type { Worktree } from "@claude-ui/protocol";
+import type { Worktree } from "@agent-deck/protocol";
 import { mergedProject, projectCwd, projectOf, type MergeContext } from "./sessions.ts";
 import { projectName } from "./tabs.ts";
 import { t } from "./i18n.ts";
@@ -29,7 +29,7 @@ export function tabGroup(cwd: string | undefined, mode: TabGrouping, worktrees: 
   return { key: c, label: projectName(c), sub: w && `${projectName(project)} · ${w.branch ?? projectName(c)}`, color: project };
 }
 
-const KEY = "claude-ui.tabGrouping";
+const KEY = "agent-deck.tabGrouping";
 
 export function loadTabGrouping(): TabGrouping {
   try {
@@ -49,7 +49,7 @@ export function saveTabGrouping(g: TabGrouping) {
   }
 }
 
-const COMPACT = "claude-ui.tabCompact";
+const COMPACT = "agent-deck.tabCompact";
 
 /** Compact tabs: every group drawn as its chip only (md and up); kept per browser. */
 export function loadTabCompact(): boolean {

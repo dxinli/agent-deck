@@ -44,15 +44,15 @@ describe.skipIf(process.platform === "win32")("exitOnSignal", () => {
 
 describe("runCli stdin", () => {
   it("a child that exits before reading a large stdin rejects/resolves, not crashes", async () => {
-    const old = process.env.CLAUDE_UI_CLAUDE_BIN;
+    const old = process.env.AGENT_DECK_CLAUDE_BIN;
     // Any program that exits 0 without reading stdin; there is no `true` on Windows.
-    process.env.CLAUDE_UI_CLAUDE_BIN = process.platform === "win32" ? "hostname" : execFileSync("which", ["true"], { encoding: "utf8" }).trim();
+    process.env.AGENT_DECK_CLAUDE_BIN = process.platform === "win32" ? "hostname" : execFileSync("which", ["true"], { encoding: "utf8" }).trim();
     try {
       const r = await runCli([], dir, "x".repeat(1 << 22));
       expect(r.code).toBe(0);
     } finally {
-      if (old === undefined) delete process.env.CLAUDE_UI_CLAUDE_BIN;
-      else process.env.CLAUDE_UI_CLAUDE_BIN = old;
+      if (old === undefined) delete process.env.AGENT_DECK_CLAUDE_BIN;
+      else process.env.AGENT_DECK_CLAUDE_BIN = old;
     }
   });
 });

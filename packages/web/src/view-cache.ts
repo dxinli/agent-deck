@@ -2,10 +2,10 @@
 // them before the socket opens. Pure helpers (serialize, trim, eviction choice, save scheduler) are separate from the IDB wrapper.
 // Failure rule (same as browser-logs.ts): no indexedDB, open error, quota error, blocked open > 3 s -> the cache turns unavailable, every call
 // resolves empty, nothing is thrown, and nothing is ever written to the console (it would feed the browser logs).
-import type { Part, SessionInfo } from "@claude-ui/protocol";
+import type { Part, SessionInfo } from "@agent-deck/protocol";
 import { emptySession, SHOWN_SEGMENTS, trimPages, type SessionView } from "./store.ts";
 
-export const DB_NAME = "claude-ui-cache";
+export const DB_NAME = "agent-deck-cache";
 export const SCHEMA = 2;
 /** Characters (UTF-16 units) of one record JSON. */
 export const MAX_SESSION_CHARS = 4_000_000;

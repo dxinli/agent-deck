@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { flushSync } from "svelte";
-import type { PerfReport } from "@claude-ui/protocol";
+import type { PerfReport } from "@agent-deck/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Perf from "./perf-settings.svelte";
 import { q, render } from "./settings-test-utils.svelte";

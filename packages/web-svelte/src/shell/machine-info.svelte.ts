@@ -1,7 +1,7 @@
 // Per-Side `machine.info` probe for the shell (ADR 0015). The header and command palette need to know whether this
 // browser may use a Side's HOME Terminal: a Remote browser only when HOME is inside an allowlisted root. The trust
 // class is per connection, so a reconnect (which can change it) clears the cache.
-import type { MachineInfoResult } from "@claude-ui/protocol";
+import type { MachineInfoResult } from "@agent-deck/protocol";
 import type { Client } from "./app-types.ts";
 
 export type MachineInfoProbe = MachineInfoResult | "unavailable";

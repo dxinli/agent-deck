@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { editorLabel, parseEditorCommand } from "@claude-ui/protocol";
+import { editorLabel, parseEditorCommand } from "@agent-deck/protocol";
 import { customCommand, detectEditors, findOnPath, openCommand } from "../src/open-external.ts";
 
 const cli = { cli: "/bin/code" };

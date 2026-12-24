@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Tabs of the whole shell with a fake daemon: tab menu close variants, Undo, Reopen closed tab (port of packages/web/src/app.test.tsx 2495-2569). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
@@ -38,7 +38,7 @@ beforeEach(async () => {
     "fs.list": { entries: [] },
     "fs.search": { paths: [] },
   });
-  localStorage.setItem("claude-ui.tabs", JSON.stringify([ID, S2, S3]));
+  localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, S2, S3]));
   location.hash = `#${S2}`;
   page = renderApp();
   await settle();

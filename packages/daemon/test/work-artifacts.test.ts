@@ -7,7 +7,7 @@ import { listScratchArtifacts } from "../src/work-artifacts.ts";
 
 const dirs: string[] = [];
 const temp = () => {
-  const dir = mkdtempSync(join(tmpdir(), "claude-ui-artifacts-"));
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-artifacts-"));
   dirs.push(dir);
   return dir;
 };

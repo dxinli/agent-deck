@@ -2,7 +2,7 @@
 // Per-connection state: the Clean up scans; `close` aborts them.
 import { lstatSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { WorktreeStatusResult } from "@claude-ui/protocol";
+import type { WorktreeStatusResult } from "@agent-deck/protocol";
 import type { WorktreeTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";

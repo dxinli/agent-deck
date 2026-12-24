@@ -1,7 +1,7 @@
 import { clearDrafts } from "./drafts.ts";
 
 // The daemon prints a pairing URL `/#token=…`; the token is kept in this browser and removed from the address bar.
-const KEY = "claude-ui.token";
+const KEY = "agent-deck.token";
 
 type Loc = Pick<Location, "hash" | "pathname" | "search">;
 

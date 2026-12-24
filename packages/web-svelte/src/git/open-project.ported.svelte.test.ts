@@ -2,11 +2,11 @@
 // Ported from packages/web/src/open-project.test.tsx by scripts/codemods/react-test-to-svelte.ts.
 import { act, collapse, squash, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DockerState, FsEntry, RecentProject, SideCheck, SideInfo } from "@claude-ui/protocol";
+import type { DockerState, FsEntry, RecentProject, SideCheck, SideInfo } from "@agent-deck/protocol";
 import OpenProjectDialog from "./open-project.svelte";
 import { setLabels } from "@web/labels.ts";
 
-const tree: Record<string, string[]> = { "/home/u": ["claude-ui", "api", ".git", "notes.txt"], "/home/u/claude-ui": ["packages", "docs"] };
+const tree: Record<string, string[]> = { "/home/u": ["agent-deck", "api", ".git", "notes.txt"], "/home/u/agent-deck": ["packages", "docs"] };
 const list = vi.fn(async (path?: string): Promise<FsEntry[]> => {
   if (!path) return [{ name: "/home/u", path: "/home/u", isDir: true }];
   const names = tree[path];
@@ -67,7 +67,7 @@ it("typing filters the recent projects by name; Tab and Enter still act on the t
 it("recent projects show only at the start level, not in a browsed directory", async () => {
   const { recents, type, rows } = await render(undefined, recent);
   expect(recents().length).toBeGreaterThan(0);
-  await type("/home/u/claude-ui/");
+  await type("/home/u/agent-deck/");
   expect(rows()).toEqual(["packages/", "docs/"]);
   expect(recents()).toHaveLength(0);
   expect(document.body.textContent).not.toContain("Recent projects");
@@ -78,7 +78,7 @@ it("recent projects show only at the start level, not in a browsed directory", a
 it("in the start state Tab descends into the first folder, not a recent project", async () => {
   const { input, key } = await render(undefined, recent);
   await key("Tab");
-  expect(input().value).toBe("/home/u/claude-ui/");
+  expect(input().value).toBe("/home/u/agent-deck/");
 });
 
 it("a recent project is picked with Enter only after ArrowDown selects it", async () => {
@@ -182,8 +182,8 @@ describe("side chooser", () => {
     await click(document.querySelector<HTMLElement>('[data-testid="open-folder"]')!);
     expect(onPick).toHaveBeenCalledWith("/home/u", "wsl:Ubuntu");
     // The last used side comes back next time.
-    expect(localStorage.getItem("claude-ui.side")).toBe("wsl:Ubuntu");
-    expect(localStorage.getItem("claude-ui.side.wsl")).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side")).toBe("wsl:Ubuntu");
+    expect(localStorage.getItem("agent-deck.side.wsl")).toBe("wsl:Ubuntu");
   });
 
   it("a failed install says what to do; Retry installs again", async () => {
@@ -203,7 +203,7 @@ describe("side chooser", () => {
   });
 
   it("a very long error with unbreakable paths stays inside the dialog: wraps anywhere, scrolls on its own, Retry stays outside the scrolled text and below the controls; the error sits outside the live region", async () => {
-    const msg = `npm pack failed: ${"C:/Users/someone/AppData/Local/Temp/claude-ui-pack/node_modules/daemon/".repeat(10)}`;
+    const msg = `npm pack failed: ${"C:/Users/someone/AppData/Local/Temp/agent-deck-pack/node_modules/daemon/".repeat(10)}`;
     expect(msg.length).toBeGreaterThan(600);
     const onStartSide = vi.fn(async (_id: string) => {}).mockRejectedValueOnce(new Error(msg));
     const { kind, click, status, byId } = await renderSides(sides(), onStartSide);
@@ -430,7 +430,7 @@ describe("side chooser", () => {
 
   it("per-kind memory starts from the side used before it existed", async () => {
     localStorage.clear();
-    localStorage.setItem("claude-ui.side", "wsl:Debian");
+    localStorage.setItem("agent-deck.side", "wsl:Debian");
     const { kind, click, target, checked } = await renderSides([S("local", "Windows"), S("wsl:Ubuntu", "WSL: Ubuntu"), S("wsl:Debian", "WSL: Debian")], undefined, true);
     expect(checked()).toEqual(["WSL"]);
     await click(kind("Windows"));
@@ -448,7 +448,7 @@ describe("side chooser", () => {
       const rows = [...document.querySelectorAll('[data-testid="side-check-row"]')].map((r) => r.textContent);
       expect(rows).toHaveLength(4);
       expect(rows.join("|")).toMatch(/Node\.js 22\+.*v22\.1\.0/);
-      expect(rows.join("|")).toMatch(/claude-ui.*Not installed/);
+      expect(rows.join("|")).toMatch(/agent-deck.*Not installed/);
       expect(byId("side-install")!.textContent).toBe("Install");
       expect(byId("side-check-again")!.textContent).toBe("Check again");
       expect(onStartSide).not.toHaveBeenCalled();
@@ -508,7 +508,7 @@ describe("side chooser", () => {
     });
 
     it("a remembered installed side starts with setup never when the dialog opens, then shows the browser", async () => {
-      localStorage.setItem("claude-ui.side", "wsl:Ubuntu");
+      localStorage.setItem("agent-deck.side", "wsl:Ubuntu");
       const { input, onStartSide, onCheckSide } = await renderSides(sides(), undefined, true, vi.fn(async () => chk("installed")));
       expect(onCheckSide).toHaveBeenCalledWith("wsl:Ubuntu");
       expect(onStartSide).toHaveBeenCalledWith("wsl:Ubuntu", "never");
@@ -516,7 +516,7 @@ describe("side chooser", () => {
     });
 
     it("a remembered side that needs an update shows the panel and starts nothing", async () => {
-      localStorage.setItem("claude-ui.side", "wsl:Ubuntu");
+      localStorage.setItem("agent-deck.side", "wsl:Ubuntu");
       const { byId, input, onStartSide } = await renderSides(sides(), undefined, true, vi.fn(async () => chk("update")));
       expect(byId("side-install")!.textContent).toBe("Update");
       expect(onStartSide).not.toHaveBeenCalled();
@@ -524,7 +524,7 @@ describe("side chooser", () => {
     });
 
     it("a remembered container is checked and started like a distro; one never picked is not", async () => {
-      localStorage.setItem("claude-ui.side", "docker:a");
+      localStorage.setItem("agent-deck.side", "docker:a");
       const sd = [S("local", "Linux"), S("docker:a", "Docker: a", "off"), S("docker:b", "Docker: b", "off")];
       const { onCheckSide, onStartSide, input } = await renderSides(sd, undefined, true, vi.fn(async () => chk("installed")));
       expect(onCheckSide.mock.calls).toEqual([["docker:a"]]);
@@ -578,7 +578,7 @@ describe("side chooser", () => {
     it("a failed install with a check that says install shows one primary Retry install and Check again; while it checks no button shows (GH-618)", { tags: ["regression"] }, async () => {
       let release!: () => void;
       const check = vi.fn(async (_id: string) => chk("install")).mockResolvedValueOnce(chk("install")).mockImplementationOnce(() => new Promise<SideCheck>((r) => (release = () => r(chk("install")))));
-      const start = vi.fn(async (_id: string, _setup?: string) => {}).mockRejectedValueOnce(new Error("Installing claude-ui in WSL: Ubuntu failed. Check its network and npm, then retry.\nnpm ERR! 403"));
+      const start = vi.fn(async (_id: string, _setup?: string) => {}).mockRejectedValueOnce(new Error("Installing agent-deck in WSL: Ubuntu failed. Check its network and npm, then retry.\nnpm ERR! 403"));
       const { kind, click, byId, status } = await renderSides(sides(), start, false, check);
       await click(kind("WSL"));
       await click(byId("side-install")!);
@@ -614,12 +614,12 @@ describe("side chooser", () => {
     });
 
     it("an older Hub there (version mismatch) says both versions and offers Update there, never Reinstall; Update there sends side.updateRemote", async () => {
-      const text = "WSL: Ubuntu runs Claude UI 1.1.0, this is 1.4.0: they cannot work together. Update it there; it attaches by itself afterwards.";
+      const text = "WSL: Ubuntu runs Agent Deck 1.1.0, this is 1.4.0: they cannot work together. Update it there; it attaches by itself afterwards.";
       const old = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "1.1.0", localSchema: [1, 1] as [number, number], remoteOlder: true } } : x));
       const update = vi.fn(async (_id: string) => ({}));
       const { kind, click, byId, status, onStartSide } = await renderSides(old, undefined, false, vi.fn(async () => chk("installed")), undefined, update);
       await click(kind("WSL"));
-      expect(status()).toContain("runs Claude UI 1.1.0");
+      expect(status()).toContain("runs Agent Deck 1.1.0");
       expect(status()).not.toContain("hub_no_attach");
       expect(byId("side-install")).toBeNull();
       expect(byId("side-update-remote")!.textContent).toBe("Update there");
@@ -628,12 +628,12 @@ describe("side chooser", () => {
       expect(onStartSide).not.toHaveBeenCalled();
     });
 
-    it("a newer Hub there (version mismatch) has no Update there: this Claude UI is the one to update", async () => {
-      const text = "WSL: Ubuntu runs Claude UI 2.0.0, newer than this 1.4.0: they cannot work together. Update this Claude UI.";
+    it("a newer Hub there (version mismatch) has no Update there: this Agent Deck is the one to update", async () => {
+      const text = "WSL: Ubuntu runs Agent Deck 2.0.0, newer than this 1.4.0: they cannot work together. Update this Agent Deck.";
       const newer = sides("error", text).map((x) => (x.id === "wsl:Ubuntu" ? { ...x, mismatch: { local: "1.4.0", remote: "2.0.0", localSchema: [1, 1] as [number, number], remoteOlder: false } } : x));
       const { kind, click, byId, status } = await renderSides(newer, undefined, false, vi.fn(async () => chk("installed")), undefined, vi.fn(async () => ({})));
       await click(kind("WSL"));
-      expect(status()).toContain("Update this Claude UI");
+      expect(status()).toContain("Update this Agent Deck");
       expect(byId("side-update-remote")).toBeNull();
       expect(byId("side-install")).toBeNull();
     });
@@ -727,7 +727,7 @@ describe("side chooser", () => {
       const old = Object.assign(new Error(code === "side_not_ready" ? "WSL: Ubuntu is not running. Open it in the project picker to start it." : "unknown message type side.check"), { code });
       const { kind, click, byId, status, onStartSide, onCheckSide } = await withCheck(old);
       await click(kind("WSL"));
-      expect(status()).toContain("This version of Claude UI can't check WSL: Ubuntu. You can still install it.");
+      expect(status()).toContain("This version of Agent Deck can't check WSL: Ubuntu. You can still install it.");
       expect(status()).not.toMatch(/daemon|\bside\b/i);
       expect(byId("side-check-row")).toBeNull();
       expect(byId("side-check-again")).toBeNull();
@@ -878,7 +878,7 @@ describe("side chooser", () => {
       expect(target()!.textContent).toBe("cui-node");
       expect(containers()).toEqual([]);
       expect(onStartSide).not.toHaveBeenCalled();
-      expect(localStorage.getItem("claude-ui.side.docker")).toBe("docker:cui-node");
+      expect(localStorage.getItem("agent-deck.side.docker")).toBe("docker:cui-node");
       // A new dialog opens on the last used side: Docker with that container.
       root!.unmount();
       const again = await renderSides(many, undefined, true);
@@ -889,13 +889,13 @@ describe("side chooser", () => {
 
     it("Docker again after another kind goes straight to the remembered container; one that is gone asks again", async () => {
       const { kind, click, target, containers, input } = await renderSides(many);
-      localStorage.setItem("claude-ui.side.docker", "docker:db1");
+      localStorage.setItem("agent-deck.side.docker", "docker:db1");
       await click(kind("Docker"));
       expect(target()!.textContent).toBe("db1");
       expect(containers()).toEqual([]);
       expect(input()).not.toBeNull();
       await click(kind("Linux"));
-      localStorage.setItem("claude-ui.side.docker", "docker:gone");
+      localStorage.setItem("agent-deck.side.docker", "docker:gone");
       await click(kind("Docker"));
       expect(containers()).toEqual(names);
       expect(input()).toBeNull();
@@ -903,7 +903,7 @@ describe("side chooser", () => {
 
     it("a remembered side that is gone opens on the machine itself", async () => {
       localStorage.clear();
-      localStorage.setItem("claude-ui.side", "docker:gone");
+      localStorage.setItem("agent-deck.side", "docker:gone");
       const { checked, input } = await renderSides(many, undefined, true);
       expect(checked()).toEqual(["Linux"]);
       expect(input()).not.toBeNull();

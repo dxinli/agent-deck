@@ -34,7 +34,7 @@ export function codexTestOutcome(r: CodexRunResult, key: string): CodexTestOutco
 
 /** Runs one minimal ephemeral call with `key` as CODEX_API_KEY in a throwaway CODEX_HOME, cleaned up in every outcome. */
 export async function testCodexKey(o: { key: string; runner: CodexRunner; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<CodexTestOutcome> {
-  const home = mkdtempSync(join(tmpdir(), "claude-ui-codex-test-"));
+  const home = mkdtempSync(join(tmpdir(), "agent-deck-codex-test-"));
   try {
     const env = { ...(o.env ?? process.env), CODEX_HOME: home, CODEX_API_KEY: o.key };
     const r = await o.runner([...CODEX_TEST_ARGS], home, o.timeoutMs ?? CODEX_TEST_TIMEOUT_MS, env, CODEX_TEST_PROMPT);

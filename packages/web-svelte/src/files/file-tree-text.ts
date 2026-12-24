@@ -1,5 +1,5 @@
 // Pure texts and small helpers of the file tree (moved out of file-tree.tsx; `t` is the Svelte rune).
-import { fileNameProblem } from "@claude-ui/protocol";
+import { fileNameProblem } from "@agent-deck/protocol";
 import type { Key } from "@web/i18n.ts";
 import type { DirMark, Mark } from "@web/file-tree-model.ts";
 import { isWinPath } from "@web/paths.ts";

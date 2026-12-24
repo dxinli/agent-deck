@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type ClientMessage, type CliName, type HtmlPreviewResult, type MachineInfo, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type ClientMessage, type CliName, type HtmlPreviewResult, type MachineInfo, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -282,7 +282,7 @@ export function createDaemon(opts: {
   /** The undo records of applied `fs.replace` calls (docs/spec.md "Editor"), shared by every connection. */
   const replaceUndo = createReplaceUndo();
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
-  const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `claude-ui-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
+  const localHistory = createLocalHistory({ dir: opts.historyDir ?? join(tmpdir(), `agent-deck-history-${randomUUID()}`), settings: (path) => historySettings(appSettings.get(), path), allowed: (p) => allowed(p) });
   const secrets = opts.secrets ?? createSecrets();
   const jira = createJira({ config: (project) => jiraSettings(appSettings.get(), project), token: (o) => secrets.jiraToken(o), ...(opts.jiraFetch && { fetch: opts.jiraFetch }) });
   const accountToken = () => {
@@ -362,7 +362,7 @@ export function createDaemon(opts: {
   const testAccount = (id: string, token: string, env: NodeJS.ProcessEnv) => {
     let p = accountTests.get(id);
     if (!p) {
-      const dir = mkdtempSync(join(tmpdir(), "claude-ui-test-"));
+      const dir = mkdtempSync(join(tmpdir(), "agent-deck-test-"));
       p = (async () => testOutcome(await (opts.cli ?? runCli)(TEST_ARGS, dir, "", TEST_TIMEOUT_MS, { ...env, CLAUDE_CONFIG_DIR: dir }), token))().finally(() => {
         rmSync(dir, { recursive: true, force: true });
         accountTests.delete(id);
@@ -1390,7 +1390,7 @@ export function createDaemon(opts: {
     loadedSessions: () => [] as string[],
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */
     browsers: () => connections.size - virtual.size,
-    /** Attach server (ADR 0009): a TUI session or shell terminal runs. */
+    /** Attach server (ADR 0023): a TUI session or shell terminal runs. */
     busy: () => tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state)),
     /** An attach-started Hub at the end of its Grace period: closes every terminal and TUI manager. */
     stopAll: async () => {

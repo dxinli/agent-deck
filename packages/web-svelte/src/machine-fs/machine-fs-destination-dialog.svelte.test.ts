@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@claude-ui/protocol";
+import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@agent-deck/protocol";
 import { translate } from "@web/i18n.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { click, q, render, settle } from "@/git/dialogs-test-utils.svelte";

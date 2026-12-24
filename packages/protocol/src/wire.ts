@@ -153,13 +153,13 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * first when this build is not installed, `force` installs it again.
    */
   | { type: "side.start"; side: string; setup?: SideSetup }
-  /** `error` row with a `mismatch` (remote older), or a ready Side whose Hub an attach started: runs `claude-ui update` there; this Hub attaches again afterwards. */
+  /** `error` row with a `mismatch` (remote older), or a ready Side whose Hub an attach started: runs `agent-deck update` there; this Hub attaches again afterwards. */
   | { type: "side.updateRemote"; side: string }
   /** Read-only look at a side (nothing is installed or started; the hub answers it, a side never sees it): reply `SideCheck`, error `unknown_side`. */
   | { type: "side.check"; side: string }
   /** Add SSH host: writes a `Host` block for `ssh user@host -p N [-i key] [-J jump]` to the ssh config (alias defaults to the host name). Reply `SshAddResult`; error `bad_request` with the reason (bad command, alias exists, no ssh). Broadcasts nothing: the list is read again. */
   | { type: "ssh.add"; command: string; alias?: string }
-  /** "Start with Claude UI" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
+  /** "Start with Agent Deck" (`start`: the hub starts the side with itself) and "Update automatically" (`update`) of a side; reply `{}`; error `unknown_side`, `bad_request`. */
   | { type: "side.prefs"; side: string; start?: boolean; update?: boolean }
   | { type: "fs.search"; cwd: string; query: string }
   /** Find in files (docs/spec.md "Wire protocol"): git grep over the cwd's files, one reply FsGrepResult. A new one on the connection cancels the running one; a blank query only cancels. `includeIgnored` undefined: false in a git repository, true elsewhere. */
@@ -284,7 +284,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * to `tui` after the create succeeds and the daemon broadcasts `sessions.changed` with
    * `handoff: { from: <Claude Session ID>, to: <new Session ID> }` instead of the plain create frame. A concurrent
    * lifecycle action on the same source is `busy`.
-   * The daemon allocates a Session ID and tmux session `ccui_<sessionId>`, starts `claude` in it, and replies
+   * The daemon allocates a Session ID and tmux session `adeck_<sessionId>`, starts `claude` in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
@@ -324,12 +324,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
-  /** Continues a terminal conversation in the SDK (GH-17/GH-22): `sessionId` is a claude-ui TUI Session ID or an external
-   *  terminal conversation's Claude Session ID. The terminal must have exited (`not_exited` while a claude-ui session
+  /** Continues a terminal conversation in the SDK (GH-17/GH-22): `sessionId` is a agent-deck TUI Session ID or an external
+   *  terminal conversation's Claude Session ID. The terminal must have exited (`not_exited` while a agent-deck session
    *  runs) and no live terminal CLI may hold the transcript (`terminal_running`); the resumable target follows the Resume
    *  probe rules, else `no_transcript`. The daemon persists the Session kind `sdk` BEFORE it removes a terminal record,
    *  carries a user title through the SDK rename, and broadcasts `sessions.changed` (with `handoff: { from, to }` for a
-   *  claude-ui record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
+   *  agent-deck record) so every client refreshes. A concurrent lifecycle action is `busy`. Replies TuiHandoffResult.
    *  Errors: `session_not_found`, `not_exited`, `terminal_running`, `no_transcript`, `busy`. */
   | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
   /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
@@ -455,7 +455,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Cancels the queued and running `worktree.status` requests of `scan` (replied `cancelled`). Reply {}. `cwd`: the scan's `worktree.status` `cwd`, routing only (the Side that runs it). */
   | { type: "worktree.cancel"; cwd: string; scan: string }
   /**
-   * `git worktree remove --force` of a linked worktree inside the roots (not main, not locked, not a symlink), then `git branch -D` for a Created branch (git config `branch.<name>.claudeUiCreated`, or legacy `worktree-*`; ADR 0005),
+   * `git worktree remove --force` of a linked worktree inside the roots (not main, not locked, not a symlink), then `git branch -D` for a Created branch (git config `branch.<name>.agentDeckCreated`, or legacy `worktree-*`; ADR 0021),
    * `git branch -d` for another one only with `deleteBranch`; `expectSafe`: refused with `stale` unless status is still safe; `expect`: refused with `stale` when the current status has more uncommitted files, commits ahead or ignored files than listed (checked before and after the sessions and terminals close). Transcripts stay.
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
@@ -634,7 +634,7 @@ export type ServerMessage =
   | { type: "daemon_slept"; at: number; gapMs: number }
   /** To every connection after a config write (e.g. `mcp.add`) in `cwd`: an open dialog of that project refreshes (`cwd` "" for addons: Hub-wide). `reloadFailed`: sessions whose plugin reload failed (unused by TUI-only; kept for wire compatibility). */
   | { type: "config.changed"; kind: ConfigKind; cwd: string; reloadFailed?: string[] }
-  /** A newer claude-ui is on npm: on connect and when a check finds it. */
+  /** A newer agent-deck is on npm: on connect and when a check finds it. */
   | { type: "update_available"; version: string; current: string }
   /** The update under way, to every connection; after an install failure `update_available` is sent again. */
   | ({ type: "update_state" } & UpdateState)
@@ -669,7 +669,7 @@ export type UploadResult = { path: string };
  * WebSocket subprotocols (browsers cannot set headers on a WebSocket): the client offers
  * `[WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX + token]`; the daemon answers with `WS_PROTOCOL`.
  */
-export const WS_PROTOCOL = "claude-ui";
+export const WS_PROTOCOL = "agent-deck";
 export const TOKEN_PROTOCOL_PREFIX = "token.";
 
 /** Reply to `session.ids`. */
@@ -786,7 +786,7 @@ export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_r
  * "has_work" when `uncommitted` or `ahead` (unless `mergedInto`), else "safe".
  */
 export type WorktreeCachedResult = { statuses: Record<string, WorktreeStatusResult & { stale?: true }> };
-export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0005); removal deletes it. */ createdBranch?: true; /** GH-663: with `blocked: "workers_running"`, the worker (chain path) whose busy tree holds the worktree; absent for a plain session. */ heldBy?: string };
+export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0021); removal deletes it. */ createdBranch?: true; /** GH-663: with `blocked: "workers_running"`, the worker (chain path) whose busy tree holds the worktree; absent for a plain session. */ heldBy?: string };
 /** `branchKept`: why a kept branch the caller asked to delete stays (git's message). */
 /** `ignoredDeleted`: ignored files removal deleted (counted at removal; the preview does not count them). */
 export type WorktreeRemoveResult = { branchKept?: string; ignoredDeleted?: number };
@@ -813,17 +813,17 @@ export type SideInfo = {
   bundle?: boolean;
   /** Docker, while starting or after a failed start: why the install uses npm in the container instead of the bundle. */
   fallback?: string;
-  /** While starting: why the Node.js found in the container or distro was not used (it did not start claude-ui), so claude-ui brings its own. */
+  /** While starting: why the Node.js found in the container or distro was not used (it did not start agent-deck), so agent-deck brings its own. */
   nodeNote?: string;
-  /** Saved: the hub starts this side with itself ("Start with Claude UI"). */
+  /** Saved: the hub starts this side with itself ("Start with Agent Deck"). */
   autoStart?: true;
-  /** Only `false`: the hub does not update this side's claude-ui by itself. */
+  /** Only `false`: the hub does not update this side's agent-deck by itself. */
   autoUpdate?: false;
   /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. */
   updatePending?: true;
-  /** `error`: the Hub there speaks no frame schema of ours (ADR 0009). `remoteOlder`: Update (side.updateRemote) can fix it; else this claude-ui must be updated. `remoteSchema` absent: a Hub without an attach socket. */
+  /** `error`: the Hub there speaks no frame schema of ours (ADR 0023). `remoteOlder`: Update (side.updateRemote) can fix it; else this agent-deck must be updated. `remoteSchema` absent: a Hub without an attach socket. */
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
-  /** `off` and the installed claude-ui is not this build: an update is needed (Update). */
+  /** `off` and the installed agent-deck is not this build: an update is needed (Update). */
   update?: true;
   /** A saved side the hub does not list now (a Docker container that is not running); named for Settings and the sidebar. */
   missing?: true;
@@ -852,7 +852,7 @@ export type SideCheckFacts = {
   writable?: string[];
   /** Docker, WSL or SSH: the CPU (`uname -m`), C library and glibc version; `os`: an SSH host's `uname -s` (absent: Linux). */
   target?: { arch: string; libc: "glibc" | "musl" | "unknown"; glibc?: string; os?: string };
-  /** Docker, WSL or SSH: how an install gets claude-ui in: the host-assembled bundle, or npm in the container, distro or host (`reason`: why not the bundle). */
+  /** Docker, WSL or SSH: how an install gets agent-deck in: the host-assembled bundle, or npm in the container, distro or host (`reason`: why not the bundle). */
   install?: { method: "bundle" | "npm"; reason?: string; /** Bundle only, when the hub looked at its cache: every part file is there (`cached`), or the start must download them (`download`). */ parts?: "cached" | "download" };
   /** Docker, WSL or SSH: tools and libraries found (each item of "What this container needs"). */
   tools?: { tar: boolean; gzip: boolean; npm: boolean; git: boolean; cxxRuntime: boolean };
@@ -865,7 +865,7 @@ export type SideCheckFacts = {
 };
 /** Reply of `ssh.add`: the new SSH Side (`ssh:<alias>`), already in the list. */
 export type SshAddResult = { side: string };
-/** Reply of `side.check`. `message`: the user's next step in plain words (blocked, install, update). `key`: this claude-ui build. */
+/** Reply of `side.check`. `message`: the user's next step in plain words (blocked, install, update). `key`: this agent-deck build. */
 export type SideCheck = { verdict: SideCheckVerdict; reason?: SideCheckReason; message?: string; key: string; facts: SideCheckFacts; phase?: SidePhase };
 export const LOCAL_SIDE = "local";
 /** `lastActivity`: ms of its newest session. */
@@ -1164,9 +1164,9 @@ export const APP_ICON_PX = 512;
 /** Data URL characters of the app icon. */
 export const APP_ICON_MAX = 300_000;
 /** The app name when `Settings.app.name` is "". */
-export const APP_NAME_DEFAULT = "Claude UI";
+export const APP_NAME_DEFAULT = "Agent Deck";
 
-/** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
+/** Overrides of global settings for one Project (ADR 0026); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
 export type ProjectOverrides = {
   /** The CLI for new Sessions in this Project (`sessions.defaultCli` otherwise). */
   cli?: CliName;
@@ -1216,7 +1216,7 @@ export type Settings = {
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };
   /** Default CLI for new TUI Sessions (a Project `cli` override wins); old Projects and Sessions stay on `claude`. */
   sessions: { defaultCli: CliName };
-  /** Settings › Launcher (GH-553): start options of claude-ui on the Hub's machine; apply on the next start, a flag or env var wins. */
+  /** Settings › Launcher (GH-553): start options of agent-deck on the Hub's machine; apply on the next start, a flag or env var wins. */
   launcher: {
     /** Web UI port. */
     port: number;
@@ -1233,7 +1233,7 @@ export type Settings = {
   editor: { command: string; name: string };
   /** Overrides per Project, keyed by Side id (`local` = the daemon that stores it, `wsl:<distro>`, `ssh:<alias>`, `docker:<name>`), then Project cwd. A Side receives only its own entries as `local`, without `account`. `settings.set` replaces the whole map, `settings.project` sets one Project's entry. */
   projects: { overrides: Record<string, Record<string, ProjectOverrides>> };
-  app: { /** "" = the built-in icon; else an emoji (≤ LABEL_EMOJI_MAX) or a data:image/(png|webp|jpeg);base64 URL of a square APP_ICON_PX image (≤ APP_ICON_MAX). */ icon: string; /** "" = "Claude UI"; else 1..LABEL_NAME_MAX chars, no control characters, not only whitespace. */ name: string };
+  app: { /** "" = the built-in icon; else an emoji (≤ LABEL_EMOJI_MAX) or a data:image/(png|webp|jpeg);base64 URL of a square APP_ICON_PX image (≤ APP_ICON_MAX). */ icon: string; /** "" = "Agent Deck"; else 1..LABEL_NAME_MAX chars, no control characters, not only whitespace. */ name: string };
 };
 export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
 /** `daemon`: where the daemon runs (the desktop notification row names it) and whether it was started without desktop notifications (`--no-os-notify`). Absent from an older daemon. */
@@ -1365,7 +1365,7 @@ export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_con
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one; `marketplace` = the marketplace that was upgraded (Codex) instead of a single plugin. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult; marketplace?: string } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
-// Addons (docs/spec.md "Addons", ADR 0006).
+// Addons (docs/spec.md "Addons", ADR 0022).
 /** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */
 export type AddonSource = { kind: "git"; url: string; ref?: string; path?: string } | { kind: "local"; path: string };
 /** An `addon.json` found in a repository by `addons.discover`; `path` "" = repo root; `error`: the file does not read. */
@@ -1417,8 +1417,8 @@ export type AddonManifest = {
   capabilities: string[];
   themes: AddonTheme[];
   assets?: Record<string, AddonAsset>;
-  /** Claude UI versions the addon works with (`*`, `x.y.z`, `>=x.y[.z]`, `^x.y[.z]`, `~x.y[.z]`; protocol addon-compat.ts). Absent = any. Outside it the addon state is `error`. */
-  claudeUi?: string;
+  /** Agent Deck versions the addon works with (`*`, `x.y.z`, `>=x.y[.z]`, `^x.y[.z]`, `~x.y[.z]`; protocol addon-compat.ts). Absent = any. Outside it the addon state is `error`. */
+  agentDeck?: string;
   css?: string;
   views: AddonView[];
   commands: AddonCommand[];

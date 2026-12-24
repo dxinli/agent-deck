@@ -3,7 +3,7 @@ import { baseName } from "@web/paths.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { readDataUrl } from "@web/read-images.ts";
-import type { CliName, FsSearchResult, SessionListItem, UploadResult } from "@claude-ui/protocol";
+import type { CliName, FsSearchResult, SessionListItem, UploadResult } from "@agent-deck/protocol";
 import type { App, SendSlice } from "./app-types.ts";
 import { raf, watch } from "./runes.svelte.ts";
 

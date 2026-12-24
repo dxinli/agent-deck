@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem, SideInfo } from "@claude-ui/protocol";
+import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { press, renderApp, replies, resetFakeDaemon, screen, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";

@@ -2,7 +2,7 @@
   // Conflict banner of the Changes tab (docs/spec.md "Layout"): an unfinished merge, rebase, cherry-pick, revert or am, or unmerged files
   // alone. Shows the conflicted files; Resolve with Claude fills the prompt box (never sends), Continue and Abort run in the daemon.
   import GitMergeIcon from "@lucide/svelte/icons/git-merge";
-  import type { GitOperation } from "@claude-ui/protocol";
+  import type { GitOperation } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";

@@ -1,2 +1,0 @@
-/* The app's stylesheet; it names the app's own sources for Tailwind to scan (@source globs relative to that file). */
-@import "../../../packages/web-svelte/src/index.css";

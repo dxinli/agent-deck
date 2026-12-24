@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@claude-ui/protocol";
+  import { CLI_NAMES, DEFAULT_COMMIT_INSTRUCTION, isCliName, jiraIsCloud, LOCAL_SIDE, type ClaudeAccountInfo, type CodexAccountInfo, type CliCapabilities, type CliName, type Label, type ProjectOverrides, type Settings, type SettingsResult } from "@agent-deck/protocol";
   import type { Request } from "@web/client.ts";
   import { gapReason } from "@web/cli-capabilities.ts";
   import { setLabels, withLabel } from "@web/labels.ts";

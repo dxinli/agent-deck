@@ -4,7 +4,7 @@ import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectFolder, transcriptFile } from "../../src/transcript-reader.ts";
 import { createHookEndpoint } from "../../src/tui-hooks/endpoint.ts";
@@ -751,7 +751,7 @@ describe("the prompt state", () => {
 });
 
 describe("an external TUI row's transcript", () => {
-  it("reads the transcript from the row's cwd when no claude-ui record exists", async () => {
+  it("reads the transcript from the row's cwd when no agent-deck record exists", async () => {
     const s = setup({ mainOf: readJsonl });
     const ext = "eeeeeeee-1111-2222-3333-444444444444";
     writeTranscript(s.dir, ext, [userText("u1", "hello from a terminal")]);

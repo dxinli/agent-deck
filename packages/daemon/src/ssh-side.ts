@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse as parsePath, sep } from "node:path";
-import { parseSshCommand, type SideCheck, type SidePhase, type SideSetup } from "@claude-ui/protocol";
+import { parseSshCommand, type SideCheck, type SidePhase, type SideSetup } from "@agent-deck/protocol";
 export { parseSshCommand };
 import { execRun, lastLines, packSide, sendBundle, streamTo, type BundleSource, type Exec } from "./docker-side.ts";
 import { bundleParts, installMethodOf, safeKey, sideBuild } from "./side-bundle.ts";
@@ -32,8 +32,8 @@ function configItems(text: string): ({ host: string } | { include: string })[] {
 /** The aliases of the `Host` lines of one config text: one per token, first occurrence wins, `isAlias` tokens only. `Include` is not followed here (listSshHosts does). */
 export const parseSshConfig = (text: string): string[] => [...new Set(configItems(text).flatMap((i) => ("host" in i ? [i.host] : [])))];
 
-/** The ssh config file the Hub uses instead of ~/.ssh/config: `CLAUDE_UI_SSH_CONFIG` (also passed to every ssh as `-F`); undefined: ssh's own default. */
-export const sshConfigPath = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.CLAUDE_UI_SSH_CONFIG || undefined;
+/** The ssh config file the Hub uses instead of ~/.ssh/config: `AGENT_DECK_SSH_CONFIG` (also passed to every ssh as `-F`); undefined: ssh's own default. */
+export const sshConfigPath = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.AGENT_DECK_SSH_CONFIG || undefined;
 
 /** What the config reader needs of the file system (a test seam). `read`: undefined for a missing or unreadable file; `list`: [] for a missing folder. */
 export type ConfigFs = { read(file: string): string | undefined; list(dir: string): string[] };
@@ -104,7 +104,7 @@ export function addSshHost(o: { command: string; alias?: string; config?: string
   const q = (v: string) => (/\s/.test(v) ? `"${v}"` : v);
   const block = [`Host ${alias}`, `  HostName ${t.host}`, ...(t.user ? [`  User ${t.user}`] : []), ...(t.port ? [`  Port ${t.port}`] : []), ...(t.identity ? [`  IdentityFile ${q(t.identity)}`] : []), ...(t.jump ? [`  ProxyJump ${t.jump}`] : [])].join("\n");
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}${old ? "\n" : ""}# Added by Claude UI\n${block}\n`, { mode: 0o600 });
+  appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}${old ? "\n" : ""}# Added by Agent Deck\n${block}\n`, { mode: 0o600 });
   return alias;
 }
 
@@ -143,7 +143,7 @@ export function sshError(alias: string, r: { code: number | null; stderr: string
 }
 
 /** Whether a probe run came from a Windows host: its OS name, or a cmd.exe or PowerShell default shell that has no `sh`. */
-export const isWindowsHost = (r: { stdout: string; stderr: string }) => /^CLAUDE_UI_CHECK os=(MINGW|MSYS|CYGWIN|Windows)/im.test(r.stdout) || /is not recognized as/i.test(r.stderr);
+export const isWindowsHost = (r: { stdout: string; stderr: string }) => /^AGENT_DECK_CHECK os=(MINGW|MSYS|CYGWIN|Windows)/im.test(r.stdout) || /is not recognized as/i.test(r.stderr);
 const WINDOWS = "Windows SSH hosts are not supported yet";
 
 /**
@@ -195,7 +195,7 @@ export async function prepareSshSide(o: {
   mkdirSync(o.cacheDir, { recursive: true });
   const tgz = await packSide({ pkgDir: o.pkgDir, key: o.key, cacheDir: o.cacheDir, label, npm: o.npm });
   o.onPhase?.("copying");
-  return { path: await streamTo(run, label, tgz, `claude-ui-side-${safeKey(o.key)}.tgz`, "host") };
+  return { path: await streamTo(run, label, tgz, `agent-deck-side-${safeKey(o.key)}.tgz`, "host") };
 }
 
 /** `side.check` of a host: read-only, one ssh run of the check script. */

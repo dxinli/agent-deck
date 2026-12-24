@@ -1,5 +1,5 @@
 // Manage Plugins dialog logic and texts, same behaviour as the Claude Code VS Code extension (own texts) (docs/spec.md "Config dialogs: plugins").
-import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, McpServerInfo, PluginUpdateFailure } from "@claude-ui/protocol";
+import type { AvailablePlugin, ConfigScope, InstalledPlugin, MarketplaceInfo, McpScopeOption, McpServerInfo, PluginUpdateFailure } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 
 /** True unless the result explicitly says the CLI has no marketplace catalogues (older/Claude/Codex results omit the field). */

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  // Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `claude-ui open <folder>`.
+  // Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `agent-deck open <folder>`.
   // Lazy (OnFirstOpen in App): none of it is needed at load.
   import { baseName } from "@web/paths.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";

@@ -1,5 +1,5 @@
-// A user start on a machine whose Hub was started by another computer's attach (ADR 0009): the attach-started Hub is asked to retire (the same
-// `update.install` + `update.restart` calls as `claude-ui update`), the start waits until it exits, then the user's Hub takes over and attached Hubs follow.
+// A user start on a machine whose Hub was started by another computer's attach (ADR 0023): the attach-started Hub is asked to retire (the same
+// `update.install` + `update.restart` calls as `agent-deck update`), the start waits until it exits, then the user's Hub takes over and attached Hubs follow.
 import { CtlError } from "./connect.ts";
 import { readDaemonFile } from "./daemon-file.ts";
 
@@ -18,6 +18,6 @@ export async function retireAttachHub(o: { dir: string; alive: (pid: number) => 
     if (!o.alive(d.pid) || (e instanceof CtlError && e.code === "not_running")) return;
     throw e;
   }
-  if (waitingFor > 0) o.log(`claude-ui: a Claude UI started by another computer's attach runs here (pid ${d.pid}); waiting for its ${waitingFor} running turn(s) to finish.`);
+  if (waitingFor > 0) o.log(`agent-deck: a Agent Deck started by another computer's attach runs here (pid ${d.pid}); waiting for its ${waitingFor} running turn(s) to finish.`);
   while (o.alive(d.pid)) await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
 }

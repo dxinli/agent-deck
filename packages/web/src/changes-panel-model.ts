@@ -1,5 +1,5 @@
 // Rows, folder tree and row cache of the Changes tab. Pure: shared by the React and the Svelte panel.
-import type { GitRepo } from "@claude-ui/protocol";
+import type { GitRepo } from "@agent-deck/protocol";
 import { baseline, callStats, fileStats, type FileChange, type Stats } from "./changes.ts";
 import { isLargeStats } from "./diff-stats.ts";
 import { t } from "./i18n.ts";
@@ -9,7 +9,7 @@ import { textFailure } from "./files.ts";
 
 export type Kind = "A" | "D" | "M" | "R";
 /** The pane of a changed image (git modes): the media or why it cannot be shown. */
-export type ImagePane = { media?: import("@claude-ui/protocol").FsMediaResult; error?: string; notice?: boolean };
+export type ImagePane = { media?: import("@agent-deck/protocol").FsMediaResult; error?: string; notice?: boolean };
 /** Disk content of a changed file: "" once deleted. */
 export type Disk = { content?: string; deleted?: boolean; error?: string; notice?: boolean };
 /** `kind`: OpenCode's file badge, A(dded) / D(eleted) / M(odified). */

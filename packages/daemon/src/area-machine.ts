@@ -4,7 +4,7 @@
 import type { MachineTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, MAX_SEARCH_CHARS, MAX_TERMINAL_INPUT_BYTES, type FsGrepResult } from "@claude-ui/protocol";
+import { CHUNK_BYTES, LOCAL_SIDE, MAX_SEARCH_CHARS, MAX_TERMINAL_INPUT_BYTES, type FsGrepResult } from "@agent-deck/protocol";
 import { copyEntry, createEntry, deleteEntry, duplicateFile, type FsOpsContext, readFileChunk, renameEntry, walkEntry, writeFileChunk, isFailure } from "./fs-ops.ts";
 import { dropShares } from "./git-share.ts";
 import { GREP_LIMITS, matcher } from "./grep.ts";

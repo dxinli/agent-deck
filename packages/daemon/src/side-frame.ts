@@ -2,7 +2,7 @@
 // Anything that is not one of the frames below is dropped and logged; a new frame type is one more branch in
 // `parseSideFrame`. Validated by hand: the side pipe carries every message and every terminal output frame of a Side,
 // so the parser runs on the hot path (a schema library's union/record walk cost far more than the shape check itself).
-import type { PushPayload, ServerMessage } from "@claude-ui/protocol";
+import type { PushPayload, ServerMessage } from "@agent-deck/protocol";
 
 /**
  * Longest side -> hub line (characters). The hub accepts WebSocket frames up to 64 MiB (server.ts MAX_FRAME_BYTES: a prompt with
@@ -11,10 +11,10 @@ import type { PushPayload, ServerMessage } from "@claude-ui/protocol";
  */
 export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 
-/** The range `[min, max]` of side frame schemas this build speaks (ADR 0009: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
+/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
 export type Schema = readonly [number, number];
-// shortcut: CLAUDE_UI_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
-const testSchema = /^(\d+),(\d+)$/.exec(process.env.CLAUDE_UI_TEST_SCHEMA ?? "");
+// shortcut: AGENT_DECK_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
+const testSchema = /^(\d+),(\d+)$/.exec(process.env.AGENT_DECK_TEST_SCHEMA ?? "");
 // The ready frame may carry the Side's machine facts (platform, HOME, roots; ADR 0015): an optional additive field, so
 // the schema range stays [1, 1] (older peers strip the unknown key and the Hub falls back when `machine` is absent).
 export const SIDE_SCHEMA: Schema = testSchema ? [Number(testSchema[1]), Number(testSchema[2])] : [1, 1];

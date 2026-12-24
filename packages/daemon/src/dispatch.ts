@@ -1,6 +1,6 @@
 // The daemon's message dispatch (CONTEXT.md "Area"): every client message type has exactly one handler, owned by one area module.
 // `areas.ts` builds the areas of one connection; `createDispatch` merges their handlers into one lookup table.
-import type { ClientMessage, ServerMessage } from "@claude-ui/protocol";
+import type { ClientMessage, ServerMessage } from "@agent-deck/protocol";
 import type { Conn } from "./server.ts";
 
 export type ClientType = ClientMessage["type"];
@@ -22,7 +22,7 @@ export type Area<K extends ClientType> = { handlers: Handlers<K>; close?(): void
 export type Connection = {
   ws: Conn;
   send(m: ServerMessage): void;
-  /** The browser runs on the daemon's machine (ADR 0011). */
+  /** The browser runs on the daemon's machine (ADR 0025). */
   sameHost: boolean;
   sameBrowser: boolean;
   /** Fixed whole-machine trust (ADR 0015): true only for a real browser on the Hub's own loopback, or a Side connection

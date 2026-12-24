@@ -2,7 +2,7 @@
   // Artifacts pane: the Project's local `.scratch/<feature>/<name>.html` pages (previewed through `fs.htmlPreview`) and the
   // Session's Claude artifact publishes. Skills own artifact content (docs/terminal-first/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
-  import type { ArtifactListResult, HtmlPreviewResult, ScratchArtifact } from "@claude-ui/protocol";
+  import type { ArtifactListResult, HtmlPreviewResult, ScratchArtifact } from "@agent-deck/protocol";
   import { sessionArtifacts, type ArtifactRow } from "@web/artifacts.ts";
   import { baseName, inDir } from "@web/paths.ts";
   import type { SessionView } from "@web/store.ts";

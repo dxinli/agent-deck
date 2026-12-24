@@ -4,8 +4,8 @@
 // because git grep stops at them. Caps: bytes per run and in total, a deadline, files and match lines of the reply.
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { wslPathOf } from "@claude-ui/protocol";
-import type { FsGrepResult, GitRepo, GrepFile, GrepLine } from "@claude-ui/protocol";
+import { wslPathOf } from "@agent-deck/protocol";
+import type { FsGrepResult, GitRepo, GrepFile, GrepLine } from "@agent-deck/protocol";
 import { gitEscapes, gitTopOf, limiter, pinEnv } from "./git.ts";
 import { runGit } from "./git-runner.ts";
 

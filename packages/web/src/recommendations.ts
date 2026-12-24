@@ -72,7 +72,7 @@ export const RULES: { [K in RuleId]: Rule<K> } = {
   filePaste: { id: "filePaste", trigger: "toolbar: Attach button", surface: "toast", button: "none", when: (f) => f.n >= 3, text: () => t("rec.filePaste") },
 };
 
-export const KEY = "claude-ui.recommendations";
+export const KEY = "agent-deck.recommendations";
 export const PER_DAY = 5;
 export const GAP_MS = 30 * 60_000;
 export type RecState = { v: 1; off?: true; shown: RuleId[]; day?: string; dayCount: number; lastAt?: number; counts: Record<string, number>; streaks?: Record<string, { mode: string; n: number }> };

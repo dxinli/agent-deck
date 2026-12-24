@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
-import type { FsGrepResult } from "@claude-ui/protocol";
+import type { FsGrepResult } from "@agent-deck/protocol";
 import { FIND_HISTORY_KEY, fileCheckState, loadFindHistory, loadReplaceOpen, replaceRequestFiles, saveReplaceOpen, skippedRows, lineSegments, matchRows, pushFindHistory, saveFindHistory, selectionQuery, setEditorOf } from "./find-in-files.ts";
 
 afterEach(() => {

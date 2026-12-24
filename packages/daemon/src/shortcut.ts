@@ -1,14 +1,14 @@
 // The OS launcher shortcut (docs/spec.md "Launcher shortcut"): a macOS app, a Linux .desktop entry or a Windows Start menu .lnk that
-// opens claude-ui in the browser when it runs, else starts it in a terminal. Generators are pure; createShortcut writes the files.
+// opens agent-deck in the browser when it runs, else starts it in a terminal. Generators are pure; createShortcut writes the files.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
 import { dirname, join, posix, win32 } from "node:path";
 import { promisify } from "node:util";
 
-const NAME = "Claude UI";
+const NAME = "Agent Deck";
 /** Written into every entry we make; an existing entry without it is the user's and is never replaced or removed. */
-const MARK = "claude-ui-launcher-shortcut";
-const ID = "io.github.cuonghuunguyen.claude-code-ui";
+const MARK = "agent-deck-launcher-shortcut";
+const ID = "io.github.dxinli.agent-deck";
 
 /** An icns container with one ic09 (512 px PNG) entry. */
 export function icns(png: Buffer): Buffer {
@@ -43,14 +43,14 @@ export function macApp(shell: string): File[] {
   return [
     {
       path: "Contents/Info.plist",
-      content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${plist("CFBundleExecutable", "claude-ui")}${plist("CFBundleIconFile", "icon")}${plist("CFBundleIdentifier", ID)}${plist("CFBundleName", NAME)}${plist("CFBundleDisplayName", NAME)}${plist("CFBundlePackageType", "APPL")}${plist("CFBundleShortVersionString", "1.0")}${plist("ClaudeUIShortcut", MARK)}</dict>\n</plist>\n`,
+      content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${plist("CFBundleExecutable", "agent-deck")}${plist("CFBundleIconFile", "icon")}${plist("CFBundleIdentifier", ID)}${plist("CFBundleName", NAME)}${plist("CFBundleDisplayName", NAME)}${plist("CFBundlePackageType", "APPL")}${plist("CFBundleShortVersionString", "1.0")}${plist("AgentDeckShortcut", MARK)}</dict>\n</plist>\n`,
     },
     {
-      path: "Contents/MacOS/claude-ui",
+      path: "Contents/MacOS/agent-deck",
       mode: 0o755,
-      content: `#!/bin/sh\n# Finder starts this without a terminal: a running claude-ui opens in the browser, else claude-ui starts in Terminal (closing the window stops it).\n${shQuote(shell)} -ilc 'claude-ui open' >/dev/null 2>&1 </dev/null || exec open -a Terminal "$(dirname "$0")/../Resources/start.command"\n`,
+      content: `#!/bin/sh\n# Finder starts this without a terminal: a running agent-deck opens in the browser, else agent-deck starts in Terminal (closing the window stops it).\n${shQuote(shell)} -ilc 'agent-deck open' >/dev/null 2>&1 </dev/null || exec open -a Terminal "$(dirname "$0")/../Resources/start.command"\n`,
     },
-    { path: "Contents/Resources/start.command", mode: 0o755, content: "#!/bin/sh\nexec claude-ui\n" },
+    { path: "Contents/Resources/start.command", mode: 0o755, content: "#!/bin/sh\nexec agent-deck\n" },
   ];
 }
 
@@ -58,7 +58,7 @@ export function macApp(shell: string): File[] {
 const desktopArg = (s: string) => `"${s.replace(/["`$\\]/g, "\\$&").replaceAll("\\", "\\\\").replaceAll("%", "%%")}"`;
 
 export function desktopEntry(shell: string, icon: string): string {
-  return `[Desktop Entry]\nType=Application\nName=${NAME}\nComment=Start Claude UI, or open it when it runs\nExec=${desktopArg(shell)} -ilc "claude-ui open >/dev/null 2>&1 || exec claude-ui"\nIcon=${icon}\nTerminal=true\nCategories=Development;\nX-ClaudeUI-Shortcut=${MARK}\n`;
+  return `[Desktop Entry]\nType=Application\nName=${NAME}\nComment=Start Agent Deck, or open it when it runs\nExec=${desktopArg(shell)} -ilc "agent-deck open >/dev/null 2>&1 || exec agent-deck"\nIcon=${icon}\nTerminal=true\nCategories=Development;\nX-AgentDeck-Shortcut=${MARK}\n`;
 }
 
 /** PowerShell that writes the .lnk (a binary .lnk is not hand-built). */
@@ -68,19 +68,19 @@ export function windowsScript(o: { lnk: string; comspec: string; icon: string; c
     `$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(o.lnk)})`,
     `$s.TargetPath = ${q(o.comspec)}`,
     // `call`: a .cmd run from a `cmd /c` line otherwise may not return to `||`.
-    `$s.Arguments = '/c call claude-ui open >nul 2>&1 || claude-ui'`,
+    `$s.Arguments = '/c call agent-deck open >nul 2>&1 || agent-deck'`,
     `$s.WorkingDirectory = ${q(o.cwd)}`,
     `$s.IconLocation = ${q(`${o.icon},0`)}`,
-    `$s.Description = 'Start Claude UI, or open it when it runs (${MARK})'`,
+    `$s.Description = 'Start Agent Deck, or open it when it runs (${MARK})'`,
     `$s.Save()`,
   ].join("\n");
 }
 
-/** The entry's path: CLAUDE_UI_SHORTCUT_DIR (tests) or the OS folder; undefined for another OS. */
+/** The entry's path: AGENT_DECK_SHORTCUT_DIR (tests) or the OS folder; undefined for another OS. */
 export function shortcutPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string | undefined {
-  const dir = env.CLAUDE_UI_SHORTCUT_DIR;
+  const dir = env.AGENT_DECK_SHORTCUT_DIR;
   if (platform === "darwin") return posix.join(dir ?? posix.join(home, "Applications"), `${NAME}.app`);
-  if (platform === "linux") return posix.join(dir ?? posix.join(env.XDG_DATA_HOME || posix.join(home, ".local/share"), "applications"), "claude-ui.desktop");
+  if (platform === "linux") return posix.join(dir ?? posix.join(env.XDG_DATA_HOME || posix.join(home, ".local/share"), "applications"), "agent-deck.desktop");
   if (platform === "win32" && (dir || env.APPDATA)) return win32.join(dir ?? win32.join(env.APPDATA!, "Microsoft/Windows/Start Menu/Programs"), `${NAME}.lnk`);
   return undefined;
 }
@@ -94,7 +94,7 @@ export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.Proce
   const path = shortcutPath(o.platform, o.env, o.home);
   if (!path) return undefined;
   const shell = o.shell || "/bin/sh";
-  const icon = join(o.configDir, o.platform === "win32" ? "claude-ui.ico" : "claude-ui.png");
+  const icon = join(o.configDir, o.platform === "win32" ? "agent-deck.ico" : "agent-deck.png");
   const write = (file: string, content: string | Buffer, mode?: number) => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
@@ -111,7 +111,7 @@ export function createShortcut(o: { platform: NodeJS.Platform; env: NodeJS.Proce
   };
   const installed = () => existsSync(path) && ours();
   const guard = () => {
-    if (existsSync(path) && !ours()) throw new Error(`${path} exists and was not made by claude-ui; remove or rename it yourself first`);
+    if (existsSync(path) && !ours()) throw new Error(`${path} exists and was not made by agent-deck; remove or rename it yourself first`);
   };
   return {
     installed,

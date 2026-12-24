@@ -6,7 +6,7 @@ State these when they bite.
 
 ## Orchestration
 
-1. **The coordinator must be a claude-ui session.** A Claude Code CLI session in a terminal
+1. **The coordinator must be a agent-deck session.** A Claude Code CLI session in a terminal
    does not get the `worker_*` tools.
 2. **Workers start on the coordinator's side only.** A coordinator in a Windows project cannot
    start workers in a WSL path, and the reverse. Start the coordinator in a project on the side
@@ -27,7 +27,7 @@ State these when they bite.
 8. **The worktree outlives the worker, the branch outlives the worktree.** `worker_close`
    removes neither. Removing a worktree in the web app deletes only `worktree-*` branches, so
    ticket branches stay until someone deletes them.
-9. **No conflict detection, no scheduling.** claude-ui runs what it is told. Sequencing is the
+9. **No conflict detection, no scheduling.** agent-deck runs what it is told. Sequencing is the
    coordinator's job (`planning.md`).
 10. **A worker can die without an event** (until the stall watchdog, GH-418, ships). Its query
     ends with no turn result, so no notice ever comes, and `worker_list` shows it `idle`,

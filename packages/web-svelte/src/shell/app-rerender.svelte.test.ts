@@ -3,7 +3,7 @@
 // GH-1131: the session list and the file tree follow a language change. (The render-count cases are React-only: dropped.)
 import { act, createRoot, settle as settleDom } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { setLocalePref } from "@web/i18n.ts";
 

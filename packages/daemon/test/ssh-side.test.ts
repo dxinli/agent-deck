@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NODE_MIN, NODE_MIN_MAJOR } from "@claude-ui/protocol";
+import { NODE_MIN, NODE_MIN_MAJOR } from "@agent-deck/protocol";
 import { describe, expect, it } from "vitest";
 import type { Exec } from "../src/docker-side.ts";
 import type { Runner } from "../src/update.ts";
@@ -42,9 +42,9 @@ describe("parseSshConfig", () => {
   it("parseSshConfig skips an option-like alias (-oProxyCommand=x)", () => {
     expect(parseSshConfig("Host -oProxyCommand=x good")).toEqual(["good"]);
   });
-  it("CLAUDE_UI_SSH_CONFIG names the file the hosts are read from", () => {
-    expect(sshConfigPath({ CLAUDE_UI_SSH_CONFIG: "/x/cfg" })).toBe("/x/cfg");
-    expect(sshConfigPath({ CLAUDE_UI_SSH_CONFIG: "" })).toBeUndefined();
+  it("AGENT_DECK_SSH_CONFIG names the file the hosts are read from", () => {
+    expect(sshConfigPath({ AGENT_DECK_SSH_CONFIG: "/x/cfg" })).toBe("/x/cfg");
+    expect(sshConfigPath({ AGENT_DECK_SSH_CONFIG: "" })).toBeUndefined();
     expect(sshConfigPath({})).toBeUndefined();
     const f = join(dir("cfg-"), "config");
     writeFileSync(f, "Host only-here\n");
@@ -142,7 +142,7 @@ describe("sshError", () => {
 });
 
 describe("prepareSshSide", () => {
-  const probeOut = (arch: string, libc = "glibc", os?: string) => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1", ...(os ? ["os=" + os] : [])].map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n");
+  const probeOut = (arch: string, libc = "glibc", os?: string) => ["arch=" + arch, "libc=" + libc, "glibc=2.36", "cxxrt=1", ...(os ? ["os=" + os] : [])].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n");
   const pkg = () => {
     const d = dir("pkg-");
     mkdirSync(join(d, "dist", "side"), { recursive: true });
@@ -161,16 +161,16 @@ describe("prepareSshSide", () => {
     const exec: Exec = async (cmd, args, _t, stdin) => {
       const script = decode(args.at(-1)!);
       calls.push({ cmd, args, script, stdin });
-      if (script.includes("uname -m")) return { code: 0, stdout: probeOut(o.arch ?? "x86_64", o.libc, o.os) + (o.installed ? `\nCLAUDE_UI_CHECK installed=${o.installed}` : ""), stderr: "", ...o.probe } as { code: number | null; stdout: string; stderr: string };
+      if (script.includes("uname -m")) return { code: 0, stdout: probeOut(o.arch ?? "x86_64", o.libc, o.os) + (o.installed ? `\nAGENT_DECK_CHECK installed=${o.installed}` : ""), stderr: "", ...o.probe } as { code: number | null; stdout: string; stderr: string };
       const dest = /sh '([^']*)' '[^']*' '[^']*'$/.exec(args.at(-1)!)?.[1] ?? "";
       const r = o.copy?.(copies++, dest) ?? { code: 0, stdout: `${dest}/f\n` };
       return { stdout: "", stderr: "", ...r };
     };
     const phases: string[] = [];
-    const cacheRoot = join(dir("home-"), "claude-ui", "side");
+    const cacheRoot = join(dir("home-"), "agent-deck", "side");
     const installs: unknown[] = [];
     const npm: Runner = async (_c, args) => {
-      writeFileSync(join(args[args.indexOf("--pack-destination") + 1]!, "claude-code-ui-1.0.0.tgz"), "tgz");
+      writeFileSync(join(args[args.indexOf("--pack-destination") + 1]!, "agent-deck-1.0.0.tgz"), "tgz");
       return { code: 0, output: "" };
     };
     const result = prepareSshSide({ alias: "box", pkgDir: pkg(), key: "1.0.0-1", cacheDir: join(dir("pack-"), "side-pack"), npm, exec, config: o.config, setup: o.setup, pinned: o.pinned, bundleOnly: o.bundleOnly, onPhase: (p) => phases.push(p), onInstall: (i) => installs.push(i), bundle: { cacheRoot, version: "1.0.0", fetch: okFetch, parts } });
@@ -208,10 +208,10 @@ describe("prepareSshSide", () => {
       expect(r.calls).toHaveLength(1);
     }
     {
-      await expect(run({ probe: { code: 0, stdout: "CLAUDE_UI_CHECK os=MINGW64_NT-10.0" } }).result).rejects.toThrow("Windows SSH hosts are not supported yet");
+      await expect(run({ probe: { code: 0, stdout: "AGENT_DECK_CHECK os=MINGW64_NT-10.0" } }).result).rejects.toThrow("Windows SSH hosts are not supported yet");
       await expect(run({ probe: { code: 1, stdout: "", stderr: "'sh' is not recognized as an internal or external command," } }).result).rejects.toThrow("Windows SSH hosts are not supported yet");
       await expect(run({ probe: { code: 1, stdout: "", stderr: "sh : The term 'sh' is not recognized as the name of a cmdlet" } }).result).rejects.toThrow("Windows SSH hosts are not supported yet");
-      expect(isWindowsHost({ stdout: "CLAUDE_UI_CHECK os=Linux", stderr: "" })).toBe(false);
+      expect(isWindowsHost({ stdout: "AGENT_DECK_CHECK os=Linux", stderr: "" })).toBe(false);
     }
   });
   it("a host the bundle does not cover (musl) gets the npm tarball over ssh stdin, with the reason; another arch, a host without a known libc and a BSD install with npm too", async () => {
@@ -242,7 +242,7 @@ describe("prepareSshSide", () => {
       expect(r.calls[1]!.stdin).toMatch(/bundle-.*\.tar$/);
     }
     {
-      const os = "Darwin\nCLAUDE_UI_CHECK foundnode=1";
+      const os = "Darwin\nAGENT_DECK_CHECK foundnode=1";
       expect((await run({ arch: "arm64", libc: "unknown", os }).result).bundle).toEqual({ target: "darwin-arm64" });
       expect((await run({ arch: "arm64", libc: "unknown", os, pinned: true }).result).bundle).toEqual({ target: "darwin-arm64", nodeDir: expect.stringMatching(/^node-v[\d.]+-darwin-arm64$/) });
     }
@@ -285,7 +285,7 @@ describe("checkSshSide", () => {
     }
     {
       const hub = Buffer.from(JSON.stringify({ port: 1, pid: 2, version: "1.2.1", startedAt: "x", attach: "/s", schema: [1, 1], exec: ["/n", "/c.js"] })).toString("base64");
-      const c = await check({ code: 0, stdout: `CLAUDE_UI_CHECK installed=none\nCLAUDE_UI_CHECK os=Linux\nCLAUDE_UI_CHECK hub=${hub}\n` });
+      const c = await check({ code: 0, stdout: `AGENT_DECK_CHECK installed=none\nAGENT_DECK_CHECK os=Linux\nAGENT_DECK_CHECK hub=${hub}\n` });
       expect(c).toMatchObject({ verdict: "installed", facts: { hub: { version: "1.2.1" } } });
     }
     {
@@ -303,12 +303,12 @@ describe("prepareSshSide: ssh failing during the copy", () => {
     let copies = 0;
     const exec: Exec = async (_c, args) => {
       const script = decode(args.at(-1)!);
-      if (script.includes("uname -m")) return { code: 0, stdout: ["arch=x86_64", "libc=glibc", "glibc=2.36", "cxxrt=1"].map((l) => `CLAUDE_UI_CHECK ${l}`).join("\n"), stderr: "" };
+      if (script.includes("uname -m")) return { code: 0, stdout: ["arch=x86_64", "libc=glibc", "glibc=2.36", "cxxrt=1"].map((l) => `AGENT_DECK_CHECK ${l}`).join("\n"), stderr: "" };
       copies++;
       return { code: 255, stdout: "", stderr: "Connection reset by peer" };
     };
     const sha = createHash("sha256").update("node").digest("hex");
-    await expect(prepareSshSide({ alias: "box", pkgDir: d, key: "k", cacheDir: join(dir("p-"), "pack"), exec, bundle: { cacheRoot: join(dir("h-"), "claude-ui", "side"), version: "1.0.0", fetch: (async () => new Response("node")) as unknown as typeof fetch, parts: () => [{ file: "node.tar.gz", label: "Node.js", url: "https://n/node", sha256: sha }] } })).rejects.toThrow("is not reachable: Connection reset by peer");
+    await expect(prepareSshSide({ alias: "box", pkgDir: d, key: "k", cacheDir: join(dir("p-"), "pack"), exec, bundle: { cacheRoot: join(dir("h-"), "agent-deck", "side"), version: "1.0.0", fetch: (async () => new Response("node")) as unknown as typeof fetch, parts: () => [{ file: "node.tar.gz", label: "Node.js", url: "https://n/node", sha256: sha }] } })).rejects.toThrow("is not reachable: Connection reset by peer");
     expect(copies).toBe(1);
   });
 });
@@ -407,7 +407,7 @@ describe("addSshHost", () => {
   it("creates ~/.ssh/config with safe permissions and writes the Host block; the host is listed at once", () => {
     const { home, cfg } = files();
     expect(addSshHost({ command: "ssh dev@example.com -p 2222 -i ~/.ssh/key -J jump", home })).toBe("example.com");
-    expect(readFileSync(cfg, "utf8")).toBe("# Added by Claude UI\nHost example.com\n  HostName example.com\n  User dev\n  Port 2222\n  IdentityFile ~/.ssh/key\n  ProxyJump jump\n");
+    expect(readFileSync(cfg, "utf8")).toBe("# Added by Agent Deck\nHost example.com\n  HostName example.com\n  User dev\n  Port 2222\n  IdentityFile ~/.ssh/key\n  ProxyJump jump\n");
     if (process.platform !== "win32") expect([statSync(cfg).mode & 0o777, statSync(join(home, ".ssh")).mode & 0o777]).toEqual([0o600, 0o700]);
     expect(listSshHosts(undefined, {}, home)).toEqual(["example.com"]);
   });
@@ -416,7 +416,7 @@ describe("addSshHost", () => {
     addSshHost({ command: "ssh a.example.com", alias: "first", home });
     writeFileSync(cfg, "Host old\n  HostName x", { mode: 0o644 });
     addSshHost({ command: "ssh b.example.com -i '/p q/key'", alias: " second ", home });
-    expect(readFileSync(cfg, "utf8")).toBe('Host old\n  HostName x\n\n# Added by Claude UI\nHost second\n  HostName b.example.com\n  IdentityFile "/p q/key"\n');
+    expect(readFileSync(cfg, "utf8")).toBe('Host old\n  HostName x\n\n# Added by Agent Deck\nHost second\n  HostName b.example.com\n  IdentityFile "/p q/key"\n');
     expect(listSshHosts(undefined, {}, home)).toEqual(["old", "second"]);
   });
   it("refuses an alias that exists, also one of an included file, and writes nothing", () => {
@@ -438,7 +438,7 @@ describe("addSshHost", () => {
     expect(() => addSshHost({ command: "ssh host", alias: "-oX", home })).toThrow("cannot be a host alias");
     expect(existsSync(cfg)).toBe(false);
   });
-  it("a custom config path (CLAUDE_UI_SSH_CONFIG) is the file written", () => {
+  it("a custom config path (AGENT_DECK_SSH_CONFIG) is the file written", () => {
     const f = join(dir("c-"), "sub", "cfg");
     addSshHost({ command: "ssh h.example.com", config: f });
     expect(listSshHosts(f)).toEqual(["h.example.com"]);
@@ -446,7 +446,7 @@ describe("addSshHost", () => {
 });
 
 describe("checkSshSide: hosts the bundle does not cover", () => {
-  const out = (o: Record<string, string>) => Object.entries({ node: "24.1.0", foundnode: "1", make: "1", python3: "1", cxx: "1", writable: "/tmp,$HOME", arch: "arm64", libc: "unknown", cxxrt: "0", tar: "1", gzip: "1", git: "1", npm: "1", bundled: "0", installed: "none", os: "Darwin", ...o }).map(([k, v]) => `CLAUDE_UI_CHECK ${k}=${v}`).join("\n");
+  const out = (o: Record<string, string>) => Object.entries({ node: "24.1.0", foundnode: "1", make: "1", python3: "1", cxx: "1", writable: "/tmp,$HOME", arch: "arm64", libc: "unknown", cxxrt: "0", tar: "1", gzip: "1", git: "1", npm: "1", bundled: "0", installed: "none", os: "Darwin", ...o }).map(([k, v]) => `AGENT_DECK_CHECK ${k}=${v}`).join("\n");
   const pkg = () => {
     const d = dir("pkg-");
     mkdirSync(join(d, "dist", "web"), { recursive: true });
@@ -496,9 +496,9 @@ describe.skipIf(process.platform === "win32")("remote install root: sweep and ru
   };
   it("the install sweep keeps the build a running Side Daemon uses, and never leaves the install root", () => {
     const home = dir("sweep-");
-    const root = join(home, ".local/share/claude-ui/side");
+    const root = join(home, ".local/share/agent-deck/side");
     // The remote's own Hub: its config folder (versions/) and a sibling of the install root.
-    const hub = [join(home, ".config/claude-ui/versions/1.0.0"), join(home, ".local/share/claude-ui/versions/1.0.0")];
+    const hub = [join(home, ".config/agent-deck/versions/1.0.0"), join(home, ".local/share/agent-deck/versions/1.0.0")];
     for (const d of [...["a", "b", "cur", ".new-1", ".old-2", ".data"].map((n) => join(root, n)), ...hub]) mkdirSync(d, { recursive: true });
     writeFileSync(join(root, ".live"), join(root, "b"));
     writeFileSync(join(root, ".side.sock"), "");
@@ -510,16 +510,16 @@ describe.skipIf(process.platform === "win32")("remote install root: sweep and ru
   it("a reattach bridges from the build named by .live (a newer Hub, an older Daemon); without .live it says no_daemon at once", () => {
     const home = dir("attach-");
     const script = setupScript("", "hub-key", "ssh", "never", undefined, attachArgs(true));
-    expect(sh(script, { HOME: home })).toEqual({ out: "CLAUDE_UI_SETUP no_daemon\n", code: 3 });
-    const root = join(home, ".local/share/claude-ui/side");
+    expect(sh(script, { HOME: home })).toEqual({ out: "AGENT_DECK_SETUP no_daemon\n", code: 3 });
+    const root = join(home, ".local/share/agent-deck/side");
     const live = join(root, "old-key");
     mkdirSync(join(live, "node/bin"), { recursive: true });
-    mkdirSync(join(live, "node_modules/claude-code-ui/dist"), { recursive: true });
-    writeFileSync(join(live, "node_modules/claude-code-ui/dist/cli.js"), "");
+    mkdirSync(join(live, "node_modules/agent-deck/dist"), { recursive: true });
+    writeFileSync(join(live, "node_modules/agent-deck/dist/cli.js"), "");
     writeFileSync(join(live, "node/bin/node"), '#!/bin/sh\necho "NODE $*"\n', { mode: 0o755 });
     writeFileSync(join(root, ".live"), live);
     const r = sh(script, { HOME: home });
-    expect(r.out).toContain(`NODE ${live}/node_modules/claude-code-ui/dist/cli.js side --attach\n`);
+    expect(r.out).toContain(`NODE ${live}/node_modules/agent-deck/dist/cli.js side --attach\n`);
     expect(existsSync(join(root, "hub-key"))).toBe(false); // this Hub's own build folder is not needed
   });
 });

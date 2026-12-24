@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // The terminal dock of the whole shell with a fake daemon (port of packages/web/src/app.test.tsx 681-720, reduced). Not run by the slice author.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionListItem } from "@claude-ui/protocol";
+import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { renderApp, replies, resetFakeDaemon, sent, setStatus, settle } from "./app-test-utils.svelte.ts";

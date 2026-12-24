@@ -1,6 +1,6 @@
 // Artifact publish preview (GH-175): which session part names a previewable file, and the headers of GET /artifact/<nonce>/<name>.
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { Part } from "@claude-ui/protocol";
+import type { Part } from "@agent-deck/protocol";
 import { MEDIA_TYPES } from "./media.ts";
 
 /** Largest previewable page: the Artifact tool's own page limit. */

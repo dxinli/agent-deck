@@ -1,15 +1,15 @@
 // The startup reconcile (ADR-0002, DESIGN section 5): what the registry and tmux reality say, as a pure decision
-// table (plan section 2, rows 1-10). `decide` classifies every registry row and every `ccui_*` tmux session without
+// table (plan section 2, rows 1-10). `decide` classifies every registry row and every `adeck_*` tmux session without
 // touching fs or tmux; the manager applies the plans (rebuild runtime, kill a tombstone, adopt, prune).
-// Only `ccui_*` sessions are ever looked at (a foreign tmux session is never touched).
+// Only `adeck_*` sessions are ever looked at (a foreign tmux session is never touched).
 import { randomUUID } from "node:crypto";
 import { UUID } from "../transcript-reader.ts";
 import type { TuiMeta } from "./registry.ts";
 
 /** A tmux session's session name (derived, never stored twice). */
-export const tmuxNameOf = (sessionId: string): string => `ccui_${sessionId}`;
+export const tmuxNameOf = (sessionId: string): string => `adeck_${sessionId}`;
 
-/** One `ccui_*` tmux session as the reconcile probe sees it. */
+/** One `adeck_*` tmux session as the reconcile probe sees it. */
 export type PaneInfo = { dead: boolean; exitCode?: number; cwd: string; command: string };
 
 /** The prune's measure: an exited row older than this is cleaned at startup. */
@@ -23,7 +23,7 @@ export type Plan =
   | { kind: "dead"; sessionId: string; exitCode: number | undefined }
   /** Rows 3/4/10: tmux name absent or the cwd is no longer usable: state exited, no kill. */
   | { kind: "gone"; sessionId: string; exitCode: number | undefined }
-  /** Row 5: a live `ccui_*` with no registry row: adopt it as a running session. */
+  /** Row 5: a live `adeck_*` with no registry row: adopt it as a running session. */
   | { kind: "adopt"; sessionId: string; cwd: string; pane: PaneInfo }
   /** Row 6: an orphan in a forbidden cwd: kill it, nothing is listed. */
   | { kind: "refuse"; tmuxName: string; cwd: string }
@@ -34,11 +34,11 @@ export type DecideOptions = {
   now: number;
   /** Whether a remembered cwd is still a usable working directory (exists, inside the allowlisted roots). */
   cwdOk?: (cwd: string) => boolean;
-  /** A fresh Session ID for an orphan whose tmux name is not `ccui_<uuid>`. */
+  /** A fresh Session ID for an orphan whose tmux name is not `adeck_<uuid>`. */
   newId?: () => string;
 };
 
-/** The startup plan for every registry row and every live `ccui_*` name (rows 1-10 of the decision table). */
+/** The startup plan for every registry row and every live `adeck_*` name (rows 1-10 of the decision table). */
 export function decide(entries: readonly TuiMeta[], live: ReadonlyMap<string, PaneInfo>, o: DecideOptions): Plan[] {
   const cwdOk = o.cwdOk ?? (() => true);
   const newId = o.newId ?? randomUUID;
@@ -70,14 +70,14 @@ export function decide(entries: readonly TuiMeta[], live: ReadonlyMap<string, Pa
     }
     plans.push({ kind: "live", sessionId: e.sessionId, meta: e });
   }
-  // Orphans: live ccui_* sessions no row knows (row 5; row 6 refuses a forbidden cwd; row 7 never touches others).
+  // Orphans: live adeck_* sessions no row knows (row 5; row 6 refuses a forbidden cwd; row 7 never touches others).
   for (const [name, pane] of live) {
-    if (!name.startsWith("ccui_") || known.has(name)) continue;
+    if (!name.startsWith("adeck_") || known.has(name)) continue;
     if (!cwdOk(pane.cwd)) {
       plans.push({ kind: "refuse", tmuxName: name, cwd: pane.cwd });
       continue;
     }
-    const id = name.slice("ccui_".length);
+    const id = name.slice("adeck_".length);
     plans.push({ kind: "adopt", sessionId: UUID.test(id) ? id : newId(), cwd: pane.cwd, pane });
   }
   return plans;

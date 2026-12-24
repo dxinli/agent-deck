@@ -3,7 +3,7 @@
 // agent/session dir; the load tolerates a missing or corrupt file, and writes are atomic and bounded.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { ContextUsage } from "@claude-ui/protocol";
+import type { ContextUsage } from "@agent-deck/protocol";
 import { piContextUsage } from "./cli/pi-hooks.ts";
 import { isObj } from "./pi-util.ts";
 

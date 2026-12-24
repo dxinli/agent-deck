@@ -1,9 +1,9 @@
-// Docker sides (docs/spec.md "Sides"): discovery of running Linux containers and the copy of this claude-ui's package into one.
+// Docker sides (docs/spec.md "Sides"): discovery of running Linux containers and the copy of this agent-deck's package into one.
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { DockerState, SideCheck, SideCheckReason, SidePhase, SideSetup } from "@claude-ui/protocol";
+import type { DockerState, SideCheck, SideCheckReason, SidePhase, SideSetup } from "@agent-deck/protocol";
 import { blockedCheck, checkScript, dockerExecArgs, hasBuild, parseCheck, verdictOf, type SideBundle } from "./sides.ts";
 import { assembleBundle, DOCKER_PROBE, ensureParts, bundleParts, markUsed, nodeDirName, parseTarget, partsFor, installMethodOf, probeFailReason, pruneCache, removeStale, safeKey, sideBuild } from "./side-bundle.ts";
 import { runCommand, type Runner } from "./update.ts";
@@ -71,7 +71,7 @@ export function underDist(file: string, pkgDir: string): boolean {
 export { safeKey };
 const packing = new Map<string, Promise<string>>();
 
-/** This claude-ui's package as an npm tarball, packed once per key into `<cacheDir>/<key>/`; other keys are removed. */
+/** This agent-deck's package as an npm tarball, packed once per key into `<cacheDir>/<key>/`; other keys are removed. */
 export function packSide(o: { pkgDir: string; key: string; cacheDir: string; label: string; npm?: Runner }): Promise<string> {
   const dir = join(o.cacheDir, safeKey(o.key));
   const running = packing.get(dir);
@@ -85,7 +85,7 @@ async function pack(o: { pkgDir: string; cacheDir: string; label: string; npm?: 
   const cached = existsSync(dir) && readdirSync(dir).find((f) => f.endsWith(".tgz"));
   if (cached) return join(dir, cached);
   const missing = ["cli.js", "web"].filter((f) => !existsSync(join(o.pkgDir, "dist", f === "web" ? "web/index.html" : f)));
-  if (missing.length) throw new Error(`${o.label} could not start: this claude-ui has no complete build (missing dist/${missing.join(", dist/")}). ${WAIT} Otherwise run npm start (it builds it), then retry.`);
+  if (missing.length) throw new Error(`${o.label} could not start: this agent-deck has no complete build (missing dist/${missing.join(", dist/")}). ${WAIT} Otherwise run npm start (it builds it), then retry.`);
   const partial = `${dir}.partial`;
   rmSync(partial, { recursive: true, force: true });
   mkdirSync(partial, { recursive: true });
@@ -95,7 +95,7 @@ async function pack(o: { pkgDir: string; cacheDir: string; label: string; npm?: 
     rmSync(partial, { recursive: true, force: true });
     const gone = missingFile(output);
     const hint = gone ? (underDist(gone, o.pkgDir) ? ` (missing: ${gone}). A build may be rewriting dist: wait for the build to finish, then retry.` : ` (missing: ${gone})`) : "";
-    throw new Error(`Packing claude-ui for ${o.label} failed: ${lastLines(output, 8) || `npm exited with ${code}`}${hint}`);
+    throw new Error(`Packing agent-deck for ${o.label} failed: ${lastLines(output, 8) || `npm exited with ${code}`}${hint}`);
   }
   // Earlier versions and builds.
   for (const n of readdirSync(o.cacheDir)) if (n !== basename(partial)) rmSync(join(o.cacheDir, n), { recursive: true, force: true });
@@ -108,7 +108,7 @@ async function pack(o: { pkgDir: string; cacheDir: string; label: string; npm?: 
 export type BundleSource = { cacheRoot: string; version: string; registry?: string; fetch?: typeof fetch; /** Test seam: the parts to fetch. */ parts?: typeof partsFor };
 
 /**
- * Before `docker exec`: the container must run; this claude-ui goes in as one file. Covered containers (linux x64/arm64, glibc
+ * Before `docker exec`: the container must run; this agent-deck goes in as one file. Covered containers (linux x64/arm64, glibc
  * 2.28+, libstdc++) get the host-assembled bundle: parts verified or downloaded (`downloading`), assembled (`packing`), copied.
  * Any other container, a build without dist/side, or parts the host can neither download nor find cached: the npm tarball
  * (`install` says which and why). Resolves with the file's path in the container and the bundle (undefined: npm); rejects
@@ -122,7 +122,7 @@ export async function prepareDockerSide(o: {
   exec?: Exec;
   npm?: Runner;
   setup?: SideSetup;
-  /** Use the pinned Node.js although the container has one (the found one did not start claude-ui). */
+  /** Use the pinned Node.js although the container has one (the found one did not start agent-deck). */
   pinned?: boolean;
   onPhase?: (p: SidePhase) => void;
   onInstall?: (i: { bundle: true } | { fallback: string }) => void;
@@ -148,7 +148,7 @@ export async function prepareDockerSide(o: {
   mkdirSync(o.cacheDir, { recursive: true });
   const tgz = await packSide({ pkgDir: o.pkgDir, key: o.key, cacheDir: o.cacheDir, label, npm: o.npm });
   o.onPhase?.("copying");
-  return { path: await sendTarball(exec, o.name, label, tgz, `claude-ui-side-${safeKey(o.key)}.tgz`) };
+  return { path: await sendTarball(exec, o.name, label, tgz, `agent-deck-side-${safeKey(o.key)}.tgz`) };
 }
 
 /** How a kind runs the target probe and puts a file on the machine: Docker through `docker exec`, SSH through `ssh`. */
@@ -190,7 +190,7 @@ export async function sendBundle(io: BundleIo, o: { pinned?: boolean; pkgDir: st
   }
   try {
     o.onPhase?.("copying");
-    const path = await io.send(tar, `claude-ui-side-${safeKey(o.key)}.tar`);
+    const path = await io.send(tar, `agent-deck-side-${safeKey(o.key)}.tar`);
     return { path, bundle: { target: m.target, ...(m.node === "pinned" && { nodeDir: nodeDirName(m.target) }) } };
   } finally {
     rmSync(tar, { force: true });
@@ -285,5 +285,5 @@ export async function streamTo(run: (script: string, args: string[], ms: number,
   const tried = DEST_DIRS.map((d) => (d === "HOME" ? "$HOME" : d)).join(", ");
   const why = errors.every((e) => /read-only file system/i.test(e)) ? (noun === "host" ? "the host's file system is read-only (no writable /tmp, /dev/shm or home)" : "the container's file system is read-only (no writable /tmp, /dev/shm or home); mount a tmpfs on /tmp (docker run --tmpfs /tmp)") : errors[0]!;
   const first = cpError ? `docker cp was tried first and failed (${cpError.replace(/\.$/, "")}); then docker exec: ` : "";
-  throw new Error(`Copying claude-ui into ${label} failed: ${first}no writable path (tried ${tried}): ${why.replace(/\.$/, "")}.`);
+  throw new Error(`Copying agent-deck into ${label} failed: ${first}no writable path (tried ${tried}): ${why.replace(/\.$/, "")}.`);
 }

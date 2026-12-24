@@ -4,7 +4,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import type { CliName, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@claude-ui/protocol";
+  import type { CliName, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
   import type { ConnectionStatus } from "@web/client.ts";
   import { withKey } from "@web/shortcuts.ts";
   import { inputParts, storage } from "@web/terminal-panel-model.ts";

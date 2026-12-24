@@ -1,6 +1,6 @@
 <script lang="ts">
   // Command palette (Ctrl+K / Ctrl+Shift+P, Cmd on macOS): app actions with their shortcuts and the sessions, like OpenCode's palette.
-  import { MIN_SEARCH_CHARS } from "@claude-ui/protocol";
+  import { MIN_SEARCH_CHARS } from "@agent-deck/protocol";
   import CheckIcon from "@lucide/svelte/icons/check";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FileIcon from "@lucide/svelte/icons/file";

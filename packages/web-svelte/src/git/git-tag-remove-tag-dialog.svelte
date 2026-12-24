@@ -1,6 +1,6 @@
 <script lang="ts">
   // Remove Tag: the local delete always, one opt-in box per remote that has the tag; mounted only while open.
-  import { tagDeleteArgv, tagDeleteRemoteArgv } from "@claude-ui/protocol";
+  import { tagDeleteArgv, tagDeleteRemoteArgv } from "@agent-deck/protocol";
   import type { connect, RequestError } from "@web/client.ts";
   import { command, ofRepo } from "@web/git-branch-menu-text.ts";
   import type { RemoteRequest } from "@web/git-requests.ts";

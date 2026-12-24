@@ -1,7 +1,7 @@
 // In-app notifications (docs/spec.md "In-app notifications", GH-158): the model behind the notice cards. Pure; notifications.tsx is the UI.
 // One card per session. Events become signals (only live events do), the hook turns signals into cards, and what a card shows is read
 // from the live session view each render, so a settled request, a late tier or a second request changes the card in place.
-import { isAttention, type Event, type SessionListItem, type SessionState } from "@claude-ui/protocol";
+import { isAttention, type Event, type SessionListItem, type SessionState } from "@agent-deck/protocol";
 import { pendingPermission, pendingQuestion, type PermissionRequest, type QuestionRequest, type SessionView } from "./store.ts";
 import { t as tr } from "./i18n.ts";
 
@@ -186,9 +186,9 @@ export function cardText({ kind, title, body }: { kind: CardKind; title: string;
   }
 }
 
-const KEY = "claude-ui.inAppNotifications";
+const KEY = "agent-deck.inAppNotifications";
 /** Fired on `window` after saveInApp (`detail`: the new value), so App and the Settings dialog stay in step. */
-export const IN_APP_EVENT = "claude-ui:in-app";
+export const IN_APP_EVENT = "agent-deck:in-app";
 type Store = Pick<Storage, "getItem"> & Partial<Pick<Storage, "setItem">>;
 const store = (): Store | undefined => {
   try {

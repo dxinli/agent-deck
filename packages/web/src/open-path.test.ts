@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import type { FsOutsideResult } from "@claude-ui/protocol";
+import type { FsOutsideResult } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 import { ensureReadable } from "./open-path.ts";
 

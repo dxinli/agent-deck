@@ -1,6 +1,6 @@
 // One WebSocket per tab, reconnected with backoff. Requests resolve on the reply with the same reqId; events go to onEvent.
 // onOpen runs after every (re)connect, so the caller resubscribes there with its last seq and logEpoch.
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ClientMessage, type ServerMessage, type SessionsSearchResult } from "@claude-ui/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ClientMessage, type ServerMessage, type SessionsSearchResult } from "@agent-deck/protocol";
 import { storedToken } from "./pairing.ts";
 import { stallLog } from "./stall-log.ts";
 import { browserWakeEvents, type WakeEvents } from "./wake.ts";
@@ -48,7 +48,7 @@ export function connect(opts: {
   onConfigChanged?: (m: Extract<ServerMessage, { type: "config.changed" }>) => void;
   /** Another client changed the app settings. */
   onSettingsChanged?: (m: Extract<ServerMessage, { type: "settings_changed" }>) => void;
-  /** A newer claude-ui and the update under way (update.tsx). */
+  /** A newer agent-deck and the update under way (update.tsx). */
   onUpdate?: (m: Extract<ServerMessage, { type: "update_available" | "update_state" }>) => void;
   /** The daemon runs older code than is on disk (stale-toast.tsx). */
   onStale?: (note: string) => void;
@@ -101,7 +101,7 @@ export function connect(opts: {
   const noteDrop = (why: string) => {
     const lag = stall.lag30();
     lastDrop = `${new Date().toISOString()} ${why}; page: lag max ${seconds(lag.max)} total ${seconds(lag.total)} (30s), msgs ${since.msgs} (${(since.bytes / 2 ** 20).toFixed(1)}MB) parse ${Math.round(since.parseMs)}ms since open`;
-    console.warn("claude-ui: socket down:", lastDrop);
+    console.warn("agent-deck: socket down:", lastDrop);
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Fires onOpen for the current socket (once); undefined when the socket is down. */
@@ -151,7 +151,7 @@ export function connect(opts: {
     try {
       f();
     } catch (err) {
-      console.error(`claude-ui: ${what} failed:`, err);
+      console.error(`agent-deck: ${what} failed:`, err);
     }
   };
 
@@ -200,7 +200,7 @@ export function connect(opts: {
       try {
         parsed = JSON.parse(data);
       } catch (err) {
-        console.error("claude-ui: bad message from the daemon:", err);
+        console.error("agent-deck: bad message from the daemon:", err);
         continue;
       }
       const m = parsed;

@@ -1,5 +1,5 @@
 // Create worktree modal logic (GH-447, docs/spec.md "Worktrees"): Branch source choice, branch rows, Base picker options.
-import { jiraKeyOf, pullRequestOf, type BranchRow, type PullRequestLink } from "@claude-ui/protocol";
+import { jiraKeyOf, pullRequestOf, type BranchRow, type PullRequestLink } from "@agent-deck/protocol";
 import { t, type Key } from "./i18n.ts";
 
 export type Source = "ticket" | "branch" | "name";
@@ -8,7 +8,7 @@ export const SOURCES: { id: Source; title: Key }[] = [
   { id: "branch", title: "sidebar.wt.src.branch" },
   { id: "name", title: "sidebar.wt.src.name" },
 ];
-const SOURCE_KEY = "claude-ui.worktreeSource";
+const SOURCE_KEY = "agent-deck.worktreeSource";
 /** The last Branch source used in this browser, if any. */
 export function storedSource(): Source | undefined {
   try {

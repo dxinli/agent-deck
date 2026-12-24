@@ -1,5 +1,5 @@
 // Pure tab status, drag state and chip constants (no React); tabs-bar.tsx re-exports them.
-import type { CliName, SessionState } from "@claude-ui/protocol";
+import type { CliName, SessionState } from "@agent-deck/protocol";
 import { cn } from "cn";
 import { POPUP } from "./session-action.ts";
 import { t as tt } from "./i18n.ts";
@@ -16,7 +16,7 @@ export type TabInfo = {
   groupLabel?: string; groupSub?: string; groupColor?: string;
   /** The group is a merged project that spans several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
   groupSides?: boolean;
-  /** A terminal CLI outside claude-ui runs this TUI conversation: read-only, no lifecycle actions. */
+  /** A terminal CLI outside agent-deck runs this TUI conversation: read-only, no lifecycle actions. */
   external?: true;
   /** The CLI that runs this session (data only; the tab marker derives its display label from it). */
   cli?: CliName;
@@ -56,7 +56,7 @@ export const STATUS_LABEL: Record<TabStatus, string> = {
 };
 
 
-export const TAB_DRAG_TYPE = "application/x-claude-ui-tab";
+export const TAB_DRAG_TYPE = "application/x-agent-deck-tab";
 let dragged: string | undefined;
 /** Sets the dragged strip tab (undefined ends the drag). */
 export const setDraggedTab = (id: string | undefined) => void (dragged = id);

@@ -26,7 +26,7 @@ describe("web app manifest", () => {
     expect(manifest.background_color).toBe(theme);
   });
 
-  it("focuses the open app window on a launch (claude-ui open reuses it, no second window)", () => {
+  it("focuses the open app window on a launch (agent-deck open reuses it, no second window)", () => {
     expect(manifest.launch_handler).toEqual({ client_mode: ["focus-existing", "auto"] });
   });
 
@@ -54,7 +54,7 @@ describe("page head", () => {
     expect(pngSize(href!)).toBe("180x180");
     expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"');
     expect(html).toContain('name="mobile-web-app-capable" content="yes"');
-    expect(html).toContain('name="apple-mobile-web-app-title" content="Claude UI"');
+    expect(html).toContain('name="apple-mobile-web-app-title" content="Agent Deck"');
   });
 
   it("links a PNG favicon next to the SVG one", () => {

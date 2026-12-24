@@ -1,6 +1,6 @@
 // Pure, UI-agnostic model for a Side's shared HOME Terminal group (ADR 0015).
 // A reducer returns daemon effects explicitly; connecting/disconnecting one browser never closes a shell unless asked.
-import type { MachineInfoResult, SideInfo, TerminalInfo } from "@claude-ui/protocol";
+import type { MachineInfoResult, SideInfo, TerminalInfo } from "@agent-deck/protocol";
 
 export type HomeTerminalPhase = "idle" | "loading" | "attached" | "error" | "exited";
 export type HomeTerminalUnavailableReason = "no_home" | "home_outside_roots" | "windows_unsupported" | "read_only";

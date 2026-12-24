@@ -1,5 +1,5 @@
 // Pure logic of the command palette (palette.tsx and the Svelte port share it).
-import type { SearchHit, SessionSearchHits, SessionsSearchResult } from "@claude-ui/protocol";
+import type { SearchHit, SessionSearchHits, SessionsSearchResult } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { cleanSnippet } from "./pasted-text.ts";
 import { grp, type PaletteItem } from "./palette-types.ts";

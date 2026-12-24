@@ -7,7 +7,7 @@
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import type { GitCommit, GitCommitDetail, GitCommitResult, FsReadResult, GitFileChange, GitLogResult, GitRefsResult, GitRepo } from "@claude-ui/protocol";
+  import type { GitCommit, GitCommitDetail, GitCommitResult, FsReadResult, GitFileChange, GitLogResult, GitRefsResult, GitRepo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { noteRefs } from "@web/git-refs.ts";
   import { emptyGraph, layoutPage, type GraphRow, type GraphState } from "@web/git-graph.ts";

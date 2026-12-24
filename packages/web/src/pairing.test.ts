@@ -16,13 +16,13 @@ const link = (token: string) => ({ hash: `#token=${token}`, pathname: "/p", sear
 describe("adoptToken (GH-282)", () => {
   const run = async (loc: typeof empty, stored: string | undefined, accepted: (t: string) => Promise<boolean>) => {
     const s = storage();
-    if (stored) s.setItem("claude-ui.token", stored);
+    if (stored) s.setItem("agent-deck.token", stored);
     const replaced: string[] = [];
     const asked: string[] = [];
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await adoptToken(loc, s, (u) => replaced.push(u), (t) => (asked.push(t), accepted(t)));
     warn.mockRestore();
-    return { result, replaced, asked, stored: s.getItem("claude-ui.token") };
+    return { result, replaced, asked, stored: s.getItem("agent-deck.token") };
   };
 
   it("no fragment: nothing happens", async () => {

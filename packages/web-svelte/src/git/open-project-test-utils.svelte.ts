@@ -1,10 +1,10 @@
 // Test helpers for the Open project dialog tests: mounts the dialog with reactive props.
 import { flushSync, mount, tick, unmount } from "svelte";
-import type { FsEntry } from "@claude-ui/protocol";
+import type { FsEntry } from "@agent-deck/protocol";
 import { vi } from "vitest";
 import OpenProjectDialog from "./open-project.svelte";
 
-export const tree: Record<string, string[]> = { "/home/u": ["claude-ui", "api", ".git", "notes.txt"], "/home/u/claude-ui": ["packages", "docs"] };
+export const tree: Record<string, string[]> = { "/home/u": ["agent-deck", "api", ".git", "notes.txt"], "/home/u/agent-deck": ["packages", "docs"] };
 export const list = vi.fn(async (path?: string): Promise<FsEntry[]> => {
   if (!path) return [{ name: "/home/u", path: "/home/u", isDir: true }];
   const names = tree[path];

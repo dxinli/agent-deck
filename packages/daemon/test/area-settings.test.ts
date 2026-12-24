@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
-import type { ServerMessage } from "@claude-ui/protocol";
+import type { ServerMessage } from "@agent-deck/protocol";
 import { createSettingsArea, type SettingsAreaContext } from "../src/area-settings.ts";
 import { ConfigError } from "../src/config.ts";
 import type { Respond } from "../src/dispatch.ts";

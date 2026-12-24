@@ -1,6 +1,6 @@
 // @ts-check
 // A renderer: draws ```example code fences as a card with a word count, and the input and result of mcp__example__echo.
-import { autoHeight, on } from "./claude-ui-addon.js";
+import { autoHeight, on } from "./agent-deck-addon.js";
 
 const card = /** @type {HTMLElement} */ (document.getElementById("card"));
 const show = (/** @type {string} */ title, /** @type {string} */ text, extra = "") => {
