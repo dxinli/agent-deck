@@ -1,8 +1,10 @@
 {
   "name": "orchestration",
   "version": "0.1.0",
-  "description": "Worker-tree ticket pipeline for agent-deck: planner, implementer, ui-tester and reviewer agent types plus the orchestrate-tickets skill.",
-  "author": { "name": "agent-deck" },
+  "description": "Subagent ticket pipeline for agent-deck: planner, implementer, ui-tester and reviewer agents plus the orchestrate-tickets skill.",
+  "author": {
+    "name": "agent-deck"
+  },
   "license": "MIT",
   "homepage": "https://github.com/dxinli/agent-deck"
 }

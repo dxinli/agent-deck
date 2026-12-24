@@ -1,8 +1,10 @@
 # orchestration 插件
 
-面向 [agent-deck](https://github.com/dxinli/agent-deck) 开发流程的 worker 树票据流水线：四个 agent 类型和 `orchestrate-tickets` skill。
+面向 agent-deck 开发流程的 **subagent 流水线**：`orchestrate-tickets` skill + 4 个 agent 类型（planner、implementer、ui-tester、reviewer）。
 
-> **当前状态：过时 / 未启用。** 插件里的流程依赖应用在 TUI-only 改造（ADR-0011）中已删除的 worker 工具（`worker_start`、`worker_send` 等）和 Settings › Orchestration；应用里已经没有任何 worker / orchestration 实现。`orchestrate-tickets`、各 agent 与 references 里的 worker 工具调用目前调用不到。保留本目录作为以后重做时的草稿；相关内容列在待办 issue 里。
+每张 ticket 走一遍 **planner → implementer → ui-tester + reviewer →（有 blocker 回 implementer）→ 汇报**，由你的 Claude Code 会话当 coordinator。
+
+> 这版是 TUI-only 改造之后重做的：旧版依赖的 `worker_start` 等 worker 工具和 Settings › Orchestration 已从 agent-deck 删除。现在 **worker = Claude Code 的 subagent**（Agent/Task 工具，`subagent_type: "orchestration:<role>"`），跑在同一个会话里，没有额外的会话、ledger 协议或 worker 上限。
 
 ## 安装
 
@@ -19,16 +21,9 @@ claude plugin install orchestration@agent-deck
 
 | Agent | 模型 | 做什么 |
 |---|---|---|
-| `orchestration:planner` | opus | 规划一张票据，不写代码 |
-| `orchestration:implementer` | sonnet | test-first 实现、提交、启动自己的验证、跑修复循环 |
-| `orchestration:ui-tester` | sonnet | 用真实 UI + 截图验证一个 commit |
-| `orchestration:reviewer` | opus | 只读 review 一个 commit（`pr-review` lite 模式；`disallowedTools`：Edit、Write、NotebookEdit） |
+| `orchestration:planner` | opus | 规划一张票，不写代码，产出 `plan.md` |
+| `orchestration:implementer` | sonnet | test-first 实现、commit、写 `notes.md` |
+| `orchestration:ui-tester` | sonnet | 用真实浏览器+截图验证一个 commit |
+| `orchestration:reviewer` | opus | 只读 review 一个 commit（`disallowedTools`：Edit、Write、NotebookEdit） |
 
-各角色的输入是 HANDOFF 块（`skills/orchestrate-tickets/references/handoff.md`）。
-
-## 现在的缺口
-
-- 没有 `worker_start` 等 worker 工具（应用侧已删除）。
-- 没有 "Settings › Orchestration"。
-- 流程描述里的 worker 嵌套层数、worker 上限、`modeNote` 等都不再存在。
-- 一个仓库 playbook 也不存在了（旧的 `.claude/skills/implement-issue` 已删）。
+协调（什么时候叫哪个、HANDOFF 块、修复循环）在 `skills/orchestrate-tickets/SKILL.md`；每个 subagent 的输入是一个 `HANDOFF` 块（`references/handoff.md`）；仓库相关的配置在 ticket playbook（`references/playbook.md`）。

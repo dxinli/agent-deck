@@ -1,5 +1,5 @@
 // @module-tag contract
-// GH-454: the orchestration plugin's manifests and agent files.
+// GH-454: the orchestration plugin's manifests and agent files (subagent pipeline: no worker tools).
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,18 +42,13 @@ describe("orchestration plugin", () => {
       expect(front.name).toBe(role);
       expect(front.description?.length).toBeGreaterThan(20);
       expect(front.model).toBe(model);
-      expect(front, `${role} must not declare tools: it would drop the orchestration MCP tools`).not.toHaveProperty("tools");
+      expect(front, `${role} must not declare tools: it would drop the session's tools`).not.toHaveProperty("tools");
     }
   });
 
   it("the reviewer cannot edit", () => {
     const disallowed = agent("reviewer").front.disallowedTools!.split(",").map((s) => s.trim());
     expect(disallowed).toEqual(expect.arrayContaining(["Edit", "Write", "NotebookEdit"]));
-  });
-
-  it("only the implementer can start workers: the others have worker_start disallowed", () => {
-    for (const role of ["planner", "reviewer", "ui-tester"]) expect(agent(role).front.disallowedTools!.split(",").map((s) => s.trim()), role).toContain("mcp__orchestration__worker_start");
-    for (const role of ["implementer"]) expect(agent(role).front).not.toHaveProperty("disallowedTools");
   });
 
   it("no agent sets permissionMode", () => {

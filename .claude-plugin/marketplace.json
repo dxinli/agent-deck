@@ -6,7 +6,7 @@
     {
       "name": "orchestration",
       "source": "./plugins/orchestration",
-      "description": "Worker-tree ticket pipeline for agent-deck: planner, implementer, ui-tester and reviewer agent types plus the orchestrate-tickets skill.",
+      "description": "Subagent ticket pipeline for agent-deck: planner, implementer, ui-tester and reviewer agents plus the orchestrate-tickets skill.",
       "version": "0.1.0",
       "category": "development"
     },
