@@ -81,6 +81,7 @@ if (cli.kind === "lifecycle") {
       dir: configDir(),
       stdout: (s) => process.stdout.write(s),
       stderr: (s) => process.stderr.write(s),
+      isTTY: process.stdout.isTTY === true,
       moduleUrl: import.meta.url,
     }),
   );
@@ -397,8 +398,10 @@ server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", async () => {
   // Without the socket, the live Hub that owns it stays the one bridges find (this write must not hide its `attach`).
   const prev = owned ? undefined : readDaemonFile(dir);
   const keptAttach = prev && prev.attach && pidAlive(prev.pid) ? { attach: prev.attach, ...(prev.schema && { schema: prev.schema }), ...(prev.exec && { exec: prev.exec }) } : {};
+  // Pairing order (no token): the first URL is the QR's target; `agent-deck start` reuses these on its console.
+  const origins = [...(hostname ? [`https://${hostname}`] : []), ...lanIps.map((ip) => `http://${ip}:${actual}`), `http://127.0.0.1:${actual}`];
   try {
-    process.on("exit", claimDaemonFile(dir, { port: actual, pid: process.pid, version, startedAt: new Date().toISOString(), ...(owned && attachSock ? { attach: attachSock, schema: [...SIDE_SCHEMA] as [number, number], exec: hubExec() } : keptAttach), ...(startedBy && { startedBy }), ...(launched && { launcher: true }), ...(managedBySystemd && { managedBy: "systemd" as const }) }));
+    process.on("exit", claimDaemonFile(dir, { port: actual, pid: process.pid, version, startedAt: new Date().toISOString(), origins, ...(owned && attachSock ? { attach: attachSock, schema: [...SIDE_SCHEMA] as [number, number], exec: hubExec() } : keptAttach), ...(startedBy && { startedBy }), ...(launched && { launcher: true }), ...(managedBySystemd && { managedBy: "systemd" as const }) }));
   } catch (e) {
     console.error(`agent-deck: cannot write daemon.json: ${(e as Error).message}`);
   }
@@ -407,8 +410,7 @@ server.listen(port, lan ? "0.0.0.0" : "127.0.0.1", async () => {
     else console.log(`Tailscale: uses the existing tailscale serve config for https://${hostname} (stays after exit)`);
   }
   if (launched && version !== "dev") pruneVersions(versionsDir(), version);
-  // The QR (for a phone) gets the first non-loopback URL.
-  const urls = [...(hostname ? [`https://${hostname}`] : []), ...lanIps.map((ip) => `http://${ip}:${actual}`), `http://127.0.0.1:${actual}`].map((u) => pairingUrl(u, token));
+  const urls = origins.map((u) => pairingUrl(u, token));
   const summary =
     `agent-deck daemon on ${lan ? `port ${actual} of every network interface (--lan)` : `http://127.0.0.1:${actual}`}, roots: ${roots.join(delimiter)}${distros.length ? `, WSL: ${distros.join(", ")}` : ""}` +
     (lan ? "\nLAN mode: plain HTTP, anyone on this network can read the token while you pair or use it. Browser push notifications, Copy and installing the app (Add to Home Screen) need HTTPS: use --tailscale" + (osNotify === false ? "." : "; this machine shows desktop notifications instead (no browser subscribed).") : "");

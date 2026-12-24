@@ -29,7 +29,7 @@
 
 **重启走退出码 75。** Daemon `restart` 不维持额外的控制通道：先回包，再统一优雅停机，以 `75`（`RESTART_CODE`，EX_TEMPFAIL）退出。Launcher 看到 Daemon 以 `75` 退出后用原始启动参数重新拉起（并设 `AGENT_DECK_RESTARTED=1`，浏览器重连而不开第二个标签）；Launcher 记录原参数，所以 `restart` 本身不接受 Daemon flags。同一机制也用于 `update.restart`。
 
-**`daemon.json` 与 systemd 边界。** `daemon.json` 增加可选 `launcher?: true` 与 `managedBy?: "systemd"`：前者由 `AGENT_DECK_LAUNCHER=1` 且不是 attach-started 决定（attach `--start` 拉起的 Hub 也清掉 Launcher 环境变量），后者由 `INVOCATION_ID` 存在决定。systemd 管理时，`daemon.stop`/`daemon.restart` 返回 `managed_by_systemd`，命令行 `stop`/`restart` 同样拒绝（`--force` 也不行），提示改用 `systemctl --user stop|restart agent-deck.service`。systemd 拥有服务生命周期，命令行和远端协议都不绕过它；`start` 仍可手动使用，但它会清掉 `INVOCATION_ID`，不起 systemd 单元。
+**`daemon.json` 与 systemd 边界。** `daemon.json` 记录不带 token 的 `origins?: string[]`（配对顺序的 HTTPS hostname、LAN IP、loopback），让交互式 `start` 不依赖启动参数也能复现前台二维码目标；交互式 TTY 且非 `--json` 的 `start` 在就绪后用 `origins` + `token` 把配对 URL、手机提示和终端二维码打印到自己的 stdout，`daemon.log` 仍不含 token/QR；非 TTY 与 `--json` 不输出 token/QR。`daemon.json` 增加可选 `launcher?: true` 与 `managedBy?: "systemd"`：前者由 `AGENT_DECK_LAUNCHER=1` 且不是 attach-started 决定（attach `--start` 拉起的 Hub 也清掉 Launcher 环境变量），后者由 `INVOCATION_ID` 存在决定。systemd 管理时，`daemon.stop`/`daemon.restart` 返回 `managed_by_systemd`，命令行 `stop`/`restart` 同样拒绝（`--force` 也不行），提示改用 `systemctl --user stop|restart agent-deck.service`。systemd 拥有服务生命周期，命令行和远端协议都不绕过它；`start` 仍可手动使用，但它会清掉 `INVOCATION_ID`，不起 systemd 单元。
 
 **Side 与 tmux 不变量。** 停止本机 Daemon 只关闭本机 Side 桥接，不停止远端 Side；tmux server 与所有 TUI Session 的进程不受影响，TUI registry 在关停时保存。attach-started Hub 不会停止或重启用户自己启动的 Hub；用户启动 Hub 时它会退休，用户 Hub 不附着后它按 Grace period 退出（ADR-0023）。
 
@@ -42,12 +42,12 @@
 - **不等待活跃回合**：停机立即释放进程与本地终端，TUI 进程本身在 tmux 里继续；不承担“排空回合”的复杂度。
 - **只释放自己启动的 Tailscale serve**：不运行 `tailscale serve off`，避免破坏用户预检前已有的持久化配置；代价是 watcher 异常时仍依赖其 stdin 关闭或 `SIGKILL` Daemon 的路径清理。
 - **`daemon.log` 简单大小轮转**：不引入 logrotate 依赖；代价是只保留一份 `daemon.log.1`，且轮转只在下次 `start` 时检查。
-- **非 TTY 不输出 token/QR**：后台启动日志与 systemd journal 不落 token；用户在本机执行 `agent-deck open --print` 获取配对链接。
+- **非 TTY 不输出 token/QR**：后台启动日志与 systemd journal 不落 token；交互式 `start` 的控制台配对输出是唯一例外（仅 TTY 且非 `--json`，不会进入日志）。非交互场景在本机执行 `agent-deck open --print` 获取配对链接。
 
 ## 后果
 
 - 新增 Lifecycle command 与协议消息 `daemon.stop` / `daemon.restart`（均为 `hub` 路由）；`server.ts` 暴露 `closeClients()`，`main.ts` 统一 graceful shutdown。
-- `daemon.json` 多了 `launcher` / `managedBy` 两个可选字段；Client command、Launcher 与更新器据此区分进程归属。
+- `daemon.json` 多了 `origins` / `launcher` / `managedBy` 可选字段；Client command、Launcher 与更新器据此区分进程归属，`start` 用 `origins` 生成控制台配对二维码。
 - systemd 部署必须用 `systemctl --user stop|restart agent-deck.service`；`agent-deck stop|restart` 会明确拒绝。
 - Tailscale watcher 的 `stop()` 从同步变为返回 Promise；Daemon 退出会等它（有界）。
 - tmux 会话、TUI registry 与远端 Side 的持久化语义不变（ADR-0002、ADR-0023）。

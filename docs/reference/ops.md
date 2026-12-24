@@ -12,7 +12,7 @@
 `<configDir>` = `~/.config/agent-deck`（`$XDG_CONFIG_HOME/agent-deck`；Windows `%APPDATA%\agent-deck`）。完整文件清单见 `docs/architecture/protocol.md#配置目录与文件`。
 
 - 备份：拷整个 config 目录即可（token、settings、projects、tui-sessions、history、addons…）；会话的对话正文在 CLI 自己的目录里（`~/.claude`、`$CODEX_HOME`、Pi agent 目录）。
-- 日志：`agent-deck start` 启动的 Daemon 把 stdout/stderr 追加到 `<configDir>/daemon.log`（0600；超过 10 MB 时在下次 `start` 前轮转为 `daemon.log.1`）。非 TTY 输出不含 token、配对 URL 或二维码，日志里不会出现 token；需要配对链接时在本机执行 `agent-deck open --print`。attach 日志在 `<configDir>/attach-hub.log`。
+- 日志：`agent-deck start` 启动的 Daemon 把 stdout/stderr 追加到 `<configDir>/daemon.log`（0600；超过 10 MB 时在下次 `start` 前轮转为 `daemon.log.1`）。日志不含 token、配对 URL 或二维码；交互式终端（TTY 且非 `--json`）下 `start` 自己会把配对 URL 和二维码打印到控制台，非 TTY/脚本场景在本机执行 `agent-deck open --print`。attach 日志在 `<configDir>/attach-hub.log`。
 - systemd 单元运行时，Daemon 输出进 journald（`journalctl --user -u agent-deck -f`）。
 
 ## 启停与重启
@@ -27,12 +27,12 @@ agent-deck restart                  # daemon.restart → 退出 75 → Launcher 
 agent-deck restart --force          # SIGKILL 旧 Daemon 后重新 start
 ```
 
-- `start` 幂等：已运行（live pid + `/auth` 通过）返回 0；`daemon.json` 的 pid 活着但 `/auth` 不通报冲突，不会起第二个 Daemon；pid 已死会清掉 stale `daemon.json`。它默认加 `--no-open`，不打开浏览器；flag > env > Settings › Launcher 的规则与前台 `agent-deck` 相同。启动日志写 `daemon.log`，等 `daemon.json` 与 `/auth` 就绪（默认 15 秒）才返回。
+- `start` 幂等：已运行（live pid + `/auth` 通过）返回 0；`daemon.json` 的 pid 活着但 `/auth` 不通报冲突，不会起第二个 Daemon；pid 已死会清掉 stale `daemon.json`。它默认加 `--no-open`，不打开浏览器；flag > env > Settings › Launcher 的规则与前台 `agent-deck` 相同。启动日志写 `daemon.log`，等 `daemon.json` 与 `/auth` 就绪（默认 15 秒）才返回；交互式终端（非 `--json`）还会在返回前打印配对 URL 与二维码（`--tailscale` 时指向 `https://<hostname>`），已运行且交互式时同样打印。
 - `stop` 幂等：没在跑返回 0。优雅停机不等待活跃回合；关闭本机终端和 TUI manager（保存 registry，**绝不 `kill-session`**），关闭本机 Side 桥接与浏览器连接，等待本 Daemon 启动的 `tailscale serve` watcher 退出（有界 5 秒）；tmux 会话和远端 Side 继续活着。
 - `restart` 只在 Launcher 启动且不是 attach-started 时可用；未运行时等同 `start`（按保存的 Launcher 设置）。非 Launcher 直接启动（例如 `node dist/cli.js` 或源码 `tsx`）报 `restart_unavailable`，提示 `agent-deck stop && agent-deck start`。
 - 从 systemd 或 attach 上下文手动执行 `start` 时清掉 `INVOCATION_ID` 与 `AGENT_DECK_STARTED_BY`，仍算用户启动的 Daemon。
 
-`daemon.json` 记录 `launcher: true`（Launcher 启动）和 `managedBy: "systemd"`（systemd 单元的 `INVOCATION_ID` 存在）。systemd 管理时 `agent-deck stop|restart`（包括 `--force`）都会拒绝，必须用 `systemctl`（见下）。
+`daemon.json` 记录 `origins`（配对顺序的 base URL，不含 token）、`launcher: true`（Launcher 启动）和 `managedBy: "systemd"`（systemd 单元的 `INVOCATION_ID` 存在）。systemd 管理时 `agent-deck stop|restart`（包括 `--force`）都会拒绝，必须用 `systemctl`（见下）。
 
 ## systemd 用户单元（Linux / WSL）
 

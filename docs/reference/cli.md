@@ -37,7 +37,7 @@ Lifecycle 命令本身不创建 token、不做 Side 管理、浏览器打开或�
 
 `start` 接受上面“启动 daemon”的 Daemon 选项和 `--json`，不接受 `--force`、`--token-file`、`--now` 等其它命令的选项。它用 detached Launcher 启动后台进程（不是直接跑 `dist/cli.js`），默认追加 `--no-open`，不强制 `--tailscale`；flag > env > Settings › Launcher 的解析与前台启动一致（saved 值不展开到子进程参数，由 Daemon 自己读）。命令等新 `daemon.json` 的 pid 活着且 `GET /auth` 通过才返回（默认 15 秒），并输出 PID、端口、版本和日志路径（`--json` 用 `state` 加 `pid`、`port`、`version`，新启动时还带 `log`）。
 
-- 日志写 `<configDir>/daemon.log`（权限 0600，追加；超过 10 MB 时在启动前轮转为 `daemon.log.1`）。Daemon 的 stdout 不是 TTY，因此不打印带 token 的 pairing URL/QR，只打印摘要和 `agent-deck open --print` 提示；日志里不会出现 token。
+- 日志写 `<configDir>/daemon.log`（权限 0600，追加；超过 10 MB 时在启动前轮转为 `daemon.log.1`）。Daemon 的 stdout 不是 TTY，因此日志里不打印带 token 的 pairing URL/QR，只打印摘要和 `agent-deck open --print` 提示；日志里不会出现 token。交互式终端（TTY 且非 `--json`）下，`start` 在就绪后从 `daemon.json` 的 `origins` + token 生成配对 URL、手机提示和二维码，打印到命令自己的 stdout（`--tailscale` 指向 `https://<hostname>`；已运行时同样打印）；非 TTY 或 `--json` 不输出 token/QR。
 - 已运行（live pid + `/auth` 通过）返回 0 并提示 already running；`daemon.json` 里的 pid 还活着但 `/auth` 不通时报冲突（`conflict`），不另起第二个 Daemon；pid 已死则清掉 stale `daemon.json` 后启动。
 - 启动进程提前退出时打印 `daemon.log` 尾部并返回非 0；15 秒内没有 ready 则超时报错并指向 `daemon.log`。
 - 从 systemd 或 attach 上下文里执行 `start` 时，会清掉 `INVOCATION_ID` 与 `AGENT_DECK_STARTED_BY`，仍算用户启动的 Daemon。
@@ -52,7 +52,7 @@ Lifecycle 命令本身不创建 token、不做 Side 管理、浏览器打开或�
 
 `restart` 运行中且由 Launcher 启动时发 `daemon.restart`：Daemon 优雅停机后以退出码 `75` 退出，由 Launcher 用原始启动参数重新拉起（浏览器自动重连，不再开新标签）。等待旧 pid 退出、新 `daemon.json` 的 pid 通过 `/auth`（默认 30 秒）。未运行时等同 `start`（按已保存的 Launcher 设置，不传额外 Daemon 参数）。非 Launcher 启动或 attach-started 的 Daemon 拒绝（`restart_unavailable`），提示 `stop` 再 `start`。对 Launcher 管理的运行中 Daemon，`--force` 直接 `SIGKILL` 旧 Daemon，等它退出再 `start`。`restart` 本身不接受 Daemon flags。
 
-`daemon.json` 记录 `launcher: true`（Launcher 启动）和 `managedBy: "systemd"`（`INVOCATION_ID` 存在）。systemd 管理时 `stop` 和 `restart` 都拒绝（`managed_by_systemd`，`--force` 也一样），提示改用 `systemctl --user stop|restart agent-deck.service`。
+`daemon.json` 记录 `origins`（配对顺序的 base URL，不含 token）、`launcher: true`（Launcher 启动）和 `managedBy: "systemd"`（`INVOCATION_ID` 存在）。systemd 管理时 `stop` 和 `restart` 都拒绝（`managed_by_systemd`，`--force` 也一样），提示改用 `systemctl --user stop|restart agent-deck.service`。
 
 ## Client 命令
 

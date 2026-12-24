@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseCli, type LifecycleCli } from "../src/cli.ts";
+import { PHONE_HINT, parseCli, type LifecycleCli } from "../src/cli.ts";
 import { CtlError } from "../src/ctl/connect.ts";
 import { readDaemonFile, writeDaemonFile, type DaemonInfo } from "../src/ctl/daemon-file.ts";
 import {
@@ -133,6 +133,47 @@ describe("start", () => {
     expect(readFileSync(log, "utf8")).toBe("previous run\nagent-deck daemon on http://127.0.0.1:5123\n");
     expect(readFileSync(log, "utf8")).not.toContain(token);
     expect(statSync(log).mode & 0o777).toBe(0o600);
+  });
+
+  it("prints the pairing URL and QR to an interactive console, not to daemon.log", async () => {
+    const dir = tmp("cu-life-qr-");
+    writeToken(dir);
+    const log = join(dir, "daemon.log");
+    const origins = ["https://box.ts.net", "http://127.0.0.1:5123"];
+    const { spawn } = fakeSpawn((call) => {
+      writeSync(call.opts.stdio[1], "agent-deck daemon on http://127.0.0.1:5123\n");
+      writeDaemonFile(dir, daemon({ pid: 2222, port: 5123, version: "2.0.0", origins }));
+    });
+    const r = await run(["start", "--tailscale"], {
+      dir,
+      spawn,
+      isTTY: true,
+      pidAlive: (pid) => pid === 2222,
+      probe: async () => {},
+    });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(`https://box.ts.net/#token=${token}`);
+    expect(r.out).toContain(`http://127.0.0.1:5123/#token=${token}`);
+    expect(r.out).toContain(PHONE_HINT);
+    expect(r.out).toMatch(/[▀▄█]/);
+    expect(readFileSync(log, "utf8")).not.toContain(token);
+  });
+
+  it("prints the pairing QR for an already running daemon on a TTY; --json never includes the token", async () => {
+    const dir = tmp("cu-life-qr-already-");
+    writeToken(dir);
+    writeDaemonFile(dir, daemon({ pid: 1111, port: 4280, origins: ["https://box.ts.net"] }));
+    const { spawn } = fakeSpawn();
+    const io = { dir, spawn, pidAlive: (pid: number) => pid === 1111, probe: async () => {}, isTTY: true };
+    const text = await run(["start"], io);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain(`https://box.ts.net/#token=${token}`);
+    expect(text.out).toMatch(/[▀▄█]/);
+    const json = await run(["start", "--json"], io);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.out)).toEqual({ state: "already_running", pid: 1111, port: 4280, version: "1.2.3" });
+    expect(json.out).not.toContain(token);
   });
 
   it("a live pid that answers /auth is already running: exit 0, no spawn, text output", async () => {

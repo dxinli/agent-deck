@@ -180,14 +180,14 @@ const main = join(import.meta.dirname, "../src/main.ts");
 const dirs: string[] = [];
 afterEach(() => void dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-async function startMain(env: Record<string, string> = {}) {
+async function startMain(env: Record<string, string> = {}, args: string[] = []) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "cu-lc-")));
   dirs.push(home);
   const cfg = join(home, "cfg");
   const dir = join(cfg, "agent-deck");
   // CI runners are systemd services and inherit INVOCATION_ID; only the explicit systemd test sets it below.
   const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_DECK_") && k !== "INVOCATION_ID"));
-  const child = spawn(process.execPath, ["--import", "tsx", main, "--no-open", "--port", "0"], {
+  const child = spawn(process.execPath, ["--import", "tsx", main, "--no-open", "--port", "0", ...args], {
     env: { ...cleanEnv, HOME: home, XDG_CONFIG_HOME: cfg, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -240,9 +240,19 @@ describe("daemon lifecycle in a real daemon process", () => {
     try {
       expect(p.out()).not.toContain(p.token);
       expect(p.out()).not.toContain("Pair a browser: open http");
+      expect(p.info.origins).toEqual([`http://127.0.0.1:${p.info.port}`]);
       expect(await p.request({ type: "daemon.stop" })).toMatchObject({ type: "reply", result: {} });
       expect(await p.exited).toBe(0);
       expect(existsSync(join(p.dir, "daemon.json"))).toBe(false);
+    } finally {
+      await p.kill();
+    }
+  });
+
+  it("records the configured HTTPS hostname first in daemon.json origins", async () => {
+    const p = await startMain({}, ["--hostname", "app.example.com"]);
+    try {
+      expect(p.info.origins).toEqual(["https://app.example.com", `http://127.0.0.1:${p.info.port}`]);
     } finally {
       await p.kill();
     }

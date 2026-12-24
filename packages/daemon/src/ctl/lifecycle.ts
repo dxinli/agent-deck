@@ -5,7 +5,9 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { LifecycleCli } from "../cli.ts";
+import QRCode from "qrcode";
+import { PHONE_HINT, type LifecycleCli } from "../cli.ts";
+import { pairingUrl } from "../token.ts";
 import { CtlError, pidAlive as defaultPidAlive, probe as defaultProbe, readToken, request as defaultRequest, tokenPath } from "./connect.ts";
 import { daemonFile, readDaemonFile, removeDaemonFile, type DaemonInfo } from "./daemon-file.ts";
 
@@ -74,6 +76,8 @@ export type LifecycleIo = {
   dir: string;
   stdout: (s: string) => void;
   stderr: (s: string) => void;
+  /** Whether the command's stdout is an interactive terminal: pairing URL/QR go to it only then (never logs, pipes or --json). */
+  isTTY?: boolean;
   /** `import.meta.url` of main.ts: the launcher path resolves beside it (installed) or in the source checkout. */
   moduleUrl?: string | URL;
   /** The launcher script (tests); defaults to `resolveLauncherPath`. */
@@ -345,13 +349,29 @@ function describe(r: LifecycleResult): string {
   }
 }
 
+/** Pairing output for the interactive `start` console: URLs with token, phone hint for HTTPS and the terminal QR of the first URL. */
+async function pairingConsole(origins: string[], token: string | undefined): Promise<string | undefined> {
+  if (!token || origins.length === 0) return undefined;
+  const urls = origins.map((origin) => pairingUrl(origin, token));
+  const phone = origins[0]!.startsWith("https://") ? `\n${PHONE_HINT}` : "";
+  const qr = await QRCode.toString(urls[0]!, { type: "terminal", small: true });
+  return `Pair a browser: open ${urls.join("\n  or ")}${phone}\n${qr}`;
+}
+
 /** Runs a Lifecycle command; resolves with the process exit code (0 ok, 1 daemon error, 3 no token/unreachable). */
 export async function runLifecycle(cli: LifecycleCli, io: LifecycleIo): Promise<number> {
   const out = (s: string) => io.stdout(s.endsWith("\n") ? s : s + "\n");
   try {
     const c = contextOf(io);
     const result = cli.cmd === "start" ? await startDaemon(c, cli.daemonArgs) : cli.cmd === "stop" ? await stopDaemon(c, cli) : await restartDaemon(c, cli);
-    out(cli.json ? JSON.stringify(result, null, 2) : describe(result));
+    let text = cli.json ? JSON.stringify(result, null, 2) : describe(result);
+    if (!cli.json && io.isTTY === true && (result.state === "started" || result.state === "already_running")) {
+      const info = c.files.readDaemon(c.io.dir);
+      const origins = info && info.pid === result.pid && info.port === result.port && Array.isArray(info.origins) ? info.origins.filter((o) => typeof o === "string" && o) : undefined;
+      const pair = await pairingConsole(origins?.length ? origins : [`http://127.0.0.1:${result.port}`], softToken(c));
+      if (pair) text += `\n${pair}`;
+    }
+    out(text);
     return 0;
   } catch (e) {
     if (!(e instanceof CtlError)) throw e;

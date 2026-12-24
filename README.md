@@ -31,11 +31,11 @@ node scripts/release-local.mjs --no-bump   # 打包并全局安装 agent-deck �
 agent-deck
 ```
 
-也可以后台运行（日志在 `<configDir>/daemon.log`，等 Daemon ready 后返回，不打开浏览器）：
+也可以后台运行（日志在 `<configDir>/daemon.log`，等 Daemon ready 后返回，不打开浏览器；交互式终端会打印配对链接和二维码，`--tailscale` 时二维码指向 Tailscale HTTPS 地址）：
 
 ```sh
 agent-deck start --tailscale    # Daemon 参数与前台启动相同
-agent-deck open --print         # 在另一终端打印配对链接（后台日志不含 token）
+agent-deck open --print         # 非交互/--json 场景在另一终端打印配对链接（daemon.log 不含 token）
 ```
 
 常用参数（前台与 `start` 相同）：
@@ -76,7 +76,7 @@ agent-deck update                   # 从 GitHub Releases 安装最新版本，�
 agent-deck update --now             # 安装后立即重启（不等活跃回合结束）
 ```
 
-- `start` 接受与前台启动相同的 Daemon 参数，默认 `--no-open`，日志追加到 `<configDir>/daemon.log`（超过 10 MB 启动前轮转为 `daemon.log.1`）。已运行返回 0，不会起第二个 Daemon。
+- `start` 接受与前台启动相同的 Daemon 参数，默认 `--no-open`，日志追加到 `<configDir>/daemon.log`（超过 10 MB 启动前轮转为 `daemon.log.1`）。交互式终端（非 `--json`）就绪后会在控制台打印配对 URL 和二维码，`daemon.log` 不含 token。已运行返回 0，不会起第二个 Daemon。
 - `stop` / `restart` 通过运行中 Daemon 的 WebSocket 工作；`stop` 不杀 tmux 会话，`restart` 复用退出码 `75` 由 Launcher 用原参数重新拉起（未运行时等同 `start`）。
 - systemd 管理时（`daemon.json` 的 `managedBy: "systemd"`），`agent-deck stop|restart` 会拒绝，请用 `systemctl --user stop|restart agent-deck.service`；`agent-deck update` 也只安装并打印这条命令。
 - 更新读 GitHub Releases 的 `latest.json`，校验 tarball 的 SHA-256 后装到 `<configDir>/versions/`；每日检查和 UI 更新提示会提示新版本，但不会静默安装。`AGENT_DECK_UPDATE_URL` 可改用镜像清单。
