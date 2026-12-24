@@ -185,7 +185,8 @@ async function startMain(env: Record<string, string> = {}) {
   dirs.push(home);
   const cfg = join(home, "cfg");
   const dir = join(cfg, "agent-deck");
-  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_DECK_")));
+  // CI runners are systemd services and inherit INVOCATION_ID; only the explicit systemd test sets it below.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_DECK_") && k !== "INVOCATION_ID"));
   const child = spawn(process.execPath, ["--import", "tsx", main, "--no-open", "--port", "0"], {
     env: { ...cleanEnv, HOME: home, XDG_CONFIG_HOME: cfg, ...env },
     stdio: ["ignore", "pipe", "pipe"],
