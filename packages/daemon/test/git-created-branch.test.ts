@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Created branch (GH-447, ADR 0005): every branch agent-deck creates is marked `branch.<name>.agentDeckCreated = true`; removal deletes a marked branch.
+// Created branch (GH-447, ADR 0021): every branch agent-deck creates is marked `branch.<name>.agentDeckCreated = true`; removal deletes a marked branch.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

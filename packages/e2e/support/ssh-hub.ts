@@ -1,4 +1,4 @@
-// What the e2e steps see of the Hub inside the throwaway SSH host (ADR 0009: one Hub per machine). Pure Node, no Playwright import.
+// What the e2e steps see of the Hub inside the throwaway SSH host (ADR 0023: one Hub per machine). Pure Node, no Playwright import.
 // A Hub is a node process running `cli.js` that is not the bridge (`side --attach`) and not `update`; the pgrep pattern `[c]li.js` never matches its own shell.
 import { execFileSync } from "node:child_process";
 

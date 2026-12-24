@@ -1,4 +1,4 @@
-// `agent-deck side --attach` (ADR 0009): a thin bridge between ssh/wsl/docker stdio and the attach socket of the Hub of this machine (named in
+// `agent-deck side --attach` (ADR 0023): a thin bridge between ssh/wsl/docker stdio and the attach socket of the Hub of this machine (named in
 // its daemon.json). Every launch and reattach runs it; it never speaks the protocol.
 import { connect as netConnect, type Server, type Socket } from "node:net";
 import { chmodSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
@@ -10,7 +10,7 @@ import { parseHub, type Hub } from "./hub-probe.ts";
 import { attachArgs, shq } from "./sides.ts";
 import type { Readable, Writable } from "node:stream";
 
-/** Where a Hub accepts attaching Hubs (ADR 0009): next to its `daemon.json`, else a shorter folder when the path does not fit `sun_path`. */
+/** Where a Hub accepts attaching Hubs (ADR 0023): next to its `daemon.json`, else a shorter folder when the path does not fit `sun_path`. */
 export function attachSocketPath(env: NodeJS.ProcessEnv, configDir: string, uid: number = process.getuid?.() ?? 0, platform: string = process.platform) {
   if (env.AGENT_DECK_ATTACH_SOCK) return env.AGENT_DECK_ATTACH_SOCK;
   // sun_path holds 104 bytes on macOS, 108 on Linux, with the NUL.

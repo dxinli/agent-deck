@@ -1,5 +1,5 @@
 // @module-tag contract
-// GH-549 / ADR 0009: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
+// GH-549 / ADR 0023: the Side wire protocol. The frame lines below are pinned: a Hub reads every frame an attach server writes, and an attach server understands every line a Hub writes.
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { parseSideFrame, schemaOverlap } from "../src/side-frame.ts";
@@ -86,7 +86,7 @@ describe("an attach server serves the lines a Hub writes", () => {
 
 });
 
-// ADR 0009: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.
+// ADR 0023: the range of side frame schemas decides whether two Hubs can attach; a mismatch row names which side updates.
 it("schemaOverlap: ranges that share a number overlap", () => {
   expect(schemaOverlap([1, 1], [1, 1])).toBe(true);
   expect(schemaOverlap([1, 2], [2, 3])).toBe(true);

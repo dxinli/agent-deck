@@ -1,10 +1,10 @@
-# addons plugin
+# addons 插件
 
-The `write-addon` skill: Claude writes a [agent-deck](https://github.com/dxinli/agent-deck) addon with the typed addon SDK (`packages/addon-sdk`). Guide: `docs/site/features/addons.md`.
+`write-addon` skill：让 Claude 用带类型的 addon SDK（`packages/addon-sdk`）写一个 agent-deck addon。参考：`docs/architecture/addons.md`。
 
 ```
 claude plugin marketplace add dxinli/agent-deck
 claude plugin install addons@agent-deck
 ```
 
-Development from a checkout: `claude --plugin-dir plugins/addons`. Validate: `claude plugin validate --strict plugins/addons`.
+从本地检出开发：`claude --plugin-dir plugins/addons`。校验：`claude plugin validate --strict plugins/addons`。

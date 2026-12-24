@@ -1,75 +1,79 @@
-# Contributing
+# 参与开发
 
-Spec: `docs/spec.md`. Glossary: `CONTEXT.md`. Decisions: `docs/adr/`.
+先读 `AGENTS.md`（项目是什么、仓库地图、约定）和 `CONTEXT.md`（术语）。
 
-## Layout (npm workspaces)
+## 环境
 
-| Package | Path | Content |
-| --- | --- | --- |
-| `@agent-deck/protocol` | `packages/protocol` | Wire protocol, message model (parts), adapter (SDK messages → parts) |
-| `@agent-deck/daemon` | `packages/daemon` | Node daemon: HTTP (web app) + WebSocket `/ws`, sessions via `@anthropic-ai/claude-agent-sdk` |
-| `@agent-deck/web` | `packages/web` | Shared web logic (pure TypeScript: store, reducers, models, i18n catalogs, tokens.css, public assets); no app build |
-| `@agent-deck/web-svelte` | `packages/web-svelte` | The web app: Svelte 5 + Vite + Tailwind + bits-ui (shadcn/ui and AI Elements ported to Svelte); imports the shared logic as `@web/...` |
-| `agent-deck` | `packages/agent-deck` | The published package: daemon + protocol bundled to `dist/cli.js`, the web-svelte build (`dist/web`), the `agent-deck` bin (`dist/launcher.js`, runs the newest installed daemon) |
-
-Packages are consumed as TypeScript source; the daemon runs with `tsx`.
-
-## Run from source
-
-Requirements as in the README (Node 22+, `claude login`, on Linux a C++ toolchain for `node-pty`).
+- Node.js 22+
+- tmux 3.2+（TUI Session 和它的大部分测试都需要）
+- `git`
+- 按需：`claude` / `codex` / `pi` CLI（只有跑 E2E 才真的需要 Claude CLI）
 
 ```sh
 npm install
-npm start                            # builds, starts the daemon on http://127.0.0.1:4280
-PORT=5000 npm start
-AGENT_DECK_ALLOW_BYPASS=1 npm start
-npm run dev                          # hot reload: daemon on 4280, Vite on http://127.0.0.1:5173 proxying /ws
+npm run build        # 构建 Web 应用（@agent-deck/web-svelte）
+npm run dev          # daemon（tsx watch）+ web（vite）一起跑
+npm start            # 从源码跑 daemon（会先 build）
 ```
 
-Windows (PowerShell): `$env:PORT=4281; npm start`. `npm run dev` needs a POSIX shell (`&`); use `npm start`.
-
-`npm start` also builds `packages/agent-deck`: a WSL side installs from that folder.
-
-## Check
+## 常用检查
 
 ```sh
-npm run typecheck
-npm test
-npm run e2e                          # local only: real Claude on Haiku, see packages/e2e/README.md
+npm run typecheck                      # 所有 workspace（含 svelte-check）
+npm run test:changed                   # 受未提交改动影响的测试（开发时）
+npm run test:branch                    # 受 origin/main 以来改动影响的测试（提交/推送前）
+npm run test:related -- <file>...      # import 了这些源文件的测试
+npm test                               # 全量（发布前）
+npm run e2e                            # 端到端；真 daemon + 真 Claude CLI，不进 CI
 ```
 
-Adapter fixtures are recorded from a real SDK session: `npm run record-fixture -w @agent-deck/daemon -- <out.jsonl>`, then replace home paths before committing.
+测试规则、tag（`// @module-tag user-visible|regression|contract`）和关键旅程在 `docs/testing.md`。
 
-## Docs
+## 改动流程
 
-The docs site (VitePress) lives in `docs/site/` and is published to GitHub Pages by `.github/workflows/docs.yml` on every push to `main` that touches it.
+1. 先看 `docs/adr/` 和 `docs/architecture/` 里相关的决策和设计；术语用 `CONTEXT.md` 里的词。
+2. 行为改动 → 改测试（先找已有测试并扩展）→ 改文档（受影响的 `docs/` 文档、`CONTEXT.md`；有取舍就加一条 ADR）。
+3. 提交 / 推送前跑 `npm run typecheck` 和 `npm run test:branch`。
+4. PR 描述按 `.github/pull_request_template.md` 写：用户看到什么、每张新测试覆盖的风险。
+5. 推送前扫描新增行里的内部/个人数据（仓库是公开的）：
 
 ```sh
-npm run docs:dev        # live preview on http://localhost:5173/
-npm run docs:build      # production build into docs/site/.vitepress/dist; fails on dead links
-npm run docs:preview    # serve that build
+git diff origin/main...HEAD | grep '^+'
 ```
 
-- One Markdown page per feature in `docs/site/features/`. Keep it short: one-sentence intro, **How to use** steps, a few **Good to know** bullets.
-- `docs/site/reference/shortcuts.md` is generated from `packages/web/src/shortcuts.ts` and `leader.ts` (`npm run docs:shortcuts`, run by `docs:dev` and `docs:build`). Edit the registry, not the page.
-- Screenshots are generated, not taken by hand: `npm run docs:shots [scene...]` writes `docs/site/public/screenshots/<scene>[-dark].png`.
+去掉内部主机名/URL、密钥、真实人名/邮箱/用户名、家目录路径、IP、token；中性值用 `example.com`、`acme.atlassian.net`、`proj/repo`、`alice@example.com`。
 
-### Screenshot scenes
+## 版本与本地发布
 
-The real web app runs against a scripted fake daemon and Playwright captures it. `docs/site/shots/vite.config.ts` reuses the Svelte app's Vite config and redirects every import of `packages/web/src/client.ts` to `packages/web/src/fake-client.ts` (the one piece that stays in `packages/web`, because it mirrors the API of `client.ts`). The fake is generic: `docs/site/shots/scenes-main.ts` hands it the replies and events of the scene named in the URL (`scenes.html?scene=<name>`; shared defaults in `shots/defaults.ts`). The normal build is untouched; `npm run typecheck` covers the shots through `docs/site/tsconfig.json`.
+不发布 npm 包，只做本机发布：
 
-- A scene is one file in `docs/site/shots/scenes/` that exports a `Scene` (`shots/scene.ts`): its sessions (list entry plus the parts of its timeline), projects, the URL hash to open (`#new`, `#focus`, `#<session id>`), localStorage to seed (layout, selected panes, open tabs), the viewport (default 1440x900), the themes (`light`, add `dark`), optional `replies` for requests the defaults in `defaults.ts` do not cover, optional Playwright `steps` (open a menu) and an optional `clip` selector. Data is typed against `@agent-deck/protocol`, so a wire change fails `npm run typecheck`.
-- To add one: copy a scene file, register it in `shots/index.ts` (the key is the PNG name), run `npm run docs:shots <name>` and look at the PNG. A request the fake does not know resolves `{}` and logs `[scene] unhandled request "<type>"`: add a default reply in `shots/defaults.ts` when the screen needs it.
-- Time is frozen to `NOW` in `shots/demo.ts`; express timestamps relative to it.
-- Demo data rule: only the invented `demo-shop` / `demo-api` projects from `shots/demo.ts`, made-up branches and session titles. No real names, paths, usernames or session text.
+```sh
+node scripts/release-local.mjs                 # patch 版本号 +1，构建、打包、npm install -g
+node scripts/release-local.mjs --bump minor    # 或 major
+node scripts/release-local.mjs --no-bump       # 只构建、打包、安装当前版本
+node scripts/release-local.mjs --no-install    # 只打包（tarball 留在临时目录）
+```
 
-## Release (owner step)
+版本号在 `packages/agent-deck/package.json`，锁文件里的 workspace 条目跟着改；脚本不提交任何东西。发布前更新 `CHANGELOG.md`，并跑一次 `npm test`。
 
-1. Bump `version` in `packages/agent-deck/package.json`.
-2. Docs check, against the changelog entries since the last tag (`git log --merges <last tag>..`):
-   - Each user-visible change is described on its feature page in `docs/site/features/` (or a reference page). A feature with no page gets one, and a sidebar entry in `docs/site/.vitepress/config.ts`.
-   - Screenshots of a changed screen are retaken (`npm run docs:shots`).
-   - `npm run docs:build` passes (dead links fail it).
-3. `npm ci && npm run typecheck && npm test` (the Tests workflow runs the same on a push to the `release-*` branch and the `v*` tag).
-4. `npm run pack-check -w agent-deck`: builds, packs, installs the tarball in a temp dir, runs `--version` / `--help`, starts it on a free port, expects HTTP 200 on `/` and a WebSocket connect with the pairing token.
-5. `npm publish -w agent-deck` (`prepack` rebuilds).
+## 仓库结构（简）
+
+| 路径 | 内容 |
+|---|---|
+| `packages/daemon/` | Daemon 源码与测试 |
+| `packages/protocol/` | 线上类型与共享逻辑 |
+| `packages/web-svelte/` | Web 应用（Svelte 5） |
+| `packages/web/` | 纯 TS 逻辑包（i18n、layout、theme、shortcuts 等） |
+| `packages/addon-sdk/` | addon SDK（`agent-deck-addon.js` / `.d.ts`） |
+| `packages/e2e/` | Playwright BDD 端到端 |
+| `packages/agent-deck/` | 可安装包（`bin/agent-deck`）与构建脚本 |
+| `docs/` | 架构、参考、ADR、agent 约定、测试策略 |
+| `scripts/` | 本地发布与一次性迁移脚本 |
+| `plugins/` | 本仓库的 Claude Code 插件 |
+
+## 文档约定
+
+- 文档用中文；标识符、协议字段、术语保留英文。
+- `CONTEXT.md` 只放术语（一到两句、不写实现细节）；实现细节放 `docs/architecture/`；操作步骤放 `docs/reference/`。
+- ADR 放 `docs/adr/`，编号递增；只记录难以回退、有真实取舍的决策，可以只有一段。
+- `docs/agents/issue-tracker.md` 被 daemon 运行时读取（`packages/daemon/src/work-tracker.ts` 按其中的 `gh issue` / `GitHub issues` / `.scratch` / `local markdown` 判断 tracker 类型；`triage-labels.md` 的 5 个标签名对应代码里的 `TRIAGE_ROLES`）——改这两份文件时保留这些 token。

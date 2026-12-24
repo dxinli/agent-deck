@@ -22,7 +22,7 @@ export type Area<K extends ClientType> = { handlers: Handlers<K>; close?(): void
 export type Connection = {
   ws: Conn;
   send(m: ServerMessage): void;
-  /** The browser runs on the daemon's machine (ADR 0011). */
+  /** The browser runs on the daemon's machine (ADR 0025). */
   sameHost: boolean;
   sameBrowser: boolean;
   /** Fixed whole-machine trust (ADR 0015): true only for a real browser on the Hub's own loopback, or a Side connection

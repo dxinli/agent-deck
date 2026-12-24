@@ -277,7 +277,7 @@
 
 {#if !external && exited}
   <!-- A closed session is a state of the tab, not a dead tab: the last screen stays readable and Resume is one explicit
-       click away (the same lifecycle action as the header's `...` menu, ADR 0017). -->
+       click away (the same lifecycle action as the header's `...` menu). -->
   <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-closed-bar">
     <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-closed-notice">{t("tui.closed")}</p>
     {@render actionButton(t("sidebar.action.restart"), "restart", "tui-resume")}

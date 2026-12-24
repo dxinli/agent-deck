@@ -11,7 +11,7 @@
     "prestart": "npm run build -w agent-deck",
     "start": "tsx packages/daemon/src/main.ts",
     "dev": "npm run dev -w @agent-deck/daemon & npm run dev -w @agent-deck/web-svelte",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p docs/site",
+    "typecheck": "npm run typecheck --workspaces --if-present",
     "e2e": "npm run e2e -w @agent-deck/e2e --",
     "e2e:steps": "npm run steps -w @agent-deck/e2e",
     "e2e:stop": "npm run stop -w @agent-deck/e2e --",
@@ -20,20 +20,14 @@
     "test:changed": "vitest run --changed",
     "test:branch": "vitest run --changed origin/main",
     "test:related": "vitest related --run",
-    "test:untagged": "vitest list --tags-filter=\"!user-visible && !regression && !contract\"",
-    "docs:shots": "tsx docs/site/shots/capture.ts",
-    "docs:shortcuts": "tsx docs/site/scripts/gen-shortcuts.ts",
-    "docs:dev": "npm run docs:shortcuts && vitepress dev docs/site",
-    "docs:build": "npm run docs:shortcuts && vitepress build docs/site",
-    "docs:preview": "vitepress preview docs/site"
+    "test:untagged": "vitest list --tags-filter=\"!user-visible && !regression && !contract\""
   },
   "devDependencies": {
     "@types/node": "^26.6.3",
     "fake-indexeddb": "^6.2.8",
+    "jsdom": "^30.1.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitepress": "^1.6.4",
-    "vitepress-plugin-llms": "^1.14.0",
     "vitest": "^5.0.3"
   }
 }

@@ -1,4 +1,4 @@
-# GH-548, ADR 0009. An SSH Side survives a dropped pipe: the Hub of the host (started by the first attach) keeps running. Same throwaway sshd and run-local ssh config as ssh-side.feature (AGENT_DECK_SSH_CONFIG under the run
+# GH-548, ADR 0023. An SSH Side survives a dropped pipe: the Hub of the host (started by the first attach) keeps running. Same throwaway sshd and run-local ssh config as ssh-side.feature (AGENT_DECK_SSH_CONFIG under the run
 # folder: the owner's ~/.ssh is never read or written). The Hub's ssh process is killed by PID (found by the run's config path); "unreachable" is the
 # run's ssh config with the host's port moved to a closed one, restored after. The scenarios run in this order on one daemon: the first installs agent-deck on the host.
 # Skips itself on Windows.

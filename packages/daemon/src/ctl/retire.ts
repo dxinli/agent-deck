@@ -1,4 +1,4 @@
-// A user start on a machine whose Hub was started by another computer's attach (ADR 0009): the attach-started Hub is asked to retire (the same
+// A user start on a machine whose Hub was started by another computer's attach (ADR 0023): the attach-started Hub is asked to retire (the same
 // `update.install` + `update.restart` calls as `agent-deck update`), the start waits until it exits, then the user's Hub takes over and attached Hubs follow.
 import { CtlError } from "./connect.ts";
 import { readDaemonFile } from "./daemon-file.ts";

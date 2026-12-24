@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts">
-  // One sandboxed addon iframe and its bridge (docs/spec.md "Addon host", ADR 0006). The frame has an opaque origin: it is told apart by `event.source`,
+  // One sandboxed addon iframe and its bridge (docs/spec.md "Addon host", ADR 0022). The frame has an opaque origin: it is told apart by `event.source`,
   // never by origin, and it never receives the token. Every request passes the capability gate (addons.ts) before the host acts.
   import type { ErrorCode, Requests } from "@agent-deck/addon-sdk";
   import type { Part } from "@agent-deck/protocol";

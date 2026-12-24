@@ -1390,7 +1390,7 @@ export function createDaemon(opts: {
     loadedSessions: () => [] as string[],
     /** Browser connections: the real WebSocket clients, not the virtual connections of attached Hubs. */
     browsers: () => connections.size - virtual.size,
-    /** Attach server (ADR 0009): a TUI session or shell terminal runs. */
+    /** Attach server (ADR 0023): a TUI session or shell terminal runs. */
     busy: () => tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state)),
     /** An attach-started Hub at the end of its Grace period: closes every terminal and TUI manager. */
     stopAll: async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // "Manage addons" dialog (/addons; docs/spec.md "Frontend" › Addons dialog, ADR 0006): install from git or a local folder, approval card
+  // "Manage addons" dialog (/addons; docs/spec.md "Frontend" › Addons dialog, ADR 0022): install from git or a local folder, approval card
   // with the declared capabilities, enable, update check, uninstall, renderer conflicts and the per-addon log. State lives on the daemon (Hub).
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
   import Trash2 from "@lucide/svelte/icons/trash-2";

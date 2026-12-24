@@ -11,7 +11,7 @@ import type { PushPayload, ServerMessage } from "@agent-deck/protocol";
  */
 export const MAX_SIDE_LINE_CHARS = 128 * 1024 * 1024;
 
-/** The range `[min, max]` of side frame schemas this build speaks (ADR 0009: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
+/** The range `[min, max]` of side frame schemas this build speaks (ADR 0023: the contract between independently updated Hubs). Bump `max` when a frame is added, `min` when one is dropped. */
 export type Schema = readonly [number, number];
 // shortcut: AGENT_DECK_TEST_SCHEMA="min,max" is a test hook (e2e: a Hub of an incompatible schema); no other use.
 const testSchema = /^(\d+),(\d+)$/.exec(process.env.AGENT_DECK_TEST_SCHEMA ?? "");

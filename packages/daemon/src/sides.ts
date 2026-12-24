@@ -1,4 +1,4 @@
-// WSL distros (Windows), running Linux Docker containers and SSH hosts (docs/spec.md "Sides", ADR 0009): the Hub also serves each of them
+// WSL distros (Windows), running Linux Docker containers and SSH hosts (docs/spec.md "Sides", ADR 0023): the Hub also serves each of them
 // through the Hub of that machine: `agent-deck side --attach` (the bridge, side-attach.ts) connects the stdio of wsl.exe, docker exec or ssh to the attach
 // socket of the Hub there (or first starts one), and the wire protocol runs over it without HTTP. The hub routes each
 // browser request to the side that owns its session, terminal or path; one URL, one pairing, one page for every side.
@@ -183,7 +183,7 @@ export function setupScript(source: string, key: string, kind: "wsl" | "docker" 
     '  mv "$new" "$dir" || { rm -rf "$dir" "$new"; [ -e "$old" ] && mv "$old" "$dir"; say install_failed "the new install could not be moved in"; }',
     '  rm -rf "$old"',
     // Earlier versions and builds, leftovers of killed runs.
-    // A running attach-started Hub (ADR 0009) records its install folder in "$root/.live": that folder stays while it runs.
+    // A running attach-started Hub (ADR 0023) records its install folder in "$root/.live": that folder stays while it runs.
     SWEEP_LINE,
     "fi",
     ]),
@@ -240,7 +240,7 @@ function finishLines(found: boolean, before: string[] = []) {
     '  if [ -e "$dir" ]; then mv "$dir" "$old" || fail "the old install could not be moved aside"; fi',
     '  mv "$new" "$dir" || { rm -rf "$dir" "$new"; [ -e "$old" ] && mv "$old" "$dir"; say install_failed "the new install could not be moved in"; }',
     '  rm -rf "$old"',
-    // A running attach-started Hub (ADR 0009) records its install folder in "$root/.live": that folder stays while it runs.
+    // A running attach-started Hub (ADR 0023) records its install folder in "$root/.live": that folder stays while it runs.
     SWEEP_LINE,
   ];
 }
@@ -929,7 +929,7 @@ export function createSides(opts: {
       }
       await new Promise<void>((resolve, reject) => {
       s.proc = proc;
-      // The Hub there checks our schema range first (ADR 0009).
+      // The Hub there checks our schema range first (ADR 0023).
       write(s, { hello: { schema: SIDE_SCHEMA } });
       let setupError: string | undefined;
       let setupCode: string | undefined;
@@ -1039,7 +1039,7 @@ export function createSides(opts: {
         const noDaemon = !wasReady && setupCode === "no_daemon";
         if (notInstalled) s.update = true;
         delete s.phase;
-        // A Hub there without an attach socket (a release before ADR 0009, or a Windows Hub): a version mismatch too.
+        // A Hub there without an attach socket (a release before ADR 0023, or a Windows Hub): a version mismatch too.
         if (!wasReady && setupCode === "hub_no_attach") (mismatched = true), (mismatchText = setMismatch(s, setupDetail, undefined));
         // The Node.js found there did not start agent-deck: once, start again with the pinned one (never a dead end).
         if (!wasReady && setupCode === "node_unusable" && !nodeNote) {
@@ -1268,7 +1268,7 @@ export function createSides(opts: {
     cached: (): [string, unknown][] => [...lists].filter(([id]) => saved.has(id) && sides.get(id)?.state !== "ready").map(([id, j]) => [id, JSON.parse(j)]),
     docker: () => opts.dockerState?.(),
     has: (id: string) => sides.has(id),
-    /** The Hub there was started by an attach (ADR 0009): only such a Hub gets this Hub's settings; a Hub the user started keeps its own. */
+    /** The Hub there was started by an attach (ADR 0023): only such a Hub gets this Hub's settings; a Hub the user started keeps its own. */
     attachStarted: (id: string) => sides.get(id)?.startedBy === "attach",
     check,
     ready: () => [...sides.values()].filter((s) => s.state === "ready").map((s) => s.id),
@@ -1955,7 +1955,7 @@ export class SideSocket extends EventEmitter {
 }
 
 /**
- * The pipe of one attaching Hub (ADR 0009): serves virtual connections from `input` through `accept` (the daemon's connection handler) and
+ * The pipe of one attaching Hub (ADR 0023): serves virtual connections from `input` through `accept` (the daemon's connection handler) and
  * writes their messages to `output`. `ready` goes into the first frame (schema range, version, build, who started this Hub).
  * `heartbeatMs`: a `{"hb":1}` frame both ways every period; no frame from the other end for 3 periods ends the pipe.
  */

@@ -1,4 +1,4 @@
-// Addons (docs/spec.md "Addons", ADR 0006): browser customizations installed from git or a local folder on the Hub.
+// Addons (docs/spec.md "Addons", ADR 0022): browser customizations installed from git or a local folder on the Hub.
 // The daemon validates the manifest, keeps what the owner approved, pins git checkouts to a SHA and serves the files of enabled addons.
 import { lstatSync, mkdirSync, watch as fsWatch, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";

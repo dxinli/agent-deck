@@ -694,7 +694,7 @@ const ADJECTIVES = ["brave", "calm", "clever", "eager", "fancy", "gentle", "happ
 const NOUNS = ["badger", "beacon", "cedar", "comet", "dolphin", "falcon", "forest", "glacier", "harbor", "island", "lantern", "meadow", "otter", "panda", "pebble", "river", "robin", "summit", "tiger", "valley", "willow", "wolf", "yarrow", "zebra"];
 const pick = (l: string[]) => l[Math.floor(Math.random() * l.length)]!;
 
-/** Git config key of the Created branch mark (ADR 0005): a branch agent-deck created for a new worktree; removal deletes it. */
+/** Git config key of the Created branch mark (ADR 0021): a branch agent-deck created for a new worktree; removal deletes it. */
 const createdKey = (branch: string) => `branch.${branch}.agentDeckCreated`;
 const CONFIG_TRIES = 5;
 /**
@@ -907,7 +907,7 @@ async function checkoutIn(main: string, rdir: string, o: CreateWorktreeOptions):
     if (exists(path)) throw new WorktreeError("exists", `${name} already exists`);
     throw e;
   }
-  // ADR 0005: a failed mark keeps the branch. Without the `false` mark the legacy `worktree-*` rule would delete the user's branch with its worktree: undo the checkout.
+  // ADR 0021: a failed mark keeps the branch. Without the `false` mark the legacy `worktree-*` rule would delete the user's branch with its worktree: undo the checkout.
   if (branch.startsWith("worktree-") && !(await markCreated(main, branch, false))) {
     await run(main, ["worktree", "remove", "--force", "--", path]).catch((x) => console.warn(`worktree: rollback of ${path} failed: ${x.message}`));
     await run(main, ["worktree", "prune"]).catch(() => {});

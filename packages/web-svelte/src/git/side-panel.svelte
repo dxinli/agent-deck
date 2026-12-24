@@ -21,7 +21,7 @@
     state: PanelState;
     onRun: (mode: RunMode) => void;
     onCheck: () => void;
-    /** `side.updateRemote`: the Hub there is older and cannot work with this one (ADR 0009). */
+    /** `side.updateRemote`: the Hub there is older and cannot work with this one (ADR 0023). */
     onUpdateRemote?: () => void;
   };
   let { side, state: panel, onRun, onCheck, onUpdateRemote }: Props = $props();

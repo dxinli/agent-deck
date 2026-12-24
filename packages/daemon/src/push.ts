@@ -1,5 +1,5 @@
 // Web Push (docs/spec.md "Push notifications"): VAPID keys and subscriptions in the config dir, same rules as Orca (MIT; behaviour only, no code).
-// The payload is encrypted for the subscribing browser only (ADR 0003); the push service sees ciphertext.
+// The payload is encrypted for the subscribing browser only (ADR 0019); the push service sees ciphertext.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

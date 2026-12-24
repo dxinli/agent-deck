@@ -1,113 +1,113 @@
-# Testing policy
+# 测试策略
 
-Risk-based. A test exists to protect a behaviour a user depends on, not to raise coverage.
+按风险写测试。测试是为了保护用户依赖的行为，不是为了覆盖率。
 
-## Keep rule
+## 保留规则（Keep rule）
 
-A committed test must belong to at least one group:
+提交的测试必须属于至少一组：
 
-| Group | Meaning |
+| 组 | 含义 |
 |---|---|
-| User-visible | If it breaks, a user sees wrong output, loses work, or is blocked. |
-| Regression | It reproduces a bug that was fixed: it fails before the fix and passes after. |
-| Contract | It pins a boundary between packages (daemon ↔ protocol ↔ web wire shapes, adapter parsing of recorded fixtures). |
+| user-visible | 它坏了，用户会看到错误输出、丢工作，或被卡住。 |
+| regression | 复现一个修过的 bug：修复前失败、修复后通过。 |
+| contract | 钉住包之间的边界（daemon ↔ protocol ↔ web 的线上类型、对录制 fixture 的 adapter 解析）。 |
 
-Tests written while building to explore branches are allowed. Before commit, delete every test outside these groups.
+开发时探索分支的测试可以写；提交前，删掉所有不属于以上三组的测试。
 
-## Risk
+## 风险
 
-Risk = user impact × usage frequency. Technical areas (protocol, concurrency, remote sides) are not risks by themselves; test them when a failure there causes one of the impacts below.
+风险 = 用户影响 × 使用频率。技术领域（协议、并发、远程 Side）本身不是风险；只有当它坏掉会造成下表的后果时才测。
 
-| Frequency \ Impact | Data loss, security, user blocked | Wrong and visible to the user | Wrong, hard for the user to notice |
+| 频率 \ 影响 | 丢数据/安全/卡住 | 错且用户看得见 | 错但用户难察觉 |
 |---|---|---|---|
-| Frequently used flow | Unit + E2E | Unit + E2E | Unit |
-| Rarely used flow | Unit (always required) | Unit | No test |
+| 常用流程 | 单测 + E2E | 单测 + E2E | 单测 |
+| 少用流程 | 单测（必须有） | 单测 | 不测 |
 
-Raise the impact one level when:
+下列因素把影响升一级：
 
-| Factor | Examples |
+| 因素 | 例子 |
 |---|---|
-| Not undoable | Rollback, worktree remove, stash drop, file delete |
-| Silent failure (wrong result, no error) | Transcript missing a part, wrong diff, commit missing files |
-| External dependency changes format | Claude Transcript JSONL, Claude CLI control channel, git output: contract test on recorded fixtures |
-| First run (install, login, setup) | Provider login, side install error, launcher settings |
-| Platform-specific | Windows/WSL paths and shells, 390px layout |
+| 不可撤销 | rollback、删 worktree、丢 stash、删文件 |
+| 静默失败（结果错、没报错） | Transcript 少一个 part、diff 错、commit 漏文件 |
+| 外部依赖的格式会变 | Claude Transcript JSONL、CLI 控制通道、git 输出 → 对录制 fixture 写 contract 测试 |
+| 首次运行（安装、登录、设置） | 登录 provider、Side 安装错误、launcher 设置 |
+| 平台相关 | Windows/WSL 路径与 shell、390px 布局 |
 
-Order of pruning only, not keep or delete: high churn, past bug density and complex logic (state machines, async) are pruned last.
+只在**裁剪顺序**上参考：改动频繁、历史 bug 多、逻辑复杂（状态机、异步）的最后才裁。
 
-## Rules
+## 规则
 
-1. No test only to raise coverage.
-2. Before adding a test, search for an existing test of the same behaviour; extend it instead.
-3. Test observable behaviour (output, rendered DOM, emitted messages, files on disk), not internals (private functions, call counts, state shape).
-4. One layer owns each behaviour. Unit: logic and edge cases. Contract: wire shapes. E2E: the happy path of a critical journey. Do not repeat edge cases in E2E.
-5. No tests of trivial getters/setters, type-only code, or framework/library behaviour.
-6. Bug fix: exactly one regression test at the lowest layer that reproduces the bug.
-7. Parameterize (`it.each`, Scenario Outline) when the same behaviour runs with different input. Do not merge unrelated behaviours into one table.
-8. Changed behaviour: update the existing test. A new test file only for a new module.
-9. E2E only for the critical journeys below.
-10. The PR description states, per new test, the risk it covers. Test names state the behaviour; no risk comments in code.
-11. A flaky test is fixed or deleted. No retry to hide it.
-12. Journey or big-render test (several checks sharing one expensive setup, e.g. a daemon or a full app render): one setup, ordered steps in one test, each check `expect.soft(value, "<step name>")` so a failed step names itself and does not hide the next. Never merge a regression test into a journey; it keeps its own test, so its failure names the bug.
+1. 不为覆盖率写测试。
+2. 加测试前先找同一行为的已有测试，扩展它。
+3. 测可观察的行为（输出、渲染的 DOM、发出的消息、写到盘上的文件），不测内部实现（私有函数、调用次数、状态形状）。
+4. 每个行为只由一层负责：单测负责逻辑与边界，contract 负责线上类型，E2E 只覆盖下面关键旅程的幸福路径。别把边界情况在 E2E 里再测一遍。
+5. 不测平凡的 getter/setter、纯类型代码、框架/库自身行为。
+6. 修 bug：在能复现它的最低层写恰好一张 regression 测试。
+7. 同一行为不同输入用参数化（`it.each`、Scenario Outline）；别把无关行为塞进同一张表。
+8. 行为改了：更新已有测试。只有新模块才建新测试文件。
+9. E2E 只覆盖下面的关键旅程。
+10. PR 描述里对每张新测试写清它覆盖的风险；测试名写行为，不在代码里写 risk 注释。
+11. 不稳定的测试修掉或删掉，不用重试掩盖。
+12. 旅程或大渲染测试（多个检查共用一个昂贵的 setup，比如一个 daemon 或整页渲染）：一个 setup、一个测试里按序检查，每个检查用 `expect.soft(value, "<step name>")`，失败时能自己报出是哪步、且不掩盖下一步。regression 测试别塞进旅程，它单独一条，失败时能报出 bug。
 
 ## Tags
 
-Every test carries at least one keep-group tag. `vitest.config.ts` declares the tags (`vitest.tags.ts`); an undeclared tag fails the run, and a test file without a keep-group tag stops every run before a test starts, a single-file or IDE run of another file included.
+每个测试至少带一个 keep-group tag。`vitest.config.ts` 声明了这些 tag（`vitest.tags.ts`）：未知 tag 会让测试失败；没有 keep-group tag 的测试文件会在测试开始前就中止整次运行（单文件跑和 IDE 跑也一样）。
 
-| Tag | Kind | Meaning |
+| Tag | 类型 | 含义 |
 |---|---|---|
-| `user-visible` | Keep group | See Keep rule. |
-| `regression` | Keep group | See Keep rule. Counts as regression when the issue it fixes has the `bug` label, or a fix commit added the test. |
-| `contract` | Keep group | See Keep rule. |
-| `slow` | Speed | A file that takes long in a full run (measured from one JSON-reporter run). |
-| `smoke` | Speed | A fast check of the core of a critical journey. |
+| `user-visible` | Keep 组 | 见保留规则。 |
+| `regression` | Keep 组 | 见保留规则。它修的 issue 带 `bug` 标签，或修它的 commit 新加了这张测试，就记作 regression。 |
+| `contract` | Keep 组 | 见保留规则。 |
+| `slow` | 速度 | 全量跑里耗时长的文件（按一次 JSON reporter 的实测）。 |
+| `smoke` | 速度 | 关键旅程核心的快速检查。 |
 
-- File level by default: `// @module-tag user-visible` at the top of the file. A file may carry several.
-- `regression` is added next to the file's `user-visible` or `contract`, never instead of it: at file level only when every test of the file is one; otherwise on the regression test itself (`it("…", { tags: ["regression"] }, …)`) or on its `describe`. A regression test is found by the issue it names (test name, the comment above it, its `describe`) having the `bug` label, or by the commit that last wrote its call line being a fix (subject `fix…`, or `GH-<n>` with the `bug` label).
-- A `describe` or a single test that differs adds its own: `describe("…", { tags: ["regression"] }, …)`. Tags add up; a test cannot drop a file tag. A file whose tests belong to different groups tags each `describe` instead of the file.
-- `smoke` is on a few fast files (1 s or less each in a full run), one per covered critical journey, for example worktree (`create-worktree`), find in files (`find-in-files.test.ts`), terminal (`terminals`) and SSH reattach (`ssh-reattach`). `--tags-filter=smoke` runs them in seconds.
-- A test with no keep-group tag is a prune candidate. `npm run test:untagged` lists them (expected: none).
-- Filter: `--tags-filter="!slow"`, `--tags-filter="regression || contract"`.
+- 默认写在文件级：文件顶部 `// @module-tag user-visible`，可以写多个。
+- `regression` 加在文件的 `user-visible`/`contract` 旁边，而不是替代它：只有整文件都是回归测试时才写文件级；否则写在测试自己或它的 `describe` 上（`it("…", { tags: ["regression"] }, …)`）。怎么找到它是哪张回归测试：它引用的 issue 带 `bug` 标签，或最后写它调用行的 commit 是 fix（主题 `fix…`，或 `GH-<n>` 带 `bug` 标签）。
+- `describe` 或单个测试有不同分类就自己带：`describe("…", { tags: ["regression"] }, …)`。tag 累加；测试不能去掉文件级 tag。一个文件里测试分属不同组时，在各 `describe` 上打 tag。
+- `smoke` 放在少数几个快文件上（全量跑里每个 ≤1s），每个关键旅程一个，比如 worktree（`create-worktree`）、find in files（`find-in-files.test.ts`）、terminal（`terminals`）、SSH reattach（`ssh-reattach`）。`--tags-filter=smoke` 几秒跑完。
+- 没有 keep-group tag 的测试是裁剪候选。`npm run test:untagged` 会列出来（预期：没有）。
+- 过滤：`--tags-filter="!slow"`、`--tags-filter="regression || contract"`。
 
-## Dev commands
+## 开发命令
 
-| Command | Runs | When |
+| 命令 | 跑什么 | 什么时候 |
 |---|---|---|
-| `npm run test:changed` | Tests affected by uncommitted changes | While building |
-| `npm run test:branch` | Tests affected by every change since `origin/main` | Before commit and before push |
-| `npm run test:related -- <file>…` | Tests that import the given source files | Hooks, a single module |
-| `npm test` / `npm run test:full` | Everything | Release (CI runs it, see below) |
+| `npm run test:changed` | 受未提交改动影响的测试 | 写代码时 |
+| `npm run test:branch` | 受 `origin/main` 以来所有改动影响的测试 | 提交前、推送前 |
+| `npm run test:related -- <file>…` | import 了给定源文件的测试 | hook、单个模块 |
+| `npm test` / `npm run test:full` | 全部 | 发布（CI 也会跑，见下） |
 
-- Pass extra Vitest flags after `--`, e.g. `npm run test:changed -- --tags-filter="!slow"`.
-- "Affected" (`test:changed`, `test:branch`) is the import graph plus the tests that read a changed file with fs or start it as a child process: Svelte component source text, `index.css`, `web-svelte/index.html` and `public/`, the daemon's `main.ts`, `wire.ts`, the example addon, the orchestration plugin (`vitest.changed.ts`). A test that starts reading a repo file adds its row there.
-- A change to a file every test depends on without importing it (`package.json`, the lockfile, `tsconfig*.json`, `vitest.*.ts`, `packages/*/test/fixtures/**`) reruns the full suite (`forceRerunTriggers` in `vitest.config.ts`).
-- `test:related` follows the import graph only (no `vitest.changed.ts` rows). The full run at release covers what the graph and the rows miss.
-- Full run at release: `npm test` before the release commit. A change with no affected test (docs only) runs none and says so.
+- 额外的 vitest 参数写在 `--` 后面，比如 `npm run test:changed -- --tags-filter="!slow"`。
+- “受影响”（`test:changed`、`test:branch`）= import 图 + 用 fs 读或作为子进程跑被改文件的测试：Svelte 组件源码、`index.css`、`web-svelte/index.html` 和 `public/`、daemon 的 `main.ts`、`wire.ts`、示例 addon、orchestration 插件（`vitest.changed.ts`）。有测试开始读某个仓库文件时，在那里加一行。
+- 改到“所有测试都依赖但不 import”的文件（`package.json`、lockfile、`tsconfig*.json`、`vitest.*.ts`、`packages/*/test/fixtures/**`）会重跑全量（`vitest.config.ts` 的 `forceRerunTriggers`）。
+- `test:related` 只跟 import 图（不读 `vitest.changed.ts`）；发布时的全量跑会补上图与行清单漏掉的。
+- 发布前全量：在 release commit 前跑 `npm test`。没有受影响测试的改动（只改文档）不跑任何测试并说明。
 
 ## CI
 
-`.github/workflows/tests.yml`, on GitHub Actions (Node 22, npm cache, no secrets):
+`.github/workflows/tests.yml`（GitHub Actions，Node 22，npm cache，无 secrets）：
 
-| Trigger | Runs |
+| 触发 | 跑什么 |
 |---|---|
-| Pull request | `npm run typecheck`, then `vitest run --changed origin/<base>` (same selection as `test:branch`; a `forceRerunTriggers` file in the diff, the workflow file included, runs the full suite) |
-| Push to a `release-*` branch, a `v*` tag, manual run | `npm run typecheck`, then `npm test` (full suite) |
+| Pull request | `npm run typecheck`，然后 `vitest run --changed origin/<base>`（和 `test:branch` 同样的选择；diff 里有 `forceRerunTriggers` 文件——包括 workflow 文件本身——就全量） |
+| 推 `release-*` 分支、`v*` 标签、手动 | `npm run typecheck`，然后 `npm test`（全量） |
 
-No nightly full run. E2E (`npm run e2e`) does not run in CI.
+没有夜间全量。E2E（`npm run e2e`）不进 CI。
 
-## Critical user journeys (E2E scope)
+## 关键用户旅程（E2E 范围）
 
-TUI-only (ADR-0011): a Session is a TUI Session or a read-only External terminal conversation.
+TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External terminal conversation。
 
-1. TUI Session lifecycle: start a session, type in its terminal, see its state, restart/close and restore after a daemon restart and client reconnect.
-2. TUI side channel: the read-only Transcript panel and Permission Card stay in sync with the Claude CLI.
-3. External terminal conversation: listed read-only, opens its Transcript, and Continue in TUI adopts it when no CLI holds it.
-4. Changes: view diff, commit, rollback.
-5. Git: checkout branch, stash, resolve a conflict, graph actions.
-6. Worktree: create, open, remove.
-7. Files: open a file tab, find and replace in files.
-8. Terminal: open the Shell Terminal and run a command.
-9. SSH host side: attach, reattach, survive a disconnect.
-10. Narrow layout (390×844): the journeys above stay usable.
+1. TUI Session 生命周期：开会话、在终端里输入、看状态、重启/关闭，daemon 重启与浏览器重连后恢复。
+2. TUI 旁路：只读 Transcript 面板和 Permission Card 跟 Claude CLI 保持同步。
+3. External terminal conversation：只读列出、能打开 Transcript，没有 CLI 占用时 "Continue in TUI" 收编。
+4. Changes：看 diff、commit、rollback。
+5. Git：切分支、stash、解冲突、graph 操作。
+6. Worktree：创建、打开、删除。
+7. Files：打开文件标签、find/replace。
+8. Terminal：开 Shell Terminal 并跑一条命令。
+9. SSH host side：attach、reattach、断线后存活。
+10. 窄布局（390×844）：上述旅程仍可用。
 
-A scenario that maps to none of these journeys is moved to a unit test or deleted. A ticket's acceptance criterion outside these journeys is verified by the UI tester's run and screenshots; its scenario is deleted before commit.
+映射不到这些旅程的场景移到单测或删掉。票据里不属于这些旅程的验收标准由 UI tester 的实跑与截图验证；它的 scenario 在提交前删掉。

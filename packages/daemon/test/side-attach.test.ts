@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// `agent-deck side --attach`: the bridge between ssh stdio and the attach socket of the Hub of the machine (ADR 0009).
+// `agent-deck side --attach`: the bridge between ssh stdio and the attach socket of the Hub of the machine (ADR 0023).
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";

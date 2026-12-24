@@ -455,7 +455,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Cancels the queued and running `worktree.status` requests of `scan` (replied `cancelled`). Reply {}. `cwd`: the scan's `worktree.status` `cwd`, routing only (the Side that runs it). */
   | { type: "worktree.cancel"; cwd: string; scan: string }
   /**
-   * `git worktree remove --force` of a linked worktree inside the roots (not main, not locked, not a symlink), then `git branch -D` for a Created branch (git config `branch.<name>.agentDeckCreated`, or legacy `worktree-*`; ADR 0005),
+   * `git worktree remove --force` of a linked worktree inside the roots (not main, not locked, not a symlink), then `git branch -D` for a Created branch (git config `branch.<name>.agentDeckCreated`, or legacy `worktree-*`; ADR 0021),
    * `git branch -d` for another one only with `deleteBranch`; `expectSafe`: refused with `stale` unless status is still safe; `expect`: refused with `stale` when the current status has more uncommitted files, commits ahead or ignored files than listed (checked before and after the sessions and terminals close). Transcripts stay.
    * Reply WorktreeRemoveResult. Broadcasts `sessions.changed`.
    */
@@ -786,7 +786,7 @@ export type WorktreeBlock = "locked" | "symlink" | "outside_roots" | "sessions_r
  * "has_work" when `uncommitted` or `ahead` (unless `mergedInto`), else "safe".
  */
 export type WorktreeCachedResult = { statuses: Record<string, WorktreeStatusResult & { stale?: true }> };
-export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0005); removal deletes it. */ createdBranch?: true; /** GH-663: with `blocked: "workers_running"`, the worker (chain path) whose busy tree holds the worktree; absent for a plain session. */ heldBy?: string };
+export type WorktreeStatusResult = { /** ms since epoch of the git read behind this result. */ checkedAt: number; uncommitted: number; untracked: number; commits: number; ahead: number; ignored?: number; branch: string; branchMerged: boolean; headTime?: number; running: number; safety: "safe" | "has_work" | "blocked"; blocked?: WorktreeBlock; /** The changes are already in this base ref (squash or rebase merged). */ mergedInto?: string; /** The upstream branch was deleted on the remote (`[gone]`). */ upstreamGone?: true; /** GH-447: the branch is a Created branch (ADR 0021); removal deletes it. */ createdBranch?: true; /** GH-663: with `blocked: "workers_running"`, the worker (chain path) whose busy tree holds the worktree; absent for a plain session. */ heldBy?: string };
 /** `branchKept`: why a kept branch the caller asked to delete stays (git's message). */
 /** `ignoredDeleted`: ignored files removal deleted (counted at removal; the preview does not count them). */
 export type WorktreeRemoveResult = { branchKept?: string; ignoredDeleted?: number };
@@ -821,7 +821,7 @@ export type SideInfo = {
   autoUpdate?: false;
   /** Ready: the Hub there was started by an attach and runs another build; it is replaced by this build once nothing runs there. */
   updatePending?: true;
-  /** `error`: the Hub there speaks no frame schema of ours (ADR 0009). `remoteOlder`: Update (side.updateRemote) can fix it; else this agent-deck must be updated. `remoteSchema` absent: a Hub without an attach socket. */
+  /** `error`: the Hub there speaks no frame schema of ours (ADR 0023). `remoteOlder`: Update (side.updateRemote) can fix it; else this agent-deck must be updated. `remoteSchema` absent: a Hub without an attach socket. */
   mismatch?: { local: string; remote: string; localSchema: [number, number]; remoteSchema?: [number, number]; remoteOlder: boolean };
   /** `off` and the installed agent-deck is not this build: an update is needed (Update). */
   update?: true;
@@ -1166,7 +1166,7 @@ export const APP_ICON_MAX = 300_000;
 /** The app name when `Settings.app.name` is "". */
 export const APP_NAME_DEFAULT = "Agent Deck";
 
-/** Overrides of global settings for one Project (ADR 0013); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
+/** Overrides of global settings for one Project (ADR 0026); an absent field inherits the global value. TUI-only: no Engine, model, effort, permission mode or inline-task overrides. */
 export type ProjectOverrides = {
   /** The CLI for new Sessions in this Project (`sessions.defaultCli` otherwise). */
   cli?: CliName;
@@ -1365,7 +1365,7 @@ export type PluginUpdateFailure = "timeout" | "policy" | "disabled" | "needs_con
 /** ok: `message` = the CLI's result line (e.g. already at the latest version); `reload` when the update needs one; `marketplace` = the marketplace that was upgraded (Codex) instead of a single plugin. */
 export type PluginUpdateResult = { outcome: "ok"; message?: string; reload?: ReloadResult; marketplace?: string } | { outcome: "failed"; kind: PluginUpdateFailure; message: string };
 
-// Addons (docs/spec.md "Addons", ADR 0006).
+// Addons (docs/spec.md "Addons", ADR 0022).
 /** git `path`: repo-relative folder of the addon, no leading slash; absent = repo root. */
 export type AddonSource = { kind: "git"; url: string; ref?: string; path?: string } | { kind: "local"; path: string };
 /** An `addon.json` found in a repository by `addons.discover`; `path` "" = repo root; `error`: the file does not read. */

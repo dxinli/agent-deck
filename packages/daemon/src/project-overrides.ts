@@ -1,4 +1,4 @@
-// Project overrides of global settings (ADR 0013, docs/spec.md "Project settings"): the lookup the daemon's readers share.
+// Project overrides of global settings (ADR 0026, docs/spec.md "Project settings"): the lookup the daemon's readers share.
 // Only `overrides.local` counts: it holds this daemon's own Projects (the Hub puts a Side's entries there when it syncs, `sideSettings`).
 import { basename, dirname } from "node:path";
 import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type ProjectRef, type Settings } from "@agent-deck/protocol";

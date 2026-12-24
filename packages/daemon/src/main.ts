@@ -43,7 +43,7 @@ import { installVersion, latestNewer, parseRegistry, pruneVersions, versionsDir 
 import { createBuildInfo } from "./build-info.ts";
 import { machineFacts } from "./machine-facts.ts";
 
-// Set by the bridge of another Hub's attach (ADR 0009); not inherited by the children of this Hub.
+// Set by the bridge of another Hub's attach (ADR 0023); not inherited by the children of this Hub.
 const startedBy = process.env.AGENT_DECK_STARTED_BY === "attach" ? ("attach" as const) : undefined;
 delete process.env.AGENT_DECK_STARTED_BY;
 const appSettings = createSettings({ file: join(configDir(), "settings.json") });
@@ -119,7 +119,7 @@ const bundledWeb = new URL("./web", import.meta.url);
 const webRoot = process.env.AGENT_DECK_WEB_ROOT ? resolve(process.env.AGENT_DECK_WEB_ROOT) : fileURLToPath(existsSync(bundledWeb) ? bundledWeb : new URL("../../web-svelte/dist", import.meta.url));
 const state = { uploadDir: defaultUploadsDir(), historyDir: join(configDir(), "history"), projects: createProjects({ file: join(configDir(), "projects.json") }), appSettings, secrets: createSecrets({ file: join(configDir(), "secrets.json") }) };
 
-// A Hub another computer's attach started here retires first (ADR 0009): a start of the user takes over, attached Hubs follow it. Ctrl-C while waiting
+// A Hub another computer's attach started here retires first (ADR 0023): a start of the user takes over, attached Hubs follow it. Ctrl-C while waiting
 // ends this start only; the retire request stays (that Hub still exits once no turn runs).
 const retire = () => retireAttachHub({ dir: configDir(), alive: pidAlive, ask: askUpdate, token: () => readToken(tokenPath({ env: process.env, dir: configDir() }).file), log: console.error });
 if (!startedBy && process.platform !== "win32") await retire().catch((e: Error) => (console.error(`agent-deck: an attach-started Agent Deck here would not retire: ${e.message}`), process.exit(1)));
@@ -250,7 +250,7 @@ const wslInterop = () => {
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.AGENT_DECK_OPEN_LOG ? logOpen(process.env.AGENT_DECK_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
 const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, machine: localMachine, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true });
-// The attach server (ADR 0009): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
+// The attach server (ADR 0023): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());
 const live = liveInstall(process.argv[1] ?? "");
