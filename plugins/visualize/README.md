@@ -1,5 +1,5 @@
 # visualize 插件
 
-`visualize` skill：让 Claude 用一个 ```` ```visualize ```` 代码块回答，里面是自包含的 HTML 片段，由 agent-deck 在 sandbox 里内联绘制（除了脚本 CDN，不能访问应用、文件或网络）。
+`visualize` skill：让 Claude 用一个 ```` ```visualize ```` 代码块回答，里面是自包含的 HTML 片段（或一个 HTML 文件的绝对路径），由 agent-deck 在 sandbox iframe 里内联绘制（`/visualize` shell 页面；除了脚本 CDN，不能访问应用、文件或网络）。
 
-**当前状态：app 端未启用。** TUI-only 改造后 `/visualize` 路由已删除、`VisualizeContext` 恒为 false，应用不会渲染 visualize 块；这个插件先保留，等 app 端恢复该能力。skill 本身可以用在别的渲染环境里。
+通过 Claude Code 的插件市场安装（`claude plugin marketplace add dxinli/agent-deck` → `claude plugin install visualize@agent-deck`）；它的 `SessionStart` hook 在会话开始时把 skill 放进上下文。app 端已恢复渲染（`VisualizeContext` 开、`/visualize` 路由在）。

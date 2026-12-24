@@ -46,6 +46,7 @@ import { createPiConfig } from "./pi-config.ts";
 import { createPiAdapter } from "./cli/pi.ts";
 import { testCodexKey } from "./codex-test.ts";
 import { addonAssetHeaders, addonHeaders, createAddons } from "./addons.ts";
+import { VISUALIZE_HEADERS, VISUALIZE_SHELL } from "./visualize.ts";
 import { MAX_THEME_CSS, scopeCss } from "./addon-css.ts";
 import { createClaudeAdapter } from "./cli/claude.ts";
 import { createCodexAdapter } from "./cli/codex.ts";
@@ -1039,6 +1040,12 @@ export function createDaemon(opts: {
     if (rawPath.startsWith("/artifact/")) {
       const m = /^\/artifact\/([0-9a-f]{32})\/(.*)$/.exec(rawPath);
       return m ? serveArtifact(req, res, m[1]!, m[2]!) : void res.writeHead(404).end();
+    }
+    if (rawPath === "/visualize") {
+      if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { allow: "GET, HEAD" }).end();
+      const dest = req.headers["sec-fetch-dest"];
+      if (!requestOk(req) || (dest && dest !== "iframe")) return void res.writeHead(403).end();
+      return void res.writeHead(200, VISUALIZE_HEADERS).end(req.method === "HEAD" ? undefined : VISUALIZE_SHELL);
     }
     if (rawPath.startsWith("/addon/")) {
       const m = /^\/addon\/([0-9a-f]{32})\/([a-z0-9-]{1,64})\/(.+)$/.exec(rawPath);

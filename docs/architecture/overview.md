@@ -41,6 +41,10 @@
 | `agent-deck` | 可安装的 CLI 包：`bin/agent-deck` → `dist/launcher.js`；构建把 daemon、web、side bundle 打进 `dist/` |
 | `e2e` (`@agent-deck/e2e`) | Playwright + playwright-bdd（真 daemon + 真 Claude CLI，不进 CI） |
 
+## 内联可视化（visualize）
+
+回复里的 ```` ```visualize ```` 代码块由 web-svelte 的 `VisualizeFence` 渲染：代码块里是自包含的 HTML 片段（或一个 `.html` 文件的绝对路径，经 `fs.read` 读取，必须在允许的根内），画在 `sandbox="allow-scripts"` 的 iframe 里——iframe 的页面是 Daemon 的 `/visualize` shell（严格 CSP：内联脚本 + 常见图表 CDN，`connect-src 'none'`，只能被自家页面 frame）。shell 收到宿主发来的 `render` 消息后，把文档替换成 fence 的 HTML，加上主题变量和内置组件套件（`packages/protocol/src/visualize-kit.ts`），并回报高度与主题变化。宿主侧开关是 `VisualizeContext`（app-root 设为开），读取文件是 `VisualizeReadContext`。skill 由 `plugins/visualize` 插件提供（Claude Code 插件市场安装）。
+
 ## 一次浏览器请求怎么走
 
 1. 浏览器连到 Hub 的 WebSocket（`/`，带 token；见 `docs/architecture/protocol.md`）。
