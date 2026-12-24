@@ -73,6 +73,8 @@ export function followSplit(s: Split | undefined, activeId: string | undefined, 
 /** Puts `t` in a new split in direction `dir` (before: left/top) and focuses it. The other split keeps the active tab, else the other existing split's tab, else the neighbour of `t` in the strip. */
 export function splitTo(s: Split | undefined, tabs: readonly string[], activeId: string | undefined, t: string, dir: SplitDir, before = false): { split: Split; active: string } | undefined {
   if (!splitContent(t) || !tabs.includes(t)) return undefined;
+  // Two standalone panes never split (ADR 0015): the active standalone has no session to anchor the other side.
+  if (isStandalone(t) && activeId !== undefined && isStandalone(activeId)) return undefined;
   // A pane needs a session partner; a session takes any split content.
   const ok = (x: string | undefined): x is string => !!x && x !== t && tabs.includes(x) && (isSession(t) ? splitContent(x) : isSession(x));
   const near = closeTab(tabs.filter((x) => x === t || ok(x)), t, t).active;

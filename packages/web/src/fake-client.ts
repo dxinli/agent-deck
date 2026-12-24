@@ -37,11 +37,13 @@ export function connect(opts: Opts): Client {
   const fs = new Set<(m: Extract<ServerMessage, { type: "fs.changed" }>) => void>();
   const terminal = new Set<(m: Extract<ServerMessage, { type: "terminal.output" | "terminal.exit" | "terminal.geometry" }>) => void>();
   const tui = new Set<(m: Extract<ServerMessage, { type: "tui.state" | "permission" | "permission.resolved" | "transcript.changed" }>) => void>();
+  const machineTerminal = new Set<(m: Extract<ServerMessage, { type: "machine.terminal.output" | "machine.terminal.exit" | "machine.terminal.geometry" }>) => void>();
 
   const dispatch = (m: ServerMessage) => {
     if (m.type === "fs.changed") return fs.forEach((l) => l(m));
     if (m.type === "terminal.output" || m.type === "terminal.exit" || m.type === "terminal.geometry") return terminal.forEach((l) => l(m));
     if (m.type === "tui.state" || m.type === "permission" || m.type === "permission.resolved" || m.type === "transcript.changed") return tui.forEach((l) => l(m));
+    if (m.type === "machine.terminal.output" || m.type === "machine.terminal.exit" || m.type === "machine.terminal.geometry") return machineTerminal.forEach((l) => l(m));
     if (m.type === "sessions.changed") return opts.onSessionsChanged?.(m);
     if (m.type === "settings_changed") return opts.onSettingsChanged?.(m);
     if (m.type === "config.changed") return opts.onConfigChanged?.(m);
@@ -82,6 +84,7 @@ export function connect(opts: Opts): Client {
     onFsChanged: (l) => (fs.add(l), () => void fs.delete(l)),
     onTerminal: (l) => (terminal.add(l), () => void terminal.delete(l)),
     onTui: (l) => (tui.add(l), () => void tui.delete(l)),
+    onMachineTerminal: (l) => (machineTerminal.add(l), () => void machineTerminal.delete(l)),
     probe() {},
     close() {},
   } as Client;

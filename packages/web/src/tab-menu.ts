@@ -17,7 +17,20 @@ export function tabMenuSections(s: { session: boolean; /** Absent: pinning is no
   if (s.pane) {
     const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can), ...(s.split.whole ? [entry("splitNote", t("app.tabMenu.splitNote"), true)] : [])]] : [];
     const pin = s.pinned === undefined ? [] : [[s.pinned ? entry("unpin", t("app.tabMenu.unpin")) : entry("pin", t("app.tabMenu.pin"))]];
-    return [...sections, ...pin, ...[s.pane.item === "artifact" ? [entry("moveToArtifacts", t("app.tabMenu.moveToArtifacts"))] : s.pane.item === "file" ? (s.pane.standalone ? [entry("copyPath", t("app.tabMenu.copyPath"))] : [entry("moveToFiles", t("app.tabMenu.moveToFiles")), entry("copyPath", t("app.tabMenu.copyPath")), entry("copyRel", t("app.tabMenu.copyRel")), entry("revealInFiles", t("app.tabMenu.revealInFiles"))]) : [entry("moveSide", t("app.tabMenu.movePaneSide", { pane: s.pane.label })), entry("moveBottom", t("app.tabMenu.movePaneBottom", { pane: s.pane.label }))]], ...(s.pane.item === "file" && s.external?.length ? [s.external.map((x) => entry(x.id, x.label, x.disabled, x.title))] : []), ...(s.pane.standalone ? [] : [[entry("goToSession", t("app.tabMenu.goToSession"))]]), ...split];
+    // A standalone page (ADR 0015) has no dock home; a standalone file only copies its path.
+    const paneSection: TabMenuEntry[] =
+      s.pane.item === "artifact"
+        ? [entry("moveToArtifacts", t("app.tabMenu.moveToArtifacts"))]
+        : s.pane.item === "file"
+          ? s.pane.standalone
+            ? [entry("copyPath", t("app.tabMenu.copyPath"))]
+            : [entry("moveToFiles", t("app.tabMenu.moveToFiles")), entry("copyPath", t("app.tabMenu.copyPath")), entry("copyRel", t("app.tabMenu.copyRel")), entry("revealInFiles", t("app.tabMenu.revealInFiles"))]
+          : s.pane.standalone
+            ? []
+            : [entry("moveSide", t("app.tabMenu.movePaneSide", { pane: s.pane.label })), entry("moveBottom", t("app.tabMenu.movePaneBottom", { pane: s.pane.label }))];
+    const external = s.pane.item === "file" && s.external?.length ? [s.external.map((x) => entry(x.id, x.label, x.disabled, x.title))] : [];
+    const goToSession = s.pane.standalone ? [] : [[entry("goToSession", t("app.tabMenu.goToSession"))]];
+    return [...sections, ...pin, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession, ...split];
   }
   const pin = s.pinned === undefined ? [] : [[s.pinned ? entry("unpin", t("app.tabMenu.unpin")) : entry("pin", t("app.tabMenu.pin"))]];
   const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can)]] : [];
