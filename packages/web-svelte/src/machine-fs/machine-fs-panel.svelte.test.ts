@@ -210,13 +210,13 @@ it("3. Tree lazy-loading: expanding lists a directory, and a node error offers a
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  // Expand /home: a lazy machine.list for that directory.
-  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  // HOME is revealed automatically: /home is already expanded and listed.
   expect(calls).toContainEqual({ type: "machine.list", side: "local", path: "/home" });
   expect(treeRow("/home/tester")).not.toBeNull();
 
   // Expand /home/tester, then its child /home/tester/locked, which fails on the first attempt.
   await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
+  expect(calls).toContainEqual({ type: "machine.list", side: "local", path: "/home/tester" });
   expect(treeRow("/home/tester/locked")).not.toBeNull();
   await click(buttonNamed(treeRow("/home/tester/locked")!, en("app.filesystem.expand")));
   expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home/tester/locked")).toHaveLength(1);
@@ -250,7 +250,7 @@ it("3b. Tree lists / entries at the top level (no / row) and moves symlink targe
   expect([...q("machine-fs-tree")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
   expect(treeRow("/home")).not.toBeNull();
 
-  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  // /home is expanded automatically to reveal HOME; expand /home/tester for the entries.
   await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
   const row = treeRow("/home/tester/aws")!;
   expect(row.textContent).toContain("aws");
@@ -310,7 +310,6 @@ it("3e. Tree filter narrows entries to name matches and keeps their ancestors", 
   expect(input.placeholder).toBe(en("files.filter"));
   expect(input.parentElement!.querySelector("svg")).not.toBeNull();
 
-  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
   expect(treeRow("/home/tester")).not.toBeNull();
   await typeInto(input, "tester");
   expect([...document.querySelectorAll("[data-testid=machine-fs-tree-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/home", "/home/tester"]);
@@ -322,6 +321,44 @@ it("3e. Tree filter narrows entries to name matches and keeps their ancestors", 
   await typeInto(input, "");
   expect(treeRow("/srv")).not.toBeNull();
   expect(treeRow("/home/other")).not.toBeNull();
+});
+
+it("3f. Navigating in the contents list expands the tree to the current folder and its parent", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/code")],
+    "/home/tester/code": [dirEntry("/home/tester/code/project"), dirEntry("/home/tester/code/other")],
+    "/home/tester/code/project": [fileEntry("/home/tester/code/project/readme.md")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  const scrollIntoView = vi.fn();
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  try {
+    view = render(MachineFsPanel, { side: "local", client, active: true });
+    await settle();
+
+    // HOME is revealed automatically: /home is expanded and its child is shown.
+    expect(treeRow("/home/tester")).not.toBeNull();
+
+    // Enter code from the contents list: the tree expands to it and highlights it (the parent of the folder shown on the right).
+    await click(contentsRow("/home/tester/code")!.querySelector("button"));
+    await settle();
+    expect(treeRow("/home/tester/code")).not.toBeNull();
+    expect(treeRow("/home/tester/code")!.className).toContain("bg-muted");
+
+    // Enter project: its parent code is expanded in the tree and the current row is highlighted and scrolled into view.
+    await click(contentsRow("/home/tester/code/project")!.querySelector("button"));
+    await settle();
+    expect(treeRow("/home/tester/code")).not.toBeNull();
+    expect(treeRow("/home/tester/code/project")).not.toBeNull();
+    expect(treeRow("/home/tester/code/project")!.className).toContain("bg-muted");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+  }
 });
 
 it("4. Search: disabled at / with its reason, enabled in a subdirectory, and machine.grep runs with cwd = current directory", async () => {
@@ -649,7 +686,6 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(run).not.toHaveBeenCalled();
 
   // The tree node's menu uses the same popup styling.
-  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
   await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
   const treeFile = treeRow("/home/tester/notes.txt")!;
   expect(treeFile).not.toBeNull();

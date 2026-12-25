@@ -96,6 +96,11 @@
         ? `${entry.name} · ${ft("app.filesystem.linkTarget", { target: entry.target })}`
         : entry.name,
   );
+  let rowEl = $state<HTMLElement>();
+  $effect(() => {
+    if (currentPath !== entry.path || !rowEl) return;
+    if (typeof rowEl.scrollIntoView === "function") rowEl.scrollIntoView({ block: "nearest" });
+  });
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
   const appEntries = $derived(
@@ -112,6 +117,7 @@
       {#snippet child({ props })}
       <div
         {...props}
+        bind:this={rowEl}
         class={cn("group flex min-h-7 items-center gap-1 rounded-md pr-1 text-sm hover:bg-muted/60", currentPath === entry.path && "bg-muted")}
         style:padding-left={`${depth * 12 + 4}px`}
         data-testid="machine-fs-tree-row"

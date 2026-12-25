@@ -23,6 +23,7 @@ import {
   saveExpanded,
   saveRecent,
   topPath,
+  treeAncestors,
   validName,
 } from "./machine-fs-model";
 
@@ -77,6 +78,19 @@ describe("machine filesystem page model", () => {
     expect(parentLocation("/", local)).toBeUndefined();
     expect(parentLocation("/etc", local)).toBe("/");
     expect(breadcrumbs(null, local)).toEqual([{ path: null, label: "" }]);
+  });
+
+  it("treeAncestors reveals the current path within the tree view", () => {
+    const local = info();
+    expect(treeAncestors(local, "/", "/home/me/project/src")).toEqual(["/home", "/home/me", "/home/me/project"]);
+    expect(treeAncestors(local, "/", "/")).toEqual([]);
+    const single = info({ wholeMachine: false, roots: ["/srv"] });
+    expect(treeAncestors(single, "/srv", "/srv/app/src")).toEqual(["/srv/app"]);
+    expect(treeAncestors(single, "/srv", "/srv")).toEqual([]);
+    const multi = info({ wholeMachine: false, roots: ["/srv", "/data"], syntheticRoots: true });
+    expect(treeAncestors(multi, null, "/srv/app/src")).toEqual(["/srv", "/srv/app"]);
+    expect(treeAncestors(multi, null, "/srv")).toEqual([]);
+    expect(treeAncestors(multi, null, "/other")).toEqual([]);
   });
 
   it("protects /, every mount point and each ancestor directory", () => {

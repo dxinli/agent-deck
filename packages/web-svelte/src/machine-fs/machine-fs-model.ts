@@ -60,6 +60,35 @@ export function topPath(info: MachineInfoResult, listedPath: string | null): str
   return info.roots.length === 1 ? normalizePath(info.roots[0]!) : null;
 }
 
+/** Folders to expand in the tree to reveal `target` under the current view (top-down: from the first tree row to its parent). */
+export function treeAncestors(info: Pick<MachineInfoResult, "wholeMachine" | "roots">, top: string | null, target: string): string[] {
+  const p = normalizePath(target);
+  if (!p || p === "/") return [];
+  let boundary: string | undefined;
+  let includeBoundary = false;
+  if (top !== null) {
+    boundary = normalizePath(top);
+    if (!boundary || !inDir(p, boundary)) return [];
+  } else {
+    // A synthetic Roots list shows the roots themselves as top-level rows, so a root below the target is an ancestor too.
+    const root = rootFor(p, info);
+    if (!root) return [];
+    boundary = normalizePath(root);
+    includeBoundary = true;
+  }
+  if (!boundary || p === boundary) return [];
+  const base = boundary === "/" ? "" : boundary.replace(/\/+$/, "");
+  const rel = p.slice(base.length).split("/").filter(Boolean);
+  const out: string[] = [];
+  let cur = base;
+  for (const seg of rel.slice(0, -1)) {
+    cur = `${cur}/${seg}`;
+    out.push(cur);
+  }
+  if (includeBoundary && boundary !== "/") out.unshift(boundary);
+  return out;
+}
+
 export function initialLocation(info: MachineInfoResult, listedPath: string | null): Location {
   if (listedPath === null && !info.wholeMachine && info.roots.length > 1) return null;
   if (info.wholeMachine && info.homeUsable && info.home) return normalizePath(info.home);

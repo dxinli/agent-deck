@@ -53,6 +53,7 @@
     rootFor,
     saveExpanded,
     saveRecent,
+    treeAncestors,
     type ErrorInfo,
     type Location,
   } from "./machine-fs-model";
@@ -277,6 +278,24 @@
     const on = active;
     untrack(() => {
       if (on && phase === "ready") void refreshState({ keepLocation: true });
+    });
+  });
+
+  // Keep the tree on the browsed folder: expand its ancestors so the current directory and its parent are visible.
+  $effect(() => {
+    const path = loc;
+    const top = topPath;
+    const meta = info;
+    const forSide = side;
+    if (!meta || path === null) return;
+    untrack(() => {
+      if (phase !== "ready") return;
+      const missing = treeAncestors(meta, top, path).filter((p) => !expanded.has(p));
+      if (!missing.length) return;
+      const next = new Set(expanded);
+      for (const p of missing) next.add(p);
+      expanded = next;
+      saveExpanded(forSide, [...next]);
     });
   });
 
