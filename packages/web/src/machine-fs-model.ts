@@ -286,11 +286,12 @@ export function machineBreadcrumbs(info: MachineInfoResult, path: string | null)
 
   if (view === "whole-machine") {
     const root = "/";
-    push("root:/", "/", root, true);
-    for (let i = 0; i < relativeSegments(root, target).length; i++) {
-      const segments = relativeSegments(root, target).slice(0, i + 1);
-      const p = `/${segments.join("/")}`;
-      push(`path:${p}`, segments.at(-1)!, p, false);
+    const segments = relativeSegments(root, target);
+    // No separate `/` root crumb when inside the machine: `/home` itself is already the current level.
+    if (!segments.length) push("root:/", "/", root, true);
+    for (let i = 0; i < segments.length; i++) {
+      const p = `/${segments.slice(0, i + 1).join("/")}`;
+      push(`path:${p}`, segments[i]!, p, false);
     }
   } else {
     const root = rootForMachinePath(info, target);

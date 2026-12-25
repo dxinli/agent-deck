@@ -291,6 +291,29 @@ describe("Pi adapter capabilities and launch", () => {
     }
   });
 
+  it("remembers Pi marker support across daemon restarts and forgets it on a legacy session_start", { tags: ["regression"] }, () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-markers-"));
+    try {
+      const contextFile = join(root, "pi-context.json");
+      const uploadDir = join(root, "uploads");
+      mkdirSync(uploadDir, { recursive: true });
+      const png = join(uploadDir, "shot.png");
+      writeFileSync(png, PNG_BYTES);
+      const session = { sessionId: "s1", cliSessionId: "cli-persisted", uploadDir };
+      const first = createPiAdapter({ agentDir: join(root, "agent"), contextFile });
+      expect(first.attachImage!(png, session)).toEqual({ input: `'${png}' ` });
+      expect(first.hooks.parse({ type: "session_start", reason: "startup", imageMarkers: true, sessionId: "cli-persisted", cwd: uploadDir })).toMatchObject({ kind: "SessionStart" });
+      expect(first.attachImage!(png, session)).toEqual({ input: "[Image #1] " });
+      const restarted = createPiAdapter({ agentDir: join(root, "agent"), contextFile });
+      expect(restarted.attachImage!(png, session)).toEqual({ input: "[Image #2] " });
+      expect(restarted.hooks.parse({ type: "session_start", reason: "resume", sessionId: "cli-persisted", cwd: uploadDir })).toMatchObject({ kind: "SessionStart" });
+      const legacy = createPiAdapter({ agentDir: join(root, "agent"), contextFile });
+      expect(legacy.attachImage!(png, session)).toEqual({ input: `'${png}' ` });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("attaches an uploaded image through the manager only when validation passes, and scopes the extension to the Session uploads", async () => {
     const f = setup();
     try {

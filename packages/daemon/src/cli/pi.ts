@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { inspectPromptImageFile, shellQuote } from "../codex-images.ts";
 import { PI_MIN_VERSION, PI_MISSING_HINT, findPiBin, piAgentDir, piBin } from "../pi-bin.ts";
@@ -24,7 +24,7 @@ import {
 } from "../pi-transcript.ts";
 import { runBinary } from "./run-binary.ts";
 import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiHolderSnapshot } from "./pi-holders.ts";
-import { findPiImage, reservePiImageMarker } from "./pi-images.ts";
+import { PI_IMAGE_MARKER_SESSIONS_FILE, createPiImageMarkerStore, findPiImage, reservePiImageMarker } from "./pi-images.ts";
 import {
   expirePiCard,
   initialPiHookState,
@@ -183,14 +183,9 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     while (map.size > META_CACHE_MAX) map.delete(map.keys().next().value!);
   };
   const contextStore = createPiContextStore(o.contextFile, { ...(o.now && { now: o.now }) });
-  /** CLI session ids whose running Pi extension advertised `[Image #N]` marker support (`session_start` handshake).
-   *  Empty for a Pi process that started before this daemon version (its old extension only understands upload paths). */
-  const markerSessions = new Set<string>();
-  const rememberMarkerSession = (id: string) => {
-    markerSessions.delete(id);
-    markerSessions.add(id);
-    while (markerSessions.size > 512) markerSessions.delete(markerSessions.values().next().value!);
-  };
+  /** Running Pi extensions that advertised `[Image #N]` marker support, persisted beside `pi-context.json` so a daemon
+   *  restart keeps marker input for already-running Pi processes. A Pi process with an old extension never advertised it. */
+  const imageMarkers = createPiImageMarkerStore(o.contextFile ? join(dirname(o.contextFile), PI_IMAGE_MARKER_SESSIONS_FILE) : undefined);
   /** Pi `/tree` active-leaf hints keyed by CLI session id: in memory only, valid while the file stamp is unchanged. */
   const leafHints = new Map<string, PiLeafHint & { file: string }>();
   const LEAF_HINTS_MAX = 64;
@@ -573,13 +568,15 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     sweep: (hooksDir, keep) => sweepPiHookExtensions(hooksDir, keep),
     parse: (payload) => {
       const raw = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { imageMarkers?: unknown }) : undefined;
-      if (raw?.imageMarkers === true) {
-        const id = sessionIdFromPayload(payload);
-        if (id) rememberMarkerSession(id);
+      const ev = parsePiHook(payload);
+      const id = sessionIdFromPayload(payload);
+      if (id) {
+        if (raw?.imageMarkers === true) imageMarkers.remember(id);
+        // A legacy extension's session_start has no handshake: drop a stale marker capability (downgrade/resume).
+        else if (ev?.kind === "SessionStart") imageMarkers.forget(id);
       }
       const ctxUpdate = piContextUsageFromHook(payload);
       if (ctxUpdate) contextStore.set(ctxUpdate.cliSessionId, ctxUpdate.usage);
-      const ev = parsePiHook(payload);
       if (ev?.kind === "SessionTree" && ev.sessionId && ev.newLeafId !== undefined) {
         const file = ev.transcriptPath;
         const stamp = file ? piFileStamp(file) : undefined;
@@ -668,7 +665,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     attachImage: (path, o) => {
       const checked = inspectPromptImageFile(path, { label: "Pi" });
       if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
-      if (o?.uploadDir && o.cliSessionId && markerSessions.has(o.cliSessionId)) {
+      if (o?.uploadDir && o.cliSessionId && imageMarkers.has(o.cliSessionId)) {
         try {
           return { input: `[Image #${reservePiImageMarker(o.uploadDir, path as string)}] ` };
         } catch (e) {

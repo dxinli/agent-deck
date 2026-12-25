@@ -1,12 +1,73 @@
 // Pi uploaded-image markers: the daemon writes `[Image #N]` into Pi's prompt and records N -> uploaded file in this
 // Session's own uploads folder (`<uploadDir>/.pi-images.json`); the per-session extension reads the same file when the
 // prompt is submitted, and `tui.image` resolves N for the terminal's hover/click preview (like Claude/Codex).
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { inspectPromptImageFile } from "../codex-images.ts";
 
 /** The mapping file inside one Session's uploads folder; not an image, never accepted as an attachment path. */
 export const PI_IMAGE_MAP_FILE = ".pi-images.json";
+
+/** The persisted marker-support handshake of running Pi extensions, beside `pi-context.json` in the daemon state dir. */
+export const PI_IMAGE_MARKER_SESSIONS_FILE = "pi-image-markers.json";
+
+const MAX_MARKER_SESSIONS = 512;
+const MAX_SESSION_ID = 200;
+
+export type PiImageMarkerStore = {
+  has(sessionId: string): boolean;
+  remember(sessionId: string): void;
+  forget(sessionId: string): void;
+};
+
+/** The persisted running-extension capability set (`{version: 1, sessions: [cliSessionId, ...]}`): a daemon restart
+ *  keeps `[Image #N]` marker input for Pi processes that already advertised support. Missing/corrupt reads as empty. */
+export function createPiImageMarkerStore(file: string | undefined, o: { maxEntries?: number } = {}): PiImageMarkerStore {
+  const maxEntries = Math.max(1, o.maxEntries ?? MAX_MARKER_SESSIONS);
+  const sessions = new Set<string>();
+  const valid = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= MAX_SESSION_ID;
+  if (file) {
+    try {
+      const raw = JSON.parse(readFileSync(file, "utf8")) as { sessions?: unknown } | null;
+      if (Array.isArray(raw?.sessions)) {
+        for (const id of raw.sessions) {
+          if (!valid(id)) continue;
+          sessions.delete(id);
+          sessions.add(id);
+        }
+        while (sessions.size > maxEntries) sessions.delete(sessions.values().next().value!);
+      }
+    } catch {}
+  }
+  const save = () => {
+    if (!file) return;
+    const tmp = `${file}.${process.pid}.tmp`;
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(tmp, JSON.stringify({ version: 1, sessions: [...sessions] }), { mode: 0o600 });
+      try {
+        chmodSync(tmp, 0o600);
+      } catch {}
+      renameSync(tmp, file);
+    } catch {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {}
+    }
+  };
+  return {
+    has: (sessionId) => sessions.has(sessionId),
+    remember: (sessionId) => {
+      if (!valid(sessionId) || sessions.has(sessionId)) return;
+      sessions.add(sessionId);
+      while (sessions.size > maxEntries) sessions.delete(sessions.values().next().value!);
+      save();
+    },
+    forget: (sessionId) => {
+      if (sessions.delete(sessionId)) save();
+    },
+  };
+}
 
 export const piImageMapFile = (uploadDir: string): string => join(uploadDir, PI_IMAGE_MAP_FILE);
 

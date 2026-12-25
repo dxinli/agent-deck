@@ -69,9 +69,11 @@ describe("machine filesystem page model", () => {
     expect(rootFor("/srv/a", one)).toBe("/srv");
   });
 
-  it("whole-machine breadcrumbs start at / and Up stops there", () => {
+  it("whole-machine breadcrumbs omit the / root layer and Up stops at /", () => {
     const local = info();
-    expect(breadcrumbs("/etc/nginx", local).map((c) => c.path)).toEqual(["/", "/etc", "/etc/nginx"]);
+    expect(breadcrumbs("/home", local)).toEqual([{ path: "/home", label: "home" }]);
+    expect(breadcrumbs("/etc/nginx", local).map((c) => c.path)).toEqual(["/etc", "/etc/nginx"]);
+    expect(breadcrumbs("/", local)).toEqual([{ path: "/", label: "/" }]);
     expect(parentLocation("/", local)).toBeUndefined();
     expect(parentLocation("/etc", local)).toBe("/");
     expect(breadcrumbs(null, local)).toEqual([{ path: null, label: "" }]);

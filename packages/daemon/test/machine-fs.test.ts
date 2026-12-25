@@ -115,6 +115,13 @@ describe("machineList", () => {
     if ("entries" in listed) expect(listed.entries.some((e) => e.name === "etc" && e.kind === "dir" && e.expandable)).toBe(true);
   });
 
+  it("lists folders before files, each group sorted by name", () => {
+    const d = deps(true);
+    const listed = machineList(d.ops, d.policy, root);
+    if (!("entries" in listed)) throw new Error("no entries");
+    expect(listed.entries.map((e) => e.name)).toEqual(["sub", "a.txt", "bin.dat"]);
+  });
+
   it("a Remote top level is either the single root or a synthetic Roots list", () => {
     const single = deps(false, { roots: [root] });
     expect(machineList(single.ops, single.policy, null)).toMatchObject({ path: root });

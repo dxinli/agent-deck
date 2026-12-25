@@ -151,7 +151,7 @@ function listDir(policy: MachinePolicy, dir: string): FsOpResult<MachineListResu
     const entry = entryOf(policy, dir, e);
     if (entry) out.push(entry);
   }
-  out.sort((a, b) => a.name.localeCompare(b.name));
+  out.sort((a, b) => Number(b.kind === "dir") - Number(a.kind === "dir") || a.name.localeCompare(b.name));
   return { path: dir, entries: out, ...(policy.readOnly(dir) ? { readOnly: true as const } : {}) };
 }
 

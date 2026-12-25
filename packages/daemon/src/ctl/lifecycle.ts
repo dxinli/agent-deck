@@ -349,7 +349,7 @@ function describe(r: LifecycleResult): string {
   }
 }
 
-/** Pairing output for the interactive `start` console: URLs with token, phone hint for HTTPS and the terminal QR of the first URL. */
+/** Pairing output for the interactive `start`/`restart` console: URLs with token, phone hint for HTTPS and the terminal QR of the first URL. */
 async function pairingConsole(origins: string[], token: string | undefined): Promise<string | undefined> {
   if (!token || origins.length === 0) return undefined;
   const urls = origins.map((origin) => pairingUrl(origin, token));
@@ -365,7 +365,7 @@ export async function runLifecycle(cli: LifecycleCli, io: LifecycleIo): Promise<
     const c = contextOf(io);
     const result = cli.cmd === "start" ? await startDaemon(c, cli.daemonArgs) : cli.cmd === "stop" ? await stopDaemon(c, cli) : await restartDaemon(c, cli);
     let text = cli.json ? JSON.stringify(result, null, 2) : describe(result);
-    if (!cli.json && io.isTTY === true && (result.state === "started" || result.state === "already_running")) {
+    if (!cli.json && io.isTTY === true && (result.state === "started" || result.state === "already_running" || result.state === "restarted")) {
       const info = c.files.readDaemon(c.io.dir);
       const origins = info && info.pid === result.pid && info.port === result.port && Array.isArray(info.origins) ? info.origins.filter((o) => typeof o === "string" && o) : undefined;
       const pair = await pairingConsole(origins?.length ? origins : [`http://127.0.0.1:${result.port}`], softToken(c));

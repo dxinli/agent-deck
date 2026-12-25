@@ -1,11 +1,15 @@
 <script lang="ts">
-  // Whole-machine Filesystem page (ADR 0015): a Side-owned standalone main-area pane. Host-local browsers get a tree
-  // rooted at `/` (opening at the Side's HOME), Remote browsers see only the Side's allowlisted roots. Every request on
-  // this page is a `machine.*` request with the explicit `side`; file editors keep the shared Side + canonical path state.
+  // Whole-machine Filesystem page (ADR 0015): a Side-owned standalone main-area pane. Host-local browsers list `/` entries
+  // at the tree's top level (no separate `/` row; opening at the Side's HOME), Remote browsers see only the Side's
+  // allowlisted roots. Every request on this page is a `machine.*` request with the explicit `side`; file editors keep
+  // the shared Side + canonical path state.
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import FilePlusIcon from "@lucide/svelte/icons/file-plus";
+  import FileQuestionIcon from "@lucide/svelte/icons/file-question";
+  import FolderIcon from "@lucide/svelte/icons/folder";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
   import HomeIcon from "@lucide/svelte/icons/house";
+  import LinkIcon from "@lucide/svelte/icons/link";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
   import UploadIcon from "@lucide/svelte/icons/upload";
@@ -718,7 +722,6 @@
               {expanded}
               {refreshKey}
               {currentPath}
-              {protectedSet}
               onToggle={toggle}
               onNavigate={(p) => navigate(p)}
               onOpen={openEntry}
@@ -829,18 +832,17 @@
                   data-path={entry.path}
                 >
                   <button type="button" class="flex min-w-0 flex-1 items-center gap-2 truncate text-left disabled:opacity-60" disabled={entry.kind === "special" || !!entry.outside || !!entry.loop} onclick={() => void openEntry(entry)}>
-                    {#if entry.kind === "dir"}
+                    {#if entry.kind === "file"}
                       <FileIcon path={entry.path} class="size-4 shrink-0" />
+                    {:else if entry.kind === "dir"}
+                      <FolderIcon class="size-4 shrink-0" />
                     {:else if entry.kind === "link"}
-                      <FileIcon path={entry.path} class="size-4 shrink-0" />
+                      <LinkIcon class="size-4 shrink-0 text-muted-foreground" />
                     {:else}
-                      <FileIcon path={entry.path} class="size-4 shrink-0" />
+                      <FileQuestionIcon class="size-4 shrink-0 text-muted-foreground" />
                     {/if}
                     <span class="truncate">{entry.name}</span>
                   </button>
-                  {#if entry.mount}<Badge variant="outline" class="hidden text-[10px] sm:inline-flex">{ft("app.filesystem.mount")}</Badge>{/if}
-                  {#if entry.readOnly}<Badge variant="outline" class="hidden text-[10px] sm:inline-flex">{t("files.readOnly")}</Badge>{/if}
-                  {#if protectedSet.has(entry.path)}<Badge variant="secondary" class="hidden text-[10px] sm:inline-flex">{ft("app.filesystem.protected")}</Badge>{/if}
                   {#if entry.outside}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
                   {#if entry.loop}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
                   {#if entry.kind === "special"}<Badge variant="secondary" class="text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}

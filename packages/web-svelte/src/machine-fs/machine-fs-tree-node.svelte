@@ -28,17 +28,21 @@
     expanded: ReadonlySet<string>;
     refreshKey: number;
     currentPath: string | null;
-    protectedSet?: ReadonlySet<string>;
     info: MachineInfoResult;
     /** Whether the Side is ready to open an app. */
     canOpen?: boolean;
+    /** Active tree filter: the paths to show (matches and their ancestors); undefined when not filtering. */
+    visible?: ReadonlySet<string>;
+    onLoaded: (path: string, entries: MachineEntry[]) => void;
     onToggle: (path: string, open: boolean) => void;
     onNavigate: (path: string) => void;
     onOpen: (entry: MachineEntry) => void;
     onMounts: (paths: string[]) => void;
   };
 
-  let { client, side, entry, depth, topLevel = false, expanded, refreshKey, currentPath, protectedSet, info, canOpen = true, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
+  let { client, side, entry, depth, topLevel = false, expanded, refreshKey, currentPath, info, visible, onLoaded, canOpen = true, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
+
+  const shown = $derived(visible === undefined || visible.has(entry.path));
 
   const canExpand = $derived(entry.kind === "dir" && entry.expandable && !(entry.mount && !topLevel));
   const isOpen = $derived(expanded.has(entry.path));
@@ -65,6 +69,7 @@
       .then((r) => {
         if (my !== seq) return;
         children = r.entries;
+        onLoaded(entry.path, r.entries);
         onMounts(mountsOf(r.entries));
       })
       .catch((e: RequestError) => {
@@ -83,7 +88,13 @@
     if (entry.kind === "dir") onNavigate(entry.path);
     else onOpen(entry);
   };
-  const rowTitle = $derived(entry.kind === "special" ? ft("app.filesystem.special") : entry.name);
+  const rowTitle = $derived(
+    entry.kind === "special"
+      ? ft("app.filesystem.special")
+      : entry.kind === "link" && entry.target && !entry.outside
+        ? `${entry.name} · ${ft("app.filesystem.linkTarget", { target: entry.target })}`
+        : entry.name,
+  );
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
   const appEntries = $derived(
@@ -93,6 +104,7 @@
   );
 </script>
 
+{#if shown}
 <div class="min-w-0">
   <ContextMenu>
     <ContextMenuTrigger>
@@ -127,7 +139,7 @@
       {#if entry.kind === "file"}
         <FileIcon path={entry.path} class="size-4 shrink-0" />
       {:else if entry.kind === "dir"}
-        <FolderIcon class={cn("size-4 shrink-0", entry.mount && "text-info")} />
+        <FolderIcon class="size-4 shrink-0" />
       {:else if entry.kind === "link"}
         <LinkIcon class="size-4 shrink-0 text-muted-foreground" />
       {:else}
@@ -135,17 +147,6 @@
       {/if}
       <span class="truncate">{entry.name}</span>
     </button>
-    {#if entry.mount && !topLevel}
-      <Badge variant="outline" class="hidden shrink-0 text-[10px] lg:inline-flex" title={ft("app.filesystem.mountNotTraversed")}>{ft("app.filesystem.mount")}</Badge>
-    {:else if entry.mount}
-      <Badge variant="outline" class="hidden shrink-0 text-[10px] lg:inline-flex">{ft("app.filesystem.mount")}</Badge>
-    {/if}
-    {#if entry.readOnly}
-      <Badge variant="outline" class="hidden shrink-0 text-[10px] xl:inline-flex">{t("files.readOnly")}</Badge>
-    {/if}
-    {#if protectedSet?.has(entry.path)}
-      <Badge variant="secondary" class="hidden shrink-0 text-[10px] xl:inline-flex">{ft("app.filesystem.protected")}</Badge>
-    {/if}
     {#if entry.outside}
       <Badge variant="destructive" class="shrink-0 text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>
     {/if}
@@ -166,9 +167,6 @@
       </ContextMenuContent>
     {/if}
   </ContextMenu>
-  {#if entry.kind === "link" && entry.target && !entry.outside}
-    <div class="truncate text-[11px] text-muted-foreground" style:padding-left={`${depth * 12 + 34}px`}>{ft("app.filesystem.linkTarget", { target: entry.target })}</div>
-  {/if}
   {#if canExpand && isOpen}
     <div class="min-w-0" role="group">
       {#if loading}
@@ -191,8 +189,9 @@
             {expanded}
             {refreshKey}
             {currentPath}
-            {protectedSet}
             {info}
+            {visible}
+            {onLoaded}
             {onToggle}
             {onNavigate}
             {onOpen}
@@ -203,3 +202,4 @@
     </div>
   {/if}
 </div>
+{/if}

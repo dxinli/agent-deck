@@ -189,10 +189,9 @@ describe("roots, presentation and HOME availability", () => {
 });
 
 describe("breadcrumbs and Up boundaries", () => {
-  it("whole-machine breadcrumbs start at / and Up stops at /", () => {
+  it("whole-machine breadcrumbs omit the / root layer and Up stops at /", () => {
     const host = info();
     expect(machineBreadcrumbs(host, "/srv/app/bin")).toEqual([
-      { id: "root:/", label: "/", path: "/", current: false, disabled: false, boundary: true },
       { id: "path:/srv", label: "srv", path: "/srv", current: false, disabled: false, boundary: false },
       { id: "path:/srv/app", label: "app", path: "/srv/app", current: false, disabled: false, boundary: false },
       { id: "path:/srv/app/bin", label: "bin", path: "/srv/app/bin", current: true, disabled: true, boundary: false },

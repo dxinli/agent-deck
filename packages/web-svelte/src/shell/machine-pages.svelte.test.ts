@@ -93,6 +93,8 @@ const q = <T extends Element = HTMLElement>(sel: string) => page.el.querySelecto
 const doc = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const fsButton = () => q('[data-testid="filesystem-toggle"]')!;
 const termButton = () => q('[data-testid="home-terminal-toggle"]')!;
+const drawerFsButton = () => q('[data-testid="drawer-filesystem"]')!;
+const drawerTermButton = () => q('[data-testid="drawer-home-terminal"]')!;
 const row = (id: string) => doc(`[data-id="${id}"]`);
 const tab = (id: string) => q(`[data-tab-id="${id}"] [role="tab"]`);
 const tabTitle = (id: string) => tab(id)?.textContent?.trim() ?? "";
@@ -156,22 +158,49 @@ describe("header entries", () => {
     expect.soft(term.getAttribute("title"), "home-terminal-toggle tooltip").toBe("Terminal (HOME)");
   });
 
-  it("hides both entries on narrow screens with max-sm:hidden", async () => {
+  it("hides both header entries on narrow screens while the drawer tools carry the same entries", async () => {
     screen.width = 390;
     await mount({ sides: [localSide()] });
     for (const el of [fsButton(), termButton()]) {
       expect(el).not.toBeNull();
       expect(el.classList.contains("max-sm:hidden")).toBe(true);
     }
+    const fs = drawerFsButton();
+    const term = drawerTermButton();
+    expect(fs, "drawer-filesystem button").not.toBeNull();
+    expect(term, "drawer-home-terminal button").not.toBeNull();
+    expect(fs.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fs.getAttribute("aria-label")).toBe("Filesystem");
+    expect(term.getAttribute("aria-label")).toBe("Terminal (HOME)");
+
+    // Opening from the drawer closes it and shows the standalone page.
+    await click(q('[data-testid="open-drawer"]')!);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(true);
+    await click(fs);
+    expect(tabIds(page.el)).toEqual(["filesystem:@local"]);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(false);
+    // Narrow screens must still show the main area (not hidden as a dock pane) and render the page body.
+    expect(q('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
+    expect(q('[data-pane-tab-body="filesystem:@local"]')!.classList.contains("hidden")).toBe(false);
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+
+    await click(q('[data-testid="open-drawer"]')!);
+    await click(term);
+    expect(tabIds(page.el)).toEqual(["filesystem:@local", "home-terminal:@local"]);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(false);
+    expect(q('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
+    expect(q('[data-pane-tab-body="home-terminal:@local"]')!.classList.contains("hidden")).toBe(false);
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
   });
 
-  it("disables both entries when the resolved Side is not ready", async () => {
+  it("disables both entries (header and drawer) when the resolved Side is not ready", async () => {
     await mount({ sides: [localSide("off")] });
-    expect(fsButton().getAttribute("aria-disabled")).toBe("true");
-    expect(termButton().getAttribute("aria-disabled")).toBe("true");
+    for (const el of [fsButton(), termButton(), drawerFsButton(), drawerTermButton()]) expect(el.getAttribute("aria-disabled")).toBe("true");
     // A disabled entry opens no page.
     fsButton().click();
     termButton().click();
+    drawerFsButton().click();
+    drawerTermButton().click();
     await settle();
     expect(tabIds(page.el)).toEqual([]);
     expect(q("[data-pane-tab-body]")).toBeNull();

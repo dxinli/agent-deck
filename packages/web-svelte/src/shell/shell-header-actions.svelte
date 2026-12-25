@@ -42,7 +42,7 @@
   const homeOk = $derived(machineOk && homeReason === undefined);
 </script>
 
-<!-- Below sm the tab switcher needs the width for the session name: search and theme live in the drawer. -->
+<!-- Below sm the tab switcher needs the width for the session name: search, theme and the machine pages live in the drawer. -->
 {#if app.cmds.canQuickOpen}
   <IconButton class="max-sm:hidden" label={quickOpenLabel()} onClick={() => app.cmds.showQuickOpen()} testId="quick-open-button" command="file.open">
     <SearchIcon />

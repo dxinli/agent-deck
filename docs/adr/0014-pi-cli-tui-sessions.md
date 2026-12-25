@@ -38,7 +38,7 @@ agent-deck 的 TUI Session 已支持两种交互式 CLI（Claude Code CLI、Code
 | `permissionCard` | gap | Pi 没有内置逐工具审批弹窗；不安装会改变 Pi 行为的审批扩展 |
 | `continueInTui` | supported（Linux `/proc`）；其他平台 gap | 只读扫描 live `pi` 进程，无法证明会话空闲时 fail closed；见第 5 节与 spike |
 | `subagents` | gap | Pi 核心没有子代理；第三方扩展的子会话不在范围 |
-| `imagePaste` | supported，`daemonImageAttach: true` | 上传到该 Session 自己 uploads 文件夹的图片路径由每会话扩展的 `input` 事件转成 Pi 图片内容块并移除路径词；普通输入路径仍是文本；不读写系统剪贴板；Pi 自己粘贴产生的图片仍在 Transcript 中只读回放（GH-87） |
+| `imagePaste` | supported，`daemonImageAttach: true` | 上传到该 Session 自己 uploads 文件夹的图片路径由每会话扩展的 `input` 事件转成 Pi 图片内容块并移除路径词；Daemon 把扩展声明支持 `[Image #N]` 的 CLI Session ID 持久化到 `pi-image-markers.json`，重启后仍用标记输入而不是长路径；普通输入路径仍是文本；不读写系统剪贴板；Pi 自己粘贴产生的图片仍在 Transcript 中只读回放（GH-87） |
 
 ### 3. 旁路事件：每会话 `-e` 扩展
 

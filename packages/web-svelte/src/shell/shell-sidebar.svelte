@@ -1,11 +1,15 @@
 <script lang="ts">
   // The `sidebar` snippet: drawer tools, the single TUI session list, the settings button.
+  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
+  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
+  import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
+  import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
   import { nextPref } from "@web/theme.ts";
   import KeepAwakeButton from "@/composer/keep-awake-button.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
@@ -14,10 +18,27 @@
   import { afterFrame } from "@/lib/runes/after-frame.svelte";
   import { narrow } from "@/lib/runes/narrow.svelte";
   import { useApp } from "./app-context.ts";
+  import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
 
   const app = useApp();
   const loc = locale();
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
+  // Same Side resolution and availability as the header entries; the drawer is their narrow-screen home.
+  const machineSide = $derived(
+    machineSideOf({
+      shownCwd: app.ws.shown?.cwd,
+      activeSide: isStandalone(app.ws.activeId ?? "") ? sideOfRef(app.ws.activeId!) : undefined,
+      draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
+      sideOf: app.conn.sideOf.sideOf,
+    }),
+  );
+  const machineOk = $derived(sideReadyForMachine(app.conn.sides, machineSide));
+  $effect(() => {
+    if (machineOk) probeMachineInfo(app.conn.client, machineSide);
+  });
+  const machineInfo = $derived(machineInfoFor(machineSide));
+  const homeReason = $derived(machineInfo && machineInfo !== "unavailable" && !machineInfo.terminalUsable ? machineInfo.reason ?? "read_only" : undefined);
+  const homeOk = $derived(machineOk && homeReason === undefined);
   const sideOrder = $derived(app.conn.sides?.map((x) => x.id));
   const isNarrow = narrow();
   const listLate = afterFrame(() => app.conn.list.length > 0);
@@ -40,6 +61,30 @@
   <KeepAwakeButton status={app.alerts.awake.status} error={app.alerts.awake.error} onToggle={app.alerts.toggleScreen} testId="drawer-keep-awake" />
   <IconButton label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="drawer-theme">
     <ThemeIcon />
+  </IconButton>
+  <IconButton
+    label={t("app.main.openFilesystem")}
+    disabled={!machineOk}
+    onClick={() => {
+      app.ui.drawer = false;
+      app.paneTab.openFilesystem(machineSide);
+    }}
+    testId="drawer-filesystem"
+    command="filesystem.open"
+  >
+    <FolderTreeIcon />
+  </IconButton>
+  <IconButton
+    label={homeReason ? `${t("app.main.openHomeTerminal")} — ${t(`app.homeTerminal.error.${homeReason}` as "app.homeTerminal.error.home_outside_roots")}` : t("app.main.openHomeTerminal")}
+    disabled={!homeOk}
+    onClick={() => {
+      app.ui.drawer = false;
+      app.paneTab.openHomeTerminal(machineSide);
+    }}
+    testId="drawer-home-terminal"
+    command="homeTerminal.open"
+  >
+    <SquareTerminalIcon />
   </IconButton>
 </div>
 {#if app.conn.status !== "unauthorized"}

@@ -33,7 +33,7 @@
 - **Host-local browser**（在 Hub 本机、经 loopback 连上来）：Hub 从真实连接判定，并把这个信任带给 Side。只有它拿到整机的 **Filesystem tab** 和 **HOME Terminal**。
 - **Remote browser**（Tailscale、LAN、另一台机器）：只能看每个 Side 允许的根目录（allowlist）。
 - **Filesystem tab**（按 Side 打开，`machine-fs/`、`machine-policy.ts`）：
-  - Host-local：以 `/` 为根，从该 Side 的 HOME 开始；除 Project 专属功能（Changes、Git graph、git 标记、Timeline）外与 Files 一样。
+  - Host-local：以 `/` 为根，从该 Side 的 HOME 开始；界面不单列 `/` 根层（面包屑从第一层目录起算，树顶层直接列 `/` 下的条目）；树和 Contents 里目录排在文件前，目录只用文件夹图标，文件类型图标只用于文件；树顶是带搜索图标的筛选输入框（按名称筛选已加载目录树并保留命中项的祖先目录，不显示挂载点/只读/受保护徽标）；符号链接目标路径在悬浮提示里显示，不在树里另起一行；除 Project 专属功能（Changes、Git graph、git 标记、Timeline）外与 Files 一样。
   - Remote：只看 allowlist 根；多个根显示成合成 Roots 列表，面包屑起于根、Up 止于根；HOME 快捷只在 HOME 位于根内时出现；不探不报根外任何东西（符号链接越界显示为越界项，不跟随）。
   - 始终保护：`/`、各挂载点、含挂载点的目录不可改名/删除/移动；`/proc`、`/sys`、`/dev` 只读且不参与搜索；正在被 TUI Session、正在删的 worktree、或打开的 Shell Terminal 使用的路径拒绝操作；跨挂载点移动（EXDEV）在 v1 拒绝。
   - 整机范围（allowlist 之外）的编辑不产生 Local history 快照。

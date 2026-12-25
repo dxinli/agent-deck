@@ -239,7 +239,10 @@ export function createPanels(app: App): PanelsSlice {
   const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", "plan", "tickets", "artifacts", ...addonPanes]);
   const narrowValue = $derived.by<Pane>(() => {
     const ref = app.ws.paneRef;
-    return ref && pane === "session" ? (ref.kind === "file" ? "session" : (ref.kind as Pane)) : pane === "graph" && !isGit ? "files" : pane;
+    // Standalone pages (file, Filesystem, HOME Terminal) live in the session area with no session behind them:
+    // on narrow screens they must count as the visible "session" pane, not as a dock pane (which would hide the main area).
+    if (ref && pane === "session") return isStandalone(app.ws.activeId ?? "") ? "session" : (ref.kind as Pane);
+    return pane === "graph" && !isGit ? "files" : pane;
   });
 
   const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));

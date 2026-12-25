@@ -105,7 +105,7 @@ const contentsRow = (path: string) => document.querySelector<HTMLElement>(`[data
 const treeRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-tree-row"][data-path="${path}"]`);
 const buttonNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent!.trim() === label);
 
-it("1. Host-local startup: lists HOME, shows / and home breadcrumbs, and every request carries the explicit side", async () => {
+it("1. Host-local startup: lists HOME, shows home breadcrumbs without a / root layer, and every request carries the explicit side", async () => {
   const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
   const listings = {
     "/": [dirEntry("/home"), dirEntry("/srv")],
@@ -123,7 +123,8 @@ it("1. Host-local startup: lists HOME, shows / and home breadcrumbs, and every r
   ]);
   for (const m of calls) expect(m.side, `${m.type} must carry the explicit side`).toBe("local");
 
-  expect(crumbTexts()).toEqual(["/", "home", "tester"]);
+  expect(crumbTexts()).toEqual(["home", "tester"]);
+  expect([...q("machine-fs-tree")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
   expect(q("machine-fs-contents")!.textContent).toContain("notes.txt");
 });
 
@@ -233,6 +234,96 @@ it("3. Tree lazy-loading: expanding lists a directory, and a node error offers a
   expect(buttonNamed(node, en("files.retry"))).toBeUndefined();
 });
 
+it("3b. Tree lists / entries at the top level (no / row) and moves symlink targets to the tooltip", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const link = dirEntry("/home/tester/aws", { kind: "link", expandable: false, target: "/mnt/c/Users/me/.aws" });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [link, fileEntry("/home/tester/notes.txt")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // No separate `/` root row; `/home` is listed directly at the tree's top level.
+  expect([...q("machine-fs-tree")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
+  expect(treeRow("/home")).not.toBeNull();
+
+  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
+  const row = treeRow("/home/tester/aws")!;
+  expect(row.textContent).toContain("aws");
+  expect(row.textContent).not.toContain("Target:");
+  expect(row.textContent).not.toContain("/mnt/c/Users/me/.aws");
+  expect(row.querySelector("button")!.getAttribute("title")).toContain("/mnt/c/Users/me/.aws");
+});
+
+it("3c. Contents list gives folders a folder icon, not a file icon chosen from their name", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home/tester": [dirEntry("/home/tester/go"), dirEntry("/home/tester/java"), fileEntry("/home/tester/main.go")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  for (const p of ["/home/tester/go", "/home/tester/java"]) expect(contentsRow(p)!.querySelector("use")).toBeNull();
+  expect(contentsRow("/home/tester/main.go")!.querySelector("use")).not.toBeNull();
+});
+
+it("3d. Tree and contents rows no longer show mount, read-only or protected badges", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/boot", { mount: true, readOnly: true })],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  const row = treeRow("/boot")!;
+  expect(row).not.toBeNull();
+  for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(row.textContent).not.toContain(label);
+
+  await click(q("machine-fs-up"));
+  await click(q("machine-fs-up"));
+  const crow = contentsRow("/boot")!;
+  expect(crow).not.toBeNull();
+  for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(crow.textContent).not.toContain(label);
+});
+
+it("3e. Tree filter narrows entries to name matches and keeps their ancestors", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  const input = q<HTMLInputElement>("machine-fs-tree-filter")!;
+  expect(input).not.toBeNull();
+  expect(input.placeholder).toBe(en("files.filter"));
+  expect(input.parentElement!.querySelector("svg")).not.toBeNull();
+
+  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  expect(treeRow("/home/tester")).not.toBeNull();
+  await typeInto(input, "tester");
+  expect([...document.querySelectorAll("[data-testid=machine-fs-tree-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/home", "/home/tester"]);
+
+  await typeInto(input, "nope");
+  expect(document.querySelectorAll("[data-testid=machine-fs-tree-row]").length).toBe(0);
+  expect(q("machine-fs-tree-no-match")).not.toBeNull();
+
+  await typeInto(input, "");
+  expect(treeRow("/srv")).not.toBeNull();
+  expect(treeRow("/home/other")).not.toBeNull();
+});
+
 it("4. Search: disabled at / with its reason, enabled in a subdirectory, and machine.grep runs with cwd = current directory", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
   const listings = {
@@ -249,8 +340,9 @@ it("4. Search: disabled at / with its reason, enabled in a subdirectory, and mac
   expect(toggle().disabled).toBe(false);
   expect(toggle().title).toBe(en("app.filesystem.searchToggle"));
 
-  // Navigate to `/` via the first breadcrumb: search is disabled with the reason.
-  await click(crumbs()[0]!);
+  // Navigate up to `/`: search is disabled with the reason.
+  await click(q("machine-fs-up"));
+  await click(q("machine-fs-up"));
   expect(crumbTexts()).toEqual(["/"]);
   expect(toggle().disabled).toBe(true);
   expect(toggle().title).toBe(en("app.filesystem.searchDisabledRoot"));
@@ -258,7 +350,7 @@ it("4. Search: disabled at / with its reason, enabled in a subdirectory, and mac
 
   // Enter /home: search is enabled again, opens machine-fs-search, and greps the current directory.
   await click(contentsRow("/home")!.querySelector("button"));
-  expect(crumbTexts()).toEqual(["/", "home"]);
+  expect(crumbTexts()).toEqual(["home"]);
   expect(toggle().disabled).toBe(false);
 
   await click(toggle());
@@ -324,7 +416,8 @@ it("6. Open in tab: readOnly=true for a Host-local file outside the allowlisted 
   expect(onOpenTab).toHaveBeenLastCalledWith("/home/tester/note.txt", true);
 
   // Inside a root: editable in its own tab.
-  await click(crumbs()[0]!);
+  await click(q("machine-fs-up"));
+  await click(q("machine-fs-up"));
   await click(contentsRow("/srv")!.querySelector("button"));
   await click(contentsRow("/srv/app.ts")!.querySelector<HTMLElement>('[data-testid="machine-fs-open-tab"]'));
   expect(onOpenTab).toHaveBeenLastCalledWith("/srv/app.ts", false);
@@ -401,7 +494,7 @@ it("8a. Trust loss fails closed: refresh keeps the current path, denies with a b
 
   // Browse into /home/tester/sub while Host-local.
   await click(contentsRow("/home/tester/sub")!.querySelector("button"));
-  expect(crumbTexts()).toEqual(["/", "home", "tester", "sub"]);
+  expect(crumbTexts()).toEqual(["home", "tester", "sub"]);
 
   // The browser loses whole-machine trust: the Side is now Remote with roots ["/srv"].
   info = remote;
@@ -432,7 +525,7 @@ it("8a. Trust loss fails closed: refresh keeps the current path, denies with a b
   await click(q("machine-fs-denied-retry"));
   expect(callsOf(calls, "machine.info").length).toBe(infosBefore + 1);
   expect(q("machine-fs-denied")).toBeNull();
-  expect(crumbTexts()).toEqual(["/", "home", "tester", "sub"]);
+  expect(crumbTexts()).toEqual(["home", "tester", "sub"]);
   expect(q("machine-fs-contents")!.textContent).toContain("deep.txt");
 });
 

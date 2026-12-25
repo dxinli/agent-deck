@@ -560,6 +560,31 @@ describe("restart", () => {
     expect(probes).toEqual([4280]);
   });
 
+  it("prints the pairing URL and QR to an interactive console after restarting", async () => {
+    const dir = tmp("cu-life-restart-qr-");
+    writeToken(dir);
+    writeDaemonFile(dir, daemon({ pid: 1111, launcher: true }));
+    const alive = new Set([1111]);
+    const { request } = fakeRequest(async () => {
+      alive.delete(1111);
+      writeDaemonFile(dir, daemon({ pid: 2222, version: "1.3.0", launcher: true, origins: ["https://box.ts.net", "http://127.0.0.1:4280"] }));
+      alive.add(2222);
+      return {};
+    });
+    const r = await run(["restart"], {
+      dir,
+      request,
+      isTTY: true,
+      pidAlive: (pid) => alive.has(pid),
+      probe: async () => {},
+    });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(`https://box.ts.net/#token=${token}`);
+    expect(r.out).toContain(PHONE_HINT);
+    expect(r.out).toMatch(/[▀▄█]/);
+  });
+
   it("waits until the old pid is gone and the new daemon answers, up to 30 s", async () => {
     const dir = tmp("cu-life-restart-wait-");
     writeToken(dir);

@@ -104,7 +104,9 @@ export function breadcrumbs(loc: Location, info: Pick<MachineInfoResult, "wholeM
     }
     return out;
   }
-  const out: Crumb[] = [{ path: "/", label: "/" }];
+  // The whole-machine view has no separate `/` root crumb: `/home` is shown as the first level (`home`), not `/` > `home`.
+  if (p === "/") return [{ path: "/", label: "/" }];
+  const out: Crumb[] = [];
   let cur = "/";
   for (const seg of p.split("/").filter(Boolean)) {
     cur = joinPath(cur, seg);
