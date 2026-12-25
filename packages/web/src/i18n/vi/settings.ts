@@ -305,7 +305,7 @@ export default {
   "settings.openApp.notLocal": "Chỉ trình duyệt trên máy chạy daemon mới đổi được lệnh trình soạn thảo.",
   "settings.remoteOpen.title": "Mở bằng ứng dụng trên thiết bị này",
   "settings.remoteOpen.host": "SSH host",
-  "settings.remoteOpen.hostPlaceholder": "ví dụ: devubt",
+  "settings.remoteOpen.hostPlaceholder": "ví dụ: my-host",
   "settings.remoteOpen.hostHint": "Host trong SSH config của thiết bị này, dùng cho VS Code / Cursor qua Remote-SSH. Tệp trên SSH Side dùng alias SSH của Side đó.",
   "jira.urlHint": "Cloud: https://<site>.atlassian.net. Data Center hoặc Server: địa chỉ https của Jira của bạn. Đổi máy chủ sẽ xóa token.",
   "jira.email": "Email",

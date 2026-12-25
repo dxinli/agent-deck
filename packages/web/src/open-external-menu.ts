@@ -28,11 +28,11 @@ export type OpenExternal = {
   /** The folder is on an SSH side (or this is a Remote browser): only editors that open a remote workspace over SSH; no reveal, default app or custom editor. */
   isRemote: (cwd: string) => boolean;
 };
-/** The side id of a path: this machine, a WSL distro (its daemon starts the app on the same Windows desktop), or an SSH host (the Hub machine's editor opens it through Remote-SSH). */
+/** The side id of a path: this machine, a WSL distro (its daemon starts the app on the same Windows desktop for a Host-local browser), or an SSH host (Remote-SSH; a Remote browser opens it on its own device via URI). */
 export const canOpenSide = (side: string) => side === LOCAL_SIDE || side.startsWith("wsl:") || side.startsWith("ssh:");
 export const isSshSide = (side: string) => side.startsWith("ssh:");
 
-/** The browser runs on the daemon machine (a LAN or Tailscale address of it counts as remote). Gates what the daemon also checks by peer address (editor command, MCP login). */
+/** The browser runs on the daemon machine (a LAN or Tailscale address of it counts as remote). Gates daemon-side Open in app, editor command and MCP login (the daemon also checks by peer address). */
 export const onDaemonMachine = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
 /** Android browsers have no desktop editor to launch from a URI: no Open in app entries at all. */
@@ -84,8 +84,8 @@ export const externalHow = (id: ExternalId) => id.slice(4) as ExternalHow;
 /** On the daemon machine the browser's OS names the file manager; any other browser does not know the daemon's OS, so it gets the neutral name. */
 const os = () => (typeof navigator === "undefined" ? "" : typeof location !== "undefined" && !onDaemonMachine() ? "other" : /Mac|iPhone|iPad/.test(navigator.platform) ? "mac" : /Win/.test(navigator.platform) ? "win" : "other");
 
-/** The section for one file or folder: reveal, the detected editors, and for a file the default app. `disabled`: the file is deleted. `remote`: an SSH Side, where only editors that open a remote workspace over SSH are offered (no reveal, default app or custom editor). */
-export function externalEntries(o: { isDir: boolean; editors: EditorInfo[]; /** false: the path is in a Side, which has no custom editor. */ local?: boolean; /** true: the path is on an SSH Side; only VS Code and Cursor, through Remote-SSH. */ remote?: boolean; disabled?: boolean; platform?: string }): ExternalEntry[] {
+/** The section for one file or folder: reveal, the detected editors, and for a file the default app. `disabled`: the file is deleted. `remote`: an SSH Side or a Remote browser, where only editors that open a remote workspace over SSH are offered (no reveal, default app or custom editor). */
+export function externalEntries(o: { isDir: boolean; editors: EditorInfo[]; /** false: the path is in a Side, which has no custom editor. */ local?: boolean; /** true: the path is on an SSH Side or the browser is Remote; only VS Code and Cursor, through Remote-SSH. */ remote?: boolean; disabled?: boolean; platform?: string }): ExternalEntry[] {
   const p = o.platform ?? os();
   const e = (how: ExternalHow, label: string): ExternalEntry => ({ id: `ext:${how}`, how, label, title: label, disabled: o.disabled, testId: `ext-menu-${how}` });
   if (o.remote) {

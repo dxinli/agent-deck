@@ -1374,7 +1374,7 @@ export function createRouter(opts: {
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
-  /** fs.openExternal / machine.openExternal of an SSH Side: validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
+  /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
   remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
   encodeList?: (result: ListLike & object, since: unknown) => object;

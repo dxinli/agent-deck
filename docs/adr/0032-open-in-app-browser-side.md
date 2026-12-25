@@ -5,7 +5,7 @@
 
 ## 背景
 
-原来的 Open in app（ADR-0025 / ADR-0031）由 Daemon 在它所在的机器上启动应用：本机、WSL Side 通过 Windows 互操作，SSH Side 在 Hub 机器启动 VS Code / Cursor 再 `--remote`。当 Remote browser（如 realme 的 Windows 浏览器）通过 URL+token 访问 Hub（如 devubt 的 WSL Daemon）时，点 Open in VS Code 实际会在 Daemon 宿主机（sakura 的 Windows 桌面）启动 VS Code，而不是在 realme 上；同时这意味着远端浏览器能让目标主机启动任意应用，是必须禁止的安全边界。
+原来的 Open in app（ADR-0025 / ADR-0031）由 Daemon 在它所在的机器上启动应用：本机、WSL Side 通过 Windows 互操作，SSH Side 在 Hub 机器启动 VS Code / Cursor 再 `--remote`。当 Remote browser（外部机器上的浏览器）通过 URL+token 访问 Hub（例如另一台机器上的 WSL Daemon）时，点 Open in VS Code 实际会在 Daemon 宿主机的 Windows 桌面启动 VS Code，而不是在浏览器所在设备上；同时这意味着远端浏览器能让目标主机启动任意应用，是必须禁止的安全边界。
 
 浏览器页面无法直接启动浏览器机器上的任意进程，但可以通过已注册的 URI scheme 唤起带协议处理器的编辑器：VS Code 的 `vscode://` 与 Cursor 的 `cursor://` 支持 Remote-SSH。Android 浏览器无法运行桌面编辑器。
 
@@ -19,7 +19,7 @@
 - **服务端强制门禁**：`fs.openExternal`、`machine.openExternal` 以及 router 转发给 Side / SSH `remoteApp` 的打开请求，只在 Host-local trust（`machineTrust` / `sameBrowser`）下执行；Remote browser 一律返回 `not_local` 且不落任何进程。WSL Side 的 Windows 互操作同样只允许 Host-local browser。前端隐藏只是 UX，不是安全边界。
 - **每浏览器 SSH host alias**：Remote browser 打开 Hub 路径时使用该浏览器 `localStorage` 的 `agent-deck.openInSshHost`（在 `Settings › Files & Git › Open in app on this device` 配置）；SSH Side 路径使用 Side 的 `ssh:<alias>`；缺 alias 给出友好提示。alias 必须在浏览器所在设备的 SSH config 中存在并可到达目标主机。
 - **路径前提**：目标文件是 WSL 的 `/home/...` 时，浏览器的 VS Code 必须 SSH 进 WSL 的 sshd（或在目标 Linux 主机上）；SSH 到 Windows 主机没有 WSL 路径。agent-deck 的 URL+token 不提供 SSH 通道，需要 Tailscale/网络可达。
-- **探测与降级**：Daemon 探测到的编辑器列表只用于 Host-local browser；Remote browser 使用固定的 VS Code / Cursor 列表。Web 前端用 `location.hostname`（loopback）判断 Host-local、用 UA 判断 Android；无法可靠区分同为 Windows 的 realme 与 sakura 时允许显示全部，但非 Host-local 的打开由服务端以 `not_local` 拒绝并给友好提示。
+- **探测与降级**：Daemon 探测到的编辑器列表只用于 Host-local browser；Remote browser 使用固定的 VS Code / Cursor 列表。Web 前端用 `location.hostname`（loopback）判断 Host-local、用 UA 判断 Android；Host-local 最终由服务端 `sameBrowser` / `machineTrust` 复核，非 Host-local 的 `fs.openExternal` / `machine.openExternal` 以 `not_local` 拒绝并给友好提示。
 
 ## 取舍
 

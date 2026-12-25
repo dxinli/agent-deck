@@ -34,7 +34,7 @@ const PATH: Route = { by: "path" };
 const PATH_PAGE: Route = { by: "path", onSide: "page" };
 /** `fs.media`: a file on a Side is proxied in pieces (`opts.media`). */
 const PATH_MEDIA: Route = { by: "path", onSide: "media" };
-/** `fs.openExternal`: a WSL Side opens the app there; an SSH Side is validated there and opened by the Hub machine's editor (Remote-SSH); the custom editor command is the Hub's own. */
+/** `fs.openExternal`: only a Host-local browser may ask (ADR 0032): a WSL Side opens the app there, an SSH Side is validated there and opened by the Hub machine's editor (Remote-SSH), and the custom editor command is the Hub's own. A Remote browser is refused with `not_local` and opens its own VS Code / Cursor. */
 const PATH_OPEN_APP: Route = { by: "path", onSide: "openApp" };
 const TERMINAL: Route = { by: "terminal" };
 const NAMED: Route = { by: "named" };

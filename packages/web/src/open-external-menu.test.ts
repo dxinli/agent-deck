@@ -64,7 +64,7 @@ describe("Remote browser Open in app (ADR 0032)", () => {
   });
 
   it("builds Remote-SSH URIs for VS Code and Cursor", () => {
-    expect(remoteEditorUri("code", "devubt", "/home/sakura/code/project")).toBe("vscode://vscode-remote/ssh-remote+devubt/home/sakura/code/project");
+    expect(remoteEditorUri("code", "devbox", "/home/me/code/project")).toBe("vscode://vscode-remote/ssh-remote+devbox/home/me/code/project");
     expect(remoteEditorUri("cursor", "me@host", "/srv/my project")).toBe("cursor://vscode-remote/ssh-remote+me%40host/srv/my%20project");
   });
 
@@ -72,16 +72,16 @@ describe("Remote browser Open in app (ADR 0032)", () => {
     expect(remoteOpenFolder("/p/src/a.ts", false, "/p")).toBe("/p");
     expect(remoteOpenFolder("/srv/a.txt", false)).toBe("/srv");
     expect(remoteOpenFolder("/srv/dir", true, "/srv")).toBe("/srv/dir");
-    expect(remoteOpenHost("ssh:box", "devubt")).toBe("box");
-    expect(remoteOpenHost("local", " devubt ")).toBe("devubt");
+    expect(remoteOpenHost("ssh:box", "devbox")).toBe("box");
+    expect(remoteOpenHost("local", " devbox ")).toBe("devbox");
   });
 
   it("persists the per-browser SSH host", () => {
     const map = new Map<string, string>();
     const storage: StorageLike = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
     expect(loadRemoteSshHost(storage)).toBe("");
-    saveRemoteSshHost(" devubt ", storage);
-    expect(loadRemoteSshHost(storage)).toBe("devubt");
+    saveRemoteSshHost(" devbox ", storage);
+    expect(loadRemoteSshHost(storage)).toBe("devbox");
     saveRemoteSshHost("", storage);
     expect(loadRemoteSshHost(storage)).toBe("");
   });

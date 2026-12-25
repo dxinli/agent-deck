@@ -21,6 +21,11 @@ Daemon 的设置存在 `<configDir>/settings.json`，所有浏览器共享。部
 | `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 只用 Hub 探测到的 VS Code / Cursor 经 Remote-SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
 
+## Open in app
+
+- `Settings › Files & Git › Open in app`：Hub 本地的自定义编辑器命令与菜单名（`editor` 段）；只有 Host-local browser 能修改，Remote browser 只读。Host-local browser 的 Reveal、默认应用、自定义命令和探测到的编辑器由 Daemon 在它所在机器（以及 WSL Side 宿主 Windows）执行；SSH Side 只允许 Hub 机器的 VS Code / Cursor 经 Remote-SSH 打开。
+- `Settings › Files & Git › Open in app on this device`：只对 Remote browser 显示，保存该浏览器机器的 SSH Host alias（`localStorage` 的 `agent-deck.openInSshHost`）。Remote browser 只显示 VS Code / Cursor，点击后在本机用 `vscode://vscode-remote/ssh-remote+<alias>/<folder>` / `cursor://...` 打开；Android 浏览器不显示 Open in app。Remote browser 的 `fs.openExternal` / `machine.openExternal` 请求一律被服务端以 `not_local` 拒绝，不会在 Hub 或 Side 机器启动应用。详见 ADR-0032。
+
 ## 已删除的段
 
 TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMOVED_SECTIONS` 里（`orchestration`、`opencode`、`usageLimit`、`focus`、`chat`、`terminalAccess`、`inlineTask`、`fork`、`back`、`discussion`、`git.commitMessageEngine` 等）：读到忽略、保存时丢掉。

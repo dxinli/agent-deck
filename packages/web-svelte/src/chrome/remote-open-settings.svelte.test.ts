@@ -15,12 +15,12 @@ it("saves this browser's Remote-SSH host and restores it on mount", async () => 
   await settle();
   const input = q<HTMLInputElement>("settings-remote-open-host")!;
   expect(input.value).toBe("");
-  typeInto(input, " devubt ");
-  expect(localStorage.getItem("agent-deck.openInSshHost")).toBe("devubt");
+  typeInto(input, " devbox ");
+  expect(localStorage.getItem("agent-deck.openInSshHost")).toBe("devbox");
   view.unmount();
 
   view = render(RemoteOpen, {});
   await settle();
-  expect(q<HTMLInputElement>("settings-remote-open-host")!.value).toBe("devubt");
+  expect(q<HTMLInputElement>("settings-remote-open-host")!.value).toBe("devbox");
   expect(q("settings-remote-open")!.textContent).toContain("Open in app on this device");
 });

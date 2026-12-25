@@ -111,8 +111,8 @@ function cliCommand(platform: NodeJS.Platform, cli: string, args: string[], path
 }
 
 /**
- * Opens a path on an SSH Side in a local VS Code / Cursor window through Remote-SSH: `--remote ssh-remote+<alias>` and the
- * same targets as a local open (a folder alone, a file beside its root). `alias` is the ssh config Host of the Side.
+ * Opens a path on an SSH Side in the Hub machine's local VS Code / Cursor window through Remote-SSH (Host-local browser only, ADR 0032):
+ * `--remote ssh-remote+<alias>` and the same targets as a local open (a folder alone, a file beside its root). `alias` is the ssh config Host of the Side.
  */
 export function remoteCommand(platform: NodeJS.Platform, editor: RemoteEditorId, alias: string, path: string, root: string, isDir: boolean, launcher?: Launcher): OpenCommand {
   if (!launcher) throw new Error(`${EDITORS[editor].label} is not installed`);
