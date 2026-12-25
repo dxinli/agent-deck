@@ -1,6 +1,6 @@
 {
   "name": "agent-deck",
-  "version": "7.0.2",
+  "version": "7.0.3",
   "description": "A web UI for Claude Code: run and steer many sessions from your browser or phone. Local daemon, no cloud.",
   "type": "module",
   "bin": {
