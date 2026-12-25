@@ -617,7 +617,7 @@ it("9. Side selector: choosing another Side calls onSelectSide(id) and leaves th
 
 it("10. context menu opens a Filesystem entry in an app on the explicit Side: an SSH Side shows only VS Code / Cursor", async () => {
   const info = machineInfo({ side: "ssh:box", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true, terminalUsable: true });
-  const listings = { "/": [dirEntry("/home"), dirEntry("/srv")], "/home/tester": [fileEntry("/home/tester/notes.txt")] };
+  const listings = { "/": [dirEntry("/home"), dirEntry("/srv")], "/home": [dirEntry("/home/tester")], "/home/tester": [fileEntry("/home/tester/notes.txt")] };
   const { client } = machineFake(serve(() => info, listings));
   const run = vi.fn();
   const runOnSide = vi.fn();
@@ -637,11 +637,29 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(row).not.toBeNull();
   await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
   await settle();
+  const menu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
+  expect(menu.className).toContain("bg-popover");
+  expect(menu.className).toContain("border");
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(items.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
+  expect(items[0]!.className).toContain("h-8");
   items[0]!.click();
   await settle();
   expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code");
   expect(run).not.toHaveBeenCalled();
+
+  // The tree node's menu uses the same popup styling.
+  await click(buttonNamed(treeRow("/home")!, en("app.filesystem.expand")));
+  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
+  const treeFile = treeRow("/home/tester/notes.txt")!;
+  expect(treeFile).not.toBeNull();
+  await act(async () => void treeFile.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  await settle();
+  const treeMenu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
+  expect(treeMenu.className).toContain("bg-popover");
+  expect(treeMenu.className).toContain("border");
+  const treeItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(treeItems.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
+  expect(treeItems[0]!.className).toContain("h-8");
   root.unmount();
 });

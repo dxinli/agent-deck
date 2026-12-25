@@ -25,6 +25,7 @@
   import { treeClipboard, type ClipItem } from "@web/tree-clipboard.ts";
   import { cn } from "@web/lib/utils";
   import { canOpenSide, externalEntries, isSshSide } from "@web/open-external-menu.ts";
+  import { ITEM, POPUP } from "@web/session-action.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Badge } from "@/components/ui/badge";
@@ -882,9 +883,9 @@
                     {/snippet}
                   </ContextMenuTrigger>
                   {#if apps.length}
-                    <ContextMenuContent positionerClass="z-50" class="max-w-[calc(100vw-2rem)]" data-testid="machine-fs-open-app-menu">
+                    <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} data-testid="machine-fs-open-app-menu">
                       {#each apps as x (x.id)}
-                        <ContextMenuItem class="text-sm" disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
                       {/each}
                     </ContextMenuContent>
                   {/if}
