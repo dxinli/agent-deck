@@ -9,9 +9,7 @@ export type Crumb = { path: Location; label: string };
 export type DestinationProblem = "into_itself" | "same_folder" | "target_exists";
 
 export const MAX_RECENT = 10;
-export const MAX_EXPANDED = 500;
 export const recentStorageKey = (side: string) => `agent-deck.filesystem.recent.${encodeURIComponent(side)}`;
-export const expandedStorageKey = (side: string) => `agent-deck.filesystem.expanded.${encodeURIComponent(side)}`;
 
 const storage = (): StorageLike | undefined => {
   try {
@@ -44,9 +42,6 @@ export const loadRecent = (side: string, s: StorageLike | undefined = storage())
 export const saveRecent = (side: string, values: readonly string[], s: StorageLike | undefined = storage()) =>
   writeStrings(recentStorageKey(side), [...new Set(values)].slice(0, MAX_RECENT), s);
 export const pushRecent = (values: readonly string[], path: string): string[] => [path, ...values.filter((p) => p !== path)].slice(0, MAX_RECENT);
-export const loadExpanded = (side: string, s: StorageLike | undefined = storage()): string[] => readStrings(expandedStorageKey(side), s).slice(0, MAX_EXPANDED);
-export const saveExpanded = (side: string, values: readonly string[], s: StorageLike | undefined = storage()) =>
-  writeStrings(expandedStorageKey(side), [...new Set(values)].slice(0, MAX_EXPANDED), s);
 
 export function rootFor(path: string, info: Pick<MachineInfoResult, "wholeMachine" | "roots">): string | undefined {
   const p = normalizePath(path);
@@ -58,35 +53,6 @@ export function topPath(info: MachineInfoResult, listedPath: string | null): str
   if (listedPath !== null) return listedPath;
   if (info.wholeMachine) return "/";
   return info.roots.length === 1 ? normalizePath(info.roots[0]!) : null;
-}
-
-/** Folders to expand in the tree to reveal `target` under the current view (top-down: from the first tree row to its parent). */
-export function treeAncestors(info: Pick<MachineInfoResult, "wholeMachine" | "roots">, top: string | null, target: string): string[] {
-  const p = normalizePath(target);
-  if (!p || p === "/") return [];
-  let boundary: string | undefined;
-  let includeBoundary = false;
-  if (top !== null) {
-    boundary = normalizePath(top);
-    if (!boundary || !inDir(p, boundary)) return [];
-  } else {
-    // A synthetic Roots list shows the roots themselves as top-level rows, so a root below the target is an ancestor too.
-    const root = rootFor(p, info);
-    if (!root) return [];
-    boundary = normalizePath(root);
-    includeBoundary = true;
-  }
-  if (!boundary || p === boundary) return [];
-  const base = boundary === "/" ? "" : boundary.replace(/\/+$/, "");
-  const rel = p.slice(base.length).split("/").filter(Boolean);
-  const out: string[] = [];
-  let cur = base;
-  for (const seg of rel.slice(0, -1)) {
-    cur = `${cur}/${seg}`;
-    out.push(cur);
-  }
-  if (includeBoundary && boundary !== "/") out.unshift(boundary);
-  return out;
 }
 
 export function initialLocation(info: MachineInfoResult, listedPath: string | null): Location {

@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef, splittable } from "./pane-ref.ts";
+import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, narrowPaneFor, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef, splittable } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -111,6 +111,16 @@ describe("GH-399 file refs", () => {
     expect(isStandalone(homeTerminalRef("local"))).toBe(true);
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("local"), () => undefined)).toBe(filesystemRef("local"));
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
+  });
+  it("narrow screens show file tabs and standalone pages in the session pane", () => {
+    expect(narrowPaneFor("session", U, true)).toBe("session");
+    expect(narrowPaneFor("session", `file:${U}:/p/a.ts`, true)).toBe("session");
+    expect(narrowPaneFor("session", `file:@local:/p/a.ts`, true)).toBe("session");
+    expect(narrowPaneFor("session", filesystemRef("local"), true)).toBe("session");
+    expect(narrowPaneFor("session", homeTerminalRef("local"), true)).toBe("session");
+    expect(narrowPaneFor("session", `plan:${U}`, true)).toBe("plan");
+    expect(narrowPaneFor("files", U, true)).toBe("files");
+    expect(narrowPaneFor("graph", U, false)).toBe("files");
   });
   it("file tabs are splittable items with the label File", () => {
     expect(splittable(`file:${U}:/p/a.ts`)).toBe(true);

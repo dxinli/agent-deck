@@ -43,7 +43,6 @@
     destinationPath,
     errorInfo,
     initialLocation,
-    loadExpanded,
     loadRecent,
     mountsOf,
     needsSideSuffix,
@@ -51,15 +50,13 @@
     protectedPaths,
     pushRecent,
     rootFor,
-    saveExpanded,
     saveRecent,
-    treeAncestors,
     type ErrorInfo,
     type Location,
   } from "./machine-fs-model";
   import MachineFsDestinationDialog from "./machine-fs-destination-dialog.svelte";
+  import MachineFsParentList from "./machine-fs-parent-list.svelte";
   import MachineFsSearch from "./machine-fs-search.svelte";
-  import MachineFsTree from "./machine-fs-tree.svelte";
   import type { Client } from "./machine-fs.types";
 
   type Props = {
@@ -115,8 +112,9 @@
   let entries = $state.raw<MachineEntry[]>([]);
   let entriesLoading = $state(false);
   let entriesFailure = $state.raw<{ info: ErrorInfo; message: string }>();
-  let refreshKey = $state(0);
-  let expanded = $state.raw<ReadonlySet<string>>(new Set());
+  let parentEntries = $state.raw<MachineEntry[]>([]);
+  let parentLoading = $state(false);
+  let parentFailure = $state.raw<{ info: ErrorInfo; message: string }>();
   let recent = $state.raw<string[]>([]);
   let mounts = $state.raw<string[]>([]);
   let searchOpen = $state(false);
@@ -145,8 +143,6 @@
   const wholeMachine = $derived(!!info?.wholeMachine);
   const readOnlyDir = $derived(!!info && loc !== null && (isMachineReadOnlyPath(loc) || !!entriesReadOnly));
   const canSearch = $derived(!!info && isSearchAllowed(info, loc) && !readOnlyDir);
-  /** The path highlighted in the tree: the browsed folder, or the top path when the synthetic Roots list is shown. */
-  const currentPath = $derived<string | null>(loc ?? topPath);
 
   /** Access of the retained location under the latest policy: trust loss or a root shrink keeps the path and fails closed. */
   const access = $derived(info && loc !== null ? machinePathAccess(info, loc, { readOnly: readOnlyDir }) : undefined);
@@ -188,7 +184,6 @@
       mounts = [...new Set([...mounts, ...mountsOf(top.entries)])];
       const keep = opts.keepLocation && loc !== null ? loc : undefined;
       const start = keep ?? initialLocation(next, top.path);
-      expanded = new Set(loadExpanded(side));
       recent = loadRecent(side);
       phase = "ready";
       await go(start, { keep: !!keep });
@@ -200,6 +195,33 @@
     }
   };
 
+  /** The left column shows the parent level of the right list: Roots list, a top-level listing already loaded, or another folder to fetch. */
+  const resetParent = (target: Location | undefined) => {
+    parentLoading = false;
+    parentFailure = undefined;
+    if (target === undefined) parentEntries = [];
+    else if (target === null || (topPath !== null && target === topPath)) parentEntries = topEntries;
+    else parentEntries = [];
+  };
+
+  const loadParent = async (dir: string, my: number) => {
+    parentLoading = true;
+    parentFailure = undefined;
+    try {
+      const r = await client.request<MachineListResult>({ type: "machine.list", side, path: dir });
+      if (my !== listSeq) return;
+      parentEntries = r.entries;
+      mounts = [...new Set([...mounts, ...mountsOf(r.entries)])];
+    } catch (e) {
+      if (my !== listSeq) return;
+      parentEntries = [];
+      const err = e as RequestError;
+      parentFailure = { info: errorInfo(err), message: err.message };
+    } finally {
+      if (my === listSeq) parentLoading = false;
+    }
+  };
+
   const go = async (next: Location, opts: { keep?: boolean } = {}) => {
     const my = ++listSeq;
     loc = next;
@@ -207,11 +229,13 @@
       recent = pushRecent(recent, next);
       saveRecent(side, recent);
     }
+    const target = info ? parentLocation(next, info) : undefined;
     if (next === null) {
       entries = topEntries;
       entriesReadOnly = undefined;
       entriesFailure = undefined;
       entriesLoading = false;
+      resetParent(undefined);
       return;
     }
     if (topPath !== null && next === topPath) {
@@ -219,12 +243,16 @@
       entriesReadOnly = undefined;
       entriesFailure = undefined;
       entriesLoading = false;
+      resetParent(target);
       return;
     }
     entriesLoading = true;
     entriesFailure = undefined;
     try {
-      const r = await client.request<MachineListResult>({ type: "machine.list", side, path: next });
+      const right = client.request<MachineListResult>({ type: "machine.list", side, path: next });
+      if (target === undefined || target === null || (topPath !== null && target === topPath)) resetParent(target);
+      else void loadParent(target, my);
+      const r = await right;
       if (my !== listSeq) return;
       entries = r.entries;
       entriesReadOnly = !!r.readOnly;
@@ -240,7 +268,6 @@
   };
 
   const reload = () => {
-    refreshKey += 1;
     void refreshState({ keepLocation: true });
   };
 
@@ -253,11 +280,13 @@
       topPath = null;
       topEntries = [];
       entries = [];
+      parentEntries = [];
+      parentLoading = false;
+      parentFailure = undefined;
       mounts = [];
       searchOpen = false;
       actionError = undefined;
       notice = undefined;
-      expanded = new Set();
       recent = [];
       void refreshState();
       void s;
@@ -280,32 +309,6 @@
       if (on && phase === "ready") void refreshState({ keepLocation: true });
     });
   });
-
-  // Keep the tree on the browsed folder: expand its ancestors so the current directory and its parent are visible.
-  $effect(() => {
-    const path = loc;
-    const top = topPath;
-    const meta = info;
-    const forSide = side;
-    if (!meta || path === null) return;
-    untrack(() => {
-      if (phase !== "ready") return;
-      const missing = treeAncestors(meta, top, path).filter((p) => !expanded.has(p));
-      if (!missing.length) return;
-      const next = new Set(expanded);
-      for (const p of missing) next.add(p);
-      expanded = next;
-      saveExpanded(forSide, [...next]);
-    });
-  });
-
-  const toggle = (path: string, open: boolean) => {
-    const next = new Set(expanded);
-    if (open) next.add(path);
-    else next.delete(path);
-    expanded = next;
-    saveExpanded(side, [...next]);
-  };
 
   const navigate = (path: Location) => {
     void go(path);
@@ -355,7 +358,6 @@
         notice = ft("app.filesystem.created", { name });
       }
       nameAsk = undefined;
-      refreshKey += 1;
       await go(loc);
     } catch (e) {
       nameAsk = { ...ask, busy: false, error: errorText({ info: errorInfo(e), message: (e as Error).message }) };
@@ -386,7 +388,6 @@
       store.deleted(side, ask.entry.path);
       deleteAsk = undefined;
       notice = ft("app.filesystem.deleted", { name: ask.entry.name });
-      refreshKey += 1;
       await go(loc);
     } catch (e) {
       deleteAsk = { ...ask, counting: false, error: errorText({ info: errorInfo(e), message: (e as Error).message }) };
@@ -399,7 +400,6 @@
     try {
       await client.request<FsPathResult>({ type: "machine.duplicate", side, path: entry.path });
       notice = ft("app.filesystem.copied", { name: entry.name });
-      refreshKey += 1;
       await go(loc);
     } catch (e) {
       actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
@@ -416,7 +416,6 @@
     store.moved(side, r.from, r.to);
     destAsk = undefined;
     notice = ft("app.filesystem.moved", { name: baseName(r.to) });
-    refreshKey += 1;
     await go(loc);
   }
 
@@ -471,7 +470,6 @@
       }
       if (ask.op === "cut") treeClipboard.clear();
       notice = ft("app.filesystem.pasted", { count: ask.items.length });
-      refreshKey += 1;
       await go(loc);
     } catch (e) {
       actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
@@ -521,7 +519,6 @@
         if (!ok) return;
       }
       notice = ft("app.filesystem.uploaded", { count: total });
-      refreshKey += 1;
       await go(loc);
     } catch (e) {
       actionError = errorText({ info: errorInfo(e), message: (e as Error).message });
@@ -538,7 +535,6 @@
       const ok = await writeUpload(ask.file, ask.target, true);
       if (ok) {
         notice = ft("app.filesystem.uploaded", { count: 1 });
-        refreshKey += 1;
         await go(loc);
       }
     } catch (e) {
@@ -723,32 +719,19 @@
             </select>
           {/if}
         </div>
-        <div class="min-h-0 flex-1 overflow-auto">
-          {#if entriesLoading}
-            <p class="p-2 text-xs text-muted-foreground" role="status">{ft("app.filesystem.loadingDir")}</p>
-          {:else if entriesFailure}
-            <div class="flex items-center gap-2 p-2 text-xs text-destructive" role="alert">
-              <span class="min-w-0 flex-1 truncate">{entriesErrorText}</span>
-              <Button size="xs" variant="ghost" onclick={() => void go(loc)}>{t("files.retry")}</Button>
-            </div>
-          {:else}
-            <MachineFsTree
-              {client}
-              {side}
-              {info}
-              {topPath}
-              {topEntries}
-              canOpen={sideReady}
-              {expanded}
-              {refreshKey}
-              {currentPath}
-              onToggle={toggle}
-              onNavigate={(p) => navigate(p)}
-              onOpen={openEntry}
-              onMounts={(paths) => (mounts = [...new Set([...mounts, ...paths])])}
-            />
-          {/if}
-        </div>
+        <MachineFsParentList
+          {side}
+          path={up}
+          entries={parentEntries}
+          loading={parentLoading}
+          failure={parentFailure}
+          currentPath={loc}
+          canOpen={sideReady}
+          hasParent={up !== undefined}
+          onNavigate={(p) => navigate(p)}
+          onOpen={openEntry}
+          onRetry={() => void go(loc)}
+        />
       </div>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -764,10 +747,7 @@
               return !!tab && isDirty(tab);
             }}
             onClose={() => (searchOpen = false)}
-            onApplied={() => {
-              refreshKey += 1;
-              void go(loc);
-            }}
+            onApplied={() => void go(loc)}
           />
         {/if}
 

@@ -11,7 +11,7 @@ import { noteRefs } from "@web/git-refs.ts";
 import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
-import { isStandalone, kindOf, refOf } from "@web/pane-ref.ts";
+import { isStandalone, kindOf, narrowPaneFor, refOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { projectOf } from "@web/sessions.ts";
@@ -237,13 +237,7 @@ export function createPanels(app: App): PanelsSlice {
     selectPane(p);
   }
   const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", "plan", "tickets", "artifacts", ...addonPanes]);
-  const narrowValue = $derived.by<Pane>(() => {
-    const ref = app.ws.paneRef;
-    // Standalone pages (file, Filesystem, HOME Terminal) live in the session area with no session behind them:
-    // on narrow screens they must count as the visible "session" pane, not as a dock pane (which would hide the main area).
-    if (ref && pane === "session") return isStandalone(app.ws.activeId ?? "") ? "session" : (ref.kind as Pane);
-    return pane === "graph" && !isGit ? "files" : pane;
-  });
+  const narrowValue = $derived.by<Pane>(() => narrowPaneFor(pane, app.ws.activeId, isGit) as Pane);
 
   const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));
   function openInPanel(p: string, line?: number) {

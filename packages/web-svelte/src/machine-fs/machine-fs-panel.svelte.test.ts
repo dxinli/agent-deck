@@ -102,29 +102,36 @@ const callsOf = (calls: Req[], type: string) => calls.filter((m) => m.type === t
 const crumbs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="machine-fs-crumb"]')];
 const crumbTexts = () => crumbs().map((c) => c.textContent!.trim());
 const contentsRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-row"][data-path="${path}"]`);
-const treeRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-tree-row"][data-path="${path}"]`);
+const parentRow = (path: string) => document.querySelector<HTMLElement>(`[data-testid="machine-fs-parent-row"][data-path="${path}"]`);
 const buttonNamed = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent!.trim() === label);
 
-it("1. Host-local startup: lists HOME, shows home breadcrumbs without a / root layer, and every request carries the explicit side", async () => {
+it("1. Host-local startup: Contents lists HOME, the left column lists its parent /home, breadcrumbs omit the / root layer, and every request carries the explicit side", async () => {
   const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
   const listings = {
     "/": [dirEntry("/home"), dirEntry("/srv")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
     "/home/tester": [fileEntry("/home/tester/notes.txt"), dirEntry("/home/tester/projects")],
   };
   const { client, calls } = machineFake(serve(() => info, listings));
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  // machine.info → machine.list(null) → machine.list(HOME): the page starts browsing the HOME, not `/`.
-  expect(calls.slice(0, 3)).toEqual([
+  // machine.info → machine.list(null) → machine.list(HOME) (right) → machine.list(/home) (left parent level):
+  // the page starts browsing the HOME, not `/`.
+  expect(calls.slice(0, 4)).toEqual([
     { type: "machine.info", side: "local" },
     { type: "machine.list", side: "local", path: null },
     { type: "machine.list", side: "local", path: "/home/tester" },
+    { type: "machine.list", side: "local", path: "/home" },
   ]);
   for (const m of calls) expect(m.side, `${m.type} must carry the explicit side`).toBe("local");
 
   expect(crumbTexts()).toEqual(["home", "tester"]);
-  expect([...q("machine-fs-tree")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
+  expect([...q("machine-fs-parent")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
+  expect(parentRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home/other")).not.toBeNull();
+  expect(parentRow("/home/tester")!.className).toContain("bg-muted");
+  expect(parentRow("/home/tester")!.getAttribute("aria-current")).toBe("true");
   expect(q("machine-fs-contents")!.textContent).toContain("notes.txt");
 });
 
@@ -153,8 +160,9 @@ it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up
     { type: "machine.info", side: "ssh:box" },
     { type: "machine.list", side: "ssh:box", path: null },
   ]);
-  expect(q("machine-fs-tree")!.textContent).toContain("Roots");
-  expect([...document.querySelectorAll("[data-testid=machine-fs-tree-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/a", "/b"]);
+  // The Roots list itself is the right-hand contents list; it has no parent level on the left.
+  expect(q("machine-fs-parent")!.querySelectorAll("[data-testid=machine-fs-parent-row]")).toHaveLength(0);
+  expect([...document.querySelectorAll("[data-testid=machine-fs-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/a", "/b"]);
 
   // The Roots breadcrumb is the top boundary: it is the current crumb and cannot be clicked.
   expect(crumbTexts()).toEqual(["Roots"]);
@@ -165,14 +173,18 @@ it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up
   expect(home.disabled).toBe(true);
   expect(home.title).toBe(en("app.filesystem.err.home_outside_roots"));
 
-  // Enter /a and then /a/sub through the contents list.
+  // Enter /a: the left column shows the synthetic Roots list (previous level), highlighting the current root.
   await click(contentsRow("/a")!.querySelector("button"));
   expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
   expect(crumbTexts()).toEqual(["/a"]);
+  expect([...document.querySelectorAll("[data-testid=machine-fs-parent-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/a", "/b"]);
+  expect(parentRow("/a")!.getAttribute("aria-current")).toBe("true");
 
   await click(contentsRow("/a/sub")!.querySelector("button"));
   expect(crumbTexts()).toEqual(["/a", "sub"]);
   expect(crumbs()[0]!.disabled).toBe(false);
+  expect(parentRow("/a/sub")).not.toBeNull();
+  expect(parentRow("/a/sub")!.getAttribute("aria-current")).toBe("true");
 
   // A crumb targets the root itself, never anything above it.
   await click(crumbs()[0]!);
@@ -183,25 +195,27 @@ it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up
   await click(contentsRow("/a/sub")!.querySelector("button"));
   await click(q("machine-fs-up"));
   expect(crumbTexts()).toEqual(["/a"]);
+  expect(parentRow("/a")).not.toBeNull();
   await click(q("machine-fs-up"));
   expect(crumbTexts()).toEqual(["Roots"]);
-  expect(q("machine-fs-tree")!.textContent).toContain("Roots");
+  expect(q("machine-fs-parent")!.querySelectorAll("[data-testid=machine-fs-parent-row]")).toHaveLength(0);
+  expect(contentsRow("/a")).not.toBeNull();
 
   // Nothing above a root was ever listed: only the synthetic top (null) and paths inside the roots.
   for (const m of callsOf(calls, "machine.list")) expect([null, "/a", "/a/sub"], `${m.type} ${String(m.path)}`).toContain(m.path);
 });
 
-it("3. Tree lazy-loading: expanding lists a directory, and a node error offers a retry that recovers", async () => {
+it("3. Parent-list errors stay in the left column and Retry recovers without hiding Contents", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
   const listings = {
     "/": [dirEntry("/home")],
-    "/home": [dirEntry("/home/tester")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
     "/home/tester": [dirEntry("/home/tester/locked")],
     "/home/tester/locked": [fileEntry("/home/tester/locked/ok.txt")],
   };
-  let lockedAttempts = 0;
+  let attempts = 0;
   const over = (m: Req) => {
-    if (m.type === "machine.list" && m.path === "/home/tester/locked" && lockedAttempts++ === 0) {
+    if (m.type === "machine.list" && m.path === "/home" && attempts++ === 0) {
       throw Object.assign(new Error("not allowed"), { code: "path_not_allowed" });
     }
     return undefined;
@@ -210,49 +224,64 @@ it("3. Tree lazy-loading: expanding lists a directory, and a node error offers a
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  // HOME is revealed automatically: /home is already expanded and listed.
-  expect(calls).toContainEqual({ type: "machine.list", side: "local", path: "/home" });
-  expect(treeRow("/home/tester")).not.toBeNull();
-
-  // Expand /home/tester, then its child /home/tester/locked, which fails on the first attempt.
-  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
-  expect(calls).toContainEqual({ type: "machine.list", side: "local", path: "/home/tester" });
-  expect(treeRow("/home/tester/locked")).not.toBeNull();
-  await click(buttonNamed(treeRow("/home/tester/locked")!, en("app.filesystem.expand")));
-  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home/tester/locked")).toHaveLength(1);
-
-  // The failure stays on that node: the page and other rows are intact, and the node shows the reason + Retry.
-  const node = treeRow("/home/tester/locked")!.parentElement!;
+  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home")).toHaveLength(1);
   expect(q("machine-fs-unavailable")).toBeNull();
-  expect(node.textContent).toContain(en("app.filesystem.err.path_not_allowed"));
-  expect(treeRow("/home")).not.toBeNull();
+  expect(q("machine-fs-parent")!.textContent).toContain(en("app.filesystem.err.path_not_allowed"));
+  expect(q("machine-fs-parent")!.textContent).toContain(en("files.retry"));
+  // The right-hand Contents list still loads from the same folder.
+  expect(contentsRow("/home/tester/locked")).not.toBeNull();
 
-  // Retry re-requests the failed directory and renders its children when it works.
-  await click(buttonNamed(node, en("files.retry")));
-  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home/tester/locked")).toHaveLength(2);
-  expect(treeRow("/home/tester/locked/ok.txt")).not.toBeNull();
-  expect(buttonNamed(node, en("files.retry"))).toBeUndefined();
+  // Retry re-requests the failed parent directory and renders its rows when it works.
+  await click(buttonNamed(q("machine-fs-parent")!, en("files.retry")));
+  await settle();
+  expect(calls.filter((m) => m.type === "machine.list" && m.path === "/home")).toHaveLength(2);
+  expect(parentRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home/tester")!.getAttribute("aria-current")).toBe("true");
+  expect(buttonNamed(q("machine-fs-parent")!, en("files.retry"))).toBeUndefined();
 });
 
-it("3b. Tree lists / entries at the top level (no / row) and moves symlink targets to the tooltip", async () => {
+it("3a. Contents errors stay in the right column while the parent list stays shown", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
-  const link = dirEntry("/home/tester/aws", { kind: "link", expandable: false, target: "/mnt/c/Users/me/.aws" });
   const listings = {
     "/": [dirEntry("/home")],
     "/home": [dirEntry("/home/tester")],
-    "/home/tester": [link, fileEntry("/home/tester/notes.txt")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt")],
+  };
+  const over = (m: Req) => {
+    if (m.type === "machine.list" && m.path === "/home/tester") {
+      throw Object.assign(new Error("not allowed"), { code: "path_not_allowed" });
+    }
+    return undefined;
+  };
+  const { client } = machineFake(serve(() => info, listings, over));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  expect(parentRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home/tester")!.getAttribute("aria-current")).toBe("true");
+  expect(q("machine-fs-contents")!.textContent).toContain(en("app.filesystem.err.path_not_allowed"));
+  expect(q("machine-fs-unavailable")).toBeNull();
+});
+
+it("3b. The left column lists the parent folder's entries and keeps symlink targets in the tooltip", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const link = dirEntry("/home/aws", { kind: "link", expandable: false, target: "/mnt/c/Users/me/.aws" });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other"), link],
+    "/home/tester": [fileEntry("/home/tester/notes.txt")],
   };
   const { client } = machineFake(serve(() => info, listings));
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  // No separate `/` root row; `/home` is listed directly at the tree's top level.
-  expect([...q("machine-fs-tree")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
-  expect(treeRow("/home")).not.toBeNull();
+  // At HOME (/home/tester) the left column lists /home: no `/` row and no tree root above it.
+  expect([...q("machine-fs-parent")!.querySelectorAll("button")].some((b) => b.textContent!.trim() === "/")).toBe(false);
+  expect(parentRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home")).toBeNull();
 
-  // /home is expanded automatically to reveal HOME; expand /home/tester for the entries.
-  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
-  const row = treeRow("/home/tester/aws")!;
+  const row = parentRow("/home/aws")!;
+  expect(row).not.toBeNull();
   expect(row.textContent).toContain("aws");
   expect(row.textContent).not.toContain("Target:");
   expect(row.textContent).not.toContain("/mnt/c/Users/me/.aws");
@@ -273,61 +302,60 @@ it("3c. Contents list gives folders a folder icon, not a file icon chosen from t
   expect(contentsRow("/home/tester/main.go")!.querySelector("use")).not.toBeNull();
 });
 
-it("3d. Tree and contents rows no longer show mount, read-only or protected badges", async () => {
-  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+it("3d. Parent list and contents rows no longer show mount, read-only or protected badges", async () => {
+  const info = machineInfo({ home: "/boot", roots: ["/boot"], wholeMachine: true, homeUsable: true });
   const listings = {
-    "/": [dirEntry("/home"), dirEntry("/boot", { mount: true, readOnly: true })],
-    "/home": [dirEntry("/home/tester")],
-    "/home/tester": [fileEntry("/home/tester/notes.txt")],
+    "/": [dirEntry("/boot", { mount: true, readOnly: true }), dirEntry("/home")],
+    "/boot": [fileEntry("/boot/vmlinuz")],
   };
   const { client } = machineFake(serve(() => info, listings));
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  const row = treeRow("/boot")!;
+  const row = parentRow("/boot")!;
   expect(row).not.toBeNull();
   for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(row.textContent).not.toContain(label);
 
-  await click(q("machine-fs-up"));
   await click(q("machine-fs-up"));
   const crow = contentsRow("/boot")!;
   expect(crow).not.toBeNull();
   for (const label of [en("app.filesystem.mount"), en("files.readOnly"), en("app.filesystem.protected")]) expect(crow.textContent).not.toContain(label);
 });
 
-it("3e. Tree filter narrows entries to name matches and keeps their ancestors", async () => {
+it("3e. The parent list filter narrows the parent folder's entries by name", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
   const listings = {
     "/": [dirEntry("/home"), dirEntry("/srv")],
     "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt")],
   };
   const { client } = machineFake(serve(() => info, listings));
   view = render(MachineFsPanel, { side: "local", client, active: true });
   await settle();
 
-  const input = q<HTMLInputElement>("machine-fs-tree-filter")!;
+  const input = q<HTMLInputElement>("machine-fs-parent-filter")!;
   expect(input).not.toBeNull();
   expect(input.placeholder).toBe(en("files.filter"));
   expect(input.parentElement!.querySelector("svg")).not.toBeNull();
 
-  expect(treeRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home/tester")).not.toBeNull();
   await typeInto(input, "tester");
-  expect([...document.querySelectorAll("[data-testid=machine-fs-tree-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/home", "/home/tester"]);
+  expect([...document.querySelectorAll("[data-testid=machine-fs-parent-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/home/tester"]);
 
   await typeInto(input, "nope");
-  expect(document.querySelectorAll("[data-testid=machine-fs-tree-row]").length).toBe(0);
-  expect(q("machine-fs-tree-no-match")).not.toBeNull();
+  expect(document.querySelectorAll("[data-testid=machine-fs-parent-row]").length).toBe(0);
+  expect(q("machine-fs-parent-no-match")).not.toBeNull();
 
   await typeInto(input, "");
-  expect(treeRow("/srv")).not.toBeNull();
-  expect(treeRow("/home/other")).not.toBeNull();
+  expect(parentRow("/home/tester")).not.toBeNull();
+  expect(parentRow("/home/other")).not.toBeNull();
 });
 
-it("3f. Navigating in the contents list expands the tree to the current folder and its parent", async () => {
+it("3f. Navigating in Contents shows the new current folder in the parent list, highlighted and scrolled into view", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
   const listings = {
     "/": [dirEntry("/home"), dirEntry("/srv")],
-    "/home": [dirEntry("/home/tester")],
+    "/home": [dirEntry("/home/tester"), dirEntry("/home/other")],
     "/home/tester": [dirEntry("/home/tester/code")],
     "/home/tester/code": [dirEntry("/home/tester/code/project"), dirEntry("/home/tester/code/other")],
     "/home/tester/code/project": [fileEntry("/home/tester/code/project/readme.md")],
@@ -340,21 +368,26 @@ it("3f. Navigating in the contents list expands the tree to the current folder a
     view = render(MachineFsPanel, { side: "local", client, active: true });
     await settle();
 
-    // HOME is revealed automatically: /home is expanded and its child is shown.
-    expect(treeRow("/home/tester")).not.toBeNull();
+    // HOME (/home/tester) is in the parent list /home and highlighted.
+    expect(parentRow("/home/tester")).not.toBeNull();
+    expect(parentRow("/home/tester")!.getAttribute("aria-current")).toBe("true");
+    scrollIntoView.mockClear();
 
-    // Enter code from the contents list: the tree expands to it and highlights it (the parent of the folder shown on the right).
+    // Enter code from Contents: the left column switches to /home/tester and highlights code.
     await click(contentsRow("/home/tester/code")!.querySelector("button"));
     await settle();
-    expect(treeRow("/home/tester/code")).not.toBeNull();
-    expect(treeRow("/home/tester/code")!.className).toContain("bg-muted");
+    expect(parentRow("/home/tester/code")).not.toBeNull();
+    expect(parentRow("/home/tester/code")!.className).toContain("bg-muted");
+    expect(parentRow("/home/tester/code")!.getAttribute("aria-current")).toBe("true");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
 
-    // Enter project: its parent code is expanded in the tree and the current row is highlighted and scrolled into view.
+    // Enter project: the left column switches to /home/tester/code and highlights project.
+    scrollIntoView.mockClear();
     await click(contentsRow("/home/tester/code/project")!.querySelector("button"));
     await settle();
-    expect(treeRow("/home/tester/code")).not.toBeNull();
-    expect(treeRow("/home/tester/code/project")).not.toBeNull();
-    expect(treeRow("/home/tester/code/project")!.className).toContain("bg-muted");
+    expect(parentRow("/home/tester/code/project")).not.toBeNull();
+    expect(parentRow("/home/tester/code/project")!.className).toContain("bg-muted");
+    expect(parentRow("/home/tester/code/project")!.getAttribute("aria-current")).toBe("true");
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   } finally {
     HTMLElement.prototype.scrollIntoView = originalScroll;
@@ -654,7 +687,7 @@ it("9. Side selector: choosing another Side calls onSelectSide(id) and leaves th
 
 it("10. context menu opens a Filesystem entry in an app on the explicit Side: an SSH Side shows only VS Code / Cursor", async () => {
   const info = machineInfo({ side: "ssh:box", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true, terminalUsable: true });
-  const listings = { "/": [dirEntry("/home"), dirEntry("/srv")], "/home": [dirEntry("/home/tester")], "/home/tester": [fileEntry("/home/tester/notes.txt")] };
+  const listings = { "/": [dirEntry("/home"), dirEntry("/srv")], "/home": [dirEntry("/home/tester"), fileEntry("/home/notes.txt")], "/home/tester": [fileEntry("/home/tester/notes.txt")] };
   const { client } = machineFake(serve(() => info, listings));
   const run = vi.fn();
   const runOnSide = vi.fn();
@@ -685,17 +718,16 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code", { isDir: false });
   expect(run).not.toHaveBeenCalled();
 
-  // The tree node's menu uses the same popup styling.
-  await click(buttonNamed(treeRow("/home/tester")!, en("app.filesystem.expand")));
-  const treeFile = treeRow("/home/tester/notes.txt")!;
-  expect(treeFile).not.toBeNull();
-  await act(async () => void treeFile.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  // The parent list row's menu uses the same popup styling.
+  const parentFile = parentRow("/home/notes.txt")!;
+  expect(parentFile).not.toBeNull();
+  await act(async () => void parentFile.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
   await settle();
-  const treeMenu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
-  expect(treeMenu.className).toContain("bg-popover");
-  expect(treeMenu.className).toContain("border");
-  const treeItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(treeItems.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
-  expect(treeItems[0]!.className).toContain("h-8");
+  const parentMenu = document.querySelector<HTMLElement>('[data-testid="machine-fs-open-app-menu"]')!;
+  expect(parentMenu.className).toContain("bg-popover");
+  expect(parentMenu.className).toContain("border");
+  const parentItems = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(parentItems.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
+  expect(parentItems[0]!.className).toContain("h-8");
   root.unmount();
 });
