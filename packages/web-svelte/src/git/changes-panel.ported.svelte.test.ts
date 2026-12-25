@@ -1502,7 +1502,7 @@ it("right click on a row offers Open, Copy path and, in an app-capable browser, 
   document.querySelector<HTMLElement>("[data-testid=row-copyRel]")!.click(); await settle();
   expect(onCopy).toHaveBeenCalledWith("a.ts", "relative path");
   root.render(null); await settle();
-  root.render(panel({ editors: [{ id: "code", label: "VS Code" }], canOpen: () => true, isLocal: () => true, run })); await settle();
+  root.render(panel({ editors: [{ id: "code", label: "VS Code" }], canOpen: () => true, isLocal: () => true, isRemote: () => false, run, runOnSide: vi.fn() })); await settle();
   await flush();
   expect(await menu()).toEqual(["row-open", "row-copyPath", "row-copyRel", "row-ext-menu-reveal", "row-ext-menu-code", "row-ext-menu-default"]);
   document.querySelector<HTMLElement>("[data-testid=row-ext-menu-code]")!.click(); await settle();

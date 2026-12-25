@@ -11,7 +11,7 @@
   import { downloadErrorText, nameSelection, opErrorText, treeMenuSections, type TreeCommand, type TreeMenuEntry, type TreeTarget } from "@web/file-tree-menu.ts";
   import type { Key } from "@web/i18n.ts";
   import { cn } from "@web/lib/utils";
-  import { canOpenSide, externalEntries, externalHow, isExternalId } from "@web/open-external-menu.ts";
+  import { canOpenSide, externalEntries, externalHow, isExternalId, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, isWinPath, joinPath, relPath } from "@web/paths.ts";
   import { count, offer, tipMiddleClick, tipOpenInFileManager } from "@web/recommendations.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
@@ -150,7 +150,7 @@
   /** GH-612: open in an app; a side's files are not on this machine. */
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
-  const external = $derived(canOpenSide(side) ? openExt : undefined);
+  const external = $derived(canOpenSide(side) && openExt?.canOpen(cwd) ? openExt : undefined);
   // Copy, cut, paste, drag and drop (GH-555).
   let clip = $state.raw(treeClipboard.get());
   const cutPaths = $derived(new Set(clip?.op === "cut" ? clip.items.filter((c) => c.side === side).map((c) => c.path) : []));
@@ -695,7 +695,7 @@
         return entry && onMention?.(dragEntries(entry.path, picked, visibleEntries));
       case "copyPath":
         onCopy?.(path, "path");
-        return void tipOpenInFileManager(!!external, () => reopenMenu(rowEl(root, path), '[data-testid$="ext-menu-reveal"]'));
+        return void tipOpenInFileManager(!!external && !isSshSide(side), () => reopenMenu(rowEl(root, path), '[data-testid$="ext-menu-reveal"]'));
       case "copyRel":
         return onCopy?.(relPath(path, cwd), "relative path");
       case "collapse":
@@ -770,7 +770,7 @@
 
   const clear = () => ((query = ""), (found = undefined));
   const coarse = "max-md:h-11 pointer-coarse:h-11";
-  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE }) : [], !canOpenSide(side)));
+  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) }) : [], !canOpenSide(side)));
   const chain = <E extends Event>(ours: (e: E) => void, theirs: unknown) => (e: E) => {
     ours(e);
     if (!e.defaultPrevented && typeof theirs === "function") theirs(e);

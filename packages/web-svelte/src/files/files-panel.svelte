@@ -21,7 +21,7 @@
   import { TREE_BESIDE_PX, TREE_WIDTH_KEY } from "@web/files-panel-editor.ts";
   import { trapTab } from "@web/focus-trap.ts";
   import { cn } from "@web/lib/utils";
-  import { canOpenSide, externalEntries } from "@web/open-external-menu.ts";
+  import { canOpenSide, externalEntries, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, relPath } from "@web/paths.ts";
   import { count, tipMiddleClick } from "@web/recommendations.ts";
   import type { RepoList } from "@web/repo-choice.ts";
@@ -104,7 +104,7 @@
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
-  const external = $derived(!side || canOpenSide(side) ? openExt : undefined);
+  const external = $derived(!side || (canOpenSide(side) && openExt?.canOpen(cwd)) ? openExt : undefined);
   const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
   const store = $derived((editors ?? own)!);
   const snap = editorStore(() => store);
@@ -445,7 +445,7 @@
                   </ContextMenuItem>
                 {/if}
                 {#if external}
-                  {#each externalEntries({ isDir: false, editors: external.editors, local: !side || side === LOCAL_SIDE }) as x (x.id)}
+                  {#each externalEntries({ isDir: false, editors: external.editors, local: !side || side === LOCAL_SIDE, remote: !!side && isSshSide(side) }) as x (x.id)}
                     <ContextMenuItem class={ITEM} data-testid={`editor-tab-menu-${x.testId}`} title={x.title} onclick={() => external.run(path, x.how, cwd)}>
                       {x.label}
                     </ContextMenuItem>

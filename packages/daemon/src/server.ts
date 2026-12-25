@@ -5,10 +5,10 @@ import { closeSync, createReadStream, existsSync, fstatSync, lstatSync, mkdtempS
 import { stat } from "node:fs/promises";
 import { homedir, hostname as osHostname, tmpdir } from "node:os";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type ArtifactPreviewResult, type ClientMessage, type CliName, type HtmlPreviewResult, type MachineInfo, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -52,7 +52,7 @@ import { createClaudeAdapter } from "./cli/claude.ts";
 import { createCodexAdapter } from "./cli/codex.ts";
 import type { CliAdapter, CliHolder } from "./cli/adapter.ts";
 import type { KeepAwake } from "./keep-awake.ts";
-import { EDITORS, type Launcher, type OpenCommand } from "./open-external.ts";
+import { EDITORS, isOpenWith, remoteCommand, type OpenExternalService } from "./open-external.ts";
 import { createRouter, type Sides } from "./sides.ts";
 import { createListVersions } from "./list-versions.ts";
 import { createUploads } from "./uploads.ts";
@@ -227,7 +227,7 @@ export function createDaemon(opts: {
   ghRunner?: GhRunner;
   /** Graceful shutdown callbacks for daemon.stop / daemon.restart; absent: stop is a no-op and restart is unavailable. */
   lifecycle?: DaemonLifecycle;
-  openExternal?: { run: (o: OpenCommand) => Promise<void>; editors: () => Map<EditorId, Launcher>; winPath?: (path: string) => Promise<string> };
+  openExternal?: OpenExternalService;
   watchSleep?: { everyMs?: number; now?: () => number };
   onRunning?: (running: boolean) => void;
   attached?: boolean;
@@ -1310,6 +1310,37 @@ export function createDaemon(opts: {
         end();
       }
     };
+    /** fs.openExternal / machine.openExternal of an SSH Side: the Side validates the target, the Hub machine's VS Code or Cursor opens it through Remote-SSH. */
+    const sideRemoteApp = async (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message });
+      if (!opts.openExternal) return fail("unknown_type", `${msg.type} is not available here`);
+      const how = msg.with;
+      if (!isOpenWith(how)) return fail("bad_request", `unknown with: ${String(how)}`);
+      if (!isRemoteEditor(how)) return fail("side_unsupported", `Opening with ${how} is not available for files on an SSH host`);
+      const ask = msg.type === "fs.openExternal" ? { type: "fs.openExternalTarget", path: msg.path, cwd: msg.cwd, reqId: "" } : { type: "machine.openExternalTarget", path: msg.path, reqId: "" };
+      const r = await call(ask as ClientMessage);
+      if (r.type !== "reply") return { ...r, reqId: msg.reqId } as ServerMessage;
+      const raw = r.result as Partial<FsOpenExternalTargetResult & MachineOpenExternalTargetResult> | null;
+      const target = raw?.path;
+      const isDir = raw?.isDir;
+      if (typeof target !== "string" || !posix.isAbsolute(target) || target.includes("\0") || typeof isDir !== "boolean") return fail("bad_side_reply", "the Side sent an unusable target path");
+      let root: string;
+      if (msg.type === "fs.openExternal") {
+        const sideRoot = raw?.root;
+        if (typeof sideRoot !== "string" || !posix.isAbsolute(sideRoot) || sideRoot.includes("\0")) return fail("bad_side_reply", "the Side sent an unusable target path");
+        if (!(target === sideRoot || target.startsWith(sideRoot === "/" ? "/" : `${sideRoot}/`))) return fail("bad_side_reply", "the Side sent a target outside its root");
+        root = sideRoot;
+      } else root = isDir ? target : posix.dirname(target);
+      const launcher = opts.openExternal.editors().get(how);
+      if (!launcher) return fail("editor_missing", `${EDITORS[how].label} is not installed`);
+      const alias = id.slice(id.indexOf(":") + 1);
+      try {
+        await opts.openExternal.run(remoteCommand(process.platform, how, alias, target, root, isDir, launcher));
+        return { type: "reply", reqId: msg.reqId, result: {} };
+      } catch (err) {
+        return fail("open_failed", (err as Error).message);
+      }
+    };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
     const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
       const args = { path: msg.path, ...(typeof msg.sessionId === "string" && { sessionId: msg.sessionId }), ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
@@ -1364,6 +1395,7 @@ export function createDaemon(opts: {
         localSessionIds: async () => new Set(await sessionIds()),
         media: sideMedia,
         page: sidePage,
+        remoteApp: sideRemoteApp,
         mediaTimeoutMs: opts.sideCallTimeoutMs,
       });
     ws.on("message", (data) =>

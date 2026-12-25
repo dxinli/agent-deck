@@ -270,7 +270,7 @@ export function createCmds(app: App): CmdsSlice {
       merge: gitAsk("graph", { kind: "branch", action: "merge" }),
       rebase: gitAsk("graph", { kind: "branch", action: "rebase" }),
       annotate: activeFilesPath ? () => askPanel({ kind: "annotate", path: activeFilesPath }) : undefined,
-      revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
+      revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) && !openExternal.isRemote(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
       resetLayout: () => docks.resetPanes(),
       flipSide: () => saveLayout(flipSide(layout)),
       side: layout.side,

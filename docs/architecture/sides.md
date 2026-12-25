@@ -40,6 +40,15 @@
 - **HOME Terminal**（按 Side 打开）：在 Side 的 HOME 里起 shell，同机浏览器共享；不是 tmux 持久；不出现在 Session 的 terminal 面板里。
 - 决策：ADR-0015（整机信任边界）、ADR-0023（Hub attach / Side）、ADR-0020（Tailscale）。
 
+## Open in app 与多机
+
+- **本机**：Hub 机器打开外部应用。
+- **WSL Side**：Side 里的 Daemon 在那台机器上打开（与 Windows 共桌面），`fs.openExternal` / `machine.openExternal` 转发过去。
+- **SSH Side**：Side 只校验路径（文件树按 roots，Filesystem tab 按 machine policy），由 Hub 机器的 VS Code / Cursor 通过 Remote-SSH（`--remote ssh-remote+<alias>`）打开；`<alias>` 是 ssh config 的 Host。只支持 VS Code 与 Cursor，不提供 Reveal、默认应用、自定义编辑器或 IntelliJ IDEA。`AGENT_DECK_SSH_CONFIG` 自定义配置时，用户需让编辑器读同一份 config（`remote.SSH.configFile`）。
+- **Docker Side**：不支持外部打开（`side_unsupported`）。
+
+决策见 ADR-0031。
+
 ## 失败与恢复
 
 - 附着管道断了：Side 上的 Hub 和你 tmux 里的会话还在；宽限期 30 分钟内可重连（重试间隔 2s/5s/15s/30s）。

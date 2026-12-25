@@ -10,6 +10,8 @@
     client: Client;
     side: string;
     info: MachineInfoResult;
+    /** Whether the Side is ready to open an app (passed to the entry menus). */
+    canOpen?: boolean;
     topPath: string | null;
     topEntries: MachineEntry[];
     expanded: ReadonlySet<string>;
@@ -22,7 +24,7 @@
     onMounts: (paths: string[]) => void;
   };
 
-  let { client, side, info, topPath, topEntries, expanded, refreshKey, currentPath, protectedSet, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
+  let { client, side, info, canOpen = true, topPath, topEntries, expanded, refreshKey, currentPath, protectedSet, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
 </script>
 
 <aside class="flex min-h-0 min-w-0 flex-col border-r bg-card" data-testid="machine-fs-tree">
@@ -42,6 +44,7 @@
           <MachineFsTreeNode
             {client}
             {side}
+            {canOpen}
             {entry}
             depth={0}
             topLevel={false}
@@ -66,6 +69,7 @@
           <MachineFsTreeNode
             {client}
             {side}
+            {canOpen}
             {entry}
             depth={0}
             topLevel

@@ -20,10 +20,13 @@
   import { baseName, dirName, inDir, joinPath } from "@web/paths.ts";
   import { treeClipboard, type ClipItem } from "@web/tree-clipboard.ts";
   import { cn } from "@web/lib/utils";
+  import { canOpenSide, externalEntries, isSshSide } from "@web/open-external-menu.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Badge } from "@/components/ui/badge";
   import { Button } from "@/components/ui/button";
+  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+  import { OpenExternalContext } from "@/lib/context";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import FileEditor from "@/files/files-panel-file-editor.svelte";
@@ -68,6 +71,9 @@
   };
 
   let { side, client, active, editors, sides, sideLabel, onSelectSide, onOpenTab }: Props = $props();
+
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
 
   const own = untrack(() => (editors ? undefined : createEditorStore(() => client)));
   const store = $derived((editors ?? own)!);
@@ -142,6 +148,12 @@
   const sideInfo = $derived(sides?.find((s) => s.id === side));
   const sideName = $derived(sideLabel ?? (sideInfo ? sideInfo.label : side));
   const sideReady = $derived(!sides || !sideInfo || sideInfo.state === "ready");
+  /** "Open in <app>" entries of a Filesystem tab entry (whole machine for a Host-local browser, else the Side's roots); only while the Side is ready. */
+  const appsOf = (entry: MachineEntry) => {
+    const ext = openExt;
+    if (!ext || !sideReady || !canOpenSide(side)) return [];
+    return externalEntries({ isDir: entry.kind === "dir", editors: ext.editors, local: side === LOCAL_SIDE, remote: isSshSide(side), disabled: entry.kind === "special" || !!entry.outside || !!entry.loop });
+  };
 
   /** A path the standalone file tab must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
   const outsideRoots = (path: string) => {
@@ -702,6 +714,7 @@
               {info}
               {topPath}
               {topEntries}
+              canOpen={sideReady}
               {expanded}
               {refreshKey}
               {currentPath}
@@ -788,7 +801,12 @@
             {:else}
               <div class="mb-1 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{ft("app.filesystem.contents")}</div>
               {#each entries as entry (entry.path)}
+                {@const apps = appsOf(entry)}
+                <ContextMenu>
+                  <ContextMenuTrigger>
+                    {#snippet child({ props })}
                 <div
+                  {...props}
                   role="listitem"
                   class="group flex min-h-8 items-center gap-2 rounded-md px-2 text-sm hover:bg-muted/60"
                   draggable="true"
@@ -859,6 +877,16 @@
                     </Button>
                   {/if}
                 </div>
+                    {/snippet}
+                  </ContextMenuTrigger>
+                  {#if apps.length}
+                    <ContextMenuContent positionerClass="z-50" class="max-w-[calc(100vw-2rem)]" data-testid="machine-fs-open-app-menu">
+                      {#each apps as x (x.id)}
+                        <ContextMenuItem class="text-sm" disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
+                      {/each}
+                    </ContextMenuContent>
+                  {/if}
+                </ContextMenu>
               {/each}
             {/if}
           </div>

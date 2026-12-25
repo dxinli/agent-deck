@@ -17,6 +17,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { cn } from "@web/lib/utils";
+  import { externalEntries } from "@web/open-external-menu.ts";
   import { POPUP, type SessionAction } from "@web/session-action.ts";
   import type { CleanupScope } from "@web/cleanup.ts";
   import { ringLocate } from "@web/locate.ts";
@@ -33,7 +34,7 @@
   import { Button } from "@/components/ui/button";
   import { Menu, MenuContent } from "@/components/ui/menu";
   import type { RowMenuRequest } from "@/lib/session-row-menu";
-  import { SideLabel, SideState } from "@/lib/context";
+  import { OpenExternalContext, SideLabel, SideState } from "@/lib/context";
   import { labels } from "@/lib/runes/labels.svelte";
   import { locale, t } from "@/lib/runes/i18n.svelte";
   import { shakeToLocate } from "@/lib/runes/locate.svelte";
@@ -111,6 +112,19 @@
   const isNarrow = narrow();
   const sideOf = SideLabel.get();
   const sideInfo = SideState.get().of;
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
+  /** "Open in <app>" entries of a project or worktree folder; none for a folder that cannot open an app. */
+  const appsOf = (cwd: string) => {
+    const ext = openExt;
+    if (!ext || !ext.canOpen(cwd)) return [];
+    return externalEntries({ isDir: true, editors: ext.editors, local: ext.isLocal(cwd), remote: ext.isRemote(cwd) }).map((x) => ({
+      id: x.testId,
+      label: x.label,
+      disabled: x.disabled,
+      onSelect: () => ext.run(cwd, x.how, cwd),
+    }));
+  };
   // Relative times and day groups move on without a list refresh.
   let now = $state(Date.now());
   $effect(() => {
@@ -375,6 +389,7 @@
           ? mergedProjects(g).map((m) => ({ label: t("sidebar.projectSettingsSide", { side: m.title }), icon: sideIcon(m.cwd), onSelect: () => onProjectSettings(m.cwd, m.title) }))
           : () => onProjectSettings(g.cwd, g.repo ? sideOf(g.cwd)?.label : undefined)),
       cleanUp: onCleanUp && (() => onCleanUp(g.repo ? { kind: "repository", cwds: g.members, name: pname(g.cwd) } : { kind: "project", cwd: g.cwd })),
+      apps: appsOf(g.cwd),
       info: sidesOf(g).map((x) => ({ icon: sideIcon(x.cwd), label: x.title })),
       tail: { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => (g.repo ? onRemove(g.cwd, g.members) : onRemove(g.cwd)) },
     });
@@ -389,6 +404,7 @@
       copyPath: onCopy && (() => (count("copyPath"), onCopy(r.path, "path"))),
       newWorktree: member && onNewWorktree && canWorktree(project) ? (quick) => onNewWorktree(project, quick) : undefined,
       cleanUp: member && onCleanUp ? () => onCleanUp({ kind: "project", cwd: project }) : undefined,
+      apps: appsOf(r.path),
       info: g.repo && g.sides!.length > 1 ? [{ icon: sideIcon(project), label: [sideOf(project)?.label, r.path].filter(Boolean).join(" · ") }] : undefined,
       projectSettings: member && onProjectSettings ? () => onProjectSettings(project, sideOf(project)?.label) : undefined,
       tail: member

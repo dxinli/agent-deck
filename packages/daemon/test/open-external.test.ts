@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import { editorLabel, parseEditorCommand } from "@agent-deck/protocol";
-import { customCommand, detectEditors, findOnPath, openCommand } from "../src/open-external.ts";
+import { customCommand, detectEditors, findOnPath, openCommand, remoteCommand } from "../src/open-external.ts";
 
 const cli = { cli: "/bin/code" };
 describe("openCommand", () => {
@@ -37,6 +37,33 @@ describe("openCommand", () => {
       });
       expect(openCommand("win32", "idea", "C:\\p\\a.ts", "C:\\p", false, { cli: "C:\\bin\\idea64.exe" })).toEqual({ cmd: "C:\\bin\\idea64.exe", args: ["C:\\p", "C:\\p\\a.ts"] });
     }
+  });
+});
+
+describe("remoteCommand (SSH Side)", () => {
+  it("VS Code and Cursor open a remote folder alone and a file beside its root through --remote ssh-remote+<alias>", () => {
+    {
+      expect(remoteCommand("linux", "code", "box", "/p/a.ts", "/p", false, { cli: "/bin/code" })).toEqual({ cmd: "/bin/code", args: ["--remote", "ssh-remote+box", "/p", "/p/a.ts"] });
+      expect(remoteCommand("linux", "cursor", "box", "/p/d", "/p", true, { cli: "/bin/cursor" })).toEqual({ cmd: "/bin/cursor", args: ["--remote", "ssh-remote+box", "/p/d"] });
+      expect(remoteCommand("darwin", "code", "box", "/p/a.ts", "/p", false, { app: "/Applications/Visual Studio Code.app" })).toEqual({
+        cmd: "open",
+        args: ["-a", "/Applications/Visual Studio Code.app", "--args", "--remote", "ssh-remote+box", "/p", "/p/a.ts"],
+      });
+    }
+    expect(remoteCommand("win32", "code", "box", "C:\\p\\a.ts", "C:\\p", false, { cli: "C:\\bin\\code.cmd" })).toEqual({
+      cmd: "cmd.exe",
+      args: ["/d", "/s", "/c", '""C:\\bin\\code.cmd" "--remote" "ssh-remote+box" "C:\\p" "C:\\p\\a.ts""'],
+      verbatim: true,
+    });
+    expect(() => remoteCommand("linux", "code", "box", "/p/a.ts", "/p", false)).toThrow(/not installed/);
+    expect(() => remoteCommand("win32", "code", "box", "C:\\p\\%PATH%.ts", "C:\\p", false, { cli: "C:\\bin\\code.cmd" })).toThrow(/%/);
+  });
+  it("macOS detects the CLI inside the app bundle over open -a, so remote flags reach a running window", () => {
+    const app = "/Applications/Visual Studio Code.app";
+    const m = detectEditors({ platform: "darwin", env: { PATH: "/usr/bin" }, exists: (p) => p === app || p === `${app}/Contents/Resources/app/bin/code`, home: "/h" });
+    expect(m.get("code")).toEqual({ cli: `${app}/Contents/Resources/app/bin/code` });
+    const plain = detectEditors({ platform: "darwin", env: { PATH: "/usr/bin" }, exists: (p) => p === app, home: "/h" });
+    expect(plain.get("code")).toEqual({ app });
   });
 });
 
