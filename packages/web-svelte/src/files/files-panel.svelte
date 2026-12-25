@@ -445,8 +445,8 @@
                   </ContextMenuItem>
                 {/if}
                 {#if external}
-                  {#each externalEntries({ isDir: false, editors: external.editors, local: !side || side === LOCAL_SIDE, remote: !!side && isSshSide(side) }) as x (x.id)}
-                    <ContextMenuItem class={ITEM} data-testid={`editor-tab-menu-${x.testId}`} title={x.title} onclick={() => external.run(path, x.how, cwd)}>
+                  {#each externalEntries({ isDir: false, editors: external.editors, local: !side || side === LOCAL_SIDE, remote: (!!side && isSshSide(side)) || !!external.remoteBrowser }) as x (x.id)}
+                    <ContextMenuItem class={ITEM} data-testid={`editor-tab-menu-${x.testId}`} title={x.title} onclick={() => external.run(path, x.how, cwd, { isDir: false })}>
                       {x.label}
                     </ContextMenuItem>
                   {/each}

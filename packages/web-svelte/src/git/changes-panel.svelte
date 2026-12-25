@@ -688,7 +688,7 @@
             ]
           : []),
       ],
-      local ? externalEntries({ isDir: false, editors: local.editors, local: local.isLocal(cwd), remote: local.isRemote(cwd), disabled: r.kind === "D" }).map((x) => ({ label: x.label, title: x.title, testId: `row-${x.testId}`, disabled: x.disabled, run: () => local.run(r.path, x.how, cwd) })) : [],
+      local ? externalEntries({ isDir: false, editors: local.editors, local: local.isLocal(cwd), remote: local.isRemote(cwd) || !!local.remoteBrowser, disabled: r.kind === "D" }).map((x) => ({ label: x.label, title: x.title, testId: `row-${x.testId}`, disabled: x.disabled, run: () => local.run(r.path, x.how, cwd, { isDir: false }) })) : [],
     ];
   };
   const branchList = $derived(gitRef && !branches.includes(gitRef) ? [gitRef, ...branches] : branches);

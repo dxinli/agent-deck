@@ -176,6 +176,8 @@ export function createMachineArea(ctx: MachineAreaContext, conn: Connection): Ar
 
   const openExternal = async (msg: Msg<"machine.openExternal">, res: Respond) => {
     if (!opts.openExternal) return res.fail("unknown_type", "machine.openExternal is not available here");
+    // Only a Host-local browser may launch an app on this machine (ADR 0032); a remote browser opens its own editor.
+    if (conn.machineTrust !== true) return res.fail("not_local", "Open in app is only available from a browser on the daemon machine");
     if (badString(msg.path)) return res.fail("bad_request", "path must be a string");
     if (!isOpenWith(msg.with)) return res.fail("bad_request", `unknown with: ${String(msg.with)}`);
     const r = machineTarget(ops, policy, msg.path);

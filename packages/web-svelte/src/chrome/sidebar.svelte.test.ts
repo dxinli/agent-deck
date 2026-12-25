@@ -169,7 +169,7 @@ describe("session list", () => {
     expect(document.querySelector('[data-testid="group-menu-ext-menu-custom"]')).toBeNull();
     expect(document.querySelector('[data-testid="group-menu-ext-menu-reveal"]')).toBeNull();
     click(menuItem("group-menu-ext-menu-code"));
-    expect(run).toHaveBeenCalledWith("/home/u/remote", "code", "/home/u/remote");
+    expect(run).toHaveBeenCalledWith("/home/u/remote", "code", "/home/u/remote", { isDir: true });
     expect(runOnSide).not.toHaveBeenCalled();
   });
 

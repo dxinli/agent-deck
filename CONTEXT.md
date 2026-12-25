@@ -252,7 +252,7 @@ _Avoid_: review panel
 编辑器里的打开文件、光标/滚动位置与草稿状态。
 
 **Open in app**:
-让 Daemon 在它所在的机器上用外部应用打开文件或文件夹：在文件管理器里显示、用默认应用打开，或用编辑器打开；另一台机器（SSH Side）上的路径由 Hub 所在机器上的编辑器经 SSH 打开。菜单里显示为 "Open in <应用名>"。
+用外部应用打开文件或文件夹的入口，菜单里显示为 "Open in <应用名>"。Host-local browser 让 Daemon 在它所在的机器上打开（Reveal、默认应用、自定义命令、编辑器；WSL Side 经宿主 Windows 互操作，SSH Side 由 Hub 编辑器经 Remote-SSH）；Remote browser 只显示 VS Code / Cursor，在浏览器所在设备用 URI scheme 经 Remote-SSH 打开，不触发 Daemon 宿主或 Side 的应用；Android 不显示。见 ADR-0032。
 _Avoid_: external editor、外部编辑器（口语除外）；不要与 UI 里指应用内 Files 编辑器的 "Open in editor" 混用
 
 **File dialog**:

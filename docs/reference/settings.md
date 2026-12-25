@@ -18,7 +18,7 @@ Daemon 的设置存在 `<configDir>/settings.json`，所有浏览器共享。部
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
 | `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`history`、`jira` |
-| `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 只用 Hub 探测到的 VS Code / Cursor 经 Remote-SSH 打开，见 ADR-0031 |
+| `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 只用 Hub 探测到的 VS Code / Cursor 经 Remote-SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
 
 ## 已删除的段
@@ -29,3 +29,4 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 
 - `localStorage`：`agent-deck.token`、`agent-deck.layout`、`agent-deck.tabs`、`agent-deck.theme`、`agent-deck.colorTheme`、`agent-deck.locale`、`agent-deck.side`、`agent-deck.drafts`、`agent-deck.editorDrafts`、`agent-deck.keybindings`、`agent-deck.guide` 等（每个浏览器各自一份）。
 - `IndexedDB`：`agent-deck-cache`（View cache）。
+- Remote browser 的 Open in app：`agent-deck.openInSshHost` 保存本设备 SSH config 里的 Host alias（`Settings › Files & Git › Open in app on this device`），只用于本机 VS Code / Cursor 的 Remote-SSH；不写 Daemon settings。

@@ -62,11 +62,12 @@ describe("fs.openExternal", () => {
     expect(run.mock.calls[1]![0]).toMatchObject({ cmd: "/bin/code", args: [root, join(root, "a.txt")] });
     expect(await req(open(join(root, "sub"), "reveal"))).toMatchObject({ type: "reply" });
   });
-  it("a Host that is not local (tailscale, LAN) opens the app too (GH-1021)", async () => {
+  it("a Host that is not local (tailscale, LAN) is not_local and never starts an app (ADR 0032)", async () => {
     run.mockClear();
     const req = await client(tailPort, "box.tail1234.ts.net");
-    expect(await req(open(join(root, "a.txt"), "reveal"))).toMatchObject({ type: "reply", result: {} });
-    expect(run).toHaveBeenCalledOnce();
+    expect(await req(open(join(root, "a.txt"), "reveal"))).toMatchObject({ type: "error", code: "not_local" });
+    expect(await req(open(join(root, "a.txt"), "code"))).toMatchObject({ type: "error", code: "not_local" });
+    expect(run).not.toHaveBeenCalled();
   });
   it.skipIf(!canSymlink)(needsLinks("refuses a link inside the root that leads out of it"), async () => {
     const req = await client(port);
@@ -105,11 +106,11 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
   const winPath = vi.fn(async (p: string) => "\\\\wsl.localhost\\U" + p.replaceAll("/", "\\"));
   const wsl = mk({ openExternal: { run, editors: () => editors, winPath } });
   const plain = mk();
-  /** A side's virtual connection (no HTTP request); returns what the daemon sent. */
-  const virtual = (daemon: typeof d) => {
+  /** A side's virtual connection (no HTTP request); `trust` is the Hub's Host-local browser delegation. */
+  const virtual = (daemon: typeof d, trust = false) => {
     const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, bufferedAmount: 0, send: (x: string) => void sent.push(JSON.parse(x)), close() {}, ping() {}, terminate() {} });
     const sent: any[] = [];
-    daemon.accept(ws as never);
+    daemon.accept(ws as never, trust);
     return async (msg: object) => {
       const reqId = Math.random().toString(36);
       ws.emit("message", Buffer.from(JSON.stringify({ ...msg, reqId })));
@@ -118,7 +119,7 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
   };
   it("reveal and default run explorer.exe with the converted path; an editor keeps the POSIX paths", async () => {
     run.mockClear();
-    const req = virtual(wsl);
+    const req = virtual(wsl, true);
     const a = join(root, "a.txt");
     expect(await req(open(a, "reveal"))).toMatchObject({ type: "reply" });
     expect(await req(open(a, "default"))).toMatchObject({ type: "reply" });
@@ -136,10 +137,16 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
     expect(await req({ type: "fs.outside", path: file, grant: true })).toMatchObject({ type: "error", code: "not_local" });
     expect(await req({ type: "fs.read", path: file })).toMatchObject({ type: "error", code: "path_not_allowed" });
   });
+  it("a virtual connection without Host-local trust cannot open an app (not_local)", async () => {
+    run.mockClear();
+    const req = virtual(wsl);
+    for (const w of ["reveal", "default", "code"]) expect(await req(open(join(root, "a.txt"), w)), w).toMatchObject({ type: "error", code: "not_local" });
+    expect(run).not.toHaveBeenCalled();
+  });
   it("a winPath failure is open_failed and runs nothing", async () => {
     run.mockClear();
     winPath.mockRejectedValueOnce(new Error("wslpath: not found"));
-    expect(await virtual(wsl)(open(join(root, "a.txt"), "reveal"))).toMatchObject({ type: "error", code: "open_failed", message: "wslpath: not found" });
+    expect(await virtual(wsl, true)(open(join(root, "a.txt"), "reveal"))).toMatchObject({ type: "error", code: "open_failed", message: "wslpath: not found" });
     expect(run).not.toHaveBeenCalled();
   });
 });
@@ -154,7 +161,7 @@ describe("filesystem tab open: fs.openExternalTarget and machine.openExternal", 
     expect(await req({ type: "fs.openExternalTarget", path: file, cwd: outside })).toMatchObject({ type: "error", code: "cwd_not_allowed" });
     expect(await req({ type: "fs.openExternalTarget", path: 7, cwd: root })).toMatchObject({ type: "error", code: "bad_request" });
   });
-  it("machine.openExternal: a Host-local browser opens files and folders anywhere (whole machine); a remote browser only inside the roots", async () => {
+  it("machine.openExternal: a Host-local browser opens files and folders anywhere (whole machine); a remote browser is not_local", async () => {
     run.mockClear();
     const req = await client(port);
     const file = join(root, "a.txt");
@@ -166,10 +173,9 @@ describe("filesystem tab open: fs.openExternalTarget and machine.openExternal", 
     expect(await req({ type: "machine.openExternal", side: "local", path: join(root, "sub"), with: "default" })).toMatchObject({ type: "error", code: "bad_request" });
     run.mockClear();
     const remote = await client(tailPort, "box.tail1234.ts.net");
-    expect(await remote({ type: "machine.openExternal", side: "local", path: outsideFile, with: "reveal" })).toMatchObject({ type: "error", code: "path_not_allowed" });
+    expect(await remote({ type: "machine.openExternal", side: "local", path: outsideFile, with: "reveal" })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await remote({ type: "machine.openExternal", side: "local", path: file, with: "code" })).toMatchObject({ type: "error", code: "not_local" });
     expect(run).not.toHaveBeenCalled();
-    expect(await remote({ type: "machine.openExternal", side: "local", path: file, with: "code" })).toMatchObject({ type: "reply", result: {} });
-    expect(run).toHaveBeenCalledOnce();
   });
   it("machine.openExternalTarget resolves under the connection's machine policy", async () => {
     const req = await client(port);

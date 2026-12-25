@@ -363,7 +363,7 @@ export function createTabs(app: App): TabsSlice {
     } else if (isExternalId(c)) {
       if (isStandalone(id)) return;
       const cwd = app.ws.cwdOfOwner(ownerOf(id));
-      if (cwd) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), cwd);
+      if (cwd) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), cwd, { isDir: false });
     } else if (c === "goToSession") {
       if (!isStandalone(id)) (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
     }

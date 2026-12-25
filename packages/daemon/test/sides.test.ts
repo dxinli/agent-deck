@@ -467,13 +467,17 @@ describe("sides", () => {
     expect((sent.find((m) => m.type === "reply") as any).result.projects).toEqual(["/a", "/y", "/x"]);
   });
 
-  it("fs.openExternal: custom on a WSL side is side_unsupported, nothing is forwarded (GH-646)", async () => {
+  it("fs.openExternal: custom on a WSL side is side_unsupported for a Host-local browser; a Remote browser is not_local; nothing is forwarded", async () => {
     const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [], spawn: () => scriptedSide(() => ({})) });
     await s.refresh();
-    const sent: ServerMessage[] = [];
-    const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
-    await router.handle({ type: "fs.openExternal", path: "/p/a", cwd: "/p", with: "custom", side: "wsl:Ubuntu", reqId: "r" } as never);
-    expect(sent[0]).toMatchObject({ type: "error", code: "side_unsupported" });
+    const run = async (trust: boolean) => {
+      const sent: ServerMessage[] = [];
+      const router = createRouter({ sides: s, machineTrust: trust, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
+      await router.handle({ type: "fs.openExternal", path: "/p/a", cwd: "/p", with: "custom", side: "wsl:Ubuntu", reqId: "r" } as never);
+      return sent[0] as any;
+    };
+    expect(await run(true)).toMatchObject({ type: "error", code: "side_unsupported" });
+    expect(await run(false)).toMatchObject({ type: "error", code: "not_local" });
   });
 
   // Hub-local data (Claude account, Jira token, launcher, updates) must never reach a Side machine, whatever routing field the message carries.
@@ -496,20 +500,22 @@ describe("sides", () => {
     expect(local.length + sent.filter((m) => "reqId" in m && m.reqId === "browser").length).toBeGreaterThan(0);
   });
 
-  it("fs.openExternal: a WSL side is forwarded for any browser; a Docker side is side_unsupported (GH-1021)", async () => {
+  it("fs.openExternal: a WSL side is forwarded only for a Host-local browser; a Docker side is side_unsupported; a Remote browser is not_local", async () => {
     const frames: { type: string }[] = [];
     const s = createSides({ targets: [wslSide("Ubuntu")], discoverMs: 0, discover: async () => [dockerSide("dev")], spawn: () => scriptedSide((m) => (frames.push(m), {})) });
     await s.refresh();
     await s.start("wsl:Ubuntu");
-    const run = async (id: string) => {
+    const run = async (id: string, trust = true) => {
       const sent: ServerMessage[] = [];
-      const router = createRouter({ sides: s, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
+      const router = createRouter({ sides: s, machineTrust: trust, send: (m) => sent.push(m), local: async () => {}, localCall: async (m) => ({ type: "reply", reqId: m.reqId, result: {} }), isLocalSession: async () => false });
       await router.handle({ type: "fs.openExternal", path: "/p/a", cwd: "/p", with: "reveal", side: id, reqId: "r" } as never);
       return sent.find((m) => "reqId" in m && m.reqId === "r") as any;
     };
     expect(await run("docker:dev")).toMatchObject({ code: "side_unsupported" });
     expect(frames.filter((f) => f.type === "fs.openExternal")).toEqual([]);
     await run("wsl:Ubuntu");
+    expect(frames.filter((f) => f.type === "fs.openExternal")).toHaveLength(1);
+    expect(await run("wsl:Ubuntu", false)).toMatchObject({ code: "not_local" });
     expect(frames.filter((f) => f.type === "fs.openExternal")).toHaveLength(1);
   });
 

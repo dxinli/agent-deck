@@ -328,6 +328,8 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
   const openExternal = async (msg: Msg<"fs.openExternal">, r: Respond) => {
     if (!opts.openExternal) return r.fail("unknown_type", "fs.openExternal is not available here");
+    // Only a Host-local browser may launch an app on this machine (ADR 0032); a remote browser opens its own editor.
+    if (conn.machineTrust !== true) return r.fail("not_local", "Open in app is only available from a browser on the daemon machine");
     if (!isOpenWith(msg.with)) return r.fail("bad_request", `unknown with: ${String(msg.with)}`);
     const p = openPath(msg);
     if ("code" in p) return r.fail(p.code, p.message);

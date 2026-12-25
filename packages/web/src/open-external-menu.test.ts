@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { canOpenSide, externalEntries, externalHow, isExternalId } from "./open-external-menu.ts";
+import { canOpenSide, externalEntries, externalHow, isAndroidBrowser, isExternalId, loadRemoteSshHost, remoteEditorUri, remoteOpenFolder, remoteOpenHost, saveRemoteSshHost, type StorageLike } from "./open-external-menu.ts";
 import { treeMenuSections } from "./file-tree-menu.ts";
 
 const editors = [{ id: "code" as const, label: "VS Code" }, { id: "idea" as const, label: "IntelliJ IDEA" }];
@@ -54,5 +54,35 @@ describe("canOpenSide", () => {
   it("this machine, WSL sides and SSH sides; not Docker", () => {
     expect(["local", "wsl:Ubuntu", "ssh:box"].map(canOpenSide)).toEqual([true, true, true]);
     expect(["docker:dev", "other"].map(canOpenSide)).toEqual([false, false]);
+  });
+});
+
+describe("Remote browser Open in app (ADR 0032)", () => {
+  it("detects Android browsers (no Open in app there)", () => {
+    expect(isAndroidBrowser("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36")).toBe(true);
+    expect(isAndroidBrowser("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")).toBe(false);
+  });
+
+  it("builds Remote-SSH URIs for VS Code and Cursor", () => {
+    expect(remoteEditorUri("code", "devubt", "/home/sakura/code/project")).toBe("vscode://vscode-remote/ssh-remote+devubt/home/sakura/code/project");
+    expect(remoteEditorUri("cursor", "me@host", "/srv/my project")).toBe("cursor://vscode-remote/ssh-remote+me%40host/srv/my%20project");
+  });
+
+  it("files open their project root or parent folder; SSH Sides use their own alias, others the Hub host", () => {
+    expect(remoteOpenFolder("/p/src/a.ts", false, "/p")).toBe("/p");
+    expect(remoteOpenFolder("/srv/a.txt", false)).toBe("/srv");
+    expect(remoteOpenFolder("/srv/dir", true, "/srv")).toBe("/srv/dir");
+    expect(remoteOpenHost("ssh:box", "devubt")).toBe("box");
+    expect(remoteOpenHost("local", " devubt ")).toBe("devubt");
+  });
+
+  it("persists the per-browser SSH host", () => {
+    const map = new Map<string, string>();
+    const storage: StorageLike = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+    expect(loadRemoteSshHost(storage)).toBe("");
+    saveRemoteSshHost(" devubt ", storage);
+    expect(loadRemoteSshHost(storage)).toBe("devubt");
+    saveRemoteSshHost("", storage);
+    expect(loadRemoteSshHost(storage)).toBe("");
   });
 });

@@ -41,13 +41,14 @@ const editors = new Map<EditorId, Launcher>([
   ["idea", { cli: "/bin/idea" }],
 ]);
 const sides = createSides({ targets: [{ id: "ssh:box", label: "SSH: box" }], spawn: () => sideProcess(), save: () => {} });
-const hub = createDaemon({ webRoot, token, roots: [dir("hub-root-")], projects: createProjects(), sides, openExternal: { run: hubRun, editors: () => editors } });
+const hub = createDaemon({ webRoot, token, roots: [dir("hub-root-")], projects: createProjects(), sides, hostnames: ["box.tail1234.ts.net"], openExternal: { run: hubRun, editors: () => editors } });
 await new Promise<void>((r) => hub.listen(0, "127.0.0.1", r));
 const { port } = hub.address() as AddressInfo;
 afterAll(() => void (hub.close(), sides.close()));
 
-async function client() {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX + token], { origin: `http://127.0.0.1:${port}` });
+async function client(host?: string) {
+  const headers = host ? { host, origin: `http://${host}` } : { origin: `http://127.0.0.1:${port}` };
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, TOKEN_PROTOCOL_PREFIX + token], { headers });
   const inbox: ServerMessage[] = [];
   ws.on("message", (d) => inbox.push(JSON.parse(String(d))));
   await new Promise((r) => ws.once("open", r));
@@ -98,6 +99,18 @@ describe("fs.openExternal on an SSH Side (Remote-SSH on the Hub machine)", () =>
     }
     hubRun.mockRejectedValueOnce(new Error("boom"));
     expect(await c.request({ type: "fs.openExternal", path: file, cwd: root, with: "code" })).toMatchObject({ type: "error", code: "open_failed", message: "boom" });
+    c.ws.close();
+  });
+
+  it("a Remote browser is refused with not_local; nothing runs on the Hub machine", async () => {
+    const c = await client("box.tail1234.ts.net");
+    await c.request({ type: "side.start", side: "ssh:box" });
+    await c.request({ type: "session.list" });
+    sides.claimCwd("ssh:box", root);
+    hubRun.mockClear();
+    expect(await c.request({ type: "fs.openExternal", path: file, cwd: root, with: "code" })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await c.request({ type: "machine.openExternal", side: "ssh:box", path: folder, with: "cursor" })).toMatchObject({ type: "error", code: "not_local" });
+    expect(hubRun).not.toHaveBeenCalled();
     c.ws.close();
   });
 });

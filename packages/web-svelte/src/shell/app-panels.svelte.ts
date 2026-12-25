@@ -2,14 +2,14 @@
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/protocol";
-import { LOCAL_SIDE } from "@agent-deck/protocol";
+import { isRemoteEditor, LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
 import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
-import { canOpenSide, isSshSide, type OpenExternal } from "@web/open-external-menu.ts";
+import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
 import { isStandalone, kindOf, refOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
@@ -283,10 +283,50 @@ export function createPanels(app: App): PanelsSlice {
     reveal("files");
   }
 
+  /** Opens a client-side editor URI (Remote browser); the daemon is not asked and starts nothing. */
+  const launchClientUri = (uri: string) => {
+    if (typeof document === "undefined") return;
+    const a = document.createElement("a");
+    a.href = uri;
+    a.rel = "noreferrer";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   const openExternal = $derived.by<OpenExternal | undefined>(() => {
+    // Android cannot launch a desktop editor (ADR 0032): no Open in app entries at all.
+    if (isAndroidBrowser()) return undefined;
+    // A Remote browser opens its own VS Code / Cursor via Remote-SSH; the daemon machine never starts an app for it.
+    if (!onDaemonMachine()) {
+      const open = (path: string, how: ExternalHow, side: string, isDir: boolean | undefined, root: string | undefined) => {
+        if (!isRemoteEditor(how)) {
+          app.ui.setToast(t("files.menu.openRemoteUnsupported"));
+          return;
+        }
+        const alias = remoteOpenHost(side, loadRemoteSshHost());
+        if (!alias) {
+          app.ui.setToast(t("files.menu.openRemoteNoHost"));
+          return;
+        }
+        // VS Code remote URIs open a folder (and its terminal): files open their project root or parent folder.
+        launchClientUri(remoteEditorUri(how, alias, remoteOpenFolder(path, isDir, root)));
+      };
+      return {
+        editors: REMOTE_EDITORS,
+        remoteBrowser: true,
+        canOpen: (cwd) => canOpenSide(app.conn.sideOf.sideOf(cwd)) && (app.conn.sideState.of(cwd)?.state ?? "ready") === "ready",
+        isLocal: () => false,
+        isRemote: () => true,
+        run: (path, how, cwd, opts) => open(path, how, app.conn.sideOf.sideOf(cwd), opts?.isDir, cwd),
+        runOnSide: (side, path, how, opts) => open(path, how, side, opts?.isDir, undefined),
+      };
+    }
     const appEditors = app.conn.appEditors;
     if (!appEditors) return undefined;
     const onError = (how: Parameters<OpenExternal["run"]>[1], e: { code?: string; message: string }) => {
+      if (e.code === "not_local") return app.ui.setToast(t("files.menu.openNotLocal"));
       const ed = appEditors.find((x) => x.id === how);
       app.ui.setToast(e.code === "open_failed" && ed ? t("files.menu.openFailed", { app: ed.label, reason: e.message }) : e.message);
     };

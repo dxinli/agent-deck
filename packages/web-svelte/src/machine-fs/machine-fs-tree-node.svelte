@@ -105,7 +105,7 @@
   const openExt = $derived(openExtRef.current);
   const appEntries = $derived(
     openExt && canOpen && canOpenSide(side)
-      ? externalEntries({ isDir: entry.kind === "dir", editors: openExt.editors, local: side === LOCAL_SIDE, remote: isSshSide(side), disabled: entry.kind === "special" || !!entry.outside || !!entry.loop })
+      ? externalEntries({ isDir: entry.kind === "dir", editors: openExt.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!openExt.remoteBrowser, disabled: entry.kind === "special" || !!entry.outside || !!entry.loop })
       : [],
   );
 </script>
@@ -169,7 +169,7 @@
     {#if appEntries.length}
       <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} data-testid="machine-fs-open-app-menu">
         {#each appEntries as x (x.id)}
-          <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
+          <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how, { isDir: entry.kind === "dir" })}>{x.label}</ContextMenuItem>
         {/each}
       </ContextMenuContent>
     {/if}

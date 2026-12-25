@@ -1,6 +1,7 @@
 // GH-612: "Reveal in file manager / Open in editor / Open with default app" entries of the file context menus, as data.
-import { editorLabel, isRemoteEditor, LOCAL_SIDE, type EditorId } from "@agent-deck/protocol";
+import { editorLabel, isRemoteEditor, LOCAL_SIDE, type EditorId, type RemoteEditorId } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
+import { dirName } from "./paths.ts";
 
 export type ExternalHow = "reveal" | "default" | EditorId | "custom";
 export type ExternalId = `ext:${ExternalHow}`;
@@ -11,25 +12,71 @@ export const customEditor = (e?: { command: string; name: string }): EditorInfo[
   const label = e ? editorLabel(e) : "";
   return e?.command.trim() && label ? [{ id: "custom", label }] : [];
 };
-/** `run` asks the daemon to open `path` (a session folder `cwd` holds it); `runOnSide` opens a Filesystem tab path on an explicit Side (`machine.openExternal`); absent from the context: the daemon is older (no editor list). */
+export type OpenExternalOptions = { isDir?: boolean };
+/** `run` asks the daemon to open `path` (a session folder `cwd` holds it), except on a Remote browser: there it opens the client's VS Code / Cursor via URI. `runOnSide` opens a Filesystem tab path on an explicit Side (`machine.openExternal` locally, URI remotely); absent from the context: no Open in app menu. */
 export type OpenExternal = {
   editors: EditorInfo[];
-  run: (path: string, how: ExternalHow, cwd: string) => void;
+  /** This browser is not on the daemon machine: only VS Code / Cursor via Remote-SSH, opened on the browser's device (ADR 0032). */
+  remoteBrowser?: boolean;
+  run: (path: string, how: ExternalHow, cwd: string, opts?: OpenExternalOptions) => void;
   /** Filesystem tab: opens `path` on `side` under that connection's machine policy (whole machine for a Host-local browser, else its roots). */
-  runOnSide: (side: string, path: string, how: ExternalHow) => void;
-  /** The session folder is on this machine, in a WSL side (the app starts there), or an SSH side (the Hub machine's editor over Remote-SSH); a Docker side cannot open it. */
+  runOnSide: (side: string, path: string, how: ExternalHow, opts?: OpenExternalOptions) => void;
+  /** The session folder is on this machine, in a WSL side (the app starts there), or an SSH side (Remote-SSH); a Docker side cannot open it. */
   canOpen: (cwd: string) => boolean;
   /** The folder is on this machine, not in a Side: only then the custom editor (a hub setting) is offered. */
   isLocal: (cwd: string) => boolean;
-  /** The folder is on an SSH side: only editors that open a remote workspace over SSH; no reveal, default app or custom editor. */
+  /** The folder is on an SSH side (or this is a Remote browser): only editors that open a remote workspace over SSH; no reveal, default app or custom editor. */
   isRemote: (cwd: string) => boolean;
 };
 /** The side id of a path: this machine, a WSL distro (its daemon starts the app on the same Windows desktop), or an SSH host (the Hub machine's editor opens it through Remote-SSH). */
 export const canOpenSide = (side: string) => side === LOCAL_SIDE || side.startsWith("wsl:") || side.startsWith("ssh:");
 export const isSshSide = (side: string) => side.startsWith("ssh:");
 
-/** The browser runs on the daemon machine (a LAN or Tailscale address of it counts as remote). Gates what the daemon also checks by peer address (editor command, MCP login), not opening an app. */
+/** The browser runs on the daemon machine (a LAN or Tailscale address of it counts as remote). Gates what the daemon also checks by peer address (editor command, MCP login). */
 export const onDaemonMachine = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+/** Android browsers have no desktop editor to launch from a URI: no Open in app entries at all. */
+export const isAndroidBrowser = (ua = typeof navigator === "undefined" ? "" : navigator.userAgent) => /Android/i.test(ua);
+
+/** The editors a Remote browser can launch on its own device through Remote-SSH. */
+export const REMOTE_EDITORS: EditorInfo[] = [
+  { id: "code", label: "VS Code" },
+  { id: "cursor", label: "Cursor" },
+];
+
+export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const SSH_HOST_KEY = "agent-deck.openInSshHost";
+/** The SSH host configured on this browser device for Remote-SSH (Settings › Files & Git › Open in app on this device). */
+export const loadRemoteSshHost = (s?: StorageLike): string => {
+  try {
+    return ((s ?? localStorage).getItem(SSH_HOST_KEY) ?? "").trim();
+  } catch {
+    return "";
+  }
+};
+export const saveRemoteSshHost = (host: string, s?: StorageLike): void => {
+  try {
+    const st = s ?? localStorage;
+    const v = host.trim();
+    if (v) st.setItem(SSH_HOST_KEY, v);
+    else st.removeItem(SSH_HOST_KEY);
+  } catch {
+    // Storage blocked: the host lasts until the page reloads.
+  }
+};
+
+/** The folder target for a remote open: folders as themselves; files open their project root when known, else their parent folder (VS Code remote URIs open a folder). */
+export const remoteOpenFolder = (path: string, isDir: boolean | undefined, root?: string): string => (isDir === false ? (root ?? dirName(path)) : path);
+/** SSH host alias for a remote open: an SSH Side's own alias (`ssh:<alias>`), else this browser's configured Hub host. */
+export const remoteOpenHost = (side: string, hubHost: string): string => (side.startsWith("ssh:") ? side.slice(4) : hubHost).trim();
+
+/** Browser URI that opens `path` on SSH host `alias` in the client's VS Code / Cursor via Remote-SSH. VS Code remote URIs open a folder; callers pass the folder to open (a file's project root). */
+export const remoteEditorUri = (editor: RemoteEditorId, host: string, path: string): string => {
+  const scheme = editor === "cursor" ? "cursor" : "vscode";
+  const p = path.startsWith("/") ? path : `/${path}`;
+  const encodedPath = p.split("/").map(encodeURIComponent).join("/");
+  return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(host.trim())}${encodedPath}`;
+};
 
 export const isExternalId = (id: string): id is ExternalId => id.startsWith("ext:");
 export const externalHow = (id: ExternalId) => id.slice(4) as ExternalHow;

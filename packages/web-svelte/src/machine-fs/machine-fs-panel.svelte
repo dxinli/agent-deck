@@ -158,7 +158,7 @@
   const appsOf = (entry: MachineEntry) => {
     const ext = openExt;
     if (!ext || !sideReady || !canOpenSide(side)) return [];
-    return externalEntries({ isDir: entry.kind === "dir", editors: ext.editors, local: side === LOCAL_SIDE, remote: isSshSide(side), disabled: entry.kind === "special" || !!entry.outside || !!entry.loop });
+    return externalEntries({ isDir: entry.kind === "dir", editors: ext.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!ext.remoteBrowser, disabled: entry.kind === "special" || !!entry.outside || !!entry.loop });
   };
 
   /** A path the standalone file tab must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
@@ -904,7 +904,7 @@
                   {#if apps.length}
                     <ContextMenuContent positionerClass="z-50" class={cn(POPUP, "max-w-[calc(100vw-2rem)]")} data-testid="machine-fs-open-app-menu">
                       {#each apps as x (x.id)}
-                        <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
+                        <ContextMenuItem class={ITEM} disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how, { isDir: entry.kind === "dir" })}>{x.label}</ContextMenuItem>
                       {/each}
                     </ContextMenuContent>
                   {/if}

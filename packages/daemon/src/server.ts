@@ -1313,6 +1313,7 @@ export function createDaemon(opts: {
     /** fs.openExternal / machine.openExternal of an SSH Side: the Side validates the target, the Hub machine's VS Code or Cursor opens it through Remote-SSH. */
     const sideRemoteApp = async (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
       const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message });
+      if (machineTrust !== true) return fail("not_local", "Open in app is only available from a browser on the daemon machine");
       if (!opts.openExternal) return fail("unknown_type", `${msg.type} is not available here`);
       const how = msg.with;
       if (!isOpenWith(how)) return fail("bad_request", `unknown with: ${String(how)}`);

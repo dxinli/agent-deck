@@ -682,7 +682,7 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(items[0]!.className).toContain("h-8");
   items[0]!.click();
   await settle();
-  expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code");
+  expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code", { isDir: false });
   expect(run).not.toHaveBeenCalled();
 
   // The tree node's menu uses the same popup styling.

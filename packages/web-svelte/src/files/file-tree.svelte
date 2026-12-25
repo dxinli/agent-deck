@@ -648,7 +648,7 @@
   const choose = (rel: string) => repos && setRepoChoice(repos.projectKey, rel);
   function runCommand(id: TreeMenuEntry["id"], target: TreeTarget) {
     const path = target.kind === "root" ? cwd : target.entry.path;
-    if (isExternalId(id)) return external?.run(path, externalHow(id), cwd);
+    if (isExternalId(id)) return external?.run(path, externalHow(id), cwd, { isDir: target.kind !== "file" });
     if (MOVES_FOCUS.has(id)) movedFocus = true;
     const entry = target.kind === "root" ? undefined : target.entry;
     switch (id) {
@@ -695,7 +695,7 @@
         return entry && onMention?.(dragEntries(entry.path, picked, visibleEntries));
       case "copyPath":
         onCopy?.(path, "path");
-        return void tipOpenInFileManager(!!external && !isSshSide(side), () => reopenMenu(rowEl(root, path), '[data-testid$="ext-menu-reveal"]'));
+        return void tipOpenInFileManager(!!external && !external.remoteBrowser && !isSshSide(side), () => reopenMenu(rowEl(root, path), '[data-testid$="ext-menu-reveal"]'));
       case "copyRel":
         return onCopy?.(relPath(path, cwd), "relative path");
       case "collapse":
@@ -770,7 +770,7 @@
 
   const clear = () => ((query = ""), (found = undefined));
   const coarse = "max-md:h-11 pointer-coarse:h-11";
-  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) }) : [], !canOpenSide(side)));
+  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!external.remoteBrowser }) : [], !canOpenSide(side)));
   const chain = <E extends Event>(ours: (e: E) => void, theirs: unknown) => (e: E) => {
     ours(e);
     if (!e.defaultPrevented && typeof theirs === "function") theirs(e);

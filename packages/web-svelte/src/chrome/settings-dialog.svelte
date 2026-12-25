@@ -15,7 +15,7 @@
   import type { Request } from "@web/client.ts";
   import { isImeKey } from "@web/ime.ts";
   import type { Key } from "@web/i18n.ts";
-  import { onDaemonMachine } from "@web/open-external-menu.ts";
+  import { isAndroidBrowser, onDaemonMachine } from "@web/open-external-menu.ts";
   import { gapReason } from "@web/cli-capabilities.ts";
   import { overridesOf } from "@web/project-settings.ts";
   import { loadGroup, storeGroup, takeLandOnGroup } from "@web/settings-group.ts";
@@ -35,6 +35,7 @@
   import JiraSection from "./jira-settings.svelte";
   import ListSetting from "./list-setting.svelte";
   import OpenAppSection from "./open-app-settings.svelte";
+  import RemoteOpenSection from "./remote-open-settings.svelte";
   import PerformanceSection from "./perf-settings.svelte";
   import AdvancedBlock from "./settings-advanced.svelte";
   import AddonsSection from "./settings-dialog-addons-section.svelte";
@@ -421,9 +422,14 @@
         {@render daemonSection(SECTIONS.repositories)}
         {@render daemonSection(SECTIONS.commitMessage, projectInstruction)}
         {@render daemonSection(SECTIONS.history)}
-        <!-- A daemon that lists editors (older ones and Sides have no `editor`); read-only for a browser not on the daemon machine. -->
-        {#if settings?.editor && daemon?.editors}
-          <OpenAppSection editor={settings.editor} readOnly={!onDaemonMachine()} {saving} {request} onResult={(r) => ((settings = r.settings), (daemon = r.daemon), (error = undefined))} onError={(m) => (error = m)} />
+        {#if !isAndroidBrowser()}
+          {#if !onDaemonMachine()}
+            <RemoteOpenSection />
+          {/if}
+          <!-- A daemon that lists editors (older ones and Sides have no `editor`); read-only for a browser not on the daemon machine. -->
+          {#if settings?.editor && daemon?.editors}
+            <OpenAppSection editor={settings.editor} readOnly={!onDaemonMachine()} {saving} {request} onResult={(r) => ((settings = r.settings), (daemon = r.daemon), (error = undefined))} onError={(m) => (error = m)} />
+          {/if}
         {/if}
       {:else if selected.id === "sides"}
         <SidesSection sides={sidesList} {request} onError={(m) => (error = m)} />

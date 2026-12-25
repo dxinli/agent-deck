@@ -1,6 +1,6 @@
 # ADR-0031：SSH Side 的文件在 Hub 机器的编辑器里经 Remote-SSH 打开
 
-- 状态：accepted（2026-12-25）
+- 状态：accepted（2026-12-25）；由 ADR-0032 修订（Hub 侧 Remote-SSH 打开只限 Host-local browser；Remote browser 在本机用 VS Code / Cursor）
 
 ## 背景
 

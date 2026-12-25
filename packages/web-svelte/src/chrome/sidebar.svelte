@@ -118,11 +118,11 @@
   const appsOf = (cwd: string) => {
     const ext = openExt;
     if (!ext || !ext.canOpen(cwd)) return [];
-    return externalEntries({ isDir: true, editors: ext.editors, local: ext.isLocal(cwd), remote: ext.isRemote(cwd) }).map((x) => ({
+    return externalEntries({ isDir: true, editors: ext.editors, local: ext.isLocal(cwd), remote: ext.isRemote(cwd) || !!ext.remoteBrowser }).map((x) => ({
       id: x.testId,
       label: x.label,
       disabled: x.disabled,
-      onSelect: () => ext.run(cwd, x.how, cwd),
+      onSelect: () => ext.run(cwd, x.how, cwd, { isDir: true }),
     }));
   };
   // Relative times and day groups move on without a list refresh.

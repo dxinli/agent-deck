@@ -1506,7 +1506,7 @@ it("right click on a row offers Open, Copy path and, in an app-capable browser, 
   await flush();
   expect(await menu()).toEqual(["row-open", "row-copyPath", "row-copyRel", "row-ext-menu-reveal", "row-ext-menu-code", "row-ext-menu-default"]);
   document.querySelector<HTMLElement>("[data-testid=row-ext-menu-code]")!.click(); await settle();
-  expect(run).toHaveBeenCalledWith("/p/a.ts", "code", "/p");
+  expect(run).toHaveBeenCalledWith("/p/a.ts", "code", "/p", { isDir: false });
 });
 
 // ---- GH-722: recommendation hooks ----
