@@ -48,17 +48,18 @@
   const cliLabel = (v: string) => (isCliName(v) ? t(`tui.cli.${v}` as Key) : v);
   const cliOptions = $derived(CLI_NAMES.map((value) => ({ value, label: cliLabel(value) })));
   const resolvedCli = $derived(isCliName(defaultCli) ? defaultCli : "claude");
+  const project = $derived(cwd ? projectOf(cwd, worktrees) : "");
   let chosenCli = $state<CliName>();
   const cli = $derived(chosenCli ?? resolvedCli);
-  let cliKey = untrack(() => `${cwd ?? ""}\0${resolvedCli}`);
+  // A worktree of the same Project is still the same new-session draft: only a Project or default change resets a manual pick.
+  let cliKey = untrack(() => `${project}\0${resolvedCli}`);
   $effect(() => {
-    const key = `${cwd ?? ""}\0${resolvedCli}`;
+    const key = `${project}\0${resolvedCli}`;
     if (key === cliKey) return;
     cliKey = key;
     chosenCli = undefined;
   });
 
-  const project = $derived(cwd ? projectOf(cwd, worktrees) : "");
   const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
   const NEW_WT = "\0worktree";
@@ -130,9 +131,8 @@
     wtSubmitted = true;
     namingWt = false;
     wtError = undefined;
-    const path = await onNewWorktree?.(project, branch || undefined);
-    // The new-session tab's inline Create starts the TUI Session in the new worktree, not in the old cwd.
-    if (path) await startTuiAt(path);
+    // Creating the worktree only selects it: the user starts the Session explicitly with Start.
+    await onNewWorktree?.(project, branch || undefined);
   }
   $effect(() => {
     const err = worktreeJob?.error;
@@ -157,23 +157,19 @@
   let tuiStarting = $state(false);
   let startButton = $state<HTMLButtonElement | null>(null);
   const canStartTui = $derived(!!cwd && connected && !creating && !tuiStarting && (!projectAllow || !cwd || projectAllow(cwd).ok));
-  async function startTuiAt(at: string | undefined) {
-    if (!at || tuiStarting || !connected || (projectAllow && !projectAllow(at).ok)) return;
+  async function startTui() {
+    if (!canStartTui || !cwd) return;
     tuiError = undefined;
     tuiStarting = true;
     try {
       const name = draftTitle?.trim() || undefined;
-      await onStart(at, { ...(name && { name }), cli });
+      await onStart(cwd, { ...(name && { name }), cli });
       namingSession = false;
     } catch (e) {
       tuiError = (e as Error).message;
     } finally {
       tuiStarting = false;
     }
-  }
-  async function startTui() {
-    if (!canStartTui) return;
-    await startTuiAt(cwd);
   }
   $effect(() => {
     void cwd;

@@ -209,15 +209,19 @@ describe("project and worktree pickers", () => {
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature/login-form");
   });
 
-  it("Create starts the TUI session in the new worktree once creation succeeds, keeping the session name", async () => {
+  it("Create selects the new worktree without starting, keeping the typed name and picked CLI for Start", async () => {
     const onStart = vi.fn(async () => {});
     const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feat-x");
-    const { byTestId } = await render({
-      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
+    const worktrees = { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] };
+    const { byTestId, rerender } = await render({
+      worktrees: worktrees as never,
       draftTitle: "Sprint notes",
       onNewWorktree,
       onStart,
     });
+    await act(async () => openSelect(byTestId("tui-launch-cli")!));
+    await act(async () => pickItem(byTestId("tui-launch-cli-pi")!));
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
     await act(async () => openSelect(byTestId("worktree-chip")!));
     await act(async () => pickItem(byTestId("new-worktree-item")!));
     const input = byTestId("new-worktree-name") as HTMLInputElement;
@@ -228,7 +232,19 @@ describe("project and worktree pickers", () => {
     await act(async () => byTestId("new-worktree-name-create")!.click());
     await settle();
     expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
-    expect(onStart).toHaveBeenCalledWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes", cli: "claude" });
+    expect(onStart).not.toHaveBeenCalled();
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
+    expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
+
+    await rerender({
+      cwd: "/p/a/.claude/worktrees/feat-x",
+      worktrees: { "/p/a": [...worktrees["/p/a"], { path: "/p/a/.claude/worktrees/feat-x", main: false, branch: "feat/x" }] } as never,
+    });
+    expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
+    expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes", cli: "pi" });
   });
 
   it("a failed worktree create does not start a TUI session", async () => {
