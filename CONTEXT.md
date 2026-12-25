@@ -251,6 +251,10 @@ _Avoid_: review panel
 **Editor state**:
 编辑器里的打开文件、光标/滚动位置与草稿状态。
 
+**Open in app**:
+让 Daemon 在它所在的机器上用外部应用打开文件或文件夹：在文件管理器里显示、用默认应用打开，或用编辑器打开；另一台机器（SSH Side）上的路径由 Hub 所在机器上的编辑器经 SSH 打开。菜单里显示为 "Open in <应用名>"。
+_Avoid_: external editor、外部编辑器（口语除外）；不要与 UI 里指应用内 Files 编辑器的 "Open in editor" 混用
+
 **File dialog**:
 打开/保存文件的对话框（按路径输入、最近项目、Side 选择）。
 

@@ -884,8 +884,8 @@ it("GH-555 rows are draggable and dragstart carries the entry type and the path"
   t.unmount();
 });
 
-it("GH-645 the open-in-app entries show for this machine and a WSL side, not for a Docker or SSH side", async () => {
-  const ext = { editors: [{ id: "code" as const, label: "VS Code" }], canOpen: () => true, isLocal: () => true, run: vi.fn() };
+it("GH-645 the open-in-app entries show for this machine and a WSL side, not for a Docker or SSH side (an SSH side: remote editors only)", async () => {
+  const ext = { editors: [{ id: "code" as const, label: "VS Code" }], canOpen: () => true, isLocal: () => true, isRemote: (cwd: string) => cwd.startsWith("ssh:"), run: vi.fn(), runOnSide: vi.fn() };
   const ids = async (side: string) => {
     const t = setup({ side });
     const render = () => act(async () => t.root.render(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: hx(FileTree, { client: { request: t.request } as never, cwd: "/p", side: side, onOpen: () => {}, onViewer: () => {} }) }));
@@ -897,7 +897,8 @@ it("GH-645 the open-in-app entries show for this machine and a WSL side, not for
     return found;
   };
   for (const side of ["local", "wsl:Ubuntu"]) expect(await ids(side)).toEqual(["ext-menu-reveal", "ext-menu-code", "ext-menu-default"]);
-  for (const side of ["docker:dev", "ssh:box"]) expect(await ids(side)).toEqual([]);
+  expect(await ids("ssh:box")).toEqual(["ext-menu-code"]);
+  expect(await ids("docker:dev")).toEqual([]);
 });
 
 // GH-707: multi-select and drag into the prompt box.

@@ -1,19 +1,22 @@
 // Area: the whole-machine Filesystem and HOME Terminal (`machine.*`; ADR 0015).
 // Per-connection state: the running machine grep / replace dry run, the replace write flag and the attached HOME
 // terminals; `close` stops the requests and detaches the terminals (the shells keep running).
+import { existsSync } from "node:fs";
+import { posix } from "node:path";
 import type { MachineTypes } from "./areas.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
-import { CHUNK_BYTES, LOCAL_SIDE, MAX_SEARCH_CHARS, MAX_TERMINAL_INPUT_BYTES, type FsGrepResult } from "@agent-deck/protocol";
+import { CHUNK_BYTES, LOCAL_SIDE, MAX_SEARCH_CHARS, MAX_TERMINAL_INPUT_BYTES, parseEditorCommand, type FsGrepResult, type MachineOpenExternalTargetResult } from "@agent-deck/protocol";
 import { copyEntry, createEntry, deleteEntry, duplicateFile, type FsOpsContext, readFileChunk, renameEntry, walkEntry, writeFileChunk, isFailure } from "./fs-ops.ts";
 import { dropShares } from "./git-share.ts";
 import { GREP_LIMITS, matcher } from "./grep.ts";
-import { machineGrep, machineInfo, machineList, machineRead, machineReplace, machineReplaceUndo, machineSearch, machineWrite, parseMachineGlobs, GrepError } from "./machine-fs.ts";
+import { machineGrep, machineInfo, machineList, machineRead, machineReplace, machineReplaceUndo, machineSearch, machineTarget, machineWrite, parseMachineGlobs, GrepError } from "./machine-fs.ts";
+import { findOnPath, isOpenWith, openTarget } from "./open-external.ts";
 import { createMachinePolicy } from "./machine-policy.ts";
 import { ReplaceError } from "./replace.ts";
 import { clearSearchCache as clearSearch } from "./search.ts";
 
-export type MachineAreaContext = Pick<DaemonContext, "machine" | "fsOps" | "localHistory" | "replaceUndo" | "terminals" | "tui">;
+export type MachineAreaContext = Pick<DaemonContext, "machine" | "fsOps" | "localHistory" | "replaceUndo" | "terminals" | "tui" | "appSettings"> & { opts: Pick<DaemonContext["opts"], "openExternal"> };
 
 const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 const isStringArray = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string");
@@ -25,7 +28,7 @@ const clearSearchCache = () => {
 };
 
 export function createMachineArea(ctx: MachineAreaContext, conn: Connection): Area<MachineTypes> {
-  const { machine, fsOps, localHistory, replaceUndo, terminals, tui } = ctx;
+  const { machine, fsOps, localHistory, replaceUndo, terminals, tui, appSettings, opts } = ctx;
   const policy = createMachinePolicy({ machineTrust: conn.machineTrust === true, machine });
   const ops: FsOpsContext = {
     ...fsOps,
@@ -161,6 +164,38 @@ export function createMachineArea(ctx: MachineAreaContext, conn: Connection): Ar
     const r = await duplicateFile(ops, msg.path);
     if (!isFailure(r)) clearSearchCache();
     replyResult(r, res);
+  };
+
+  /** Hub to Side only: resolves a `machine.openExternal` target under the connection's machine policy. */
+  const openExternalTarget = (msg: Msg<"machine.openExternalTarget">, res: Respond) => {
+    if (badString(msg.path)) return res.fail("bad_request", "path must be a string");
+    const r = machineTarget(ops, policy, msg.path);
+    if (isFailure(r)) return res.fail(r.code, r.message);
+    return res.reply({ path: r.path, isDir: r.isDir } satisfies MachineOpenExternalTargetResult);
+  };
+
+  const openExternal = async (msg: Msg<"machine.openExternal">, res: Respond) => {
+    if (!opts.openExternal) return res.fail("unknown_type", "machine.openExternal is not available here");
+    if (badString(msg.path)) return res.fail("bad_request", "path must be a string");
+    if (!isOpenWith(msg.with)) return res.fail("bad_request", `unknown with: ${String(msg.with)}`);
+    const r = machineTarget(ops, policy, msg.path);
+    if (isFailure(r)) return res.fail(r.code, r.message);
+    if (msg.with === "default" && r.isDir) return res.fail("bad_request", "a folder has no default app");
+    try {
+      const env = process.env;
+      await openTarget({
+        service: opts.openExternal,
+        platform: process.platform,
+        how: msg.with,
+        target: r.path,
+        root: r.isDir ? r.path : posix.dirname(r.path),
+        isDir: r.isDir,
+        ...(msg.with === "custom" && { custom: { argv: parseEditorCommand(appSettings.get().editor.command), find: (n: string) => findOnPath({ platform: process.platform, env, exists: existsSync }, n) } }),
+      });
+      return res.reply({});
+    } catch (err) {
+      return res.fail((err as { code?: string }).code === "editor_missing" ? "editor_missing" : "open_failed", (err as Error).message);
+    }
   };
 
   const search = (msg: Msg<"machine.search">, res: Respond) => {
@@ -335,6 +370,8 @@ export function createMachineArea(ctx: MachineAreaContext, conn: Connection): Ar
     "machine.writeChunk": writeChunk,
     "machine.delete": remove,
     "machine.duplicate": duplicate,
+    "machine.openExternal": openExternal,
+    "machine.openExternalTarget": openExternalTarget,
     "machine.search": search,
     "machine.grep": grep,
     "machine.replace": replace,

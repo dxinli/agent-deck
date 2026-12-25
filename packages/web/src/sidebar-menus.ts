@@ -51,6 +51,8 @@ export function groupEntries(o: {
   rename?: () => void;
   /** "Project settings…" (GH-894): the Project settings dialog of this project. A list (merged group): one item per Side project, "Project settings · <Side>…". */
   projectSettings?: (() => void) | { label: string; icon?: MenuIcon; onSelect: () => void }[];
+  /** The open-in-app section of the project / worktree folder (open-external-menu.ts): "Open in <app>". */
+  apps?: { id: string; label: string; title?: string; disabled?: boolean; onSelect: () => void }[];
   /** First lines of the menu, not items: the Sides and paths a merged row or group stands for. */
   info?: { label: string; icon?: MenuIcon }[];
   /** "Clean up…" (GH-377): the Clean up dialog scoped to this project. */
@@ -67,6 +69,10 @@ export function groupEntries(o: {
     const nw = o.newWorktree;
     const own = typeof nw === "function" ? [{ label: t("sidebar.menu.createWorktree"), onSelect: () => nw(false), icon: undefined }] : nw;
     own.forEach((x, i) => e.push({ kind: "item", id: `${p}create-worktree${own.length > 1 ? `-${i}` : ""}`, label: x.label, icon: x.icon, onSelect: x.onSelect }));
+  }
+  if (o.apps?.length) {
+    e.push({ kind: "sep" });
+    for (const a of o.apps) e.push({ kind: "item", id: `${p}${a.id}`, label: a.label, onSelect: a.onSelect, disabled: a.disabled });
   }
   if (o.copyPath) e.push({ kind: "sep" }, { kind: "item", id: `${p}copy-path`, label: t("sidebar.menu.copyPath"), onSelect: o.copyPath });
   if (o.rename) e.push(...(o.copyPath ? [] : [{ kind: "sep" as const }]), { kind: "item", id: `${p}rename`, label: t("sidebar.menu.rename"), onSelect: o.rename });

@@ -1374,6 +1374,8 @@ export function createRouter(opts: {
   media?: (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** artifact.preview of a side's session: the hub forwards it, issues its own URL for the side's page and streams the bytes (server.ts sidePage); `call` asks that side. Absent: refused with side_unsupported. */
   page?: (id: string, msg: ClientMessage, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
+  /** fs.openExternal / machine.openExternal of an SSH Side: validates the path on the Side and opens it in the Hub machine's editor (Remote-SSH); `call` asks that Side. Absent: refused with side_unsupported. */
+  remoteApp?: (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>) => Promise<ServerMessage>;
   /** The browser's list reply: a delta against the `since` version when the daemon holds it (server.ts listVersions, GH-767). Absent: the whole list. Only for a request with `since` (a string, empty for the first one). The lists the router asks of the sides and of the local daemon carry no `since`. */
   encodeList?: (result: ListLike & object, since: unknown) => object;
 }) {
@@ -1889,6 +1891,13 @@ export function createRouter(opts: {
         const { side: _side, ...rest } = msg;
         // `machine.*` handlers need the target Side: an explicit route injects the validated Side instead of stripping it.
         const body = route.by === "explicit" ? ({ ...rest, side: id } as ClientMessage) : (rest as ClientMessage);
+        if (msg.type === "machine.openExternal") {
+          if (kindOf(id) === "ssh") {
+            if (!opts.remoteApp) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
+            return send(await opts.remoteApp(id, body as Extract<ClientMessage, { type: "machine.openExternal" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
+          }
+          if (kindOf(id) !== "wsl") return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
+        }
         const onSide = "onSide" in route ? route.onSide : undefined;
         switch (onSide ?? "forward") {
           case "unsupported":
@@ -1899,10 +1908,14 @@ export function createRouter(opts: {
           case "page":
             if (!opts.page) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Preview is not available for sessions in ${kindName(id)}` });
             return send(await opts.page(id, body as ClientMessage, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
-          case "wslApp":
-            // GH-646: the custom editor command is the Hub's own setting; a Side has none.
+          case "openApp":
+            // The custom editor command is the Hub's own setting; a Side has none.
             if (kindOf(id) === "wsl" && msg.with !== "custom") {
               return forward(id, body as ClientMessage);
+            }
+            if (kindOf(id) === "ssh") {
+              if (!opts.remoteApp) return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
+              return send(await opts.remoteApp(id, body as Extract<ClientMessage, { type: "fs.openExternal" }>, (m) => sideCall(id, m, opts.mediaTimeoutMs ?? MEDIA_PIECE_TIMEOUT_MS)));
             }
             return send({ type: "error", reqId: msg.reqId, code: "side_unsupported", message: `Opening in an app is not available for files in ${kindName(id)}` });
           case "forward":

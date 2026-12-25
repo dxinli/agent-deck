@@ -27,6 +27,10 @@ export type SessionInfo = {
  */
 export type SessionListItem = SessionInfo & { title: string; lastActivity: number; transcript: boolean };
 export type FsEntry = { name: string; path: string; isDir: boolean };
+/** Reply of `fs.openExternalTarget`: the canonical target and the session root (both inside the roots), and whether the target is a folder. */
+export type FsOpenExternalTargetResult = { path: string; root: string; isDir: boolean };
+/** Reply of `machine.openExternalTarget`: the canonical target under the connection's machine policy, and whether it is a folder. */
+export type MachineOpenExternalTargetResult = { path: string; isDir: boolean };
 
 /** The machine facts of one Side (the Side daemon's own OS, user HOME and allowlisted roots). */
 export type MachinePlatform = "linux" | "darwin" | "win32" | "other";
@@ -181,8 +185,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `covered` (GH-158): the sessions this page shows in-app notification cards for (in-app on, page focused and visible); no push or desktop notification for them either. Absent otherwise; an empty array is a page with in-app on and no listed session.
    */
   | { type: "push.focus"; sessionId?: string; covered?: string[] }
-  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Any paired browser may ask; the app starts on the daemon machine. A Docker or SSH side's path: `side_unsupported`. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `editor_missing`, `open_failed`. */
+  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Any paired browser may ask; the app starts on the daemon machine. A WSL Side opens the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code or Cursor through Remote-SSH (`--remote ssh-remote+<alias>`; no reveal, default app, custom editor or other editors). A Docker Side: `side_unsupported`. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `editor_missing`, `open_failed`. */
   | { type: "fs.openExternal"; path: string; cwd: string; with: "reveal" | "default" | EditorId | "custom" }
+  /** Hub to Side only: resolves `fs.openExternal`'s target to its canonical path, session root and folder kind after the Side's roots check (for an SSH Side, whose editor runs on the Hub machine). Reply FsOpenExternalTargetResult; errors as `fs.openExternal` (without `open_failed`). */
+  | { type: "fs.openExternalTarget"; path: string; cwd: string }
   /** Text files only; `mtime` (ms) identifies the disk version. */
   | { type: "fs.read"; path: string }
   /** A file or folder outside the allowlisted roots (GH-1112). Without `grant`: what it is (`inside`: no grant needed; `granted`; `ask`: needs the user's confirm). With `grant` (files only): grants read-only access (`fs.read`, `fs.watch`) for the daemon's lifetime, to browsers on the daemon machine. Errors: `bad_request`, `path_not_allowed` (UNC or device path), `not_local` (browser not on the daemon machine, for any path outside the roots), `not_found`, `not_a_file`. Reply FsOutsideResult. */
@@ -244,7 +250,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "terminal.close"; terminalId: string }
   /**
    * Filesystem tab and HOME Terminal (ADR 0015): whole-machine for a Host-local browser, else the Side's roots only.
-   * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing.
+   * Every `machine.*` message names its Side explicitly (`side`) and never falls back to path routing; the Hub-to-Side
+   * resolvers (`machine.openExternalTarget`) are answered by the daemon that receives them.
    */
   | { type: "machine.info" }
   /** List one directory. `path: null` lists the top level (whole-machine `/`, or the synthetic Roots list remotely). */
@@ -260,6 +267,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.writeChunk"; path: string; offset: number; data: string; mode?: number }
   | { type: "machine.delete"; path: string; dryRun?: boolean }
   | { type: "machine.duplicate"; path: string }
+  /** Opens a file or folder in the Filesystem tab (machine policy: whole machine for a Host-local browser, else the Side's roots) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Local and WSL Sides open the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code or Cursor through Remote-SSH (`code`/`cursor` only); Docker: `side_unsupported`. Reply `{}`; errors as `fs.openExternal`. */
+  | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
+  /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
+  | { type: "machine.openExternalTarget"; path: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
   | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }
@@ -1238,6 +1249,9 @@ export type ClaudeAccountInfo = { id: string; name: string };
 export type CodexAccountInfo = { id: string; name: string };
 /** An editor the hub can open a path in. */
 export type EditorId = "code" | "cursor" | "idea";
+/** The editors whose CLI opens a remote path over SSH (Remote-SSH): the only ones an SSH Side offers. */
+export type RemoteEditorId = "code" | "cursor";
+export const isRemoteEditor = (w: unknown): w is RemoteEditorId => w === "code" || w === "cursor";
 export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** The saved Codex API key accounts, without keys. */ codexAccounts?: CodexAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */

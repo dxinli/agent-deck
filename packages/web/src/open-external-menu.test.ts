@@ -25,6 +25,18 @@ describe("externalEntries (GH-612)", () => {
     expect(isExternalId(e[1]!.id) && externalHow(e[1]!.id)).toBe("code");
     expect(isExternalId("copyPath")).toBe(false);
   });
+  it("SSH Side: only VS Code and Cursor, no reveal/default/custom; the title says Remote-SSH", () => {
+    const all = [...editors, { id: "cursor" as const, label: "Cursor" }, { id: "idea" as const, label: "IntelliJ IDEA" }, { id: "custom" as const, label: "My Editor" }];
+    const e = externalEntries({ isDir: false, editors: all, remote: true, platform: "mac" });
+    expect(e.map((x) => [x.id, x.label, x.testId])).toEqual([
+      ["ext:code", "Open in VS Code", "ext-menu-code"],
+      ["ext:cursor", "Open in Cursor", "ext-menu-cursor"],
+    ]);
+    expect(e.every((x) => /Remote-SSH/.test(x.title ?? ""))).toBe(true);
+    expect(externalEntries({ isDir: true, editors: all, remote: true, platform: "mac" }).map((x) => x.id)).toEqual(["ext:code", "ext:cursor"]);
+    expect(externalEntries({ isDir: false, editors: all, remote: true, disabled: true }).every((x) => x.disabled)).toBe(true);
+    expect(externalEntries({ isDir: false, editors: [{ id: "idea", label: "IntelliJ IDEA" }, { id: "custom", label: "X" }], remote: true })).toEqual([]);
+  });
 });
 
 describe("treeMenuSections with the section", () => {
@@ -39,8 +51,8 @@ describe("treeMenuSections with the section", () => {
 });
 
 describe("canOpenSide", () => {
-  it("this machine and WSL sides only", () => {
-    expect(["local", "wsl:Ubuntu"].map(canOpenSide)).toEqual([true, true]);
-    expect(["docker:dev", "ssh:box"].map(canOpenSide)).toEqual([false, false]);
+  it("this machine, WSL sides and SSH sides; not Docker", () => {
+    expect(["local", "wsl:Ubuntu", "ssh:box"].map(canOpenSide)).toEqual([true, true, true]);
+    expect(["docker:dev", "other"].map(canOpenSide)).toEqual([false, false]);
   });
 });

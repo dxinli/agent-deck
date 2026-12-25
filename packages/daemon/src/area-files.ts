@@ -5,7 +5,7 @@ import { closeSync, existsSync, fstatSync, ftruncateSync, statSync, unwatchFile,
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pageKeyOf, pageUrl, publishedKey } from "./artifact-preview.ts";
-import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type MediaReadResult } from "@agent-deck/protocol";
+import { CHUNK_BYTES, MAX_SEARCH_CHARS, parseEditorCommand, type FsEntry, type FsGrepResult, type FsOpenExternalTargetResult, type MediaReadResult } from "@agent-deck/protocol";
 import type { FilesTypes } from "./areas.ts";
 import type { DaemonContext, MediaRead } from "./daemon-context.ts";
 import type { Area, Connection, Handlers, Msg, Respond } from "./dispatch.ts";
@@ -16,7 +16,7 @@ import { GitRequestError, gitRequest, read as gitRead } from "./git-request.ts";
 import { findInFiles, GREP_LIMITS, GrepError, matcher, parseGlobs } from "./grep.ts";
 import { HistoryError } from "./local-history.ts";
 import { MEDIA_BLOB_CACHE_MAX, MEDIA_BLOB_MAX, MEDIA_CHUNK, mediaType } from "./media.ts";
-import { customCommand, EDITORS, findOnPath, isOpenWith, openCommand } from "./open-external.ts";
+import { findOnPath, isOpenWith, openTarget } from "./open-external.ts";
 import { replaceInFiles, ReplaceError, undoReplace } from "./replace.ts";
 import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
 import { dropShares } from "./git-share.ts";
@@ -316,32 +316,45 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     return r.reply({ url: pageUrl(nonce, key, c.mtime), size: c.size, mtime: c.mtime, ...(!rel && { outside: true }), ...(conn.fromHub && { assets: dir ? 1 : 0 }) });
   };
 
+  const str = (v: unknown) => typeof v === "string" && v !== "" && v.length <= 4096 && !v.includes("\0");
+  /** The canonical target and session root of an open request, after the roots check. */
+  const openPath = (msg: { path: unknown; cwd: unknown }): { target: string; root: string } | { code: string; message: string } => {
+    if (!str(msg.path) || !str(msg.cwd)) return { code: "bad_request", message: "path and cwd must be strings of at most 4096 characters" };
+    const root = allowed(msg.cwd);
+    if (!root) return { code: "cwd_not_allowed", message: `outside the allowlisted roots: ${String(msg.cwd)}` };
+    const target = allowed(msg.path);
+    if (!target) return missingInRoots(msg.path) ? { code: "not_found", message: `no such file: ${msg.path}` } : { code: "path_not_allowed", message: `outside the allowlisted roots: ${String(msg.path)}` };
+    return { target, root };
+  };
   const openExternal = async (msg: Msg<"fs.openExternal">, r: Respond) => {
     if (!opts.openExternal) return r.fail("unknown_type", "fs.openExternal is not available here");
     if (!isOpenWith(msg.with)) return r.fail("bad_request", `unknown with: ${String(msg.with)}`);
-    const root = allowed(msg.cwd);
-    if (!root) return r.fail("cwd_not_allowed", `outside the allowlisted roots: ${String(msg.cwd)}`);
-    const target = allowed(msg.path);
-    if (!target) return missingInRoots(msg.path) ? r.fail("not_found", `no such file: ${msg.path}`) : r.fail("path_not_allowed", `outside the allowlisted roots: ${String(msg.path)}`);
+    const p = openPath(msg);
+    if ("code" in p) return r.fail(p.code, p.message);
     try {
-      const isDir = statSync(target).isDirectory();
+      const isDir = statSync(p.target).isDirectory();
       if (msg.with === "default" && isDir) return r.fail("bad_request", "a folder has no default app");
-      if (msg.with === "custom") {
-        // From the hub's own settings, never from the message.
-        const argv = parseEditorCommand(appSettings.get().editor.command);
-        const env = process.env;
-        try {
-          await opts.openExternal.run(customCommand(argv, target, root, isDir, process.platform, (n) => findOnPath({ platform: process.platform, env, exists: existsSync }, n)));
-        } catch (err) {
-          return r.fail((err as { code?: string }).code === "editor_missing" ? "editor_missing" : "open_failed", (err as Error).message);
-        }
-        return r.reply({});
-      }
-      const launcher = msg.with === "reveal" || msg.with === "default" ? undefined : opts.openExternal.editors().get(msg.with);
-      if (msg.with !== "reveal" && msg.with !== "default" && !launcher) return r.fail("editor_missing", `${EDITORS[msg.with].label} is not installed`);
-      const wslPath = msg.with === "reveal" || msg.with === "default" ? await opts.openExternal.winPath?.(target) : undefined;
-      await opts.openExternal.run(openCommand(process.platform, msg.with, target, root, isDir, launcher, wslPath));
+      const env = process.env;
+      await openTarget({
+        service: opts.openExternal,
+        platform: process.platform,
+        how: msg.with,
+        target: p.target,
+        root: p.root,
+        isDir,
+        ...(msg.with === "custom" && { custom: { argv: parseEditorCommand(appSettings.get().editor.command), find: (n: string) => findOnPath({ platform: process.platform, env, exists: existsSync }, n) } }),
+      });
       return r.reply({});
+    } catch (err) {
+      return r.fail((err as { code?: string }).code === "editor_missing" ? "editor_missing" : "open_failed", (err as Error).message);
+    }
+  };
+  /** Hub to Side only: resolves an `fs.openExternal` target for an SSH Side (its editor runs on the Hub machine). */
+  const openExternalTarget = (msg: Msg<"fs.openExternalTarget">, r: Respond) => {
+    const p = openPath(msg);
+    if ("code" in p) return r.fail(p.code, p.message);
+    try {
+      return r.reply({ path: p.target, root: p.root, isDir: statSync(p.target).isDirectory() } satisfies FsOpenExternalTargetResult);
     } catch (err) {
       return r.fail("open_failed", (err as Error).message);
     }
@@ -473,6 +486,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     "fs.media": fsMedia,
     "fs.htmlPreview": htmlPreview,
     "fs.openExternal": openExternal,
+    "fs.openExternalTarget": openExternalTarget,
     "fs.write": write,
     "history.list": historyRequest,
     "history.read": historyRequest,

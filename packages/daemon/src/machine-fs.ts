@@ -250,6 +250,29 @@ export function machineRead(ops: FsOpsContext, policy: MachinePolicy, path: stri
   }
 }
 
+/** The canonical file or folder of a machine view path (its top `/` or roots included), for opening it in an app. Special entries are refused. */
+export function machineTarget(ops: FsOpsContext, policy: MachinePolicy, path: string): FsOpResult<{ path: string; isDir: boolean }> {
+  if (typeof path !== "string" || path === "") return fail("path_not_allowed", `outside the permitted files: ${String(path)}`);
+  if (!posix.isAbsolute(path)) return fail("path_not_allowed", `outside the permitted files: ${path}`);
+  const top = topLevel(policy, posix.normalize(path));
+  let target: string;
+  if (top !== undefined) target = top;
+  else {
+    const r = openTarget(ops, path, false);
+    if (isFailure(r)) return r;
+    target = r.target;
+  }
+  let st;
+  try {
+    st = statSync(target);
+  } catch (err) {
+    return fsFailure(err, target);
+  }
+  const isDir = st.isDirectory();
+  if (!isDir && !st.isFile()) return fail("not_a_file", `not a file or folder: ${target}`);
+  return { path: target, isDir };
+}
+
 /** Existing file only. Validates the open fd and the base mtime before truncating; Local history only inside the Side's roots. */
 export function machineWrite(
   ops: FsOpsContext,

@@ -3,7 +3,7 @@
 import type { ClientMessage } from "@agent-deck/protocol";
 
 /** What the router does when the destination is a Side (the Hub's own daemon always runs the message as is). */
-export type OnSide = "forward" | "unsupported" | "media" | "page" | "wslApp";
+export type OnSide = "forward" | "unsupported" | "media" | "page" | "openApp";
 
 /**
  * `by` = how the destination is found; each class reads only its own field(s):
@@ -34,8 +34,8 @@ const PATH: Route = { by: "path" };
 const PATH_PAGE: Route = { by: "path", onSide: "page" };
 /** `fs.media`: a file on a Side is proxied in pieces (`opts.media`). */
 const PATH_MEDIA: Route = { by: "path", onSide: "media" };
-/** `fs.openExternal`: only a WSL Side on this machine opens a file in an app; the custom editor command is the Hub's own. */
-const PATH_WSL_APP: Route = { by: "path", onSide: "wslApp" };
+/** `fs.openExternal`: a WSL Side opens the app there; an SSH Side is validated there and opened by the Hub machine's editor (Remote-SSH); the custom editor command is the Hub's own. */
+const PATH_OPEN_APP: Route = { by: "path", onSide: "openApp" };
 const TERMINAL: Route = { by: "terminal" };
 const NAMED: Route = { by: "named" };
 /** Whole-machine Filesystem / HOME Terminal (ADR 0015): `side` is required and must name the local daemon or an existing, ready Side; never inferred, never implicitly started. */
@@ -80,7 +80,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "push.key": HUB,
   "push.subscribe": HUB,
   "push.focus": FAN_OUT,
-  "fs.openExternal": PATH_WSL_APP,
+  "fs.openExternal": PATH_OPEN_APP,
+  "fs.openExternalTarget": HUB,
   "fs.read": PATH,
   "fs.outside": HUB,
   "fs.media": PATH_MEDIA,
@@ -128,6 +129,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.writeChunk": EXPLICIT,
   "machine.delete": EXPLICIT,
   "machine.duplicate": EXPLICIT,
+  "machine.openExternal": EXPLICIT,
+  "machine.openExternalTarget": HUB,
   "machine.search": EXPLICIT,
   "machine.grep": EXPLICIT,
   "machine.replace": EXPLICIT,

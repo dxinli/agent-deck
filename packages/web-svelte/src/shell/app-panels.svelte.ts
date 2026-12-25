@@ -9,7 +9,7 @@ import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_K
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
 import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
-import { canOpenSide, type OpenExternal } from "@web/open-external-menu.ts";
+import { canOpenSide, isSshSide, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
 import { isStandalone, kindOf, refOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
@@ -283,15 +283,17 @@ export function createPanels(app: App): PanelsSlice {
   const openExternal = $derived.by<OpenExternal | undefined>(() => {
     const appEditors = app.conn.appEditors;
     if (!appEditors) return undefined;
+    const onError = (how: Parameters<OpenExternal["run"]>[1], e: { code?: string; message: string }) => {
+      const ed = appEditors.find((x) => x.id === how);
+      app.ui.setToast(e.code === "open_failed" && ed ? t("files.menu.openFailed", { app: ed.label, reason: e.message }) : e.message);
+    };
     return {
       editors: appEditors,
-      canOpen: (cwd) => canOpenSide(app.conn.sideOf.sideOf(cwd)),
+      canOpen: (cwd) => canOpenSide(app.conn.sideOf.sideOf(cwd)) && (app.conn.sideState.of(cwd)?.state ?? "ready") === "ready",
       isLocal: (cwd) => app.conn.sideOf.sideOf(cwd) === LOCAL_SIDE,
-      run: (path, how, cwd) =>
-        void app.conn.client?.request({ type: "fs.openExternal", path, cwd, with: how }).catch((e: { code?: string; message: string }) => {
-          const ed = appEditors.find((x) => x.id === how);
-          app.ui.setToast(e.code === "open_failed" && ed ? t("files.menu.openFailed", { app: ed.label, reason: e.message }) : e.message);
-        }),
+      isRemote: (cwd) => isSshSide(app.conn.sideOf.sideOf(cwd)),
+      run: (path, how, cwd) => void app.conn.client?.request({ type: "fs.openExternal", path, cwd, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
+      runOnSide: (side, path, how) => void app.conn.client?.request({ type: "machine.openExternal", side, path, with: how }).catch((e: { code?: string; message: string }) => onError(how, e)),
     };
   });
 

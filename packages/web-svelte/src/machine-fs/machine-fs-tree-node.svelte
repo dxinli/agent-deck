@@ -4,13 +4,16 @@
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import LinkIcon from "@lucide/svelte/icons/link";
-  import type { MachineEntry, MachineInfoResult, MachineListResult } from "@agent-deck/protocol";
+  import { LOCAL_SIDE, type MachineEntry, type MachineInfoResult, type MachineListResult } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import type { Client } from "./machine-fs.types";
   import { cn } from "@web/lib/utils";
+  import { canOpenSide, externalEntries, isSshSide } from "@web/open-external-menu.ts";
   import FileIcon from "@/components/app/file-icon.svelte";
   import { Badge } from "@/components/ui/badge";
   import { Button } from "@/components/ui/button";
+  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+  import { OpenExternalContext } from "@/lib/context";
   import { t } from "@/lib/runes/i18n.svelte";
   import MachineFsTreeNode from "./machine-fs-tree-node.svelte";
   import { ft } from "./i18n";
@@ -27,13 +30,15 @@
     currentPath: string | null;
     protectedSet?: ReadonlySet<string>;
     info: MachineInfoResult;
+    /** Whether the Side is ready to open an app. */
+    canOpen?: boolean;
     onToggle: (path: string, open: boolean) => void;
     onNavigate: (path: string) => void;
     onOpen: (entry: MachineEntry) => void;
     onMounts: (paths: string[]) => void;
   };
 
-  let { client, side, entry, depth, topLevel = false, expanded, refreshKey, currentPath, protectedSet, info, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
+  let { client, side, entry, depth, topLevel = false, expanded, refreshKey, currentPath, protectedSet, info, canOpen = true, onToggle, onNavigate, onOpen, onMounts }: Props = $props();
 
   const canExpand = $derived(entry.kind === "dir" && entry.expandable && !(entry.mount && !topLevel));
   const isOpen = $derived(expanded.has(entry.path));
@@ -79,15 +84,26 @@
     else onOpen(entry);
   };
   const rowTitle = $derived(entry.kind === "special" ? ft("app.filesystem.special") : entry.name);
+  const openExtRef = OpenExternalContext.get();
+  const openExt = $derived(openExtRef.current);
+  const appEntries = $derived(
+    openExt && canOpen && canOpenSide(side)
+      ? externalEntries({ isDir: entry.kind === "dir", editors: openExt.editors, local: side === LOCAL_SIDE, remote: isSshSide(side), disabled: entry.kind === "special" || !!entry.outside || !!entry.loop })
+      : [],
+  );
 </script>
 
 <div class="min-w-0">
-  <div
-    class={cn("group flex min-h-7 items-center gap-1 rounded-md pr-1 text-sm hover:bg-muted/60", currentPath === entry.path && "bg-muted")}
-    style:padding-left={`${depth * 12 + 4}px`}
-    data-testid="machine-fs-tree-row"
-    data-path={entry.path}
-  >
+  <ContextMenu>
+    <ContextMenuTrigger>
+      {#snippet child({ props })}
+      <div
+        {...props}
+        class={cn("group flex min-h-7 items-center gap-1 rounded-md pr-1 text-sm hover:bg-muted/60", currentPath === entry.path && "bg-muted")}
+        style:padding-left={`${depth * 12 + 4}px`}
+        data-testid="machine-fs-tree-row"
+        data-path={entry.path}
+      >
     {#if canExpand}
       <button
         type="button"
@@ -139,7 +155,17 @@
     {#if entry.kind === "special"}
       <Badge variant="secondary" class="shrink-0 text-[10px]">{ft("app.filesystem.special")}</Badge>
     {/if}
-  </div>
+      </div>
+      {/snippet}
+    </ContextMenuTrigger>
+    {#if appEntries.length}
+      <ContextMenuContent positionerClass="z-50" class="max-w-[calc(100vw-2rem)]" data-testid="machine-fs-open-app-menu">
+        {#each appEntries as x (x.id)}
+          <ContextMenuItem class="text-sm" disabled={x.disabled} title={x.title} data-testid={`machine-fs-open-app-${x.testId}`} onclick={() => openExt?.runOnSide(side, entry.path, x.how)}>{x.label}</ContextMenuItem>
+        {/each}
+      </ContextMenuContent>
+    {/if}
+  </ContextMenu>
   {#if entry.kind === "link" && entry.target && !entry.outside}
     <div class="truncate text-[11px] text-muted-foreground" style:padding-left={`${depth * 12 + 34}px`}>{ft("app.filesystem.linkTarget", { target: entry.target })}</div>
   {/if}
@@ -159,6 +185,7 @@
           <MachineFsTreeNode
             {client}
             {side}
+            {canOpen}
             entry={child}
             depth={depth + 1}
             {expanded}

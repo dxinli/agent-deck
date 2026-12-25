@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SessionState, Worktree } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { loadSidebarView, saveSidebarView } from "@web/sessions.ts";
+import type { OpenExternal } from "@web/open-external-menu.ts";
 import Host from "./sidebar-host.svelte";
 import type SessionList from "./sidebar.svelte";
 
@@ -39,10 +40,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Over = Partial<ComponentProps<typeof SessionList>> & { unreadIds?: string[] };
+type Over = Partial<ComponentProps<typeof SessionList>> & { unreadIds?: string[]; openExternal?: OpenExternal };
 function render(over: Over = {}) {
   const fn = { onOpen: vi.fn(), onNew: vi.fn(), onRemove: vi.fn(), onNewWorktree: vi.fn(), onRemoveWorktree: vi.fn(), onOpenProject: vi.fn(), onAction: vi.fn(), onRenamed: vi.fn() };
-  const { unreadIds, ...rest } = over;
+  const { unreadIds, openExternal, ...rest } = over;
   const p = $state<ComponentProps<typeof SessionList>>({
     list: LIST,
     projects: ["/home/u/web", "/home/u/api"],
@@ -52,7 +53,7 @@ function render(over: Over = {}) {
     ...fn,
     ...rest,
   });
-  app = mount(Host, { target: document.body, props: { p } });
+  app = mount(Host, { target: document.body, props: { p, openExternal } });
   flushSync();
   const q = (sel: string) => document.querySelector<HTMLElement>(sel)!;
   const groups = () => [...document.querySelectorAll<HTMLElement>('[data-testid="session-group"]')];
@@ -145,6 +146,31 @@ describe("session list", () => {
     expect(rows()).toHaveLength(0);
     search("");
     expect(rows()).toHaveLength(2);
+  });
+
+  it("a project row's menu offers Open in <app>: only VS Code/Cursor on an SSH Side, no custom editor or reveal", () => {
+    const run = vi.fn();
+    const runOnSide = vi.fn();
+    const openExternal: OpenExternal = {
+      editors: [{ id: "code", label: "VS Code" }, { id: "cursor", label: "Cursor" }, { id: "idea", label: "IntelliJ IDEA" }, { id: "custom", label: "My Editor" }],
+      canOpen: (cwd) => cwd === "/home/u/remote",
+      isLocal: () => false,
+      isRemote: (cwd) => cwd === "/home/u/remote",
+      run,
+      runOnSide,
+    };
+    const { q, click } = render({ list: [item("r1", "/home/u/remote", "Remote work", 1)], projects: ["/home/u/remote"], openExternal });
+    q(`[data-cwd="/home/u/remote"] h3`).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    expect(menuItem("group-menu-ext-menu-code").textContent).toContain("Open in VS Code");
+    expect(menuItem("group-menu-ext-menu-cursor")).not.toBeNull();
+    expect(document.querySelector('[data-testid="group-menu-ext-menu-idea"]')).toBeNull();
+    expect(document.querySelector('[data-testid="group-menu-ext-menu-custom"]')).toBeNull();
+    expect(document.querySelector('[data-testid="group-menu-ext-menu-reveal"]')).toBeNull();
+    click(menuItem("group-menu-ext-menu-code"));
+    expect(run).toHaveBeenCalledWith("/home/u/remote", "code", "/home/u/remote");
+    expect(runOnSide).not.toHaveBeenCalled();
   });
 
   it("a known project with no sessions still has a group; its right-click menu's New session and Remove act on that project", () => {

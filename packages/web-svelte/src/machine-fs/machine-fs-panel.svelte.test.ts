@@ -4,7 +4,10 @@ import { createEditorStore } from "@web/editor-store.ts";
 import { translate } from "@web/i18n.ts";
 import { isPathInside } from "@web/machine-fs-model.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { OpenExternal } from "@web/open-external-menu.ts";
 import { click, q, render, settle, typeInto } from "@/git/dialogs-test-utils.svelte";
+import { OpenExternalContext } from "@/lib/context.ts";
+import { WithContext, act, constant, createRoot, h as hx } from "@/lib/test-root.svelte.ts";
 import MachineFsPanel from "./machine-fs-panel.svelte";
 import type { Client } from "./machine-fs.types";
 
@@ -517,4 +520,35 @@ it("9. Side selector: choosing another Side calls onSelectSide(id) and leaves th
   // The page keeps its own identity: no request switched to the other Side and the DOM still says local.
   expect(q("machine-fs")!.getAttribute("data-side")).toBe("local");
   expect(calls.every((m) => m.side === "local")).toBe(true);
+});
+
+it("10. context menu opens a Filesystem entry in an app on the explicit Side: an SSH Side shows only VS Code / Cursor", async () => {
+  const info = machineInfo({ side: "ssh:box", home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true, terminalUsable: true });
+  const listings = { "/": [dirEntry("/home"), dirEntry("/srv")], "/home/tester": [fileEntry("/home/tester/notes.txt")] };
+  const { client } = machineFake(serve(() => info, listings));
+  const run = vi.fn();
+  const runOnSide = vi.fn();
+  const ext: OpenExternal = {
+    editors: [{ id: "code", label: "VS Code" }, { id: "cursor", label: "Cursor" }, { id: "idea", label: "IntelliJ IDEA" }, { id: "custom", label: "My Editor" }],
+    canOpen: () => true,
+    isLocal: () => false,
+    isRemote: () => true,
+    run,
+    runOnSide,
+  };
+  const el = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(el);
+  await act(async () => root.render(WithContext, { setup: () => OpenExternalContext.set(constant(ext)), child: hx(MachineFsPanel, { side: "ssh:box", client, active: true }) }));
+  await settle();
+  const row = el.querySelector<HTMLElement>('[data-testid="machine-fs-row"][data-path="/home/tester/notes.txt"]')!;
+  expect(row).not.toBeNull();
+  await act(async () => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })));
+  await settle();
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((i) => i.dataset.testid)).toEqual(["machine-fs-open-app-ext-menu-code", "machine-fs-open-app-ext-menu-cursor"]);
+  items[0]!.click();
+  await settle();
+  expect(runOnSide).toHaveBeenCalledWith("ssh:box", "/home/tester/notes.txt", "code");
+  expect(run).not.toHaveBeenCalled();
+  root.unmount();
 });

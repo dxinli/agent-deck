@@ -144,6 +144,43 @@ describe("fs.openExternal in a WSL daemon (winPath)", () => {
   });
 });
 
+describe("filesystem tab open: fs.openExternalTarget and machine.openExternal", () => {
+  it("fs.openExternalTarget resolves the canonical path, root and folder kind; refuses outside the roots", async () => {
+    const req = await client(port);
+    const file = join(root, "a.txt");
+    expect(await req({ type: "fs.openExternalTarget", path: file, cwd: root })).toMatchObject({ type: "reply", result: { path: file, root, isDir: false } });
+    expect(await req({ type: "fs.openExternalTarget", path: join(root, "sub"), cwd: root })).toMatchObject({ type: "reply", result: { path: join(root, "sub"), root, isDir: true } });
+    expect(await req({ type: "fs.openExternalTarget", path: join(outside, "o.txt"), cwd: root })).toMatchObject({ type: "error", code: "path_not_allowed" });
+    expect(await req({ type: "fs.openExternalTarget", path: file, cwd: outside })).toMatchObject({ type: "error", code: "cwd_not_allowed" });
+    expect(await req({ type: "fs.openExternalTarget", path: 7, cwd: root })).toMatchObject({ type: "error", code: "bad_request" });
+  });
+  it("machine.openExternal: a Host-local browser opens files and folders anywhere (whole machine); a remote browser only inside the roots", async () => {
+    run.mockClear();
+    const req = await client(port);
+    const file = join(root, "a.txt");
+    expect(await req({ type: "machine.openExternal", side: "local", path: file, with: "code" })).toMatchObject({ type: "reply", result: {} });
+    expect(run.mock.calls.at(-1)![0]).toMatchObject({ cmd: "/bin/code", args: [root, file] });
+    const outsideFile = join(outside, "o.txt");
+    expect(await req({ type: "machine.openExternal", side: "local", path: outsideFile, with: "reveal" })).toMatchObject({ type: "reply", result: {} });
+    expect(await req({ type: "machine.openExternal", side: "local", path: join(root, "sub"), with: "code" })).toMatchObject({ type: "reply", result: {} });
+    expect(await req({ type: "machine.openExternal", side: "local", path: join(root, "sub"), with: "default" })).toMatchObject({ type: "error", code: "bad_request" });
+    run.mockClear();
+    const remote = await client(tailPort, "box.tail1234.ts.net");
+    expect(await remote({ type: "machine.openExternal", side: "local", path: outsideFile, with: "reveal" })).toMatchObject({ type: "error", code: "path_not_allowed" });
+    expect(run).not.toHaveBeenCalled();
+    expect(await remote({ type: "machine.openExternal", side: "local", path: file, with: "code" })).toMatchObject({ type: "reply", result: {} });
+    expect(run).toHaveBeenCalledOnce();
+  });
+  it("machine.openExternalTarget resolves under the connection's machine policy", async () => {
+    const req = await client(port);
+    const outsideFile = join(outside, "o.txt");
+    expect(await req({ type: "machine.openExternalTarget", side: "local", path: outsideFile })).toMatchObject({ type: "reply", result: { path: outsideFile, isDir: false } });
+    const remote = await client(tailPort, "box.tail1234.ts.net");
+    expect(await remote({ type: "machine.openExternalTarget", side: "local", path: outsideFile })).toMatchObject({ type: "error", code: "path_not_allowed" });
+    expect(await remote({ type: "machine.openExternalTarget", side: "local", path: join(root, "sub") })).toMatchObject({ type: "reply", result: { path: join(root, "sub"), isDir: true } });
+  });
+});
+
 describe("fs.outside from a browser that is not on the daemon machine (GH-1112)", () => {
   it("not_local before any file check, and a local grant is not readable from there", async () => {
     const local = await client(tailPort);
