@@ -286,7 +286,7 @@ describe("restart()", () => {
     expect(newSession[newSession.length - 1]).not.toContain("--session-id");
     // The record: same Session ID, the reconciled Claude Session ID, running, no tombstone fields. The old title goes
     // back to the folder name: it named the conversation the row just left, not the one it now resumes.
-    expect(s.rows()).toEqual([{ sessionId: ID, cli: "claude", cliSessionId: B, name: basename(ROOT), cwd: ROOT, createdAt: RECENT, state: "running" }]);
+    expect(s.rows()).toEqual([{ sessionId: ID, cli: "claude", cliSessionId: B, previousCliSessionIds: [A], name: basename(ROOT), cwd: ROOT, createdAt: RECENT, state: "running" }]);
     expect(s.rows()[0]!.state).toBe("running");
     expect(s.rows()[0]!.exitCode).toBeUndefined();
     expect(t.calls.some((c) => c.includes("pipe-pane") && c.includes("-o"))).toBe(true);

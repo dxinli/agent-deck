@@ -93,6 +93,19 @@ describe("CLI tag and legacy cliSessionId migration (GH-50)", () => {
   });
 });
 
+describe("previous conversations of a record", () => {
+  it("round-trips previousCliSessionIds: valid UUIDs only, deduplicated, never the current id", () => {
+    const NEXT = "12345678-1234-1234-1234-123456789abc";
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), previousCliSessionIds: [OTHER, OTHER, CLAUDE, "bad", 42, NEXT] }] })).toEqual({
+      version: 1,
+      sessions: [meta({ previousCliSessionIds: [OTHER, NEXT] })],
+    });
+    expect(metaOf({ ...meta(), previousCliSessionIds: [OTHER, OTHER, CLAUDE] })).toEqual(meta({ previousCliSessionIds: [OTHER] }));
+    expect(metaOf({ ...meta(), previousCliSessionIds: [CLAUDE] })).toEqual(meta());
+    expect(parseRegistry({ version: 1, sessions: [{ ...meta(), previousCliSessionIds: "bad" }] })).toEqual({ version: 1, sessions: [meta()] });
+  });
+});
+
 describe("the M3 user-title flag", () => {
   it("round-trips userTitle: true and drops any other value while keeping the row", () => {
     expect(parseRegistry({ version: 1, sessions: [{ ...meta(), userTitle: true }] })).toEqual({ version: 1, sessions: [meta({ userTitle: true })] });

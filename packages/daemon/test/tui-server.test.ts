@@ -67,6 +67,7 @@ const fake = () => {
       };
     },
     list: () => [row as unknown as TuiSessionRow, exitedRow() as unknown as TuiSessionRow],
+    conversationIds: () => new Set(),
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
     context: async (sessionId) =>

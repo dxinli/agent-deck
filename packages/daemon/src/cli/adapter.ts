@@ -338,6 +338,14 @@ export type CliAdapter = {
   transcript: CliTranscriptAdapter;
   /** Every conversation a live CLI process holds (for external conversation row states). */
   liveHolders(): Map<string, CliHolder>;
+  /** Optional manager binding (Pi): resolve the current CLI conversation of the TUI record a managed process belongs to,
+   *  by its stable TUI Session marker or its pane process id. Lets holder detection follow an in-process `/new` or
+   *  `/resume` even though the launch env marker still names the initial conversation. */
+  setTuiConversationLookup?(lookup: (o: { tuiSessionId?: string; pid: number }) => string | undefined): void;
+  /** Optional (Pi): the CLI conversation a managed process at `pid` was launched for, even when it later switched in
+   *  process. Reconcile records it as a previous conversation of the same TUI Session so its transcript is not listed as
+   *  a separate External row. */
+  launchedConversationOfPid?(pid: number): string | undefined;
   /** Locates the pasted image `n` of a conversation (validated file inside the CLI's private temp folder or the Session's
    *  uploads folder); `occurrence` (0-based) picks which `[Image #n]` marker of the conversation when the CLI reuses
    *  numbers across turns. `o` carries the Session's uploads folder for adapters that map markers to uploaded files. */

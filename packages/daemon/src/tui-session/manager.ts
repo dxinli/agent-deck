@@ -78,6 +78,9 @@ export type TuiRecord = {
   /** The CLI that owns this Session; fixed at creation. */
   cli: CliName;
   cliSessionId: string;
+  /** Earlier CLI conversations switched away from in-process (`/clear`, `/new`, `/fork`, `/resume`); their transcripts
+   *  stay on disk but are not listed as separate External rows. */
+  previousCliSessionIds?: string[];
   name: string;
   cwd: string;
   createdAt: number;
@@ -152,6 +155,8 @@ export type TuiManager = {
   terminal(id: string): { sessionId: string; write(data: string): "unknown_terminal" | "input_backlog" | "write_failed" | undefined; resize(cols: number, rows: number): void } | undefined;
   /** The protocol-export rows (Q6): every record, stopped ones included (exited maps to the idle row state). */
   list(): TuiSessionRow[];
+  /** Every CLI conversation owned by a TUI Session: current plus replaced conversations of each record. */
+  conversationIds(): Set<string>;
   /**
    * M2: one accepted hook payload, synchronously (no fs, no await: the CLI waits on the permission path). Returns
    * `not_found` for an unknown session and `unauthorized` for a bad token; any internal throw after the token check is
@@ -220,6 +225,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const registry = createRegistry({ file: `${o.stateDir}/tui-sessions.json`, now: o.now });
   const now = o.now ?? Date.now;
   const records = new Map<string, TuiRecord>();
+  for (const a of adapters.values()) {
+    a.setTuiConversationLookup?.(({ tuiSessionId, pid }) => {
+      if (tuiSessionId) return records.get(tuiSessionId)?.cliSessionId;
+      for (const r of records.values()) if (r.cli === a.id && r.panePid === pid) return r.cliSessionId;
+      return undefined;
+    });
+  }
   const broadcast = (m: ServerMessage) => o.broadcast?.(m);
   /** After close(): no async continuation (a drift tick, a reconcile in flight) may mutate records or save the registry. */
   let closed = false;
@@ -438,9 +450,22 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** Another record that already holds this Claude conversation, if any. A session's own transcript is its identity:
    *  adopting or resuming a sibling's id makes two rows show one history (and one title). An exited record still owns the
    *  conversation it would restart, so it counts too (deleting a session removes the record, which frees the id). */
+  const ownsConversation = (r: Pick<TuiRecord, "cliSessionId" | "previousCliSessionIds">, cliSessionId: string) =>
+    r.cliSessionId === cliSessionId || !!r.previousCliSessionIds?.includes(cliSessionId);
+
   const otherOwner = (cliSessionId: string, self: TuiRecord, cli: CliName = self.cli): TuiRecord | undefined => {
-    for (const other of records.values()) if (other !== self && other.cli === cli && other.cliSessionId === cliSessionId) return other;
+    for (const other of records.values()) if (other !== self && other.cli === cli && ownsConversation(other, cliSessionId)) return other;
     return undefined;
+  };
+
+  /** Remembers a CLI conversation this record switched away from: its transcript stays on disk but is hidden from the
+   *  External list while this record exists (one owner per conversation). */
+  const rememberConversation = (rec: TuiRecord, cliSessionId: string, next: string) => {
+    if (!cliSessionId || cliSessionId === next) return;
+    const previous = new Set(rec.previousCliSessionIds ?? []);
+    previous.add(cliSessionId);
+    previous.delete(next);
+    rec.previousCliSessionIds = [...previous];
   };
 
   /** Re-baselines late CLI Session ID discovery after a conversation switch: the old thread's rollout/lock files are still
@@ -457,6 +482,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  and resets a title taken from the old conversation back to the folder name (a user title survives). Returns
    *  whether a title was reset (the caller broadcasts `sessions.changed`). */
   const resetConversation = (rec: TuiRecord, cliSessionId: string): boolean => {
+    rememberConversation(rec, rec.cliSessionId, cliSessionId);
     rec.cliSessionId = cliSessionId;
     rec.transcriptPath = undefined;
     rec.transcriptStamp = undefined;
@@ -894,7 +920,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         return { code: "not_supported", message: a.capabilities.continueInTui.reason ?? `Continue in TUI is not available for ${a.id}` };
       }
       if (!a.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a CLI Session ID" };
-      if ([...records.values()].some((r) => r.cli === cliName && r.cliSessionId === resumeSessionId)) return { code: "session_owned", message: "another TUI Session owns that conversation" };
+      if ([...records.values()].some((r) => r.cli === cliName && ownsConversation(r, resumeSessionId))) return { code: "session_owned", message: "another TUI Session owns that conversation" };
       // Another CLI (a terminal `claude -r`, an SDK session, or an unidentifiable Pi process) drives it: two CLIs on one
       // transcript would corrupt it. Adapters with a conservative gate (Pi) use mayHoldAny; others use heldByAny.
       let held = false;
@@ -1325,9 +1351,15 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  the conversation it is really in, so no two rows show one history. A pane whose holder is missing or SDK-owned is
    *  left as is (a CLI that kept no holder, an SDK CLI in the same folder). */
   const syncConversationFromPane = async (rec: TuiRecord) => {
+    const a = adapterOf(rec.cli);
     const pid = await adapter.panePid(tmuxNameOf(rec.sessionId));
     if (pid !== undefined) rec.panePid = pid;
-    const holderOfPid = adapterOf(rec.cli).transcript.probe?.holderOfPid;
+    // A managed process launched for an earlier conversation of this record (before an in-process `/new`, `/resume`, or
+    // `/fork`) still carries that launch marker: keep it as a previous conversation so its transcript is not listed as an
+    // External row and drift/adoption never revive it while this record exists.
+    const launched = pid !== undefined ? a.launchedConversationOfPid?.(pid) : undefined;
+    if (launched && launched !== rec.cliSessionId) rememberConversation(rec, launched, rec.cliSessionId);
+    const holderOfPid = a.transcript.probe?.holderOfPid;
     if (!holderOfPid || pid === undefined) return;
     const holder = holderOfPid(pid);
     if (!holder || holder.sdk) return;
@@ -1461,6 +1493,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         }
         if (cur.runtime) continue;
         Object.assign(cur, { cli: m.cli, cliSessionId: m.cliSessionId, name: m.name, cwd: m.cwd, createdAt: m.createdAt, state: m.state, exited: m.state === "exited", restored: m.state === "running", userTitle: m.userTitle, ...(m.hookToken !== undefined && { hookToken: m.hookToken }) });
+        if (m.previousCliSessionIds?.length) {
+          const previous = new Set([...(cur.previousCliSessionIds ?? []), ...m.previousCliSessionIds]);
+          previous.delete(cur.cliSessionId);
+          if (previous.size) cur.previousCliSessionIds = [...previous];
+        }
         if (m.state === "exited") cur.live = { live: "idle" };
         if (m.exitCode !== undefined) cur.exitCode = m.exitCode;
         if (m.exitedAt !== undefined) cur.exitedAt = m.exitedAt;
@@ -1513,11 +1550,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   };
 
   /** The record of a persisted row: an exited one has no runtime, a running one is rebuilt by its plan. */
-  const restoreRecord = (m: { sessionId: string; cli: CliName; cliSessionId: string; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiRecord => {
+  const restoreRecord = (m: { sessionId: string; cli: CliName; cliSessionId: string; previousCliSessionIds?: string[]; name: string; cwd: string; createdAt: number; state: "running" | "exited"; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiRecord => {
+    const previous = (m.previousCliSessionIds ?? []).filter((id) => id !== m.cliSessionId);
     const rec: TuiRecord = {
       sessionId: m.sessionId,
       cli: m.cli,
       cliSessionId: m.cliSessionId,
+      ...(previous.length && { previousCliSessionIds: previous }),
       name: m.name,
       cwd: m.cwd,
       createdAt: m.createdAt,
@@ -1615,6 +1654,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (!id || id === rec.cliSessionId) continue;
       // A conversation another record already owns is never adopted: two rows would show one history (and one title).
       if (otherOwner(id, rec)) continue;
+      // A previous conversation of this same record is never pulled back by drift (a stale launch marker may still claim it).
+      if (rec.previousCliSessionIds?.includes(id)) continue;
       // Drift follows a `/clear` inside this pane: only once the pane's own conversation is no longer the one its CLI holds.
       // A sibling TUI Session's newer transcript is not this pane's conversation, even while it runs in the same folder.
       let held = false;
@@ -1792,6 +1833,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await ensureFifo(fifoPath(o.stateDir, sessionId));
         await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
         await adapter.setSessionOptions(tmuxName);
+        if (target.cliSessionId !== stored) rememberConversation(rec, stored, target.cliSessionId);
         rec.cliSessionId = target.cliSessionId;
         if (a.discover) rec.discoverSnapshot = a.discover.snapshot(rec.cwd);
         rec.state = "running";
@@ -2105,6 +2147,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     detachAll,
     terminal,
     list: () => [...records.values()].map(row),
+    conversationIds: () => {
+      const ids = new Set<string>();
+      for (const r of records.values()) {
+        ids.add(r.cliSessionId);
+        for (const id of r.previousCliSessionIds ?? []) ids.add(id);
+      }
+      return ids;
+    },
     hook,
     transcript: transcriptOf,
     context: contextOf,

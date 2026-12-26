@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV } from "../../src/cli/pi-holders.ts";
+import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, PI_HOLDER_TUI_SESSION_ENV } from "../../src/cli/pi-holders.ts";
 
 // The read-only Pi live-holder probe (GH-88): a fake /proc tree stands in for Linux procfs, so no test sees or spawns a
 // real `pi` process. The probe only reads comm/cmdline/cwd/environ files and never writes or locks anything.
@@ -55,7 +55,7 @@ describe("createProcPiHolderProbe", () => {
       comm: "pi",
       cmdline: ["pi", ""],
       cwd: "/projects/a",
-      env: { [PI_HOLDER_SESSION_ENV]: "11111111-1111-4111-8111-111111111111", PI_CODING_AGENT_DIR: "/tmp/agent" },
+      env: { [PI_HOLDER_SESSION_ENV]: "11111111-1111-4111-8111-111111111111", [PI_HOLDER_TUI_SESSION_ENV]: "22222222-2222-4222-8222-222222222222", PI_CODING_AGENT_DIR: "/tmp/agent" },
     });
     // A Pi process still starting before process.title = "pi": the node argv names the Pi CLI package.
     addProc(root, 101, {
@@ -79,7 +79,7 @@ describe("createProcPiHolderProbe", () => {
     expect(probe.snapshot()).toEqual({
       uncertain: false,
       processes: [
-        { pid: 100, cwd: "/projects/a", managedSessionId: "11111111-1111-4111-8111-111111111111" },
+        { pid: 100, cwd: "/projects/a", managedSessionId: "11111111-1111-4111-8111-111111111111", managedTuiSessionId: "22222222-2222-4222-8222-222222222222" },
         { pid: 101, cwd: "/projects/b" },
         { pid: 103, cwd: "/projects/c" },
       ],

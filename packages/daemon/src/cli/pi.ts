@@ -23,7 +23,7 @@ import {
   type PiTranscriptMeta,
 } from "../pi-transcript.ts";
 import { runBinary } from "./run-binary.ts";
-import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiHolderSnapshot } from "./pi-holders.ts";
+import { createProcPiHolderProbe, PI_HOLDER_SESSION_ENV, PI_HOLDER_TUI_SESSION_ENV, type PiHolderProbe, type PiHolderSnapshot, type PiLiveProcess } from "./pi-holders.ts";
 import { PI_IMAGE_MARKER_SESSIONS_FILE, createPiImageMarkerStore, findPiImage, reservePiImageMarker } from "./pi-images.ts";
 import {
   expirePiCard,
@@ -115,12 +115,15 @@ export const piStartCommand = ({
   cwd,
   bin,
   cliSessionId,
+  sessionId,
   resume,
   extensionFile,
 }: {
   cwd: string;
   bin: string;
   cliSessionId: string;
+  /** The TUI Session id (stable across in-process `/new`, `/resume`, `/fork`). */
+  sessionId?: string;
   resume?: string | boolean;
   /** The per-session hook extension passed with `--extension`. */
   extensionFile?: string;
@@ -129,7 +132,9 @@ export const piStartCommand = ({
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const ext = extensionFile ? `--extension ${quote(extensionFile)} ` : "";
   const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed ? `--session ${quote(target)}` : `--session-id ${quote(target)}`}`;
-  return loginShellCommand(script, [`export ${PI_HOLDER_SESSION_ENV}=${quote(target)}`]);
+  const env = [`export ${PI_HOLDER_SESSION_ENV}=${quote(target)}`];
+  if (sessionId) env.push(`export ${PI_HOLDER_TUI_SESSION_ENV}=${quote(sessionId)}`);
+  return loginShellCommand(script, env);
 };
 
 const readSessionSettingsSessionDir = (agentDir: string): string | undefined => {
@@ -169,6 +174,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const sessionDir = sessionDirOf(agentDir, env, o.sessionDir);
   const versionRun = o.versionRun ?? ((bin: string) => runBinary(bin, ["--version"]));
   const holderProbe = o.holderProbe ?? createProcPiHolderProbe({ procRoot: o.procRoot });
+  let tuiConversationLookup: ((o: { tuiSessionId?: string; pid: number }) => string | undefined) | undefined;
   const capabilities: CliCapabilities = {
     ...BASE_CAPABILITIES,
     continueInTui: holderProbe.supported ? { supported: true } : { supported: false, reason: PI_CONTINUE_GAP },
@@ -491,14 +497,28 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     }
   };
 
+  /** A managed Pi process carries at least one launch marker (the conversation it started for and/or its TUI Session). */
+  const isManaged = (p: PiLiveProcess) => !!(p.managedSessionId || p.managedTuiSessionId);
+  /** The CLI conversation a managed process really holds now: after an in-process `/new`, `/resume`, or `/fork` the
+   *  launch conversation marker is stale; resolve the TUI record's current conversation instead (legacy processes without
+   *  the stable TUI Session marker keep their conversation marker). */
+  const managedConversation = (p: PiLiveProcess): string | undefined => {
+    const current = tuiConversationLookup?.({ pid: p.pid, ...(p.managedTuiSessionId && { tuiSessionId: p.managedTuiSessionId }) });
+    return current ?? p.managedSessionId;
+  };
+
   /** Live holders for external row state: managed launches are exact; an unmarked user-terminal Pi process (or an
    *  unreadable process) makes every Pi conversation unprovable-free, so every external Pi row stays live/read-only. */
   const holders = (): Map<string, CliHolder> => {
     const map = new Map<string, CliHolder>();
     if (!holderProbe.supported) return map;
     const snap = scan();
-    for (const p of snap.processes) if (p.managedSessionId) map.set(p.managedSessionId, { sdk: false });
-    if (snap.uncertain || snap.processes.some((p) => !p.managedSessionId)) {
+    for (const p of snap.processes) {
+      if (!isManaged(p)) continue;
+      const id = managedConversation(p);
+      if (id) map.set(id, { sdk: false });
+    }
+    if (snap.uncertain || snap.processes.some((p) => !isManaged(p))) {
       for (const s of sessions()) map.set(s.id, { sdk: false });
     }
     return map;
@@ -509,8 +529,8 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   const heldExact = (cwd: string, id: string): boolean => {
     if (!holderProbe.supported) return false;
     const snap = scan();
-    if (snap.processes.some((p) => p.managedSessionId === id)) return true;
-    return snap.processes.some((p) => !p.managedSessionId && !!p.cwd && sameDir(p.cwd, cwd));
+    if (snap.processes.some((p) => isManaged(p) && managedConversation(p) === id)) return true;
+    return snap.processes.some((p) => !isManaged(p) && !!p.cwd && sameDir(p.cwd, cwd));
   };
 
   /** Fail-closed adoption gate: any unmarked terminal Pi process anywhere may have opened this conversation with hidden
@@ -520,8 +540,8 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     if (!holderProbe.supported) return true;
     const snap = scan();
     if (snap.uncertain) return true;
-    if (snap.processes.some((p) => p.managedSessionId === id)) return true;
-    return snap.processes.some((p) => !p.managedSessionId);
+    if (snap.processes.some((p) => isManaged(p) && managedConversation(p) === id)) return true;
+    return snap.processes.some((p) => !isManaged(p));
   };
 
   const probe: CliTranscriptProbe = {
@@ -611,9 +631,9 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     },
     isSessionId: (id: string) => PI_SESSION_ID_RE.test(id),
     newSessionId: () => randomUUID(),
-    launchCommand: ({ cwd, bin, cliSessionId, resume, hooks: installed }) => {
+    launchCommand: ({ cwd, bin, sessionId, cliSessionId, resume, hooks: installed }) => {
       const ext = installed?.ok ? installed.settingsFile : undefined;
-      return piStartCommand({ cwd, bin, cliSessionId, resume, ...(ext && { extensionFile: ext }) });
+      return piStartCommand({ cwd, bin, cliSessionId, sessionId, resume, ...(ext && { extensionFile: ext }) });
     },
     hooks,
     transcript: {
@@ -661,6 +681,10 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       },
     },
     liveHolders: () => holders(),
+    setTuiConversationLookup: (lookup) => {
+      tuiConversationLookup = lookup;
+    },
+    launchedConversationOfPid: (pid) => scan().processes.find((p) => p.pid === pid)?.managedSessionId,
     findImage: (_cwd, _cliSessionId, n, _occurrence, o) => (o?.uploadDir ? findPiImage(o.uploadDir, n) : undefined),
     attachImage: (path, o) => {
       const checked = inspectPromptImageFile(path, { label: "Pi" });

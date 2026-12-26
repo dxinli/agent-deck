@@ -10,7 +10,7 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 
 会话记录（`packages/daemon/src/tui-session/registry.ts`，存 `tui-sessions.json`）大致有：
 
-- `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork` 可能改变它）、`cwd`
+- `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork`、`/resume` 可能改变它）、`previousCliSessionIds`（同一 TUI Session 在进程内切换前用过的 CLI 会话 id，随记录持久化；旧 transcript 保留在磁盘，但不作为 External 行列出）、`cwd`
 - `state`：`running` | `needs_input` | `idle` | `exited`；`attached` 是单独的徽标（有浏览器连着）
 - `userTitle`（用户改的标题）、`hookToken`、`exit` 信息
 
@@ -44,7 +44,8 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 
 - **标题**：Claude 用 `custom-title` > `ai-title` > 旧 `summary` > 第一句用户 prompt > 文件夹名；Codex 用 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，退回第一句 prompt / 文件夹名；Pi 类似（第一条用户消息）。`last-prompt` 从不作标题。
 - **规范化为 Part**：`assistant_text`、`tool_call`、`permission_request` 等；`tool_call` 与 `tool_result` 按 `toolUseId` 合成 Tool card；subagent 在同一条 transcript 里渲染成 Subagent run 卡。
-- **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出。要接管时用 **Continue in TUI**：若没有 CLI 占着这个对话就收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。
+- **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出；已被某个 TUI Session 记录为当前或 `previousCliSessionIds` 的 CLI 会话不算 External（同一对话只出现在所属 TUI Session 行）。要接管时用 **Continue in TUI**：若没有 CLI 占着这个对话就收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。
+- **进程内会话切换**：`/clear`（Claude Code / Codex）、`/new`（Codex / Pi）、`/fork`、`/clone`、`/resume` 改变 `cliSessionId` 时（Pi 没有 `/clear`），旧 id 记入 `previousCliSessionIds`；旧 transcript 仍在磁盘（可在 CLI 内 `/resume`），但不会生成第二个 External 行，`otherOwner` / Continue in TUI 与 drift 都把它当作当前 TUI Session 的历史。Pi launch 命令同时导出 `PI_UI_CLI_SESSION_ID`（启动会话）与稳定的 `PI_UI_TUI_SESSION_ID`（TUI Session id）；holder 探测按记录当前的 `cliSessionId` 解析，旧进程没有稳定标记时按 pane pid 关联，reconcile 把启动会话标记归入 `previousCliSessionIds`。
 - 外部会话的 transcript 永不写入；TUI 的删除只杀 tmux，不动 transcript。
 
 ## Hooks（尽力而为的旁路）

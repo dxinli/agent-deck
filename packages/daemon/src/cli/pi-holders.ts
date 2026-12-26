@@ -13,6 +13,9 @@ import { join } from "node:path";
 
 /** The internal environment variable a agent-deck launch adds to its Pi process: the CLI conversation it was started for. */
 export const PI_HOLDER_SESSION_ENV = "PI_UI_CLI_SESSION_ID";
+/** The stable TUI Session id a agent-deck launch adds to its Pi process: unlike the launch conversation id, it does not
+ *  change when Pi switches conversations in-process (`/new`, `/resume`, `/fork`). */
+export const PI_HOLDER_TUI_SESSION_ENV = "PI_UI_TUI_SESSION_ID";
 
 /** One live Pi process the probe could inspect. */
 export type PiLiveProcess = {
@@ -21,6 +24,8 @@ export type PiLiveProcess = {
   cwd?: string;
   /** The CLI conversation id agent-deck launched this process for (`PI_UI_CLI_SESSION_ID`), when present. */
   managedSessionId?: string;
+  /** The stable TUI Session id agent-deck launched this process for (`PI_UI_TUI_SESSION_ID`), when present. */
+  managedTuiSessionId?: string;
 };
 
 /** One strictly read-only snapshot of the live Pi processes. */
@@ -129,14 +134,19 @@ export function createProcPiHolderProbe(o: ProcPiHolderProbeOptions = {}): PiHol
           uncertain = true;
         }
         let managedSessionId: string | undefined;
+        let managedTuiSessionId: string | undefined;
         if (envRaw) {
           for (const entry of envRaw.split("\0")) {
-            if (!entry.startsWith(`${PI_HOLDER_SESSION_ENV}=`)) continue;
-            const value = entry.slice(PI_HOLDER_SESSION_ENV.length + 1).trim();
-            if (value) managedSessionId = value;
+            if (entry.startsWith(`${PI_HOLDER_SESSION_ENV}=`)) {
+              const value = entry.slice(PI_HOLDER_SESSION_ENV.length + 1).trim();
+              if (value) managedSessionId = value;
+            } else if (entry.startsWith(`${PI_HOLDER_TUI_SESSION_ENV}=`)) {
+              const value = entry.slice(PI_HOLDER_TUI_SESSION_ENV.length + 1).trim();
+              if (value) managedTuiSessionId = value;
+            }
           }
         }
-        processes.push({ pid, ...(cwd && { cwd }), ...(managedSessionId && { managedSessionId }) });
+        processes.push({ pid, ...(cwd && { cwd }), ...(managedSessionId && { managedSessionId }), ...(managedTuiSessionId && { managedTuiSessionId }) });
       }
       processes.sort((a, b) => a.pid - b.pid);
       return { processes, uncertain };

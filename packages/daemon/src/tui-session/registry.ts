@@ -27,6 +27,9 @@ export type TuiMeta = {
   cli: CliName;
   /** The reconciled CLI Session ID (transcript reality, Q5), the `--resume` target of a restart. */
   cliSessionId: string;
+  /** Earlier CLI conversations this same TUI Session switched away from (`/clear`, `/new`, `/fork`, `/resume`): their
+   *  transcripts stay on disk but are not listed as separate External rows beside this row. */
+  previousCliSessionIds?: string[];
   name: string;
   cwd: string;
   /** Epoch ms; the anchor of the transcript probe's floor and of the 7-day prune. */
@@ -63,6 +66,11 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
   if (!isNum(r.createdAt)) return undefined;
   if (r.state !== "running" && r.state !== "exited") return undefined;
   const out: TuiMeta = { sessionId: r.sessionId, cli, cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
+  // Earlier conversations of this same record (additive, version stays 1): valid UUIDs only, never the current id.
+  if (Array.isArray(r.previousCliSessionIds)) {
+    const previous = [...new Set(r.previousCliSessionIds.filter((v): v is string => typeof v === "string" && UUID.test(v)))].filter((v) => v !== cliSessionId);
+    if (previous.length) out.previousCliSessionIds = previous;
+  }
   // An invalid token is dropped, the row kept (hooks regenerate on the next reconcile; the session is unaffected).
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;
   // M3: only the literal true marks a user title; any other value is dropped and the row kept.
@@ -76,8 +84,10 @@ const normalise = (raw: unknown): TuiMeta | undefined => {
 };
 
 /** The persisted fields of a record (runtime state — listeners, pollers, the ring — never reaches the file). */
-export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiMeta => {
+export const metaOf = (r: Pick<TuiMeta, "sessionId" | "cli" | "cliSessionId" | "name" | "cwd" | "createdAt" | "state"> & { previousCliSessionIds?: string[]; exitCode?: number; exitedAt?: number; hookToken?: string; userTitle?: true }): TuiMeta => {
   const out: TuiMeta = { sessionId: r.sessionId, cli: r.cli, cliSessionId: r.cliSessionId, name: r.name, cwd: r.cwd, createdAt: r.createdAt, state: r.state };
+  const previous = [...new Set(r.previousCliSessionIds ?? [])].filter((id) => UUID.test(id) && id !== r.cliSessionId);
+  if (previous.length) out.previousCliSessionIds = previous;
   if (r.exitCode !== undefined) out.exitCode = r.exitCode;
   if (r.exitedAt !== undefined) out.exitedAt = r.exitedAt;
   if (typeof r.hookToken === "string" && HOOK_TOKEN.test(r.hookToken)) out.hookToken = r.hookToken;

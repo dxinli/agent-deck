@@ -622,6 +622,7 @@ export function createDaemon(opts: {
   }
   async function sessionIds(): Promise<string[]> {
     const ids = new Set<string>();
+    for (const id of tui.conversationIds()) ids.add(id);
     for (const r of tui.list()) {
       ids.add(r.id);
       if (r.cliSessionId) ids.add(r.cliSessionId);
@@ -633,7 +634,11 @@ export function createDaemon(opts: {
     const tuiRows = tui.list();
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
-    const ownedByTui = new Set(tuiRows.flatMap((r) => [r.cliSessionId, r.id]));
+    const ownedByTui = tui.conversationIds();
+    for (const r of tuiRows) {
+      ownedByTui.add(r.cliSessionId);
+      ownedByTui.add(r.id);
+    }
     const holders = new Map<string, CliHolder>();
     for (const a of clis) for (const [id, h] of a.liveHolders()) if (!holders.has(id)) holders.set(id, h);
     const allowedCwd = new Map<string, string | undefined>();

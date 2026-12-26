@@ -18,6 +18,6 @@
 ## 后果
 
 - 标题不再因 Continue in TUI 或 `/clear` 被复制/冻结；同一对话在外部行、TUI 行与 Transcript 面板显示一致。
-- `/clear` 后旧对话保留为带自己标题的外部行（C5/I1）；显式 Rename 的用户标题仍跨 `/clear` 保留。
+- `/clear` 后旧 transcript 只读保留（可在 CLI 内 `/resume` 找回），但作为当前 TUI Session 的 `previousCliSessionIds` 不再单独列为 External 行（后续修订）；显式 Rename 的用户标题仍跨 `/clear` 保留。
 - 外部终端 `claude -r` 接管一个已退出 TUI 会话后，当前会话立即（最迟一个漂移周期）作为外部行出现在列表。
 - 测试：`transcript-reader` 覆盖来源区分/`last-prompt`；timeline 覆盖 metadata 标题；manager 覆盖 AI 标题采纳不冻结、`/clear` 重派生、旧记录修复与外部持有者释放。

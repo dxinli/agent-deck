@@ -291,6 +291,27 @@ describe("hook-driven state", () => {
     expect(s.broadcasts).toContainEqual({ type: "transcript.changed", sessionId: id });
   });
 
+  it("remembers a replaced conversation as previous and drift cannot pull it back", async () => {
+    // A stale holder may still report the old conversation as the newest held one; once the record switched to NEW,
+    // OLD belongs to its history and must not be adopted back or listed as an External row.
+    const probe: TranscriptProbe = {
+      newestFor: async () => OLD,
+      newestHeldFor: async () => OLD,
+      heldBy: async () => false,
+      heldByAny: async () => false,
+    };
+    const s = setup({ transcript: probe, driftMs: 25, mainOf: readJsonl });
+    const { id, token } = await created(s);
+    const initial = String(s.row()["cliSessionId"]);
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: OLD, source: "startup" }));
+    s.mgr.hook(id, token, payload("SessionStart", { session_id: NEW, source: "new" }));
+    expect(s.row()["cliSessionId"]).toBe(NEW);
+    expect(s.row()["previousCliSessionIds"]).toEqual([initial, OLD]);
+    expect([...s.mgr.conversationIds()].sort()).toEqual([initial, OLD, NEW].sort());
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.row()["cliSessionId"]).toBe(NEW);
+  });
+
   it("rejects a wrong token and an unknown session without touching state", async () => {
     const s = setup();
     const { id } = await created(s);

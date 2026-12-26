@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { createPiAdapter, meetsPiBaseline, piStartCommand } from "../../src/cli/pi.ts";
-import { PI_HOLDER_SESSION_ENV, type PiHolderProbe, type PiLiveProcess } from "../../src/cli/pi-holders.ts";
+import { PI_HOLDER_SESSION_ENV, PI_HOLDER_TUI_SESSION_ENV, type PiHolderProbe, type PiLiveProcess } from "../../src/cli/pi-holders.ts";
 import type { CliVersionRun } from "../../src/cli/adapter.ts";
 import { createTuiManager } from "../../src/tui-session/manager.ts";
 import type { TmuxRunner } from "../../src/tui-session/tmux.ts";
@@ -21,7 +21,7 @@ const MODELS_TABLE = [
   "mock      mock-1   200K     64K      yes       yes",
 ].join("\n") + "\n";
 
-type PiSetupOptions = CliContractSetup & { holderProbe?: PiHolderProbe; procRoot?: string };
+type PiSetupOptions = CliContractSetup & { holderProbe?: PiHolderProbe; procRoot?: string; tmuxSessions?: string[]; panePid?: number };
 type PiFixture = CliContractFixture & {
   uploadRoot: string;
   writes: string[];
@@ -48,8 +48,13 @@ const setup = (o: PiSetupOptions = {}): PiFixture => {
     tmuxCalls.push(argv);
     if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
     if (argv.includes("capture-pane")) return { status: 0, stdout: "", stderr: "" };
-    if (argv.includes("display-message")) return { status: 0, stdout: `120 36 0 0 ${cwd}\n`, stderr: "" };
-    if (argv.includes("list-sessions")) return { status: 0, stdout: "", stderr: "" };
+    if (argv.includes("display-message")) {
+      const tpl = argv[argv.length - 1] ?? "";
+      if (tpl === "#{pane_pid}") return { status: 0, stdout: `${o.panePid ?? 0}\n`, stderr: "" };
+      if (tpl.includes("pane_current_path")) return { status: 0, stdout: `0  ${cwd} pi\n`, stderr: "" };
+      return { status: 0, stdout: `120 36 0 0 ${cwd}\n`, stderr: "" };
+    }
+    if (argv.includes("list-sessions")) return { status: 0, stdout: (o.tmuxSessions ?? []).map((name) => `${name}\n`).join(""), stderr: "" };
     return { status: 0, stdout: "", stderr: "" };
   };
   const pty = { fd: 3, _socket: { destroyed: false }, onData: () => {}, onExit: () => {}, resize: () => {}, kill: () => {} };
@@ -376,6 +381,54 @@ describe("Pi adapter capabilities and launch", () => {
     expect(resumed).toContain(ID);
     expect(resumed).not.toContain("--session-id");
     expect(resumed).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
+    const TUI = "22222222-2222-4222-8222-222222222222";
+    const withRecord = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, sessionId: TUI });
+    expect(withRecord).toContain(`export ${PI_HOLDER_TUI_SESSION_ENV}='${TUI}'`);
+  });
+
+  it("a /new switch keeps the old conversation as previous and resolves the managed holder to the new conversation", async () => {
+    const f = setup();
+    try {
+      const created = await f.manager.create({ cwd: f.cwd, name: "switch" });
+      const session = (created as { session: { id: string; cliSessionId: string } }).session;
+      const first = session.cliSessionId;
+      const token = hookTokenOf(f, session.id);
+      const next = f.adapter.newSessionId();
+      const nextFile = await f.writeTranscript(next, "after new");
+      expect(
+        f.manager.hook(session.id, token, {
+          type: "session_start",
+          reason: "new",
+          sessionId: next,
+          sessionFile: nextFile.file,
+          cwd: f.cwd,
+        }),
+      ).toBe("ok");
+      expect(f.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(next);
+      expect(f.manager.conversationIds().has(first)).toBe(true);
+      expect(f.manager.conversationIds().has(next)).toBe(true);
+      const saved = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; previousCliSessionIds?: string[] }[] };
+      expect(saved.sessions.find((r) => r.sessionId === session.id)?.previousCliSessionIds).toEqual([first]);
+      expect(await f.manager.create({ cwd: f.cwd, name: "old", cli: "pi", resumeSessionId: first })).toMatchObject({ code: "session_owned" });
+
+      // The managed process still carries the launch conversation marker (first), but its stable TUI Session marker
+      // resolves to the record's current conversation (next): only next is held, and the old launch id is not revived.
+      f.setProcesses([{ pid: 4242, cwd: f.cwd, managedSessionId: first, managedTuiSessionId: session.id }]);
+      expect(f.adapter.liveHolders().get(next)).toBeDefined();
+      expect(f.adapter.liveHolders().get(first)).toBeUndefined();
+      const probe = f.adapter.transcript.probe!;
+      expect(await probe.heldByAny(f.cwd, next)).toBe(true);
+      expect(await probe.heldByAny(f.cwd, first)).toBe(false);
+      expect(f.adapter.launchedConversationOfPid?.(4242)).toBe(first);
+
+      // Legacy process without the stable TUI marker: the manager's pane-pid lookup resolves its current conversation too.
+      f.setProcesses([{ pid: 4242, cwd: f.cwd, managedSessionId: first }]);
+      f.adapter.setTuiConversationLookup?.(({ pid }) => (pid === 4242 ? next : undefined));
+      expect(f.adapter.liveHolders().get(next)).toBeDefined();
+      expect(f.adapter.liveHolders().get(first)).toBeUndefined();
+    } finally {
+      f.close();
+    }
   });
 
   it("enforces the 1.11.0 baseline and refuses older versions at preflight", async () => {
@@ -468,6 +521,33 @@ describe("Pi adapter capabilities and launch", () => {
       const after = statSync(file);
       expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
       expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("reconcile records a legacy managed process's launch conversation as previous and resolves the holder by pane pid", async () => {
+    const R = "33333333-3333-4333-8333-333333333333";
+    const f = setup({ tmuxSessions: [`adeck_${R}`], panePid: 4242 });
+    try {
+      const A = f.adapter.newSessionId();
+      const B = f.adapter.newSessionId();
+      f.writeTranscript(A, "old branch");
+      f.writeTranscript(B, "new branch");
+      writeFileSync(
+        join(f.stateDir, "tui-sessions.json"),
+        JSON.stringify({ version: 1, sessions: [{ sessionId: R, cli: "pi", cliSessionId: B, name: "legacy", cwd: f.cwd, createdAt: 1_000_000, state: "running" }] }),
+        { mode: 0o600 },
+      );
+      // A process launched before the stable TUI Session marker existed: only its launch conversation id is visible.
+      f.setProcesses([{ pid: 4242, cwd: f.cwd, managedSessionId: A }]);
+      await f.manager.start();
+      expect(f.manager.list().find((r) => r.id === R)?.cliSessionId).toBe(B);
+      expect(f.manager.conversationIds().has(A)).toBe(true);
+      const saved = JSON.parse(readFileSync(join(f.stateDir, "tui-sessions.json"), "utf8")) as { sessions: { sessionId: string; previousCliSessionIds?: string[] }[] };
+      expect(saved.sessions.find((r) => r.sessionId === R)?.previousCliSessionIds).toEqual([A]);
+      expect(f.adapter.liveHolders().get(B)).toBeDefined();
+      expect(f.adapter.liveHolders().get(A)).toBeUndefined();
     } finally {
       f.close();
     }
