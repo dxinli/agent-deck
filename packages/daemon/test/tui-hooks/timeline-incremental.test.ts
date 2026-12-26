@@ -178,4 +178,57 @@ describe("incremental transcript timeline", () => {
     expect(await reader.media(ref(file), "m1", 0)).toEqual({ mime: "image/png", base64: big });
     expect(await reader.media(ref(file), "t1:result", 1)).toEqual({ mime: "image/png", base64: tool });
   });
+
+  it("builds the full-session prompt index during the same scan and serves prefix deltas", async () => {
+    const file = write([
+      user("u1", null, "first question"),
+      assistant("a1", "u1", "first answer"),
+      user("u2", "a1", "<system-reminder>ignore me</system-reminder>\n\nsecond question"),
+      assistant("a2", "u2", "second answer"),
+      user("c1", "a2", "<command-name>/ship</command-name>"),
+    ]);
+    const reader = createTimelineReader({ incremental: true });
+    const first = await reader.prompts!(ref(file));
+    expect(first.reset).toBe(true);
+    expect(first.prompts).toEqual([
+      { id: "u1", question: "first question", answer: "first answer", images: 0 },
+      { id: "u2", question: "second question", answer: "second answer", images: 0 },
+    ]);
+    const page = await reader.page(ref(file));
+    expect(page.parts.some((p) => p.type === "user_text" && p.text.includes("system-reminder"))).toBe(false);
+    const cursor = { transcriptId: "id", epoch: first.epoch, count: first.prompts!.length, lastId: "u2" };
+    appendFileSync(file, line(user("u3", "c1", "third question")));
+    const delta = await reader.prompts!(ref(file), cursor);
+    expect(delta.reset).toBeUndefined();
+    expect(delta.updated?.map((p) => p.id)).toEqual(["u2"]);
+    expect(delta.added?.map((p) => p.id)).toEqual(["u3"]);
+    writeFileSync(file, line(user("n1", null, "new branch")));
+    const rewritten = await reader.prompts!(ref(file), { ...cursor, epoch: delta.epoch, count: 3, lastId: "u3" });
+    expect(rewritten.reset).toBe(true);
+    expect(rewritten.prompts?.map((p) => p.id)).toEqual(["n1"]);
+  });
+
+  it("pages from an old anchor and forward with the opaque newer cursor", async () => {
+    const rows: unknown[] = [];
+    let parent: string | null = null;
+    for (let i = 0; i < 1100; i++) {
+      rows.push(user(`u${i}`, parent, `question ${i}`));
+      rows.push(assistant(`a${i}`, `u${i}`, `answer ${i}`));
+      parent = `a${i}`;
+    }
+    const file = write(rows);
+    const reader = createTimelineReader({ incremental: true });
+    await reader.page(ref(file), { limit: 10 });
+    const first = await reader.page(ref(file), { anchor: "u0", limit: 4 });
+    expect(first.parts.map((p) => p.id)).toEqual(["u0", "m_a0:0", "u1", "m_a1:0"]);
+    expect(first.newer).toBeTruthy();
+    expect(first.older).toBeUndefined();
+    const next = await reader.page(ref(file), { after: first.newer, limit: 4 });
+    expect(next.parts.map((p) => p.id)).toEqual(["u2", "m_a2:0", "u3", "m_a3:0"]);
+    expect(next.newer).toBeTruthy();
+    const nearEnd = await reader.page(ref(file), { anchor: "u1099", limit: 10 });
+    expect(nearEnd.parts.map((p) => p.id)).toEqual(["u1099", "m_a1099:0"]);
+    expect(nearEnd.newer).toBeUndefined();
+    expect(nearEnd.older).toBe("u1099");
+  });
 });

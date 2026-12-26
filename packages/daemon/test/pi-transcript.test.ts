@@ -127,6 +127,63 @@ describe("Pi transcript reader", () => {
     expect(media).toEqual({ mime: "image/png", base64: PNG });
   });
 
+  it("reads an old anchored page straight from the recorded file offset (beyond the retained window)", async () => {
+    const lines = [
+      entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+      entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
+    ];
+    let parent = "m1";
+    for (let i = 0; i < 1100; i++) {
+      lines.push(
+        entry({ type: "message", id: `u${i}`, parentId: parent, message: { role: "user", content: `question ${i}`, timestamp: i } }),
+        entry({ type: "message", id: `a${i}`, parentId: `u${i}`, message: { role: "assistant", content: [{ type: "text", text: `answer ${i}` }], stopReason: "stop", timestamp: i + 1 } }),
+      );
+      parent = `a${i}`;
+    }
+    const file = tempFile(lines);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    await reader.page(ref, { limit: 10 });
+    const first = await reader.page(ref, { anchor: "u0", limit: 4 });
+    expect(first.parts.map((p) => p.id)).toEqual(["u0", "a0:t0", "u1", "a1:t0"]);
+    expect(first.newer).toBeTruthy();
+    expect(first.older).toBe("u0");
+    const next = await reader.page(ref, { after: first.newer, limit: 4 });
+    expect(next.parts.map((p) => p.id)).toEqual(["u2", "a2:t0", "u3", "a3:t0"]);
+  });
+
+  it("strips injected skill blocks from the user prompt and serves the prompt index and anchored pages", async () => {
+    const file = tempFile([
+      entry({ type: "session", version: 3, id: "sess-1", timestamp: "2026-12-22T00:00:00.000Z", cwd: "/work/app" }),
+      entry({ type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" }),
+      entry({
+        type: "message",
+        id: "u1",
+        parentId: "m1",
+        message: {
+          role: "user",
+          content: '<skill name="grill-with-docs" location="/x/SKILL.md">\nCall the Skill tool twice.\n</skill>\n\nReal question',
+          timestamp: 1,
+        },
+      }),
+      entry({ type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "Real answer" }], stopReason: "stop", timestamp: 2 } }),
+    ]);
+    const ref = { file, id: "sess-1", cwd: "/work/app" };
+    const reader = createPiTranscriptReader();
+    const page = await reader.page(ref);
+    expect(page.parts.find((p) => p.type === "user_text")).toMatchObject({ id: "u1", text: "Real question" });
+    const index = await reader.prompts!(ref);
+    expect(index.reset).toBe(true);
+    expect(index.prompts).toEqual([{ id: "u1", question: "Real question", answer: "Real answer", images: 0 }]);
+    const first = await reader.page(ref, { anchor: "u1", limit: 1 });
+    expect(first.parts.map((p) => p.id)).toEqual(["u1"]);
+    expect(first.newer).toBeTruthy();
+    expect(first.older).toBeUndefined();
+    const next = await reader.page(ref, { after: first.newer, limit: 2 });
+    expect(next.parts.map((p) => p.id)).toEqual(["a1:t0"]);
+    expect(next.newer).toBeUndefined();
+  });
+
   it("keeps a later pasted image in the transcript readable through the read-only media seam", async () => {
     const file = tempFile(sessionLines({ laterImage: true }));
     const original = readFileSync(file);

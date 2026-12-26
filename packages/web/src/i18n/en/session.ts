@@ -40,6 +40,7 @@ export default {
   "session.quote.label": "Quote in prompt",
   // virtual-timeline.tsx
   "session.timeline.loadingEarlier": "Loading earlier messages…",
+  "session.timeline.loadingNewer": "Loading newer messages…",
   "session.timeline.goToMessage": "Go to message: {text}",
   "session.timeline.jumpLatest": "Jump to latest",
   // permission.tsx

@@ -96,6 +96,53 @@ describe("Codex rollout reader", () => {
     expect(statOf(file)).toEqual(before);
   });
 
+  it("reads an old anchored page straight from the recorded file offset (beyond the retained window)", async () => {
+    const home = temp("codex-range-");
+    const day = join(home, DAY);
+    mkdirSync(day, { recursive: true });
+    const id = "99999999-9999-4999-8999-999999999999";
+    const file = join(day, `rollout-2026-12-18T12-00-00-${id}.jsonl`);
+    const rows: string[] = [];
+    let ordinal = 0;
+    for (let i = 0; i < 1100; i++) {
+      const user = `question ${i}`;
+      const answer = `answer ${i}`;
+      rows.push(JSON.stringify({ timestamp: "2026-12-18T12:00:00.000Z", ordinal: ordinal++, type: "response_item", payload: { type: "message", id: `msg_u${i}`, role: "user", content: [{ type: "input_text", text: user }] } }));
+      rows.push(JSON.stringify({ timestamp: "2026-12-18T12:00:00.001Z", ordinal: ordinal++, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: `item_u${i}`, content: [{ type: "input_text", text: user }] } } }));
+      rows.push(JSON.stringify({ timestamp: "2026-12-18T12:00:00.002Z", ordinal: ordinal++, type: "response_item", payload: { type: "message", id: `msg_a${i}`, role: "assistant", content: [{ type: "output_text", text: answer }] } }));
+    }
+    writeFileSync(file, rows.join("\n") + "\n");
+    const reader = adapterAt(home).transcript.reader!;
+    const ref = { file, id, cwd: CWD };
+    await reader.page(ref, { limit: 10 });
+    const first = await reader.page(ref, { anchor: "item_u0", limit: 4 });
+    expect(first.parts.map((p) => p.id)).toEqual(["item_u0", "msg_a0", "item_u1", "msg_a1"]);
+    expect(first.newer).toBeTruthy();
+    expect(first.older).toBe("item_u0");
+    const next = await reader.page(ref, { after: first.newer, limit: 4 });
+    expect(next.parts.map((p) => p.id)).toEqual(["item_u2", "msg_a2", "item_u3", "msg_a3"]);
+  });
+
+  it("serves the full-session prompt index and anchored forward pages", async () => {
+    const adapter = adapterAt(HOME);
+    const reader = adapter.transcript.reader!;
+    const ref = refOf(HOME, MULTI, "11-05-00");
+    const index = await reader.prompts!(ref);
+    expect(index.reset).toBe(true);
+    expect(index.prompts).toEqual([
+      { id: "item_u1", question: "say hi", answer: "hello", images: 0 },
+      { id: "item_u2", question: "hello again", answer: "second answer", images: 0 },
+    ]);
+    const first = await reader.page(ref, { anchor: "item_u1", limit: 2 });
+    expect(first.parts.map((p) => p.id)).toEqual(["item_u1", "msg_a1"]);
+    expect(first.newer).toBeTruthy();
+    expect(first.older).toBeUndefined();
+    const next = await reader.page(ref, { after: first.newer, limit: 2 });
+    expect(next.parts.map((p) => p.id)).toEqual(["item_u2", "msg_a2"]);
+    expect(next.newer).toBeUndefined();
+    await expect(reader.page(ref, { anchor: "nope" })).rejects.toMatchObject({ code: "bad_request" });
+  });
+
   it("pages by part id and rejects an invalid limit or unknown before", async () => {
     const adapter = adapterAt(HOME);
     const reader = adapter.transcript.reader!;

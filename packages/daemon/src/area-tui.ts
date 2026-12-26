@@ -74,8 +74,15 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     "tui.transcript": async (msg, r) => {
       const result = await tui.transcript(msg.sessionId, {
         ...(msg.before !== undefined && { before: msg.before }),
+        ...(msg.anchor !== undefined && { anchor: msg.anchor }),
+        ...(msg.after !== undefined && { after: msg.after }),
         ...(msg.limit !== undefined && { limit: msg.limit }),
       }, msg.cwd);
+      if ("code" in result) return r.fail(result.code, result.message);
+      return r.reply(result);
+    },
+    "tui.transcriptPrompts": async (msg, r) => {
+      const result = await tui.prompts(msg.sessionId, msg.known, msg.cwd);
       if ("code" in result) return r.fail(result.code, result.message);
       return r.reply(result);
     },

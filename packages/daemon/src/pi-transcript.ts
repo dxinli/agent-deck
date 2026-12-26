@@ -12,6 +12,7 @@ import {
   MEDIA_INLINE_MAX,
   omittedImage,
   parseOmitted,
+  stripInjectedBlocks,
   TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
@@ -21,9 +22,10 @@ import {
   type TuiTranscriptResult,
 } from "@agent-deck/protocol";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
-import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
+import { FILE_STOP, fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
 import { isObj } from "./pi-util.ts";
-import { PartWindow, TargetParts, windowPage, type Sink } from "./transcript-parts.ts";
+import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage, type Sink } from "./transcript-parts.ts";
+import { PromptIndex } from "./prompt-index.ts";
 import { compactMedia, dataUrlOf, trimPage } from "./transcript-media.ts";
 
 const TITLE_MAX = 80;
@@ -31,6 +33,8 @@ const TITLE_MAX = 80;
 export const PI_FIRST_PROMPT_MAX = 500;
 /** Transcript user text that is not a human prompt (a slash command, an injected block, an interrupt notice). */
 const NOT_PROMPT = /^(\/|<|\[Request interrupted)/;
+/** Blocks Pi injects into a user message (skills); the Transcript and Turn navigator show only the human prompt. */
+const INJECTED_BLOCKS = ["skill", "system-reminder"] as const;
 
 /** The derived title of a user prompt, or undefined when it is not a human prompt. */
 export function piTitleFromText(text: string): string | undefined {
@@ -194,9 +198,10 @@ class PiConverter {
     if (!isObj(msg)) return;
     const role = str(msg.role);
     if (role === "user") {
-      const { text, images } = userContent(msg.content, this.env);
+      const { text: raw, images } = userContent(msg.content, this.env);
+      const text = stripInjectedBlocks(raw, INJECTED_BLOCKS);
       if (!text && !images.length) return;
-      this.emit({ type: "user_text", id: entryId, text, images });
+      this.emit({ type: "user_text", id: entryId, text, images, ...(text && NOT_PROMPT.test(text) ? { command: true as const } : {}) });
       if (this.promptTitle === undefined) {
         const title = piTitleFromText(text);
         if (title !== undefined) this.promptTitle = title;
@@ -429,7 +434,7 @@ type LinearEntry = {
   fingerprint: Buffer;
   canAppend: boolean;
 };
-type Entry = { stamp: string; leaf?: string | null; branchKey?: string; window: PartWindow; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage; linear?: LinearEntry };
+type Entry = { stamp: string; leaf?: string | null; branchKey?: string; window: PartWindow; prompts: PromptIndex; sink: IndexedSink; promptTitle?: string; customTitle?: string; contextUsage?: ContextUsage; linear?: LinearEntry };
 
 /** An opaque key naming the branch a leaf hint selects; undefined when the reader follows the file's last entry. */
 const branchKeyOf = (leafOverride: string | null | undefined): string | undefined =>
@@ -476,6 +481,7 @@ async function convertBranch(file: string, sink: Sink, fullMedia: boolean, leafO
       const id = str(row.id);
       if (!id || !ids.has(id)) return;
       converter.addEntry(row);
+      if (sink.done?.()) return FILE_STOP;
     });
   } catch {
     // A truncated or partial file degrades to its complete lines.
@@ -494,9 +500,14 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   };
 
+  const emptyEntry = (): Entry => {
+    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    return { stamp: "", window: sink.window, prompts: sink.prompts, sink };
+  };
+
   const buildEntry = async (ref: CliTranscriptRef, stamp: string, leaf: string | null | undefined): Promise<Entry> => {
-    const window = new PartWindow();
-    const converter = new PiConverter(window, false);
+    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const converter = new PiConverter(sink, false);
     const titleConverter = leaf === undefined ? converter : new PiConverter({ add() {} }, false);
     const parents = new Map<string, string | undefined>();
     let lastId: string | undefined;
@@ -507,7 +518,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       st = await fh.stat();
     } catch {
       await fh?.close().catch(() => {});
-      return { stamp: "", window: new PartWindow() };
+      return emptyEntry();
     }
     try {
       // Pass 1: parent links and the leaf; the branch chains follow from them without reading the file again.
@@ -537,11 +548,14 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
           await streamJsonl(
             ref.file,
             0,
-            ({ row }) => {
+            ({ row, start }) => {
               if (!isObj(row)) return;
               const id = str(row.id);
               if (!id) return;
-              if (ids.has(id)) converter.addEntry(row);
+              if (ids.has(id)) {
+                sink.at?.(start);
+                converter.addEntry(row);
+              }
               if (titleConverter !== converter && titleIds.has(id)) titleConverter.addEntry(row);
             },
             { fh, stat: st },
@@ -567,7 +581,9 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         stamp,
         ...(leaf !== undefined && { leaf }),
         ...(branchKey !== undefined && { branchKey }),
-        window,
+        window: sink.window,
+        prompts: sink.prompts,
+        sink,
         ...(titleConverter.promptTitle !== undefined && { promptTitle: titleConverter.promptTitle }),
         ...(titleConverter.customTitle !== undefined && { customTitle: titleConverter.customTitle }),
         ...(contextUsage !== undefined && { contextUsage }),
@@ -642,10 +658,11 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
         await streamJsonl(
           ref.file,
           state.offset,
-          ({ row }) => {
+          ({ row, start }) => {
             if (!isObj(row)) return;
             const id = str(row.id);
             if (!id || !ids.has(id)) return;
+            entry.sink.at?.(start);
             state.converter.addEntry(row);
           },
           { fh, stat: st },
@@ -701,7 +718,7 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
       st = statSync(ref.file);
     } catch {
       cache.delete(ref.file);
-      return { stamp: "", window: new PartWindow() };
+      return emptyEntry();
     }
     const stamp = stampOf(st);
     const leaf = leafFor(ref, stamp);
@@ -737,20 +754,103 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
     return target.result();
   };
 
-  const page = async (ref: CliTranscriptRef, o: { before?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
+  type ForwardOpts = { wait?: { id: string; include: boolean }; limit: number; skip?: number };
+  type ForwardResult = { parts: Part[]; newer: boolean; firstId?: string; sawBefore: boolean };
+
+  const rangeForward = async (ref: CliTranscriptRef, offset: number, ids: Set<string>, o: ForwardOpts): Promise<ForwardResult | undefined> => {
+    const collector = new ForwardParts(o);
+    const converter = new PiConverter(collector, false);
+    try {
+      await streamJsonl(ref.file, offset, ({ row }) => {
+        if (!isObj(row)) return;
+        const id = str(row.id);
+        if (!id || !ids.has(id)) return;
+        converter.addEntry(row);
+        if (collector.done()) return FILE_STOP;
+      });
+    } catch {
+      return undefined;
+    }
+    const r = collector.result();
+    return r ? { ...r, firstId: collector.firstId, sawBefore: false } : undefined;
+  };
+
+  const fileForwardPage = async (ref: CliTranscriptRef, o: ForwardOpts): Promise<ForwardResult | undefined> => {
+    const collector = new ForwardParts(o);
+    try {
+      await convertBranch(ref.file, collector, false, leafFor(ref));
+    } catch {
+      return undefined;
+    }
+    const r = collector.result();
+    return r ? { ...r, sawBefore: collector.sawBeforeTarget } : undefined;
+  };
+
+  const page = async (ref: CliTranscriptRef, o: { before?: string; anchor?: string; after?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
     const limit = o.limit ?? TUI_TRANSCRIPT_PARTS;
     if (!Number.isInteger(limit) || limit < 1 || limit > TUI_TRANSCRIPT_PARTS_MAX) throw badRequest(`limit must be 1..${TUI_TRANSCRIPT_PARTS_MAX}`);
     if (o.before !== undefined && typeof o.before !== "string") throw badRequest("before must be a part id");
+    if (o.anchor !== undefined && typeof o.anchor !== "string") throw badRequest("anchor must be a part id");
+    if (o.after !== undefined && typeof o.after !== "string") throw badRequest("after must be a cursor");
+    if ([o.before, o.anchor, o.after].filter((v) => v !== undefined).length > 1) throw badRequest("only one of before, anchor, after");
     const entry = await load(ref);
     const title = titleOf(entry);
     const contextUsage = contextOfEntry(ref, entry);
-    const withTitle = (r: { parts: Part[]; older?: string }): TuiTranscriptResult => ({
+    const withTitle = (r: { parts: Part[]; older?: string; newer?: string }): TuiTranscriptResult => ({
       ...r,
       transcriptId: ref.id,
       ...(entry.branchKey !== undefined && { branchKey: entry.branchKey }),
       ...(title !== undefined ? { title } : {}),
       ...(contextUsage !== undefined && { contextUsage }),
     });
+    if (o.anchor !== undefined) {
+      const cached = windowForward(entry.window, { anchor: o.anchor }, limit);
+      if (cached) {
+        const parts = trimPage(cached.parts);
+        const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+        return withTitle({ parts, ...(cached.older !== undefined && { older: cached.older }), ...(newer !== undefined && { newer }) });
+      }
+      const anchor = entry.prompts.get(o.anchor);
+      if (anchor?.offset !== undefined && entry.linear) {
+        const res = await rangeForward(ref, anchor.offset, entry.linear.ids, { wait: { id: o.anchor, include: true }, limit });
+        if (res && res.firstId === o.anchor) {
+          const parts = trimPage(res.parts);
+          const newer = res.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: o.anchor, offset: anchor.offset, skip: res.parts.length }) : undefined;
+          return withTitle({ parts, ...(anchor.offset > 0 && { older: o.anchor }), ...(newer !== undefined && { newer }) });
+        }
+      }
+      const full = await fileForwardPage(ref, { wait: { id: o.anchor, include: true }, limit });
+      if (!full) throw badRequest(`unknown anchor: ${o.anchor}`);
+      const parts = trimPage(full.parts);
+      const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return withTitle({ parts, ...(full.sawBefore && { older: o.anchor }), ...(newer !== undefined && { newer }) });
+    }
+    if (o.after !== undefined) {
+      const cur = decodeNewerCursor(o.after);
+      if (!cur) throw badRequest("bad transcript cursor");
+      const cached = windowForward(entry.window, { after: cur.id }, limit);
+      if (cached) {
+        const parts = trimPage(cached.parts);
+        const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+        return withTitle({ parts, ...(newer !== undefined && { newer }) });
+      }
+      if (entry.linear && cur.anchor !== undefined && cur.offset !== undefined && cur.skip !== undefined) {
+        const anchor = entry.prompts.get(cur.anchor);
+        if (anchor?.offset === cur.offset) {
+          const res = await rangeForward(ref, cur.offset, entry.linear.ids, { wait: { id: cur.anchor, include: true }, limit, skip: cur.skip });
+          if (res && res.firstId === cur.anchor) {
+            const parts = trimPage(res.parts);
+            const newer = res.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: cur.anchor, offset: cur.offset, skip: cur.skip + res.parts.length }) : undefined;
+            return withTitle({ parts, ...(newer !== undefined && { newer }) });
+          }
+        }
+      }
+      const full = await fileForwardPage(ref, { wait: { id: cur.id, include: false }, limit });
+      if (!full) throw badRequest(`unknown part id: ${cur.id}`);
+      const parts = trimPage(full.parts);
+      const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return withTitle({ parts, ...(newer !== undefined && { newer }) });
+    }
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
     const cached = windowPage(entry.window, o.before, limit);
     if (cached) return withTitle({ ...cached, parts: trimPage(cached.parts) });
@@ -801,6 +901,10 @@ export function createPiTranscriptReader(opts: PiTranscriptReaderOptions = {}): 
 
   return {
     page,
+    prompts: async (ref, known) => {
+      const entry = await load(ref);
+      return entry.prompts.delta(known, { transcriptId: ref.id, ...(entry.branchKey !== undefined && { branchKey: entry.branchKey }) });
+    },
     context: async (ref) => contextOfEntry(ref, await load(ref)),
     media,
     title: async (ref) => titleOf(await load(ref)),

@@ -68,7 +68,8 @@ export type TodoItem = { content: string; status: "pending" | "in_progress" | "c
 
 /** `parentId` = the subagent part id when the part comes from inside that subagent. */
 export type Part = { parentId?: string } & (
-  | { type: "user_text"; id: string; text: string; images: string[] }
+  /** `command`: the CLI's own slash-command invocation (not a navigator question); the text still renders in the Transcript. */
+  | { type: "user_text"; id: string; text: string; images: string[]; command?: true }
   | { type: "assistant_text"; id: string; text: string; streaming: boolean }
   | { type: "thinking"; id: string; text: string; streaming: boolean }
   /**

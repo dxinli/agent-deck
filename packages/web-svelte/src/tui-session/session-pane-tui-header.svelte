@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ContextUsage, SessionInfo } from "@agent-deck/protocol";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { gapReason } from "@web/cli-capabilities.ts";
   import type { ActionTarget, SessionAction } from "@web/session-action.ts";
@@ -24,9 +25,9 @@
     /** Optional first-run hook-trust flag from the CLI adapter: "pending" while hooks await the user's trust. */
     hookTrust?: "pending";
     error: string | undefined;
-    /** The read-only transcript panel is open. */
-    transcriptOpen?: boolean;
-    onToggleTranscript?: () => void;
+    /** The Session view mode: the interactive terminal or the read-only full Transcript. */
+    mode?: "tui" | "transcript";
+    onModeChange?: (mode: "tui" | "transcript") => void;
     /** The session menu's target; absent on an external row (no lifecycle actions here). */
     target?: ActionTarget;
     /** The session menu's action (Resume / Close session / Delete). */
@@ -36,7 +37,7 @@
     /** The Session's latest context window usage (tui.context); absent hides the meter. */
     contextUsage?: ContextUsage;
   }
-  let { session, title, state, hooks, hookTrust, error, transcriptOpen = false, onToggleTranscript, target, onAction, external = false, contextUsage }: Props = $props();
+  let { session, title, state, hooks, hookTrust, error, mode = "tui", onModeChange, target, onAction, external = false, contextUsage }: Props = $props();
   /** A trust-specific, non-blocking notice replaces the generic stale-status warning while hooks await first-run trust. */
   const trustPending = $derived(hooks === "degraded" && hookTrust === "pending" && state !== "exited" && !external);
   const contextMeterGap = $derived(gapReason(session.capabilities, "contextMeter"));
@@ -66,18 +67,32 @@
     {#if contextUsage && !contextMeterGap}
       <ContextMeter context={contextUsage} />
     {/if}
-    {#if onToggleTranscript && !external}
-      <!-- A control, not a status pill: the border and the icon keep it apart from the state. -->
-      <button
-        class="flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs transition-colors {transcriptOpen ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted'}"
-        data-testid="tui-transcript-toggle"
-        aria-pressed={transcriptOpen}
-        aria-label={t("tui.transcript")}
-        title={t("tui.transcript")}
-        onclick={onToggleTranscript}>
-        <ScrollTextIcon class="size-3.5" aria-hidden="true" />
-        <span class="hidden sm:inline">{t("tui.transcript")}</span>
-      </button>
+    {#if onModeChange && !external}
+      <!-- Two mutually exclusive views: the interactive terminal, or the read-only Transcript. -->
+      <div role="group" aria-label={t("tui.mode.label")} class="flex shrink-0 items-center rounded-md border bg-muted/40 p-0.5" data-testid="tui-mode-switch">
+        <button
+          type="button"
+          data-testid="tui-mode-tui"
+          aria-pressed={mode === "tui"}
+          aria-label={t("tui.mode.tui")}
+          title={t("tui.mode.tui")}
+          onclick={() => onModeChange?.("tui")}
+          class="flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-colors motion-reduce:transition-none {mode === 'tui' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}">
+          <TerminalIcon class="size-3.5" aria-hidden="true" />
+          <span class="hidden sm:inline">{t("tui.mode.tui")}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="tui-transcript-toggle"
+          aria-pressed={mode === "transcript"}
+          aria-label={t("tui.transcript")}
+          title={t("tui.transcript")}
+          onclick={() => onModeChange?.("transcript")}
+          class="flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs transition-colors motion-reduce:transition-none {mode === 'transcript' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}">
+          <ScrollTextIcon class="size-3.5" aria-hidden="true" />
+          <span class="hidden sm:inline">{t("tui.transcript")}</span>
+        </button>
+      </div>
     {/if}
     {#if !external && target && onAction}
       <!-- Lifecycle only (Resume / Close session, Delete): Rename and Copy session ID stay in the sidebar row menu. -->

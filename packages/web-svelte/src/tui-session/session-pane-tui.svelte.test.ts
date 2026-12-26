@@ -240,13 +240,18 @@ const fakeClient = (
   transcript: { parts: unknown[]; older?: string; title?: string; contextUsage?: unknown } = { parts: [] },
   attachDims?: { cols: number; rows: number },
   context?: { contextUsage?: unknown } | (() => Promise<unknown>) | "unsupported",
-  answers: { imagePaste?: (m: { sessionId: string; path: string }) => unknown; image?: (m: { sessionId: string; n: number; occurrence?: number }) => unknown } = {},
+  answers: {
+    imagePaste?: (m: { sessionId: string; path: string }) => unknown;
+    image?: (m: { sessionId: string; n: number; occurrence?: number }) => unknown;
+    prompts?: (m: { type: string; sessionId?: string; cwd?: string; known?: unknown }) => unknown;
+  } = {},
 ) => {
   const sent: Record<string, unknown>[] = [];
   const listeners = new Set<(m: ServerMessage) => void>();
-  const request = vi.fn(async (m: { type: string; sessionId?: string; cwd?: string; path?: string; n?: number; occurrence?: number; partId?: string; index?: number }) => {
+  const request = vi.fn(async (m: { type: string; sessionId?: string; cwd?: string; path?: string; n?: number; occurrence?: number; partId?: string; index?: number; anchor?: string; after?: string; before?: string; known?: unknown }) => {
     if (m.type === "tui.attach") return { sessionId: m.sessionId, terminalId: `tui:${m.sessionId}`, scrollback: Buffer.from("older\n").toString("base64"), ...(attachDims ?? {}) };
     if (m.type === "tui.transcript") return transcript;
+    if (m.type === "tui.transcriptPrompts") return answers.prompts ? answers.prompts(m) : { transcriptId: "t", epoch: "prompt-epoch", reset: true, prompts: [] };
     if (m.type === "tui.context") {
       if (context === "unsupported") throw Object.assign(new Error("unknown message type tui.context"), { code: "unknown_type" });
       if (typeof context === "function") return context();
@@ -994,24 +999,76 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-permission-card]")).toBeFalsy();
   });
 
-  it("toggles the read-only transcript panel; it requests tui.transcript and never sends an SDK subscribe", async () => {
+  it("switches between the interactive terminal and the full read-only Transcript; it requests tui.transcript and never sends an SDK subscribe", async () => {
     const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "hello", images: [] }] });
     await render(c);
     await flush();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
+    expect(el.querySelector('[data-testid="tui-mode-tui"]')!.getAttribute("aria-pressed")).toBe("true");
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
+    await flush();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeTruthy();
+    expect(el.querySelector('[data-testid="tui-mode-tui"]')!.getAttribute("aria-pressed")).toBe("false");
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "tui.transcript")).toBe(true);
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "session.subscribe")).toBe(false);
-    // The terminal still takes input behind the panel (the terminal path is untouched, C1/C4).
-    xterm.all[0]!.data!("hi\r");
+    // The terminal unmounts and detaches in Transcript mode; the tmux Session keeps running.
+    expect(xterm.all[0]!.disposed).toBe(true);
+    expect(c.sent().some((m) => m.type === "tui.detach")).toBe(true);
+    // Switching back mounts a new terminal and input reaches the CLI again.
+    el.querySelector<HTMLElement>('[data-testid="tui-mode-tui"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
+    expect(xterm.all).toHaveLength(2);
+    xterm.all[1]!.data!("hi\r");
     await settle();
     expect(c.sent()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "hi\r" }));
-    // The same toggle closes it.
+  });
+
+  it("shows the Turn navigator in Transcript mode, previews a prompt and requests the anchored page for an unloaded prompt", async () => {
+    const anchors = [
+      { id: "u1", question: "first question", answer: "first answer", images: 0 },
+      { id: "u2", question: "second question", images: 0 },
+    ];
+    const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "first question", images: [] }] }, undefined, undefined, {
+      prompts: () => ({ transcriptId: "t", epoch: "e1", reset: true, prompts: anchors }),
+    });
+    await render(c);
+    await flush();
+    expect(el.querySelector('[data-testid="tui-turn-navigator"]')).toBeFalsy();
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
-    expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeFalsy();
+    await flush();
+    const rail = el.querySelector<HTMLElement>('[data-testid="tui-turn-navigator"]')!;
+    expect(rail).toBeTruthy();
+    const ticks = [...rail.querySelectorAll<HTMLElement>('[data-testid="tui-turn-tick"]')];
+    expect(ticks).toHaveLength(2);
+    expect(ticks[0]!.getAttribute("aria-label")).toContain("first question");
+    ticks[0]!.dispatchEvent(new MouseEvent("mouseenter"));
+    await settle();
+    const card = el.querySelector<HTMLElement>('[data-testid="tui-turn-card"]')!;
+    expect(card.textContent).toContain("first question");
+    expect(card.textContent).toContain("first answer");
+    ticks[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await settle();
+    await flush();
+    const calls = (c.request as unknown as { mock: { calls: [{ type: string; anchor?: string }][] } }).mock.calls;
+    expect(calls.some(([m]) => m.type === "tui.transcript" && m.anchor === "u2")).toBe(true);
+    expect(ticks[1]!.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("omits the duplicate top image preview strip in the Transcript", async () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "look", images: [`data:image/png;base64,${png}`] }] });
+    await render(c);
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    const panel = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"]')!;
+    expect(panel.querySelector('[data-testid="tui-transcript-images"]')).toBeNull();
+    expect(panel.textContent).toContain("look");
   });
 
   it("shows the transcript's context meter when the CLI reports context usage (Codex token_count)", async () => {
@@ -1024,7 +1081,7 @@ describe("M2 semantic side channel in the pane", () => {
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
-    const meter = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]')!;
+    const meter = el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]')!;
     expect(meter).not.toBeNull();
     expect(meter.dataset.percent).toBe("11");
     expect(meter.textContent).toContain("11%");
@@ -1062,7 +1119,7 @@ describe("M2 semantic side channel in the pane", () => {
     }
   });
 
-  it("shows the same latest context usage in the header and Transcript panel and refreshes on transcript.changed", async () => {
+  it("shows the same latest context usage in the header and refreshes on transcript.changed", async () => {
     const usage = (totalTokens: number, percentage: number) => ({
       totalTokens,
       maxTokens: 10000,
@@ -1076,24 +1133,19 @@ describe("M2 semantic side channel in the pane", () => {
     const c = fakeClient(transcript);
     const codex = codexSession;
     const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
-    const panelMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
     await render(c, "connected", true, { state: "running" }, { s: codex });
     await flush();
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
     expect(headerMeter()?.dataset.percent).toBe("11");
-    expect(panelMeter()?.dataset.percent).toBe("11");
-    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
 
-    // A new turn (or compaction followed by usage) updates both surfaces from the same latest value.
+    // A new turn (or compaction followed by usage) updates the shared header meter.
     transcript.contextUsage = usage(3200, 32);
     await render(c, "connected", true, { state: "running" }, { s: codex, transcriptTick: 1 });
     await settle();
     await flush();
     expect(headerMeter()?.dataset.percent).toBe("32");
-    expect(panelMeter()?.dataset.percent).toBe("32");
-    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
   });
 
   it("shows input, output, cached input and reasoning tokens separately in the context meter breakdown", async () => {
@@ -1198,7 +1250,7 @@ describe("M2 semantic side channel in the pane", () => {
     expect(headerMeter()).toBeNull();
   });
 
-  it("hides the header meter on an older daemon without the query capability and keeps the panel meter", async () => {
+  it("lifts the Transcript's usage to the header on an older daemon without the query capability", async () => {
     const usage = {
       totalTokens: 1050,
       maxTokens: 10000,
@@ -1217,12 +1269,11 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector('[data-testid="tui-session-header"] [data-testid="context-meter"]')).toBeNull();
     expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
     expect(contextCalls()).toEqual([]);
-    // The Transcript panel still carries the meter from its tui.transcript page on an older daemon.
+    // The Transcript's tui.transcript page carries usage on an older daemon; the Session header shows it.
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
-    const panelMeter = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
-    expect(panelMeter?.dataset.percent).toBe("11");
+    expect(el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]')?.dataset.percent).toBe("11");
   });
 
   it("stops querying when a daemon that advertises tui.context rejects it as unknown_type", async () => {
@@ -1239,7 +1290,7 @@ describe("M2 semantic side channel in the pane", () => {
     expect(el.querySelector("[data-testid=tui-session-error]")).toBeNull();
   });
 
-  it("shares the tui.context result between the header and Transcript panel for a Pi Session and hides the meter without usage", async () => {
+  it("shares the tui.context result in the header for a Pi Session and hides the meter without usage", async () => {
     const usage = (totalTokens: number, percentage: number) => ({
       totalTokens,
       maxTokens: 10000,
@@ -1251,7 +1302,6 @@ describe("M2 semantic side channel in the pane", () => {
     });
     const piSession: SessionInfo = { ...session, cli: "pi", capabilities: { ...TEST_CAPABILITIES, contextMeter: { supported: true, contextMeterQuery: true as const } } };
     const headerMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-session-header"] [data-testid="context-meter"]');
-    const panelMeter = () => el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [data-testid="context-meter"]');
     const contextSessionIds = (client: ReturnType<typeof fakeClient>) =>
       (client.request as unknown as { mock: { calls: [{ type: string; sessionId?: string }][] } }).mock.calls.map((x) => x[0]).filter((m) => m.type === "tui.context").map((m) => m.sessionId);
 
@@ -1264,8 +1314,8 @@ describe("M2 semantic side channel in the pane", () => {
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
-    expect(panelMeter()?.dataset.percent).toBe("42");
-    expect(panelMeter()?.getAttribute("aria-label")).toBe(headerMeter()?.getAttribute("aria-label"));
+    expect(headerMeter()?.dataset.percent).toBe("42");
+    expect(headerMeter()?.getAttribute("aria-label")).toContain("4,200");
     expect(contextSessionIds(c)).toEqual(["tui-s1"]);
 
     // No trustworthy usage (the query answers empty): both surfaces hide the meter instead of showing zero.
@@ -1274,7 +1324,6 @@ describe("M2 semantic side channel in the pane", () => {
     await settle();
     await flush();
     expect(headerMeter()).toBeNull();
-    expect(panelMeter()).toBeNull();
     expect(contextSessionIds(empty)).toEqual(["tui-s2"]);
   });
 
@@ -1354,7 +1403,6 @@ describe("M2 semantic side channel in the pane", () => {
     el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
     await settle();
     await flush();
-    expect(el.querySelector("[data-testid=tui-transcript-title]")?.textContent).toBe("say hi");
     await vi.waitFor(() => {
       expect(el.textContent).toContain("say hi");
       expect(el.textContent).toContain("done with the shell");

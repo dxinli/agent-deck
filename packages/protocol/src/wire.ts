@@ -333,9 +333,16 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
   /** Reads the transcript of a terminal conversation (a TUI Session ID, or an external terminal conversation's session
-   *  id with `cwd`): the read-only Transcript panel pages through its parts with `before` / `limit`. Reply
-   *  TuiTranscriptResult. Errors: `session_not_found`, `cwd_not_allowed`, `no_transcript`. */
-  | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; limit?: number }
+   *  id with `cwd`): the read-only Transcript panel pages through its parts with `before` / `anchor` / `after` and
+   *  `limit` (at most one cursor parameter). `anchor` starts a page at that prompt anchor's Turn; `after` continues
+   *  forward from the opaque `newer` cursor of an earlier page. Reply TuiTranscriptResult. Errors: `session_not_found`,
+   *  `cwd_not_allowed`, `no_transcript`, `bad_request`. */
+  | { type: "tui.transcript"; sessionId: string; cwd?: string; before?: string; anchor?: string; after?: string; limit?: number }
+  /** The light full-session list of user prompts (`PromptAnchor`) for the Turn navigator, read from the same reader
+   *  cache as `tui.transcript` (no extra scan). `known` is the client's previous prefix cursor; the reply is a reset
+   *  (all prompts) or a small delta (updated tail + appended prompts). Reply TuiTranscriptPromptsResult. Errors:
+   *  `session_not_found`, `cwd_not_allowed`, `bad_request`. */
+  | { type: "tui.transcriptPrompts"; sessionId: string; cwd?: string; known?: PromptIndexCursor }
   /** The newest context window usage of one TUI Session's conversation, read from the adapter's transcript reader cache
    *  without sending transcript parts (`cwd` addresses an external terminal conversation, like `tui.transcript`).
    *  Reply TuiContextResult. Errors: `session_not_found` (unknown session, or external without `cwd`). */
@@ -956,7 +963,14 @@ export type TuiAttachResult = { sessionId: string; terminalId: string; scrollbac
  *  merging two conversations); `branchKey`: an opaque key for a non-linear active branch (Pi `/tree` leaf), absent for
  *  linear transcripts; when it changes, the part set was replaced, so the panel resets instead of merging branches. Errors:
  *  `session_not_found`, `bad_request` (see the tui.transcript comment). */
-export type TuiTranscriptResult = { parts: Part[]; older?: string; title?: string; transcriptId?: string; branchKey?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+export type TuiTranscriptResult = { parts: Part[]; older?: string; /** Opaque cursor for the page immediately newer than this page (`after`); absent when this page reaches the newest part. */ newer?: string; title?: string; transcriptId?: string; branchKey?: string; /** The newest context window usage of the conversation (a CLI that reports it, e.g. Codex token_count). */ contextUsage?: ContextUsage };
+/** One user prompt shown in the Turn navigator: previews only (the full Part stays in the Transcript). */
+export type PromptAnchor = { id: string; question: string; answer?: string; images: number };
+/** Prefix cursor a client sends with `tui.transcriptPrompts` after its last applied reply. */
+export type PromptIndexCursor = { transcriptId?: string; branchKey?: string; epoch: string; count: number; lastId: string };
+/** tui.transcriptPrompts reply: `reset` carries the full `prompts`; otherwise `updated` replaces the tail anchor and
+ *  `added` appends new prompts. `epoch` changes whenever the reader rebuilt the transcript (branch/rewrite). */
+export type TuiTranscriptPromptsResult = { transcriptId?: string; branchKey?: string; epoch: string; reset?: true; prompts?: PromptAnchor[]; updated?: PromptAnchor[]; added?: PromptAnchor[] };
 /** tui.context: the newest `ContextUsage` of the conversation, absent when the CLI reports none (or the reader has no usage source).
  *  Additive query: an older daemon answers `unknown_type`, and the UI hides the header meter. */
 export type TuiContextResult = { contextUsage?: ContextUsage };

@@ -70,6 +70,7 @@ const fake = () => {
     conversationIds: () => new Set(),
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
+    prompts: async () => ({ epoch: "", reset: true, prompts: [] }),
     context: async (sessionId) =>
       sessionId === "tui-session-1"
         ? {
@@ -277,6 +278,13 @@ describe("the M2 hook endpoint and transcript request in the real daemon ladder"
     ws.close();
   });
 
+  it("tui.transcriptPrompts is a request/reply on the socket with the prefix cursor", async () => {
+    const ws = await open();
+    const out = await ask(ws, { type: "tui.transcriptPrompts", sessionId: "tui-session-1" });
+    expect(out.find((m) => m.type === "reply")).toMatchObject({ result: { epoch: "", reset: true, prompts: [] } });
+    ws.close();
+  });
+
   it("tui.context is a session-scoped request/reply on the socket, with the usage breakdown and no transcript parts", async () => {
     const ws = await open();
     const out = await ask(ws, { type: "tui.context", sessionId: "tui-session-1" });
@@ -352,6 +360,8 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
 
     const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
     expect(page.find((m) => m.type === "reply")).toMatchObject({ result: { title: "external codex prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external codex prompt" })]) } });
+    const prompts = await ask(ws, { type: "tui.transcriptPrompts", sessionId: EXT, cwd: EXT_CWD });
+    expect(prompts.find((m) => m.type === "reply")).toMatchObject({ result: { reset: true, prompts: expect.arrayContaining([expect.objectContaining({ question: "external codex prompt" })]) } });
     const ctx = await ask(ws, { type: "tui.context", sessionId: EXT, cwd: EXT_CWD });
     const ctxReply = ctx.find((m) => m.type === "reply") as { result: Record<string, unknown> } | undefined;
     expect(ctxReply?.result).toMatchObject({
@@ -441,6 +451,8 @@ describe("external Pi conversations through the daemon (GH-88)", () => {
     expect.soft((await listedRow(ws))?.state, "no Pi process leaves the row exited").toBe("exited");
     const page = await ask(ws, { type: "tui.transcript", sessionId: EXT, cwd: EXT_CWD });
     expect.soft(page.find((m) => m.type === "reply"), "transcript page for the external row").toMatchObject({ result: { title: "external pi prompt", parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external pi prompt" })]) } });
+    const prompts = await ask(ws, { type: "tui.transcriptPrompts", sessionId: EXT, cwd: EXT_CWD });
+    expect.soft(prompts.find((m) => m.type === "reply"), "prompt index for the external row").toMatchObject({ result: { reset: true, prompts: expect.arrayContaining([expect.objectContaining({ question: "external pi prompt" })]) } });
     expect.soft((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error"), "rename refuses an external row").toMatchObject({ code: "session_not_found" });
     ws.close();
   });

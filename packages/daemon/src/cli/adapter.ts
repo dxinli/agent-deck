@@ -4,7 +4,7 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
-import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, TuiTranscriptResult } from "@agent-deck/protocol";
+import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, PromptIndexCursor, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS } from "@agent-deck/protocol";
 
 /** One adapter failure as the wire sees it (the manager answers it directly). */
@@ -184,8 +184,11 @@ export type CliTranscriptRef = { file: string; id: string; cwd: string };
 export type CliTranscriptMedia = { mime: string; base64: string };
 
 export type CliTranscriptReader = {
-  /** The newest page, or the page before `before` with the oldest part id the client holds. Throws `bad_request`. */
-  page(ref: CliTranscriptRef, o?: { before?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** The newest page, the page before `before`, the page starting at `anchor`, or the page after the `after` cursor
+   *  (at most one cursor parameter). Throws `bad_request`. */
+  page(ref: CliTranscriptRef, o?: { before?: string; anchor?: string; after?: string; limit?: number }): Promise<TuiTranscriptResult>;
+  /** The full-session prompt anchor index delta from the shared reader cache (`PromptIndex`). */
+  prompts?(ref: CliTranscriptRef, known?: PromptIndexCursor): Promise<TuiTranscriptPromptsResult>;
   /** The newest context window usage of the conversation from the reader's cache (no transcript parts); undefined when it reports none. */
   context?(ref: CliTranscriptRef): Promise<ContextUsage | undefined>;
   /** One image payload of a part; undefined when absent. */
