@@ -151,6 +151,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tui.rename": HUB,
   "tui.delete": HUB,
   "tui.transcript": HUB,
+  "tui.transcriptPrompts": HUB,
   "tui.context": HUB,
   "tui.image": HUB,
   "tui.imagePaste": HUB,

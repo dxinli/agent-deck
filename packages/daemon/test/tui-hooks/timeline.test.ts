@@ -50,8 +50,8 @@ describe("timeline parts and title", () => {
   it("converts the human prompt, assistant text, tool call and result, oldest first", async () => {
     const reader = createTimelineReader({ mainOf });
     const page = await reader.page(ref(file), {});
-    // The injected <system-reminder> is part of the history now (only the TITLE skips it); it has images? no, text.
-    expect(page.parts.map((p) => p.type)).toEqual(["user_text", "user_text", "assistant_text", "tool_call", "tool_result"]);
+    // Injected <system-reminder> blocks are stripped from the user prompt: the Transcript shows only the human text.
+    expect(page.parts.map((p) => p.type)).toEqual(["user_text", "assistant_text", "tool_call", "tool_result"]);
     expect(page.parts.some((p) => p.type === "user_text" && p.text.includes("Please read the file"))).toBe(true);
     expect(page.older).toBeUndefined();
     expect(page.transcriptId).toBe("id");
@@ -64,8 +64,10 @@ describe("timeline parts and title", () => {
     expect(await reader.title(ref(long))).toBe("a".repeat(80));
     const onlyCommand = write("cmd.jsonl", [userText("u1", "/clear"), userText("u2", "<command-name>/ship</command-name>")]);
     expect(await reader.title(ref(onlyCommand))).toBeUndefined();
-    // The command/system texts still render in the panel; only the title source skips them.
-    expect((await reader.page(ref(onlyCommand), {})).parts).toHaveLength(2);
+    // The CLI command records still render in the panel; the tagged command is marked for the navigator.
+    const commandParts = (await reader.page(ref(onlyCommand), {})).parts;
+    expect(commandParts).toHaveLength(2);
+    expect(commandParts.some((p) => p.type === "user_text" && p.text === "/ship" && p.command === true)).toBe(true);
   });
 
   it("prefers a custom title, then an AI title, over the first prompt from metadata rows", async () => {

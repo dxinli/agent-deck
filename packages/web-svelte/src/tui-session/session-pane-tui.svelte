@@ -9,7 +9,6 @@
   import { decodeTuiOutput } from "@web/tui-output.ts";
   import { inputParts } from "@web/terminal-panel-model.ts";
   import TerminalView, { type TerminalController } from "@/lib/terminal-view.svelte";
-  import { phone } from "@/lib/runes/narrow.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Key } from "@web/i18n.ts";
   import PermissionCardView from "./permission-card.svelte";
@@ -48,7 +47,6 @@
   }
   let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
-  const isPhone = phone();
   /** A terminal CLI outside agent-deck runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
   const continueSupported = $derived(s.capabilities?.continueInTui?.supported !== false);
@@ -64,8 +62,11 @@
   const running = $derived(!external && !exited);
   const onScreen = $derived(visible ?? active);
   let error = $state<string | undefined>();
-  /** M2: the read-only transcript panel; on a phone it overlays the terminal. */
-  let transcriptOpen = $state(false);
+  /** Two mutually exclusive views: the interactive terminal or the full read-only Transcript (the terminal unmounts
+   *  and detaches there; the tmux Session keeps running). */
+  let mode = $state<"tui" | "transcript">("tui");
+  /** The Transcript's own context usage (when the CLI reports it only through the transcript) lifted to the Session header. */
+  let transcriptContextUsage = $state<ContextUsage | undefined>();
   /** The latest context usage shared by the header and Transcript panel. Queried (tui.context) only while this pane is
    *  on screen, connected and the CLI's capability table offers a session-scoped context query (Codex); Claude Sessions
    *  and older daemons send no extra request. Hidden tabs never query. */
@@ -265,12 +266,12 @@
   hooks={tuiState?.hooks}
   hookTrust={tuiState?.hookTrust}
   error={headerError}
-  transcriptOpen={transcriptOpen}
-  onToggleTranscript={() => (transcriptOpen = !transcriptOpen)}
+  {mode}
+  onModeChange={external ? undefined : (next) => (mode = next)}
   target={headerTarget}
   onAction={onHeaderAction}
   {external}
-  contextUsage={contextSupported ? contextUsage : undefined}
+  contextUsage={contextSupported ? (contextUsage ?? transcriptContextUsage) : transcriptContextUsage}
 />
 
 <PermissionCardView card={card} />
@@ -299,61 +300,53 @@
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-notice">{t("tui.externalNotice")}</p>
     {/if}
     <div class="min-h-0 flex-1">
-      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
+      <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
     </div>
   </div>
-{:else}
-<div class="relative flex min-h-0 flex-1">
-  <div class="flex min-w-0 flex-1 flex-col" role="presentation" onpastecapture={onpaste} {ondragover} {ondrop}>
-    <TerminalView
-      {status}
-      {connectionEpoch}
-      viewKey={s.id}
-      title={s.cwd}
-      cwd={s.cwd}
-      active={!!active}
-      visible={onScreen}
-      enabled={running}
-      focusShell={{ current: true }}
-      focusTick={0}
-      {reattachTick}
-      focusedOnly={true}
-      attach={attach}
-      subscribeOutput={subscribeOutput}
-      subscribeGeometry={subscribeGeometry}
-      replay={replay}
-      input={sendInput}
-      resize={sendResize}
-      detach={() => client.request({ type: "tui.detach", sessionId: s.id }).catch(() => {})}
-      bind:controller={termApi}
-      explicitKeyboard
-      ctrlLatched={ctrlLatched}
-      onCtrlConsumed={() => (ctrlLatched = false)}
-      shiftEnterNewline
-      imageSrc={onImagePreview}
-    />
-    {#if tuiState?.state !== "exited"}
-      <TuiMobileKeys
-        onKey={sendKey}
-        hasSelection={() => termApi?.hasSelection() ?? false}
-        copySelection={() => termApi?.copySelection()}
-        onKeyboard={() => termApi?.toggleKeyboard()}
-        ctrl={ctrlLatched}
-        onCtrl={(on) => (ctrlLatched = on)}
-      />
-    {/if}
+{:else if mode === "transcript"}
+  <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-transcript-mode">
+    <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} onContextUsage={(u) => (transcriptContextUsage = u)} />
   </div>
-  {#if transcriptOpen}
-    {#if isPhone.current}
-      <!-- Phone: the panel overlays the terminal, which keeps its size and input behind it. -->
-      <div class="absolute inset-0 z-10 flex bg-background" data-testid="tui-transcript-overlay">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
-      </div>
-    {:else}
-      <div class="w-1/2 min-w-0 max-w-[420px] shrink-0 xl:max-w-[520px]">
-        <SessionPaneTuiTranscript {client} sessionId={s.id} tick={transcriptTick} cwd={s.cwd} {contextUsage} />
-      </div>
-    {/if}
-  {/if}
-</div>
+{:else}
+  <div class="relative flex min-h-0 flex-1">
+    <div class="flex min-w-0 flex-1 flex-col" role="presentation" onpastecapture={onpaste} {ondragover} {ondrop}>
+      <TerminalView
+        {status}
+        {connectionEpoch}
+        viewKey={s.id}
+        title={s.cwd}
+        cwd={s.cwd}
+        active={!!active}
+        visible={onScreen}
+        enabled={running}
+        focusShell={{ current: true }}
+        focusTick={0}
+        {reattachTick}
+        focusedOnly={true}
+        attach={attach}
+        subscribeOutput={subscribeOutput}
+        subscribeGeometry={subscribeGeometry}
+        replay={replay}
+        input={sendInput}
+        resize={sendResize}
+        detach={() => client.request({ type: "tui.detach", sessionId: s.id }).catch(() => {})}
+        bind:controller={termApi}
+        explicitKeyboard
+        ctrlLatched={ctrlLatched}
+        onCtrlConsumed={() => (ctrlLatched = false)}
+        shiftEnterNewline
+        imageSrc={onImagePreview}
+      />
+      {#if tuiState?.state !== "exited"}
+        <TuiMobileKeys
+          onKey={sendKey}
+          hasSelection={() => termApi?.hasSelection() ?? false}
+          copySelection={() => termApi?.copySelection()}
+          onKeyboard={() => termApi?.toggleKeyboard()}
+          ctrl={ctrlLatched}
+          onCtrl={(on) => (ctrlLatched = on)}
+        />
+      {/if}
+    </div>
+  </div>
 {/if}

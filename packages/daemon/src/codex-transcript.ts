@@ -12,6 +12,7 @@ import {
   MEDIA_INLINE_MAX,
   omittedImage,
   parseOmitted,
+  stripInjectedBlocks,
   TUI_TRANSCRIPT_IMAGE_INLINE_MAX,
   TUI_TRANSCRIPT_PARTS,
   TUI_TRANSCRIPT_PARTS_MAX,
@@ -23,8 +24,9 @@ import {
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "./cli/adapter.ts";
 import { codexImageBases, parseCodexImageDataUrl, readCodexImageData, validateCodexImage } from "./codex-images.ts";
 import { isCompressedRollout, readRolloutPrefix, streamRolloutJsonl } from "./codex-jsonl.ts";
-import { fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
-import { PartWindow, TargetParts, windowPage, type Sink } from "./transcript-parts.ts";
+import { FILE_STOP, fingerprintAt, streamJsonl, type StreamStats } from "./tui-hooks/transcript-stream.ts";
+import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage, type Sink } from "./transcript-parts.ts";
+import { PromptIndex } from "./prompt-index.ts";
 import { compactMedia, dataUrlOf, trimPage } from "./transcript-media.ts";
 
 /** Title cap shared with the Claude timeline (TUI_TITLE_MAX). */
@@ -33,6 +35,8 @@ const TITLE_MAX = 80;
 const FIRST_PROMPT_MAX = 500;
 /** Transcript user text that is not a human prompt (a slash command, an injected block, an interrupt notice). */
 const NOT_PROMPT = /^(\/|<|\[Request interrupted)/;
+/** Blocks a CLI injects into a user message (skills/reminders); the Transcript and Turn navigator show only the human prompt. */
+const INJECTED_BLOCKS = ["skill", "system-reminder"] as const;
 
 /** The derived title of a user prompt, or undefined when it is not a human prompt. */
 export function codexTitleFromText(text: string): string | undefined {
@@ -110,7 +114,7 @@ function contentImages(content: unknown, env: ImageEnv): string[] {
 }
 
 const contentParts = (content: unknown, env: ImageEnv): { text: string; images: string[] } => ({
-  text: contentText(content),
+  text: stripInjectedBlocks(contentText(content), INJECTED_BLOCKS),
   images: contentImages(content, env),
 });
 
@@ -274,7 +278,7 @@ class CodexConverter {
   }
 
   private emitUser(text: string, id: string, images: string[] = []) {
-    this.emit({ type: "user_text", id, text, images });
+    this.emit({ type: "user_text", id, text, images, ...(text && NOT_PROMPT.test(text) ? { command: true as const } : {}) });
     if (!this.parentId && this.promptTitle === undefined) {
       const title = codexTitleFromText(text);
       if (title !== undefined) this.promptTitle = title;
@@ -314,6 +318,7 @@ class CodexConverter {
       const item = payload.item;
       const { text, images } = contentParts(item.content, this.env);
       if (!text && !images.length) return;
+      if ((!text && !images.length) || (text && isHarnessText(text))) return;
       const id = str(item.id) ?? this.pendingUser?.id ?? `user:${ordinal}`;
       if (this.pendingUser && this.pendingUser.text === text) {
         const pending = this.pendingUser.images;
@@ -556,7 +561,7 @@ class CodexConverter {
 type ChildWatch = { id: string; parentId: string; file: string | undefined; stamp: string | undefined };
 /** Incremental state of a cleanly newline-terminated rollout: the parsed offset and its prefix fingerprint. */
 type LinearState = { converter: CodexConverter; offset: number; fingerprint: Buffer; ino: number; canAppend: boolean; visited: Set<string> };
-type Entry = { stamp: string; window: PartWindow; promptTitle: string | undefined; children: ChildWatch[]; contextUsage?: ContextUsage; linear?: LinearState };
+type Entry = { stamp: string; window: PartWindow; prompts: PromptIndex; sink: IndexedSink; promptTitle: string | undefined; children: ChildWatch[]; contextUsage?: ContextUsage; linear?: LinearState };
 
 const stampOf = (st: { ino: number | bigint; size: number; mtimeMs: number }) => `${Number(st.ino ?? 0)}:${st.size}:${st.mtimeMs}`;
 const fileStamp = (file: string): string | undefined => {
@@ -649,6 +654,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     try {
       await streamRolloutJsonl(file, ({ row }) => {
         converter.add(row);
+        if (sink.done?.()) return FILE_STOP;
       });
     } catch {
       return undefined;
@@ -657,14 +663,18 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     return converter;
   };
 
-  const emptyEntry = (): Entry => ({ stamp: "", window: new PartWindow(), promptTitle: undefined, children: [] });
+  const emptyEntry = (): Entry => {
+    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    return { stamp: "", window: sink.window, prompts: sink.prompts, sink, promptTitle: undefined, children: [] };
+  };
 
   const buildEntry = async (ref: CliTranscriptRef, stamp: string): Promise<Entry> => {
-    const window = new PartWindow();
-    const converter = new CodexConverter(window, undefined, imageBases);
+    const sink = new IndexedSink(new PartWindow(), new PromptIndex());
+    const converter = new CodexConverter(sink, undefined, imageBases);
     let stats: StreamStats;
     try {
-      stats = await streamRolloutJsonl(ref.file, ({ row }) => {
+      stats = await streamRolloutJsonl(ref.file, ({ row, start }) => {
+        sink.at?.(start);
         converter.add(row);
       });
     } catch {
@@ -673,7 +683,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     converter.finish();
     const visited = new Set<string>();
     const children: ChildWatch[] = [];
-    if (converter.children.length) await loadChildren(converter.children, window, children, visited, 0);
+    if (converter.children.length) await loadChildren(converter.children, sink, children, visited, 0);
     let linear: LinearState | undefined;
     // Compressed rollouts cannot be appended by byte offset: a stamp change rebuilds them from scratch under the bounds.
     if (!stats.trailingRow && !isCompressedRollout(ref.file)) {
@@ -694,7 +704,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       }
       if (canAppend) linear = { converter, offset, fingerprint, ino: stats.ino, canAppend: true, visited };
     }
-    return { stamp, window, promptTitle: converter.promptTitle, children, ...(converter.contextUsage && { contextUsage: converter.contextUsage }), ...(linear && { linear }) };
+    return { stamp, window: sink.window, prompts: sink.prompts, sink, promptTitle: converter.promptTitle, children, ...(converter.contextUsage && { contextUsage: converter.contextUsage }), ...(linear && { linear }) };
   };
 
   /** Applies only rows appended after the cached offset; false when the file was rewritten or changed shape. */
@@ -719,7 +729,8 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       const stats = await streamJsonl(
         file,
         state.offset,
-        ({ row }) => {
+        ({ row, start }) => {
+          entry.sink.at?.(start);
           state.converter.add(row);
         },
         { fh, stat: st },
@@ -735,7 +746,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
       }
       state.offset = stats.committed;
       state.fingerprint = stats.committed > 0 ? await fingerprintAt(fh, stats.committed) : Buffer.alloc(0);
-      if (state.converter.children.length) await loadChildren(state.converter.children, entry.window, entry.children, state.visited, 0);
+      if (state.converter.children.length) await loadChildren(state.converter.children, entry.sink, entry.children, state.visited, 0);
       entry.promptTitle = state.converter.promptTitle;
       if (state.converter.contextUsage) entry.contextUsage = state.converter.contextUsage;
       entry.stamp = stampOf(st);
@@ -808,13 +819,98 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
     return r ? { ...r, ...(converter.contextUsage && { contextUsage: converter.contextUsage }) } : undefined;
   };
 
-  const page = async (ref: CliTranscriptRef, o: { before?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
+  type ForwardOpts = { wait?: { id: string; include: boolean }; limit: number; skip?: number };
+  type ForwardResult = { parts: Part[]; newer: boolean; firstId?: string; sawBefore: boolean };
+
+  const rangeForward = async (ref: CliTranscriptRef, offset: number, o: ForwardOpts): Promise<ForwardResult | undefined> => {
+    const collector = new ForwardParts(o);
+    const converter = new CodexConverter(collector, undefined, imageBases);
+    try {
+      await streamRolloutJsonl(
+        ref.file,
+        ({ row }) => {
+          converter.add(row);
+          if (collector.done()) return FILE_STOP;
+        },
+        { start: offset },
+      );
+    } catch {
+      return undefined;
+    }
+    converter.finish();
+    const children: ChildRef[] = converter.children;
+    if (children.length) await loadChildren(children, collector, [], new Set(), 0);
+    const r = collector.result();
+    return r ? { ...r, firstId: collector.firstId, sawBefore: false } : undefined;
+  };
+
+  const fileForwardPage = async (ref: CliTranscriptRef, o: ForwardOpts): Promise<ForwardResult | undefined> => {
+    const collector = new ForwardParts(o);
+    const converter = await convertFile(ref.file, collector);
+    if (!converter) return undefined;
+    if (converter.children.length) await loadChildren(converter.children, collector, [], new Set(), 0);
+    const r = collector.result();
+    return r ? { ...r, sawBefore: collector.sawBeforeTarget } : undefined;
+  };
+
+  const page = async (ref: CliTranscriptRef, o: { before?: string; anchor?: string; after?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
     const limit = o.limit ?? TUI_TRANSCRIPT_PARTS;
     if (!Number.isInteger(limit) || limit < 1 || limit > TUI_TRANSCRIPT_PARTS_MAX) throw badRequest(`limit must be 1..${TUI_TRANSCRIPT_PARTS_MAX}`);
     if (o.before !== undefined && typeof o.before !== "string") throw badRequest("before must be a part id");
+    if (o.anchor !== undefined && typeof o.anchor !== "string") throw badRequest("anchor must be a part id");
+    if (o.after !== undefined && typeof o.after !== "string") throw badRequest("after must be a cursor");
+    if ([o.before, o.anchor, o.after].filter((v) => v !== undefined).length > 1) throw badRequest("only one of before, anchor, after");
     const entry = await load(ref);
     const title = titleOf(ref, entry);
-    const withTitle = (r: { parts: Part[]; older?: string; contextUsage?: ContextUsage }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(title !== undefined ? { title } : {}), ...(r.contextUsage ?? entry.contextUsage ? { contextUsage: r.contextUsage ?? entry.contextUsage } : {}) });
+    const withTitle = (r: { parts: Part[]; older?: string; newer?: string; contextUsage?: ContextUsage }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(title !== undefined ? { title } : {}), ...(r.contextUsage ?? entry.contextUsage ? { contextUsage: r.contextUsage ?? entry.contextUsage } : {}) });
+    if (o.anchor !== undefined) {
+      const cached = windowForward(entry.window, { anchor: o.anchor }, limit);
+      if (cached) {
+        const parts = trimPage(cached.parts);
+        const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+        return withTitle({ parts, ...(cached.older !== undefined && { older: cached.older }), ...(newer !== undefined && { newer }) });
+      }
+      const anchor = entry.prompts.get(o.anchor);
+      if (anchor?.offset !== undefined && entry.linear) {
+        const res = await rangeForward(ref, anchor.offset, { wait: { id: o.anchor, include: true }, limit });
+        if (res && res.firstId === o.anchor) {
+          const parts = trimPage(res.parts);
+          const newer = res.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: o.anchor, offset: anchor.offset, skip: res.parts.length }) : undefined;
+          return withTitle({ parts, ...(anchor.offset > 0 && { older: o.anchor }), ...(newer !== undefined && { newer }) });
+        }
+      }
+      const full = await fileForwardPage(ref, { wait: { id: o.anchor, include: true }, limit });
+      if (!full) throw badRequest(`unknown anchor: ${o.anchor}`);
+      const parts = trimPage(full.parts);
+      const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return withTitle({ parts, ...(full.sawBefore && { older: o.anchor }), ...(newer !== undefined && { newer }) });
+    }
+    if (o.after !== undefined) {
+      const cur = decodeNewerCursor(o.after);
+      if (!cur) throw badRequest("bad transcript cursor");
+      const cached = windowForward(entry.window, { after: cur.id }, limit);
+      if (cached) {
+        const parts = trimPage(cached.parts);
+        const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+        return withTitle({ parts, ...(newer !== undefined && { newer }) });
+      }
+      if (entry.linear && cur.anchor !== undefined && cur.offset !== undefined && cur.skip !== undefined) {
+        const anchor = entry.prompts.get(cur.anchor);
+        if (anchor?.offset === cur.offset) {
+          const res = await rangeForward(ref, cur.offset, { wait: { id: cur.anchor, include: true }, limit, skip: cur.skip });
+          if (res && res.firstId === cur.anchor) {
+            const parts = trimPage(res.parts);
+            const newer = res.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: cur.anchor, offset: cur.offset, skip: cur.skip + res.parts.length }) : undefined;
+            return withTitle({ parts, ...(newer !== undefined && { newer }) });
+          }
+        }
+      }
+      const full = await fileForwardPage(ref, { wait: { id: cur.id, include: false }, limit });
+      if (!full) throw badRequest(`unknown part id: ${cur.id}`);
+      const parts = trimPage(full.parts);
+      const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return withTitle({ parts, ...(newer !== undefined && { newer }) });
+    }
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
     const cached = windowPage(entry.window, o.before, limit);
     if (cached) return withTitle({ ...cached, parts: trimPage(cached.parts) });
@@ -882,6 +978,7 @@ export function createCodexTranscriptReader(opts: CodexTranscriptReaderOptions):
 
   return {
     page,
+    prompts: async (ref, known) => (await load(ref)).prompts.delta(known, { transcriptId: ref.id }),
     context: async (ref) => (await load(ref)).contextUsage,
     media,
     title: async (ref) => {

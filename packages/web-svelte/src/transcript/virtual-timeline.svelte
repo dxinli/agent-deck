@@ -10,6 +10,8 @@
   const END_THRESHOLD = 80;
   /** Scrolled within this many viewports of the top, the next older page is requested. */
   const TOP_THRESHOLD = 1;
+  /** Within this distance from the end, the next newer page is requested. */
+  const BOTTOM_THRESHOLD = 80;
   /** Height of the sticky bar, most 2 lines on a narrow screen. */
   const BAR = 56;
 
@@ -24,6 +26,18 @@
     onJump?: () => void;
     onReachTop?: (user?: boolean) => void;
     loadingOlder?: boolean;
+    onReachBottom?: () => void;
+    loadingNewer?: boolean;
+    /** Item keys that are Turn navigator anchors; the active one is reported on scroll. */
+    markerKeys?: ReadonlySet<string>;
+    onActiveMarker?: (key: string | undefined) => void;
+    /** Item key briefly highlighted (a Turn navigator jump). */
+    highlightKey?: string;
+    /** A detached window has newer pages (`newer` cursor): the jump button loads them instead of scrolling the window. */
+    hasNewer?: boolean;
+    onJumpLatest?: () => void;
+    /** Bumped to pin and scroll to the end (after loading the newest page). */
+    endSeq?: number;
   }
 
   /**
@@ -39,7 +53,7 @@
    * exist; the caller guards repeated calls. Prepended items keep the view in place (`anchorTo: "end"`). `loadingOlder` shows the overlay.
    * `onJump`: runs after "Jump to latest" is activated; the button turns inert at the bottom, so the caller moves the focus.
    */
-  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder }: Props = $props();
+  let { items, itemKey, renderItem, footer, reveal, sticky, onJump, onReachTop, loadingOlder, onReachBottom, loadingNewer, markerKeys, onActiveMarker, highlightKey, hasNewer, onJumpLatest, endSeq }: Props = $props();
 
   /** A text field that opens the on-screen keyboard on a touch screen. */
   const typesText = (el: EventTarget | null) =>
@@ -175,6 +189,53 @@
     stuck = found;
   };
 
+  const reachBottom = () => {
+    const el = scrollEl;
+    if (!el || hidden || !el.clientHeight || !onReachBottom || loadingNewer) return;
+    if (el.scrollHeight - el.clientHeight - el.scrollTop <= BOTTOM_THRESHOLD) onReachBottom();
+  };
+
+  let lastActiveMarker: string | undefined;
+  const reportActive = () => {
+    if (!onActiveMarker) return;
+    if (!v?.measurementsCache) return;
+    let found: string | undefined;
+    if (markerKeys?.size && items.length) {
+      if (pinned) {
+        for (let i = items.length - 1; i >= 0; i--) {
+          const k = itemKey(items[i]!);
+          if (markerKeys.has(k)) {
+            found = k;
+            break;
+          }
+        }
+      } else {
+        const top = (scrollEl?.scrollTop ?? 0) + 24;
+        for (let i = 0; i < items.length; i++) {
+          const k = itemKey(items[i]!);
+          if (!markerKeys.has(k)) continue;
+          const m = v.measurementsCache[i];
+          if (!m) continue;
+          if (m.start <= top) found = k;
+          else break;
+        }
+        if (!found) {
+          for (const it of items) {
+            const k = itemKey(it);
+            if (markerKeys.has(k)) {
+              found = k;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (found !== lastActiveMarker) {
+      lastActiveMarker = found;
+      onActiveMarker(found);
+    }
+  };
+
   // The scroll listener and the on-screen keyboard (React useLayoutEffect on mount and useTouchKeyboard).
   $effect(() => {
     const el = scrollEl;
@@ -184,6 +245,8 @@
       const top = el.scrollTop;
       updateStuck();
       reachTop(true);
+      reachBottom();
+      reportActive();
       const dist = el.scrollHeight - el.clientHeight - top;
       const next = dist <= 1 || (top >= offset && (pin || dist <= END_THRESHOLD));
       offset = top;
@@ -250,6 +313,22 @@
     void [rev, items.length, scrollEl];
     if (onReachTop) untrack(() => reachTop());
   });
+  $effect(() => {
+    void [rev, items, scrollEl, pinned, markerKeys];
+    untrack(() => {
+      if (!scrollEl || hidden) return;
+      reachBottom();
+      reportActive();
+    });
+  });
+  $effect(() => {
+    const seq = endSeq;
+    if (!seq) return;
+    untrack(() => {
+      setPinned(true);
+      v.scrollToEnd({ behavior: "auto" });
+    });
+  });
   // After every update: new items or measurements change what is stuck; a clicked sticky item gets the focus once rendered.
   $effect(() => {
     void [rev, items, scrollEl];
@@ -300,7 +379,7 @@
             data-key={row.key}
             tabindex="-1"
             {@attach measure}
-            class="absolute inset-x-0 top-0 flex flex-col outline-none {row.index ? 'pt-3' : ''}"
+            class="absolute inset-x-0 top-0 flex flex-col outline-none {row.index ? 'pt-3' : ''} {row.key === highlightKey ? 'rounded-lg bg-accent/50 transition-colors duration-500 motion-reduce:transition-none' : ''}"
             style="transform: translateY({row.start}px)"
           >
             {#if items[row.index] !== undefined}{@render renderItem(items[row.index]!, row.index)}{/if}
@@ -315,6 +394,14 @@
       <span class="inline-flex items-center gap-1.5 rounded-full bg-background/90 px-3 py-1 text-muted-foreground text-xs shadow-raised ring-[0.5px] ring-foreground/15">
         <LoaderCircleIcon aria-hidden="true" class="size-4 animate-spin motion-reduce:animate-none" />
         {t("session.timeline.loadingEarlier")}
+      </span>
+    </div>
+  {/if}
+  {#if loadingNewer}
+    <div role="status" aria-live="polite" data-testid="loading-newer" class="pointer-events-none absolute inset-x-0 bottom-20 z-20 flex justify-center">
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-background/90 px-3 py-1 text-muted-foreground text-xs shadow-raised ring-[0.5px] ring-foreground/15">
+        <LoaderCircleIcon aria-hidden="true" class="size-4 animate-spin motion-reduce:animate-none" />
+        {t("session.timeline.loadingNewer")}
       </span>
     </div>
   {/if}
@@ -348,9 +435,13 @@
     title={t("session.timeline.jumpLatest")}
     data-testid="scroll-to-bottom"
     data-part="scroll-to-bottom"
-    inert={pinned}
-    class="absolute bottom-8 left-1/2 z-10 flex h-7 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-lg bg-background/90 text-foreground shadow-raised ring-[0.5px] ring-foreground/15 outline-none backdrop-blur-[2px] transition-[opacity,scale,translate] duration-200 ease-out hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-info motion-reduce:transition-none pointer-coarse:size-11 {pinned ? 'pointer-events-none translate-y-2 scale-[0.8] opacity-0' : ''}"
+    inert={!hasNewer && pinned}
+    class="absolute bottom-8 left-1/2 z-10 flex h-7 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-lg bg-background/90 text-foreground shadow-raised ring-[0.5px] ring-foreground/15 outline-none backdrop-blur-[2px] transition-[opacity,scale,translate] duration-200 ease-out hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-info motion-reduce:transition-none pointer-coarse:size-11 {!hasNewer && pinned ? 'pointer-events-none translate-y-2 scale-[0.8] opacity-0' : ''}"
     onclick={() => {
+      if (hasNewer) {
+        onJumpLatest?.();
+        return;
+      }
       v.scrollToEnd({ behavior: matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       onJump?.();
     }}

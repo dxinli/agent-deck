@@ -1,9 +1,27 @@
 // Shared bounded part storage for the read-only transcript readers (Claude timeline, Codex rollouts, Pi sessions):
 // a deduped tail window with O(1) eviction, a streaming target-page ring, and the window pagination rule they share.
 import { TUI_TRANSCRIPT_PARTS_MAX, type Part } from "@agent-deck/protocol";
+import type { PromptIndex } from "./prompt-index.ts";
 
-/** Minimal part sink: every converter feeds one. */
-export type Sink = { add(part: Part): void };
+/** Minimal part sink: every converter feeds one. `at` is the current source row's byte offset (when streaming a file);
+ *  `done` lets a forward page stop the stream once it collected what it needs. */
+export type Sink = { add(part: Part): void; at?(offset: number): void; done?(): boolean };
+
+/** The shared reader sink: fills the bounded PartWindow and the full-session PromptIndex in the same pass. */
+export class IndexedSink implements Sink {
+  offset: number | undefined;
+  constructor(
+    readonly window: PartWindow,
+    readonly prompts: PromptIndex,
+  ) {}
+  at(offset: number): void {
+    this.offset = offset;
+  }
+  add(part: Part): void {
+    this.window.add(part);
+    this.prompts.add(part, this.offset);
+  }
+}
 
 /** Retained tail window: a few newest pages, not the whole history (a 43 MB transcript converts to ~40 MB of parts). */
 export const WINDOW_MAX_PARTS = 2000;
@@ -141,6 +159,111 @@ export class PartWindow {
   }
 }
 
+/** Forward page from a cached tail window: `anchor` inclusive or `after` exclusive; undefined when the cursor is not
+ *  retained. `newer` is true when more parts follow the returned slice. */
+export function windowForward(
+  w: PartWindow,
+  o: { anchor?: string; after?: string },
+  limit: number,
+): { parts: Part[]; older?: string; newer: boolean } | undefined {
+  if (o.anchor !== undefined) {
+    const at = w.indexOf(o.anchor);
+    if (at < 0) return undefined;
+    const parts = w.slice(at, at + limit);
+    return { parts, ...(at > 0 || w.dropped > 0 ? { older: o.anchor } : {}), newer: at + parts.length < w.length };
+  }
+  if (o.after !== undefined) {
+    const at = w.indexOf(o.after);
+    if (at < 0) return undefined;
+    const start = at + 1;
+    const parts = w.slice(start, start + limit);
+    return { parts, newer: start + parts.length < w.length };
+  }
+  return undefined;
+}
+
+/** Opaque forward page cursor: the last part id plus (for a linear file) the range read's start offset, anchor id and
+ *  number of parts already served; without an offset the fallback scan waits for the part id. */
+export type NewerCursor = { id: string; anchor?: string; offset?: number; skip?: number };
+
+export function encodeNewerCursor(c: NewerCursor): string {
+  return Buffer.from(JSON.stringify({ v: 1, ...c }), "utf8").toString("base64url");
+}
+
+export function decodeNewerCursor(s: string): NewerCursor | undefined {
+  try {
+    const o = JSON.parse(Buffer.from(s, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (!o || o.v !== 1 || typeof o.id !== "string" || !o.id) return undefined;
+    const numeric = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    return {
+      id: o.id,
+      ...(typeof o.anchor === "string" && o.anchor ? { anchor: o.anchor } : {}),
+      ...(numeric(o.offset) ? { offset: o.offset } : {}),
+      ...(numeric(o.skip) && Number.isInteger(o.skip) ? { skip: o.skip } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Waits for `id` in a full-file scan, then collects unique parts (anchor inclusive or after exclusive). */
+export class ForwardParts implements Sink {
+  private readonly order: string[] = [];
+  private readonly byId = new Map<string, Part>();
+  private waiting: { id: string; include: boolean } | undefined;
+  private found: boolean;
+  private sawBefore = false;
+
+  constructor(private readonly o: { wait?: { id: string; include: boolean }; limit: number; skip?: number }) {
+    this.waiting = o.wait;
+    this.found = !o.wait;
+  }
+
+  get firstId(): string | undefined {
+    return this.order[0];
+  }
+
+  /** Parts appeared before the waited-for target (an anchor page has an older page). */
+  get sawBeforeTarget(): boolean {
+    return this.sawBefore;
+  }
+
+  get targetFound(): boolean {
+    return this.found;
+  }
+
+  add(part: Part): void {
+    if (this.waiting) {
+      if (part.id !== this.waiting.id) {
+        this.sawBefore = true;
+        return;
+      }
+      this.found = true;
+      const include = this.waiting.include;
+      this.waiting = undefined;
+      if (!include) return;
+    }
+    if (this.byId.has(part.id)) {
+      this.byId.set(part.id, part);
+      return;
+    }
+    this.byId.set(part.id, part);
+    this.order.push(part.id);
+  }
+
+  done(): boolean {
+    return this.found && this.order.length >= (this.o.skip ?? 0) + this.o.limit + 1;
+  }
+
+  result(): { parts: Part[]; newer: boolean } | undefined {
+    if (!this.found) return undefined;
+    const skip = this.o.skip ?? 0;
+    const all = this.order.map((id) => this.byId.get(id)!);
+    const parts = all.slice(skip, skip + this.o.limit);
+    return { parts, newer: all.length > skip + this.o.limit };
+  }
+}
+
 /** The newest page, or the page before `before` when the window answers it; undefined when `before` is unknown or
  *  lies before the retained window (the caller then rebuilds the page from the file). */
 export function windowPage(w: PartWindow, before: string | undefined, limit: number): { parts: Part[]; older?: string } | undefined {
@@ -169,7 +292,7 @@ export class TargetParts implements Sink {
   private byId = new Map<string, number>();
   private count = 0;
   private found = false;
-  private at = 0;
+  private targetCount = 0;
 
   constructor(
     private readonly before: string | undefined,
@@ -186,7 +309,7 @@ export class TargetParts implements Sink {
       this.seen.add(part.id);
       if (part.id === this.before) {
         this.found = true;
-        this.at = this.count;
+        this.targetCount = this.count;
         return;
       }
       this.count++;
@@ -215,7 +338,7 @@ export class TargetParts implements Sink {
   result(): { parts: Part[]; older?: string } | undefined {
     if (this.before !== undefined && !this.found) return undefined;
     const parts = this.slots.slice(this.head) as Part[];
-    const start = (this.before !== undefined ? this.at : this.count) - parts.length;
+    const start = (this.before !== undefined ? this.targetCount : this.count) - parts.length;
     return { parts, ...(start > 0 && parts.length ? { older: parts[0]!.id } : {}) };
   }
 }

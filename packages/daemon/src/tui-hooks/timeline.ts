@@ -19,7 +19,8 @@ import {
 import { readMainChainOfFile, titleFromPrompt, toTranscriptMessage, TITLE_MAX } from "../transcript-reader.ts";
 import type { CliTranscriptMedia, CliTranscriptReader, CliTranscriptRef } from "../cli/adapter.ts";
 import { FILE_STOP, FINGERPRINT_BYTES, fingerprintAt, parseJsonlLine, streamJsonl, type StreamStats } from "./transcript-stream.ts";
-import { PartWindow, TargetParts, windowPage } from "../transcript-parts.ts";
+import { decodeNewerCursor, encodeNewerCursor, ForwardParts, IndexedSink, PartWindow, TargetParts, windowForward, windowPage } from "../transcript-parts.ts";
+import { PromptIndex } from "../prompt-index.ts";
 import { compactMedia, dataUrlOf, trimPage } from "../transcript-media.ts";
 
 /** One transcript to read: its path (cache key and stat), and the daemon reader's session id and cwd. */
@@ -39,7 +40,9 @@ export type TimelineReader = CliTranscriptReader;
 
 type EntrySink = {
   readonly window: PartWindow;
+  readonly prompts: PromptIndex;
   title?: string;
+  at(offset: number): void;
   add(part: Part): void;
   /** Observes one raw transcript row (metadata rows are not parts). */
   onRow(row: unknown): void;
@@ -73,9 +76,15 @@ function observeTitleRow(fields: TitleFields, row: unknown): boolean {
 
 function newEntrySink(compact = true): EntrySink {
   const window = new PartWindow();
+  const prompts = new PromptIndex();
+  const feed = new IndexedSink(window, prompts);
   const fields: TitleFields = {};
   const sink: EntrySink = {
     window,
+    prompts,
+    at(offset: number) {
+      feed.at(offset);
+    },
     add(raw: Part) {
       const part = compact ? compactMedia(raw) : raw;
       if (fields.promptTitle === undefined && part.type === "user_text") {
@@ -85,7 +94,7 @@ function newEntrySink(compact = true): EntrySink {
           sink.title = fields.customTitle || fields.aiTitle || fields.summaryRow || title;
         }
       }
-      window.add(part);
+      feed.add(part);
     },
     onRow(row: unknown) {
       if (observeTitleRow(fields, row)) sink.title = fields.customTitle || fields.aiTitle || fields.summaryRow || fields.promptTitle;
@@ -94,7 +103,7 @@ function newEntrySink(compact = true): EntrySink {
   return sink;
 }
 
-type PartSink = { add(part: Part): void; /** Observe every raw row (title metadata); absent on one-page scanners. */ onRow?: (row: unknown) => void };
+type PartSink = { add(part: Part): void; at?(offset: number): void; done?(): boolean; /** Observe every raw row (title metadata); absent on one-page scanners. */ onRow?: (row: unknown) => void };
 
 /** Collects one part with its original media payload (media() fallback when the cached part was omitted). */
 class FindPart implements PartSink {
@@ -120,9 +129,10 @@ type LinearCursor = { adapter: ReturnType<typeof createAdapter>; sink: PartSink;
  * shape the CLI writes). Returns false when the row breaks that shape (a branch, a rewind, a second root); the caller then
  * reloads with the exact two-pass walk. Rows without a uuid cannot be on a chain and are skipped.
  */
-function feedLinearRow(cursor: LinearCursor, row: unknown): boolean {
+function feedLinearRow(cursor: LinearCursor, row: unknown, start?: number): boolean {
   if (!isRow(row)) return true;
   cursor.sink.onRow?.(row);
+  if (start !== undefined) cursor.sink.at?.(start);
   const uuid = row.uuid;
   if (typeof uuid !== "string") return true;
   if (!cursor.started) {
@@ -146,13 +156,14 @@ function feedLinearRow(cursor: LinearCursor, row: unknown): boolean {
 async function tryLinearFile(file: string, sink: PartSink): Promise<{ ok: true; cursor: LinearCursor; stats: StreamStats } | { ok: false }> {
   const cursor: LinearCursor = { adapter: createAdapter(), sink, started: false, tailUuid: undefined };
   let nonlinear = false;
-  const stats = await streamJsonl(file, 0, ({ row }) => {
-    if (!feedLinearRow(cursor, row)) {
+  const stats = await streamJsonl(file, 0, ({ row, start }) => {
+    if (!feedLinearRow(cursor, row, start)) {
       nonlinear = true;
       return FILE_STOP;
     }
+    if (sink.done?.()) return FILE_STOP;
   });
-  return nonlinear || stats.stopped ? { ok: false } : { ok: true, cursor, stats };
+  return nonlinear || (stats.stopped && !sink.done?.()) ? { ok: false } : { ok: true, cursor, stats };
 }
 
 /** Exact equivalent of readMainChainOfFile over a stream: pass 1 finds the leaf and parent links without keeping rows;
@@ -184,6 +195,7 @@ async function convertFileExact(file: string, sink: PartSink): Promise<void> {
     // A parent pointer into a later row: the rare non-monotonic shape; use the whole-chain reader.
     const adapter = createAdapter();
     for (const message of await readMainChainOfFile(file)) {
+      if (sink.done?.()) break;
       try {
         for (const part of adapter.convert(message)) sink.add(part);
       } catch {}
@@ -202,15 +214,18 @@ async function convertFileExact(file: string, sink: PartSink): Promise<void> {
     if (chain[ci]!.start !== start) return;
     ci++;
     if (!isRow(row) || typeof row.uuid !== "string" || !onMainChain(row)) return;
+    sink.at?.(start);
     try {
       for (const part of adapter.convert(toTranscriptMessage(row))) sink.add(part);
     } catch {}
+    if (sink.done?.()) return FILE_STOP;
     if (ci >= chain.length) return FILE_STOP;
   });
-  if (mismatch || ci < chain.length) {
+  if (mismatch || (ci < chain.length && !sink.done?.())) {
     // The file changed between the two passes; read the whole chain once.
     const full = createAdapter();
     for (const message of await readMainChainOfFile(file)) {
+      if (sink.done?.()) break;
       try {
         for (const part of full.convert(message)) sink.add(part);
       } catch {}
@@ -224,10 +239,63 @@ function convertMessages(messages: readonly unknown[], sink: PartSink): void {
     sink.onRow?.(message);
     try {
       for (const part of adapter.convert(message as TranscriptMessage)) sink.add(part);
+      if (sink.done?.()) break;
     } catch {
       // One unparsable message does not lose the rest of the transcript.
     }
   }
+}
+
+type ForwardOpts = { wait?: { id: string; include: boolean }; limit: number; skip?: number };
+type ForwardResult = { parts: Part[]; newer: boolean; sawBefore: boolean };
+
+/** Converts one linear range from `offset` forward into a forward-page collector with a fresh adapter. */
+async function scanLinearRange(file: string, offset: number, sink: PartSink): Promise<boolean> {
+  const cursor: LinearCursor = { adapter: createAdapter(), sink, started: false, tailUuid: undefined };
+  let ok = true;
+  try {
+    await streamJsonl(file, offset, ({ row, start }) => {
+      if (!feedLinearRow(cursor, row, start)) {
+        ok = false;
+        return FILE_STOP;
+      }
+      if (sink.done?.()) return FILE_STOP;
+    });
+  } catch {
+    return false;
+  }
+  return ok;
+}
+
+/** One forward page read from the file (range fast path is handled by the caller; this scans from the start). */
+async function fileForwardPage(file: string, o: ForwardOpts): Promise<ForwardResult | undefined> {
+  const attempt = new ForwardParts(o);
+  try {
+    const lin = await tryLinearFile(file, attempt);
+    if (lin.ok) {
+      const r = attempt.result();
+      return r ? { ...r, sawBefore: attempt.sawBeforeTarget } : undefined;
+    }
+  } catch {}
+  const exact = new ForwardParts(o);
+  try {
+    await convertFileExact(file, exact);
+  } catch {
+    return undefined;
+  }
+  const r = exact.result();
+  return r ? { ...r, sawBefore: exact.sawBeforeTarget } : undefined;
+}
+
+async function messagesForwardPage(mainOf: (ref: TimelineRef) => Promise<readonly unknown[]>, ref: TimelineRef, o: ForwardOpts): Promise<ForwardResult | undefined> {
+  const collector = new ForwardParts(o);
+  try {
+    convertMessages(await mainOf(ref), collector);
+  } catch {
+    return undefined;
+  }
+  const r = collector.result();
+  return r ? { ...r, sawBefore: collector.sawBeforeTarget } : undefined;
 }
 
 const stampOf = (st: { ino: number | bigint; size: number; mtimeMs: number }) => `${Number(st.ino ?? 0)}:${st.size}:${st.mtimeMs}`;
@@ -347,13 +415,13 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
         if (nl < 0 || nl >= got) {
           const parsed = parseJsonlLine(buf.subarray(start, got));
           if (parsed.ok) {
-            if (!feedLinearRow(cursor, parsed.row)) return false;
+            if (!feedLinearRow(cursor, parsed.row, state.offset + start)) return false;
             trailingRow = true;
           }
           break;
         }
         const parsed = parseJsonlLine(buf.subarray(start, nl));
-        if (parsed.ok && !feedLinearRow(cursor, parsed.row)) return false;
+        if (parsed.ok && !feedLinearRow(cursor, parsed.row, state.offset + start)) return false;
         committed = state.offset + nl + 1;
         start = nl + 1;
       }
@@ -392,8 +460,8 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
       const stats = await streamJsonl(
         file,
         state.offset,
-        ({ row }) => {
-          if (!feedLinearRow(cursor, row)) {
+        ({ row, start }) => {
+          if (!feedLinearRow(cursor, row, start)) {
             nonlinear = true;
             return FILE_STOP;
           }
@@ -538,12 +606,78 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
     return sink.part;
   };
 
-  const page = async (ref: TimelineRef, o: { before?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
+  const forwardFull = async (ref: TimelineRef, o: ForwardOpts): Promise<ForwardResult | undefined> => {
+    if (incremental) return fileForwardPage(ref.file, o);
+    return mainOf ? messagesForwardPage(mainOf, ref, o) : undefined;
+  };
+
+  const anchorPage = async (ref: TimelineRef, entry: Entry, anchorId: string, limit: number): Promise<{ parts: Part[]; older?: string; newer?: string }> => {
+    const cached = windowForward(entry.sink.window, { anchor: anchorId }, limit);
+    if (cached) {
+      const parts = trimPage(cached.parts);
+      const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return { parts, ...(cached.older !== undefined && { older: cached.older }), ...(newer !== undefined && { newer }) };
+    }
+    const anchor = entry.sink.prompts.get(anchorId);
+    if (incremental && anchor?.offset !== undefined && entry.state) {
+      const collector = new ForwardParts({ wait: { id: anchorId, include: true }, limit });
+      const ok = await scanLinearRange(ref.file, anchor.offset, collector);
+      const res = ok ? collector.result() : undefined;
+      if (res && collector.firstId === anchorId) {
+        const parts = trimPage(res.parts);
+        const newer = res.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: anchorId, offset: anchor.offset, skip: res.parts.length }) : undefined;
+        return { parts, ...(anchor.offset > 0 && { older: anchorId }), ...(newer !== undefined && { newer }) };
+      }
+    }
+    const full = await forwardFull(ref, { wait: { id: anchorId, include: true }, limit });
+    if (!full) throw badRequest(`unknown anchor: ${anchorId}`);
+    const parts = trimPage(full.parts);
+    const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+    return { parts, ...(full.sawBefore && { older: anchorId }), ...(newer !== undefined && { newer }) };
+  };
+
+  const afterPage = async (ref: TimelineRef, entry: Entry, after: string, limit: number): Promise<{ parts: Part[]; newer?: string }> => {
+    const cur = decodeNewerCursor(after);
+    if (!cur) throw badRequest("bad transcript cursor");
+    const cached = windowForward(entry.sink.window, { after: cur.id }, limit);
+    if (cached) {
+      const parts = trimPage(cached.parts);
+      const newer = cached.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+      return { parts, ...(newer !== undefined && { newer }) };
+    }
+    if (incremental && entry.state && cur.anchor !== undefined && cur.offset !== undefined && cur.skip !== undefined) {
+      const anchor = entry.sink.prompts.get(cur.anchor);
+      if (anchor?.offset === cur.offset) {
+        const collector = new ForwardParts({ wait: { id: cur.anchor, include: true }, limit, skip: cur.skip });
+        const ok = await scanLinearRange(ref.file, cur.offset, collector);
+        const res = ok ? collector.result() : undefined;
+        if (res && collector.firstId === cur.anchor) {
+          const parts = trimPage(res.parts);
+          const newer = res.newer && parts.length
+            ? encodeNewerCursor({ id: parts[parts.length - 1]!.id, anchor: cur.anchor, offset: cur.offset, skip: cur.skip + res.parts.length })
+            : undefined;
+          return { parts, ...(newer !== undefined && { newer }) };
+        }
+      }
+    }
+    const full = await forwardFull(ref, { wait: { id: cur.id, include: false }, limit });
+    if (!full) throw badRequest(`unknown part id: ${cur.id}`);
+    const parts = trimPage(full.parts);
+    const newer = full.newer && parts.length ? encodeNewerCursor({ id: parts[parts.length - 1]!.id }) : undefined;
+    return { parts, ...(newer !== undefined && { newer }) };
+  };
+
+  const page = async (ref: TimelineRef, o: { before?: string; anchor?: string; after?: string; limit?: number } = {}): Promise<TuiTranscriptResult> => {
     const limit = o.limit ?? TUI_TRANSCRIPT_PARTS;
     if (!Number.isInteger(limit) || limit < 1 || limit > TUI_TRANSCRIPT_PARTS_MAX) throw badRequest(`limit must be 1..${TUI_TRANSCRIPT_PARTS_MAX}`);
     if (o.before !== undefined && typeof o.before !== "string") throw badRequest("before must be a part id");
+    if (o.anchor !== undefined && typeof o.anchor !== "string") throw badRequest("anchor must be a part id");
+    if (o.after !== undefined && typeof o.after !== "string") throw badRequest("after must be a cursor");
+    if ([o.before, o.anchor, o.after].filter((v) => v !== undefined).length > 1) throw badRequest("only one of before, anchor, after");
     const entry = await load(ref);
-    const withTitle = (r: { parts: Part[]; older?: string }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(entry.sink.title !== undefined ? { title: entry.sink.title } : {}) });
+    const withTitle = (r: { parts: Part[]; older?: string; newer?: string }): TuiTranscriptResult => ({ ...r, transcriptId: ref.id, ...(entry.sink.title !== undefined ? { title: entry.sink.title } : {}) });
+    if (o.anchor !== undefined) return withTitle(await anchorPage(ref, entry, o.anchor, limit));
+    if (o.after !== undefined) return withTitle(await afterPage(ref, entry, o.after, limit));
     if (!entry.stamp && o.before !== undefined) throw badRequest(`unknown part id: ${o.before}`);
     const cached = windowPage(entry.sink.window, o.before, limit);
     if (cached) return withTitle({ ...cached, parts: trimPage(cached.parts) });
@@ -583,6 +717,7 @@ export function createTimelineReader(opts: TimelineReaderOptions): TimelineReade
 
   return {
     page,
+    prompts: async (ref, known) => (await load(ref)).sink.prompts.delta(known, { transcriptId: ref.id }),
     media,
     title: async (ref) => (await load(ref)).sink.title,
     drop: (file) => {

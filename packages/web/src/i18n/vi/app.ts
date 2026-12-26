@@ -775,6 +775,11 @@ export default {
   "tui.cli.pi": "Pi",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Bản ghi",
+  "tui.mode.tui": "Terminal",
+  "tui.mode.label": "Chế độ xem phiên",
+  "tui.navigator.label": "Câu hỏi của người dùng",
+  "tui.navigator.imageOnly": "Câu hỏi bằng hình ảnh",
+  "tui.navigator.jump": "Đến câu hỏi: {text}",
   "tui.transcript.unavailable": "Không có bản ghi; terminal không bị ảnh hưởng.",
   "tui.transcript.loading": "Đang tải bản ghi…",
   "tui.transcript.loadOlder": "Tải phần cũ hơn",

@@ -17,6 +17,8 @@ export const ROLLOUT_PREFIX_BYTES = 2 * 1024 * 1024;
 export const isCompressedRollout = (file: string): boolean => file.toLowerCase().endsWith(".jsonl.zst");
 
 export type RolloutStreamOptions = {
+  /** Byte offset of the first row for a plain rollout (compressed rollouts ignore it). */
+  start?: number;
   /** Yield to the event loop after this many ms of parsing; 0 = never. */
   sliceMs?: number;
   /** Override the decompressed-byte cap (tests). */
@@ -151,7 +153,7 @@ export async function streamRolloutJsonl(
   opts: RolloutStreamOptions = {},
 ): Promise<StreamStats> {
   if (!isCompressedRollout(file)) {
-    return streamJsonl(file, 0, onRow, opts.sliceMs === undefined ? {} : { sliceMs: opts.sliceMs });
+    return streamJsonl(file, opts.start ?? 0, onRow, opts.sliceMs === undefined ? {} : { sliceMs: opts.sliceMs });
   }
   const make = zlib.createZstdDecompress;
   if (typeof make !== "function") throw new Error("zstd decompression is not available in this Node.js runtime");

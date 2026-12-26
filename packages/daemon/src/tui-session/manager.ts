@@ -6,7 +6,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { CliName, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptResult } from "@agent-deck/protocol";
+import type { CliName, PromptIndexCursor, ServerMessage, SessionListItem, TuiContextResult, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
 import { TUI_TRANSCRIPT_PARTS_MAX, tuiTerminalId } from "@agent-deck/protocol";
 import { createTuiRuntime, type TuiRuntime } from "./runtime.ts";
 import type { IPty } from "node-pty";
@@ -165,7 +165,9 @@ export type TuiManager = {
    */
   hook(sessionId: string, token: string, payload: unknown): "ok" | "not_found" | "unauthorized";
   /** M2: the read-only transcript page; fails `session_not_found` / `bad_request` like the wire. */
-  transcript(sessionId: string, o?: { before?: string; limit?: number }, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure>;
+  transcript(sessionId: string, o?: { before?: string; anchor?: string; after?: string; limit?: number }, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure>;
+  /** The Turn navigator's full-session prompt anchor index (prefix delta from the reader cache). */
+  prompts(sessionId: string, known?: PromptIndexCursor, cwd?: string): Promise<TuiTranscriptPromptsResult | TuiManagerFailure>;
   /** The newest context window usage of one Session's conversation from the adapter reader's cache; fails `session_not_found`
    *  for an unknown record (and an external row without `cwd`); empty when the CLI reports no usage. */
   context(sessionId: string, cwd?: string): Promise<TuiContextResult | TuiManagerFailure>;
@@ -1912,11 +1914,14 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     return [...adapters.values()].some((a) => a.transcript.reader && a.transcript.available) ? { hit: undefined } : { noReader: true };
   };
 
-  const transcriptOf = async (sessionId: string, opts: { before?: string; limit?: number } = {}, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure> => {
+  const transcriptOf = async (sessionId: string, opts: { before?: string; anchor?: string; after?: string; limit?: number } = {}, cwd?: string): Promise<TuiTranscriptResult | TuiManagerFailure> => {
     const rec = record(sessionId);
     // The wire's bad_request is answered even when no reader is configured (tests and a hookless build).
     if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > TUI_TRANSCRIPT_PARTS_MAX)) return { code: "bad_request", message: `limit must be 1..${TUI_TRANSCRIPT_PARTS_MAX}` };
     if (opts.before !== undefined && typeof opts.before !== "string") return { code: "bad_request", message: "before must be a part id" };
+    if (opts.anchor !== undefined && typeof opts.anchor !== "string") return { code: "bad_request", message: "anchor must be a part id" };
+    if (opts.after !== undefined && typeof opts.after !== "string") return { code: "bad_request", message: "after must be a cursor" };
+    if ([opts.before, opts.anchor, opts.after].filter((v) => v !== undefined).length > 1) return { code: "bad_request", message: "only one of before, anchor, after" };
     if (!rec) {
       // An external TUI row: a terminal CLI runs the conversation, so no record exists. Read its transcript from the
       // row's cwd (the client sends it); nothing is adopted or written.
@@ -1947,6 +1952,36 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     } catch (e) {
       if ((e as { code?: string }).code === "bad_request") return { code: "bad_request", message: (e as Error).message };
       return { parts: [] };
+    }
+  };
+
+  const promptsOf = async (sessionId: string, known?: PromptIndexCursor, cwd?: string): Promise<TuiTranscriptPromptsResult | TuiManagerFailure> => {
+    const empty = (): TuiTranscriptPromptsResult => ({ epoch: "", reset: true, prompts: [] });
+    if (known !== undefined && (typeof known !== "object" || known === null)) return { code: "bad_request", message: "known must be a cursor" };
+    const rec = record(sessionId);
+    if (!rec) {
+      if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const ext = externalRowOf(sessionId, cwd);
+      if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      const hit = ext?.hit;
+      if (!hit?.reader.prompts) return empty();
+      try {
+        return await hit.reader.prompts({ file: hit.file, id: sessionId, cwd }, known);
+      } catch (e) {
+        if ((e as { code?: string }).code === "bad_request") return { code: "bad_request", message: (e as Error).message };
+        return empty();
+      }
+    }
+    const a = adapterOf(rec.cli);
+    const reader = a.transcript.reader;
+    if (!reader?.prompts) return empty();
+    const file = resolveTranscriptPath(rec);
+    if (!file) return empty();
+    try {
+      return await reader.prompts({ file, id: rec.cliSessionId, cwd: rec.cwd }, known);
+    } catch (e) {
+      if ((e as { code?: string }).code === "bad_request") return { code: "bad_request", message: (e as Error).message };
+      return empty();
     }
   };
 
@@ -2157,6 +2192,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     },
     hook,
     transcript: transcriptOf,
+    prompts: promptsOf,
     context: contextOf,
     transcriptMedia: transcriptMediaOf,
     image: imageOf,

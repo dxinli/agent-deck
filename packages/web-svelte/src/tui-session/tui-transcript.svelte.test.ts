@@ -21,15 +21,14 @@ const fake = (pages: Record<string, { parts: unknown[]; older?: string; title?: 
 };
 
 describe("TuiTranscript", () => {
-  it("loads the newest page: parts, older, title and prompt images", async () => {
-    const pages = { newest: { parts: [user("u1", "hi", ["data:image/png;base64,AAAA"]), assistant("a1", "hello")], older: "u1", title: "hi" } };
+  it("loads the newest page: parts, older and title", async () => {
+    const pages = { newest: { parts: [user("u1", "hi"), assistant("a1", "hello")], older: "u1", title: "hi" } };
     const { client } = fake(pages);
     const store = new TuiTranscript();
     await store.load(client, "s1");
     expect(store.parts.map((p) => p.id)).toEqual(["u1", "a1"]);
     expect(store.older).toBe("u1");
     expect(store.title).toBe("hi");
-    expect(store.images).toEqual(["data:image/png;base64,AAAA"]);
     expect(store.view.order).toEqual(["u1", "a1"]);
     expect(store.loading).toBe(false);
   });
@@ -192,5 +191,85 @@ describe("TuiTranscript", () => {
     const store = new TuiTranscript();
     await store.load(client, "s1");
     expect(requests.map((r) => r.type)).toEqual(["tui.transcript"]);
+  });
+
+  it("loads full-session prompt anchors and applies prefix deltas", async () => {
+    const calls: { type?: string; known?: unknown }[] = [];
+    let reply: Record<string, unknown> = {
+      transcriptId: "A",
+      epoch: "e1",
+      reset: true,
+      prompts: [
+        { id: "u1", question: "one", answer: "a1", images: 0 },
+        { id: "u2", question: "two", images: 0 },
+      ],
+    };
+    const client = {
+      request: vi.fn(async (m: { type?: string; known?: unknown }) => {
+        calls.push(m);
+        if (m.type === "tui.transcriptPrompts") return reply;
+        return { parts: [user("u1", "one")], transcriptId: "A" };
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    await store.loadPrompts(client, "s1");
+    expect(store.prompts.map((p) => p.id)).toEqual(["u1", "u2"]);
+    expect(calls.find((c) => c.type === "tui.transcriptPrompts")!.known).toBeUndefined();
+    reply = {
+      transcriptId: "A",
+      epoch: "e1",
+      updated: [{ id: "u2", question: "two", answer: "a2", images: 0 }],
+      added: [{ id: "u3", question: "three", images: 0 }],
+    };
+    await store.loadPrompts(client, "s1");
+    expect(store.prompts).toEqual([
+      { id: "u1", question: "one", answer: "a1", images: 0 },
+      { id: "u2", question: "two", answer: "a2", images: 0 },
+      { id: "u3", question: "three", images: 0 },
+    ]);
+    expect(calls.filter((c) => c.type === "tui.transcriptPrompts")[1]!.known).toEqual({ transcriptId: "A", epoch: "e1", count: 2, lastId: "u2" });
+  });
+
+  it("loads an anchor page, pages forward to the latest tail, and ignores live ticks while detached", async () => {
+    const calls: { type?: string; anchor?: string; after?: string; before?: string }[] = [];
+    const pages: Record<string, unknown> = {
+      newest: { parts: [user("u2", "two"), assistant("a2", "two answer")], older: "u2", transcriptId: "A" },
+      anchor: { parts: [user("u0", "zero"), assistant("a0", "zero answer")], newer: "cur1", transcriptId: "A" },
+      after: { parts: [user("u1", "one"), assistant("a1", "one answer")], transcriptId: "A" },
+      latest: { parts: [user("u2", "two"), assistant("a2", "two answer")], transcriptId: "A" },
+    };
+    const client = {
+      request: vi.fn(async (m: { type?: string; anchor?: string; after?: string; before?: string }) => {
+        calls.push(m);
+        if (m.type !== "tui.transcript") return { epoch: "e1", reset: true, prompts: [] };
+        if (m.anchor) return pages.anchor;
+        if (m.after) return pages.after;
+        if (calls.filter((c) => c.type === "tui.transcript").length > 1) return pages.latest;
+        return pages.newest;
+      }),
+    } as unknown as Client;
+    const store = new TuiTranscript();
+    await store.load(client, "s1");
+    expect(store.parts.map((p) => p.id)).toEqual(["u2", "a2"]);
+    expect(await store.loadAnchor(client, "u0")).toBe(true);
+    expect(store.parts.map((p) => p.id)).toEqual(["u0", "a0"]);
+    expect(store.newer).toBe("cur1");
+    const atTail = calls.filter((c) => c.type === "tui.transcript").length;
+    // A live tick while detached must not pull the timeline back to the newest page.
+    await store.load(client, "s1", { merge: true });
+    expect(calls.filter((c) => c.type === "tui.transcript")).toHaveLength(atTail);
+    expect(store.parts.map((p) => p.id)).toEqual(["u0", "a0"]);
+    await store.newerPage(client);
+    expect(calls.at(-1)).toMatchObject({ type: "tui.transcript", after: "cur1" });
+    expect(store.parts.map((p) => p.id)).toEqual(["u0", "a0", "u1", "a1"]);
+    expect(store.newer).toBeUndefined();
+    // At the tail again, a live refetch follows the newest page.
+    await store.jumpLatest(client);
+    expect(store.parts.map((p) => p.id)).toEqual(["u2", "a2"]);
+    expect(store.newer).toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ type: "tui.transcript" });
+    expect(calls.at(-1)).not.toHaveProperty("anchor");
+    expect(calls.at(-1)).not.toHaveProperty("after");
   });
 });

@@ -32,6 +32,15 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - reconcile 只认 `adeck_*` 前缀；别的 tmux 会话不碰。
 - 状态来源：hook 事件 + transcript 读取 + tmux pane 是否活着；外部 CLI 做的回合靠 transcript 同步。
 
+## 两种视图模式（TUI / Transcript，ADR-0033）
+
+一个 **TUI Session** 的 main area 有两种互斥视图模式：
+
+- **TUI mode**：真实 CLI 终端占满 main area，只做交互；不显示 Turn navigator。
+- **Transcript mode**：只读 Transcript 占满 main area；终端组件卸载并 detach，CLI 在 tmux 中继续运行（不发送输入和尺寸）；切回 TUI mode 时重新 attach 并回放当前屏幕快照。External terminal conversation 只有 Transcript mode。
+
+Session header 的 `终端 | Transcript` 分段切换是唯一的模式入口（不写入 workspace layout，重新打开默认 TUI mode）。
+
 ## Transcript（只读）
 
 CLI 自己写的 JSONL，agent-deck **只读**：
@@ -46,6 +55,10 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - **规范化为 Part**：`assistant_text`、`tool_call`、`permission_request` 等；`tool_call` 与 `tool_result` 按 `toolUseId` 合成 Tool card；subagent 在同一条 transcript 里渲染成 Subagent run 卡。
 - **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出；已被某个 TUI Session 记录为当前或 `previousCliSessionIds` 的 CLI 会话不算 External（同一对话只出现在所属 TUI Session 行）。要接管时用 **Continue in TUI**：若没有 CLI 占着这个对话就收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。
 - **进程内会话切换**：`/clear`（Claude Code / Codex）、`/new`（Codex / Pi）、`/fork`、`/clone`、`/resume` 改变 `cliSessionId` 时（Pi 没有 `/clear`），旧 id 记入 `previousCliSessionIds`；旧 transcript 仍在磁盘（可在 CLI 内 `/resume`），但不会生成第二个 External 行，`otherOwner` / Continue in TUI 与 drift 都把它当作当前 TUI Session 的历史。Pi launch 命令同时导出 `PI_UI_CLI_SESSION_ID`（启动会话）与稳定的 `PI_UI_TUI_SESSION_ID`（TUI Session id）；holder 探测按记录当前的 `cliSessionId` 解析，旧进程没有稳定标记时按 pane pid 关联，reconcile 把启动会话标记归入 `previousCliSessionIds`。
+- **Turn navigator**：Transcript mode 右侧的纵向导航条；每个顶层人类 `user_text`（Turn 起点）一个刻度，排除 `parentId` 的 subagent、系统/harness 注入和 slash command（`user_text.command: true`），纯图片提问保留。悬停/聚焦显示提问摘要 + 该 Turn 第一条顶层 `assistant_text` 摘要（≤160/≤240 字符预览）；点击在 Transcript 时间线定位（已加载用 `VirtualTimeline` reveal + 短暂高亮；未加载先加载锚点页）。键盘用 roving tabindex、方向键/Home/End、Enter/Space、Esc。
+- **全量提问索引**：reader 的 `PromptIndex` 与 `PartWindow` 吃同一串 `Part`，在现有扫描/append 中同步构建并随 reader Entry 共用 16 项 LRU；`tui.transcriptPrompts` 用前缀游标返回 `reset` 全量或 `updated`（末条可能变化的回答摘要）+ `added` 增量，`transcriptId`/`branchKey`/`epoch` 变化时重置。
+- **锚点分页**：`tui.transcript` 支持 `anchor`（从锚点所在页开始）与 `after`（不透明 `newer` 游标向前翻页），回复带 `newer`；reader 优先用锚点记录的文件字节偏移做范围转换（O(page)），Claude 分支、Pi 非当前分支、Codex 压缩 rollout 等非常规形态回退一次全量扫描。detached 窗口期间 `transcript.changed` 只刷新导航条索引，`Jump to latest` 回到最新页并恢复实时跟随。
+- **用户提示词清理**：在 CLI 归一化层剥离系统注入块（Pi 的 `<skill>`，Claude 的 `<system-reminder>`/`<skill>`，Codex 的 harness 消息等）；Transcript 气泡与 Turn navigator 只显示用户正文，无正文且无图片的纯注入消息不产生 `user_text`。Transcript 顶部不再显示聚合图片预览条，图片只在各自消息气泡中显示。
 - 外部会话的 transcript 永不写入；TUI 的删除只杀 tmux，不动 transcript。
 
 ## Hooks（尽力而为的旁路）

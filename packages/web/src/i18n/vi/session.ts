@@ -42,6 +42,7 @@ export default {
   "session.quote.label": "Trích dẫn vào prompt",
   // virtual-timeline.tsx
   "session.timeline.loadingEarlier": "Đang tải tin nhắn cũ hơn…",
+  "session.timeline.loadingNewer": "Đang tải tin nhắn mới hơn…",
   "session.timeline.goToMessage": "Đến tin nhắn: {text}",
   "session.timeline.jumpLatest": "Về tin mới nhất",
   // permission.tsx

@@ -210,6 +210,9 @@ _Avoid_: task, issue（在指内部票据时）
 **Side panel**:
 左侧或右侧的 dock 区。
 
+**Turn navigator**:
+Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn。
+
 **Pane**:
 side panel 或 bottom panel 里的一个面板（Files、Changes、Git graph、Terminal、Spec、Tickets、Artifacts、addon pane 等）。
 

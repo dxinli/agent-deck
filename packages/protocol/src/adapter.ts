@@ -4,6 +4,10 @@ import { INLINE_TASK_TOOL, inlineNotice, inlineOrphan, isInlinePlaceholder } fro
 import type { TranscriptMessage, TranscriptSlashCommand } from "./transcript.ts";
 import { alwaysRuleString } from "./always-rule.ts";
 import type { Part, TodoItem, ToolStatus } from "./parts.ts";
+import { stripInjectedBlocks } from "./prompt-text.ts";
+
+/** System blocks Claude appends/prepends to a human message; the Transcript and navigator show only the human text. */
+const INJECTED_BLOCKS = ["system-reminder", "skill"] as const;
 
 type Call = Extract<Part, { type: "tool_call" | "subagent" }>;
 
@@ -93,9 +97,12 @@ const HIDDEN_COMMANDS = new Set(["/model", "/clear", "/reset", "/new"]);
 /** A user message's string content as parts; the /model and /clear records are dropped. */
 function userString(id: string, content: string): Part[] {
   if (CLI_OUTPUT.test(content) || NUDGE.test(content)) return [];
-  const command = commandPrompt(content);
+  const clean = stripInjectedBlocks(content, INJECTED_BLOCKS);
+  const command = commandPrompt(clean);
   if (HIDDEN_COMMANDS.has(command?.split(" ")[0] ?? "")) return [];
-  return [{ type: "user_text", id, text: command ?? content, images: [] }];
+  const text = command ?? clean;
+  if (!text.trim()) return [];
+  return [{ type: "user_text", id, text, images: [], ...(command ? { command: true as const } : {}) }];
 }
 const NOTICE_STATUS = { completed: "done", failed: "error", stopped: "stopped", limit: "limit", denied: "denied" } as const;
 /** The title of an `inline_task` call: the first line of its prompt, at most 60 chars (as the daemon makes it). */
@@ -441,11 +448,14 @@ export function createAdapter(opts: { resumed?: boolean } = {}) {
         if (rest.length === 0 || synthetic) return parts;
         if (rest.length === 1 && rest[0]!.type === "text" && INTERRUPTED.test(rest[0]!.text)) return [...parts, { type: "turn_interrupted", id }];
         if (rest.every((b: any) => b.type === "text" || (b.type === "image" && b.source.type === "base64"))) {
-          const text = rest.flatMap((b: any) => (b.type === "text" ? [b.text] : [])).join("\n");
+          const clean = stripInjectedBlocks(rest.flatMap((b: any) => (b.type === "text" ? [b.text] : [])).join("\n"), INJECTED_BLOCKS);
+          const command = commandPrompt(clean);
+          const text = command ?? clean;
           const images = rest.flatMap((b: any) =>
             b.type === "image" && b.source.type === "base64" ? [`data:${b.source.media_type};base64,${b.source.data}`] : [],
           );
-          return [...parts, { type: "user_text", id, text, images }];
+          if (!text.trim() && !images.length) return parts;
+          return [...parts, { type: "user_text", id, text, images, ...(command ? { command: true as const } : {}) }];
         }
         return [...parts, { type: "raw", id, message: m }];
       }

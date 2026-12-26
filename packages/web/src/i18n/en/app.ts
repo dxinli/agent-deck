@@ -773,6 +773,11 @@ export default {
   "tui.startSession": "Start TUI session",
   // tui-session (M2): the semantic side channel (Transcript + Hooks)
   "tui.transcript": "Transcript",
+  "tui.mode.tui": "Terminal",
+  "tui.mode.label": "Session view",
+  "tui.navigator.label": "User prompts",
+  "tui.navigator.imageOnly": "Image prompt",
+  "tui.navigator.jump": "Jump to prompt: {text}",
   "tui.transcript.unavailable": "Transcript unavailable; the terminal is unaffected.",
   "tui.transcript.loading": "Loading transcript…",
   "tui.transcript.loadOlder": "Load older",
