@@ -176,25 +176,25 @@ it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up
   // Enter /a: the left column shows the synthetic Roots list (previous level), highlighting the current root.
   await click(contentsRow("/a")!.querySelector("button"));
   expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
-  expect(crumbTexts()).toEqual(["/a"]);
+  expect(crumbTexts()).toEqual(["a"]);
   expect([...document.querySelectorAll("[data-testid=machine-fs-parent-row]")].map((r) => r.getAttribute("data-path"))).toEqual(["/a", "/b"]);
   expect(parentRow("/a")!.getAttribute("aria-current")).toBe("true");
 
   await click(contentsRow("/a/sub")!.querySelector("button"));
-  expect(crumbTexts()).toEqual(["/a", "sub"]);
+  expect(crumbTexts()).toEqual(["a", "sub"]);
   expect(crumbs()[0]!.disabled).toBe(false);
   expect(parentRow("/a/sub")).not.toBeNull();
   expect(parentRow("/a/sub")!.getAttribute("aria-current")).toBe("true");
 
   // A crumb targets the root itself, never anything above it.
   await click(crumbs()[0]!);
-  expect(crumbTexts()).toEqual(["/a"]);
+  expect(crumbTexts()).toEqual(["a"]);
   expect(calls).toContainEqual({ type: "machine.list", side: "ssh:box", path: "/a" });
 
   // Up stops at the root: /a/sub → /a → the synthetic Roots list (never `/`).
   await click(contentsRow("/a/sub")!.querySelector("button"));
   await click(q("machine-fs-up"));
-  expect(crumbTexts()).toEqual(["/a"]);
+  expect(crumbTexts()).toEqual(["a"]);
   expect(parentRow("/a")).not.toBeNull();
   await click(q("machine-fs-up"));
   expect(crumbTexts()).toEqual(["Roots"]);
@@ -203,6 +203,53 @@ it("2. Remote multi-root: synthetic Roots top level, root-bounded breadcrumbs/Up
 
   // Nothing above a root was ever listed: only the synthetic top (null) and paths inside the roots.
   for (const m of callsOf(calls, "machine.list")) expect([null, "/a", "/a/sub"], `${m.type} ${String(m.path)}`).toContain(m.path);
+});
+
+it("2a. Remote single root: split breadcrumbs, non-navigable ancestors above the root, and a root row in the left column", async () => {
+  const info = machineInfo({
+    side: "ssh:home",
+    home: "/home/sakura",
+    roots: ["/home/sakura"],
+    wholeMachine: false,
+    homeUsable: true,
+    terminalUsable: true,
+    syntheticRoots: false,
+  });
+  const listings = {
+    "/home/sakura": [dirEntry("/home/sakura/code")],
+    "/home/sakura/code": [fileEntry("/home/sakura/code/app.ts")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "ssh:home", client, active: true });
+  await settle();
+
+  // The root opens directly (no request for /home outside the allowed roots).
+  expect(calls).toEqual([
+    { type: "machine.info", side: "ssh:home" },
+    { type: "machine.list", side: "ssh:home", path: null },
+  ]);
+  // The full path is split like a Host-local browser (`home / sakura`); `home` is display-only.
+  expect(crumbTexts()).toEqual(["home", "sakura"]);
+  expect(crumbs()[0]!.disabled).toBe(true);
+  expect(crumbs()[1]!.disabled).toBe(true);
+  await click(crumbs()[0]!);
+  expect(calls.some((m) => m.type === "machine.list" && m.path === "/home")).toBe(false);
+
+  // The left column is not empty: it shows the root row highlighted, just like the Host-local parent column.
+  expect(parentRow("/home/sakura")).not.toBeNull();
+  expect(parentRow("/home/sakura")!.textContent).toContain("sakura");
+  expect(parentRow("/home/sakura")!.getAttribute("aria-current")).toBe("true");
+  expect(contentsRow("/home/sakura/code")).not.toBeNull();
+
+  // Deeper navigation keeps the same breadcrumb shape; root crumb is now clickable to return to the root.
+  await click(contentsRow("/home/sakura/code")!.querySelector("button"));
+  expect(crumbTexts()).toEqual(["home", "sakura", "code"]);
+  expect(crumbs()[0]!.disabled).toBe(true);
+  expect(crumbs()[1]!.disabled).toBe(false);
+  expect(parentRow("/home/sakura/code")!.getAttribute("aria-current")).toBe("true");
+  await click(crumbs()[1]!);
+  expect(crumbTexts()).toEqual(["home", "sakura"]);
+  expect(calls.some((m) => m.type === "machine.list" && m.path === "/home")).toBe(false);
 });
 
 it("3. Parent-list errors stay in the left column and Retry recovers without hiding Contents", async () => {
@@ -633,7 +680,7 @@ it("8b. Roots shrink on reactivation fails closed: the retained Remote path is k
 
   await click(contentsRow("/a")!.querySelector("button"));
   await click(contentsRow("/a/sub")!.querySelector("button"));
-  expect(crumbTexts()).toEqual(["/a", "sub"]);
+  expect(crumbTexts()).toEqual(["a", "sub"]);
 
   // Leave the page, shrink the Side's roots, and reactivate: the retained path is outside the new view.
   view.props.active = false;

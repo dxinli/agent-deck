@@ -1009,6 +1009,9 @@ describe("M2 semantic side channel in the pane", () => {
     await settle();
     await flush();
     expect(el.querySelector("[data-testid=tui-transcript-panel]")).toBeTruthy();
+    const log = el.querySelector<HTMLElement>('[data-testid="tui-transcript-panel"] [role="log"]')!;
+    expect(log.className).toContain("no-scrollbar");
+    expect(log.className).toContain("overflow-y-auto");
     expect(el.querySelector('[data-testid="tui-mode-tui"]')!.getAttribute("aria-pressed")).toBe("false");
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "tui.transcript")).toBe(true);
     expect((c.request as unknown as { mock: { calls: [{ type: string }][] } }).mock.calls.some(([m]) => m.type === "session.subscribe")).toBe(false);

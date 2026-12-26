@@ -99,11 +99,13 @@
   <nav aria-label={t("tui.navigator.label")} class="flex h-full" onkeydown={onKeydown} onmouseleave={() => (hoverId = undefined)}>
     <div
       bind:this={railEl}
-      class="relative flex h-full w-6 flex-col items-stretch overflow-y-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pointer-coarse:w-10"
+      data-testid="tui-turn-rail"
+      class="relative flex h-full w-6 flex-col overflow-y-auto no-scrollbar pointer-coarse:w-10"
       onscroll={() => {
         if (hoverId) hoverId = undefined;
       }}
     >
+      <div class="flex min-h-full flex-col justify-center py-1">
       {#each anchors as anchor (anchor.id)}
         {@const active = anchor.id === activeId}
         <button
@@ -142,6 +144,7 @@
           ></span>
         </button>
       {/each}
+      </div>
     </div>
   </nav>
   {#if openAnchor && cardPos}

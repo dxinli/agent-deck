@@ -19,6 +19,7 @@ import {
   recentStorageKey,
   rootFor,
   saveRecent,
+  singleRootEntry,
   topPath,
   validName,
 } from "./machine-fs-model";
@@ -58,12 +59,26 @@ describe("machine filesystem page model", () => {
   it("breadcrumbs and Up never cross above the remote root", () => {
     const remote = info({ wholeMachine: false, roots: ["/srv", "/data"], syntheticRoots: true });
     expect(breadcrumbs("/srv/app/src", remote).map((c) => c.path)).toEqual(["/srv", "/srv/app", "/srv/app/src"]);
+    expect(breadcrumbs("/srv/app/src", remote).map((c) => c.label)).toEqual(["srv", "app", "src"]);
     expect(parentLocation("/srv", remote)).toBeNull();
     expect(parentLocation("/srv/app", remote)).toBe("/srv");
     expect(parentLocation(null, remote)).toBeUndefined();
     const one = info({ wholeMachine: false, roots: ["/srv"], syntheticRoots: false });
     expect(parentLocation("/srv", one)).toBeUndefined();
     expect(rootFor("/srv/a", one)).toBe("/srv");
+    expect(singleRootEntry(one)).toEqual({ name: "srv", path: "/srv", kind: "dir", expandable: true });
+    expect(singleRootEntry(remote)).toBeUndefined();
+    expect(singleRootEntry(info())).toBeUndefined();
+  });
+
+  it("a remote single root renders the same split breadcrumb path as the whole-machine view", () => {
+    const remote = info({ wholeMachine: false, roots: ["/home/sakura"], syntheticRoots: false });
+    expect(breadcrumbs("/home/sakura/code", remote)).toEqual([
+      { path: "/home", label: "home" },
+      { path: "/home/sakura", label: "sakura" },
+      { path: "/home/sakura/code", label: "code" },
+    ]);
+    expect(singleRootEntry(remote)).toEqual({ name: "sakura", path: "/home/sakura", kind: "dir", expandable: true });
   });
 
   it("whole-machine breadcrumbs omit the / root layer and Up stops at /", () => {

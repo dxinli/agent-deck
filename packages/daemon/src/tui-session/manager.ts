@@ -470,6 +470,102 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     rec.previousCliSessionIds = [...previous];
   };
 
+  /** Adds one earlier conversation id to a record without changing its current conversation. */
+  const rememberPrevious = (rec: TuiRecord, cliSessionId: string): boolean => {
+    if (cliSessionId === rec.cliSessionId || !adapterOf(rec.cli).isSessionId(cliSessionId)) return false;
+    const previous = new Set(rec.previousCliSessionIds ?? []);
+    if (previous.has(cliSessionId)) return false;
+    previous.add(cliSessionId);
+    rec.previousCliSessionIds = [...previous];
+    return true;
+  };
+
+  const sameTranscriptCwd = (a: string | undefined, b: string) => !!a && resolve(a) === resolve(b);
+  /** A transcript created this close to the record's launch is its first conversation (Pi writes the header on launch;
+   *  Claude/Codex write the file on the first prompt). Used only to recover records switched before previous-id tracking. */
+  const BACKFILL_INITIAL_WINDOW_MS = 60_000;
+  /** A conversation replaced in-process stops being written when the next one starts (same folder/CLI): recover that
+   *  chain from the transcript timestamps when the switch happened before previous-id tracking existed. */
+  const BACKFILL_SWITCH_WINDOW_MS = 5_000;
+
+  /** Startup migration: old records that switched conversations before `previousCliSessionIds` existed still leave their
+   *  replaced transcripts listed as read-only External rows (e.g. a session row that cannot be closed). Recover those
+   *  earlier conversations from transcript metadata so the single list keeps one row per Session. Read-only/best-effort. */
+  const backfillPreviousConversations = async (): Promise<boolean> => {
+    if (closed || !records.size) return false;
+    const infos = new Map<CliName, CliTranscriptInfo[]>();
+    await Promise.all(
+      [...adapters.values()].map(async (a) => {
+        if (!a.transcript.available) return;
+        try {
+          const rows = await a.transcript.list();
+          if (!closed) infos.set(a.id, rows);
+        } catch {
+          // A broken transcript store leaves the registry as is.
+        }
+      }),
+    );
+    if (closed || !infos.size) return false;
+    const keyOf = (cli: CliName, id: string) => `${cli}\0${id}`;
+    const byId = new Map<string, CliTranscriptInfo>();
+    for (const [cli, rows] of infos) for (const info of rows) byId.set(keyOf(cli, info.sessionId), info);
+    const claimed = new Set<string>();
+    for (const rec of records.values()) {
+      claimed.add(keyOf(rec.cli, rec.cliSessionId));
+      for (const id of rec.previousCliSessionIds ?? []) claimed.add(keyOf(rec.cli, id));
+    }
+    let changed = false;
+
+    // 1. The initial conversation of a freshly created Session: transcript creation is close to the record's creation,
+    //    and the record's current conversation started later (so the initial one was replaced).
+    const initial: { rec: TuiRecord; info: CliTranscriptInfo; delta: number }[] = [];
+    for (const rec of records.values()) {
+      const current = byId.get(keyOf(rec.cli, rec.cliSessionId));
+      for (const info of infos.get(rec.cli) ?? []) {
+        if (info.sessionId === rec.cliSessionId || claimed.has(keyOf(rec.cli, info.sessionId))) continue;
+        if (!sameTranscriptCwd(info.cwd, rec.cwd) || info.createdAt === undefined) continue;
+        if (current?.createdAt !== undefined && current.createdAt <= info.createdAt) continue;
+        const delta = Math.abs(info.createdAt - rec.createdAt);
+        if (delta > BACKFILL_INITIAL_WINDOW_MS) continue;
+        initial.push({ rec, info, delta });
+      }
+    }
+    initial.sort((a, b) => a.delta - b.delta);
+    for (const { rec, info } of initial) {
+      const key = keyOf(rec.cli, info.sessionId);
+      if (claimed.has(key)) continue;
+      if (rememberPrevious(rec, info.sessionId)) changed = true;
+      claimed.add(key);
+    }
+
+    // 2. A replaced conversation's last write is right when the next conversation starts. Walk backward from every
+    //    conversation the record owns; newly recovered conversations can reveal older ones in turn.
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const rec of records.values()) {
+        const owned = [rec.cliSessionId, ...(rec.previousCliSessionIds ?? [])];
+        for (const id of owned) {
+          const next = byId.get(keyOf(rec.cli, id));
+          if (!next || next.createdAt === undefined) continue;
+          let best: { info: CliTranscriptInfo; delta: number } | undefined;
+          for (const info of infos.get(rec.cli) ?? []) {
+            if (info.sessionId === id || owned.includes(info.sessionId) || claimed.has(keyOf(rec.cli, info.sessionId))) continue;
+            if (!sameTranscriptCwd(info.cwd, rec.cwd) || info.createdAt === undefined || info.createdAt > next.createdAt) continue;
+            const delta = Math.abs(info.lastModified - next.createdAt);
+            if (delta > BACKFILL_SWITCH_WINDOW_MS) continue;
+            if (!best || delta < best.delta) best = { info, delta };
+          }
+          if (!best) continue;
+          if (rememberPrevious(rec, best.info.sessionId)) changed = true;
+          claimed.add(keyOf(rec.cli, best.info.sessionId));
+          grew = true;
+        }
+      }
+    }
+    return changed;
+  };
+
   /** Re-baselines late CLI Session ID discovery after a conversation switch: the old thread's rollout/lock files are still
    *  in the store and must not be adopted back as a "fresh" file on the next poll. Read-only; best-effort. */
   const refreshDiscoverSnapshot = (rec: TuiRecord) => {
@@ -1466,7 +1562,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         }
         await followContinuations();
         if (closed) return;
-        let changed = false;
+        let changed = await backfillPreviousConversations();
+        if (closed) return;
         for (const m of entries) {
           if (closed) return;
           if (m.state !== "exited") continue;
@@ -1520,6 +1617,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // Nothing to reconcile (no rows, no adeck_* tmux session): no save, no list refresh (a browser's first
       // session.list already answers the empty list; a stray broadcast would make unrelated clients refresh).
       let changed = entries.length || plans.length ? await applyPlan(plans) : false;
+      if (await backfillPreviousConversations()) changed = true;
+      if (closed) return;
       // The same empty-row rule at startup: an exited record left by an older daemon whose conversation never existed
       // is not a Session either (the exit path could not have cleaned a row persisted before this rule).
       for (const rec of [...records.values()]) {

@@ -431,7 +431,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       summary: meta?.title ?? folder,
       lastModified: s.mtimeMs,
       fileSize: s.size,
-      createdAt: s.bornMs || s.createdAt || s.mtimeMs,
+      createdAt: s.createdAt ?? (s.bornMs || s.mtimeMs),
       ...(cwd && { cwd }),
       ...(meta?.customTitle && { customTitle: meta.customTitle }),
       ...(meta?.firstPrompt && { firstPrompt: meta.firstPrompt }),

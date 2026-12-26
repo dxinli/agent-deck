@@ -8,6 +8,7 @@
   import type { FsPathResult, MachineEntry, MachineInfoResult, MachineListResult, SideInfo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { trapTab } from "@web/focus-trap.ts";
+  import { isInsideMachineView } from "@web/machine-fs-model.ts";
   import { baseName } from "@web/paths.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogDescription, AlertDialogPopup, AlertDialogPortal, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -244,8 +245,9 @@
           {/if}
           <div class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border bg-background px-2 py-1 text-xs" aria-label={ft("app.filesystem.breadcrumb")}>
             {#each crumbs as crumb, i (crumb.path ?? "roots")}
+              {@const allowed = crumb.path === null || (!!viewInfo && isInsideMachineView(viewInfo, crumb.path))}
               {#if i > 0}<ChevronRightIcon class="mx-0.5 inline size-3 text-muted-foreground" />{/if}
-              <button type="button" class="rounded px-1 py-0.5 hover:bg-muted" disabled={busy} onclick={() => void go(crumb.path)}>
+              <button type="button" class="rounded px-1 py-0.5 hover:bg-muted disabled:pointer-events-none" disabled={busy || !allowed} onclick={() => allowed && void go(crumb.path)}>
                 {crumb.path === null ? ft("app.filesystem.roots") : crumb.label}
               </button>
             {/each}

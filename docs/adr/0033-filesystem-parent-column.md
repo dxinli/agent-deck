@@ -14,7 +14,7 @@
 
 ## 决定
 
-1. **层级由面包屑承载，右侧当前目录、左侧父级目录。** 左侧通过 `parentLocation` 列当前 `loc` 的上一级目录：整机 `/` 与 Remote 单个 root 的顶部没有上一级列表；Remote 多 root 在 Roots 列表（`loc === null`）时左侧为空，进入某个 root 后左侧列 Roots 列表并高亮当前 root。右侧 Contents 仍是当前目录的完整列表，左侧高亮并 `scrollIntoView` 当前目录所在行。
+1. **层级由面包屑承载，右侧当前目录、左侧父级目录。** 左侧通过 `parentLocation` 列当前 `loc` 的上一级目录：整机 `/` 的顶部没有上一级列表；Remote 单个 root 的顶部左侧显示合成的 root 行（外观与 Host-local 父级列表一致，不读取根外目录）；Remote 多 root 在 Roots 列表（`loc === null`）时左侧为空，进入某个 root 后左侧列 Roots 列表并高亮当前 root。面包屑在所有视图都按完整路径分段显示（`home / sakura / ...`），Remote root 以上的祖先段只展示、不可点击。右侧 Contents 仍是当前目录的完整列表，左侧高亮并 `scrollIntoView` 当前目录所在行。
 2. **移除递归目录树、展开状态与树节点懒加载。** 不再维护 `expanded` 集合、`agent-deck.filesystem.expanded.<side>` 持久化、节点级 `machine.list` 懒加载和 `treeAncestors`；父级列表与右侧目录一样按需 `machine.list` 读取，顶部边界复用 `machine.list(null)` 的结果。
 3. **左侧列表交互与筛选。** 目录点击导航（右侧切换目录、左侧切到其父级），文件/可跟随链接点击打开，特殊/越界/循环链接禁用；外部应用右键菜单保留。左侧顶部的筛选框只筛选当前父级列表的条目名称（无命中时显示 no-match）。不显示挂载点、只读、受保护徽标；符号链接目标仍在悬浮提示里，不另起行。
 4. **左右列独立加载与报错。** 左侧父级列表与右侧 Contents 各自有 loading/error 状态与 Retry，互不隐藏；错误保留在对应列。

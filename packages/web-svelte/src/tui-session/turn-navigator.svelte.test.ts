@@ -35,6 +35,13 @@ describe("Turn navigator", () => {
     const tickVisual = all[0]!.querySelector("span.relative")!;
     expect(tickVisual.className).toContain("group-hover:w-4");
     expect(tickVisual.className).toContain("transition-");
+    // The scrollable rail hides its scrollbar and centers a short tick list vertically.
+    const rail = r.target.querySelector<HTMLElement>('[data-testid="tui-turn-rail"]')!;
+    expect(rail.className).toContain("no-scrollbar");
+    expect(rail.className).toContain("overflow-y-auto");
+    const inner = rail.firstElementChild!;
+    expect(inner.className).toContain("min-h-full");
+    expect(inner.className).toContain("justify-center");
     r.done();
   });
 

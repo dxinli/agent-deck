@@ -369,7 +369,7 @@
 </script>
 
 <div class="relative flex min-h-0 flex-1 flex-col">
-  <div bind:this={scrollEl} role="log" class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
+  <div bind:this={scrollEl} role="log" class="min-h-0 flex-1 overflow-y-auto no-scrollbar [overflow-anchor:none]">
     <div bind:this={contentEl} class="timeline mx-auto w-full max-w-[800px] px-4 pb-4 2xl:max-w-[1000px]">
       <div class="relative w-full" style="height: {total}px">
         {#each rows as row (row.key)}

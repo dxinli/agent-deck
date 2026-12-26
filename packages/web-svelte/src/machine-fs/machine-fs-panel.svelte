@@ -19,7 +19,7 @@
   import type { RequestError } from "@web/client.ts";
   import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
   import { isDirty, tabsForSide } from "@web/files.ts";
-  import { isMachineReadOnlyPath, isSearchAllowed, machineHomeAvailability, machinePathAccess, machineView, normalizeMachinePath, isPathInside } from "@web/machine-fs-model.ts";
+  import { isInsideMachineView, isMachineReadOnlyPath, isSearchAllowed, machineHomeAvailability, machinePathAccess, machineView, normalizeMachinePath, isPathInside } from "@web/machine-fs-model.ts";
   import { editorKey } from "@web/pane-ref.ts";
   import { baseName, dirName, inDir, joinPath } from "@web/paths.ts";
   import { treeClipboard, type ClipItem } from "@web/tree-clipboard.ts";
@@ -51,6 +51,8 @@
     pushRecent,
     rootFor,
     saveRecent,
+    singleRootEntry,
+    type Crumb,
     type ErrorInfo,
     type Location,
   } from "./machine-fs-model";
@@ -137,7 +139,18 @@
   const entriesErrorText = $derived(errorText(entriesFailure));
   const protectedSet = $derived(info ? protectedPaths(info, mounts) : new Set<string>());
   const crumbs = $derived(info ? breadcrumbs(loc, info) : []);
+  const crumbDisabled = (crumb: Crumb, last: boolean) => denied || crumb.path === null || last || !info || !isInsideMachineView(info, crumb.path);
   const up = $derived(info ? parentLocation(loc, info) : undefined);
+  /** A Remote single-root view at its root has no loadable parent level, but still shows the root row in the left column
+   *  (matching the Host-local parent list) without touching the folder outside the allowlist. */
+  const singleRootParent = $derived.by(() => {
+    if (!info || loc === null) return undefined;
+    const entry = singleRootEntry(info);
+    return entry && normalizeMachinePath(loc) === entry.path ? entry : undefined;
+  });
+  const parentRows = $derived(singleRootParent ? [singleRootParent] : parentEntries);
+  const hasParentColumn = $derived(singleRootParent !== undefined || up !== undefined);
+  const parentColumnPath = $derived(singleRootParent ? null : up);
   const home = $derived(info ? machineHomeAvailability(info) : { usable: false as const, reason: "no_home" as const });
   let entriesReadOnly = $state.raw<boolean | undefined>(undefined);
   const wholeMachine = $derived(!!info?.wholeMachine);
@@ -593,13 +606,15 @@
 
     <nav class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" aria-label={ft("app.filesystem.breadcrumb")} data-testid="machine-fs-breadcrumbs">
       {#each crumbs as crumb (crumb.path === null ? "roots" : crumb.path)}
+        {@const last = crumb === crumbs[crumbs.length - 1]}
+        {@const disabled = crumbDisabled(crumb, last)}
         <span class="flex shrink-0 items-center gap-0.5">
           {#if crumb !== crumbs[0]}<span class="text-muted-foreground">/</span>{/if}
           <button
             type="button"
             class="max-w-48 truncate rounded px-1 py-0.5 text-xs hover:bg-accent disabled:pointer-events-none disabled:text-foreground disabled:no-underline"
-            disabled={denied || crumb.path === null || crumb === crumbs[crumbs.length - 1]}
-            onclick={() => crumb.path !== null && navigate(crumb.path)}
+            disabled={disabled}
+            onclick={() => !disabled && crumb.path !== null && navigate(crumb.path)}
             data-testid="machine-fs-crumb"
           >
             {crumb.path === null ? ft("app.filesystem.roots") : crumb.label}
@@ -721,13 +736,13 @@
         </div>
         <MachineFsParentList
           {side}
-          path={up}
-          entries={parentEntries}
+          path={parentColumnPath}
+          entries={parentRows}
           loading={parentLoading}
           failure={parentFailure}
           currentPath={loc}
           canOpen={sideReady}
-          hasParent={up !== undefined}
+          hasParent={hasParentColumn}
           onNavigate={(p) => navigate(p)}
           onOpen={openEntry}
           onRetry={() => void go(loc)}

@@ -455,7 +455,10 @@ describe("Pi adapter capabilities and launch", () => {
       const refused = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });
       expect(refused).toMatchObject({ code: "not_supported", message: expect.stringContaining(f.adapter.capabilities.continueInTui.reason!) });
       const listed = await f.adapter.transcript.list();
-      expect(listed.some((x) => x.sessionId === id && x.summary === "External Pi chat")).toBe(true);
+      const row = listed.find((x) => x.sessionId === id && x.summary === "External Pi chat");
+      expect(row).toBeTruthy();
+      // The session header's timestamp is the conversation start (the file birth time is the first prompt, possibly later).
+      expect(row?.createdAt).toBe(Date.parse("2026-12-22T00:00:00.000Z"));
     } finally {
       f.close();
     }

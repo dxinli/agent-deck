@@ -74,32 +74,12 @@ export function parentLocation(loc: Location, info: Pick<MachineInfoResult, "who
   return dirName(p);
 }
 
-export function breadcrumbs(loc: Location, info: Pick<MachineInfoResult, "wholeMachine" | "roots">): Crumb[] {
+export function breadcrumbs(loc: Location, _info: Pick<MachineInfoResult, "wholeMachine" | "roots">): Crumb[] {
   if (loc === null) return [{ path: null, label: "" }];
   const p = normalizePath(loc);
-  if (!info.wholeMachine) {
-    const root = rootFor(p, info);
-    if (!root) {
-      // The retained path lies outside the current view (whole-machine trust lost or roots shrank): show its own trail
-      // and never re-anchor it under a surviving root.
-      const out: Crumb[] = [];
-      let cur = "/";
-      for (const seg of p.split("/").filter(Boolean)) {
-        cur = joinPath(cur, seg);
-        out.push({ path: cur, label: seg });
-      }
-      return out.length ? out : [{ path: "/", label: "/" }];
-    }
-    const out: Crumb[] = [{ path: root, label: root }];
-    let cur = root;
-    const rel = root === "/" ? p.slice(1) : p.slice(root.length).replace(/^\/+/, "");
-    for (const seg of rel.split("/").filter(Boolean)) {
-      cur = joinPath(cur, seg);
-      out.push({ path: cur, label: seg });
-    }
-    return out;
-  }
-  // The whole-machine view has no separate `/` root crumb: `/home` is shown as the first level (`home`), not `/` > `home`.
+  // Every view renders the same path segments (`home` / `sakura` / `code`), including ancestors above a Remote root;
+  // the panel decides which segments are navigable (above-root ancestors are display-only, never a single merged root
+  // crumb). A denied retained path therefore keeps its own trail and is never re-anchored under a surviving root.
   if (p === "/") return [{ path: "/", label: "/" }];
   const out: Crumb[] = [];
   let cur = "/";
@@ -107,7 +87,18 @@ export function breadcrumbs(loc: Location, info: Pick<MachineInfoResult, "wholeM
     cur = joinPath(cur, seg);
     out.push({ path: cur, label: seg });
   }
-  return out;
+  return out.length ? out : [{ path: "/", label: "/" }];
+}
+
+/** The synthetic parent-column row for a Remote single-root view at its root: the same highlighted root row a
+ *  Host-local browser sees in the root's parent listing, without reading the parent folder outside the allowlist. */
+export function singleRootEntry(info: Pick<MachineInfoResult, "wholeMachine" | "roots" | "syntheticRoots">): MachineEntry | undefined {
+  if (info.wholeMachine || info.syntheticRoots) return undefined;
+  const roots = [...new Set(info.roots.map((r) => normalizePath(r)).filter((r): r is string => !!r))];
+  if (roots.length !== 1) return undefined;
+  const root = roots[0]!;
+  const name = root === "/" ? "/" : root.slice(root.lastIndexOf("/") + 1) || root;
+  return { name, path: root, kind: "dir", expandable: true };
 }
 
 export function canSearchLocation(loc: Location): loc is string {

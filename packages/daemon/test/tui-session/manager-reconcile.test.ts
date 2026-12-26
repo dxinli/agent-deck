@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerMessage } from "@agent-deck/protocol";
@@ -95,6 +95,16 @@ const setup = (o: ClaudeTestManagerOptions = {}) => {
 };
 
 const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: CLAUDE, name: "demo", cwd: ROOT, createdAt: 1_000, state: "running", ...o });
+
+/** One real Claude transcript row so the adapter's list metadata has a summary, cwd and timestamp. */
+const conversation = (stateDir: string, id: string, createdAt: number, lastModified = createdAt) => {
+  const file = transcriptFile(join(stateDir, "projects"), ROOT, id);
+  mkdirSync(dirname(file), { recursive: true });
+  const row = { type: "user", timestamp: new Date(createdAt).toISOString(), cwd: ROOT, message: { role: "user", content: `prompt ${id}` } };
+  writeFileSync(file, `${JSON.stringify(row)}\n`);
+  utimesSync(file, new Date(lastModified), new Date(lastModified));
+  return file;
+};
 
 describe("start() reconcile", () => {
   it("closing while the startup reconcile is still probing leaves the registry intact", { tags: ["regression"] }, async () => {
@@ -442,6 +452,32 @@ describe("start() reconcile", () => {
     await s.manager.start();
     expect(s.broadcasts.filter((m) => m.type === "sessions.changed")).toEqual([]);
     expect(existsSync(s.registry)).toBe(false);
+  });
+
+  it("backfills replaced conversations from transcript timestamps so legacy External rows disappear", { tags: ["regression"] }, async () => {
+    const s = setup({ run: tmux({ sessions: [] }).run });
+    const T0 = 1_700_000_000_000;
+    const INITIAL = "bbbbbbbb-1111-2222-3333-444444444444";
+    const CHAIN = "cccccccc-1111-2222-3333-444444444444";
+    const OLD = "dddddddd-1111-2222-3333-444444444444";
+    const CURRENT = "eeeeeeee-1111-2222-3333-444444444444";
+    // The initial conversation was created right after the record (within the launch window); it is not chained to the
+    // current conversation because the session sat idle before /new.
+    conversation(s.dir, INITIAL, T0 + 5_000, T0 + 100_000);
+    // Two in-process switches: each replaced transcript's last write is the next conversation's start.
+    conversation(s.dir, CHAIN, T0 + 200_000, T0 + 400_000);
+    conversation(s.dir, OLD, T0 + 400_000, T0 + 600_000);
+    conversation(s.dir, CURRENT, T0 + 600_000, T0 + 700_000);
+    s.seed([meta({ sessionId: ID, cliSessionId: CURRENT, createdAt: T0, state: "running" })]);
+    await s.manager.start();
+
+    const row = s.rows().find((r) => r.sessionId === ID)!;
+    expect(row.previousCliSessionIds).toEqual(expect.arrayContaining([INITIAL, CHAIN, OLD]));
+    expect(new Set(row.previousCliSessionIds).size).toBe(3);
+    expect(row.cliSessionId).toBe(CURRENT);
+    const owned = s.manager.conversationIds();
+    for (const id of [INITIAL, CHAIN, OLD, CURRENT]) expect(owned.has(id), id).toBe(true);
+    expect(s.broadcasts.some((m) => m.type === "sessions.changed")).toBe(true);
   });
 
   it("a reconcile in flight when close() runs cannot save an empty registry", async () => {
