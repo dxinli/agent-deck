@@ -586,7 +586,7 @@
   <div class="flex h-13 shrink-0 items-center gap-1.5 border-b px-2 font-[500] text-[14px]">
     {#if sides && sides.length > 1 && onSelectSide}
       <select
-        class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
         aria-label={ft("app.filesystem.sideSelector")}
         title={sideName}
         value={side}
@@ -612,7 +612,7 @@
           {#if crumb !== crumbs[0]}<span class="text-muted-foreground">/</span>{/if}
           <button
             type="button"
-            class="max-w-48 truncate rounded px-1 py-0.5 text-xs hover:bg-accent disabled:pointer-events-none disabled:text-foreground disabled:no-underline"
+            class="max-w-48 truncate rounded px-1 py-0.5 text-xs hover:bg-accent disabled:pointer-events-none disabled:text-foreground disabled:no-underline max-md:min-h-11"
             disabled={disabled}
             onclick={() => !disabled && crumb.path !== null && navigate(crumb.path)}
             data-testid="machine-fs-crumb"
@@ -631,6 +631,7 @@
         title={home.usable ? ft("app.filesystem.home") : home.reason === "home_outside_roots" ? ft("app.filesystem.err.home_outside_roots") : home.reason === "no_home" ? ft("app.filesystem.err.no_home") : home.reason === "windows_unsupported" ? ft("app.filesystem.err.windows_unsupported") : ft("app.filesystem.homeUnavailable")}
         aria-label={ft("app.filesystem.home")}
         onclick={() => home.usable && navigate(home.path)}
+        class="max-md:size-11 pointer-coarse:size-11"
         data-testid="machine-fs-home"
       >
         <HomeIcon />
@@ -642,11 +643,12 @@
         title={ft("app.filesystem.up")}
         aria-label={ft("app.filesystem.up")}
         onclick={() => up !== undefined && navigate(up)}
+        class="max-md:size-11 pointer-coarse:size-11"
         data-testid="machine-fs-up"
       >
         <ArrowUpIcon />
       </Button>
-      <Button size="icon-sm" variant="ghost" title={ft("app.filesystem.refresh")} aria-label={ft("app.filesystem.refresh")} onclick={reload} data-testid="machine-fs-refresh">
+      <Button size="icon-sm" variant="ghost" title={ft("app.filesystem.refresh")} aria-label={ft("app.filesystem.refresh")} onclick={reload} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-refresh">
         <RotateCwIcon />
       </Button>
       <Button
@@ -657,6 +659,7 @@
         aria-label={ft("app.filesystem.searchToggle")}
         aria-pressed={searchOpen}
         onclick={() => (searchOpen = !searchOpen)}
+        class="max-md:size-11 pointer-coarse:size-11"
         data-testid="machine-fs-search-toggle"
       >
         <SearchIcon />
@@ -695,16 +698,17 @@
       <p role="status" class="shrink-0 border-b px-3 py-1 text-muted-foreground text-xs" data-testid="machine-fs-notice">{notice}</p>
     {/if}
 
-    <div class="flex min-h-0 flex-1">
-      <div class="@container flex min-h-0 w-64 shrink-0 flex-col border-r">
+    <div class="flex min-h-0 flex-1 flex-col md:flex-row" data-testid="machine-fs-columns">
+      <!-- Narrow: the parent column is hidden, keeping only the directory actions above the right-hand list. -->
+      <div class="@container flex min-h-0 shrink-0 flex-col md:w-64 md:border-r" data-testid="machine-fs-left">
         <div class="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("file")} title={t("files.menu.newFile")} aria-label={t("files.menu.newFile")} data-testid="machine-fs-new-file">
+          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("file")} title={t("files.menu.newFile")} aria-label={t("files.menu.newFile")} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-new-file">
             <FilePlusIcon />
           </Button>
-          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("folder")} title={t("files.menu.newFolder")} aria-label={t("files.menu.newFolder")} data-testid="machine-fs-new-folder">
+          <Button size="xs" variant="ghost" disabled={denied} onclick={() => startName("folder")} title={t("files.menu.newFolder")} aria-label={t("files.menu.newFolder")} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-new-folder">
             <FolderPlusIcon />
           </Button>
-          <Button size="xs" variant="ghost" disabled={denied} onclick={chooseUpload} title={ft("app.filesystem.upload")} aria-label={ft("app.filesystem.upload")} data-testid="machine-fs-upload">
+          <Button size="xs" variant="ghost" disabled={denied} onclick={chooseUpload} title={ft("app.filesystem.upload")} aria-label={ft("app.filesystem.upload")} class="max-md:size-11 pointer-coarse:size-11" data-testid="machine-fs-upload">
             <UploadIcon />
           </Button>
           <Button
@@ -714,13 +718,14 @@
             onclick={() => clip && void planPaste(loc ?? topPath ?? "/", clip.op, clip.items)}
             title={t("files.menu.paste")}
             aria-label={t("files.menu.paste")}
+            class="max-md:h-11 pointer-coarse:h-11"
             data-testid="machine-fs-paste"
           >
             {t("files.menu.paste")}
           </Button>
           {#if recent.length}
             <select
-              class="ml-auto h-6 min-w-0 max-w-28 cursor-pointer truncate rounded border bg-background px-1 text-[11px]"
+              class="ml-auto h-6 min-w-0 max-w-28 cursor-pointer truncate rounded border bg-background px-1 text-[11px] max-md:h-11"
               aria-label={ft("app.filesystem.recent")}
               title={ft("app.filesystem.recent")}
               value=""
@@ -734,19 +739,21 @@
             </select>
           {/if}
         </div>
-        <MachineFsParentList
-          {side}
-          path={parentColumnPath}
-          entries={parentRows}
-          loading={parentLoading}
-          failure={parentFailure}
-          currentPath={loc}
-          canOpen={sideReady}
-          hasParent={hasParentColumn}
-          onNavigate={(p) => navigate(p)}
-          onOpen={openEntry}
-          onRetry={() => void go(loc)}
-        />
+        <div class="hidden min-h-0 min-w-0 flex-1 flex-col md:flex" data-testid="machine-fs-parent-column">
+          <MachineFsParentList
+            {side}
+            path={parentColumnPath}
+            entries={parentRows}
+            loading={parentLoading}
+            failure={parentFailure}
+            currentPath={loc}
+            canOpen={sideReady}
+            hasParent={hasParentColumn}
+            onNavigate={(p) => navigate(p)}
+            onOpen={openEntry}
+            onRetry={() => void go(loc)}
+          />
+        </div>
       </div>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -778,3 +778,36 @@ it("10. context menu opens a Filesystem entry in an app on the explicit Side: an
   expect(parentItems[0]!.className).toContain("h-8");
   root.unmount();
 });
+
+it("11. Narrow screens keep only the right-hand Contents list and directory actions, without the parent column", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [fileEntry("/home/tester/notes.txt")],
+  };
+  const { client } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true });
+  await settle();
+
+  // The two columns stack below md; the left column shrinks to the directory actions instead of a fixed 16rem column.
+  const columns = q("machine-fs-columns")!.className.split(/\s+/);
+  expect(columns).toContain("flex-col");
+  expect(columns).toContain("md:flex-row");
+  const left = q("machine-fs-left")!.className.split(/\s+/);
+  expect(left).toContain("md:w-64");
+  expect(left).not.toContain("w-64");
+
+  // The parent list column is hidden below md and shown beside the Contents list from md up.
+  const parentColumn = q("machine-fs-parent-column")!.className.split(/\s+/);
+  expect(parentColumn).toContain("hidden");
+  expect(parentColumn).toContain("md:flex");
+  expect(q("machine-fs-contents")!.textContent).toContain("notes.txt");
+
+  // Directory actions stay visible above the right-hand list on narrow screens.
+  for (const id of ["machine-fs-new-file", "machine-fs-new-folder", "machine-fs-upload", "machine-fs-paste"]) {
+    const button = q(id)!;
+    expect(button, id).not.toBeNull();
+    expect(button.className, id).not.toContain("hidden");
+  }
+});
