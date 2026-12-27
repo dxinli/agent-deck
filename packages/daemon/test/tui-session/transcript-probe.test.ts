@@ -163,6 +163,9 @@ describe("the probe's heldBy (drift detection)", () => {
     const probe = createTranscriptProbe({ projectsDir: projects([]), claudeDir: claudeDirWith([{ pid: process.pid, sessionId: A }, { pid: 999999, sessionId: B }]) });
     expect(await probe.heldBy(CWD, A)).toBe(true);
     expect(await probe.heldBy(CWD, B)).toBe(false);
+    // The record's own pane pid is not an external holder; another process's holder still counts.
+    expect(await probe.heldByAny(CWD, A, { pid: process.pid })).toBe(false);
+    expect(await probe.heldByAny(CWD, A, { pid: 999999 })).toBe(true);
   });
 
   it("newestHeldFor picks the newest transcript a live CLI holds (a sibling's newer file is skipped)", async () => {

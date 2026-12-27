@@ -419,6 +419,11 @@ describe("Pi adapter capabilities and launch", () => {
       const probe = f.adapter.transcript.probe!;
       expect(await probe.heldByAny(f.cwd, next)).toBe(true);
       expect(await probe.heldByAny(f.cwd, first)).toBe(false);
+      // The record's own managed process is not an external holder when the lifecycle check excludes it by TUI Session
+      // id or pane pid (a just-closed session may still be visible in /proc for a moment).
+      expect(await probe.heldByAny(f.cwd, next, { tuiSessionId: session.id })).toBe(false);
+      expect(await probe.heldByAny(f.cwd, next, { pid: 4242 })).toBe(false);
+      expect(await probe.heldByAny(f.cwd, next, { tuiSessionId: "other" })).toBe(true);
       expect(f.adapter.launchedConversationOfPid?.(4242)).toBe(first);
 
       // Legacy process without the stable TUI marker: the manager's pane-pid lookup resolves its current conversation too.
@@ -426,6 +431,7 @@ describe("Pi adapter capabilities and launch", () => {
       f.adapter.setTuiConversationLookup?.(({ pid }) => (pid === 4242 ? next : undefined));
       expect(f.adapter.liveHolders().get(next)).toBeDefined();
       expect(f.adapter.liveHolders().get(first)).toBeUndefined();
+      expect(await probe.heldByAny(f.cwd, next, { pid: 4242 })).toBe(false);
     } finally {
       f.close();
     }
@@ -516,6 +522,7 @@ describe("Pi adapter capabilities and launch", () => {
       f.setProcesses([{ pid: 7300, cwd: f.cwd }]);
       const probe = f.adapter.transcript.probe!;
       expect(await probe.heldByAny(f.cwd, id)).toBe(true);
+      expect(await probe.heldByAny(f.cwd, id, { pid: 7300 })).toBe(false);
       expect(await probe.mayHoldAny?.(f.cwd, id)).toBe(true);
       expect(f.adapter.liveHolders().get(id)).toBeDefined();
       const refused = await f.manager.create({ cwd: f.cwd, name: "Read-only", cli: "pi", resumeSessionId: id });

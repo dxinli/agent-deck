@@ -525,12 +525,18 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
   };
 
   /** Exact holder check for manager lifecycle checks: a managed process for this conversation, or an unmarked terminal
-   *  Pi process sharing its folder (the only association observable when Pi hides its arguments). */
-  const heldExact = (cwd: string, id: string): boolean => {
+   *  Pi process sharing its folder (the only association observable when Pi hides its arguments). Processes belonging
+   *  to the record itself (`exclude`) are not an external holder: a just-closed Session's Pi may outlive its pane for
+   *  a moment and must not make `releaseClaimsHeldElsewhere` drop the exited record (which would list its transcript
+   *  as a new External row). */
+  const heldExact = (cwd: string, id: string, exclude?: { pid?: number; tuiSessionId?: string }): boolean => {
     if (!holderProbe.supported) return false;
     const snap = scan();
-    if (snap.processes.some((p) => isManaged(p) && managedConversation(p) === id)) return true;
-    return snap.processes.some((p) => !isManaged(p) && !!p.cwd && sameDir(p.cwd, cwd));
+    const own = (p: PiLiveProcess) =>
+      (exclude?.pid !== undefined && p.pid === exclude.pid) ||
+      (exclude?.tuiSessionId !== undefined && p.managedTuiSessionId === exclude.tuiSessionId);
+    if (snap.processes.some((p) => !own(p) && isManaged(p) && managedConversation(p) === id)) return true;
+    return snap.processes.some((p) => !own(p) && !isManaged(p) && !!p.cwd && sameDir(p.cwd, cwd));
   };
 
   /** Fail-closed adoption gate: any unmarked terminal Pi process anywhere may have opened this conversation with hidden
@@ -555,8 +561,8 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     async heldBy(cwd, id) {
       return heldExact(cwd, id);
     },
-    async heldByAny(cwd, id) {
-      return heldExact(cwd, id);
+    async heldByAny(cwd, id, exclude) {
+      return heldExact(cwd, id, exclude);
     },
     async mayHoldAny(_cwd, id) {
       return mayHold(id);

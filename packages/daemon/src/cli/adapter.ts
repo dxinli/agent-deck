@@ -205,14 +205,18 @@ export type CliHolder = { sdk: boolean; status?: string };
 /** The conversation one CLI process holds (`ofPid`). */
 export type CliPidHolder = { cliSessionId: string; sdk: boolean; status?: string };
 
+/** The record whose own process is not an "external" holder: its pane pid and stable TUI Session marker. */
+export type CliHolderExclude = { pid?: number; tuiSessionId?: string };
+
 /** The manager's seam over transcript reality (real files or a test fake). */
 export type CliTranscriptProbe = {
   newestFor(cwd: string, floorMs?: number): Promise<string | undefined>;
   newestHeldFor(cwd: string, floorMs?: number): Promise<string | undefined>;
   /** A live TUI CLI holds it (drift). */
   heldBy(cwd: string, cliSessionId: string): Promise<boolean>;
-  /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). */
-  heldByAny(cwd: string, cliSessionId: string): Promise<boolean>;
+  /** Any live CLI (TUI or SDK) holds it (restart: not this pane's target). `exclude` ignores the record's own pane
+   *  process / managed TUI process so a just-closed session is never mistaken for an external CLI taking over. */
+  heldByAny(cwd: string, cliSessionId: string, exclude?: CliHolderExclude): Promise<boolean>;
   /** Conservative adoption gate for Continue in TUI: true when a live CLI holds it or an unidentifiable process may
    *  hold it (Pi hides its arguments and does not chdir on resume, so an unmarked Pi process anywhere may hold any
    *  conversation). Absent: the adapter relies on heldByAny (Claude/Codex). */

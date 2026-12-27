@@ -12,7 +12,7 @@
 
 1. **标题来源有明确来源与统一优先级**：Claude `custom-title`（用户显式）> `ai-title`（CLI 生成）> 旧 `summary` 行 > 首条人类 prompt（首行、80 字符）> 目录名；`last-prompt` 永远不是标题。Codex `session_index.jsonl` 的 `thread_name` > 首条人类 prompt（首行、80）> 目录名。`CliTranscriptInfo.customTitle` 只来自 `custom-title`，`aiTitle` 单独保存；外部行、TUI 行、Transcript 面板使用同一派生函数。
 2. **`userTitle` 只表示显式用户改名**（`tui.rename`）。`tui.create` 不再接受 `userTitle`；Continue in TUI 的标题从被恢复的 transcript 派生，不是用户标题；`/clear` 或对话切换时未设用户标题的行回到目录名并重新派生（派生标题随当前对话更新，不冻结一次）。
-3. **对话归属优先于过期记录**：已退出的 TUI 记录若其 `cliSessionId` 被另一个存活 CLI 持有（`heldByAny`），启动对账与漂移轮询移除该记录（清理其 settings/FIFO，不触碰 transcript，I5），对话作为外部终端对话行显示；正在外部终端运行的对话不再被 stale TUI 行遮蔽。
+3. **对话归属优先于过期记录**：已退出的 TUI 记录若其 `cliSessionId` 被另一个存活 CLI 持有（`heldByAny`，排除该记录自己的 pane pid 与受管 Pi 进程；刚 Close 的会话自身进程短暂残留不算接管），启动对账与漂移轮询移除该记录（清理其 settings/FIFO，不触碰 transcript，I5），对话作为外部终端对话行显示；正在外部终端运行的对话不再被 stale TUI 行遮蔽。
 4. **历史数据保守修复**：启动时若记录 `userTitle: true` 且其标题等于同目录某个 transcript 的 `ai-title`、又不是任何 `custom-title`，清除 `userTitle` 并按当前对话重新派生标题；不等于 AI 标题或匹配 custom-title 的用户改名保持不变。
 
 ## 后果

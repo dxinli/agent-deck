@@ -455,6 +455,13 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const ownsConversation = (r: Pick<TuiRecord, "cliSessionId" | "previousCliSessionIds">, cliSessionId: string) =>
     r.cliSessionId === cliSessionId || !!r.previousCliSessionIds?.includes(cliSessionId);
 
+  /** The holder process a record itself owns: its pane pid and stable TUI Session marker are never an "external" CLI,
+   *  even while the just-closed CLI lingers for a moment after its pane/tmux session is gone. */
+  const ownHolderExclude = (rec: Pick<TuiRecord, "sessionId" | "panePid">) => ({
+    tuiSessionId: rec.sessionId,
+    ...(rec.panePid !== undefined && { pid: rec.panePid }),
+  });
+
   const otherOwner = (cliSessionId: string, self: TuiRecord, cli: CliName = self.cli): TuiRecord | undefined => {
     for (const other of records.values()) if (other !== self && other.cli === cli && ownsConversation(other, cliSessionId)) return other;
     return undefined;
@@ -641,7 +648,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         stored: rec.cliSessionId,
         fresh,
         createdAt: rec.createdAt,
-        held: (id) => transcript.heldByAny(rec.cwd, id),
+        held: (id) => transcript.heldByAny(rec.cwd, id, ownHolderExclude(rec)),
         claimed: (id) => !!otherOwner(id, rec),
         newId: () => a.newSessionId(),
       });
@@ -1510,7 +1517,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (!transcript) continue;
       let held = false;
       try {
-        held = await transcript.heldByAny(rec.cwd, rec.cliSessionId);
+        held = await transcript.heldByAny(rec.cwd, rec.cliSessionId, ownHolderExclude(rec));
       } catch {}
       if (closed) return changed;
       if (!held) continue;

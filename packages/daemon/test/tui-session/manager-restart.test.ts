@@ -226,6 +226,28 @@ describe("restart()", () => {
     expect(s.broadcasts).toContainEqual({ type: "sessions.changed" });
   });
 
+  it("keeps an exited row whose own closing process still holds its conversation", { tags: ["regression"] }, async () => {
+    let seen: { tuiSessionId?: string; pid?: number } | undefined;
+    const s = setup({
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => false,
+        // A just-closed Pi session's own managed process can outlive its pane for a moment; its stable TUI Session
+        // marker is passed as `exclude`, so it is not an external CLI taking the conversation over.
+        heldByAny: async (_cwd, id, exclude) => {
+          seen = exclude;
+          return id === A && exclude?.tuiSessionId !== ID;
+        },
+      },
+    });
+    s.seed([meta()]);
+    await s.manager.start();
+    expect(seen?.tuiSessionId).toBe(ID);
+    expect(s.rows().map((r) => r.sessionId)).toEqual([ID]);
+    expect(s.manager.list().map((r) => r.id)).toEqual([ID]);
+  });
+
   it("drops an exited row when a live external CLI starts driving its conversation later", { tags: ["regression"] }, async () => {
     let held = false;
     const s = setup({
@@ -393,6 +415,26 @@ describe("restart()", () => {
 });
 
 describe("restart never resumes another live CLI's conversation", () => {
+  it("resumes its own conversation even when its just-exited managed process is still visible", { tags: ["regression"] }, async () => {
+    const t = tmux();
+    const s = setup({
+      run: t.run,
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => false,
+        heldByAny: async (_cwd, id, exclude) => id === A && exclude?.tuiSessionId !== ID,
+      },
+    });
+    s.transcript(A);
+    s.seed([meta()]);
+    await s.manager.start();
+    expect(await s.manager.restart(ID)).toMatchObject({ resumed: true });
+    const cmd = t.calls.find((c) => c.includes("new-session"))!;
+    expect(cmd[cmd.length - 1]).toContain("--resume");
+    expect(cmd[cmd.length - 1]).toContain(A);
+  });
+
   it("an SDK-held newer transcript in the folder is skipped; the stored TUI conversation resumes", async () => {
     const t = tmux();
     const s = setup({

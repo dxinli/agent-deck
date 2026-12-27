@@ -60,8 +60,9 @@ export async function newestHeldFor(projectsDir: string, claudeDir: string, cwd:
 /** Whether a live TUI CLI (not an SDK-spawned one) holds `id`: an SDK session in the same folder must never be mistaken
  *  for this pane's conversation (its holder file says `entrypoint: "sdk-ts"`). */
 export const hasTuiHolder = (claudeDir: string, id: string): boolean => cliHolders(claudeDir, id).some((h) => !h.sdk);
-/** Whether any live CLI (TUI or SDK) holds `id`; at restart a held transcript belongs to another process, not this pane. */
-export const hasAnyHolder = (claudeDir: string, id: string): boolean => cliHolders(claudeDir, id).length > 0;
+/** Whether any live CLI (TUI or SDK) holds `id`; `ignorePid` skips this record's own pane process. */
+export const hasAnyHolder = (claudeDir: string, id: string, ignorePid?: number): boolean =>
+  cliHolders(claudeDir, id).some((h) => h.pid !== ignorePid);
 
 /** A restart's resume target: the newest transcript the Session itself created within the floor (a `/clear`), else the
  *  stored id only if its file exists, else a fresh id. No holders: a restart follows `/exit`, so no CLI holds anything
@@ -124,7 +125,7 @@ export function createTranscriptProbe({ projectsDir, claudeDir }: { projectsDir:
     newestHeldFor: (cwd, floorMs) => newestHeldFor(projectsDir, claudeDir, cwd, floorMs),
     // `cwd` is unused: a holder file names only the Claude Session ID; the folder is the session's own.
     heldBy: async (_cwd, id) => hasTuiHolder(claudeDir, id),
-    heldByAny: async (_cwd, id) => hasAnyHolder(claudeDir, id),
+    heldByAny: async (_cwd, id, exclude) => hasAnyHolder(claudeDir, id, exclude?.pid),
     holderOfPid: holderAt,
     // The CLI's own status: a busy holder wins, a dialog is not idle, and a holder without the field (an older CLI) is no
     // signal at all rather than idle.
