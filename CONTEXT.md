@@ -211,7 +211,7 @@ _Avoid_: task, issue（在指内部票据时）
 左侧或右侧的 dock 区。
 
 **Turn navigator**:
-Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn。
+Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn；`md` 以下改为 Transcript 右下角按钮打开底部抽屉列表（每行显示提问与回答摘要，点按跳转）。
 
 **Pane**:
 side panel 或 bottom panel 里的一个面板（Files、Changes、Git graph、Terminal、Spec、Tickets、Artifacts、addon pane 等）。

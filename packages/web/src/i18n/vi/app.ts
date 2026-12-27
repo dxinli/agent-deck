@@ -778,6 +778,7 @@ export default {
   "tui.mode.tui": "Terminal",
   "tui.mode.label": "Chế độ xem phiên",
   "tui.navigator.label": "Câu hỏi của người dùng",
+  "tui.navigator.open": "Mở câu hỏi của người dùng ({count})",
   "tui.navigator.imageOnly": "Câu hỏi bằng hình ảnh",
   "tui.navigator.jump": "Đến câu hỏi: {text}",
   "tui.transcript.unavailable": "Không có bản ghi; terminal không bị ảnh hưởng.",

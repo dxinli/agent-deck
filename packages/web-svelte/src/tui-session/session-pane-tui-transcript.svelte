@@ -112,7 +112,7 @@
   {/if}
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-1" data-testid="tui-transcript-panel">
+<div class="relative flex h-full min-h-0 flex-1" data-testid="tui-transcript-panel">
   <div class="flex min-h-0 min-w-0 flex-1 flex-col">
     {#if !store.parts.length}
       <p class="p-4 text-xs text-muted-foreground" data-testid="tui-transcript-unavailable">
