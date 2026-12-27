@@ -1,5 +1,30 @@
 # Changelog
 
+## 7.1.0
+
+### Transcript 与导航
+
+- 新增 Transcript 模式与 Turn navigator：Session 内按提问导航，支持锚点分页、全量提问索引与键盘操作；手机端 Turn navigator 改为底部抽屉列表。
+- Session 内 `/clear`、`/new`、`/fork`、`/resume` 切换后的旧对话不再作为 External 行重复列出。
+- 修复关闭 TUI Session 时自身进程被误判为外部占用；启动时按既有 7 天规则清理过期的 exited TUI 行。
+- 优化 Transcript 气泡、Turn navigator 滚动/高亮与用户提示词清理。
+
+### Files / Filesystem
+
+- Filesystem 改为面包屑 + 左右两列（当前目录与父级目录），手机端只显示右侧文件列表；目录点击导航、左侧筛选与独立加载/报错。
+- 修复右键菜单弹层样式；目录树自动跟随当前目录展开并高亮；Remote root 边界与完整路径面包屑处理对齐。
+
+### SSH Side 与 Open in app
+
+- Open in app 按浏览器分流：Remote browser 用本机 Remote-SSH，禁止远程触发宿主应用；支持 SSH Side 用本机编辑器经 Remote-SSH 打开。
+
+### Session / Tickets / Daemon
+
+- 新建 worktree 后不再自动启动新 Session。
+- 修复 Tickets 详情页渲染重叠与验收清单重复。
+- 新增 Daemon `start` / `stop` / `restart` 生命周期命令与 GitHub Releases 自更新；`start` 的二维码直接输出到控制台。
+- orchestration 插件改为 Claude Code subagent 流水线；恢复 visualize 页面；清理旧 SDK 残留与 Claude-only 文案。
+
 ## 7.0.0
 
 破坏性改名：`claude-code-ui` → `agent-deck`。产品现在同时跑 Claude Code / Codex / Pi 三种 CLI，并能把多台机器挂在同一个 Hub 下，旧名字不再成立。
