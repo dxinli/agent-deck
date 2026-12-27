@@ -127,7 +127,7 @@
   const rehype = $derived(rehypeList(rehypePlugins ?? DEFAULT_REHYPE, used));
 </script>
 
-<div class={cn(ROOT, "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", className)}>
+<div class={cn(ROOT, "w-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", className)}>
   {#each blocks as block, i (i)}
     <MarkdownBlock content={block} {remark} {rehype} isIncomplete={isAnimating && i === blocks.length - 1 && isCodeFenceIncomplete(block)} />
   {/each}

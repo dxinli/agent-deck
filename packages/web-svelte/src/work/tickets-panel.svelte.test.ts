@@ -260,3 +260,39 @@ it("asks nothing while hidden", async () => {
   await mount(c.client, false);
   expect(c.calls).toEqual([]);
 });
+
+it("leaves the acceptance checklist out of the rendered body", { tags: ["regression"] }, async () => {
+  const body = [
+    "## Acceptance criteria",
+    "",
+    "- [ ] Session works",
+    "- [x] Already done",
+    "",
+    "## Notes",
+    "",
+    "Keep this prose.",
+    "",
+    "- [ ] Another item",
+    "",
+    "```md",
+    "- [ ] code sample",
+    "```",
+  ].join("\n");
+  const acceptance = [
+    { index: 0, text: "Session works", checked: false },
+    { index: 1, text: "Already done", checked: true },
+    { index: 2, text: "Another item", checked: false },
+  ];
+  const c = fake({ details: { [githubDetail.id]: { ...githubDetail, body, acceptance } } });
+  await mount(c.client);
+
+  const rendered = q("ticket-body")!.textContent!;
+  expect(rendered).toContain("Keep this prose.");
+  expect(rendered).toContain("Notes");
+  expect(rendered).toContain("- [ ] code sample");
+  expect(rendered).not.toContain("Acceptance criteria");
+  expect(rendered).not.toContain("Session works");
+  expect(rendered).not.toContain("Already done");
+  expect(rendered).not.toContain("Another item");
+  expect(all<HTMLInputElement>("ticket-acceptance-item").map((i) => i.checked)).toEqual([false, true, false]);
+});

@@ -37,6 +37,41 @@
 
   const bump = () => void (reload += 1);
   const tickets = $derived<TicketSummary[]>(list?.tickets ?? []);
+  // The acceptance checklist renders in its own section below, so leave it out of the markdown body.
+  function bodyWithoutAcceptance(markdown: string): string {
+    const lines = markdown.split(/\r?\n/);
+    const inFence = lines.map(() => false);
+    const isTask = lines.map(() => false);
+    let fence: string | undefined;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      const marker = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fence) {
+        inFence[i] = true;
+        if (marker && line.trimStart().startsWith(fence)) fence = undefined;
+        continue;
+      }
+      if (marker) {
+        fence = marker[1]!;
+        inFence[i] = true;
+        continue;
+      }
+      isTask[i] = /^\s*[-*]\s+\[[ xX]\]\s+/.test(line);
+    }
+    const drop = isTask.map(Boolean);
+    for (let i = 0; i < lines.length; i++) {
+      if (inFence[i] || drop[i] || !/^#{1,6}\s+/.test(lines[i]!)) continue;
+      let j = i + 1;
+      while (j < lines.length && lines[j]!.trim() === "") j++;
+      if (j < lines.length && isTask[j]) drop[i] = true;
+    }
+    return lines
+      .filter((_, i) => !drop[i])
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+  const body = $derived(detail ? bodyWithoutAcceptance(detail.body) : "");
 
   function trackerText(state: TrackerState): string {
     if (state.kind === "github") {
@@ -202,68 +237,70 @@
         {/each}
       {/if}
     </nav>
-    <section class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto p-3" data-testid="ticket-detail" aria-label={t("app.work.tickets.title")}>
-      {#if readError}
-        <p role="alert" class="text-destructive text-xs">{readError}</p>
-      {:else if reading}
-        <p aria-live="polite" class="text-muted-foreground text-xs">{t("app.work.tickets.reading")}</p>
-      {:else if !detail}
-        <p class="text-muted-foreground text-sm">{t("app.work.tickets.select")}</p>
-      {:else}
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-muted-foreground text-xs">{detail.id}</span>
-          <span class="font-medium text-base">{detail.title}</span>
-          <span class="text-muted-foreground text-xs">{detail.status}</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "claim" })}>{t("app.work.tickets.claim")}</Button>
-          <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "close" })}>{t("app.work.tickets.close")}</Button>
-          <input
-            class="h-6 min-w-0 flex-1 rounded-md border px-2 text-xs"
-            placeholder={t("app.work.tickets.statusPlaceholder")}
-            aria-label={t("app.work.tickets.status")}
-            bind:value={statusDraft}
-            disabled={busy}
-            data-testid="ticket-status-input"
-          />
-          <Button
-            size="xs"
-            disabled={busy || statusDraft.trim() === ""}
-            onclick={() => void update({ kind: "status", status: statusDraft.trim() })}
-            data-testid="ticket-set-status"
-          >{t("app.work.tickets.setStatus")}</Button>
-        </div>
-        {#if actionError}
-          <p role="alert" class="text-destructive text-xs" data-testid="ticket-action-error">{actionError}</p>
-        {/if}
-        {#if detail.body}
-          <div class="min-h-0 min-w-0" data-testid="ticket-body">
-            <MessageResponse mode="static" tableMaxHeight={0} children={detail.body} />
+    <section class="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="ticket-detail" aria-label={t("app.work.tickets.title")}>
+      <div class="flex flex-col gap-3">
+        {#if readError}
+          <p role="alert" class="text-destructive text-xs">{readError}</p>
+        {:else if reading}
+          <p aria-live="polite" class="text-muted-foreground text-xs">{t("app.work.tickets.reading")}</p>
+        {:else if !detail}
+          <p class="text-muted-foreground text-sm">{t("app.work.tickets.select")}</p>
+        {:else}
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-muted-foreground text-xs">{detail.id}</span>
+            <span class="font-medium text-base">{detail.title}</span>
+            <span class="text-muted-foreground text-xs">{detail.status}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "claim" })}>{t("app.work.tickets.claim")}</Button>
+            <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "close" })}>{t("app.work.tickets.close")}</Button>
+            <input
+              class="h-6 min-w-0 flex-1 rounded-md border px-2 text-xs"
+              placeholder={t("app.work.tickets.statusPlaceholder")}
+              aria-label={t("app.work.tickets.status")}
+              bind:value={statusDraft}
+              disabled={busy}
+              data-testid="ticket-status-input"
+            />
+            <Button
+              size="xs"
+              disabled={busy || statusDraft.trim() === ""}
+              onclick={() => void update({ kind: "status", status: statusDraft.trim() })}
+              data-testid="ticket-set-status"
+            >{t("app.work.tickets.setStatus")}</Button>
+          </div>
+          {#if actionError}
+            <p role="alert" class="text-destructive text-xs" data-testid="ticket-action-error">{actionError}</p>
+          {/if}
+          {#if body}
+            <div class="min-w-0" data-testid="ticket-body">
+              <MessageResponse mode="static" tableMaxHeight={0} children={body} />
+            </div>
+          {/if}
+          <div class="flex flex-col gap-1" data-testid="ticket-acceptance">
+            <span class="font-medium text-xs">{t("app.work.tickets.acceptance")}</span>
+            {#if detail.source !== "scratch"}
+              <p class="text-muted-foreground text-xs">{t("app.work.tickets.scratchOnly")}</p>
+            {/if}
+            {#if detail.acceptance.length === 0}
+              <p class="text-muted-foreground text-xs">{t("app.work.tickets.noAcceptance")}</p>
+            {:else}
+              {#each detail.acceptance as item (item.index)}
+                <label class="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    disabled={busy || detail.source !== "scratch"}
+                    onchange={(e) => void update({ kind: "check", index: item.index, checked: e.currentTarget.checked })}
+                    data-testid="ticket-acceptance-item"
+                  />
+                  <span>{item.text}</span>
+                </label>
+              {/each}
+            {/if}
           </div>
         {/if}
-        <div class="flex flex-col gap-1" data-testid="ticket-acceptance">
-          <span class="font-medium text-xs">{t("app.work.tickets.acceptance")}</span>
-          {#if detail.source !== "scratch"}
-            <p class="text-muted-foreground text-xs">{t("app.work.tickets.scratchOnly")}</p>
-          {/if}
-          {#if detail.acceptance.length === 0}
-            <p class="text-muted-foreground text-xs">{t("app.work.tickets.noAcceptance")}</p>
-          {:else}
-            {#each detail.acceptance as item (item.index)}
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={item.checked}
-                  disabled={busy || detail.source !== "scratch"}
-                  onchange={(e) => void update({ kind: "check", index: item.index, checked: e.currentTarget.checked })}
-                  data-testid="ticket-acceptance-item"
-                />
-                <span>{item.text}</span>
-              </label>
-            {/each}
-          {/if}
-        </div>
-      {/if}
+      </div>
     </section>
   </div>
 </div>
