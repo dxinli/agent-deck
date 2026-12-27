@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mount, tick, unmount } from "svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PromptAnchor } from "@agent-deck/protocol";
 import TurnNavigator from "./turn-navigator.svelte";
@@ -21,6 +21,21 @@ const render = (props: { anchors: readonly PromptAnchor[]; activeId?: string; on
 };
 
 const ticks = (el: ParentNode) => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="tui-turn-tick"]')];
+const originalMatchMedia = window.matchMedia;
+const narrow = (on: boolean) => {
+  window.matchMedia = ((query: string) => ({
+    matches: on && query.includes("48rem"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as never;
+};
+const settle = async () => {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+  }
+};
 
 describe("Turn navigator", () => {
   it("renders one tick per prompt, marks the active tick, and uses roving tabindex", () => {
@@ -91,6 +106,39 @@ describe("Turn navigator", () => {
     ]);
     r.done();
   });
+
+  it("narrow: replaces the rail with a floating button and a bottom sheet; tapping a prompt jumps and closes it", async () => {
+    narrow(true);
+    const jumps: [string, boolean][] = [];
+    const r = render({ anchors, activeId: "u2", onJump: (id, keyboard) => jumps.push([id, keyboard]) });
+    await settle();
+    expect(r.target.querySelector('[data-testid="tui-turn-rail"]')).toBeNull();
+    const trigger = r.target.querySelector<HTMLButtonElement>('[data-testid="tui-turn-navigator"]')!;
+    expect(trigger.tagName).toBe("BUTTON");
+    expect(trigger.getAttribute("aria-label")).toContain("3");
+    expect(trigger.className).toContain("absolute");
+    expect(trigger.className).toContain("h-11");
+    trigger.click();
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="tui-turn-sheet"]')!;
+    expect(sheet.getAttribute("role")).toBe("dialog");
+    expect(sheet.className).toContain("inset-x-0");
+    const items = [...sheet.querySelectorAll<HTMLButtonElement>('[data-testid="tui-turn-sheet-item"]')];
+    expect(items.map((b) => b.getAttribute("data-anchor-id"))).toEqual(["u1", "u2", "u3"]);
+    expect(items[0]!.textContent).toContain("first question");
+    expect(items[0]!.textContent).toContain("first answer");
+    expect(items[1]!.getAttribute("aria-current")).toBe("true");
+    expect(items[0]!.className).toContain("min-h-12");
+    expect(document.activeElement).toBe(items[1]);
+    items[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await settle();
+    expect(jumps).toEqual([["u3", false]]);
+    expect(document.querySelectorAll('[data-testid="tui-turn-sheet-item"]')).toHaveLength(0);
+    r.done();
+  });
 });
 
-afterEach(() => (document.body.innerHTML = ""));
+afterEach(() => {
+  window.matchMedia = originalMatchMedia;
+  document.body.innerHTML = "";
+});

@@ -199,6 +199,10 @@ const baseMatchMedia = window.matchMedia;
 const coarse = (on: boolean) => {
   window.matchMedia = ((query: string) => ({ matches: on && query.includes("pointer: coarse"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
 };
+/** A phone-width viewport (below `md`, 48rem). */
+const narrow = (on: boolean) => {
+  window.matchMedia = ((query: string) => ({ matches: on && query.includes("48rem"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
+};
 
 const el = document.createElement("div");
 document.body.append(el);
@@ -1059,6 +1063,34 @@ describe("M2 semantic side channel in the pane", () => {
     const calls = (c.request as unknown as { mock: { calls: [{ type: string; anchor?: string }][] } }).mock.calls;
     expect(calls.some(([m]) => m.type === "tui.transcript" && m.anchor === "u2")).toBe(true);
     expect(ticks[1]!.getAttribute("aria-current")).toBe("true");
+  });
+
+  it("phone: the Transcript Turn navigator is a floating button with a prompt sheet; tapping a prompt loads its anchored page", async () => {
+    narrow(true);
+    const anchors = [
+      { id: "u1", question: "first question", answer: "first answer", images: 0 },
+      { id: "u2", question: "second question", images: 0 },
+    ];
+    const c = fakeClient({ parts: [{ type: "user_text", id: "u1", text: "first question", images: [] }] }, undefined, undefined, {
+      prompts: () => ({ transcriptId: "t", epoch: "e1", reset: true, prompts: anchors }),
+    });
+    await render(c);
+    await flush();
+    el.querySelector<HTMLElement>('[data-testid="tui-transcript-toggle"]')!.click();
+    await settle();
+    await flush();
+    expect(el.querySelector('[data-testid="tui-turn-rail"]')).toBeFalsy();
+    const trigger = el.querySelector<HTMLElement>('[data-testid="tui-turn-navigator"]')!;
+    trigger.click();
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="tui-turn-sheet"]')!;
+    const items = [...sheet.querySelectorAll<HTMLElement>('[data-testid="tui-turn-sheet-item"]')];
+    expect(items).toHaveLength(2);
+    items[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await settle();
+    await flush();
+    const calls = (c.request as unknown as { mock: { calls: [{ type: string; anchor?: string }][] } }).mock.calls;
+    expect(calls.some(([m]) => m.type === "tui.transcript" && m.anchor === "u2")).toBe(true);
   });
 
   it("omits the duplicate top image preview strip in the Transcript", async () => {

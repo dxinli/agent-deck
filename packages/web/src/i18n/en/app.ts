@@ -776,6 +776,7 @@ export default {
   "tui.mode.tui": "Terminal",
   "tui.mode.label": "Session view",
   "tui.navigator.label": "User prompts",
+  "tui.navigator.open": "Open user prompts ({count})",
   "tui.navigator.imageOnly": "Image prompt",
   "tui.navigator.jump": "Jump to prompt: {text}",
   "tui.transcript.unavailable": "Transcript unavailable; the terminal is unaffected.",

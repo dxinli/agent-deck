@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { PromptAnchor } from "@agent-deck/protocol";
+  import ListIcon from "@lucide/svelte/icons/list";
+  import { Dialog, DialogBackdrop, DialogPopup, DialogPortal, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
   import { t } from "@/lib/runes/i18n.svelte";
+  import { narrow as narrowRune } from "@/lib/runes/narrow.svelte";
 
-  /** The Turn navigator (Transcript mode's right vertical rail): one tick per human user prompt, oldest at the top.
-   *  Hover/focus shows the prompt + answer preview card with a bubble-like scale animation; click jumps to the Turn;
-   *  keyboard: roving tabindex, arrows/Home/End move, Enter/Space jumps, Escape closes the card. */
+  /** The Turn navigator: on wide screens Transcript mode's right vertical rail with one tick per human user prompt,
+   *  oldest at the top; hover/focus shows the prompt + answer preview card with a bubble-like scale animation; click
+   *  jumps to the Turn; keyboard: roving tabindex, arrows/Home/End move, Enter/Space jumps, Escape closes the card.
+   *  Below `md` (phones) the rail would be too narrow to hit and has no hover for its preview card, so a floating
+   *  button opens a bottom sheet listing each prompt with its answer preview; tapping a row jumps and closes it. */
   interface Props {
     anchors: readonly PromptAnchor[];
     activeId?: string;
@@ -13,10 +18,15 @@
   }
   let { anchors, activeId, onJump }: Props = $props();
 
+  const narrow = narrowRune();
+
   let railEl = $state<HTMLDivElement>();
   let hoverId = $state<string | undefined>();
   let focusedId = $state<string | undefined>();
   let cardPos = $state<{ top: number; right: number } | undefined>();
+  let open = $state(false);
+  let triggerEl = $state<HTMLElement | null>(null);
+  let listEl = $state<HTMLDivElement>();
 
   const openId = $derived(hoverId ?? focusedId);
   const openAnchor = $derived(openId ? anchors.find((a) => a.id === openId) : undefined);
@@ -27,6 +37,23 @@
   });
 
   const labelOf = (a: PromptAnchor) => a.question || (a.images > 0 ? t("tui.navigator.imageOnly") : "");
+
+  const focusAnchorId = () => (activeId && anchors.some((a) => a.id === activeId) ? activeId : anchors.at(-1)?.id);
+  const rowOf = (id: string | undefined): HTMLButtonElement | undefined => {
+    if (!id || !listEl) return undefined;
+    for (const el of listEl.querySelectorAll<HTMLButtonElement>("[data-anchor-id]")) if (el.dataset.anchorId === id) return el;
+    return undefined;
+  };
+
+  // Open the mobile sheet at the current Turn instead of making a phone user scroll through every prompt.
+  $effect(() => {
+    const isOpen = open;
+    const list = listEl;
+    if (!narrow.current || !isOpen || !list) return;
+    untrack(() => {
+      void tick().then(() => rowOf(focusAnchorId())?.scrollIntoView?.({ block: "center" }));
+    });
+  });
 
   const buttonOf = (id: string): HTMLButtonElement | undefined => {
     if (!railEl) return undefined;
@@ -94,6 +121,61 @@
   };
 </script>
 
+{#if narrow.current}
+  <Dialog bind:open>
+    <DialogTrigger>
+      {#snippet child({ props })}
+        <button
+          {...props}
+          bind:this={triggerEl}
+          type="button"
+          data-testid="tui-turn-navigator"
+          aria-label={t("tui.navigator.open", { count: anchors.length })}
+          title={t("tui.navigator.label")}
+          class="absolute right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 flex h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-full border bg-background/95 px-3 text-foreground shadow-raised ring-[0.5px] ring-foreground/15 outline-none backdrop-blur-[2px] hover:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-info"
+        >
+          <ListIcon class="size-4" aria-hidden="true" />
+          <span class="text-xs font-medium tabular-nums" aria-hidden="true">{anchors.length}</span>
+        </button>
+      {/snippet}
+    </DialogTrigger>
+    <DialogPortal>
+      <DialogBackdrop class="fixed inset-0 z-50 bg-overlay" />
+      <DialogPopup
+        initialFocus={() => rowOf(focusAnchorId()) ?? true}
+        finalFocus={() => triggerEl}
+        aria-modal="true"
+        data-testid="tui-turn-sheet"
+        class="fixed inset-x-0 bottom-0 z-50 flex max-h-[80vh] flex-col rounded-t-xl bg-popover pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-floating ring-[0.5px] ring-foreground/15 outline-none"
+      >
+        <DialogTitle class="px-4 py-3 font-medium text-[15px]">{t("tui.navigator.label")}</DialogTitle>
+        <div bind:this={listEl} class="min-h-0 flex-1 overflow-y-auto border-t pb-2">
+          {#if open}
+            {#each anchors as anchor (anchor.id)}
+              {@const active = anchor.id === activeId}
+              <button
+                type="button"
+                data-testid="tui-turn-sheet-item"
+                data-anchor-id={anchor.id}
+                aria-current={active ? "true" : undefined}
+                class="flex min-h-12 w-full cursor-pointer flex-col items-start gap-0.5 px-4 py-3 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-info active:bg-accent motion-reduce:transition-none {active ? 'bg-accent' : ''}"
+                onclick={(e) => {
+                  onJump(anchor.id, e.detail === 0);
+                  open = false;
+                }}
+              >
+                <span class="line-clamp-2 text-sm font-medium">{labelOf(anchor)}</span>
+                {#if anchor.answer}
+                  <span class="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{anchor.answer}</span>
+                {/if}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      </DialogPopup>
+    </DialogPortal>
+  </Dialog>
+{:else}
 <div class="relative flex h-full shrink-0" data-testid="tui-turn-navigator">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <nav aria-label={t("tui.navigator.label")} class="flex h-full" onkeydown={onKeydown} onmouseleave={() => (hoverId = undefined)}>
@@ -162,6 +244,7 @@
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .turn-card {
