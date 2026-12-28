@@ -872,8 +872,17 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     writeFileSync(lock, "");
     chmodSync(lock, 0o444);
     const holder = spawn("flock", ["-F", lock, "sleep", "30"], { stdio: "ignore" });
+    holder.on("error", (e) => console.log("DBG spawn error", e.message));
+    holder.on("exit", (code, signal) => console.log("DBG holder exit", code, signal));
     holders.push(holder);
-    await vi.waitFor(() => expect(s.codex.liveHolders().has(EXT2)).toBe(true), { timeout: 5_000 });
+    await vi.waitFor(() => {
+      const hs = s.codex.liveHolders();
+      if (!hs.has(EXT2)) {
+        const st = statSync(lock);
+        console.log("DBG", JSON.stringify({ pid: holder.pid, exitCode: holder.exitCode, signalCode: holder.signalCode, dev: st.dev, ino: st.ino, raw: readFileSync("/proc/locks", "utf8").split("\n").filter((l) => l.includes("FLOCK")).slice(-8) }));
+      }
+      expect(hs.has(EXT2)).toBe(true);
+    }, { timeout: 5_000 });
     expect(await s.manager.create({ cwd: s.cwd, name: "held", cli: "codex", resumeSessionId: EXT2 })).toMatchObject({ code: "session_running" });
     expect(s.newSessionCmds()).toEqual([]);
     // A stale lock file left by a dead process is not a holder: adoption succeeds and the probe creates no files.
