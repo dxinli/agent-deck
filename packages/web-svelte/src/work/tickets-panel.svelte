@@ -1,8 +1,11 @@
 <script lang="ts">
   // Tickets pane: the Project's issue tracker when available, else `.scratch/<feature>/issues/*.md`; skills own ticket
   // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch`).
+  import type { EditorView } from "@codemirror/view";
   import type {
+    FsReadResult,
+    FsWriteResult,
     TicketDetail,
     TicketDetailResult,
     TicketsListResult,
@@ -13,19 +16,17 @@
   import { inDir } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
+  import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
-  import { trackerText, workErrorText } from "./work-display.ts";
+  import WorkDetailDialog from "./work-detail-dialog.svelte";
+  import { workErrorText } from "./work-display.ts";
 
   let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
   let list = $state<TicketsListResult>();
   let listError = $state("");
-  let selected = $state<string>();
-  let detail = $state<TicketDetail>();
-  let reading = $state(false);
-  let readError = $state("");
   let statusDraft = $state("");
   let busy = $state(false);
   let actionError = $state("");
@@ -71,11 +72,183 @@
       .replace(/\n{3,}/g, "\n\n")
       .trim();
   }
-  const body = $derived(detail ? bodyWithoutAcceptance(detail.body) : "");
+
+  // The opened detail dialog.
+  let activeId = $state<string>();
+  let opener = $state<HTMLElement | null>(null);
+  let detail = $state<TicketDetail>();
+  let mode = $state<"preview" | "edit">("preview");
+  let disk = $state(""); // the version on disk, shown by Preview
+  let draft = $state(""); // the edit draft
+  let baseMtime = $state<number | undefined>();
+  let reading = $state(false);
+  let readError = $state("");
+  let conflict = $state(false);
+  let saveError = $state("");
+  let saving = $state(false);
+  const viewRef: { current: EditorView | undefined } = { current: undefined };
+
+  const activeSummary = $derived(tickets.find((x) => x.id === activeId));
+  const dialogTitle = $derived(detail?.title ?? activeSummary?.title ?? t("app.work.tickets.title"));
+  const editable = $derived(activeSummary?.source === "scratch" && !!activeSummary.path && !readError && !reading);
+  const dirty = $derived(editable && draft !== disk);
+  const previewSource = $derived(detail ? (detail.source === "scratch" ? disk : detail.body) : "");
+  const body = $derived(bodyWithoutAcceptance(previewSource));
 
   function failureText(e: RequestError): string {
     if (e.code === "fs_error") return t("app.work.tickets.errFs", { message: e.message });
     return workErrorText(e, "app.work.tickets.actionFailed");
+  }
+
+  function resetDialog() {
+    activeId = undefined;
+    opener = null;
+    detail = undefined;
+    mode = "preview";
+    disk = "";
+    draft = "";
+    baseMtime = undefined;
+    reading = false;
+    readError = "";
+    conflict = false;
+    saveError = "";
+    saving = false;
+    statusDraft = "";
+    busy = false;
+    actionError = "";
+    readSeq += 1;
+  }
+
+  function closeDialog() {
+    resetDialog();
+  }
+
+  function openTicket(id: string, el: HTMLElement | null) {
+    activeId = id;
+    opener = el;
+    detail = undefined;
+    mode = "preview";
+    disk = "";
+    draft = "";
+    baseMtime = undefined;
+    conflict = false;
+    saveError = "";
+    readError = "";
+    actionError = "";
+    statusDraft = "";
+    busy = false;
+    saving = false;
+    loadTicket(id);
+  }
+
+  // Reads the ticket (parsed detail) and, for `.scratch`, the file itself for the disk version and mtime.
+  function loadTicket(id: string) {
+    const seq = ++readSeq;
+    reading = true;
+    readError = "";
+    client.request<TicketDetailResult>({ type: "tickets.read", cwd, id }).then(
+      async (r) => {
+        if (seq !== readSeq) return;
+        let file: FsReadResult | undefined;
+        if (r.ticket.source === "scratch" && r.ticket.path) {
+          try {
+            file = await client.request<FsReadResult>({ type: "fs.read", path: r.ticket.path });
+          } catch (e) {
+            if (seq !== readSeq) return;
+            reading = false;
+            readError = (e as Error).message;
+            return;
+          }
+          if (seq !== readSeq) return;
+        }
+        reading = false;
+        detail = r.ticket;
+        disk = file ? file.content : r.ticket.body;
+        draft = disk;
+        baseMtime = file?.mtime;
+      },
+      (e: Error) => {
+        if (seq !== readSeq) return;
+        reading = false;
+        readError = e.message;
+      },
+    );
+  }
+
+  function reloadFromDisk() {
+    if (!activeId) return;
+    conflict = false;
+    saveError = "";
+    actionError = "";
+    loadTicket(activeId);
+  }
+
+  // Re-reads detail and file while the dialog is open: Preview follows the disk, a dirty draft is kept and keeps
+  // its base mtime so a save reports the conflict.
+  function refreshFromDisk() {
+    const current = detail;
+    if (!current || current.source !== "scratch" || !current.path) return;
+    const id = current.id;
+    const path = current.path;
+    const seq = readSeq;
+    Promise.all([
+      client.request<TicketDetailResult>({ type: "tickets.read", cwd, id }).then((r) => r.ticket),
+      client.request<FsReadResult>({ type: "fs.read", path }),
+    ]).then(
+      ([ticket, file]) => {
+        if (activeId !== id || seq !== readSeq) return;
+        detail = ticket;
+        if (file.content === disk && file.mtime === baseMtime) return;
+        disk = file.content;
+        if (!dirty) {
+          draft = file.content;
+          baseMtime = file.mtime;
+        }
+      },
+      () => {},
+    );
+  }
+
+  // Re-reads the parsed detail only (after a save), leaving the draft/disk state as saved.
+  function refreshDetail() {
+    const id = activeId;
+    if (!id) return Promise.resolve();
+    const seq = readSeq;
+    return client.request<TicketDetailResult>({ type: "tickets.read", cwd, id }).then(
+      (r) => {
+        if (seq === readSeq && activeId === id) detail = r.ticket;
+      },
+      () => {},
+    );
+  }
+
+  async function save(overwrite = false) {
+    const current = detail;
+    if (!current || current.source !== "scratch" || !current.path || saving) return;
+    saving = true;
+    saveError = "";
+    try {
+      const r = await client.request<FsWriteResult>({
+        type: "fs.write",
+        path: current.path,
+        content: draft,
+        ...(overwrite ? {} : { baseMtime }),
+      });
+      if (activeId !== current.id) return;
+      disk = draft;
+      baseMtime = r.mtime;
+      conflict = false;
+      saveError = "";
+      bump();
+      await refreshDetail();
+    } catch (e) {
+      if (activeId !== current.id) return;
+      const err = e as RequestError;
+      if (err.code === "conflict") conflict = true;
+      else saveError = workErrorText(err, "app.work.tickets.saveFailed");
+    } finally {
+      saving = false;
+    }
   }
 
   watch(
@@ -85,12 +258,7 @@
       if (loadedFor !== cwd) {
         loadedFor = cwd;
         list = undefined;
-        selected = undefined;
-        detail = undefined;
-        readError = "";
-        actionError = "";
-        statusDraft = "";
-        readSeq += 1;
+        resetDialog();
       }
       const seq = ++listSeq;
       listError = "";
@@ -98,7 +266,7 @@
         (r) => {
           if (seq !== listSeq) return;
           list = r;
-          if (!selected || !r.tickets.some((x) => x.id === selected)) selected = r.tickets[0]?.id;
+          if (activeId && !r.tickets.some((x) => x.id === activeId)) resetDialog();
         },
         (e: Error) => {
           if (seq !== listSeq) return;
@@ -109,34 +277,14 @@
   );
 
   watch(
-    () => [client, cwd, selected, reload, visible],
-    () => {
-      if (!visible || !cwd || !selected || !tickets.some((x) => x.id === selected)) return;
-      const seq = ++readSeq;
-      reading = true;
-      readError = "";
-      actionError = "";
-      client.request<TicketDetailResult>({ type: "tickets.read", cwd, id: selected }).then(
-        (r) => {
-          if (seq !== readSeq) return;
-          reading = false;
-          detail = r.ticket;
-        },
-        (e: Error) => {
-          if (seq !== readSeq) return;
-          reading = false;
-          readError = e.message;
-        },
-      );
-    },
-  );
-
-  watch(
     () => [client, cwd],
     () => {
       if (!cwd) return;
       return client.onFsChanged((m) => {
-        if (inDir(m.path, cwd)) bump();
+        if (!inDir(m.path, cwd)) return;
+        bump();
+        const current = detail;
+        if (current && current.source === "scratch" && current.path === m.path) refreshFromDisk();
       });
     },
   );
@@ -148,10 +296,13 @@
     actionError = "";
     try {
       const r = await client.request<TicketDetailResult>({ type: "tickets.update", cwd, id: current.id, action });
+      if (activeId !== current.id) return;
       detail = r.ticket;
       statusDraft = "";
       bump();
+      if (r.ticket.source === "scratch") refreshFromDisk();
     } catch (e) {
+      if (activeId !== current.id) return;
       actionError = failureText(e as RequestError);
     } finally {
       busy = false;
@@ -160,128 +311,154 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="tickets-panel">
-  <div class="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-    <span class="text-sm font-medium">{t("app.work.tickets.title")}</span>
-    <span class="flex-1"></span>
-    <Button size="xs" variant="ghost" onclick={bump} aria-label={t("app.work.refresh")} title={t("app.work.refresh")}>
-      <RotateCwIcon class="size-3.5" aria-hidden="true" />
-    </Button>
-  </div>
-  {#if list}
-    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="tickets-tracker">
-      <span>{trackerText(list.tracker)}</span>
-      <span>{list.source === "github" ? t("app.work.tickets.source.github") : t("app.work.tickets.source.scratch")}</span>
-      {#if list.fallback}<span role="status">{t("app.work.tickets.fallback")}</span>{/if}
-    </div>
-  {/if}
-  <div class="flex min-h-0 flex-1">
-    <nav class="flex w-56 shrink-0 flex-col overflow-auto border-r p-1" aria-label={t("app.work.tickets.title")}>
-      {#if listError}
-        <p role="alert" class="p-2 text-destructive text-xs">{listError}</p>
-      {:else if !list}
-        <p aria-live="polite" class="p-2 text-muted-foreground text-xs">{t("app.work.tickets.loading")}</p>
-      {:else if tickets.length === 0}
-        <p class="p-2 text-muted-foreground text-xs">{t("app.work.tickets.empty")}</p>
-      {:else}
-        {#each tickets as ticket (ticket.id)}
-          <button
-            type="button"
-            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${selected === ticket.id ? "bg-muted" : "hover:bg-muted/50"}`}
-            aria-pressed={selected === ticket.id}
-            onclick={() => (selected = ticket.id)}
-            title={ticket.path}
-            data-testid="ticket-row"
-            data-ticket-id={ticket.id}
-            data-ticket-path={ticket.path}
-          >
-            <span class="flex w-full items-center gap-1">
-              <span class="shrink-0 text-muted-foreground text-xs">{ticket.id}</span>
-              <span class="min-w-0 flex-1 truncate text-sm">{ticket.title}</span>
-            </span>
-            <span class="flex flex-wrap items-center gap-1 text-muted-foreground text-xs">
-              <span>{ticket.status}</span>
-              {#if ticket.frontier}<span>{t("app.work.tickets.frontier")}</span>{/if}
-              {#if ticket.claimed}<span>{t("app.work.tickets.claimed")}</span>{/if}
-              {#if ticket.completed}<span>{t("app.work.tickets.completed")}</span>{/if}
-              {#if ticket.blocked}<span>{t("app.work.tickets.blocked")}</span>{/if}
-            </span>
-            {#if ticket.blockers.length > 0}
-              <span class="text-muted-foreground text-xs">{t("app.work.tickets.blockers", { ids: ticket.blockers.join(", ") })}</span>
-            {/if}
-            {#if ticket.labels.length > 0}
-              <span class="text-muted-foreground text-xs">{ticket.labels.join(", ")}</span>
-            {/if}
-            {#if ticket.feature}
-              <span class="text-muted-foreground text-xs">{ticket.feature}</span>
-            {/if}
-          </button>
-        {/each}
+  <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.tickets.title")}>
+    {#if listError}
+      <p role="alert" class="p-2 text-destructive text-xs">{listError}</p>
+    {:else if !list}
+      <p aria-live="polite" class="p-2 text-muted-foreground text-xs">{t("app.work.tickets.loading")}</p>
+    {:else if tickets.length === 0}
+      <p class="p-2 text-muted-foreground text-xs">{t("app.work.tickets.empty")}</p>
+    {:else}
+      {#each tickets as ticket (ticket.id)}
+        <button
+          type="button"
+          class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeId === ticket.id ? "bg-muted" : "hover:bg-muted/50"}`}
+          aria-pressed={activeId === ticket.id}
+          onclick={(e) => openTicket(ticket.id, e.currentTarget)}
+          title={ticket.path}
+          data-testid="ticket-row"
+          data-ticket-id={ticket.id}
+          data-ticket-path={ticket.path}
+        >
+          <span class="flex w-full items-center gap-1">
+            <span class="shrink-0 text-muted-foreground text-xs">{ticket.id}</span>
+            <span class="min-w-0 flex-1 truncate text-sm">{ticket.title}</span>
+          </span>
+          <span class="flex flex-wrap items-center gap-1 text-muted-foreground text-xs">
+            <span>{ticket.status}</span>
+            {#if ticket.frontier}<span>{t("app.work.tickets.frontier")}</span>{/if}
+            {#if ticket.claimed}<span>{t("app.work.tickets.claimed")}</span>{/if}
+            {#if ticket.completed}<span>{t("app.work.tickets.completed")}</span>{/if}
+            {#if ticket.blocked}<span>{t("app.work.tickets.blocked")}</span>{/if}
+          </span>
+          {#if ticket.blockers.length > 0}
+            <span class="text-muted-foreground text-xs">{t("app.work.tickets.blockers", { ids: ticket.blockers.join(", ") })}</span>
+          {/if}
+          {#if ticket.labels.length > 0}
+            <span class="text-muted-foreground text-xs">{ticket.labels.join(", ")}</span>
+          {/if}
+          {#if ticket.feature}
+            <span class="text-muted-foreground text-xs">{ticket.feature}</span>
+          {/if}
+        </button>
+      {/each}
+    {/if}
+  </nav>
+
+  <WorkDetailDialog
+    open={activeId !== undefined}
+    title={dialogTitle}
+    {opener}
+    {editable}
+    {mode}
+    onModeChange={(m) => (mode = m)}
+    {dirty}
+    canSave={dirty && !conflict && !saving}
+    {saving}
+    onSave={() => void save()}
+    onClose={closeDialog}
+  >
+    {#snippet headerActions()}
+      {#if detail}
+        <span class="shrink-0 text-muted-foreground text-xs" data-testid="ticket-dialog-meta">{detail.id} · {detail.status}</span>
       {/if}
-    </nav>
-    <section class="min-h-0 min-w-0 flex-1 overflow-auto p-3" data-testid="ticket-detail" aria-label={t("app.work.tickets.title")}>
-      <div class="flex flex-col gap-3">
+    {/snippet}
+    {#snippet banner()}
+      {#if conflict}
+        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-warning/10 px-3 py-1.5 text-xs" role="alert" data-testid="ticket-conflict">
+          <span class="flex-1">{t("app.work.dialog.conflict")}</span>
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" onclick={reloadFromDisk} data-testid="ticket-reload">
+            {t("app.work.dialog.reload")}
+          </Button>
+          <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={saving} onclick={() => void save(true)} data-testid="ticket-overwrite">
+            {t("app.work.dialog.overwrite")}
+          </Button>
+        </div>
+      {/if}
+      {#if saveError}
+        <p class="shrink-0 border-b px-3 py-1.5 text-destructive text-xs" role="alert" data-testid="ticket-save-error">{saveError}</p>
+      {/if}
+    {/snippet}
+    {#snippet preview()}
+      <div class="p-4" data-testid="ticket-preview">
         {#if readError}
           <p role="alert" class="text-destructive text-xs">{readError}</p>
         {:else if reading}
           <p aria-live="polite" class="text-muted-foreground text-xs">{t("app.work.tickets.reading")}</p>
-        {:else if !detail}
-          <p class="text-muted-foreground text-sm">{t("app.work.tickets.select")}</p>
-        {:else}
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-muted-foreground text-xs">{detail.id}</span>
-            <span class="font-medium text-base">{detail.title}</span>
-            <span class="text-muted-foreground text-xs">{detail.status}</span>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "claim" })}>{t("app.work.tickets.claim")}</Button>
-            <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "close" })}>{t("app.work.tickets.close")}</Button>
-            <input
-              class="h-6 min-w-0 flex-1 rounded-md border px-2 text-xs"
-              placeholder={t("app.work.tickets.statusPlaceholder")}
-              aria-label={t("app.work.tickets.status")}
-              bind:value={statusDraft}
-              disabled={busy}
-              data-testid="ticket-status-input"
-            />
-            <Button
-              size="xs"
-              disabled={busy || statusDraft.trim() === ""}
-              onclick={() => void update({ kind: "status", status: statusDraft.trim() })}
-              data-testid="ticket-set-status"
-            >{t("app.work.tickets.setStatus")}</Button>
-          </div>
-          {#if actionError}
-            <p role="alert" class="text-destructive text-xs" data-testid="ticket-action-error">{actionError}</p>
-          {/if}
-          {#if body}
-            <div class="min-w-0" data-testid="ticket-body">
-              <MessageResponse mode="static" tableMaxHeight={0} children={body} />
+        {:else if detail}
+          <div class="flex flex-col gap-3">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "claim" })}>{t("app.work.tickets.claim")}</Button>
+              <Button size="xs" variant="outline" disabled={busy} onclick={() => void update({ kind: "close" })}>{t("app.work.tickets.close")}</Button>
+              <input
+                class="h-6 min-w-0 flex-1 rounded-md border px-2 text-xs"
+                placeholder={t("app.work.tickets.statusPlaceholder")}
+                aria-label={t("app.work.tickets.status")}
+                bind:value={statusDraft}
+                disabled={busy}
+                data-testid="ticket-status-input"
+              />
+              <Button
+                size="xs"
+                disabled={busy || statusDraft.trim() === ""}
+                onclick={() => void update({ kind: "status", status: statusDraft.trim() })}
+                data-testid="ticket-set-status"
+              >{t("app.work.tickets.setStatus")}</Button>
             </div>
-          {/if}
-          <div class="flex flex-col gap-1" data-testid="ticket-acceptance">
-            <span class="font-medium text-xs">{t("app.work.tickets.acceptance")}</span>
-            {#if detail.source !== "scratch"}
-              <p class="text-muted-foreground text-xs">{t("app.work.tickets.scratchOnly")}</p>
+            {#if actionError}
+              <p role="alert" class="text-destructive text-xs" data-testid="ticket-action-error">{actionError}</p>
             {/if}
-            {#if detail.acceptance.length === 0}
-              <p class="text-muted-foreground text-xs">{t("app.work.tickets.noAcceptance")}</p>
-            {:else}
-              {#each detail.acceptance as item (item.index)}
-                <label class="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={item.checked}
-                    disabled={busy || detail.source !== "scratch"}
-                    onchange={(e) => void update({ kind: "check", index: item.index, checked: e.currentTarget.checked })}
-                    data-testid="ticket-acceptance-item"
-                  />
-                  <span>{item.text}</span>
-                </label>
-              {/each}
+            {#if body}
+              <div class="min-w-0" data-testid="ticket-body">
+                <MessageResponse mode="static" tableMaxHeight={0} children={body} />
+              </div>
             {/if}
+            <div class="flex flex-col gap-1" data-testid="ticket-acceptance">
+              <span class="font-medium text-xs">{t("app.work.tickets.acceptance")}</span>
+              {#if detail.source !== "scratch"}
+                <p class="text-muted-foreground text-xs">{t("app.work.tickets.scratchOnly")}</p>
+              {/if}
+              {#if detail.acceptance.length === 0}
+                <p class="text-muted-foreground text-xs">{t("app.work.tickets.noAcceptance")}</p>
+              {:else}
+                {#each detail.acceptance as item (item.index)}
+                  <label class="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      disabled={busy || detail.source !== "scratch"}
+                      onchange={(e) => void update({ kind: "check", index: item.index, checked: e.currentTarget.checked })}
+                      data-testid="ticket-acceptance-item"
+                    />
+                    <span>{item.text}</span>
+                  </label>
+                {/each}
+              {/if}
+            </div>
           </div>
         {/if}
       </div>
-    </section>
-  </div>
+    {/snippet}
+    {#snippet edit()}
+      {#if detail && detail.source === "scratch" && detail.path}
+        <CodeEditor
+          path={detail.path}
+          doc={draft}
+          {viewRef}
+          onChange={(d) => (draft = d)}
+          onSave={() => void save()}
+        />
+      {/if}
+    {/snippet}
+  </WorkDetailDialog>
 </div>
