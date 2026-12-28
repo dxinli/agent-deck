@@ -4,13 +4,16 @@
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
-  import type { DatabaseKind, DatabaseScanState, DatabaseSource, DatabasesListResult } from "@agent-deck/protocol";
+  import type { DatabaseScanState, DatabaseSource, DatabaseSourceKind, DatabasesListResult } from "@agent-deck/protocol";
+  import { baseName } from "@web/paths.ts";
+  import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
+  import { labels } from "@/lib/runes/labels.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import type { Client } from "./databases.types.ts";
 
-  let { client, active }: { client: Client; active: boolean } = $props();
+  let { client, active, projectTarget }: { client: Client; active: boolean; projectTarget?: { cwd: string; seq: number } } = $props();
 
   type Phase = "idle" | "loading" | "ready" | "error";
   let phase = $state.raw<Phase>("idle");
@@ -19,19 +22,36 @@
   let loadError = $state.raw<string>();
   let seq = 0;
   let wasActive = false;
+  let targetHandled = 0;
+  const lbl = labels();
+  const displayName = (cwd: string) => {
+    void lbl.current;
+    return projectName(cwd) || baseName(cwd) || cwd;
+  };
+  const projectEls = new Map<string, HTMLElement>();
+  const registerProject = (node: HTMLElement, cwd: string) => {
+    projectEls.set(cwd, node);
+    return {
+      destroy() {
+        if (projectEls.get(cwd) === node) projectEls.delete(cwd);
+      },
+    };
+  };
 
-  const kindLabel: Record<DatabaseKind, Key> = {
+  const kindLabel: Record<DatabaseSourceKind, Key> = {
     postgres: "app.databases.kind.postgres",
     mysql: "app.databases.kind.mysql",
     redis: "app.databases.kind.redis",
     mongodb: "app.databases.kind.mongodb",
     rabbitmq: "app.databases.kind.rabbitmq",
+    other: "app.databases.kind.other",
   };
   const statusLabel: Record<DatabaseSource["status"], Key> = {
     reachable: "app.databases.status.reachable",
     unreachable: "app.databases.status.unreachable",
     unsupported: "app.databases.status.unsupported",
     missing_credentials: "app.databases.status.missingCredentials",
+    not_running: "app.databases.status.notRunning",
   };
   const platformLabel = (platform: string) =>
     platform === "darwin" ? t("app.databases.platform.macos") : platform === "win32" ? t("app.databases.platform.windows") : platform;
@@ -62,6 +82,44 @@
     });
   });
 
+  // Project menu jump: when the Project's block is rendered after a scan, scroll it into view and focus it once.
+  $effect(() => {
+    const a = active;
+    const target = projectTarget;
+    const ready = phase;
+    const all = projects?.sources.length;
+    void all;
+    if (!a || !target || ready !== "ready" || targetHandled === target.seq) return;
+    const el = projectEls.get(target.cwd);
+    if (!el) return;
+    targetHandled = target.seq;
+    untrack(() => {
+      el.scrollIntoView({ block: "start", behavior: "smooth" });
+      el.focus({ preventScroll: true });
+    });
+  });
+
+  type ProjectGroup = { cwd: string; name: string; files: { composeRel: string; services: DatabaseSource[] }[] };
+  const projectGroups = $derived.by(() => {
+    const byProject = new Map<string, Map<string, DatabaseSource[]>>();
+    for (const source of projects?.sources ?? []) {
+      const cwd = source.projectCwd ?? "";
+      const composeRel = source.composeRel ?? "";
+      const files = byProject.get(cwd) ?? new Map<string, DatabaseSource[]>();
+      const services = files.get(composeRel) ?? [];
+      services.push(source);
+      files.set(composeRel, services);
+      byProject.set(cwd, files);
+    }
+    return [...byProject.entries()].map(
+      ([cwd, files]): ProjectGroup => ({
+        cwd,
+        name: displayName(cwd),
+        files: [...files.entries()].map(([composeRel, services]) => ({ composeRel, services })).sort((a, b) => a.composeRel.localeCompare(b.composeRel)),
+      }),
+    );
+  });
+
   const projectsEmpty = $derived(phase === "ready" && projects?.status === "ok" && projects.sources.length === 0);
   const dockerSources = $derived(machine?.sources.filter((s) => s.key.startsWith("docker:") || s.key.startsWith("compose:")) ?? []);
   const hostSources = $derived(machine?.sources.filter((s) => s.key.startsWith("host:")) ?? []);
@@ -70,7 +128,8 @@
 {#snippet sourceRow(s: DatabaseSource)}
   <li class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm" data-testid="databases-source" data-source-key={s.key}>
     <DatabaseIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    <span class="font-medium" data-testid="databases-source-kind">{t(kindLabel[s.kind])}</span>
+    <span class="font-medium" data-testid="databases-source-kind">{s.kind === "other" && s.engine ? s.engine : t(kindLabel[s.kind])}</span>
+    {#if s.service}<span class="text-muted-foreground" data-testid="databases-source-service">{s.service}</span>{/if}
     {#if s.name}<span class="text-muted-foreground" data-testid="databases-source-name">{s.name}</span>{/if}
     <span class="text-muted-foreground" data-testid="databases-source-address">{s.address}</span>
     {#if s.reason === "no_published_port"}
@@ -91,6 +150,28 @@
       {@render sourceRow(s)}
     {/each}
   </ul>
+{/snippet}
+
+{#snippet projectBody()}
+  {#each projectGroups as group (group.cwd)}
+    <section
+      class="flex flex-col gap-2 rounded-md border border-border/70 p-3"
+      data-testid="databases-project"
+      data-project-cwd={group.cwd}
+      tabindex="-1"
+      use:registerProject={group.cwd}
+      class:ring-2={projectTarget?.cwd === group.cwd}
+      class:ring-ring={projectTarget?.cwd === group.cwd}
+    >
+      <h3 class="font-medium text-sm" data-testid="databases-project-name">{group.name}</h3>
+      {#each group.files as file (file.composeRel)}
+        <div class="flex flex-col gap-1.5" data-testid="databases-project-compose" data-compose-rel={file.composeRel}>
+          <h4 class="font-medium text-muted-foreground text-xs">{file.composeRel}</h4>
+          {@render sourceList(file.services)}
+        </div>
+      {/each}
+    </section>
+  {/each}
 {/snippet}
 
 {#snippet dockerStatus(state: DatabaseScanState)}
@@ -168,6 +249,8 @@
         <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.projects")}</h2>
         {#if projectsEmpty}
           <p class="text-muted-foreground text-sm" data-testid="databases-projects-empty">{t("app.databases.projectsEmpty")}</p>
+        {:else if projects?.status === "ok" && projectGroups.length}
+          {@render projectBody()}
         {:else}
           {@render sectionBody(projects, false, "app.databases.projectsEmpty")}
         {/if}

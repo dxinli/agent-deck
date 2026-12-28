@@ -140,6 +140,10 @@
           app.ui.drawer = false;
           app.actions.projectSettings = { open: true, cwd, side };
         }}
+        onDatabases={(cwd) => {
+          app.ui.drawer = false;
+          app.paneTab.openDatabases(cwd);
+        }}
         onOpenProject={() => {
           app.ui.drawer = false;
           app.actions.openingProject = "open";

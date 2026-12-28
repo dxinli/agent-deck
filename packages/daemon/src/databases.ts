@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import type { DatabaseKind, DatabaseScanState, DatabaseSource, DatabasesListResult, DockerScanState, MachinePlatform } from "@agent-deck/protocol";
+import { DEFAULT_SERVICE_PORTS, KNOWN_PORTS, credentialHint, envKind, envMap, formatAddress, imageKind } from "./databases-detect.ts";
+import { defaultReadText, hostCredentialHint, scanProjects, type ProjectScanResult } from "./databases-projects.ts";
 import { cliCandidates, startTcpServe } from "./tailscale.ts";
 
 export type HostListener = { host: string; port: number };
@@ -32,54 +34,6 @@ export type DatabasesEnvironment = {
 export const PROBE_TIMEOUT_MS = 400;
 export const PROBE_CONCURRENCY = 8;
 const MAX_LISTENERS = 512;
-
-const DEFAULT_SERVICE_PORTS: Record<DatabaseKind, number> = {
-  postgres: 5432,
-  mysql: 3306,
-  redis: 6379,
-  mongodb: 27017,
-  rabbitmq: 5672,
-};
-
-const KNOWN_PORTS: Partial<Record<number, DatabaseKind>> = {
-  5432: "postgres",
-  3306: "mysql",
-  6379: "redis",
-  27017: "mongodb",
-  5672: "rabbitmq",
-};
-
-const IMAGE_HINTS: [RegExp, DatabaseKind][] = [
-  [/postgres(?:ql)?/i, "postgres"],
-  [/(?:mysql|mariadb)/i, "mysql"],
-  [/redis/i, "redis"],
-  [/mongo(?:db)?/i, "mongodb"],
-  [/rabbitmq/i, "rabbitmq"],
-];
-
-const KNOWN_ENV_PREFIXES: Record<DatabaseKind, RegExp> = {
-  postgres: /^POSTGRES_/,
-  mysql: /^(?:MYSQL|MARIADB)_/,
-  redis: /^REDIS_/,
-  mongodb: /^MONGO_INITDB_/,
-  rabbitmq: /^RABBITMQ_DEFAULT_/,
-};
-
-const PASSWORD_ENV: Record<DatabaseKind, string[]> = {
-  postgres: ["POSTGRES_PASSWORD"],
-  mysql: ["MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MARIADB_PASSWORD", "MARIADB_ROOT_PASSWORD"],
-  redis: ["REDIS_PASSWORD"],
-  mongodb: ["MONGO_INITDB_ROOT_PASSWORD"],
-  rabbitmq: ["RABBITMQ_DEFAULT_PASS"],
-};
-
-const PASSWORD_FILE_HINT: Record<DatabaseKind, RegExp> = {
-  postgres: /^POSTGRES_.*PASSWORD_FILE$/,
-  mysql: /^(?:MYSQL|MARIADB)_(?:ROOT_)?PASSWORD_FILE$/,
-  redis: /^REDIS_.*PASSWORD_FILE$/,
-  mongodb: /^MONGO_INITDB_.*PASSWORD_FILE$/,
-  rabbitmq: /^RABBITMQ_DEFAULT_.*PASS_FILE$/,
-};
 
 /** Parse Linux `/proc/net/tcp` and `tcp6` text into LISTEN listeners, wildcard addresses mapped to loopback. */
 export function parseProcNetTcp(tcp: string, tcp6 = ""): HostListener[] {
@@ -312,32 +266,14 @@ function dockerHost(ip: string | undefined): string {
   return ip;
 }
 
-const formatAddress = (host: string, port: number) => `${host.includes(":") ? `[${host}]` : host}:${port}`;
-
-function envMap(env: string[] | undefined): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const entry of env ?? []) {
-    const at = entry.indexOf("=");
-    if (at <= 0) continue;
-    map.set(entry.slice(0, at), entry.slice(at + 1));
-  }
-  return map;
-}
-
-function imageKind(image: string | undefined): DatabaseKind | undefined {
-  return IMAGE_HINTS.find(([re]) => re.test(image ?? ""))?.[1];
-}
-
 /** Identify a container's kind from image, compose service, known env names, container ports and published host ports. */
 function identifyKind(container: DockerInspectContainer, ports: { container: number; host: string; port: number }[]): DatabaseKind | undefined {
   const fromImage = imageKind(container.Config?.Image);
   if (fromImage) return fromImage;
   const fromCompose = imageKind(container.Config?.Labels?.["com.docker.compose.service"]);
   if (fromCompose) return fromCompose;
-  const env = envMap(container.Config?.Env);
-  for (const [kind, prefixes] of Object.entries(KNOWN_ENV_PREFIXES) as [DatabaseKind, RegExp][]) {
-    if ([...env.keys()].some((key) => prefixes.test(key))) return kind;
-  }
+  const fromEnv = envKind(envMap(container.Config?.Env));
+  if (fromEnv) return fromEnv;
   const fromContainerPorts = [
     ...new Set(ports.map((p) => KNOWN_PORTS[p.container]).filter((kind): kind is DatabaseKind => kind !== undefined)),
   ];
@@ -360,16 +296,6 @@ function selectPort(kind: DatabaseKind, ports: { container: number; host: string
     candidates.find((p) => KNOWN_PORTS[p.port] === kind) ??
     candidates[0]
   );
-}
-
-function credentialHint(kind: DatabaseKind, env: Map<string, string>): Pick<DatabaseSource, "hasPassword" | "credentialSource"> {
-  for (const name of env.keys()) {
-    if (PASSWORD_FILE_HINT[kind].test(name)) return { hasPassword: false, credentialSource: name };
-  }
-  for (const name of env.keys()) {
-    if (PASSWORD_ENV[kind].includes(name) && env.get(name)) return { hasPassword: true, credentialSource: name };
-  }
-  return {};
 }
 
 type InspectedContainer = { name: string; container: DockerInspectContainer; published: { container: number; host: string; port: number }[] };
@@ -530,10 +456,24 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-/** The `databases.list` reply. Projects stay an empty section until Project discovery lands. */
-export async function listDatabases(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabasesListResult> {
+/** The `databases.list` reply: Machine scan plus the Projects config scan of allowed Project cwds. */
+export async function listDatabases(
+  env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
+  projectCwds: string[] = [],
+  readText = defaultReadText,
+): Promise<DatabasesListResult> {
   const machine = await scanMachine(env);
-  return { machine, projects: { status: "ok", sources: [] } };
+  const runningCompose = new Map<string, DatabaseSource>();
+  for (const source of machine.sources) if (source.key.startsWith("compose:")) runningCompose.set(source.key, source);
+  const projects: ProjectScanResult = await scanProjects(projectCwds, runningCompose, readText);
+  const machineSources = machine.sources.map((source) => {
+    if (source.key.startsWith("host:")) {
+      const hint = hostCredentialHint(projects.projectConfigs.get(`${source.kind}:${source.port}`) ?? []);
+      if (hint) return { ...source, ...hint };
+    }
+    return source;
+  });
+  return { machine: { ...machine, sources: machineSources }, projects: projects.state };
 }
 
 export function resolveDatabasesEnvironment(dataDir: string, partial?: Partial<DatabasesEnvironment>): DatabasesEnvironment {

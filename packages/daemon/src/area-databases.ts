@@ -5,14 +5,18 @@ import { listDatabases } from "./databases.ts";
 
 export type DatabasesTypes = "databases.list";
 
-export type DatabasesAreaContext = Pick<DaemonContext, "databases">;
+export type DatabasesAreaContext = Pick<DaemonContext, "databases" | "projects" | "allowed">;
 
 export function createDatabasesArea(ctx: DatabasesAreaContext): Area<DatabasesTypes> {
-  const { databases } = ctx;
+  const { databases, projects, allowed } = ctx;
   return {
     handlers: {
       "databases.list": async (_msg, res: Respond) => {
-        res.reply(await listDatabases(databases));
+        const projectCwds = projects
+          .list([])
+          .map((cwd) => allowed(cwd))
+          .filter((cwd): cwd is string => !!cwd);
+        res.reply(await listDatabases(databases, projectCwds));
       },
     },
   };

@@ -34,8 +34,9 @@
 
 - 每个 Project 递归扫描最深 4 层；跳过 `.git`、`node_modules`、`.venv`、`vendor`、`dist`、`build`、`.cache`、`.claude/worktrees`；不跟随符号链接；单 Project 最多 100 个 compose 文件。
 - 匹配 `docker-compose*.yml/yaml` 和 `compose*.yml/yaml`；每个文件独立列出，不做多文件合并。
-- 变量来源：compose 同目录 `.env`、compose 声明的 `env_file`（相对 compose 文件解析），Project 根目录 `.env` 兜底；`${VAR}` 只用这些文件插值，不读 Daemon 的 shell 环境、不执行 compose。
-- compose 里声明的 service 即使未运行也列出并标未运行；v1 不单独扫 Git worktree。
+- 变量来源：compose 同目录 `.env`、compose 声明的 `env_file`（相对 compose 文件解析，且不得越出 Project 根），Project 根目录 `.env` 兜底；service 内插值优先级为 `env_file` < compose 同目录 `.env` < 显式 `environment`，`${VAR}` 只用这些文件插值（支持 `:-`/`-` 默认值），不读 Daemon 的 shell 环境、不执行 compose。
+- compose 里声明的 service 即使未运行也列出并标未运行；没有发布宿主端口的 service 标 `unreachable` + `no_published_port`；v1 不支持的引擎（如 Kafka、NATS）在名字/镜像可识别时标 `unsupported`（`kind: "other"` + `engine`；未发布端口时同时带 `no_published_port`）；只含普通应用 service 的 compose 不产生 Data source。
+- compose 的 project 名取顶层 `name:`（缺省用 compose 文件所在目录名，按 Docker Compose 规则转小写）；与运行中容器合并时按 `/`-relative `composeRel` 归属到 Project，同一 `compose:<project>:<service>` 只保留一条。
 - Project 配置只对当前浏览器允许的 roots 内的 Project 可见；超出 roots 不出现。
 
 ## Data source 身份

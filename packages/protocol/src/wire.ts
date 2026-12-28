@@ -85,12 +85,16 @@ export type MachineReadResult = FsReadResult & { writable: boolean; readOnly?: t
 /** The database / message service engines discovered by the Databases page. */
 export const DATABASE_KINDS = ["postgres", "mysql", "redis", "mongodb", "rabbitmq"] as const;
 export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+/** A source's engine: one of the supported DatabaseKinds, or `other` for an explicitly unsupported engine. */
+export type DatabaseSourceKind = DatabaseKind | "other";
 /** One discovered Data source. Never carries credentials. */
 export type DatabaseSource = {
   /** Stable identity key, e.g. `host:postgres:5432`. */
   key: string;
-  kind: DatabaseKind;
-  status: "reachable" | "unreachable" | "unsupported" | "missing_credentials";
+  kind: DatabaseSourceKind;
+  /** The engine name when `kind` is `other`, e.g. `kafka`. */
+  engine?: string;
+  status: "reachable" | "unreachable" | "unsupported" | "missing_credentials" | "not_running";
   host: string;
   port: number;
   /** `host:port` for display and connections. */
@@ -102,6 +106,10 @@ export type DatabaseSource = {
   credentialSource?: string;
   /** Why a source is not reachable, when the reason is actionable. */
   reason?: "no_published_port";
+  /** Project config grouping (Projects section only): Project cwd, compose file path relative to it, and service name. */
+  projectCwd?: string;
+  composeRel?: string;
+  service?: string;
 };
 /** Docker discovery state for the Machine section; a Docker failure leaves host-service results intact. */
 export type DockerScanState =
