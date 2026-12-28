@@ -198,7 +198,7 @@ describe("installVersion", () => {
     await expect(installVersion(d, "0.2.1", { url: MANIFEST_URL, fetch: f, run: fakeNpm() })).rejects.toThrow("the update tarball answered 404");
     expect(readdirSync(d)).toEqual([]);
   });
-  it("fails with npm's last lines and removes the partial install and the temp tarball", async () => {
+  it("fails with npm's error output and removes the partial install and the temp tarball", async () => {
     const d = dir();
     const run: Runner = async (_cmd, args) => {
       // The tarball npm got is a real temp file; the partial dir may exist.
@@ -207,6 +207,20 @@ describe("installVersion", () => {
     };
     const { f } = fakeFetch();
     await expect(installVersion(d, "0.2.1", { url: MANIFEST_URL, fetch: f, run })).rejects.toThrow("npm ERR! code E404\nnpm ERR! 404 Not Found\nnpm ERR! end");
+    expect(readdirSync(d)).toEqual([]);
+  });
+  it("keeps npm's exit code and the error before a Node crash footer", { tags: ["regression"] }, async () => {
+    const d = dir();
+    const output = [
+      "Error: ENOENT: process.cwd failed with error no such file or directory, uv_cwd",
+      ...Array.from({ length: 12 }, (_, i) => `    at frame${i}`),
+      "}",
+      "",
+      "Node.js v24.22.2",
+    ].join("\n");
+    const run: Runner = async () => ({ code: 7, output: output + "\n" });
+    const { f } = fakeFetch();
+    await expect(installVersion(d, "0.2.1", { url: MANIFEST_URL, fetch: f, run })).rejects.toThrow(/npm exited with 7:[\s\S]*uv_cwd[\s\S]*Node\.js v24\.22\.2/);
     expect(readdirSync(d)).toEqual([]);
   });
   it("refuses a different installed version, a missing dist/cli.js and a manifest for another version", async () => {

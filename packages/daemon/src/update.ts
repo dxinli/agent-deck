@@ -186,7 +186,12 @@ export async function installVersion(
     // No registry: npm installs the release tarball (its dependencies, node-pty included, come from the user's npm config).
     const args = ["install", "--prefix", partial, "--omit=dev", "--no-save", "--no-fund", "--no-audit", tarball];
     const { code, output } = await (opts.run ?? runCommand)("npm", args);
-    if (code !== 0) throw new Error(output.trim().split("\n").slice(-3).join("\n") || `npm exited with ${code}`);
+    if (code !== 0) {
+      const status = code === null ? "npm failed to start" : `npm exited with ${code}`;
+      // Enough lines to keep the real error above a short crash/footer; bounded so a noisy log cannot bloat the reply.
+      const tail = output.trim().split(/\r?\n/).slice(-40).join("\n");
+      throw new Error(tail ? `${status}:\n${tail}` : status);
+    }
     let installed: unknown;
     try {
       installed = JSON.parse(readFileSync(join(partial, "node_modules", PACKAGE, "package.json"), "utf8")).version;
