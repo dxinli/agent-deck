@@ -1,5 +1,6 @@
 // @module-tag user-visible
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
+import { EditorView } from "@codemirror/view";
 import type {
   TicketDetail,
   TicketDetailResult,
@@ -11,6 +12,10 @@ import type {
 import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import TicketsPanel from "./tickets-panel.svelte";
+
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+window.matchMedia ??= ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
 
 const githubDetail: TicketDetail = {
   id: "GH-12",
@@ -55,7 +60,13 @@ const defaultList = (): TicketsListResult => ({
   fallback: false,
 });
 
-type Req = { type: string; cwd?: string; id?: string; action?: TicketUpdateAction; [k: string]: unknown };
+type Req = { type: string; cwd?: string; path?: string; id?: string; content?: string; baseMtime?: number; action?: TicketUpdateAction; [k: string]: unknown };
+type FakeError = string | { code?: string; message: string };
+
+const rejectWith = (e: FakeError): never => {
+  if (typeof e === "string") throw new Error(e);
+  throw Object.assign(new Error(e.message), e.code ? { code: e.code } : {});
+};
 
 function applyAction(ticket: TicketDetail, action: TicketUpdateAction): TicketDetail {
   switch (action.kind) {
@@ -77,28 +88,60 @@ function fake(
   o: {
     list?: TicketsListResult;
     details?: Record<string, TicketDetail>;
-    listError?: string;
-    readError?: string;
+    listError?: FakeError;
+    readError?: FakeError;
     updateError?: { code: string; message: string };
+    writeError?: { code: string; message: string };
   } = {},
 ) {
   const calls: Req[] = [];
-  const details = o.details ?? { [githubDetail.id]: githubDetail, [scratchDetail.id]: scratchDetail };
+  let currentList = o.list ?? defaultList();
+  const details = { ...(o.details ?? { [githubDetail.id]: githubDetail, [scratchDetail.id]: scratchDetail }) };
+  const disk = new Map<string, string>();
+  const mtimes = new Map<string, number>();
+  let clock = 100;
+  for (const d of Object.values(details)) {
+    if (d.source === "scratch" && d.path) {
+      disk.set(d.path, d.body);
+      mtimes.set(d.path, 10);
+    }
+  }
   let fsChanged: ((m: { path: string }) => void) | undefined;
   const request = vi.fn(async (m: Req): Promise<unknown> => {
     calls.push(m);
     if (m.type === "tickets.list") {
-      if (o.listError) throw new Error(o.listError);
-      return o.list ?? defaultList();
+      if (o.listError) rejectWith(o.listError);
+      return currentList;
     }
     if (m.type === "tickets.read") {
-      if (o.readError) throw new Error(o.readError);
+      if (o.readError) rejectWith(o.readError);
       return { ticket: details[m.id!]! } satisfies TicketDetailResult;
     }
+    if (m.type === "fs.read") {
+      const path = m.path!;
+      if (!disk.has(path)) rejectWith({ code: "not_found", message: "no such file" });
+      return { content: disk.get(path)!, mtime: mtimes.get(path) ?? 10 };
+    }
     if (m.type === "tickets.update") {
-      if (o.updateError) throw Object.assign(new Error(o.updateError.message), { code: o.updateError.code });
-      const ticket = applyAction(details[m.id!]!, m.action!);
-      return { ticket } satisfies TicketDetailResult;
+      if (o.updateError) rejectWith(o.updateError);
+      const updated = applyAction(details[m.id!]!, m.action!);
+      details[m.id!] = updated;
+      if (m.action!.kind === "check" && updated.path) {
+        // The daemon toggles the checkbox in the file.
+        disk.set(updated.path, disk.get(updated.path)!.replace(/- \[[ x]\]/, m.action!.checked ? "- [x]" : "- [ ]"));
+        clock += 1;
+        mtimes.set(updated.path, clock);
+      }
+      return { ticket: updated } satisfies TicketDetailResult;
+    }
+    if (m.type === "fs.write") {
+      if (o.writeError) rejectWith(o.writeError);
+      const path = m.path!;
+      if (m.baseMtime !== undefined && m.baseMtime !== mtimes.get(path)) rejectWith({ code: "conflict", message: "changed on disk" });
+      disk.set(path, m.content ?? "");
+      clock += 1;
+      mtimes.set(path, clock);
+      return { mtime: clock };
     }
     return {};
   });
@@ -109,12 +152,20 @@ function fake(
       return () => void (fsChanged = undefined);
     },
   } as unknown as Client;
-  return { client, calls, changed: (path: string) => fsChanged?.({ path }) };
+  return {
+    client,
+    calls,
+    changed: (path: string) => fsChanged?.({ path }),
+    setList: (next: TicketsListResult) => void (currentList = next),
+    setDisk: (path: string, content: string, mtime: number) => void (disk.set(path, content), mtimes.set(path, mtime)),
+  };
 }
 
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
 const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.querySelectorAll<T>(`[data-testid="${id}"]`)];
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text)!;
+const dialog = () => q("work-detail-dialog");
+const previewText = () => q("ticket-preview")!.textContent!;
 const roots: { unmount(): void }[] = [];
 
 afterEach(() => {
@@ -130,71 +181,94 @@ async function mount(client: Client, visible = true) {
   await settle();
 }
 
-it("shows the tracker, source, ticket list and detail; selecting a scratch ticket enables acceptance editing", async () => {
+async function openRow(index: number) {
+  all("ticket-row")[index]!.click();
+  await settle();
+  await settle();
+}
+
+it("is a single full-width list without a title row, tracker bar or detail pane", async () => {
   const c = fake();
   await mount(c.client);
 
-  const tracker = q("tickets-tracker")!.textContent!;
-  expect(tracker).toContain("GitHub: acme/web");
-  expect(tracker).toContain("Source: GitHub");
   expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["GH-12", "T-1"]);
-  expect(c.calls.filter((m) => m.type === "tickets.read")).toMatchObject([{ type: "tickets.read", cwd: "/p", id: "GH-12" }]);
-  expect(q("ticket-detail")!.textContent).toContain("GitHub ticket body");
+  expect(q("tickets-tracker")).toBeNull();
+  expect(q("ticket-detail")).toBeNull();
+  expect(q("tickets-panel")!.querySelector("button[aria-label=Refresh]")).toBeNull();
+  expect(q("tickets-panel")!.querySelector("nav")!.className).not.toContain("w-56");
+  expect(all("ticket-row")[0]!.textContent).toContain("Fix login");
   expect(all("ticket-row")[0]!.textContent).toContain("Blocked by GH-1");
   expect(all("ticket-row")[0]!.textContent).toContain("bug");
-  expect(q("ticket-detail")!.textContent).toContain("Only `.scratch` tickets can be edited here.");
+  expect(all("ticket-row")[0]!.textContent).toContain("Blocked");
+  expect(all("ticket-row")[1]!.textContent).toContain("Frontier");
+  expect(all("ticket-row")[1]!.textContent).toContain("tests");
+  expect(all("ticket-row")[1]!.textContent).toContain("login");
+  expect(c.calls.some((m) => m.type === "tickets.read")).toBe(false);
+});
+
+it("opens a centered dialog on row click with the rendered Markdown preview by default", async () => {
+  const c = fake();
+  await mount(c.client);
+
+  expect(dialog()).toBeNull();
+  await openRow(1);
+
+  expect(dialog()).not.toBeNull();
+  expect(dialog()!.getAttribute("role")).toBe("dialog");
+  expect(dialog()!.getAttribute("aria-modal")).toBe("true");
+  expect(dialog()!.querySelector("h2")!.textContent).toContain("Add tests");
+  expect(q("ticket-dialog-meta")!.textContent).toContain("T-1");
+  expect(q("ticket-dialog-meta")!.textContent).toContain("ready-for-agent");
+  expect(c.calls.filter((m) => m.type === "tickets.read")).toMatchObject([{ type: "tickets.read", cwd: "/p", id: "T-1" }]);
+  expect(c.calls.filter((m) => m.type === "fs.read")).toMatchObject([{ type: "fs.read", path: scratchDetail.path }]);
+  expect(q("work-mode-preview")!.getAttribute("aria-pressed")).toBe("true");
+  expect(previewText()).toContain("Scratch ticket body");
+  expect(q("work-save")).toBeNull();
+});
+
+it("shows GitHub issues read-only: rendered body, disabled acceptance with the scratch-only note, and actions", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(0);
+
+  expect(previewText()).toContain("GitHub ticket body");
+  expect(q("ticket-preview")!.textContent).toContain("Only `.scratch` tickets can be edited here.");
   expect(q<HTMLInputElement>("ticket-acceptance-item")!.disabled).toBe(true);
+  expect(q("work-mode-edit")).toBeNull();
+  expect(q("ticket-acceptance")).not.toBeNull();
+  expect(c.calls.some((m) => m.type === "fs.read")).toBe(false);
+});
 
-  all("ticket-row")[1]!.click();
-  await settle();
 
+it("switching rows re-reads the selected ticket", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(0);
+  await openRow(1);
   expect(c.calls.filter((m) => m.type === "tickets.read").at(-1)).toMatchObject({ type: "tickets.read", cwd: "/p", id: "T-1" });
-  expect(q("ticket-detail")!.textContent).toContain("Scratch ticket body");
+  expect(previewText()).toContain("Scratch ticket body");
   expect(q<HTMLInputElement>("ticket-acceptance-item")!.disabled).toBe(false);
 });
 
-it("shows the fallback message and unavailable tracker reason for scratch tickets", async () => {
-  const list: TicketsListResult = {
-    tickets: [summaryOf(scratchDetail)],
-    tracker: { kind: "github", available: false, reason: "gh missing" },
-    source: "scratch",
-    fallback: true,
-  };
-  const c = fake({ list });
-  await mount(c.client);
-
-  const tracker = q("tickets-tracker")!.textContent!;
-  expect(tracker).toContain("Tracker unavailable: gh missing");
-  expect(tracker).toContain("Source: `.scratch`");
-  expect(tracker).toContain("The tracker is unavailable, so these are the local `.scratch` tickets.");
-  expect(q("ticket-detail")!.textContent).toContain("Scratch ticket body");
-});
-
-it.each([
-  [{ kind: "local", available: true } as TrackerState, "Local tracker"],
-  [{ kind: "none", available: false } as TrackerState, "No issue tracker"],
-  [{ kind: "github", available: true } as TrackerState, "GitHub"],
-])("names the tracker state %o", async (tracker, label) => {
-  const c = fake({ list: { tickets: [], tracker, source: "scratch", fallback: false } });
-  await mount(c.client);
-  expect(q("tickets-tracker")!.textContent).toContain(label);
-  expect(q("ticket-detail")!.textContent).toContain("Select a ticket to see its details.");
-});
-
-it("updates a ticket with claim, close, status and acceptance check actions", async () => {
+it("updates a ticket with claim, close, status and acceptance check actions in the dialog and refreshes the list", async () => {
   const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
   const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
   await mount(c.client);
+  await openRow(0);
 
   const updates = () => c.calls.filter((m) => m.type === "tickets.update").map((m) => m.action);
 
   button("Claim").click();
   await settle();
+  await settle();
   expect(updates().at(-1)).toEqual({ kind: "claim" });
+  expect(q("ticket-dialog-meta")!.textContent).toContain("claimed");
 
   button("Close").click();
   await settle();
+  await settle();
   expect(updates().at(-1)).toEqual({ kind: "close" });
+  expect(q("ticket-dialog-meta")!.textContent).toContain("closed");
 
   const status = q<HTMLInputElement>("ticket-status-input")!;
   status.value = "done";
@@ -202,14 +276,19 @@ it("updates a ticket with claim, close, status and acceptance check actions", as
   await settle();
   q("ticket-set-status")!.click();
   await settle();
+  await settle();
   expect(updates().at(-1)).toEqual({ kind: "status", status: "done" });
+  expect(q("ticket-dialog-meta")!.textContent).toContain("done");
 
   const acceptance = q<HTMLInputElement>("ticket-acceptance-item")!;
   expect(acceptance.disabled).toBe(false);
   acceptance.checked = true;
   acceptance.dispatchEvent(new Event("change", { bubbles: true }));
   await settle();
+  await settle();
   expect(updates().at(-1)).toEqual({ kind: "check", index: 0, checked: true });
+  expect(q<HTMLInputElement>("ticket-acceptance-item")!.checked).toBe(true);
+  expect(c.calls.filter((m) => m.type === "tickets.list").length).toBeGreaterThan(1);
 });
 
 it.each([
@@ -222,11 +301,231 @@ it.each([
   const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
   const c = fake({ list, details: { [scratchDetail.id]: scratchDetail }, updateError: { code, message: "boom" } });
   await mount(c.client);
+  await openRow(0);
 
   button("Claim").click();
   await settle();
 
   expect(q("ticket-action-error")!.textContent).toContain(text);
+});
+
+it("edits a scratch ticket and saves via fs.write with baseMtime, then refreshes the preview and list", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("work-mode-edit")!.getAttribute("aria-pressed")).toBe("true");
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(false);
+
+  q("work-save")!.click();
+  await settle();
+  await settle();
+
+  const write = c.calls.find((m) => m.type === "fs.write");
+  expect(write).toMatchObject({ type: "fs.write", path: scratchDetail.path, baseMtime: 10 });
+  expect(write!.content).toContain("NEW Scratch ticket body");
+  // After save the preview shows the saved content and the list is re-listed.
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("NEW");
+  expect(c.calls.filter((m) => m.type === "tickets.list").length).toBeGreaterThan(1);
+  expect(c.calls.filter((m) => m.type === "tickets.read").length).toBeGreaterThan(1);
+  expect(q("work-save")).toBeNull();
+});
+
+it("handles a save conflict: offers reload from disk and overwrite save", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MINE " } }));
+  await settle();
+
+  // The file changed on disk after the dialog read it.
+  c.setDisk(scratchDetail.path!, "THEIRS", 50);
+  q("work-save")!.click();
+  await settle();
+  await settle();
+
+  expect(q("ticket-conflict")).not.toBeNull();
+  expect(q("ticket-conflict")!.textContent).toContain("Changed on disk");
+
+  // Reload from disk drops the draft and shows the disk version.
+  q("ticket-reload")!.click();
+  await settle();
+  await settle();
+  expect(q("ticket-conflict")).toBeNull();
+  expect(c.calls.filter((m) => m.type === "fs.read").at(-1)).toMatchObject({ type: "fs.read", path: scratchDetail.path });
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("THEIRS");
+});
+
+it("overwrite save writes the draft without baseMtime after a conflict", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MINE " } }));
+  await settle();
+  c.setDisk(scratchDetail.path!, "THEIRS", 50);
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  expect(q("ticket-conflict")).not.toBeNull();
+
+  q("ticket-overwrite")!.click();
+  await settle();
+  await settle();
+  const writes = c.calls.filter((m) => m.type === "fs.write");
+  expect(writes).toHaveLength(2);
+  expect(writes[1]!.baseMtime).toBeUndefined();
+  expect(writes[1]!.content).toContain("MINE");
+  expect(q("ticket-conflict")).toBeNull();
+});
+
+it("shows a localized save error and keeps the draft", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail }, writeError: { code: "fs_error", message: "disk full" } });
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MINE " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  expect(q("ticket-save-error")!.textContent).toContain("Could not save the ticket: disk full");
+  expect(q("code-editor")!.textContent).toContain("MINE");
+});
+
+it("confirms before closing with unsaved changes, and closes immediately when clean", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+
+  // Clean: closes right away.
+  q("work-dialog-close")!.click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+
+  // Dirty: asks first; keep editing keeps the dialog and draft.
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+  q("work-dialog-close")!.click();
+  await settle();
+  expect(dialog()).not.toBeNull();
+  expect(q("work-discard-confirm")).not.toBeNull();
+  q("work-keep-editing")!.click();
+  await settle();
+  expect(q("work-discard-confirm")).toBeNull();
+  expect(dialog()).not.toBeNull();
+
+  q("work-dialog-close")!.click();
+  await settle();
+  q("work-discard")!.click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+});
+
+it("closes on Escape and returns focus to the row that opened it", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  const row = all("ticket-row")[0]!;
+  row.click();
+  await settle();
+  await settle();
+  const esc = (target: Element = document.activeElement ?? document.body) =>
+    act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  await esc();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  await vi.waitFor(() => expect(document.activeElement).toBe(row));
+});
+
+it("shows an unsaved notice at the top of Preview while the editor has unsaved changes, and Preview shows the disk version", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+  expect(q("work-unsaved-notice")).toBeNull();
+
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q("work-unsaved-notice")!.textContent).toContain("Unsaved changes");
+  expect(previewText()).not.toContain("DRAFT");
+  expect(previewText()).toContain("Scratch ticket body");
+});
+
+it("auto-refresh updates the preview from disk and does not overwrite an unsaved draft", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+
+  c.setDisk(scratchDetail.path!, "EXTERNAL", 50);
+  c.changed(scratchDetail.path!);
+  await settle();
+  await settle();
+
+  // The draft is still in the editor; Preview shows the disk version.
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL");
+});
+
+it("closes the dialog when the open ticket disappears after refresh", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(1);
+  expect(dialog()).not.toBeNull();
+
+  c.setList({ tickets: [summaryOf(githubDetail)], tracker: { kind: "github", repo: "acme/web", available: true }, source: "github", fallback: false });
+  c.changed("/p/.scratch/login/issues/01-add-tests.md");
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+});
+
+it("keeps the open dialog across a refresh even when the list order changes", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(1);
+  expect(previewText()).toContain("Scratch ticket body");
+
+  c.setList({ ...defaultList(), tickets: [summaryOf(scratchDetail), summaryOf(githubDetail)] });
+  c.changed(scratchDetail.path!);
+  await settle();
+  await settle();
+
+  expect(dialog()).not.toBeNull();
+  expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["T-1", "GH-12"]);
 });
 
 it("shows a ticket list error", async () => {
@@ -235,10 +534,11 @@ it("shows a ticket list error", async () => {
   expect(q("tickets-panel")!.querySelector('[role="alert"]')!.textContent).toContain("cannot list tickets");
 });
 
-it("shows a ticket read error", async () => {
+it("shows a ticket read error in the dialog", async () => {
   const c = fake({ readError: "cannot read ticket" });
   await mount(c.client);
-  expect(q("ticket-detail")!.querySelector('[role="alert"]')!.textContent).toContain("cannot read ticket");
+  await openRow(0);
+  expect(q("ticket-preview")!.querySelector('[role="alert"]')!.textContent).toContain("cannot read ticket");
 });
 
 it("refreshes on file changes inside the project and ignores changes elsewhere", async () => {
@@ -285,6 +585,7 @@ it("leaves the acceptance checklist out of the rendered body", { tags: ["regress
   ];
   const c = fake({ details: { [githubDetail.id]: { ...githubDetail, body, acceptance } } });
   await mount(c.client);
+  await openRow(0);
 
   const rendered = q("ticket-body")!.textContent!;
   expect(rendered).toContain("Keep this prose.");
@@ -295,4 +596,17 @@ it("leaves the acceptance checklist out of the rendered body", { tags: ["regress
   expect(rendered).not.toContain("Already done");
   expect(rendered).not.toContain("Another item");
   expect(all<HTMLInputElement>("ticket-acceptance-item").map((i) => i.checked)).toEqual([false, true, false]);
+});
+
+// Tracker state is still returned by the daemon; the UI no longer shows it.
+it.each([
+  [{ kind: "local", available: true } as TrackerState, "local"],
+  [{ kind: "none", available: false } as TrackerState, "none"],
+  [{ kind: "github", available: false, reason: "gh missing" } as TrackerState, "unavailable"],
+])("lists tickets without showing the %s tracker state", async (tracker, _name) => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker, source: "scratch", fallback: true };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  await mount(c.client);
+  expect(q("tickets-tracker")).toBeNull();
+  expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["T-1"]);
 });
