@@ -6,7 +6,9 @@
   import { untrack } from "svelte";
   import {
     databaseDsn,
+    dbxConnectionLink,
     type DatabaseConnectionResult,
+    type DatabaseConnectionDescriptor,
     type DatabaseEndpointState,
     type DatabaseScanState,
     type DatabaseSource,
@@ -32,8 +34,9 @@
   let endpoints = $state.raw<Record<string, DatabaseEndpointState>>({});
   let tailscale = $state.raw<DatabasesListResult["tailscale"]>();
   let loadError = $state.raw<string>();
-  let copyBusy = $state.raw<string>();
-  let actionNotice = $state.raw<{ key: string; kind: "copied" | "error"; message?: string }>();
+  type BusyAction = "copy" | "copy-password" | "dbx" | "dbx-password";
+  let busy = $state.raw<{ key: string; action: BusyAction }>();
+  let actionNotice = $state.raw<{ key: string; kind: "copied" | "copied-password" | "dbx-fallback" | "error"; message?: string }>();
   let forgetTarget = $state.raw<DatabaseSource>();
   let seq = 0;
   let wasActive = false;
@@ -121,30 +124,96 @@
     return t(fallback, { message: error instanceof Error ? error.message : String(error) });
   };
 
-  const copyDsn = async (source: DatabaseSource) => {
-    if (copyBusy) return;
-    copyBusy = source.key;
+  const isMobileBrowser = () => {
+    if (typeof navigator === "undefined") return false;
+    const ua = navigator.userAgent;
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+    if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return true;
+    return (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true;
+  };
+  const mobileBrowser = isMobileBrowser();
+
+  const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DatabaseConnectionDescriptor> => {
+    const result = await client.request<DatabaseConnectionResult>(
+      includePassword ? { type: "databases.connection", sourceKey, includePassword: true } : { type: "databases.connection", sourceKey },
+    );
+    return result.descriptor;
+  };
+
+  // Custom URI handoff happens on the browser's device, never on the daemon (ADR-0036).
+  const launchClientUri = (uri: string) => {
+    if (typeof document === "undefined") return;
+    const anchor = document.createElement("a");
+    anchor.href = uri;
+    anchor.rel = "noreferrer";
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    try {
+      anchor.click();
+    } finally {
+      anchor.remove();
+    }
+  };
+
+  const dbxErrorMessage = (error: unknown): string => {
+    const detail = errorMessage(error, "app.databases.endpoint.openDbxFailed");
+    const fallback = t("app.databases.endpoint.openDbxFallback");
+    return detail.includes(fallback) ? detail : `${detail} ${fallback}`;
+  };
+
+  const copyDsn = async (source: DatabaseSource, withPassword = false) => {
+    if (busy) return;
+    busy = { key: source.key, action: withPassword ? "copy-password" : "copy" };
     actionNotice = undefined;
     try {
-      const result = await client.request<DatabaseConnectionResult>({ type: "databases.connection", sourceKey: source.key });
-      const descriptor = result.descriptor;
+      const descriptor = await connectionDescriptor(source.key, withPassword);
+      if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
       const dsn = databaseDsn({
         kind: descriptor.kind,
         host: descriptor.endpoint.host,
         port: descriptor.endpoint.port,
         ...(descriptor.user ? { user: descriptor.user } : {}),
+        ...(withPassword && descriptor.password !== undefined ? { password: descriptor.password } : {}),
         ...(descriptor.database ? { database: descriptor.database } : {}),
         ...(descriptor.vhost ? { vhost: descriptor.vhost } : {}),
       });
       if (!dsn) throw new Error(t("app.databases.endpoint.unsupportedDsn"));
       if (!navigator?.clipboard?.writeText) throw new Error(t("app.databases.endpoint.clipboardUnavailable"));
       await navigator.clipboard.writeText(dsn);
-      actionNotice = { key: source.key, kind: "copied" };
+      actionNotice = { key: source.key, kind: withPassword ? "copied-password" : "copied" };
     } catch (error) {
       actionNotice = { key: source.key, kind: "error", message: errorMessage(error, "app.databases.endpoint.copyFailed") };
     } finally {
       await scan().catch(() => {});
-      copyBusy = undefined;
+      busy = undefined;
+    }
+  };
+
+  const openInDbx = async (source: DatabaseSource, withPassword = false) => {
+    if (busy) return;
+    busy = { key: source.key, action: withPassword ? "dbx-password" : "dbx" };
+    actionNotice = undefined;
+    try {
+      const descriptor = await connectionDescriptor(source.key, withPassword);
+      if (withPassword && descriptor.password === undefined) throw new Error(t("app.databases.endpoint.passwordUnavailable"));
+      const link = dbxConnectionLink({
+        kind: descriptor.kind,
+        host: descriptor.endpoint.host,
+        port: descriptor.endpoint.port,
+        ...(descriptor.user ? { user: descriptor.user } : {}),
+        ...(withPassword && descriptor.password !== undefined ? { password: descriptor.password } : {}),
+        ...(descriptor.database ? { database: descriptor.database } : {}),
+        ...(descriptor.vhost ? { vhost: descriptor.vhost } : {}),
+        ...(descriptor.name ? { name: descriptor.name } : {}),
+      });
+      if (!link) throw new Error(t("app.databases.endpoint.unsupportedDbx"));
+      launchClientUri(link);
+      actionNotice = { key: source.key, kind: "dbx-fallback" };
+    } catch (error) {
+      actionNotice = { key: source.key, kind: "error", message: dbxErrorMessage(error) };
+    } finally {
+      await scan().catch(() => {});
+      busy = undefined;
     }
   };
 
@@ -273,15 +342,48 @@
         <span class="text-muted-foreground text-xs" data-testid="databases-endpoint-status">{t("app.databases.endpoint.unallocated")}</span>
       {/if}
       <div class="ml-auto flex items-center gap-1.5">
+        {#if !blocked && !mobileBrowser}
+          <Button
+            size="xs"
+            variant="outline"
+            data-testid="open-in-dbx"
+            disabled={!!busy}
+            onclick={() => void openInDbx(s)}
+          >
+            {busy?.key === s.key && busy.action === "dbx" ? t("app.databases.endpoint.opening") : t("app.databases.endpoint.openInDbx")}
+          </Button>
+          {#if s.hasPassword}
+            <Button
+              size="xs"
+              variant="outline"
+              data-testid="open-in-dbx-password"
+              disabled={!!busy}
+              onclick={() => void openInDbx(s, true)}
+            >
+              {busy?.key === s.key && busy.action === "dbx-password" ? t("app.databases.endpoint.opening") : t("app.databases.endpoint.openInDbxPassword")}
+            </Button>
+          {/if}
+        {/if}
         <Button
           size="xs"
           variant="outline"
           data-testid="databases-copy-dsn"
-          disabled={!!blocked || !!copyBusy}
+          disabled={!!blocked || !!busy}
           onclick={() => void copyDsn(s)}
         >
-          {copyBusy === s.key ? t("app.databases.endpoint.copying") : t("app.databases.endpoint.copyDsn")}
+          {busy?.key === s.key && busy.action === "copy" ? t("app.databases.endpoint.copying") : t("app.databases.endpoint.copyDsn")}
         </Button>
+        {#if !blocked && s.hasPassword}
+          <Button
+            size="xs"
+            variant="outline"
+            data-testid="databases-copy-dsn-password"
+            disabled={!!busy}
+            onclick={() => void copyDsn(s, true)}
+          >
+            {busy?.key === s.key && busy.action === "copy-password" ? t("app.databases.endpoint.copying") : t("app.databases.endpoint.copyDsnPassword")}
+          </Button>
+        {/if}
         {#if endpoint?.status === "allocated"}
           <Button size="xs" variant="ghost" data-testid="databases-forget" onclick={() => (forgetTarget = s)}>{t("app.databases.endpoint.forget")}</Button>
         {/if}
@@ -289,10 +391,18 @@
     </div>
     {#if blocked}
       <p class="text-muted-foreground text-xs" data-testid="databases-copy-reason">{t(blocked)}</p>
+    {:else if tailscale?.enabled && endpoint?.status !== "allocated"}
+      <p class="text-muted-foreground text-xs" data-testid="databases-endpoint-hint">
+        {t(mobileBrowser ? "app.databases.endpoint.unallocatedHintMobile" : "app.databases.endpoint.unallocatedHint")}
+      </p>
     {/if}
     {#if actionNotice?.key === s.key}
       {#if actionNotice.kind === "copied"}
         <p class="text-muted-foreground text-xs" role="status" data-testid="databases-copy-notice">{t("app.databases.endpoint.copied")}</p>
+      {:else if actionNotice.kind === "copied-password"}
+        <p class="text-muted-foreground text-xs" role="status" data-testid="databases-copy-notice">{t("app.databases.endpoint.copiedWithPassword")}</p>
+      {:else if actionNotice.kind === "dbx-fallback"}
+        <p class="text-muted-foreground text-xs" role="status" data-testid="databases-dbx-notice">{t("app.databases.endpoint.openDbxFallback")}</p>
       {:else}
         <p class="text-destructive text-xs" role="status" data-testid="databases-action-error">{actionNotice.message}</p>
       {/if}

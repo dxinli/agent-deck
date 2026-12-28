@@ -286,10 +286,282 @@ describe("Databases page", () => {
       const button = q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!;
       expect(button.disabled).toBe(true);
       expect(q('[data-testid="databases-copy-reason"]')?.textContent).toContain("Tailscale");
+      expect(q('[data-testid="open-in-dbx"]')).toBeNull();
+      expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
+      expect(q('[data-testid="databases-copy-dsn-password"]')).toBeNull();
       await click(button);
       expect(sent.some((m) => m.type === "databases.connection")).toBe(false);
       expect(writeText).not.toHaveBeenCalled();
       expect(q('[data-testid="databases-forget"]')).toBeNull();
+    });
+
+    it("opens DBX from the browser with the allocated endpoint host and port, without sending password", async () => {
+      const clicked: string[] = [];
+      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+      try {
+        await mount({
+          "databases.list": endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }),
+          "databases.connection": (m: { sourceKey: string; includePassword?: boolean }) => {
+            expect(m).toMatchObject({ type: "databases.connection", sourceKey: "docker:app-pg" });
+            expect(m.includePassword).toBeUndefined();
+            return {
+              descriptor: {
+                sourceKey: "docker:app-pg",
+                kind: "postgres",
+                name: "app-pg",
+                host: "127.0.0.1",
+                port: 5432,
+                user: "alice",
+                database: "shop",
+                endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+              },
+            };
+          },
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+        await click(q('[data-testid="open-in-dbx"]')!);
+        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
+        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
+        expect(clicked[0]).not.toContain("password=");
+        expect(clicked[0]).not.toContain("one_time");
+        expect(sent.some((m) => m.type === "fs.openExternal" || m.type === "machine.openExternal")).toBe(false);
+      } finally {
+        anchorClick.mockRestore();
+      }
+    });
+
+    it("allocates on the first Open in DBX and keeps Copy DSN as the fallback when DBX cannot be confirmed", async () => {
+      const clicked: string[] = [];
+      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+      let allocated = false;
+      try {
+        await mount({
+          "databases.list": () => {
+            return endpointList(
+              allocated
+                ? { status: "allocated", port: 15433, host: "hub.example.ts.net", address: "hub.example.ts.net:15433", active: true }
+                : { status: "unallocated" },
+            );
+          },
+          "databases.connection": () => {
+            allocated = true;
+            return {
+              descriptor: {
+                sourceKey: "docker:app-pg",
+                kind: "postgres",
+                host: "127.0.0.1",
+                port: 5432,
+                user: "alice",
+                endpoint: { host: "hub.example.ts.net", port: 15433, address: "hub.example.ts.net:15433" },
+              },
+            };
+          },
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="databases-endpoint-status"]')?.textContent).toBe("Not allocated yet");
+        expect(q('[data-testid="databases-endpoint-hint"]')?.textContent).toContain("stable endpoint");
+        await click(q('[data-testid="open-in-dbx"]')!);
+        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
+        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15433&user=alice");
+        expect(q('[data-testid="databases-dbx-notice"]')?.textContent).toContain("Copy DSN");
+        expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
+      } finally {
+        anchorClick.mockRestore();
+      }
+    });
+
+    it("shows password variants only for a discovered password and fetches it only on explicit action", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const clicked: string[] = [];
+      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+      const requests: { sourceKey?: string; includePassword?: boolean }[] = [];
+      const sourceWithPassword = {
+        ...source,
+        status: "reachable",
+        hasPassword: true,
+        credentialSource: "POSTGRES_PASSWORD",
+      };
+      let passwordDiscovered = false;
+      const list = (withHint: boolean) =>
+        endpointList(
+          { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true },
+          {
+            machine: { status: "ok", platform: "linux", sources: [withHint ? sourceWithPassword : { ...source, hasPassword: false }] },
+          },
+        );
+      try {
+        await mount({
+          "databases.list": () => list(passwordDiscovered),
+          "databases.connection": (m: { sourceKey?: string; includePassword?: boolean }) => {
+            requests.push(m);
+            const withPassword = m.includePassword === true;
+            return {
+              descriptor: {
+                sourceKey: "docker:app-pg",
+                kind: "postgres",
+                name: "app-pg",
+                host: "127.0.0.1",
+                port: 5432,
+                user: "alice",
+                ...(withPassword ? { password: "s3cr@t: pass/+&" } : {}),
+                database: "shop",
+                endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+              },
+            };
+          },
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
+        expect(q('[data-testid="databases-copy-dsn-password"]')).toBeNull();
+        passwordDiscovered = true;
+        await click(q('[data-testid="open-in-dbx"]')!);
+        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
+        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
+        expect(clicked[0]).not.toContain("s3cr");
+        expect(requests.every((m) => m.includePassword === undefined)).toBe(true);
+        expect(page.el.textContent).not.toContain("s3cr@t");
+        expect(page.el.textContent).not.toContain("s3cr%40t");
+        await settle();
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx-password"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="databases-copy-dsn-password"]')).not.toBeNull();
+
+        await click(q('[data-testid="open-in-dbx-password"]')!);
+        await vi.waitFor(() => expect(clicked).toHaveLength(2), { timeout: 3000 });
+        expect(requests.at(-1)).toMatchObject({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
+        expect(clicked[1]).toBe(
+          "dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&password=s3cr%40t%3A%20pass%2F%2B%26&database=shop&name=app-pg",
+        );
+        expect(clicked[1]).not.toContain("one_time");
+        expect(page.el.textContent).not.toContain("s3cr@t");
+        expect(page.el.textContent).not.toContain("s3cr%40t");
+
+        await click(q('[data-testid="databases-copy-dsn-password"]')!);
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice:s3cr%40t%3A%20pass%2F%2B%26@hub.example.ts.net:15432/shop"), { timeout: 3000 });
+        expect(page.el.textContent).not.toContain("s3cr");
+      } finally {
+        anchorClick.mockRestore();
+      }
+    });
+
+    it("keeps password variants absent for a missing password and never includes password in default Copy DSN", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const requests: { sourceKey?: string; includePassword?: boolean }[] = [];
+      await mount({
+        "databases.list": endpointList(
+          { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true },
+          { machine: { status: "ok", platform: "linux", sources: [{ ...source, status: "missing_credentials", hasPassword: false }] } },
+        ),
+        "databases.connection": (m: { sourceKey?: string; includePassword?: boolean }) => {
+          requests.push(m);
+          return {
+            descriptor: {
+              sourceKey: "docker:app-pg",
+              kind: "postgres",
+              user: "alice",
+              host: "127.0.0.1",
+              port: 5432,
+              endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+            },
+          };
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-copy-dsn"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="open-in-dbx"]')).not.toBeNull();
+      expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
+      expect(q('[data-testid="databases-copy-dsn-password"]')).toBeNull();
+      await click(q('[data-testid="databases-copy-dsn"]')!);
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalled(), { timeout: 3000 });
+      expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432");
+      expect(requests).toEqual([{ type: "databases.connection", sourceKey: "docker:app-pg" }]);
+    });
+
+    it("shows a clear failure and keeps Copy DSN available when the deep link cannot be launched", async () => {
+      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+        throw new Error("custom protocol blocked");
+      });
+      try {
+        await mount({
+          "databases.list": endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }),
+          "databases.connection": () => ({
+            descriptor: {
+              sourceKey: "docker:app-pg",
+              kind: "postgres",
+              host: "127.0.0.1",
+              port: 5432,
+              user: "alice",
+              endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+            },
+          }),
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+        await click(q('[data-testid="open-in-dbx"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="databases-action-error"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("custom protocol blocked");
+        expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("Copy DSN");
+        expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
+      } finally {
+        anchorClick.mockRestore();
+      }
+    });
+
+    it("shows a clear failure and keeps Copy DSN available when connection allocation fails", async () => {
+      await mount({
+        "databases.list": endpointList({ status: "unallocated" }),
+        "databases.connection": () => {
+          throw Object.assign(new Error("Data endpoint port range 15432–16383 is exhausted"), { code: "port_range_exhausted" });
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+      await click(q('[data-testid="open-in-dbx"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-action-error"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("exhausted");
+      expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("Copy DSN");
+      expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
+    });
+
+    it("hides DBX entry points on mobile browsers while keeping Copy DSN", async () => {
+      const original = navigator.userAgent;
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36",
+        configurable: true,
+      });
+      try {
+        await mount({
+          "databases.list": endpointList(
+            { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true },
+            {
+              machine: {
+                status: "ok",
+                platform: "linux",
+                sources: [{ ...source, hasPassword: true, credentialSource: "POSTGRES_PASSWORD" }],
+              },
+            },
+          ),
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="open-in-dbx"]')).toBeNull();
+        expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
+        expect(q('[data-testid="databases-copy-dsn"]')).not.toBeNull();
+        expect(q('[data-testid="databases-copy-dsn-password"]')).not.toBeNull();
+        expect(page.el.textContent).not.toContain("Open in DBX");
+      } finally {
+        Object.defineProperty(navigator, "userAgent", { value: original, configurable: true });
+      }
     });
 
     it("disables unreachable and unsupported sources with a reason and keeps missing-password sources usable", async () => {
@@ -330,7 +602,11 @@ describe("Databases page", () => {
       expect(unsupported.querySelector('[data-testid="databases-copy-reason"]')?.textContent).toContain("not supported");
       expect(missingPassword.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
       expect(page.el.querySelector('[data-testid="databases-endpoint-address"]')).toBeNull();
-      expect(page.el.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
+      expect(unreachable.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
+      expect(unsupported.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
+      expect(missingPassword.querySelector('[data-testid="open-in-dbx"]')).not.toBeNull();
+      expect(missingPassword.querySelector('[data-testid="open-in-dbx-password"]')).toBeNull();
+      expect(missingPassword.querySelector('[data-testid="databases-copy-dsn-password"]')).toBeNull();
     });
 
     it("asks for confirmation before forgetting and retires the endpoint on confirm", async () => {
@@ -555,6 +831,8 @@ describe("Databases page", () => {
     expect(rows[1]!.textContent).toContain("Reachable");
     expect(rows[2]!.textContent).toContain("Not running");
     expect(rows[2]!.textContent).toContain("No published host port");
+    expect(rows[2]!.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
+    expect(rows[2]!.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
   });
 
   it("opens Databases focused on a Project from the Project menu and scrolls to its block", async () => {

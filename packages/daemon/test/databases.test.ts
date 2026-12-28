@@ -72,10 +72,11 @@ function fakeDocker(containers: DockerContainerFixture[]) {
   return { exec, calls };
 }
 
-async function client(d: ReturnType<typeof createDaemon>) {
+async function client(d: ReturnType<typeof createDaemon>, opts: { host?: string } = {}) {
   await new Promise<void>((resolve) => d.listen(0, "127.0.0.1", resolve));
   const port = (d.address() as AddressInfo).port;
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers: { origin: `http://127.0.0.1:${port}` } });
+  const headers = opts.host ? { host: opts.host, origin: `http://${opts.host}` } : { origin: `http://127.0.0.1:${port}` };
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers });
   const inbox: ServerMessage[] = [];
   ws.on("message", (x) => inbox.push(JSON.parse(String(x))));
   await new Promise((resolve) => ws.once("open", resolve));
@@ -1463,6 +1464,51 @@ describe("databases.connection and databases.forget", () => {
     expect(await req({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "error", code: "tailscale_disabled" });
     expect(await req({ type: "databases.forget", sourceKey: "docker:app-pg" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:app-pg", retiredPort: 15432 } });
     expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: {}, retired: [15432] });
+    await d.close();
+  });
+});
+
+describe("Remote browser Databases handoff", () => {
+  it("lets a Remote browser list and connect without asking the daemon to open DBX", async () => {
+    const runOpenExternal = vi.fn(async () => {});
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [dir],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      openExternal: { run: runOpenExternal, editors: () => new Map() },
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile: join(dir, `data-endpoints-${Math.random()}.json`),
+        dockerExec: fakeDocker([
+          {
+            name: "app-pg",
+            image: "postgres:16",
+            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
+            env: ["POSTGRES_USER=alice", "POSTGRES_PASSWORD=secret-value", "POSTGRES_DB=shop"],
+          },
+        ]).exec,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    const req = await client(d, { host: "box.tail1234.ts.net" });
+    const list = await req({ type: "databases.list" });
+    expect(list).toMatchObject({ type: "reply", result: { machine: { sources: [{ key: "docker:app-pg" }] }, tailscale: { enabled: true, hostname: "hub.example.ts.net" } } });
+    expect(JSON.stringify(list)).not.toContain("secret-value");
+    const connection = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+    expect(connection).toMatchObject({
+      type: "reply",
+      result: { descriptor: { kind: "postgres", user: "alice", database: "shop", endpoint: { host: "hub.example.ts.net", port: 15432 } } },
+    });
+    expect(JSON.stringify(connection)).not.toContain("secret-value");
+    const withPassword = await req({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
+    expect(withPassword).toMatchObject({ type: "reply", result: { descriptor: { password: "secret-value" } } });
+    expect(runOpenExternal).not.toHaveBeenCalled();
+    await d.stopAll();
     await d.close();
   });
 });

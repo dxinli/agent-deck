@@ -1,4 +1,5 @@
-// Pure DSN construction for the Databases handoff (ADR-0035/ADR-0036). Passwords are included only when supplied.
+// Pure DSN and DBX deep-link construction for the Databases handoff (ADR-0035/ADR-0036).
+// Passwords are included only when explicitly supplied.
 import type { DatabaseSourceKind } from "./wire.ts";
 
 /** Standard URL encoding (RFC 3986): encodeURIComponent plus the sub-delimiters reserved in userinfo/path literals. */
@@ -14,6 +15,11 @@ export type DatabaseDsnInput = {
   password?: string;
   database?: string;
   vhost?: string;
+};
+
+export type DatabaseDbxLinkInput = Omit<DatabaseDsnInput, "kind"> & {
+  kind: DatabaseSourceKind;
+  name?: string;
 };
 
 function hostPort(host: string, port: number): string {
@@ -55,4 +61,30 @@ export function databaseDsn(input: DatabaseDsnInput): string | undefined {
     default:
       return undefined;
   }
+}
+
+function queryPart(key: string, value: string): string {
+  return `${key}=${encodeDsnPart(value)}`;
+}
+
+/**
+ * Build a DBX `dbx://connection/new` deep link for the five v1 engines.
+ * Query parameter choices live here so only this adapter changes when DBX's
+ * deep-link protocol does. Default links carry metadata only: no password and
+ * no `one_time`; a password is included only when the caller explicitly passes
+ * one for that single user action.
+ */
+export function dbxConnectionLink(input: DatabaseDbxLinkInput): string | undefined {
+  if (input.kind === "other") return undefined;
+  if (!input.host || !Number.isInteger(input.port) || input.port < 1 || input.port > 65535) return undefined;
+  const params: string[] = [queryPart("type", input.kind), queryPart("host", input.host), queryPart("port", String(input.port))];
+  const add = (key: string, value: string | undefined) => {
+    if (value !== undefined && value.length > 0) params.push(queryPart(key, value));
+  };
+  add("user", input.user);
+  add("password", input.password);
+  add("database", input.kind === "rabbitmq" ? (input.vhost ?? "/") : input.database);
+  add("name", input.name);
+  if (input.kind === "mongodb" && input.user === "root") params.push(queryPart("url_params", "authSource=admin"));
+  return `dbx://connection/new?${params.join("&")}`;
 }
