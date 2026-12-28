@@ -114,6 +114,30 @@ describe("TUI actions in the shell", () => {
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.rename", sessionId: row.id, name: "Launch notes" }));
   });
 
+  it("starting with a new worktree creates the worktree first and starts the session in it", async () => {
+    replies["session.list"] = { sessions: [row], projects: ["/p/demo"], worktrees: { "/p/demo": [{ path: "/p/demo", main: true, branch: "main" }] } };
+    replies["worktree.branches"] = { branches: [], defaultBase: "main" };
+    replies["worktree.create"] = { path: "/p/demo/.claude/worktrees/feat-x", branch: "feat/x" };
+    page = renderApp();
+    await settle();
+    await newSessionIn("/p/demo");
+    document.querySelector<HTMLElement>('[data-testid="new-worktree-toggle"]')!.click();
+    flushSync();
+    await settle(0);
+    const input = document.querySelector<HTMLInputElement>('[data-testid="new-worktree-name"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "feat/x");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    await settle(0);
+    expect(asks().some((m) => m.type === "worktree.create")).toBe(false);
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "worktree.branches", cwd: "/p/demo" }));
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "worktree.create", cwd: "/p/demo", branch: "feat/x" }));
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo/.claude/worktrees/feat-x", name: "feat-x" }));
+  });
+
   it("Rename sends tui.rename with the title as `name`", async () => {
     page = renderApp();
     await settle();
@@ -177,8 +201,9 @@ describe("TUI actions in the shell", () => {
     document.querySelector<HTMLElement>('[data-testid="action-delete"]')!.click();
     flushSync();
     await settle(0);
-    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("Remove terminal session?");
-    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("Its Claude Code transcript is kept.");
+    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("Delete session?");
+    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("hidden from the session list for good");
+    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("transcript is kept");
     document.querySelector<HTMLElement>('[data-testid="delete-confirm"]')!.click();
     flushSync();
     await settle(0);
@@ -210,7 +235,7 @@ describe("External terminal conversation rows", () => {
     expect(document.querySelector('[data-testid="tui-header-menu"]')).toBeFalsy();
   });
 
-  it("Codex external row: Continue in TUI adopts with the row's own CLI (codex), not the global default", async () => {
+  it("Codex external row: Resume adopts with the row's own CLI (codex), not the global default", async () => {
     const codexExt = base(EXTERNAL, "Codex external", { external: true, cli: "codex", cliSessionId: EXTERNAL, state: "exited", transcript: true, terminalId: undefined });
     const created = base(CREATED, "Codex external", { cli: "codex", state: "running" });
     replies["session.list"] = { sessions: [codexExt], projects: ["/p/demo"] };
@@ -244,6 +269,39 @@ describe("External terminal conversation rows", () => {
     expect(asks().filter((m) => m.type === "tui.create")).toEqual([expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Pi external", cli: "pi", resumeSessionId: EXTERNAL })]);
   });
 
+  it("Resume in an exited external row's menu adopts it like clicking the row", async () => {
+    const ext = externalRow("exited");
+    const created = base(CREATED, "Tailscale", { state: "running" });
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    replies["tui.create"] = { session: created };
+    page = renderApp();
+    await settle();
+    await menuOpen("Tailscale");
+    document.querySelector<HTMLElement>('[data-testid="action-restart"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: "/p/demo", name: "Tailscale", cli: "claude", resumeSessionId: EXTERNAL }),
+    ]);
+  });
+
+  it("Delete on an exited external row asks and sends tui.delete", async () => {
+    const ext = externalRow("exited");
+    replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
+    page = renderApp();
+    await settle();
+    await menuOpen("Tailscale");
+    document.querySelector<HTMLElement>('[data-testid="action-delete"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(document.querySelector('[data-testid="delete-dialog"]')?.textContent).toContain("hidden from the session list for good");
+    document.querySelector<HTMLElement>('[data-testid="delete-confirm"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.delete", sessionId: ext.id }));
+  });
+
   it("Pi external row without a holder probe stays read-only: clicking opens the transcript and never adopts", async () => {
     const piExt = base(EXTERNAL, "Pi external", {
       external: true,
@@ -266,7 +324,7 @@ describe("External terminal conversation rows", () => {
     expect(document.querySelector('[data-testid="tui-continue"]')).toBeFalsy();
   });
 
-  it("exited: adopts directly with Continue in TUI semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
+  it("exited: adopts directly with Resume semantics, busy while pending, repeated clicks ignored, no read-only tab first", async () => {
     const ext = externalRow("exited");
     const created = base(CREATED, "Tailscale", { state: "running" });
     replies["session.list"] = { sessions: [ext], projects: ["/p/demo"] };
@@ -305,7 +363,7 @@ describe("External terminal conversation rows", () => {
   });
 
   it.each([
-    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then continue in TUI."],
+    ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then resume it in a TUI session."],
     ["no_transcript", "No transcript of that conversation in this folder."],
     ["busy", "Another action on this session is in progress; try again."],
   ])("exited: failure (%s) shows the mapped error, refreshes the list and opens no tab", async (code, message) => {

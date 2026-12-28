@@ -622,12 +622,13 @@ export function createDaemon(opts: {
   }
   async function sessionIds(): Promise<string[]> {
     const ids = new Set<string>();
+    const dismissed = tui.dismissedConversationIds();
     for (const id of tui.conversationIds()) ids.add(id);
     for (const r of tui.list()) {
       ids.add(r.id);
       if (r.cliSessionId) ids.add(r.cliSessionId);
     }
-    for (const t of await transcripts()) ids.add(t.sessionId);
+    for (const t of await transcripts()) if (!dismissed.has(t.sessionId)) ids.add(t.sessionId);
     return [...ids];
   }
   async function listNow(): Promise<ListResult> {
@@ -635,6 +636,7 @@ export function createDaemon(opts: {
     const rows = new Map<string, SessionListItem>();
     for (const row of tuiRows) rows.set(row.id, row);
     const ownedByTui = tui.conversationIds();
+    const dismissed = tui.dismissedConversationIds();
     for (const r of tuiRows) {
       ownedByTui.add(r.cliSessionId);
       ownedByTui.add(r.id);
@@ -646,7 +648,7 @@ export function createDaemon(opts: {
     for (const t of await transcripts()) {
       if (!t.cwd) continue;
       const cwd = canon(t.cwd);
-      if (!cwd || ownedByTui.has(t.sessionId) || rows.has(t.sessionId)) continue;
+      if (!cwd || ownedByTui.has(t.sessionId) || dismissed.has(t.sessionId) || rows.has(t.sessionId)) continue;
       const holder = holders.get(t.sessionId);
       const state = !holder ? "exited" : holder.status === "busy" ? "running" : holder.status === "waiting" ? "needs_input" : "idle";
       const a = adapterFor(t.cli);

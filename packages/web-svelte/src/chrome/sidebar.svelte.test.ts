@@ -285,20 +285,20 @@ describe("session menus", () => {
     expect(onAction).toHaveBeenCalledWith("a", "close");
   });
 
-  it("an external terminal conversation is read-only: no Rename or Delete; Continue in TUI only once exited", async () => {
+  it("an exited external terminal conversation offers Resume and Delete, but no Rename", async () => {
     const extId = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
     const ext = item(extId, "/home/u/web", "External", 1, "exited", { external: true, cliSessionId: extId, terminalId: undefined });
     const { q, onAction } = render({ list: [ext], projects: ["/home/u/web"] });
     open(q('[data-testid="session-menu"][aria-label="Actions for External"]'));
     await wait();
     expect(document.querySelector('[data-testid="action-rename"]')).toBeNull();
-    expect(document.querySelector('[data-testid="action-delete"]')).toBeNull();
-    expect(menuItem("action-open-tui")).toBeTruthy();
-    menuItem("action-open-tui").click();
-    expect(onAction).toHaveBeenCalledWith(extId, "open-tui");
+    expect(menuItem("action-restart")).toBeTruthy();
+    expect(menuItem("action-delete")).toBeTruthy();
+    menuItem("action-restart").click();
+    expect(onAction).toHaveBeenCalledWith(extId, "restart");
   });
 
-  it("an external row whose CLI cannot continue in TUI omits the Continue action", async () => {
+  it("an exited external row whose CLI cannot resume still offers Delete but no Resume", async () => {
     const extId = "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy";
     const ext = item(extId, "/home/u/web", "External Pi", 1, "exited", {
       external: true,
@@ -310,11 +310,12 @@ describe("session menus", () => {
     const { q } = render({ list: [ext], projects: ["/home/u/web"] });
     open(q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
     await wait();
-    expect(document.querySelector('[data-testid="action-open-tui"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeTruthy();
     expect(document.querySelector('[data-testid="action-copy-id"]')).toBeTruthy();
   });
 
-  it("an exited external Pi row whose holder probe is available offers Continue in TUI; a held (live) row does not", async () => {
+  it("an exited external Pi row whose holder probe is available offers Resume and Delete; a held (live) row stays read-only", async () => {
     const extId = "tttttttt-tttt-tttt-tttt-tttttttttttt";
     const free = item(extId, "/home/u/web", "External Pi", 1, "exited", {
       external: true,
@@ -326,10 +327,11 @@ describe("session menus", () => {
     const first = render({ list: [free], projects: ["/home/u/web"] });
     open(first.q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
     await wait();
-    expect(menuItem("action-open-tui")).toBeTruthy();
+    expect(menuItem("action-restart")).toBeTruthy();
+    expect(menuItem("action-delete")).toBeTruthy();
     expect(document.querySelector('[data-testid="action-rename"]')).toBeNull();
-    menuItem("action-open-tui").click();
-    expect(first.onAction).toHaveBeenCalledWith(extId, "open-tui");
+    menuItem("action-restart").click();
+    expect(first.onAction).toHaveBeenCalledWith(extId, "restart");
     unmount(app!);
     app = undefined;
     document.body.innerHTML = "";
@@ -343,7 +345,9 @@ describe("session menus", () => {
     const second = render({ list: [held], projects: ["/home/u/web"] });
     open(second.q('[data-testid="session-menu"][aria-label="Actions for External Pi"]'));
     await wait();
-    expect(document.querySelector('[data-testid="action-open-tui"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-copy-id"]')).toBeTruthy();
   });
 });
 

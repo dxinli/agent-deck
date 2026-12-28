@@ -15,6 +15,7 @@ import { ensureFifo, fifoPath, makeFifo, type FifoSource } from "./fifo.ts";
 import { TUI_RING_BUFFER_BYTES, TuiRingBuffer } from "./ring-buffer.ts";
 import { renderScreenSnapshot } from "./screen-snapshot.ts";
 import { createRegistry, metaOf, type TuiMeta } from "./registry.ts";
+import { createDismissedConversations } from "./dismissed.ts";
 import { decide, tmuxNameOf, type PaneInfo } from "./reconcile.ts";
 import type { CliAdapter, CliHookInstallation, CliHookState, CliResumeTarget, CliTranscriptInfo, CliTranscriptProbe } from "../cli/adapter.ts";
 import { tuiLog, tuiWarn } from "../tui-log.ts";
@@ -49,6 +50,9 @@ export type TuiManagerOptions = TmuxAdapterOptions & {
   idleAfterMs?: number;
   /** The /clear drift poll interval (default 30 s; tests shorten it). */
   driftMs?: number;
+  /** How often to check whether a CLI's own retention cleanup removed a transcript (default 5 min; tests shorten it):
+   *  dismissed conversations and exited records without a transcript are then dropped. */
+  housekeepingMs?: number;
   now?: () => number;
   /** Runtime seams (tests): the Attach PTY spawn, the master write, and the FIFO source factory. */
   spawnPty?: (file: string, args: string[], opts: Record<string, unknown>) => IPty;
@@ -157,6 +161,8 @@ export type TuiManager = {
   list(): TuiSessionRow[];
   /** Every CLI conversation owned by a TUI Session: current plus replaced conversations of each record. */
   conversationIds(): Set<string>;
+  /** Conversations hidden by Delete: the single list omits them and they cannot be adopted again. */
+  dismissedConversationIds(): ReadonlySet<string>;
   /**
    * M2: one accepted hook payload, synchronously (no fs, no await: the CLI waits on the permission path). Returns
    * `not_found` for an unknown session and `unauthorized` for a bad token; any internal throw after the token check is
@@ -198,7 +204,9 @@ export type TuiManager = {
   closeSession(sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure>;
   /** M3: a user title (1..200 characters, trimmed) that wins over the Transcript's; persisted as `userTitle`. */
   rename(sessionId: string, name: string): TuiManagerFailure | undefined;
-  /** M3: kills tmux even while running, then removes the record, settings and FIFO; the Transcript stays (C5). */
+  /** Delete: kills tmux/removes a TUI record, or hides an external conversation; both dismiss the CLI conversation ids
+   *  (the single list hides them and adoption refuses them) until the CLI's own cleanup removes the transcript. The
+   *  Transcript is never touched (C5). */
   delete(sessionId: string): Promise<TuiManagerFailure | undefined>;
   /** Test seam: one FIFO chunk of a live session (the poller's path in production). */
   onFifoChunk(sessionId: string, chunk: Buffer): void;
@@ -212,6 +220,8 @@ export type TuiManager = {
 const STATE_POLL_MS = 500;
 /** The /clear drift poll (plan Q5): a poll, not a watcher; 30 s is inside one manual A7 step. */
 const DRIFT_MS = 30_000;
+/** How often the CLI's own retention cleanup is observed (transcripts gone -> drop dismissals and exited records). */
+const HOUSEKEEPING_MS = 5 * 60_000;
 
 export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const adapter = createTmuxAdapter(o);
@@ -226,6 +236,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const adapterOf = (cli: CliName): CliAdapter => adapters.get(cli) ?? defaultAdapter;
   const registry = createRegistry({ file: `${o.stateDir}/tui-sessions.json`, now: o.now });
   const now = o.now ?? Date.now;
+  const dismissed = createDismissedConversations({ file: join(o.stateDir, "dismissed-conversations.json"), now: o.now });
   const records = new Map<string, TuiRecord>();
   for (const a of adapters.values()) {
     a.setTuiConversationLookup?.(({ tuiSessionId, pid }) => {
@@ -1003,6 +1014,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const cliName = requestedCli ?? resolveDefaultCli(cwd);
     const a = adapters.get(cliName);
     if (!a) return { code: "bad_request", message: `no CLI adapter for ${cliName}` };
+    // A deleted conversation is refused before touching the CLI binary or transcript store: it is unrecoverable.
+    if (resumeSessionId !== undefined && dismissed.has(resumeSessionId)) return { code: "session_deleted", message: "that conversation was deleted" };
     const tx = a.transcript;
     const transcript = tx.probe;
     const resolved = a.resolveBinary();
@@ -1022,7 +1035,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     if (resumeSessionId !== undefined) {
       if (!a.capabilities.continueInTui.supported) {
-        return { code: "not_supported", message: a.capabilities.continueInTui.reason ?? `Continue in TUI is not available for ${a.id}` };
+        return { code: "not_supported", message: a.capabilities.continueInTui.reason ?? `Resume is not available for ${a.id}` };
       }
       if (!a.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a CLI Session ID" };
       if ([...records.values()].some((r) => r.cli === cliName && ownsConversation(r, resumeSessionId))) return { code: "session_owned", message: "another TUI Session owns that conversation" };
@@ -1109,6 +1122,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       broadcast({ type: "sessions.changed" });
       startDrift();
       startTranscriptPoll();
+      startHousekeeping();
       void discoverOnce(rec);
       tuiLog("session.created", { session: sessionId, state: "running" });
       return { session: row(rec) };
@@ -1174,6 +1188,63 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     commit();
     broadcast({ type: "sessions.changed", deleted: rec.sessionId });
     return true;
+  };
+
+  /** After Delete, hide these CLI conversations until the CLI's own cleanup removes their transcripts. */
+  const dismissConversations = (entries: readonly { id: string; cli: CliName; cwd: string }[]) => {
+    if (!entries.length) return;
+    try {
+      dismissed.add(entries);
+    } catch (e) {
+      console.warn("tui: saving dismissed conversations failed, keeping them in memory:", e);
+    }
+    startHousekeeping();
+  };
+
+  /** True when the adapter's own transcript store is available and proves the conversation has no transcript. */
+  const transcriptGone = (a: CliAdapter, cwd: string, id: string): boolean => {
+    if (!a.transcript.available) return false;
+    try {
+      return !a.transcript.exists(cwd, id);
+    } catch {
+      return false;
+    }
+  };
+
+  let housekeeping: NodeJS.Timeout | undefined;
+  /** The CLI itself owns transcript retention (Claude `cleanupPeriodDays`, each CLI's own store): a periodic read-only
+   *  check aligns daemon state with it: drop dismissed entries once the transcript is gone, and drop exited rows whose
+   *  transcript the CLI removed (the same empty-row rule as the startup reconcile). Never deletes a transcript. */
+  const housekeepingTick = async () => {
+    if (closed) return;
+    const gone = dismissed.all().filter((e) => {
+      const a = adapters.get(e.cli);
+      return !!a && transcriptGone(a, e.cwd, e.id);
+    });
+    if (gone.length) {
+      try {
+        dismissed.remove(gone.map((e) => e.id));
+      } catch (e) {
+        console.warn("tui: saving dismissed conversations failed, keeping them in memory:", e);
+      }
+      tuiLog("dismissed.cleaned", { count: gone.length });
+    }
+    for (const rec of [...records.values()]) {
+      if (closed) return;
+      if (rec.state !== "exited" || rec.runtime) continue;
+      const a = adapters.get(rec.cli) ?? defaultAdapter;
+      if (!transcriptGone(a, rec.cwd, rec.cliSessionId)) continue;
+      if (await dropEmpty(rec)) {
+        if (closed) return;
+        commit();
+        broadcast({ type: "sessions.changed", deleted: rec.sessionId });
+      }
+    }
+  };
+  const startHousekeeping = () => {
+    if (closed || housekeeping) return;
+    housekeeping = setInterval(() => void housekeepingTick(), o.housekeepingMs ?? HOUSEKEEPING_MS);
+    housekeeping.unref?.();
   };
 
   /** The one exit path (pane_dead poll, a gone tmux server, a second Attach PTY death, a hook's real SessionEnd): idempotent. */
@@ -1585,6 +1656,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         // Without tmux nothing runs, and the registry stays as the previous daemon left it (M1): tokens are filled on
         // the next reconcile that has tmux (hooks cannot run without a pane anyway).
         reconciled = true;
+        startHousekeeping();
+        void housekeepingTick();
         return;
       }
       if (closed) return;
@@ -1645,6 +1718,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       startDrift();
       startTranscriptPoll();
+      startHousekeeping();
+      void housekeepingTick();
       tuiLog("reconcile", {
         sessions: entries.length,
         plans: plans.map((p) => p.kind).join(",") || "none",
@@ -1802,14 +1877,52 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     broadcast({ type: "sessions.changed" });
   };
 
+  /** Locate an external conversation by its CLI Session ID through the adapters' read-only transcript stores. */
+  const findExternalConversation = async (sessionId: string): Promise<{ cli: CliName; cwd: string } | undefined> => {
+    for (const a of adapters.values()) {
+      if (!a.isSessionId(sessionId) || !a.transcript.available) continue;
+      let hit: { file: string; cwd?: string } | undefined;
+      try {
+        hit = await a.transcript.find(sessionId);
+      } catch {}
+      if (!hit) continue;
+      let cwd = hit.cwd;
+      if (!cwd) {
+        try {
+          cwd = (await a.transcript.info(sessionId))?.cwd;
+        } catch {}
+      }
+      if (cwd) return { cli: a.id, cwd };
+    }
+    return undefined;
+  };
+
+  /** Delete an external conversation row: no daemon record/tmux exists, so hide its conversation id until the CLI's own
+   *  cleanup removes the transcript; it is never adoptable again. The transcript is untouched (C5). */
+  const removeExternal = async (sessionId: string): Promise<TuiManagerFailure | undefined> => {
+    if (inFlight.has(sessionId)) return busyFailure(sessionId);
+    inFlight.add(sessionId);
+    try {
+      const found = await findExternalConversation(sessionId);
+      if (closed) return undefined;
+      if (!found) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+      dismissConversations([{ id: sessionId, cli: found.cli, cwd: found.cwd }]);
+      broadcast({ type: "sessions.changed", deleted: sessionId });
+      return undefined;
+    } finally {
+      inFlight.delete(sessionId);
+    }
+  };
+
   /** R15: the tmux session is killed even while running; the record, its settings and its FIFO go. The Claude Code
    *  Transcript is never touched (C5). A failed kill keeps the whole live session (runtime, poll, listeners) so the
-   *  operator can try again: nothing is dropped before tmux is gone. */
+   *  operator can try again: nothing is dropped before tmux is gone. The CLI conversation ids are dismissed so their
+   *  transcripts never come back as External rows (ADR-0034). */
   const remove = async (sessionId: string): Promise<TuiManagerFailure | undefined> => {
     // Before the lookup: a lifecycle action in flight serializes every other one.
     if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
-    if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
+    if (!rec) return removeExternal(sessionId);
     inFlight.add(sessionId);
     // A restart in flight is cancelled from here on (defensive; the marker already refuses a concurrent one):
     // it re-checks the tombstone after each await (see `restart`).
@@ -1824,6 +1937,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       dropRuntime(rec);
       records.delete(sessionId);
       commit();
+      const owned = [...new Set([rec.cliSessionId, ...(rec.previousCliSessionIds ?? [])])].filter(Boolean);
+      dismissConversations(owned.map((id) => ({ id, cli: rec.cli, cwd: rec.cwd })));
       // Best-effort cleanup of the files: a failure here (a locked FIFO) never fails or half-applies the delete.
       try {
         rmSync(fifoPath(o.stateDir, sessionId), { force: true });
@@ -1992,6 +2107,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       broadcastState(rec);
       broadcast({ type: "sessions.changed" });
       startTranscriptPoll();
+      startHousekeeping();
       void discoverOnce(rec);
       return { session: row(rec), resumed: target.resumed };
     } finally {
@@ -2029,6 +2145,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (opts.after !== undefined && typeof opts.after !== "string") return { code: "bad_request", message: "after must be a cursor" };
     if ([opts.before, opts.anchor, opts.after].filter((v) => v !== undefined).length > 1) return { code: "bad_request", message: "only one of before, anchor, after" };
     if (!rec) {
+      if (dismissed.has(sessionId)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       // An external TUI row: a terminal CLI runs the conversation, so no record exists. Read its transcript from the
       // row's cwd (the client sends it); nothing is adopted or written.
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -2066,6 +2183,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (known !== undefined && (typeof known !== "object" || known === null)) return { code: "bad_request", message: "known must be a cursor" };
     const rec = record(sessionId);
     if (!rec) {
+      if (dismissed.has(sessionId)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       const ext = externalRowOf(sessionId, cwd);
       if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -2096,6 +2214,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const contextOf = async (sessionId: string, cwd?: string): Promise<TuiContextResult | TuiManagerFailure> => {
     const rec = record(sessionId);
     if (!rec) {
+      if (dismissed.has(sessionId)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       const ext = externalRowOf(sessionId, cwd);
       if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -2127,6 +2246,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     if (!Number.isInteger(index) || index < 0 || index > 1_000_000) return { code: "bad_request", message: "index must be a non-negative integer" };
     const rec = record(sessionId);
     if (!rec) {
+      if (dismissed.has(sessionId)) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       if (!cwd) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
       const ext = externalRowOf(sessionId, cwd);
       if (ext && "noReader" in ext) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
@@ -2202,6 +2322,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     drift = undefined;
     clearInterval(transcriptPoll);
     transcriptPoll = undefined;
+    clearInterval(housekeeping);
+    housekeeping = undefined;
     for (const a of adapters.values()) a.transcript.reader?.drop();
     // Save while `closed` is still false, then fence every async continuation out (a drift tick or reconcile in
     // flight would otherwise save the now-empty records, M1 review #5). Before the startup reconcile restored the rows
@@ -2296,6 +2418,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       }
       return ids;
     },
+    dismissedConversationIds: () => dismissed.ids(),
     hook,
     transcript: transcriptOf,
     prompts: promptsOf,

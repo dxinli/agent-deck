@@ -288,11 +288,11 @@
 {#if external}
   <div class="flex min-h-0 flex-1 flex-col" data-testid="tui-external">
     {#if exited && continueSupported}
-      <!-- The outside terminal has exited: the conversation is free, so Continue in TUI adopts it into a agent-deck TUI
-           Session (an external row has no record to restart; this is the same action as the sidebar menu's). -->
+      <!-- The outside terminal has exited: the conversation is free, so Resume adopts it into an agent-deck TUI Session
+           (an external row has no record to restart; this is the same action as the sidebar menu's Resume). -->
       <div class="flex shrink-0 items-center gap-3 border-b bg-muted/40 px-4 py-2" data-testid="tui-external-exited">
         <p class="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="tui-external-exited-notice">{t("tui.externalExited")}</p>
-        {@render actionButton(t("sidebar.action.openTui"), "open-tui", "tui-continue")}
+        {@render actionButton(t("sidebar.action.restart"), "restart", "tui-continue")}
       </div>
     {:else if exited}
       <p class="shrink-0 border-b bg-muted/40 px-3 py-2 text-sm text-muted-foreground" data-testid="tui-external-readonly-notice">{t("tui.externalReadOnly", { cli: t(`tui.cli.${s.cli ?? "claude"}` as Key) })}</p>

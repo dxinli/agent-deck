@@ -1,12 +1,13 @@
 // Pure session action types and menu classes (no React); session-actions.tsx re-exports them.
 
-/** Actions of a TUI Session row or a terminal conversation (read-only external): no SDK or worker actions. */
-export type SessionAction = "rename" | "rename-inline" | "restart" | "close" | "delete" | "copy-id" | "open-tui";
+/** Actions of a TUI Session row or an external terminal conversation: no SDK or worker actions. */
+export type SessionAction = "rename" | "rename-inline" | "restart" | "close" | "delete" | "copy-id";
 
 /**
  * What a session menu offers. An owned TUI Session can be renamed, closed while its terminal runs, resumed once it exited and
- * deleted (Delete kills tmux, so it is offered while running too). An external terminal conversation is read-only: no rename,
- * close, resume or delete; once its terminal exited it can continue in TUI (`open-tui`). `copyId` offers Copy session ID.
+ * deleted (Delete closes/kills tmux and hides the conversation, so it is offered while running too). An external terminal
+ * conversation stays read-only while its terminal holds it; once exited it resumes like a TUI Session and can be deleted
+ * (hidden from the list until the CLI's own cleanup removes its transcript). `copyId` offers Copy session ID.
  */
 export type ActionTarget = { title: string; exited?: boolean; external?: boolean; copyId?: boolean; /** The CLI's capability table allows adopting an external conversation (absent = yes, older daemons). */ canContinue?: boolean };
 

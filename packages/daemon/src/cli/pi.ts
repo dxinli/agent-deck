@@ -95,7 +95,7 @@ export const meetsPiBaseline = (version: string, min = PI_MIN_VERSION): boolean 
  *  the per-session extension `input` transform scoped to the Session's own uploads folder, supported on the Pi >= 1.11.0
  *  baseline (preflight refuses older versions). `continueInTui` is replaced per adapter from the live-holder probe's
  *  platform availability. */
-const PI_CONTINUE_GAP = "Live Pi holder detection requires a readable Linux /proc process table; this platform cannot prove another pi process is not holding a conversation, so Continue in TUI stays disabled.";
+const PI_CONTINUE_GAP = "Live Pi holder detection requires a readable Linux /proc process table; this platform cannot prove another pi process is not holding a conversation, so Resume stays disabled.";
 
 const BASE_CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),

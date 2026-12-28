@@ -67,7 +67,7 @@ _Avoid_: chat, conversation, thread
 _Avoid_: SDK session, composer session, TUI mode
 
 **External terminal conversation**:
-没有 TUI 记录、只有 Transcript 的会话（包括用户在终端里自己开的 `claude`、`codex`、`pi`）。只读列出：能看 transcript 和图片；没有 CLI 占着它时，可以 "Continue in TUI" 收编成 TUI Session。
+没有 TUI 记录、只有 Transcript 的会话（包括用户在终端里自己开的 `claude`、`codex`、`pi`）。只读列出：能看 transcript 和图片；被外部 CLI 持有时只读；没有 CLI 占着它时可用 Resume 收编成 TUI Session；Delete 从列表隐藏且不可恢复，直到 CLI 自己清理 transcript（ADR-0034）。
 _Avoid_: external TUI, orphan session
 
 **Driver**:

@@ -885,15 +885,17 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     expect(readdirSync(locksDir).sort()).toEqual([`${EXT2}.lock`]);
   });
 
-  it("refuses adoption without a rollout, and external rows stay read-only (no rename, delete, restart or close)", async () => {
+  it("refuses adoption without a rollout; external rows cannot rename/restart/close, and Delete hides them without touching the transcript", async () => {
     const s = setup();
     expect(await s.manager.create({ cwd: s.cwd, name: "missing", cli: "codex", resumeSessionId: EXT })).toMatchObject({ code: "no_transcript" });
     const file = externalRollout(s.codexHome, "00-05-00", EXT, s.cwd, "external prompt");
     const before = statSync(file);
     expect(s.manager.rename(EXT, "nope")).toMatchObject({ code: "session_not_found" });
-    expect(await s.manager.delete(EXT)).toMatchObject({ code: "session_not_found" });
     expect(await s.manager.restart(EXT)).toMatchObject({ code: "session_not_found" });
     expect(await s.manager.closeSession(EXT)).toMatchObject({ code: "session_not_found" });
+    expect(await s.manager.delete(EXT)).toBeUndefined();
+    expect(s.manager.dismissedConversationIds().has(EXT)).toBe(true);
+    expect(await s.manager.create({ cwd: s.cwd, name: "deleted", cli: "codex", resumeSessionId: EXT })).toMatchObject({ code: "session_deleted" });
     const after = statSync(file);
     expect([after.size, after.mtimeMs, after.ino]).toEqual([before.size, before.mtimeMs, before.ino]);
   });

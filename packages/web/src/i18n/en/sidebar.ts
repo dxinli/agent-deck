@@ -1,7 +1,6 @@
 export default {
   // session-actions.tsx
   "sidebar.action.rename": "Rename",
-  "sidebar.action.openTui": "Continue in TUI",
   "sidebar.action.unarchive": "Unarchive",
   "sidebar.action.archive": "Archive",
   "sidebar.action.copySessionId": "Copy session ID",
@@ -20,7 +19,6 @@ export default {
   "sidebar.action.continueInSdk": "Continue in SDK",
   "sidebar.action.continueInSdkRunning": "Close the session first",
   "sidebar.action.continueInSdkExternalRunning": "Exit the terminal first",
-  "sidebar.action.openTuiBusy": "Stop the turn first",
   "sidebar.action.handoffBusy": "Another action on this session is in progress; try again.",
   "sidebar.action.handoffNotExited": "Close the session before continuing in SDK.",
   "sidebar.action.handoffTerminalRunning": "That conversation is running in a terminal or another CLI; exit it first.",
@@ -30,9 +28,9 @@ export default {
   "sidebar.actions": "Actions",
   "sidebar.sessionTitle": "Session title",
   "sidebar.deleteSession.title": "Delete session?",
-  "sidebar.deleteSession.body": "“{title}” and its transcript are removed for good. The terminal CLI loses it too.",
-  "sidebar.deleteSession.tuiTitle": "Remove terminal session?",
-  "sidebar.deleteSession.tuiBody": "“{title}” and its tmux session are removed for good. Its Claude Code transcript is kept.",
+  "sidebar.deleteSession.body": "“{title}” is hidden from the session list for good and cannot be resumed here. Its CLI transcript is kept for the CLI to manage.",
+  "sidebar.deleteSession.tuiTitle": "Delete session?",
+  "sidebar.deleteSession.tuiBody": "“{title}” is hidden from the session list for good and cannot be resumed here. Its CLI transcript is kept for the CLI to manage.",
   "sidebar.delete": "Delete",
   "sidebar.cancel": "Cancel",
   "sidebar.days": { one: "{count} day", other: "{count} days" },

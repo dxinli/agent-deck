@@ -4,8 +4,8 @@
 </script>
 
 <script lang="ts">
-  // Items of the session menu (TUI-only): Rename, Copy session ID, Resume / Close session, Delete; an external terminal
-  // conversation is read-only and offers Continue in TUI once its terminal exited.
+  // Items of the session menu: Rename, Copy session ID, Resume / Close session, Delete; an external terminal conversation
+  // is read-only while held by its terminal, and once exited resumes and deletes like a TUI Session.
   import { cn } from "@web/lib/utils";
   import { ITEM, type ActionTarget, type SessionAction } from "@web/session-action.ts";
   import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
@@ -31,9 +31,10 @@
 {/if}
 {#if target.external}
   {#if target.exited && target.canContinue !== false}
-    <!-- The outside terminal has exited: the conversation is free to adopt into a TUI Session. -->
-    <Item class={ITEM} onSelect={() => onAction("open-tui")} data-testid="action-open-tui">
-      {t("sidebar.action.openTui")}
+    <!-- The outside terminal exited: the conversation is free to resume into a TUI Session (an external row has no
+         record to restart; the shell maps the same Resume action to adoption). -->
+    <Item class={ITEM} onSelect={() => onAction("restart")} data-testid="action-restart">
+      {t("sidebar.action.restart")}
     </Item>
   {/if}
 {:else if target.exited}
@@ -46,9 +47,10 @@
     {t("sidebar.action.closeSession")}
   </Item>
 {/if}
-{#if !target.external}
+{#if !target.external || target.exited}
   <Separator class="-mx-1 my-1 h-px bg-border" />
-  <!-- A TUI Session's Delete kills tmux, so it is offered while running too (R15). -->
+  <!-- A TUI Session's Delete closes/kills tmux, so it is offered while running too (R15); an external conversation is
+       deleted only once its terminal exited (while held it stays read-only). -->
   <Item class={cn(ITEM, "text-destructive")} onSelect={() => onAction("delete")} data-testid="action-delete">
     {t("sidebar.action.delete")}
   </Item>
