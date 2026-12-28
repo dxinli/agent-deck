@@ -96,11 +96,21 @@ export type DatabaseSource = {
   /** `host:port` for display and connections. */
   address: string;
   name?: string;
+  /** Whether a password was found in a known environment variable; the value is never returned. */
+  hasPassword?: boolean;
+  /** The known environment variable that holds the password or password-file reference; never its value. */
+  credentialSource?: string;
+  /** Why a source is not reachable, when the reason is actionable. */
+  reason?: "no_published_port";
 };
+/** Docker discovery state for the Machine section; a Docker failure leaves host-service results intact. */
+export type DockerScanState =
+  | { status: "ok"; warnings?: string[] }
+  | { status: "not_installed" | "not_running" | "permission" | "error"; error: string };
 export type DatabaseScanState =
-  | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[] }
-  | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[] }
-  | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[] };
+  | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState };
 /** Reply to `databases.list`: the fixed Machine and Projects sections. Never contains passwords. */
 export type DatabasesListResult = { machine: DatabaseScanState; projects: DatabaseScanState };
 

@@ -62,17 +62,45 @@
     });
   });
 
-  const machineEmpty = $derived(phase === "ready" && machine?.status === "ok" && machine.sources.length === 0);
   const projectsEmpty = $derived(phase === "ready" && projects?.status === "ok" && projects.sources.length === 0);
+  const dockerSources = $derived(machine?.sources.filter((s) => s.key.startsWith("docker:") || s.key.startsWith("compose:")) ?? []);
+  const hostSources = $derived(machine?.sources.filter((s) => s.key.startsWith("host:")) ?? []);
 </script>
 
 {#snippet sourceRow(s: DatabaseSource)}
   <li class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm" data-testid="databases-source" data-source-key={s.key}>
     <DatabaseIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     <span class="font-medium" data-testid="databases-source-kind">{t(kindLabel[s.kind])}</span>
+    {#if s.name}<span class="text-muted-foreground" data-testid="databases-source-name">{s.name}</span>{/if}
     <span class="text-muted-foreground" data-testid="databases-source-address">{s.address}</span>
+    {#if s.reason === "no_published_port"}
+      <span class="text-xs text-muted-foreground" data-testid="databases-source-reason">{t("app.databases.noPublishedPort")}</span>
+    {/if}
+    {#if s.credentialSource}
+      <span class="text-xs text-muted-foreground" data-testid="databases-source-credential">
+        {t(s.hasPassword ? "app.databases.passwordAvailable" : "app.databases.missingPassword", { source: s.credentialSource })}
+      </span>
+    {/if}
     <span class="ml-auto rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="databases-source-status">{t(statusLabel[s.status])}</span>
   </li>
+{/snippet}
+
+{#snippet sourceList(sources: DatabaseSource[])}
+  <ul class="flex flex-col gap-1.5">
+    {#each sources as s (s.key)}
+      {@render sourceRow(s)}
+    {/each}
+  </ul>
+{/snippet}
+
+{#snippet dockerStatus(state: DatabaseScanState)}
+  {#if state.docker && state.docker.status !== "ok"}
+    <p class="text-destructive text-sm" data-testid="databases-docker-status">{t("app.databases.dockerUnavailable", { message: state.docker.error })}</p>
+  {:else if state.docker?.status === "ok" && state.docker.warnings}
+    {#each state.docker.warnings as warning}
+      <p class="text-muted-foreground text-sm" data-testid="databases-docker-status">{t("app.databases.dockerWarning", { message: warning })}</p>
+    {/each}
+  {/if}
 {/snippet}
 
 {#snippet sectionBody(state: DatabaseScanState | undefined, empty: boolean, emptyKey: Key)}
@@ -83,11 +111,37 @@
   {:else if empty}
     <p class="text-muted-foreground text-sm" data-testid="databases-machine-empty">{t(emptyKey)}</p>
   {:else if state?.sources.length}
-    <ul class="flex flex-col gap-1.5">
-      {#each state.sources as s (s.key)}
-        {@render sourceRow(s)}
-      {/each}
-    </ul>
+    {@render sourceList(state.sources)}
+  {/if}
+{/snippet}
+
+{#snippet machineBody(state: DatabaseScanState | undefined)}
+  {#if state?.status === "unsupported"}
+    <p class="text-muted-foreground text-sm" data-testid="databases-unsupported">{t("app.databases.unsupported", { platform: platformLabel(state.platform) })}</p>
+  {:else if state?.status === "error"}
+    <p class="text-destructive text-sm" data-testid="databases-error">{t("app.databases.scanError", { message: state.error })}</p>
+  {:else if state?.status === "ok"}
+    {@render dockerStatus(state)}
+    {#if state.sources.length === 0 && (!state.docker || (state.docker.status === "ok" && !state.docker.warnings))}
+      <p class="text-muted-foreground text-sm" data-testid="databases-machine-empty">{t("app.databases.machineEmpty")}</p>
+    {:else}
+      <div class="flex flex-col gap-2" data-testid="databases-docker-group">
+        <h3 class="font-medium text-muted-foreground text-xs">{t("app.databases.group.docker")}</h3>
+        {#if dockerSources.length}
+          {@render sourceList(dockerSources)}
+        {:else}
+          <p class="text-muted-foreground text-sm" data-testid="databases-docker-empty">{t("app.databases.machineEmpty")}</p>
+        {/if}
+      </div>
+      <div class="flex flex-col gap-2" data-testid="databases-host-group">
+        <h3 class="font-medium text-muted-foreground text-xs">{t("app.databases.group.host")}</h3>
+        {#if hostSources.length}
+          {@render sourceList(hostSources)}
+        {:else}
+          <p class="text-muted-foreground text-sm" data-testid="databases-host-empty">{t("app.databases.machineEmpty")}</p>
+        {/if}
+      </div>
+    {/if}
   {/if}
 {/snippet}
 
@@ -108,7 +162,7 @@
     <div class="flex flex-col gap-6">
       <section class="flex flex-col gap-2" data-testid="databases-machine">
         <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.machine")}</h2>
-        {@render sectionBody(machine, machineEmpty, "app.databases.machineEmpty")}
+        {@render machineBody(machine)}
       </section>
       <section class="flex flex-col gap-2" data-testid="databases-projects">
         <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.projects")}</h2>

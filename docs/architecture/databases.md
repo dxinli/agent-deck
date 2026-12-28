@@ -22,9 +22,13 @@
   - 单次超时 300–500ms，并发有上限；只开 Unix socket 的库不列。
   - 不自动读系统配置里的密码，凭据由用户在 DBX 填；只有恰好一个 Project 配置按同 kind + 同 port 匹配时才提示可从该配置取凭据，多个匹配不猜。
 - **Docker**：`docker ps` / `docker inspect` 读取容器、compose labels、环境变量和端口映射。
-  - 识别顺序：端口映射 + 镜像名/env 线索，必要时对发布到宿主机的端口做协议握手确认；同容器多端口按服务默认端口选（RabbitMQ 5672，忽略 15672 管理口）。
+  - 只读 `docker ps --filter status=running` 列出的运行中容器；单个容器 inspect 失败只记 warning，不中断整个 Machine 扫描。
+  - 识别顺序：镜像名、已知 env 名、容器端口与发布端口；仍不明确时，仅对已发布到宿主机的端口做有界协议握手确认。
+  - 同容器多端口按服务默认端口选（PostgreSQL 5432、MySQL 3306、Redis 6379、MongoDB 27017、RabbitMQ 5672）；RabbitMQ 忽略 15672 管理口，只发布管理口时标不可达（`unreachable` + `no_published_port`）；未发布端口优先于缺密码状态。
   - 密码只从已知 env 读取：`POSTGRES_*`、`MYSQL_*`、`MONGO_INITDB_*`、`REDIS_PASSWORD`、`RABBITMQ_DEFAULT_*` 等；`*_PASSWORD_FILE` v1 不深入容器读文件，标为缺少密码。
+  - `databases.list` 只返回 `hasPassword` 与 `credentialSource`（环境变量名），永不返回值。
   - 没有发布到宿主机的端口显示“未发布端口/不可达”；v1 不建 `docker exec` 隧道或 sidecar 代理。
+  - `docker` 未安装（ENOENT）、引擎未运行、权限不足或命令失败时，Machine 扫描仍返回宿主服务结果，并通过 `docker` 状态给出原因与下一步。
 
 ### Projects（Hub 本机已添加的 Project）
 

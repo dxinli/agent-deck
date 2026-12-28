@@ -194,6 +194,79 @@ describe("Databases page", () => {
     expect(page.el.querySelector('[data-testid="databases"] button[data-testid="open-in-dbx"]')).toBeNull();
   });
 
+  it("groups Docker containers separately from host services and shows password hints and unpublished ports", async () => {
+    await mount({
+      "databases.list": {
+        machine: {
+          status: "ok",
+          platform: "linux",
+          docker: { status: "ok" },
+          sources: [
+            {
+              key: "docker:app-pg",
+              kind: "postgres",
+              status: "reachable",
+              host: "127.0.0.1",
+              port: 15432,
+              address: "127.0.0.1:15432",
+              name: "app-pg",
+              hasPassword: true,
+              credentialSource: "POSTGRES_PASSWORD",
+            },
+            {
+              key: "compose:shop:queue",
+              kind: "rabbitmq",
+              status: "unreachable",
+              reason: "no_published_port",
+              host: "127.0.0.1",
+              port: 5672,
+              address: "unpublished",
+              name: "shop-queue-1",
+              hasPassword: false,
+              credentialSource: "RABBITMQ_DEFAULT_PASS_FILE",
+            },
+            { key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" },
+          ],
+        },
+        projects: { status: "ok", sources: [] },
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    const dockerGroup = q('[data-testid="databases-docker-group"]');
+    const hostGroup = q('[data-testid="databases-host-group"]');
+    expect(dockerGroup, "docker group").not.toBeNull();
+    expect(hostGroup, "host group").not.toBeNull();
+    expect(dockerGroup!.textContent).toContain("Docker containers");
+    expect(dockerGroup!.textContent).toContain("PostgreSQL");
+    expect(dockerGroup!.textContent).toContain("RabbitMQ");
+    expect(dockerGroup!.textContent).not.toContain("Redis");
+    expect(hostGroup!.textContent).toContain("Host services");
+    expect(hostGroup!.textContent).toContain("Redis");
+    expect(hostGroup!.textContent).not.toContain("PostgreSQL");
+    expect(dockerGroup!.textContent).toContain("Password available");
+    expect(dockerGroup!.textContent).toContain("Missing password");
+    expect(dockerGroup!.textContent).toContain("No published host port");
+  });
+
+  it("shows a Docker error with the next step while host services remain visible", async () => {
+    await mount({
+      "databases.list": {
+        machine: {
+          status: "ok",
+          platform: "linux",
+          docker: { status: "permission", error: "Permission denied for Docker. Add your user to the docker group, then Refresh." },
+          sources: [{ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" }],
+        },
+        projects: { status: "ok", sources: [] },
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-host-group"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-docker-status"]')!.textContent).toContain("Permission denied for Docker");
+    expect(q('[data-testid="databases-host-group"]')!.textContent).toContain("Redis");
+  });
+
   it("hides the docks while the Databases page is active and keeps the sidebar", async () => {
     await mount();
     await click(q('[data-testid="databases-toggle"]')!);
