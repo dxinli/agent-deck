@@ -1014,6 +1014,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     const cliName = requestedCli ?? resolveDefaultCli(cwd);
     const a = adapters.get(cliName);
     if (!a) return { code: "bad_request", message: `no CLI adapter for ${cliName}` };
+    // A deleted conversation is refused before touching the CLI binary or transcript store: it is unrecoverable.
+    if (resumeSessionId !== undefined && dismissed.has(resumeSessionId)) return { code: "session_deleted", message: "that conversation was deleted" };
     const tx = a.transcript;
     const transcript = tx.probe;
     const resolved = a.resolveBinary();
@@ -1036,8 +1038,6 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         return { code: "not_supported", message: a.capabilities.continueInTui.reason ?? `Resume is not available for ${a.id}` };
       }
       if (!a.isSessionId(resumeSessionId)) return { code: "bad_request", message: "resumeSessionId must be a CLI Session ID" };
-      // Deleted conversations stay unrecoverable: their transcript may still exist on disk until the CLI cleans it up.
-      if (dismissed.has(resumeSessionId)) return { code: "session_deleted", message: "that conversation was deleted" };
       if ([...records.values()].some((r) => r.cli === cliName && ownsConversation(r, resumeSessionId))) return { code: "session_owned", message: "another TUI Session owns that conversation" };
       // Another CLI (a terminal `claude -r`, an SDK session, or an unidentifiable Pi process) drives it: two CLIs on one
       // transcript would corrupt it. Adapters with a conservative gate (Pi) use mayHoldAny; others use heldByAny.
