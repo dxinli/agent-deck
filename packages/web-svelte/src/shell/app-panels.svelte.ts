@@ -190,8 +190,8 @@ export function createPanels(app: App): PanelsSlice {
     return a !== "main" && (a === "side" ? sideShown : bottomShown) && activeOf(a as DockArea) === p && !app.docks.dockSelOf(a as DockArea);
   };
   const inSight = (p: PaneId) => (areaOf(layoutNow, p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && areaOf(layoutNow, p) === "side"));
-  /** The active main-area tab is a machine page (Filesystem or HOME Terminal): no session, no dock, no sidebar. */
-  const machinePageActive = $derived(kindOf(app.ws.activeId ?? "") === "filesystem" || kindOf(app.ws.activeId ?? "") === "home-terminal");
+  /** The active main-area tab is a machine page (Filesystem, HOME Terminal or Databases): no session, no dock, no sidebar. */
+  const machinePageActive = $derived(["filesystem", "home-terminal", "databases"].includes(kindOf(app.ws.activeId ?? "") ?? ""));
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));

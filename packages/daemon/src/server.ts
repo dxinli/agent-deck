@@ -62,6 +62,7 @@ import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
+import { resolveDatabasesEnvironment, type DatabasesEnvironment } from "./databases.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -235,6 +236,8 @@ export function createDaemon(opts: {
   perf?: PerfMonitor;
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
+  /** Databases external environment seam (ADR-0035); real implementations are the defaults. */
+  databases?: Partial<DatabasesEnvironment>;
 }) {
   const hostnames = new Set([...LOCAL_HOSTNAMES, ...(opts.hostnames ?? [])]);
   const logEpoch = randomUUID();
@@ -247,6 +250,7 @@ export function createDaemon(opts: {
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
   // Obsolete two-kind era files are removed at startup (ADR-0011): stale state must not linger.
   const dataDir = opts.privateDir ?? configDir();
+  const databases = resolveDatabasesEnvironment(dataDir, opts.databases);
   for (const legacy of ["transcript-kinds.json", "sessions.json"]) {
     try {
       rmSync(join(dataDir, legacy), { force: true });
@@ -1197,6 +1201,7 @@ export function createDaemon(opts: {
   /** What the areas (area-*.ts) reach of this daemon. */
   const ctx: DaemonContext = {
     machine,
+    databases,
     allowed,
     outsideGrants,
     inside,

@@ -205,6 +205,7 @@ export function createCmds(app: App): CmdsSlice {
       panels: pn.panelHost && !pn.machinePageActive,
       openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
       openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
+      openDatabases: () => void app.paneTab.openDatabases(),
       dockSession: lg && shown && !paneRef && !draftShown ? (a) => docks.dockSession(shown.id, a) : undefined,
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,

@@ -184,3 +184,18 @@ describe("addon pane refs (GH-516)", () => {
     expect(splittable(ref)).toBe(true);
   });
 });
+
+describe("databases standalone page", () => {
+  it("is one ref per browser, standalone, with no Side owner, and keeps its plain title", () => {
+    expect(parseRef("databases")).toEqual({ kind: "databases", owner: "" });
+    expect(refOf({ kind: "databases", owner: "" })).toBe("databases");
+    expect(isPaneRef("databases")).toBe(true);
+    expect(isStandalone("databases")).toBe(true);
+    expect(sideOfRef("databases")).toBeUndefined();
+    expect(identityOf("databases", () => undefined)).toBe("databases");
+    expect(narrowPaneFor("session", "databases", true)).toBe("session");
+    expect(paneTabFor([], "databases", "", () => undefined)).toBe("databases");
+    expect(paneTabFor(["databases"], "databases", "", () => undefined)).toBe("databases");
+    expect(paneTabTitle("databases", "")).toBe("Databases");
+  });
+});

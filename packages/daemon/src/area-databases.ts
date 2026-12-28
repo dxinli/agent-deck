@@ -1,0 +1,19 @@
+// Area: Databases discovery (ADR-0035). `databases.list` is Hub-local and runs one bounded Machine scan.
+import type { DaemonContext } from "./daemon-context.ts";
+import type { Area, Respond } from "./dispatch.ts";
+import { listDatabases } from "./databases.ts";
+
+export type DatabasesTypes = "databases.list";
+
+export type DatabasesAreaContext = Pick<DaemonContext, "databases">;
+
+export function createDatabasesArea(ctx: DatabasesAreaContext): Area<DatabasesTypes> {
+  const { databases } = ctx;
+  return {
+    handlers: {
+      "databases.list": async (_msg, res: Respond) => {
+        res.reply(await listDatabases(databases));
+      },
+    },
+  };
+}

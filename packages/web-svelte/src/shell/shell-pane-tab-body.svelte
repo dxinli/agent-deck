@@ -157,6 +157,15 @@
     {:else}
       <p class="m-auto text-muted-foreground text-sm">{t("app.homeTerminal.loading")}</p>
     {/if}
+  {:else if kind === "databases"}
+    {#if client}
+      {#await import("@/databases/databases-panel.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const DatabasesPanel = m.default}
+        <DatabasesPanel {client} active={here && (app.ws.lg || pn.pane === "session")} />
+      {/await}
+    {/if}
   {:else if !cwd || !client}
     <p class="m-auto text-muted-foreground text-sm">{t(loadingKey)}</p>
   {:else if kind === "files"}
