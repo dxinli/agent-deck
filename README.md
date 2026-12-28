@@ -4,7 +4,7 @@
 
 真实跑一个终端里的 `claude`（Claude Code CLI）、`codex`（Codex CLI）或 `pi`（Pi CLI）：会话在 tmux + PTY 里，浏览器用 xterm 渲染真实终端——不抓屏、不把 TUI 解析成聊天。旁边配上文件、git、终端、Spec/Tickets/Artifacts 和 addons。一个 Hub 还可以把 WSL、Docker、SSH 主机上的 Side 挂在自己下面。
 
-> 当前版本 **7.1.2**（7.0.0 从 `claude-code-ui` 改名，见 `CHANGELOG.md` 和 `docs/adr/0017-…`）。
+> 当前版本 **7.1.3**（7.0.0 从 `claude-code-ui` 改名，见 `CHANGELOG.md` 和 `docs/adr/0017-…`）。
 
 ## 你需要什么
 
