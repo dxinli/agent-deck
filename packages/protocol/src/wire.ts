@@ -116,7 +116,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.list"; cwd: string }
   /** Reads one Ticket. `id` is the `TicketSummary.id`. Reply TicketDetailResult. */
   | { type: "tickets.read"; cwd: string; id: string }
-  /** Writes a Ticket: claim, close, triage status or a `.scratch` acceptance checkbox. Reply TicketDetailResult. */
+  /** Writes a Ticket: claim, close, triage status, a `.scratch` acceptance checkbox or a GitHub issue title and body edit. Reply TicketDetailResult. Errors: bad_request, not_found, path_not_allowed, tracker_unavailable, gh_failed, unsupported_action, fs_error. */
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
@@ -703,7 +703,9 @@ export type TicketUpdateAction =
   | { kind: "claim" }
   | { kind: "close" }
   | { kind: "status"; status: string }
-  | { kind: "check"; index: number; checked: boolean };
+  | { kind: "check"; index: number; checked: boolean }
+  /** Edits only the title and body of a GitHub issue (`gh issue edit`); `.scratch` tickets edit through `fs.write`. */
+  | { kind: "edit"; title: string; body: string };
 /** One local `.scratch` HTML page. The client previews it with `fs.htmlPreview`. */
 export type ScratchArtifact = { path: string; title: string; feature: string; mtime?: number };
 export type ArtifactListResult = { artifacts: ScratchArtifact[] };

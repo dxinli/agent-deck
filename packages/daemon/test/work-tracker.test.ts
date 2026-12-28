@@ -7,6 +7,7 @@ import {
   claimGithubTicket,
   closeGithubTicket,
   detectTracker,
+  editGithubTicket,
   listGithubSpecs,
   listGithubTickets,
   readGithubTicket,
@@ -167,6 +168,32 @@ describe("work-tracker GitHub provider", () => {
     expect(calls[2]).toContain("--add-label");
     expect(calls[2]).toContain("ready-for-agent");
     expect(calls[2]).toContain("--remove-label");
+  });
+
+  it("edits only the title and body with one gh issue edit call and passes the body on stdin", async () => {
+    const calls: string[][] = [];
+    const inputs: (string | undefined)[] = [];
+    const gh: GhRunner = async (args, opts) => {
+      calls.push(args);
+      inputs.push(opts.stdin);
+      return { ok: true, stdout: "", stderr: "", code: 0 };
+    };
+    const body = "## What to build\n\nLine one\n- [ ] Item\n";
+    expect(await editGithubTicket("/tmp", "7", "New title", body, "acme/widgets", gh)).toEqual({ ok: true });
+    expect(calls).toEqual([["issue", "edit", "7", "--title", "New title", "--body-file", "-", "--repo", "acme/widgets"]]);
+    expect(inputs).toEqual([body]);
+  });
+
+  it("reports a failed gh issue edit and rejects a non-numeric id without calling gh", async () => {
+    const gh = fakeGh(() => ({ ok: false, stdout: "", stderr: "permission denied\n" }));
+    expect(await editGithubTicket("/tmp", "7", "New title", "", "acme/widgets", gh)).toEqual({ ok: false, reason: "permission denied" });
+    const never: GhRunner = async () => {
+      throw new Error("gh must not be called for a non-numeric id");
+    };
+    expect(await editGithubTicket("/tmp", "../7", "New title", "Body", "acme/widgets", never)).toEqual({
+      ok: false,
+      reason: "not a GitHub issue number",
+    });
   });
 });
 

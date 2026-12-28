@@ -81,6 +81,8 @@ function applyAction(ticket: TicketDetail, action: TicketUpdateAction): TicketDe
         ...ticket,
         acceptance: ticket.acceptance.map((item) => (item.index === action.index ? { ...item, checked: action.checked } : item)),
       };
+    case "edit":
+      return { ...ticket, title: action.title, body: action.body };
   }
 }
 
@@ -126,6 +128,7 @@ function fake(
       if (o.updateError) rejectWith(o.updateError);
       const updated = applyAction(details[m.id!]!, m.action!);
       details[m.id!] = updated;
+      currentList = { ...currentList, tickets: currentList.tickets.map((t) => (t.id === updated.id ? summaryOf(updated) : t)) };
       if (m.action!.kind === "check" && updated.path) {
         // The daemon toggles the checkbox in the file.
         disk.set(updated.path, disk.get(updated.path)!.replace(/- \[[ x]\]/, m.action!.checked ? "- [x]" : "- [ ]"));
@@ -226,17 +229,92 @@ it("opens a centered dialog on row click with the rendered Markdown preview by d
   expect(q("work-save")).toBeNull();
 });
 
-it("shows GitHub issues read-only: rendered body, disabled acceptance with the scratch-only note, and actions", async () => {
+it("shows GitHub issues with rendered body, disabled acceptance with the scratch-only note, actions and an edit toggle", async () => {
   const c = fake();
   await mount(c.client);
   await openRow(0);
 
   expect(previewText()).toContain("GitHub ticket body");
-  expect(q("ticket-preview")!.textContent).toContain("Only `.scratch` tickets can be edited here.");
+  expect(q("ticket-preview")!.textContent).toContain("Acceptance criteria can only be changed for `.scratch` tickets.");
   expect(q<HTMLInputElement>("ticket-acceptance-item")!.disabled).toBe(true);
-  expect(q("work-mode-edit")).toBeNull();
+  expect(q("work-mode-edit")).not.toBeNull();
   expect(q("ticket-acceptance")).not.toBeNull();
   expect(c.calls.some((m) => m.type === "fs.read")).toBe(false);
+});
+
+it("edits a GitHub issue title and body and saves with one tickets.update edit action, refreshing dialog and list", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+
+  const title = q<HTMLInputElement>("ticket-title-input")!;
+  expect(title.value).toBe("Fix login");
+  title.value = "  Fix login flow  ";
+  title.dispatchEvent(new Event("input", { bubbles: true }));
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(false);
+
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+
+  expect(c.calls.filter((m) => m.type === "tickets.update")).toMatchObject([
+    { type: "tickets.update", cwd: "/p", id: "GH-12", action: { kind: "edit", title: "Fix login flow", body: "NEW GitHub ticket body" } },
+  ]);
+  expect(dialog()!.querySelector("h2")!.textContent).toContain("Fix login flow");
+  expect(all("ticket-row")[0]!.textContent).toContain("Fix login flow");
+  expect(c.calls.filter((m) => m.type === "tickets.list").length).toBeGreaterThan(1);
+  expect(c.calls.some((m) => m.type === "fs.write" || m.type === "fs.read")).toBe(false);
+});
+
+it("refuses to save a GitHub issue with an empty title, shows the reason and keeps the draft", async () => {
+  const c = fake();
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+
+  const title = q<HTMLInputElement>("ticket-title-input")!;
+  title.value = "   ";
+  title.dispatchEvent(new Event("input", { bubbles: true }));
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+
+  expect(q("ticket-title-error")!.textContent).toContain("A title is required");
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
+  q("work-save")!.click();
+  await settle();
+  expect(c.calls.some((m) => m.type === "tickets.update")).toBe(false);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+});
+
+it("keeps the GitHub edit draft and shows the error when saving fails", async () => {
+  const c = fake({ updateError: { code: "gh_failed", message: "boom" } });
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+
+  const title = q<HTMLInputElement>("ticket-title-input")!;
+  title.value = "Draft title";
+  title.dispatchEvent(new Event("input", { bubbles: true }));
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+
+  expect(q("ticket-save-error")!.textContent).toContain("The GitHub CLI failed: boom");
+  expect(q<HTMLInputElement>("ticket-title-input")!.value).toBe("Draft title");
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  expect(dialog()!.querySelector("h2")!.textContent).toContain("Fix login");
 });
 
 
@@ -318,6 +396,7 @@ it("edits a scratch ticket and saves via fs.write with baseMtime, then refreshes
   q("work-mode-edit")!.click();
   await settle();
   expect(q("work-mode-edit")!.getAttribute("aria-pressed")).toBe("true");
+  expect(q("ticket-title-input")).toBeNull();
   const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
   await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
   await settle();

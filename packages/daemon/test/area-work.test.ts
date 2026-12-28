@@ -407,6 +407,7 @@ describe("area-work", () => {
     ["close", { kind: "close" }],
     ["status", { kind: "status", status: "ready-for-agent" }],
     ["check", { kind: "check", index: 0, checked: true }],
+    ["edit", { kind: "edit", title: "New title", body: "New body" }],
   ];
   it.each(specUpdateActions)("returns not_found for %s on a GitHub Spec issue without any GitHub write", async (_kind, action) => {
     const writes: string[][] = [];
@@ -431,6 +432,7 @@ describe("area-work", () => {
     ["claim", { kind: "claim" }],
     ["close", { kind: "close" }],
     ["status", { kind: "status", status: "ready-for-agent" }],
+    ["edit", { kind: "edit", title: "New title", body: "New body" }],
   ];
   it.each(writeActions)("fails closed with gh_failed when %s cannot confirm the GitHub Ticket and emits no writes", async (_kind, action) => {
     const writes: string[][] = [];
@@ -531,6 +533,137 @@ describe("area-work", () => {
       ok: false,
       code: "unsupported_action",
     });
+  });
+
+  it("edits a GitHub Ticket title and body with one gh issue edit call, keeping labels, assignees and state", async () => {
+    const issue = {
+      number: 7,
+      title: "Old title",
+      body: "- [ ] A\n",
+      state: "OPEN",
+      labels: [{ name: "ready-for-agent" }],
+      assignees: [{ login: "alice" }],
+      blockedBy: { nodes: [], totalCount: 0 },
+    };
+    const writes: { args: string[]; stdin?: string }[] = [];
+    let views = 0;
+    const { cwd, call } = setup(async (args, opts) => {
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
+        views += 1;
+        return { ok: true, stdout: JSON.stringify(issue), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "7") {
+        writes.push({ args, stdin: opts.stdin });
+        if (args.includes("--title")) issue.title = args[args.indexOf("--title") + 1]!;
+        if (args.includes("--body-file")) issue.body = opts.stdin ?? "";
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+
+    const body = "## What to build\n\nNew body\n- [ ] A\n";
+    const res = await call<TicketDetailResult>("tickets.update", {
+      cwd,
+      id: "7",
+      action: { kind: "edit", title: "New title", body },
+    });
+    expect(res).toMatchObject({
+      ok: true,
+      result: {
+        ticket: {
+          id: "7",
+          title: "New title",
+          body,
+          labels: ["ready-for-agent"],
+          claimed: true,
+          status: "claimed",
+          completed: false,
+          acceptance: [{ index: 0, text: "A", checked: false }],
+        },
+      },
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toEqual({
+      args: ["issue", "edit", "7", "--title", "New title", "--body-file", "-", "--repo", "acme/widgets"],
+      stdin: body,
+    });
+    expect(issue).toMatchObject({ title: "New title", body, state: "OPEN", labels: [{ name: "ready-for-agent" }], assignees: [{ login: "alice" }] });
+    expect(views).toBe(2);
+  });
+
+  it("rejects an empty or whitespace-only GitHub Ticket title with bad_request and emits no writes", async () => {
+    const writes: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      if (args[0] === "issue" && args[1] !== "view") writes.push(args);
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
+        return { ok: true, stdout: JSON.stringify({ number: 7, title: "Ticket", body: "", state: "OPEN", labels: [], assignees: [] }), stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    for (const title of ["", "   ", "\t\n"]) {
+      expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title, body: "Body" } })).toMatchObject({
+        ok: false,
+        code: "bad_request",
+      });
+    }
+    expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title: "Title" } })).toMatchObject({
+      ok: false,
+      code: "bad_request",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("maps a failed GitHub Ticket edit to gh_failed", async () => {
+    const { cwd, call } = setup(async (args) => {
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
+        return { ok: true, stdout: JSON.stringify({ number: 7, title: "Ticket", body: "", state: "OPEN", labels: [], assignees: [] }), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "7") {
+        return { ok: false, stdout: "", stderr: "HTTP 403: Resource not accessible", code: 1 };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(
+      await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title: "New title", body: "New body" } }),
+    ).toMatchObject({ ok: false, code: "gh_failed" });
+  });
+
+  it("returns unsupported_action when a .scratch Ticket is asked to edit through tickets.update", async () => {
+    const { cwd, call } = setup(async () => {
+      throw new Error("GitHub must not be called for a .scratch ticket edit");
+    });
+    const file = join(cwd, ".scratch", "login-flow", "issues", "01-form.md");
+    mkdirSync(join(cwd, ".scratch", "login-flow", "issues"), { recursive: true });
+    writeFileSync(file, "# 01: Form\n\n**Status:** ready-for-agent\n\n- [ ] Field\n");
+    expect(
+      await call("tickets.update", { cwd, id: "login-flow/01", action: { kind: "edit", title: "New title", body: "New body" } }),
+    ).toMatchObject({ ok: false, code: "unsupported_action" });
+    expect(readFileSync(file, "utf8")).toContain("# 01: Form");
+  });
+
+  it("returns tracker_unavailable for a GitHub Ticket edit without a recognized tracker or origin", async () => {
+    const noTracker = setup(async () => {
+      throw new Error("GitHub must not be called without a tracker");
+    });
+    expect(
+      await noTracker.call("tickets.update", { cwd: noTracker.cwd, id: "7", action: { kind: "edit", title: "New title", body: "New body" } }),
+    ).toMatchObject({ ok: false, code: "tracker_unavailable" });
+
+    const noOrigin = setup(
+      async () => ({ ok: true, stdout: "{}", stderr: "" }),
+      async () => undefined,
+    );
+    mkdirSync(join(noOrigin.cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(noOrigin.cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(
+      await noOrigin.call("tickets.update", { cwd: noOrigin.cwd, id: "7", action: { kind: "edit", title: "New title", body: "New body" } }),
+    ).toMatchObject({ ok: false, code: "tracker_unavailable" });
   });
 
   it("falls back to .scratch Tickets when the GitHub tracker is unavailable", async () => {
