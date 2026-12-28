@@ -9,14 +9,18 @@ import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;
 
 export type GhResult = { ok: boolean; stdout: string; stderr: string; code?: number };
-export type GhRunner = (args: string[], opts: { cwd: string }) => Promise<GhResult>;
+export type GhRunner = (args: string[], opts: { cwd: string; stdin?: string }) => Promise<GhResult>;
 
 /** Runs the real `gh` CLI. Never called by tests: tests inject a fake runner. */
-export const runGh: GhRunner = (args, { cwd }) =>
+export const runGh: GhRunner = (args, { cwd, stdin }) =>
   new Promise((resolve) => {
-    execFile("gh", args, { cwd, timeout: 20_000, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
+    const child = execFile("gh", args, { cwd, timeout: 20_000, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
       resolve({ ok: !err, stdout: String(stdout ?? ""), stderr: String(stderr ?? err?.message ?? ""), ...(err && typeof err.code === "number" ? { code: err.code } : {}) });
     });
+    if (stdin === undefined) return;
+    // A child that exits before reading stdin makes the pipe emit EPIPE; without a listener that kills the daemon.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(stdin);
   });
 
 /** `docs/agents/issue-tracker.md`: GitHub when it names `gh issue`, local `.scratch` when it names the local format, else none. */
@@ -313,6 +317,20 @@ export async function claimGithubTicket(cwd: string, id: string, repo: string | 
 export async function closeGithubTicket(cwd: string, id: string, repo: string | undefined, gh: GhRunner = runGh): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number" };
   const r = await gh(["issue", "close", id, ...repoArgs(repo)], { cwd });
+  return r.ok ? { ok: true } : { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
+}
+
+/** Edits only the title and body: one `gh issue edit` with the body on stdin, touching no labels, assignees or state. */
+export async function editGithubTicket(
+  cwd: string,
+  id: string,
+  title: string,
+  body: string,
+  repo: string | undefined,
+  gh: GhRunner = runGh,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number" };
+  const r = await gh(["issue", "edit", id, "--title", title, "--body-file", "-", ...repoArgs(repo)], { cwd, stdin: body });
   return r.ok ? { ok: true } : { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
 }
 

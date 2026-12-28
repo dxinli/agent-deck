@@ -9,6 +9,7 @@
 - **列 issue**：`gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`，按需加 `--label` 和 `--state`。
 - **评论**：`gh issue comment <number> --body "..."`
 - **加/去标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`
+- **改标题/正文**：`gh issue edit <number> --title "..." --body-file -`（正文经 stdin 传入；见 ADR-0036）
 - **关闭**：`gh issue close <number> --comment "..."`
 
 tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（ADR-0011：fork 独立演进，以 `main` 为基准）。不确定时显式带 `--repo dxinli/agent-deck`；`gh repo set-default dxinli/agent-deck` 可以给这个 clone 固定默认值。
@@ -16,7 +17,7 @@ tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（
 ## Spec 与 Ticket 的存储
 
 - **Spec**：由 skill 产出，按 Project 的 issue tracker 存储。GitHub tracker 下是 `/to-spec` 发布的 GitHub issue；正文行首同时包含 `## Problem Statement`、`## Solution`、`## User Stories` 三个二级标题（允许标题行尾空白）即为 Spec，不依赖 label、sub-issue/parent 关系或 `wayfinder:map`（见 ADR-0035）。本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/spec.md`。
-- **Ticket**：GitHub tracker 下是其余 GitHub issue（排除 Spec issue）；本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016）。
+- **Ticket**：GitHub tracker 下是其余 GitHub issue（排除 Spec issue）；本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016）。Tickets 面板可编辑 GitHub issue 的标题和正文（不碰 labels、assignees、state 与验收复选框，见 ADR-0036）；`.scratch` Ticket 直接改写文件。
 
 ## 把 PR 当需求入口？
 

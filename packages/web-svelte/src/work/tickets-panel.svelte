@@ -1,7 +1,8 @@
 <script lang="ts">
   // Tickets pane: the Project's issue tracker when available, else `.scratch/<feature>/issues/*.md`; skills own ticket
-  // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
-  // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch`).
+  // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md), except a GitHub issue's title and body, which the user
+  // edits here (docs/adr/0036-github-ticket-title-body-edit.md).
+  // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch` files and GitHub issue titles/bodies).
   import type { EditorView } from "@codemirror/view";
   import type {
     FsReadResult,
@@ -78,8 +79,10 @@
   let opener = $state<HTMLElement | null>(null);
   let detail = $state<TicketDetail>();
   let mode = $state<"preview" | "edit">("preview");
-  let disk = $state(""); // the version on disk, shown by Preview
-  let draft = $state(""); // the edit draft
+  let disk = $state(""); // the version on disk (or on GitHub), shown by Preview
+  let draft = $state(""); // the body edit draft
+  let diskTitle = $state(""); // the saved GitHub issue title
+  let titleDraft = $state(""); // the GitHub issue title draft
   let baseMtime = $state<number | undefined>();
   let reading = $state(false);
   let readError = $state("");
@@ -90,8 +93,11 @@
 
   const activeSummary = $derived(tickets.find((x) => x.id === activeId));
   const dialogTitle = $derived(detail?.title ?? activeSummary?.title ?? t("app.work.tickets.title"));
-  const editable = $derived(activeSummary?.source === "scratch" && !!activeSummary.path && !readError && !reading);
-  const dirty = $derived(editable && draft !== disk);
+  const scratchEditable = $derived(activeSummary?.source === "scratch" && !!activeSummary.path && !readError && !reading);
+  const githubEditable = $derived(detail?.source === "github" && !readError && !reading);
+  const editable = $derived(scratchEditable || githubEditable);
+  const titleMissing = $derived(githubEditable && titleDraft.trim() === "");
+  const dirty = $derived(scratchEditable ? draft !== disk : githubEditable && (draft !== disk || titleDraft !== diskTitle));
   const previewSource = $derived(detail ? (detail.source === "scratch" ? disk : detail.body) : "");
   const body = $derived(bodyWithoutAcceptance(previewSource));
 
@@ -107,6 +113,8 @@
     mode = "preview";
     disk = "";
     draft = "";
+    diskTitle = "";
+    titleDraft = "";
     baseMtime = undefined;
     reading = false;
     readError = "";
@@ -130,6 +138,8 @@
     mode = "preview";
     disk = "";
     draft = "";
+    diskTitle = "";
+    titleDraft = "";
     baseMtime = undefined;
     conflict = false;
     saveError = "";
@@ -165,6 +175,8 @@
         detail = r.ticket;
         disk = file ? file.content : r.ticket.body;
         draft = disk;
+        diskTitle = r.ticket.title;
+        titleDraft = r.ticket.title;
         baseMtime = file?.mtime;
       },
       (e: Error) => {
@@ -224,7 +236,9 @@
 
   async function save(overwrite = false) {
     const current = detail;
-    if (!current || current.source !== "scratch" || !current.path || saving) return;
+    if (!current || saving) return;
+    if (current.source === "github") return saveGithub(current);
+    if (current.source !== "scratch" || !current.path) return;
     saving = true;
     saveError = "";
     try {
@@ -246,6 +260,36 @@
       const err = e as RequestError;
       if (err.code === "conflict") conflict = true;
       else saveError = workErrorText(err, "app.work.tickets.saveFailed");
+    } finally {
+      saving = false;
+    }
+  }
+
+  // GitHub issues save title and body through `tickets.update`; the daemon sends one `gh issue edit`.
+  async function saveGithub(current: TicketDetail) {
+    const title = titleDraft.trim();
+    if (!title) return;
+    saving = true;
+    saveError = "";
+    try {
+      const r = await client.request<TicketDetailResult>({
+        type: "tickets.update",
+        cwd,
+        id: current.id,
+        action: { kind: "edit", title, body: draft },
+      });
+      if (activeId !== current.id) return;
+      detail = r.ticket;
+      disk = r.ticket.body;
+      draft = r.ticket.body;
+      diskTitle = r.ticket.title;
+      titleDraft = r.ticket.title;
+      conflict = false;
+      saveError = "";
+      bump();
+    } catch (e) {
+      if (activeId !== current.id) return;
+      saveError = workErrorText(e as RequestError, "app.work.tickets.saveFailed");
     } finally {
       saving = false;
     }
@@ -299,6 +343,15 @@
       if (activeId !== current.id) return;
       detail = r.ticket;
       statusDraft = "";
+      if (r.ticket.source === "github") {
+        // A GitHub action (claim, close, status) returns fresh title and body; keep the editor in step unless the user has a draft.
+        if (!dirty) {
+          disk = r.ticket.body;
+          draft = r.ticket.body;
+          diskTitle = r.ticket.title;
+          titleDraft = r.ticket.title;
+        }
+      }
       bump();
       if (r.ticket.source === "scratch") refreshFromDisk();
     } catch (e) {
@@ -363,7 +416,7 @@
     {mode}
     onModeChange={(m) => (mode = m)}
     {dirty}
-    canSave={dirty && !conflict && !saving}
+    canSave={dirty && !conflict && !saving && !titleMissing}
     {saving}
     onSave={() => void save()}
     onClose={closeDialog}
@@ -426,7 +479,7 @@
             <div class="flex flex-col gap-1" data-testid="ticket-acceptance">
               <span class="font-medium text-xs">{t("app.work.tickets.acceptance")}</span>
               {#if detail.source !== "scratch"}
-                <p class="text-muted-foreground text-xs">{t("app.work.tickets.scratchOnly")}</p>
+                <p class="text-muted-foreground text-xs">{t("app.work.tickets.acceptanceScratchOnly")}</p>
               {/if}
               {#if detail.acceptance.length === 0}
                 <p class="text-muted-foreground text-xs">{t("app.work.tickets.noAcceptance")}</p>
@@ -450,7 +503,31 @@
       </div>
     {/snippet}
     {#snippet edit()}
-      {#if detail && detail.source === "scratch" && detail.path}
+      {#if detail && detail.source === "github"}
+        <div class="flex shrink-0 flex-col gap-1 border-b px-3 py-2">
+          <label class="flex flex-col gap-1 text-muted-foreground text-xs">
+            {t("app.work.tickets.titleLabel")}
+            <input
+              class="h-8 min-w-0 rounded-md border px-2 text-foreground text-sm"
+              value={titleDraft}
+              oninput={(e) => (titleDraft = e.currentTarget.value)}
+              disabled={saving}
+              aria-invalid={titleMissing}
+              data-testid="ticket-title-input"
+            />
+          </label>
+          {#if titleMissing}
+            <p class="text-destructive text-xs" role="alert" data-testid="ticket-title-error">{t("app.work.tickets.titleRequired")}</p>
+          {/if}
+        </div>
+        <CodeEditor
+          path={`${detail.id}.md`}
+          doc={draft}
+          {viewRef}
+          onChange={(d) => (draft = d)}
+          onSave={() => void save()}
+        />
+      {:else if detail && detail.source === "scratch" && detail.path}
         <CodeEditor
           path={detail.path}
           doc={draft}
