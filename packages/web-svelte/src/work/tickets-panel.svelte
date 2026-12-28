@@ -4,6 +4,7 @@
   // edits here (docs/adr/0036-github-ticket-title-body-edit.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch` files and GitHub issue titles/bodies).
   import type { EditorView } from "@codemirror/view";
+  import { untrack } from "svelte";
   import type {
     FsReadResult,
     FsWriteResult,
@@ -24,7 +25,7 @@
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
-  let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
+  let { client, cwd, visible = true, refresh = 0 }: { client: Client; cwd: string; visible?: boolean; refresh?: number } = $props();
 
   let list = $state<TicketsListResult>();
   let listError = $state("");
@@ -220,6 +221,42 @@
       () => {},
     );
   }
+
+  // The unified refresh: re-reads the open ticket, following the saved version when clean and keeping a dirty
+  // edit draft (body and title) when not.
+  function refreshOpen() {
+    const current = detail;
+    if (!current) return;
+    if (current.source === "scratch") return refreshFromDisk();
+    if (current.source !== "github") return;
+    const id = current.id;
+    const seq = readSeq;
+    client.request<TicketDetailResult>({ type: "tickets.read", cwd, id }).then(
+      (r) => {
+        if (activeId !== id || seq !== readSeq) return;
+        detail = r.ticket;
+        if (r.ticket.body === disk && r.ticket.title === diskTitle) return;
+        disk = r.ticket.body;
+        diskTitle = r.ticket.title;
+        if (!dirty) {
+          draft = r.ticket.body;
+          titleDraft = r.ticket.title;
+        }
+      },
+      () => {},
+    );
+  }
+
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      bump();
+      refreshOpen();
+    });
+  });
 
   // Re-reads the parsed detail only (after a save), leaving the draft/disk state as saved.
   function refreshDetail() {

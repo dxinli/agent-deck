@@ -249,6 +249,24 @@ it("the changes pane tab shows the changed file count, like OpenCode's Files Cha
   expect(squash(el.querySelector("[data-testid=pane-changes]")!.textContent)).toBe("changes");
 });
 
+it("PaneTabs puts the unified refresh on the right; it refreshes the active pane or is disabled with the reason", async () => {
+  const onRefresh = vi.fn();
+  root.render(PaneTabs, { panes: ["session", "changes", "files"], value: "files", onChange: () => {}, changes: 0, onRefresh }); await settle();
+  const b = () => el.querySelector<HTMLButtonElement>("[data-testid=pane-tabs-refresh]")!;
+  expect(b()).not.toBeNull();
+  expect(b().getAttribute("aria-label")).toBe("Refresh");
+  expect(b().getAttribute("aria-disabled")).toBeNull();
+  b().click(); await settle();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+
+  root.render(PaneTabs, { panes: ["session", "changes", "files"], value: "session", onChange: () => {}, changes: 0, refreshDisabled: true, refreshReason: "session", onRefresh }); await settle();
+  expect(b().getAttribute("aria-disabled")).toBe("true");
+  expect(b().getAttribute("aria-label")).toBe("Refresh — Sessions have nothing to refresh");
+  expect(b().getAttribute("title")).toBe("Refresh — Sessions have nothing to refresh");
+  b().click(); await settle();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 it("GH-512 PaneTabs overflows into the more menu at phone width; the selected tab stays", { tags: ["regression"] }, async () => {
   const RO = globalThis.ResizeObserver;
   const ow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
@@ -527,17 +545,18 @@ it("Against branch asks git.diff with base branch, shows the ref, and a picked b
   expect(gitCalls(client, "git.diff").at(-1)).toEqual({ type: "git.diff", cwd: "/p", base: "branch", ref: "refs/heads/dev" });
 });
 
-it("a git.diff error is shown (role=alert) with the header kept, and Reload retries", async () => {
+it("a git.diff error is shown (role=alert) with the header kept, and the refresh signal retries", async () => {
   saveDiffMode("uncommitted");
   const client = fakeClient({}, { status: REPO, diff: Object.assign(new Error("fatal: bad object"), { code: "git_failed" }) });
   root.render(panel(client)); await settle();
   await flush();
   expect(el.querySelector("[role=alert]")!.textContent).toBe("fatal: bad object");
   expect(mode()).not.toBeNull();
-  await (el.querySelector<HTMLButtonElement>("button[aria-label='Reload from disk']")!.click(), undefined); await settle();
+  expect(el.querySelector("button[aria-label='Reload from disk']")).toBeNull();
+  root.render(panel(client, { refresh: 1 })); await settle();
   await flush();
   expect(gitCalls(client, "git.diff")).toHaveLength(2);
-  // Reload from disk must not join a daemon read that started before it (GH-1114); the first read is not fresh.
+  // Refresh must not join a daemon read that started before it (GH-1114); the first read is not fresh.
   expect(gitCalls(client, "git.diff").map((c) => (c as { fresh?: boolean }).fresh)).toEqual([undefined, true]);
 });
 
@@ -627,14 +646,14 @@ it("re-requests git.diff when the session state changes and on fs.changed of a l
   expect(gitCalls(client, "git.diff")).toHaveLength(3);
 });
 
-it("below md: the mode select and Reload share the first 44px row, the count and scope sit in a second row", async () => {
+it("below md: the mode select's 44px row holds no Reload button, the count and scope sit in a second row", async () => {
   narrow = true;
   const client = fakeClient({ "/p/a.ts": "a = 2\n" });
   root.render(panel(client, { view: view([edit("e1", "/p/a.ts", "a = 1", "a = 2")]) })); await settle();
   await flush();
   expect(mode().className).toContain("h-11");
   const first = mode().parentElement!;
-  expect(first.querySelector("button[aria-label='Reload from disk']")!.className).toContain("size-11");
+  expect(first.querySelector("button[aria-label='Reload from disk']")).toBeNull();
   expect(first.textContent).not.toContain("Changed file");
   expect(el.querySelector("[data-testid=diff-scope-project]")!.className).toContain("max-md:h-11");
   expect(el.textContent).toContain("1 Changed file");
@@ -673,7 +692,7 @@ it("a late git.diff reply of an older read is dropped", async () => {
   client.calls.mockImplementation(((m: { type: string }) => (m.type === "git.diff" ? new Promise((res) => replies.push(res)) : inner(m as never))) as never);
   root.render(panel(client)); await settle();
   await flush();
-  await (el.querySelector<HTMLButtonElement>("button[aria-label='Reload from disk']")!.click(), undefined); await settle();
+  root.render(panel(client, { refresh: 1 })); await settle();
   await flush();
   expect(replies).toHaveLength(2);
   await replies[1]!({ diff: D([{ status: "M", path: "new.ts", added: 1, removed: 0 }]) }); await settle();
@@ -1119,7 +1138,7 @@ describe("submodule and nested repository rows", () => {
     root.render(panel(client, { repos: R(two) })); await settle();
     await flush();
     expect(rows()).toEqual(["Modified libs/lib, submodule, modified content"]);
-    el.querySelector<HTMLElement>('[aria-label="Reload from disk"]')!.click(); await settle();
+    root.render(panel(client, { repos: R(two), refresh: 1 })); await settle();
     await flush();
     expect(gitCalls(client, "git.status")).toHaveLength(2);
     expect(rows()).toEqual([]);

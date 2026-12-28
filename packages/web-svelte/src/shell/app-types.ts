@@ -11,7 +11,7 @@ import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cle
 import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
-import type { Area, DockArea, PaneId, Layout } from "@web/layout.ts";
+import type { Area, DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
 import type { parseRef } from "@web/pane-ref.ts";
 import type { Drag, DropCtx, MainDrop } from "@web/pane-drop.ts";
 import type { Split, SplitDir, SplitRefusal, DropZone } from "@web/split.ts";
@@ -174,6 +174,10 @@ export interface PanelsSlice {
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
   reloadRepos(): void; readonly graphCwd: string | undefined; resetPaneTabs(): void;
+  /** The unified refresh: bumps the pane's signal; its panel re-reads like its old refresh button. */
+  refresh(p: PaneId): void; refreshSeq(p: PaneId): number;
+  /** Undefined when the pane supports refresh; else why the refresh button is disabled. */
+  refreshBlock(p: Pane | undefined): RefreshBlock | undefined;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean; readonly machinePageActive: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;

@@ -103,12 +103,18 @@ const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.qu
 const dialog = () => q("work-detail-dialog")!;
 const previewText = () => q("spec-preview")!.textContent!;
 
-async function mount(client: Client, visible = true) {
+async function mount(client: Client, visible = true, refresh = 0) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(SpecPanel, { client, cwd: "/p", visible }));
-  await settle();
+  const render = (r = refresh) => act(() => root.render(SpecPanel, { client, cwd: "/p", visible, refresh: r }));
+  await render();
+  return {
+    refresh: async (n = 1) => {
+      await render(n);
+      await settle();
+    },
+  };
 }
 
 it("is a single full-width list without a title row or detail pane", async () => {
@@ -547,4 +553,45 @@ it("asks nothing while hidden", async () => {
   const c = fake();
   await mount(c.client, false);
   expect(c.calls).toEqual([]);
+});
+
+it("the unified refresh signal re-lists and re-reads the open detail, keeping a dirty draft", async () => {
+  const c = fake();
+  const m = await mount(c.client);
+  all("spec-row")[0]!.click();
+  await settle();
+  await settle();
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+
+  c.setSpecs([...scratchSpecs, { source: "scratch", slug: "gamma", title: "Gamma spec", path: "/p/.scratch/gamma/spec.md" }]);
+  c.setDisk(scratchSpecs[0]!.path, "EXTERNAL", 50);
+  const beforeLists = c.calls.filter((x) => x.type === "spec.list").length;
+  const beforeReads = c.calls.filter((x) => x.type === "spec.read").length;
+  await m.refresh();
+  await settle();
+
+  expect(c.calls.filter((x) => x.type === "spec.list").length).toBeGreaterThan(beforeLists);
+  expect(c.calls.filter((x) => x.type === "spec.read").length).toBeGreaterThan(beforeReads);
+  expect(all("spec-row").some((row) => row.dataset.specPath === "/p/.scratch/gamma/spec.md")).toBe(true);
+  // The draft is still in the editor; Preview shows the refreshed disk version.
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL");
+});
+
+it("the unified refresh signal updates a clean open spec from disk", async () => {
+  const c = fake();
+  const m = await mount(c.client);
+  all("spec-row")[0]!.click();
+  await settle();
+  await settle();
+  c.setDisk(scratchSpecs[0]!.path, "EXTERNAL", 50);
+  await m.refresh();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL");
 });

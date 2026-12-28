@@ -1,5 +1,5 @@
 // Pane layout per browser: which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
-import { t } from "./i18n.ts";
+import { type Key, t } from "./i18n.ts";
 
 export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts";
 /** `addon:<addon name>:<view id>` (GH-516): a pane view an addon declares. */
@@ -10,6 +10,13 @@ export type DockSide = "left" | "right";
 /** Where a pane lives: a dock area, or the main area (a tab in the tabs bar; GH-395). */
 export type Area = DockArea | "main";
 export type Layout = { side: DockSide; areas: Record<Area, PaneId[]> };
+/** Why the dock refresh has nothing to do on a tab: a session, the terminal or an addon (no refresh capability). */
+export type RefreshBlock = "session" | "terminal" | "addon" | "none";
+/** The refresh button's accessible name and tooltip: the label, with the reason while it is disabled. */
+export function refreshLabel(block: RefreshBlock | undefined): string {
+  const label = t("app.dock.refresh");
+  return block ? `${label} — ${t(`app.dock.refreshDisabled.${block}` as Key)}` : label;
+}
 
 /** Also the order of the narrow pane switcher. */
 export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"];

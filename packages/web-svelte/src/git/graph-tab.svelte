@@ -6,11 +6,11 @@
   import type { Client } from "./git-branch-menu.types";
   import GraphPane from "./git-graph-panel-graph-pane.svelte";
 
-  let { client, cwd, hidden, connected, openFiles, seq, repoKey }: { client: Client; cwd: string; hidden: boolean; connected: boolean; openFiles: string[]; seq: number; repoKey?: string } = $props();
+  let { client, cwd, hidden, connected, openFiles, seq, repoKey, refresh = 0 }: { client: Client; cwd: string; hidden: boolean; connected: boolean; openFiles: string[]; seq: number; repoKey?: string; refresh?: number } = $props();
 
   let fresh = $state(0);
   const found = reposRune(() => client, () => cwd, () => ({ connected, openFiles, seq, fresh }));
   const list = $derived<RepoList | undefined>(found.repos && repoKey ? { list: found.repos, truncated: found.truncated, projectKey: repoKey } : undefined);
 </script>
 
-<GraphPane {client} {cwd} {hidden} repos={found.repos === null ? null : found.repos === undefined ? undefined : list} onRefresh={() => (fresh += 1)} />
+<GraphPane {client} {cwd} {hidden} repos={found.repos === null ? null : found.repos === undefined ? undefined : list} onRefresh={() => (fresh += 1)} {refresh} />

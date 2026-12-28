@@ -121,6 +121,12 @@ import { avatarColors, NEW_TAB } from "@web/tabs.ts";
     pane={app.panels.narrowValue}
     onPane={app.panels.switchPane}
     changes={app.panels.changeCount}
+    refreshDisabled={!!app.panels.refreshBlock(app.panels.narrowValue)}
+    refreshReason={app.panels.refreshBlock(app.panels.narrowValue)}
+    onRefresh={() => {
+      const p = app.panels.narrowValue;
+      if (p !== "session" && !app.panels.refreshBlock(p)) app.panels.refresh(p);
+    }}
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
     empty={app.ws.activeId !== NEW_TAB && !app.ws.mainShown}

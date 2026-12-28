@@ -65,6 +65,7 @@
           onShowGraph={() => pn.reveal("graph")}
           onOpenCommit={pn.openCommit}
           visible={pn.inSight("files")}
+          refresh={pn.refreshSeq("files")}
           sync={false}
         />
       {/await}
@@ -94,6 +95,7 @@
             repos={pn.repoList}
             ignoreSubmodules={app.conn.ignoreSubmodules}
             onReload={pn.reloadRepos}
+            refresh={pn.refreshSeq("changes")}
             onGitWrite={pn.editors.nudge}
             onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
             {onSend}
@@ -121,6 +123,7 @@
             repos={pn.repoList}
             ignoreSubmodules={app.conn.ignoreSubmodules}
             onReload={pn.reloadRepos}
+            refresh={pn.refreshSeq("changes")}
             onGitWrite={pn.editors.nudge}
             onResolve={() => app.send.newSession(tgt.cwd)}
             project={projectOf(tgt.cwd, app.conn.worktrees)}
@@ -138,7 +141,7 @@
         <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
       {:then m}
         {@const GraphPane = m.default}
-        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} />
+        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} refresh={pn.refreshSeq("graph")} />
       {/await}
     {/if}
   </div>
@@ -150,7 +153,7 @@
         <PaneFallback />
       {:then m}
         {@const SpecPanel = m.default}
-        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} />
+        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} refresh={pn.refreshSeq("plan")} />
       {/await}
     </div>
   {/if}
@@ -162,7 +165,7 @@
         <PaneFallback />
       {:then m}
         {@const TicketsPanel = m.default}
-        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} />
+        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} refresh={pn.refreshSeq("tickets")} />
       {/await}
     </div>
   {/if}
@@ -174,7 +177,7 @@
         <PaneFallback />
       {:then m}
         {@const ArtifactsPanel = m.default}
-        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} />
+        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} refresh={pn.refreshSeq("artifacts")} />
       {/await}
     </div>
   {/if}

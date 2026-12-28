@@ -6,5 +6,6 @@ Then("the Graph shows the commit {string}", async ({ page }, subject: string) =>
 });
 
 When("I click Refresh in the Graph", async ({ page }) => {
-  await page.getByTestId("graph-panel").getByRole("button", { name: "Refresh" }).click();
+  // The unified refresh sits in the side panel's header and acts on the active Graph tab.
+  await page.getByTestId("dock-refresh-side").click();
 });

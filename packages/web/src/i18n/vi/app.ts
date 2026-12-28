@@ -444,6 +444,11 @@ export default {
   "app.dock.movePane": "Chuyển {pane} sang {area}",
   "app.dock.movePaneMain": "Chuyển {pane} sang vùng chính",
   "app.dock.tab.session": "phiên",
+  "app.dock.refresh": "Làm mới",
+  "app.dock.refreshDisabled.session": "Phiên không có gì để làm mới",
+  "app.dock.refreshDisabled.terminal": "Terminal không có gì để làm mới",
+  "app.dock.refreshDisabled.addon": "Tiện ích này không hỗ trợ làm mới",
+  "app.dock.refreshDisabled.none": "Không có tab để làm mới",
   // guide-steps.ts / guide-tour.tsx
   "app.guide.welcome.title": "Chào mừng đến với Agent Deck",
   "app.guide.welcome.body": "Hướng dẫn một phút về dự án, phiên, tệp, thay đổi, git và terminal. Nhấn → hoặc Tiếp.",
@@ -807,7 +812,6 @@ export default {
   "tui.contextMeter.reasoning": "Suy luận {tokens}",
 
   // Content panes (Spec, Tickets, Artifacts): skills-owned work artifacts.
-  "app.work.refresh": "Làm mới",
   "app.work.tracker.github": "GitHub: {repo}",
   "app.work.tracker.githubGeneric": "GitHub",
   "app.work.tracker.local": "Trình theo dõi cục bộ",

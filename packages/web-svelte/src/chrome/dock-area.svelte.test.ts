@@ -55,6 +55,30 @@ describe("DockHeader", () => {
     expect(fns.onSelect).toHaveBeenCalledWith("changes");
   });
 
+  it("shows the terminal text entry after the pane tabs when given, pressed while the terminal is in sight, and calls back", () => {
+    const onClick = vi.fn();
+    header("side", { panes: ["changes", "files", "graph", "artifacts"], active: "files", terminalEntry: { label: "terminal", pressed: false, command: "terminal.toggle", onClick } });
+    const entry = doc("terminal-tab");
+    expect(entry.textContent!.trim()).toBe("terminal");
+    expect(entry.getAttribute("aria-pressed")).toBe("false");
+    expect(entry.getAttribute("data-command")).toBe("terminal.toggle");
+    const tablist = document.querySelector('[role="tablist"]')!;
+    expect(entry.closest('[role="tablist"]')).toBeNull();
+    expect(tablist.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    entry.click();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("the terminal text entry shows its pressed state", () => {
+    header("side", { terminalEntry: { label: "terminal", pressed: true, command: "terminal.toggle", onClick: vi.fn() } });
+    expect(doc("terminal-tab").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("has no terminal text entry by default", () => {
+    header("side");
+    expect(doc("terminal-tab")).toBeNull();
+  });
+
   it("the side menu moves the active pane, flips the side and resets", async () => {
     const fns = header("side");
     await openMenu(doc("dock-menu-side"));

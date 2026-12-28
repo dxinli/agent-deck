@@ -160,6 +160,7 @@ function fake(
     calls,
     changed: (path: string) => fsChanged?.({ path }),
     setList: (next: TicketsListResult) => void (currentList = next),
+    setDetail: (id: string, detail: TicketDetail) => void (details[id] = detail),
     setDisk: (path: string, content: string, mtime: number) => void (disk.set(path, content), mtimes.set(path, mtime)),
   };
 }
@@ -176,12 +177,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(client: Client, visible = true) {
+async function mount(client: Client, visible = true, refresh = 0) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(TicketsPanel, { client, cwd: "/p", visible }));
-  await settle();
+  const render = (r = refresh) => act(() => root.render(TicketsPanel, { client, cwd: "/p", visible, refresh: r }));
+  await render();
+  return {
+    refresh: async (n = 1) => {
+      await render(n);
+      await settle();
+    },
+  };
 }
 
 async function openRow(index: number) {
@@ -688,4 +695,60 @@ it.each([
   await mount(c.client);
   expect(q("tickets-tracker")).toBeNull();
   expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["T-1"]);
+});
+
+it("the unified refresh signal re-lists and re-reads a scratch ticket, keeping a dirty draft", async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  const m = await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+
+  c.setDisk(scratchDetail.path!, "EXTERNAL", 50);
+  const beforeLists = c.calls.filter((x) => x.type === "tickets.list").length;
+  const beforeReads = c.calls.filter((x) => x.type === "tickets.read").length;
+  await m.refresh();
+  await settle();
+  await settle();
+
+  expect(c.calls.filter((x) => x.type === "tickets.list").length).toBeGreaterThan(beforeLists);
+  expect(c.calls.filter((x) => x.type === "tickets.read").length).toBeGreaterThan(beforeReads);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL");
+});
+
+it("the unified refresh signal updates a clean GitHub issue and keeps a dirty GitHub draft", async () => {
+  const c = fake();
+  const m = await mount(c.client);
+  await openRow(0);
+  // Clean: the refreshed GitHub body and title follow the saved issue.
+  const updated: TicketDetail = { ...githubDetail, title: "Fix login flow", body: "NEW GitHub body" };
+  c.setDetail("GH-12", updated);
+  await m.refresh();
+  await settle();
+  expect(previewText()).toContain("NEW GitHub body");
+  // Dirty: the edit draft (title and body) is kept.
+  q("work-mode-edit")!.click();
+  await settle();
+  const title = q<HTMLInputElement>("ticket-title-input")!;
+  title.value = "Draft title";
+  title.dispatchEvent(new Event("input", { bubbles: true }));
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+  c.setDetail("GH-12", { ...updated, title: "External title", body: "EXTERNAL GitHub body" });
+  await m.refresh(2);
+  await settle();
+  expect(q<HTMLInputElement>("ticket-title-input")!.value).toBe("Draft title");
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  // Preview falls back to the saved GitHub body, not the kept draft.
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL GitHub body");
 });

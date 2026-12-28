@@ -4,6 +4,7 @@
   // A single full-width list; clicking a row opens the shared detail dialog (sandboxed HTML preview, edit + save for `.scratch`,
   // read-only for Session artifacts).
   import type { EditorView } from "@codemirror/view";
+  import { untrack } from "svelte";
   import type { ArtifactListResult, FsReadResult, FsWriteResult, HtmlPreviewResult, ScratchArtifact } from "@agent-deck/protocol";
   import { sessionArtifacts, type ArtifactRow } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
@@ -17,7 +18,7 @@
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
-  let { client, cwd, view, visible = true }: { client: Client; cwd: string; view?: SessionView; visible?: boolean } = $props();
+  let { client, cwd, view, visible = true, refresh = 0 }: { client: Client; cwd: string; view?: SessionView; visible?: boolean; refresh?: number } = $props();
 
   type Selection = { kind: "scratch"; path: string } | { kind: "session"; partId: string };
 
@@ -237,6 +238,19 @@
       );
     },
   );
+
+  // The unified refresh: re-lists and re-reads the open artifact, keeping a dirty edit draft.
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      bump();
+      const sel = selection;
+      if (sel?.kind === "scratch") refreshScratch(sel.path);
+    });
+  });
 
   watch(
     () => [client, cwd],
