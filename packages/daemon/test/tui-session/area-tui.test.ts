@@ -337,6 +337,24 @@ describe("tui.image through the area", () => {
 });
 
 describe("tui.imagePaste through the area", () => {
+  it("bracketed-pastes an uploaded image path for a Claude Session so the CLI creates its [Image #N] attachment and paste file", async () => {
+    const base = mkdtempSync(join(tmpdir(), "tui-area-claude-images-"));
+    const { tui, call, writes, uploadRoot } = setup(recording().run, undefined, undefined, [base]);
+    const created = await tui.create({ cwd: REAL, name: "demo" });
+    const { id, cliSessionId } = (created as { session: { id: string; cliSessionId: string } }).session;
+    const files = join(uploadRoot, id, "u-AbCdEf");
+    mkdirSync(files, { recursive: true });
+    const png = join(files, "shot.png");
+    writeFileSync(png, PNG_BYTES);
+    expect(await call("tui.imagePaste", { sessionId: id, path: png })).toEqual([{ type: "reply", reqId: "1", result: {} }]);
+    expect(writes.join("")).toBe(`\x1b[200~${png}\x1b[201~ `);
+    // The CLI's paste handler copies the image into its own images/<N> folder; the terminal preview resolves it there.
+    const images = join(base, REAL.replace(/[^a-zA-Z0-9]/g, "-"), cliSessionId, "images");
+    mkdirSync(images, { recursive: true });
+    writeFileSync(join(images, "1.png"), PNG_BYTES);
+    expect(await call("tui.image", { sessionId: id, n: 1 })).toMatchObject([{ type: "reply", result: { url: expect.stringMatching(/^\/media\/n\d+\/1\.png\?v=/) } }]);
+  });
+
   it("writes the adapter's quoted image input for an uploaded image and refuses outside/escaping, unsupported or inactive attachments without touching the prompt", async () => {
     const home = mkdtempSync(join(tmpdir(), "tui-area-codex-home-"));
     const { tui, call, writes, uploadRoot } = setup(recording().run, undefined, undefined, undefined, { cli: codexAdapter(home) });

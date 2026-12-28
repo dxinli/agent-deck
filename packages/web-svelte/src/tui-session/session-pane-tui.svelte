@@ -165,7 +165,7 @@
     client
       .request<TuiImageResult>({ type: "tui.image", sessionId: s.id, n, ...(occurrence !== undefined && { occurrence }) })
       .then((r) => r.url, () => undefined);
-  /** GH-54: image paste (`[Image #N]` and pasted files) is a Claude-only capability; a CLI whose table lacks it gets neither. */
+  /** Image paste is a capability: a CLI whose table lacks it gets neither `[Image #N]` previews nor pasted/dropped files. */
   const imagePasteGap = $derived(gapReason(s.capabilities, "imagePaste"));
   /** The capability says the daemon validates/formats the uploaded image (`tui.imagePaste`); absent: legacy path typing. */
   const daemonImageAttach = $derived(s.capabilities?.imagePaste?.daemonImageAttach === true);
@@ -180,8 +180,9 @@
       );
   };
   /** A3/R14: a pasted or dropped file is uploaded (the existing upload path), then either the daemon attaches the
-   *  uploaded path for this CLI (`tui.imagePaste`: validate/quote, writing nothing on failure) or its LOCAL PATH is
-   *  typed into the terminal input as a file reference. The screen is never parsed (C2): the path is the browser's own data. */
+   *  uploaded path for this CLI (`tui.imagePaste`: validate/format, writing nothing on failure) or, on an older daemon
+   *  without it, its LOCAL PATH is typed into the terminal input as a file reference. The screen is never parsed (C2): the
+   *  path is the browser's own data. */
   const attachFiles = async (files: File[]) => {
     if (imagePasteGap) return; // GH-54: a CLI without image paste takes no pasted/dropped files
     if (!onUpload || !files.length || !running || status !== "connected") return;

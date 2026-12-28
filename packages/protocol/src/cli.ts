@@ -40,8 +40,9 @@ export type CliCapabilitySupport = {
    */
   commitMessageModelAliases?: boolean;
   /**
-   * `imagePaste`: `true` when the daemon validates/formats an uploaded image path itself (`tui.imagePaste`, Codex).
-   * Absent: the pane types the uploaded path into `terminal.input` itself (Claude, older daemons).
+   * `imagePaste`: `true` when the daemon validates/formats an uploaded image path itself (`tui.imagePaste`: Claude
+   * bracketed-pastes the path, Codex shell-quotes it, Pi writes a mapped `[Image #N]` marker).
+   * Absent: the pane types the uploaded path into `terminal.input` itself (older daemons).
    */
   daemonImageAttach?: true;
   /**
