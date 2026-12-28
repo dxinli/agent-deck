@@ -1,10 +1,10 @@
-// Databases discovery (ADR-0035): Hub-local Machine host services and, later, Project configs.
+// Databases discovery (ADR-0035): Hub-local Machine host services and Docker containers; later, Project configs.
 // The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file, clock) is injected
-// once on createDaemon; real implementations are the defaults. `databases.list` only runs the host scan.
+// once on createDaemon; real implementations are the defaults. `databases.list` runs the Machine scan (host + Docker).
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
-import type { DatabaseKind, DatabaseScanState, DatabaseSource, DatabasesListResult, MachinePlatform } from "@agent-deck/protocol";
+import type { DatabaseKind, DatabaseScanState, DatabaseSource, DatabasesListResult, DockerScanState, MachinePlatform } from "@agent-deck/protocol";
 import { cliCandidates, startTcpServe } from "./tailscale.ts";
 
 export type HostListener = { host: string; port: number };
@@ -32,6 +32,54 @@ export type DatabasesEnvironment = {
 export const PROBE_TIMEOUT_MS = 400;
 export const PROBE_CONCURRENCY = 8;
 const MAX_LISTENERS = 512;
+
+const DEFAULT_SERVICE_PORTS: Record<DatabaseKind, number> = {
+  postgres: 5432,
+  mysql: 3306,
+  redis: 6379,
+  mongodb: 27017,
+  rabbitmq: 5672,
+};
+
+const KNOWN_PORTS: Partial<Record<number, DatabaseKind>> = {
+  5432: "postgres",
+  3306: "mysql",
+  6379: "redis",
+  27017: "mongodb",
+  5672: "rabbitmq",
+};
+
+const IMAGE_HINTS: [RegExp, DatabaseKind][] = [
+  [/postgres(?:ql)?/i, "postgres"],
+  [/(?:mysql|mariadb)/i, "mysql"],
+  [/redis/i, "redis"],
+  [/mongo(?:db)?/i, "mongodb"],
+  [/rabbitmq/i, "rabbitmq"],
+];
+
+const KNOWN_ENV_PREFIXES: Record<DatabaseKind, RegExp> = {
+  postgres: /^POSTGRES_/,
+  mysql: /^(?:MYSQL|MARIADB)_/,
+  redis: /^REDIS_/,
+  mongodb: /^MONGO_INITDB_/,
+  rabbitmq: /^RABBITMQ_DEFAULT_/,
+};
+
+const PASSWORD_ENV: Record<DatabaseKind, string[]> = {
+  postgres: ["POSTGRES_PASSWORD"],
+  mysql: ["MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MARIADB_PASSWORD", "MARIADB_ROOT_PASSWORD"],
+  redis: ["REDIS_PASSWORD"],
+  mongodb: ["MONGO_INITDB_ROOT_PASSWORD"],
+  rabbitmq: ["RABBITMQ_DEFAULT_PASS"],
+};
+
+const PASSWORD_FILE_HINT: Record<DatabaseKind, RegExp> = {
+  postgres: /^POSTGRES_.*PASSWORD_FILE$/,
+  mysql: /^(?:MYSQL|MARIADB)_(?:ROOT_)?PASSWORD_FILE$/,
+  redis: /^REDIS_.*PASSWORD_FILE$/,
+  mongodb: /^MONGO_INITDB_.*PASSWORD_FILE$/,
+  rabbitmq: /^RABBITMQ_DEFAULT_.*PASS_FILE$/,
+};
 
 /** Parse Linux `/proc/net/tcp` and `tcp6` text into LISTEN listeners, wildcard addresses mapped to loopback. */
 export function parseProcNetTcp(tcp: string, tcp6 = ""): HostListener[] {
@@ -251,8 +299,208 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
   return out;
 }
 
-/** Scan the Hub's Machine host listeners once. Unsupported hosts report their platform; scan failures are readable. */
-export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | "probe">): Promise<DatabaseScanState> {
+export type DockerInspectContainer = {
+  Name?: string;
+  State?: { Running?: boolean };
+  Config?: { Image?: string; Env?: string[]; Labels?: Record<string, string> };
+  NetworkSettings?: { Ports?: Record<string, { HostIp?: string; HostPort?: string }[] | null> };
+};
+
+/** Map Docker's (possibly IPv6 or wildcard) HostIp to the loopback address reachable from the Hub. */
+function dockerHost(ip: string | undefined): string {
+  if (!ip || ip === "0.0.0.0" || ip === "::") return "127.0.0.1";
+  return ip;
+}
+
+const formatAddress = (host: string, port: number) => `${host.includes(":") ? `[${host}]` : host}:${port}`;
+
+function envMap(env: string[] | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const entry of env ?? []) {
+    const at = entry.indexOf("=");
+    if (at <= 0) continue;
+    map.set(entry.slice(0, at), entry.slice(at + 1));
+  }
+  return map;
+}
+
+function imageKind(image: string | undefined): DatabaseKind | undefined {
+  return IMAGE_HINTS.find(([re]) => re.test(image ?? ""))?.[1];
+}
+
+/** Identify a container's kind from image, compose service, known env names, container ports and published host ports. */
+function identifyKind(container: DockerInspectContainer, ports: { container: number; host: string; port: number }[]): DatabaseKind | undefined {
+  const fromImage = imageKind(container.Config?.Image);
+  if (fromImage) return fromImage;
+  const fromCompose = imageKind(container.Config?.Labels?.["com.docker.compose.service"]);
+  if (fromCompose) return fromCompose;
+  const env = envMap(container.Config?.Env);
+  for (const [kind, prefixes] of Object.entries(KNOWN_ENV_PREFIXES) as [DatabaseKind, RegExp][]) {
+    if ([...env.keys()].some((key) => prefixes.test(key))) return kind;
+  }
+  const fromContainerPorts = [
+    ...new Set(ports.map((p) => KNOWN_PORTS[p.container]).filter((kind): kind is DatabaseKind => kind !== undefined)),
+  ];
+  if (fromContainerPorts.length === 1) return fromContainerPorts[0];
+  const fromHostPorts = [
+    ...new Set(ports.map((p) => KNOWN_PORTS[p.port]).filter((kind): kind is DatabaseKind => kind !== undefined)),
+  ];
+  if (fromHostPorts.length === 1) return fromHostPorts[0];
+  return undefined;
+}
+
+/** Pick the published port that belongs to the service's default port, then published container ports, then any published port. */
+function selectPort(kind: DatabaseKind, ports: { container: number; host: string; port: number }[]): { container: number; host: string; port: number } | undefined {
+  const wanted = DEFAULT_SERVICE_PORTS[kind];
+  const candidates = kind === "rabbitmq" ? ports.filter((p) => p.container !== 15672) : ports;
+  return (
+    candidates.find((p) => p.container === wanted) ??
+    candidates.find((p) => p.port === wanted) ??
+    candidates.find((p) => KNOWN_PORTS[p.container] === kind) ??
+    candidates.find((p) => KNOWN_PORTS[p.port] === kind) ??
+    candidates[0]
+  );
+}
+
+function credentialHint(kind: DatabaseKind, env: Map<string, string>): Pick<DatabaseSource, "hasPassword" | "credentialSource"> {
+  for (const name of env.keys()) {
+    if (PASSWORD_FILE_HINT[kind].test(name)) return { hasPassword: false, credentialSource: name };
+  }
+  for (const name of env.keys()) {
+    if (PASSWORD_ENV[kind].includes(name) && env.get(name)) return { hasPassword: true, credentialSource: name };
+  }
+  return {};
+}
+
+type InspectedContainer = { name: string; container: DockerInspectContainer; published: { container: number; host: string; port: number }[] };
+
+function parseContainer(raw: unknown): InspectedContainer | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const container = raw[0] as DockerInspectContainer;
+  if (container.State?.Running === false) return undefined;
+  const name = (container.Name ?? "").replace(/^\/+/, "").trim();
+  if (!name) return undefined;
+  const published: { container: number; host: string; port: number }[] = [];
+  for (const [key, bindings] of Object.entries(container.NetworkSettings?.Ports ?? {})) {
+    const containerPort = Number(key.split("/")[0]);
+    if (!Number.isInteger(containerPort)) continue;
+    for (const binding of bindings ?? []) {
+      const hostPort = Number(binding.HostPort);
+      if (!Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65535) continue;
+      published.push({ container: containerPort, host: dockerHost(binding.HostIp), port: hostPort });
+    }
+  }
+  return { name, container, published };
+}
+
+function buildDockerSource(inspected: InspectedContainer, kind: DatabaseKind): DatabaseSource {
+  const { name, container, published } = inspected;
+  const selected = selectPort(kind, published);
+  const labels = container.Config?.Labels ?? {};
+  const composeProject = labels["com.docker.compose.project"]?.trim();
+  const composeService = labels["com.docker.compose.service"]?.trim();
+  const key = composeProject && composeService ? `compose:${composeProject}:${composeService}` : `docker:${name}`;
+  const env = envMap(container.Config?.Env);
+  const hint = credentialHint(kind, env);
+  const missingPassword = hint.hasPassword === false;
+  if (!selected) {
+    return {
+      key,
+      kind,
+      status: "unreachable",
+      reason: "no_published_port",
+      host: "127.0.0.1",
+      port: DEFAULT_SERVICE_PORTS[kind],
+      address: "unpublished",
+      name,
+      ...hint,
+    };
+  }
+  return {
+    key,
+    kind,
+    status: missingPassword ? "missing_credentials" : "reachable",
+    host: selected.host,
+    port: selected.port,
+    address: formatAddress(selected.host, selected.port),
+    name,
+    ...hint,
+  };
+}
+
+function dockerFailure(error: unknown): DockerScanState {
+  const err = error as { code?: string; message?: string };
+  const message = err?.message ?? String(error);
+  if (err?.code === "ENOENT") return { status: "not_installed", error: "Docker CLI was not found. Install Docker or add it to PATH, then Refresh." };
+  if (/permission denied|got permission|access denied/i.test(message)) {
+    return { status: "permission", error: "Permission denied for Docker. Add your user to the docker group or make the Docker socket accessible, then Refresh." };
+  }
+  if (/cannot connect|is the docker daemon running|failed to connect|connection refused|docker daemon/i.test(message)) {
+    return { status: "not_running", error: "Docker is not running. Start Docker, then Refresh." };
+  }
+  const detail = message.trim().replace(/[.。]+$/, "") || "Docker discovery failed";
+  return { status: "error", error: `${detail}. Refresh after checking Docker.` };
+}
+
+/** Discover running Docker containers; any Docker failure is isolated from host-service results. */
+export async function scanDocker(env: Pick<DatabasesEnvironment, "dockerExec" | "probe">): Promise<{ sources: DatabaseSource[]; docker: DockerScanState }> {
+  let names: string[];
+  try {
+    const ps = await env.dockerExec(["ps", "--filter", "status=running", "--format", "{{.Names}}"]);
+    names = [...new Set(ps.stdout.split(/\r?\n/).map((line) => line.split(",")[0]!.trim()).filter(Boolean))];
+  } catch (e) {
+    return { sources: [], docker: dockerFailure(e) };
+  }
+  const inspections = await mapLimit(names, PROBE_CONCURRENCY, async (name) => {
+    try {
+      const out = await env.dockerExec(["inspect", name]);
+      const parsed = parseContainer(JSON.parse(out.stdout));
+      return parsed ? { name, parsed } : { name, skipped: true as const };
+    } catch {
+      return { name, failed: true as const };
+    }
+  });
+  const warnings = inspections.filter((item) => "failed" in item).map((item) => `Could not inspect container ${item.name}. Refresh after checking Docker permissions.`);
+  const parsedContainers = inspections.flatMap((item) => ("parsed" in item && item.parsed ? [item.parsed] : []));
+  const kinds = await mapLimit(parsedContainers, PROBE_CONCURRENCY, async (parsed) => {
+    let kind = identifyKind(parsed.container, parsed.published);
+    if (!kind) {
+      for (const port of parsed.published) {
+        try {
+          kind = await withTimeout(env.probe(port.host, port.port, { timeoutMs: PROBE_TIMEOUT_MS }), PROBE_TIMEOUT_MS + 100);
+        } catch {
+          kind = undefined;
+        }
+        if (kind) break;
+      }
+    }
+    return kind ? buildDockerSource(parsed, kind) : undefined;
+  });
+  kinds.sort((a, b) => a.key.localeCompare(b.key));
+  return { sources: kinds, docker: warnings.length ? { status: "ok", warnings } : { status: "ok" } };
+}
+
+function dedupe(sources: DatabaseSource[]): DatabaseSource[] {
+  const rank = (source: DatabaseSource) => (source.status === "reachable" ? 2 : source.status === "missing_credentials" ? 1 : 0);
+  const byKey = new Map<string, DatabaseSource>();
+  for (const source of sources) {
+    const existing = byKey.get(source.key);
+    if (!existing || rank(source) > rank(existing)) byKey.set(source.key, source);
+  }
+  const seenAddresses = new Set<string>();
+  const out: DatabaseSource[] = [];
+  const ordered = [...byKey.values()].sort((a, b) => rank(b) - rank(a));
+  for (const source of ordered) {
+    const active = source.status === "reachable" || source.status === "missing_credentials";
+    if (active && seenAddresses.has(source.address)) continue;
+    out.push(source);
+    if (active) seenAddresses.add(source.address);
+  }
+  return out;
+}
+
+/** Scan the Hub's Machine host listeners and Docker containers once. Unsupported hosts report their platform; failures are readable. */
+export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabaseScanState> {
   let result: HostProbeResult;
   try {
     result = await env.hostProbe();
@@ -260,14 +508,17 @@ export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | 
     return { status: "error", error: e instanceof Error ? e.message : String(e), sources: [] };
   }
   if (result.status === "unsupported") return { status: "unsupported", platform: result.platform, sources: [] };
-  const found = await mapLimit(result.listeners.slice(0, MAX_LISTENERS), PROBE_CONCURRENCY, async ({ host, port }) => {
-    const kind = await withTimeout(env.probe(host, port, { timeoutMs: PROBE_TIMEOUT_MS }), PROBE_TIMEOUT_MS + 100);
-    if (!kind) return undefined;
-    const source: DatabaseSource = { key: `host:${kind}:${port}`, kind, status: "reachable", host, port, address: `${host}:${port}` };
-    return source;
-  });
+  const [found, docker] = await Promise.all([
+    mapLimit(result.listeners.slice(0, MAX_LISTENERS), PROBE_CONCURRENCY, async ({ host, port }) => {
+      const kind = await withTimeout(env.probe(host, port, { timeoutMs: PROBE_TIMEOUT_MS }), PROBE_TIMEOUT_MS + 100);
+      if (!kind) return undefined;
+      const source: DatabaseSource = { key: `host:${kind}:${port}`, kind, status: "reachable", host, port, address: `${host}:${port}` };
+      return source;
+    }),
+    scanDocker(env),
+  ]);
   found.sort((a, b) => a.kind.localeCompare(b.kind) || a.port - b.port);
-  return { status: "ok", platform: result.platform, sources: found };
+  return { status: "ok", platform: result.platform, sources: dedupe([...docker.sources, ...found]), docker: docker.docker };
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -280,7 +531,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | unde
 }
 
 /** The `databases.list` reply. Projects stay an empty section until Project discovery lands. */
-export async function listDatabases(env: Pick<DatabasesEnvironment, "hostProbe" | "probe">): Promise<DatabasesListResult> {
+export async function listDatabases(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabasesListResult> {
   const machine = await scanMachine(env);
   return { machine, projects: { status: "ok", sources: [] } };
 }
