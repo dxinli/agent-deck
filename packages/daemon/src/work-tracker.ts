@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
+import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
 import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;
@@ -69,6 +69,20 @@ type GhIssue = {
   issue_dependencies_summary?: { blocked_by?: number; blocking?: number };
 };
 
+const SPEC_HEADINGS = ["## Problem Statement", "## Solution", "## User Stories"] as const;
+
+/** GitHub Spec issue signature: `/to-spec`'s three level-2 headings at line start (trailing whitespace allowed). */
+export function isSpecIssueBody(body: string | null | undefined): boolean {
+  if (!body) return false;
+  const lines = new Set(body.split(/\r?\n/).map((line) => line.replace(/[ \t]+$/, "")));
+  return SPEC_HEADINGS.every((heading) => lines.has(heading));
+}
+
+const issueSpecStatus = (state: string | undefined): "open" | "closed" =>
+  String(state ?? "").toUpperCase() === "CLOSED" ? "closed" : "open";
+
+type GithubSpecSummary = Extract<SpecSummary, { source: "github" }>;
+
 const labelNames = (issue: GhIssue) => (issue.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
 const assigneeNames = (issue: GhIssue) => (issue.assignees ?? []).map((a) => (typeof a === "string" ? a : a.login));
 
@@ -123,6 +137,72 @@ const nativeBlockers = (i: GhIssue): string[] => {
   if (ids?.length) return ids;
   return nativeBlockerCount(i) > 0 ? ["?"] : [];
 };
+
+/** Lists open and closed GitHub issues whose body matches the `/to-spec` template as GitHub Specs. */
+export async function listGithubSpecs(
+  cwd: string,
+  gh: GhRunner = runGh,
+  resolveOrigin: OriginResolver = originRepo,
+): Promise<{ ok: true; specs: GithubSpecSummary[]; repo?: string } | { ok: false; reason: string; repo?: string }> {
+  const repo = await resolveOrigin(cwd);
+  if (!repo) return { ok: false, reason: "this Project has no origin remote" };
+  const r = await ghJson<GhIssue[]>(gh, cwd, ["issue", "list", "--state", "all", "--limit", "200", "--json", "number,title,body,state"]);
+  if (!r.ok || !r.data) return { ok: false, reason: r.reason ?? "gh failed", repo };
+  if (!Array.isArray(r.data)) return { ok: false, reason: "gh returned invalid JSON", repo };
+  const specs: GithubSpecSummary[] = [];
+  for (const issue of r.data) {
+    if (typeof issue.number !== "number" || typeof issue.title !== "string") continue;
+    if (!isSpecIssueBody(issue.body)) continue;
+    specs.push({
+      source: "github",
+      id: String(issue.number),
+      title: issue.title,
+      status: issueSpecStatus(issue.state),
+    });
+  }
+  specs.sort((a, b) =>
+    a.status === b.status ? Number(b.id) - Number(a.id) : a.status === "open" ? -1 : 1,
+  );
+  return { ok: true, specs, repo };
+}
+
+const ghIssueNotFound = (stderr: string): boolean => {
+  if (/command not found/i.test(stderr)) return false;
+  return /(could not resolve to an issue|no such issue|not found)/i.test(stderr);
+};
+
+/** Reads one GitHub Spec issue by numeric id, verifying its body still matches the `/to-spec` template. */
+export async function readGithubSpec(
+  cwd: string,
+  id: string,
+  gh: GhRunner = runGh,
+): Promise<{ ok: true; spec: SpecReadResult } | { ok: false; reason: string; notFound?: boolean }> {
+  if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number", notFound: true };
+  const r = await gh(["issue", "view", id, "--json", "number,title,body,state"], { cwd });
+  if (!r.ok) {
+    const reason = (r.stderr || "gh failed").trim().slice(0, 400);
+    return { ok: false, reason, ...(ghIssueNotFound(r.stderr) ? { notFound: true } : {}) };
+  }
+  let data: GhIssue | null;
+  try {
+    data = JSON.parse(r.stdout) as GhIssue | null;
+  } catch {
+    return { ok: false, reason: "gh returned invalid JSON" };
+  }
+  if (!data || typeof data !== "object") return { ok: false, reason: `no such spec issue: ${id}`, notFound: true };
+  const body = data.body ?? "";
+  if (!isSpecIssueBody(body)) return { ok: false, reason: `no such spec: ${id}`, notFound: true };
+  return {
+    ok: true,
+    spec: {
+      source: "github",
+      id: String(data.number ?? id),
+      title: data.title ?? `#${id}`,
+      status: issueSpecStatus(data.state),
+      markdown: body,
+    },
+  };
+}
 
 /** Lists GitHub issues as Tickets. Uses native issue dependencies when the gh version supports them and falls back to `Blocked by:`. */
 export async function listGithubTickets(

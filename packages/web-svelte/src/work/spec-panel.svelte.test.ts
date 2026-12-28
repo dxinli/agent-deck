@@ -5,12 +5,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import SpecPanel from "./spec-panel.svelte";
 
-const specs: SpecSummary[] = [
-  { slug: "alpha", title: "Alpha spec", path: "/p/.scratch/alpha/spec.md" },
-  { slug: "beta", title: "Beta spec", path: "/p/.scratch/beta/spec.md" },
+const scratchSpecs: Extract<SpecSummary, { source: "scratch" }>[] = [
+  { source: "scratch", slug: "alpha", title: "Alpha spec", path: "/p/.scratch/alpha/spec.md" },
+  { source: "scratch", slug: "beta", title: "Beta spec", path: "/p/.scratch/beta/spec.md" },
+];
+const mixedSpecs: SpecSummary[] = [
+  { source: "github", id: "42", title: "GitHub spec", status: "open" },
+  { source: "github", id: "7", title: "Closed spec", status: "closed" },
+  ...scratchSpecs,
 ];
 
-type Req = { type: string; cwd?: string; path?: string; [k: string]: unknown };
+type Req = { type: string; cwd?: string; path?: string; id?: string; [k: string]: unknown };
 const roots: { unmount(): void }[] = [];
 
 afterEach(() => {
@@ -20,17 +25,19 @@ afterEach(() => {
 
 function fake(o: { specs?: SpecSummary[]; listError?: string; readError?: string } = {}) {
   const calls: Req[] = [];
+  let current = o.specs ?? scratchSpecs;
   let fsChanged: ((m: { path: string }) => void) | undefined;
   const request = vi.fn(async (m: Req) => {
     calls.push(m);
     if (m.type === "spec.list") {
       if (o.listError) throw new Error(o.listError);
-      return { specs: o.specs ?? specs };
+      return { specs: current };
     }
     if (m.type === "spec.read") {
       if (o.readError) throw new Error(o.readError);
-      const spec = (o.specs ?? specs).find((s) => s.path === m.path)!;
-      return { ...spec, markdown: `# ${spec.title}\n\nBody for ${m.path}` };
+      const spec = current.find((s) => (s.source === "github" ? s.id === m.id : s.path === m.path))!;
+      const bodyKey = spec.source === "github" ? `#${spec.id}` : m.path;
+      return { ...spec, markdown: `# ${spec.title}\n\nBody for ${bodyKey}` };
     }
     return {};
   });
@@ -41,7 +48,12 @@ function fake(o: { specs?: SpecSummary[]; listError?: string; readError?: string
       return () => void (fsChanged = undefined);
     },
   } as unknown as Client;
-  return { client, calls, changed: (path: string) => fsChanged?.({ path }) };
+  return {
+    client,
+    calls,
+    changed: (path: string) => fsChanged?.({ path }),
+    setSpecs: (next: SpecSummary[]) => void (current = next),
+  };
 }
 
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
@@ -59,15 +71,85 @@ it("lists specs, reads the first one and reads another when selected", async () 
   const c = fake();
   await mount(c.client);
 
-  expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual(specs.map((s) => s.path));
-  expect(c.calls.filter((m) => m.type === "spec.read")).toMatchObject([{ type: "spec.read", cwd: "/p", path: specs[0]!.path }]);
+  expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual(scratchSpecs.map((s) => s.path));
+  expect(c.calls.filter((m) => m.type === "spec.read")).toMatchObject([{ type: "spec.read", cwd: "/p", path: scratchSpecs[0]!.path }]);
   expect(q("spec-detail")!.textContent).toContain("Alpha spec");
 
   all("spec-row")[1]!.click();
   await settle();
 
-  expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({ type: "spec.read", cwd: "/p", path: specs[1]!.path });
+  expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({ type: "spec.read", cwd: "/p", path: scratchSpecs[1]!.path });
   expect(q("spec-detail")!.textContent).toContain("Beta spec");
+});
+
+it("shows GitHub Spec rows with issue number and state, reads by id and renders markdown read-only", async () => {
+  const c = fake({ specs: mixedSpecs });
+  await mount(c.client);
+
+  const rows = all("spec-row");
+  expect(rows.map((row) => row.dataset.specSource)).toEqual(["github", "github", "scratch", "scratch"]);
+  expect(rows[0]!.dataset.specId).toBe("42");
+  expect(rows[0]!.dataset.specPath).toBeUndefined();
+  expect(rows[0]!.textContent).toContain("GitHub spec");
+  expect(rows[0]!.textContent).toContain("#42");
+  expect(rows[0]!.textContent).toContain("open");
+  expect(rows[1]!.textContent).toContain("#7");
+  expect(rows[1]!.textContent).toContain("closed");
+  expect(rows[2]!.textContent).toContain("alpha");
+
+  const reads = c.calls.filter((m) => m.type === "spec.read");
+  expect(reads).toMatchObject([{ type: "spec.read", cwd: "/p", id: "42" }]);
+  expect(reads[0]!.path).toBeUndefined();
+  expect(q("spec-detail")!.textContent).toContain("GitHub spec");
+  expect(q("spec-detail")!.querySelector("textarea, input, [contenteditable='true']")).toBeNull();
+
+  all("spec-row")[2]!.click();
+  await settle();
+  expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({
+    type: "spec.read",
+    cwd: "/p",
+    path: "/p/.scratch/alpha/spec.md",
+  });
+  expect(q("spec-detail")!.textContent).toContain("Alpha spec");
+});
+
+it("keeps the selected spec across a refresh even when the list order changes", async () => {
+  const c = fake({ specs: mixedSpecs });
+  await mount(c.client);
+  all("spec-row")[2]!.click();
+  await settle();
+
+  c.setSpecs([{ source: "github", id: "99", title: "New GitHub spec", status: "open" }, ...mixedSpecs]);
+  q("spec-panel")!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
+  await settle();
+
+  expect(c.calls.filter((m) => m.type === "spec.list")).toHaveLength(2);
+  const selectedRow = all("spec-row").find((row) => row.getAttribute("aria-pressed") === "true")!;
+  expect(selectedRow.dataset.specPath).toBe("/p/.scratch/alpha/spec.md");
+  expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({
+    type: "spec.read",
+    cwd: "/p",
+    path: "/p/.scratch/alpha/spec.md",
+  });
+});
+
+it("falls back to the first spec when the selected one disappears after refresh", async () => {
+  const c = fake({ specs: mixedSpecs });
+  await mount(c.client);
+  all("spec-row")[2]!.click();
+  await settle();
+
+  c.setSpecs([
+    { source: "github", id: "42", title: "GitHub spec", status: "open" },
+    { source: "scratch", slug: "beta", title: "Beta spec", path: "/p/.scratch/beta/spec.md" },
+  ]);
+  q("spec-panel")!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
+  await settle();
+
+  const rows = all("spec-row");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.getAttribute("aria-pressed")).toBe("true");
+  expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({ type: "spec.read", cwd: "/p", id: "42" });
 });
 
 it("shows the empty state when the project has no specs", async () => {

@@ -3,6 +3,7 @@
 - 状态：accepted（2026-12-23 盘问确认）
 - 日期：2026-12-23
 - 关联：[CONTEXT.md](../../CONTEXT.md)、[DESIGN.md](../architecture/overview.md)；`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`；沿用 ADR-0012（多 CLI）与 ADR-0015（整机文件系统信任边界）
+- 修订：Spec 在 GitHub tracker 下的存储形态与识别规则由 [ADR-0035](0035-github-spec-issue-signature.md) 修订；第 2 条中“Spec 文件固定为 `.scratch/<feature-slug>/spec.md`”的表述不适用于 GitHub tracker
 
 ## 背景
 
@@ -13,7 +14,7 @@ Matt Pocock 的 skills 把功能工作流固定为：`grill-with-docs` → `to-s
 ## 决策
 
 1. **流程只有一个来源：Matt Pocock skills。**`grill-with-docs`、`to-spec`、`to-tickets`、`implement-spec` 负责提问、写 Spec、拆 Ticket 和实现；Daemon 与 UI 不重新实现流程，也不解析 CLI 的私有 transcript、plan 文件或 hook 来推断阶段。
-2. **Plan 映射为 Spec。**用户可见的 “Plan” pane 改名为 **Spec**；内部 pane id 继续用 `"plan"`，避免迁移已有布局与 URL hash。CLI 原生的 `plan mode`、`ExitPlanMode` 等名称保持不变。Spec 文件固定为 `.scratch/<feature-slug>/spec.md`。
+2. **Plan 映射为 Spec。**用户可见的 “Plan” pane 改名为 **Spec**；内部 pane id 继续用 `"plan"`，避免迁移已有布局与 URL hash。CLI 原生的 `plan mode`、`ExitPlanMode` 等名称保持不变。本地 tracker 与未配置 tracker 时 Spec 文件为 `.scratch/<feature-slug>/spec.md`；GitHub tracker 下 Spec 是 `/to-spec` 发布的 GitHub issue（见 ADR-0035）。
 3. **Artifacts 映射为 Tickets，HTML 发布物仍叫 Artifact。**`to-tickets` 的输出是一个个垂直工作单元的 **Ticket**，每张 Ticket 是一个文件：`.scratch/<feature-slug>/issues/<NN>-<slug>.md`。HTML 发布物叫 **Artifact**：Claude Artifact 与本地 `.scratch/**/*.html` 在同一个 Artifacts pane 中共存，并标明来源。两者不是同一个概念。
 4. **Ticket 存储由 Project 的 issue tracker 决定，不写死。**Daemon 读取 `docs/agents/issue-tracker.md` 与 `docs/agents/triage-labels.md`：配置为 GitHub 时通过 `gh` 读取与更新 issue，仓库在运行时从 `origin` 解析；配置为本地 Markdown 时读写 `.scratch`；没有配置时只用 `.scratch`。任何情况下都不硬编码仓库名。
 5. **GitHub 写操作严格限定为 claim / close / status 标签。**`claim` 是 `gh issue edit <n> --add-assignee @me`；`close` 是 `gh issue close`；`status` 只增删 canonical triage 标签。只读其它字段，不自动编辑 issue 正文、不代替 `implement-spec` 评论，也不改写验收复选框。

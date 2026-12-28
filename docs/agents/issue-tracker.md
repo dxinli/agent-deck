@@ -13,6 +13,11 @@
 
 tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（ADR-0011：fork 独立演进，以 `main` 为基准）。不确定时显式带 `--repo dxinli/agent-deck`；`gh repo set-default dxinli/agent-deck` 可以给这个 clone 固定默认值。
 
+## Spec 与 Ticket 的存储
+
+- **Spec**：由 skill 产出，按 Project 的 issue tracker 存储。GitHub tracker 下是 `/to-spec` 发布的 GitHub issue；正文行首同时包含 `## Problem Statement`、`## Solution`、`## User Stories` 三个二级标题（允许标题行尾空白）即为 Spec，不依赖 label、sub-issue/parent 关系或 `wayfinder:map`（见 ADR-0035）。本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/spec.md`。
+- **Ticket**：GitHub tracker 下是其余 GitHub issue（排除 Spec issue）；本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016）。
+
 ## 把 PR 当需求入口？
 
 **不。**（如果将来要接收外部 PR 当 feature request，把这里改成 `yes`。）
@@ -38,4 +43,4 @@ tracker 是 `dxinli/agent-deck`（`origin` remote）。没有 upstream remote（
 
 ## 本地 tracker（可选）
 
-如果某个 Project 的 `docs/agents/issue-tracker.md` 写的是 `.scratch` 或 `local markdown`，daemon 会把它的 tracker 识别为本地：ticket 放在 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016）。
+如果某个 Project 的 `docs/agents/issue-tracker.md` 写的是 `.scratch` 或 `local markdown`，daemon 会把它的 tracker 识别为本地：Spec 放在 `.scratch/<slug>/spec.md`，ticket 放在 `.scratch/<slug>/issues/NN-slug.md`（见 ADR-0016、ADR-0035）。

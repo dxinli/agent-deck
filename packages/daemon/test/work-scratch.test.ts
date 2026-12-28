@@ -46,8 +46,10 @@ describe("work-scratch specs", () => {
     const root = scratchRootOf(cwd)!;
     const specs = listSpecs(root);
     expect(specs).toHaveLength(1);
-    expect(specs[0]).toMatchObject({ slug: "login-flow", title: "Login flow" });
-    expect(readSpec(root, specs[0]!.path)).toMatchObject({ markdown: "# Login flow\n\nBody.\n" });
+    const spec = specs[0]!;
+    expect(spec).toMatchObject({ source: "scratch", slug: "login-flow", title: "Login flow" });
+    if (spec.source !== "scratch") return;
+    expect(readSpec(root, spec.path)).toMatchObject({ source: "scratch", markdown: "# Login flow\n\nBody.\n" });
   });
 
   it("refuses a .scratch that is a symlink", () => {
