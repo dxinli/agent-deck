@@ -1,0 +1,204 @@
+// @module-tag user-visible
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearDrafts } from "@web/drafts.ts";
+import { press, renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "../shell/app-test-utils.svelte.ts";
+
+vi.mock("@web/client.ts", async (orig) => {
+  const { fakeConnect } = await import("../shell/app-fake-daemon.ts");
+  return {
+    ...(await orig<typeof import("@web/client.ts")>()),
+    connect: (opts: Parameters<typeof fakeConnect>[0]) => ({ ...fakeConnect(opts), onMachineTerminal: () => () => {} }),
+  };
+});
+
+let page: ReturnType<typeof renderApp>;
+
+const q = <T extends Element = HTMLElement>(sel: string) => page.el.querySelector<T>(sel);
+const row = (id: string) => document.querySelector(`[data-id="${id}"]`);
+const click = async (el: Element) => {
+  (el as HTMLElement).click();
+  await settle();
+};
+
+const emptyList = () => ({ machine: { status: "ok", sources: [] }, projects: { status: "ok", sources: [] } });
+
+async function mount(extra: Record<string, unknown> = {}, opts: { width?: number } = {}) {
+  if (opts.width) screen.width = opts.width;
+  Object.assign(replies, {
+    "session.list": { sessions: [], projects: [] },
+    "models.list": { models: [] },
+    "git.repos": { repos: [] },
+    "terminal.list": { terminals: [] },
+    "databases.list": emptyList(),
+    ...extra,
+  });
+  page = renderApp();
+  await settle();
+}
+
+beforeEach(() => {
+  resetFakeDaemon();
+  clearDrafts();
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  page.unmount();
+  window.dispatchEvent(new Event("pagehide"));
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe("Databases entry points", () => {
+  it("opens and focuses one Databases tab from the topbar without an active Session", async () => {
+    await mount();
+    const button = q('[data-testid="databases-toggle"]')!;
+    expect(button).not.toBeNull();
+    await click(button);
+    expect(tabIds(page.el)).toEqual(["databases"]);
+    await click(button);
+    expect(tabIds(page.el)).toEqual(["databases"]);
+    expect(q('[data-tab-id="databases"] [role="tab"]')!.textContent?.trim()).toBe("Databases");
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+  });
+
+  it("opens the Databases page from the sidebar and closes the drawer", async () => {
+    screen.width = 390;
+    await mount();
+    await click(q('[data-testid="open-drawer"]')!);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(true);
+    const entry = q('[data-testid="sidebar-databases"]')!;
+    expect(entry, "sidebar-databases entry").not.toBeNull();
+    await click(entry);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(false);
+    expect(tabIds(page.el)).toEqual(["databases"]);
+  });
+
+  it("offers Open databases in the command palette and opens the tab", async () => {
+    await mount();
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const item = row("databases.open")!;
+    expect(item, "databases.open row").not.toBeNull();
+    expect(item.querySelector('[data-testid="palette-title"]')!.textContent).toBe("Open databases");
+    (item as HTMLElement).click();
+    await settle();
+    expect(tabIds(page.el)).toEqual(["databases"]);
+  });
+
+  it("hides the topbar entry on narrow screens while the sidebar carries it", async () => {
+    await mount({}, { width: 390 });
+    expect(q('[data-testid="databases-toggle"]')!.classList.contains("max-sm:hidden")).toBe(true);
+    expect(q('[data-testid="sidebar-databases"]')).not.toBeNull();
+  });
+});
+
+describe("Databases page", () => {
+  const listWith = (machineSources: unknown[], projectsSources: unknown[] = []) => ({
+    machine: { status: "ok", platform: "linux", sources: machineSources },
+    projects: { status: "ok", sources: projectsSources },
+  });
+
+  it("scans when opened and on Refresh, showing Machine and Projects sections", async () => {
+    let calls = 0;
+    await mount({
+      "databases.list": () => {
+        calls += 1;
+        return listWith(
+          [
+            { key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
+            { key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" },
+          ],
+        );
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect(calls).toBe(1);
+    expect(q('[data-testid="databases-machine"]')!.textContent).toContain("Machine");
+    expect(q('[data-testid="databases-projects"]')!.textContent).toContain("Projects");
+    const rows = [...page.el.querySelectorAll('[data-testid="databases-source"]')].map((r) => r.textContent ?? "");
+    expect(rows.some((r) => r.includes("PostgreSQL") && r.includes("127.0.0.1:5432") && r.includes("Reachable"))).toBe(true);
+    expect(rows.some((r) => r.includes("Redis") && r.includes("127.0.0.1:6379"))).toBe(true);
+    expect(q('[data-testid="databases-projects-empty"]')!.textContent).toContain("No project database configs");
+
+    await click(q('[data-testid="databases-refresh"]')!);
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+  });
+
+  it("rescans when the tab becomes active again", async () => {
+    let calls = 0;
+    await mount({
+      "databases.list": () => {
+        calls += 1;
+        return emptyList();
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
+    // Open another main-area page, then return to Databases.
+    await click(q('[data-testid="filesystem-toggle"]')!);
+    await click(q('[data-tab-id="databases"] [role="tab"]')!);
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+  });
+
+  it("shows readable empty, error and unsupported states without dead actions", async () => {
+    await mount();
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-machine-empty"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-machine-empty"]')!.textContent).toContain("No database services found");
+    expect(page.el.querySelector('[data-testid="databases"]')!.textContent).not.toMatch(/Open in DBX|Copy DSN|Forget/);
+    page.unmount();
+
+    resetFakeDaemon();
+    await mount({ "databases.list": { machine: { status: "unsupported", platform: "darwin", sources: [] }, projects: { status: "ok", sources: [] } } });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-unsupported"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-unsupported"]')!.textContent).toContain("macOS");
+    page.unmount();
+
+    resetFakeDaemon();
+    await mount({ "databases.list": { machine: { status: "error", error: "cannot read listening sockets", sources: [] }, projects: { status: "ok", sources: [] } } });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-error"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-error"]')!.textContent).toContain("cannot read listening sockets");
+  });
+
+  it("does not run a background watcher after the page mounts", async () => {
+    let calls = 0;
+    await mount({
+      "databases.list": () => {
+        calls += 1;
+        return emptyList();
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
+    await settle(150);
+    expect(calls).toBe(1);
+    expect(sent.some((m) => m.type === "databases.list")).toBe(true);
+  });
+
+  it("shows the status of unreachable and unsupported sources without action buttons", async () => {
+    await mount({
+      "databases.list": listWith([
+        { key: "host:postgres:5432", kind: "postgres", status: "unreachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
+        { key: "host:mongo:27017", kind: "mongodb", status: "missing_credentials", host: "127.0.0.1", port: 27017, address: "127.0.0.1:27017" },
+      ]),
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(page.el.querySelectorAll('[data-testid="databases-source"]').length).toBe(2), { timeout: 3000 });
+    const statuses = [...page.el.querySelectorAll('[data-testid="databases-source-status"]')].map((el) => el.textContent);
+    expect(statuses).toEqual(["Unreachable", "Missing credentials"]);
+    expect(page.el.querySelector('[data-testid="databases"] button[data-testid="open-in-dbx"]')).toBeNull();
+  });
+
+  it("hides the docks while the Databases page is active and keeps the sidebar", async () => {
+    await mount();
+    await click(q('[data-testid="databases-toggle"]')!);
+    expect(q('[data-testid="sidebar"]')!.classList.contains("md:hidden")).toBe(false);
+    const sidePanel = q('[data-testid="side-panel"]');
+    expect(sidePanel?.parentElement?.classList.contains("hidden") ?? true).toBe(true);
+  });
+});

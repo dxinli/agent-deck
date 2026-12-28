@@ -206,4 +206,27 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     expect(dropped.state.tabs).toEqual([FS, HT]);
     expect(dropped.state.active).toBe(HT);
   });
+
+  it("persists and restores the single Databases page like another standalone page", () => {
+    const DB = "databases";
+    const opened = run(ws({ tabs: [A], active: A }), { type: "open", id: DB });
+    expect(opened.state).toMatchObject({ tabs: [A, DB], active: DB });
+    expect(opened.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      saveTabs([DB]);
+      persistToStorage(ws({ active: A }), ws({ active: DB }));
+      expect(loadWorkspace("", true)).toMatchObject({ active: DB, tabs: [DB] });
+      const closed = run(ws({ tabs: [A, DB], active: DB }), { type: "close", id: DB }, host([A]));
+      expect(closed.state.tabs).toEqual([A]);
+      expect(closed.effects.filter((e) => e.type === "drop" || e.type === "background")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

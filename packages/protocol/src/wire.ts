@@ -82,6 +82,28 @@ export type MachineListResult = { path: string | null; entries: MachineEntry[]; 
 /** `writable`: the page editor may save this path (`wholeMachine`, or inside the Side's roots). */
 export type MachineReadResult = FsReadResult & { writable: boolean; readOnly?: true };
 
+/** The database / message service engines discovered by the Databases page. */
+export const DATABASE_KINDS = ["postgres", "mysql", "redis", "mongodb", "rabbitmq"] as const;
+export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+/** One discovered Data source. Never carries credentials. */
+export type DatabaseSource = {
+  /** Stable identity key, e.g. `host:postgres:5432`. */
+  key: string;
+  kind: DatabaseKind;
+  status: "reachable" | "unreachable" | "unsupported" | "missing_credentials";
+  host: string;
+  port: number;
+  /** `host:port` for display and connections. */
+  address: string;
+  name?: string;
+};
+export type DatabaseScanState =
+  | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[] }
+  | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[] }
+  | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[] };
+/** Reply to `databases.list`: the fixed Machine and Projects sections. Never contains passwords. */
+export type DatabasesListResult = { machine: DatabaseScanState; projects: DatabaseScanState };
+
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
@@ -272,6 +294,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
+  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  | { type: "databases.list" }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
   | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }

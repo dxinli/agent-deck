@@ -5,7 +5,7 @@ import { enabledAddons, paneIdsOf } from "@web/addons.ts";
 import { areaOf, isAddonPane, loadLayout, paneLabel, type PaneId } from "@web/layout.ts";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { dirName, inDir } from "@web/paths.ts";
-import { editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
+import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { LOCAL_SIDE } from "@agent-deck/protocol";
@@ -164,6 +164,8 @@ export function createPaneTab(app: App): PaneTabSlice {
   const openFilesystem = (side: string) => openPaneTab(filesystemRef(side));
   /** The HOME Terminal page of a Side: one tab per Side (its first active open creates the HOME shell). */
   const openHomeTerminal = (side: string) => openPaneTab(homeTerminalRef(side));
+  /** The Databases page: one tab per browser, independent of any Session. */
+  const openDatabases = () => openPaneTab(DATABASES_REF);
   /**
    * "Open in tab" for a machine file (ADR 0015): a standalone `file:@<side>:<path>` tab sharing the Side + path Editor
    * state. The machine tab must be in the store before the tab body mounts, or it would fall back to the GH-1112 `fs` flow.
@@ -215,6 +217,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     showKind,
     openFilesystem,
     openHomeTerminal,
+    openDatabases,
     openMachineFileTab,
     focusTabOf,
     openPaneTab,

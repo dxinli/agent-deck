@@ -1,5 +1,6 @@
 <script lang="ts">
   // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel toggle (S4). The plan meter and quick open come first.
+  import DatabaseIcon from "@lucide/svelte/icons/database";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
@@ -64,6 +65,9 @@
   command="homeTerminal.open"
 >
   <SquareTerminalIcon />
+</IconButton>
+<IconButton class="max-sm:hidden" label={t("app.main.openDatabases")} onClick={() => app.paneTab.openDatabases()} testId="databases-toggle" command="databases.open">
+  <DatabaseIcon />
 </IconButton>
 {#if pn.panelHost}
   <IconButton
