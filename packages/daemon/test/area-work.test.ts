@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
 import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult } from "@agent-deck/protocol";
-import type { GhRunner } from "../src/work-tracker.ts";
+import type { GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -20,7 +20,7 @@ afterEach(() => {
 
 const setup = (
   ghRunner: GhRunner = async () => ({ ok: false, stdout: "", stderr: "gh unavailable", code: 1 }),
-  origin: () => Promise<string | undefined> = async () => "acme/widgets",
+  origin: OriginResolver = async () => "acme/widgets",
 ) => {
   const cwd = temp();
   const area = createWorkArea({
@@ -49,9 +49,210 @@ describe("area-work", () => {
     const list = await call<SpecListResult>("spec.list", { cwd });
     expect(list.ok).toBe(true);
     if (!list.ok) return;
-    expect(list.result.specs[0]).toMatchObject({ slug: "login-flow", title: "Login flow" });
-    const read = await call<SpecReadResult>("spec.read", { cwd, path: list.result.specs[0]!.path });
-    expect(read.ok && read.result.markdown).toContain("Details.");
+    const spec = list.result.specs[0]!;
+    expect(spec).toMatchObject({ source: "scratch", slug: "login-flow", title: "Login flow" });
+    if (spec.source !== "scratch") return;
+    const read = await call<SpecReadResult>("spec.read", { cwd, path: spec.path });
+    expect(read.ok && read.result).toMatchObject({ source: "scratch", markdown: expect.stringContaining("Details.") });
+  });
+
+  const SPEC_BODY = "## Problem Statement\n\nProblem.\n\n## Solution\n\nFix.\n\n## User Stories\n\n- Story.\n";
+
+  it("lists GitHub Spec issues before .scratch Specs, open before closed and newest issue first", async () => {
+    const ghCalls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      ghCalls.push(args);
+      return {
+        ok: true,
+        stdout: JSON.stringify([
+          { number: 3, title: "Closed spec", body: SPEC_BODY, state: "CLOSED" },
+          { number: 12, title: "Open newest", body: SPEC_BODY, state: "OPEN" },
+          { number: 5, title: "Open older", body: SPEC_BODY, state: "OPEN" },
+          { number: 7, title: "Ticket", body: "## What to build\n\n## Acceptance criteria\n", state: "OPEN" },
+          { number: 8, title: "Incomplete spec", body: "## Problem Statement\n## Solution\n", state: "OPEN" },
+        ]),
+        stderr: "",
+      };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    mkdirSync(join(cwd, ".scratch", "beta"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "beta", "spec.md"), "# Beta\n\n");
+    mkdirSync(join(cwd, ".scratch", "alpha"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "alpha", "spec.md"), "# Alpha\n\n");
+    const res = await call<SpecListResult>("spec.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.result.specs.map((s) => (s.source === "github" ? `github:${s.id}:${s.status}` : `scratch:${s.slug}`))).toEqual([
+      "github:12:open",
+      "github:5:open",
+      "github:3:closed",
+      "scratch:alpha",
+      "scratch:beta",
+    ]);
+    expect(res.result.specs[0]).toMatchObject({ source: "github", id: "12", title: "Open newest", status: "open" });
+    expect(res.result.specs[2]).toMatchObject({ source: "github", id: "3", title: "Closed spec", status: "closed" });
+    expect(res.result.specs[3]).toMatchObject({ source: "scratch", slug: "alpha", title: "Alpha" });
+    expect(ghCalls).toHaveLength(1);
+  });
+
+  const localCases: ["local" | "none", string | undefined][] = [
+    ["local", "Issues live in `.scratch/`."],
+    ["none", undefined],
+  ];
+  it.each(localCases)("lists only .scratch Specs for a %s tracker without calling GitHub", async (_kind, trackerDoc) => {
+    const ghCalls: string[][] = [];
+    const originCalls: string[] = [];
+    const { cwd, call } = setup(
+      async (args) => {
+        ghCalls.push(args);
+        return { ok: true, stdout: "[]", stderr: "" };
+      },
+      async (dir) => {
+        originCalls.push(dir);
+        return "acme/widgets";
+      },
+    );
+    if (trackerDoc) {
+      mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+      writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), trackerDoc);
+    }
+    mkdirSync(join(cwd, ".scratch", "login-flow"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "login-flow", "spec.md"), "# Login flow\n");
+    const res = await call<SpecListResult>("spec.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", title: "Login flow" }]);
+    expect(ghCalls).toEqual([]);
+    expect(originCalls).toEqual([]);
+  });
+
+  const unavailableCases: [string, GhRunner, () => Promise<string | undefined>][] = [
+    ["gh fails", async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }), async () => "acme/widgets"],
+    ["no origin", async () => ({ ok: true, stdout: "[]", stderr: "" }), async () => undefined],
+    ["non-JSON", async () => ({ ok: true, stdout: "not json", stderr: "" }), async () => "acme/widgets"],
+  ];
+  it.each(unavailableCases)("keeps listing .scratch Specs when GitHub is unavailable (%s)", async (_name, gh, origin) => {
+    const { cwd, call } = setup(gh, origin);
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    mkdirSync(join(cwd, ".scratch", "login-flow"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "login-flow", "spec.md"), "# Login flow\n");
+    const res = await call<SpecListResult>("spec.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", title: "Login flow" }]);
+  });
+
+  it("reads a GitHub Spec issue by numeric id and returns only its body markdown", async () => {
+    const calls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      calls.push(args);
+      return {
+        ok: true,
+        stdout: JSON.stringify({ number: 42, title: "Login flow spec", body: SPEC_BODY, state: "OPEN", comments: [{ body: "ignored" }] }),
+        stderr: "",
+      };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    const res = await call<SpecReadResult>("spec.read", { cwd, id: "42" });
+    expect(res).toMatchObject({
+      ok: true,
+      result: { source: "github", id: "42", title: "Login flow spec", status: "open", markdown: SPEC_BODY },
+    });
+    expect(calls).toEqual([["issue", "view", "42", "--json", "number,title,body,state"]]);
+  });
+
+  const notFoundCases: [string, GhRunner][] = [
+    [
+      "a non-Spec issue",
+      async () => ({ ok: true, stdout: JSON.stringify({ number: 9, title: "Ticket", body: "## What to build\n", state: "OPEN" }), stderr: "" }),
+    ],
+    [
+      "a body that no longer matches the template",
+      async () => ({
+        ok: true,
+        stdout: JSON.stringify({ number: 9, title: "Changed", body: "## Problem Statement\n\n## Solution\n", state: "OPEN" }),
+        stderr: "",
+      }),
+    ],
+    [
+      "a missing issue",
+      async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "GraphQL: Could not resolve to an Issue with the number of 9. (repository.issue)",
+        code: 1,
+      }),
+    ],
+    ["null JSON", async () => ({ ok: true, stdout: "null", stderr: "" })],
+  ];
+  it.each(notFoundCases)("returns not_found when reading a GitHub Spec sees %s", async (_name, gh) => {
+    const { cwd, call } = setup(gh);
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("spec.read", { cwd, id: "9" })).toMatchObject({ ok: false, code: "not_found" });
+  });
+
+  const readFailureCases: [string, GhRunner][] = [
+    ["gh fails", async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 })],
+    ["gh returns invalid JSON", async () => ({ ok: true, stdout: "not json", stderr: "" })],
+  ];
+  it.each(readFailureCases)("fails to read a GitHub Spec when %s", async (_name, gh) => {
+    const { cwd, call } = setup(gh);
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("spec.read", { cwd, id: "9" })).toMatchObject({ ok: false, code: "gh_failed" });
+  });
+
+  it("fails to read a GitHub Spec when the Project has no origin remote", async () => {
+    const { cwd, call } = setup(
+      async () => ({ ok: true, stdout: "{}", stderr: "" }),
+      async () => undefined,
+    );
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("spec.read", { cwd, id: "42" })).toMatchObject({ ok: false, code: "tracker_unavailable" });
+  });
+
+  it("refuses a non-numeric GitHub Spec id without calling GitHub", async () => {
+    const ghCalls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      ghCalls.push(args);
+      return { ok: true, stdout: "[]", stderr: "" };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("spec.read", { cwd, id: "/etc/passwd" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await call("spec.read", { cwd, id: "https://github.com/acme/widgets/issues/42" })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(ghCalls).toEqual([]);
+  });
+
+  it("refuses a GitHub Spec id under a local tracker without calling GitHub", async () => {
+    const ghCalls: string[][] = [];
+    const originCalls: string[] = [];
+    const { cwd, call } = setup(
+      async (args) => {
+        ghCalls.push(args);
+        return { ok: true, stdout: "{}", stderr: "" };
+      },
+      async (dir) => {
+        originCalls.push(dir);
+        return "acme/widgets";
+      },
+    );
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Issues live in `.scratch/`.");
+    expect(await call("spec.read", { cwd, id: "42" })).toMatchObject({ ok: false, code: "not_found" });
+    expect(ghCalls).toEqual([]);
+    expect(originCalls).toEqual([]);
+  });
+
+  it("requires exactly one of path or id for spec.read", async () => {
+    const { cwd, call } = setup();
+    expect(await call("spec.read", { cwd })).toMatchObject({ ok: false, code: "bad_request" });
+    expect(await call("spec.read", { cwd, path: "a", id: "1" })).toMatchObject({ ok: false, code: "bad_request" });
   });
 
   it("refuses a path or Project outside the allowlisted roots", async () => {

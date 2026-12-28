@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Spec pane: the project's `.scratch/<feature>/spec.md` files; skills own spec, ticket and artifact
-  // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
+  // Spec pane: GitHub Spec issues (when the project uses the GitHub tracker) and `.scratch/<feature>/spec.md`;
+  // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type { SpecListResult, SpecReadResult, SpecSummary } from "@agent-deck/protocol";
   import { inDir } from "@web/paths.ts";
@@ -25,6 +25,10 @@
   let readSeq = 0;
 
   const bump = () => void (reload += 1);
+  const specKey = (spec: SpecSummary) => (spec.source === "github" ? `github:${spec.id}` : `scratch:${spec.path}`);
+  const specSubtitle = (spec: SpecSummary) => (spec.source === "github" ? `#${spec.id} · ${spec.status}` : spec.slug);
+  const specPath = (spec: SpecSummary) => (spec.source === "scratch" ? spec.path : undefined);
+  const specId = (spec: SpecSummary) => (spec.source === "github" ? spec.id : undefined);
 
   watch(
     () => [client, cwd, reload, visible],
@@ -44,7 +48,7 @@
         (r) => {
           if (seq !== listSeq) return;
           specs = r.specs;
-          if (!selected || !r.specs.some((s) => s.path === selected)) selected = r.specs[0]?.path;
+          if (!selected || !r.specs.some((s) => specKey(s) === selected)) selected = r.specs[0] ? specKey(r.specs[0]) : undefined;
         },
         (e: Error) => {
           if (seq !== listSeq) return;
@@ -57,11 +61,17 @@
   watch(
     () => [client, cwd, selected, reload, visible],
     () => {
-      if (!visible || !cwd || !selected || !specs?.some((s) => s.path === selected)) return;
+      if (!visible || !cwd || !selected) return;
+      const spec = specs?.find((s) => specKey(s) === selected);
+      if (!spec) return;
       const seq = ++readSeq;
       reading = true;
       readError = "";
-      client.request<SpecReadResult>({ type: "spec.read", cwd, path: selected }).then(
+      const req =
+        spec.source === "github"
+          ? { type: "spec.read" as const, cwd, id: spec.id }
+          : { type: "spec.read" as const, cwd, path: spec.path };
+      client.request<SpecReadResult>(req).then(
         (r) => {
           if (seq !== readSeq) return;
           reading = false;
@@ -104,17 +114,20 @@
       {:else if specs.length === 0}
         <p class="p-2 text-muted-foreground text-xs">{t("app.work.spec.empty")}</p>
       {:else}
-        {#each specs as spec (spec.path)}
+        {#each specs as spec (specKey(spec))}
           <button
             type="button"
-            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${selected === spec.path ? "bg-muted" : "hover:bg-muted/50"}`}
-            aria-pressed={selected === spec.path}
-            onclick={() => (selected = spec.path)}
+            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${selected === specKey(spec) ? "bg-muted" : "hover:bg-muted/50"}`}
+            aria-pressed={selected === specKey(spec)}
+            onclick={() => (selected = specKey(spec))}
             data-testid="spec-row"
-            data-spec-path={spec.path}
+            data-spec-key={specKey(spec)}
+            data-spec-source={spec.source}
+            data-spec-path={specPath(spec)}
+            data-spec-id={specId(spec)}
           >
             <span class="max-w-full truncate text-sm">{spec.title}</span>
-            <span class="max-w-full truncate text-muted-foreground text-xs">{spec.slug}</span>
+            <span class="max-w-full truncate text-muted-foreground text-xs">{specSubtitle(spec)}</span>
           </button>
         {/each}
       {/if}
