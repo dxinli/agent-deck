@@ -28,6 +28,7 @@ const fakeTui = (calls: string[]) =>
     detachAll: () => {},
     terminal: () => undefined,
     list: () => [],
+    dismissedConversationIds: () => new Set(),
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
     context: async () => ({}),

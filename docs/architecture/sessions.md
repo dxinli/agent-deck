@@ -2,7 +2,7 @@
 
 一个 **Session** 是一个 CLI 在一个工作目录里的一次对话。只有两种：
 - **TUI Session**：由 Daemon 在 tmux 里运行、浏览器能驱动；有记录（`tui-sessions.json`）。
-- **External terminal conversation**：没有 TUI 记录、只有 Transcript 的只读条目（用户自己在终端里跑的 CLI 也算）。
+- **External terminal conversation**：没有 TUI 记录、只有 Transcript 的只读条目（用户自己在终端里跑的 CLI 也算）；Delete 隐藏会话直到 CLI 自己清理 transcript（ADR-0034）。
 
 TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没有 SDK 会话、没有 handoff。
 
@@ -13,6 +13,8 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - `id`（Session ID）、`cli`（`claude` | `codex` | `pi`，创建时固定）、`cliSessionId`（CLI 自己的会话 id，`/clear`、`/new`、`/fork`、`/resume` 可能改变它）、`previousCliSessionIds`（同一 TUI Session 在进程内切换前用过的 CLI 会话 id，随记录持久化；旧 transcript 保留在磁盘，但不作为 External 行列出）、`cwd`
 - `state`：`running` | `needs_input` | `idle` | `exited`；`attached` 是单独的徽标（有浏览器连着）
 - `userTitle`（用户改的标题）、`hookToken`、`exit` 信息
+
+另有 Delete 的 dismissed conversation id 集合（`<stateDir>/dismissed-conversations.json`，ADR-0034）：它只记录被隐藏的 CLI conversation id 及对应 CLI/cwd，用于从 `session.list` 过滤并拒绝 Resume；不是 Session 状态字段。
 
 **tmux 名是推导出来的**：`adeck_<sessionId>`，不在记录里存第二遍。terminal-id 的命名空间见 `packages/protocol/src/tui.ts`。
 
@@ -53,13 +55,13 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 
 - **标题**：Claude 用 `custom-title` > `ai-title` > 旧 `summary` > 第一句用户 prompt > 文件夹名；Codex 用 `$CODEX_HOME/session_index.jsonl` 的 `thread_name`，退回第一句 prompt / 文件夹名；Pi 类似（第一条用户消息）。`last-prompt` 从不作标题。
 - **规范化为 Part**：`assistant_text`、`tool_call`、`permission_request` 等；`tool_call` 与 `tool_result` 按 `toolUseId` 合成 Tool card；subagent 在同一条 transcript 里渲染成 Subagent run 卡。
-- **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出；已被某个 TUI Session 记录为当前或 `previousCliSessionIds` 的 CLI 会话不算 External（同一对话只出现在所属 TUI Session 行）。要接管时用 **Continue in TUI**：若没有 CLI 占着这个对话就收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。已退出 TUI 记录的 claim 释放只在**另一个**存活 CLI 持有其对话时发生：检查 `heldByAny` 时排除该记录自己的 pane pid 与受管 Pi 进程（`PI_UI_TUI_SESSION_ID`），刚 Close 的会话不会因自身进程短暂残留而被删记录、把对话变成 External 行。
-- **进程内会话切换**：`/clear`（Claude Code / Codex）、`/new`（Codex / Pi）、`/fork`、`/clone`、`/resume` 改变 `cliSessionId` 时（Pi 没有 `/clear`），旧 id 记入 `previousCliSessionIds`；旧 transcript 仍在磁盘（可在 CLI 内 `/resume`），但不会生成第二个 External 行，`otherOwner` / Continue in TUI 与 drift 都把它当作当前 TUI Session 的历史。Pi launch 命令同时导出 `PI_UI_CLI_SESSION_ID`（启动会话）与稳定的 `PI_UI_TUI_SESSION_ID`（TUI Session id）；holder 探测按记录当前的 `cliSessionId` 解析，旧进程没有稳定标记时按 pane pid 关联，reconcile 把启动会话标记归入 `previousCliSessionIds`。reconcile 还会按 transcript 的创建时间（初次对话）与切换边界（旧 transcript 最后写入 ≈ 新对话开始）回填旧记录缺失的 `previousCliSessionIds`，避免历史会话以只读 External 行的形式残留在列表里。
+- **External terminal conversation**：没有 TUI 记录但有 transcript 的会话，只读列出；已被某个 TUI Session 记录为当前或 `previousCliSessionIds` 的 CLI 会话不算 External（同一对话只出现在所属 TUI Session 行）。被外部 CLI 持有时只读；没有 CLI 占着它时用 **Resume** 收编成 TUI Session（Claude 看 holders 文件；Codex 看 writer lock；Pi 在 Linux 上用 `/proc` 探测，不确定时 fail closed）。Delete 对 TUI 与 exited 外部会话都生效：TUI 先关闭/移除记录，再把 CLI conversation id 写入 dismissed 集合；列表隐藏且 `resumeSessionId` 被拒（`session_deleted`），transcript 保持只读。被外部终端持有期间仍只读（不提供 Resume/Delete）；外部 CLI 自身清理 transcript 后，后台 housekeeping（默认 5 分钟）移除对应 dismissed 记录，exited TUI 记录 transcript 已不存在时也按空行规则移除。已退出 TUI 记录的 claim 释放只在**另一个**存活 CLI 持有其对话时发生：检查 `heldByAny` 时排除该记录自己的 pane pid 与受管 Pi 进程（`PI_UI_TUI_SESSION_ID`），刚 Close 的会话不会因自身进程短暂残留而被删记录、把对话变成 External 行。
+- **进程内会话切换**：`/clear`（Claude Code / Codex）、`/new`（Codex / Pi）、`/fork`、`/clone`、`/resume` 改变 `cliSessionId` 时（Pi 没有 `/clear`），旧 id 记入 `previousCliSessionIds`；旧 transcript 仍在磁盘（可在 CLI 内 `/resume`），但不会生成第二个 External 行，`otherOwner` / Resume 与 drift 都把它当作当前 TUI Session 的历史。Pi launch 命令同时导出 `PI_UI_CLI_SESSION_ID`（启动会话）与稳定的 `PI_UI_TUI_SESSION_ID`（TUI Session id）；holder 探测按记录当前的 `cliSessionId` 解析，旧进程没有稳定标记时按 pane pid 关联，reconcile 把启动会话标记归入 `previousCliSessionIds`。reconcile 还会按 transcript 的创建时间（初次对话）与切换边界（旧 transcript 最后写入 ≈ 新对话开始）回填旧记录缺失的 `previousCliSessionIds`，避免历史会话以只读 External 行的形式残留在列表里。
 - **Turn navigator**：Transcript mode 右侧的纵向导航条；每个顶层人类 `user_text`（Turn 起点）一个刻度，排除 `parentId` 的 subagent、系统/harness 注入和 slash command（`user_text.command: true`），纯图片提问保留。悬停/聚焦显示提问摘要 + 该 Turn 第一条顶层 `assistant_text` 摘要（≤160/≤240 字符预览）；点击在 Transcript 时间线定位（已加载用 `VirtualTimeline` reveal + 短暂高亮；未加载先加载锚点页）。键盘用 roving tabindex、方向键/Home/End、Enter/Space、Esc。刻度少时在右侧轨道垂直居中，内容超出时仍可滚动；导航条与 Transcript 滚动区都隐藏滚动条（保留滚动）。`md` 以下（手机）不显示右侧刻度条：右下角带数量的浮动按钮打开底部抽屉列表（提问 + 回答摘要，打开时定位到当前 Turn），点按一行跳转并关闭。
 - **全量提问索引**：reader 的 `PromptIndex` 与 `PartWindow` 吃同一串 `Part`，在现有扫描/append 中同步构建并随 reader Entry 共用 16 项 LRU；`tui.transcriptPrompts` 用前缀游标返回 `reset` 全量或 `updated`（末条可能变化的回答摘要）+ `added` 增量，`transcriptId`/`branchKey`/`epoch` 变化时重置。
 - **锚点分页**：`tui.transcript` 支持 `anchor`（从锚点所在页开始）与 `after`（不透明 `newer` 游标向前翻页），回复带 `newer`；reader 优先用锚点记录的文件字节偏移做范围转换（O(page)），Claude 分支、Pi 非当前分支、Codex 压缩 rollout 等非常规形态回退一次全量扫描。detached 窗口期间 `transcript.changed` 只刷新导航条索引，`Jump to latest` 回到最新页并恢复实时跟随。
 - **用户提示词清理**：在 CLI 归一化层剥离系统注入块（Pi 的 `<skill>`，Claude 的 `<system-reminder>`/`<skill>`，Codex 的 harness 消息等）；Transcript 气泡与 Turn navigator 只显示用户正文，无正文且无图片的纯注入消息不产生 `user_text`。Transcript 顶部不再显示聚合图片预览条，图片只在各自消息气泡中显示。
-- 外部会话的 transcript 永不写入；TUI 的删除只杀 tmux，不动 transcript。
+- 外部会话的 transcript 永不写入；Delete（TUI 或外部）只隐藏列表/移除 daemon 记录与 tmux，不动 transcript；Daemon housekeeping 定时检查各 CLI transcript 是否已被 CLI 自己清理，清理 dismissed 条目与空 exited 记录。
 
 ## Hooks（尽力而为的旁路）
 

@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { type AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -68,6 +68,7 @@ const fake = () => {
     },
     list: () => [row as unknown as TuiSessionRow, exitedRow() as unknown as TuiSessionRow],
     conversationIds: () => new Set(),
+    dismissedConversationIds: () => new Set(),
     hook: () => "ok",
     transcript: async () => ({ parts: [] }),
     prompts: async () => ({ epoch: "", reset: true, prompts: [] }),
@@ -369,11 +370,20 @@ describe("external Codex conversations through the daemon (GH-55)", () => {
     });
     expect(ctxReply?.result).not.toHaveProperty("parts");
     expect((await ask(ws, { type: "tui.context", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
-    // External rows are read-only: no rename/delete/close/restart through the manager.
+    // External rows are read-only for rename/close/restart, but Delete hides the conversation from the list (ADR-0034):
+    // the transcript stays untouched and it cannot be resumed afterwards.
     expect((await ask(ws, { type: "tui.rename", sessionId: EXT, name: "nope" })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
-    expect((await ask(ws, { type: "tui.delete", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     expect((await ask(ws, { type: "tui.close", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
     expect((await ask(ws, { type: "tui.restart", sessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_not_found" });
+    const file = join(day, `rollout-2026-12-18T00-00-00-${EXT}.jsonl`);
+    const before = readFileSync(file, "utf8");
+    expect((await ask(ws, { type: "tui.delete", sessionId: EXT })).find((m) => m.type === "reply")).toBeTruthy();
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    const afterDelete = await ask(ws, { type: "session.list" });
+    const afterRows = (afterDelete.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[] } }).result.sessions;
+    expect(afterRows.some((s) => s.id === EXT)).toBe(false);
+    expect((await ask(ws, { type: "tui.create", name: "deleted", cwd: EXT_CWD, cli: "codex", resumeSessionId: EXT })).find((m) => m.type === "error")).toMatchObject({ code: "session_deleted" });
     ws.close();
   });
 });

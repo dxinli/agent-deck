@@ -2,7 +2,8 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import ConfirmDialog from "./session-actions-confirm-dialog.svelte";
 
-  // TUI-only: its delete kills tmux and removes its record; the Claude Code transcript is kept (C5).
+  // Unified Delete: a TUI Session is closed/killed and its record removed; an external conversation is hidden. Both are
+  // gone from the list for good and cannot be resumed here; the CLI transcript is kept (C5, ADR-0034).
   let { title, onConfirm, onCancel }: { title?: string; /** Kept accepted for callers still passing it; every session is a TUI Session. */ tui?: boolean; onConfirm: () => void; onCancel: () => void } = $props();
 </script>
 

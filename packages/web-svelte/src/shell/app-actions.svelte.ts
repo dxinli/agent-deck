@@ -86,11 +86,13 @@ export function createActions(app: App): ActionsSlice {
         ? t("tui.resumeMissing")
         : e.code === "session_owned"
           ? t("tui.resumeBusy")
-          : e.code === "busy"
-            ? t("sidebar.action.handoffBusy")
-            : e.message;
+          : e.code === "session_deleted"
+            ? t("tui.resumeDeleted")
+            : e.code === "busy"
+              ? t("sidebar.action.handoffBusy")
+              : e.message;
 
-  /** Continue in TUI: adopt this external conversation into a TUI Session, then open it and close its read-only tab. */
+  /** Resume (an exited external conversation): adopt it into a TUI Session, then open it and close its read-only tab. */
   async function continueInTui(sessionId: string): Promise<void> {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((x) => x.id === sessionId);
@@ -222,11 +224,10 @@ export function createActions(app: App): ActionsSlice {
         return;
       }
       if (act === "delete") {
-        if (row?.external) return;
         deleting = sessionId;
         return;
       }
-      if (act === "restart") return void restartTui(sessionId);
+      if (act === "restart") return void (row?.external ? continueInTui(sessionId) : restartTui(sessionId));
       if (act === "close")
         return void client()
           .request({ type: "tui.close", sessionId })
@@ -234,7 +235,6 @@ export function createActions(app: App): ActionsSlice {
             () => setToast(t("tui.closed")),
             (e: Error) => e.message !== "disconnected" && setError(e.message),
           );
-      if (act === "open-tui") return void continueInTui(sessionId);
       if (act === "copy-id") return app.ui.copyText(sessionId, "session ID");
     };
   }

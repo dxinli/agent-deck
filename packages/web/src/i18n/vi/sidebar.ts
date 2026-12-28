@@ -3,7 +3,6 @@ import type { Messages } from "../../i18n.ts";
 export default {
   // session-actions.tsx
   "sidebar.action.rename": "Đổi tên",
-  "sidebar.action.openTui": "Tiếp tục trong TUI",
   "sidebar.action.unarchive": "Bỏ lưu trữ",
   "sidebar.action.archive": "Lưu trữ",
   "sidebar.action.copySessionId": "Sao chép ID phiên",
@@ -22,7 +21,6 @@ export default {
   "sidebar.action.continueInSdk": "Tiếp tục trong SDK",
   "sidebar.action.continueInSdkRunning": "Hãy đóng phiên trước",
   "sidebar.action.continueInSdkExternalRunning": "Hãy thoát terminal trước",
-  "sidebar.action.openTuiBusy": "Hãy dừng lượt trước",
   "sidebar.action.handoffBusy": "Một thao tác khác trên phiên này đang chạy; hãy thử lại.",
   "sidebar.action.handoffNotExited": "Hãy đóng phiên trước khi tiếp tục trong SDK.",
   "sidebar.action.handoffTerminalRunning": "Cuộc trò chuyện đang chạy trong terminal hoặc CLI khác; hãy thoát nó trước.",
@@ -32,9 +30,9 @@ export default {
   "sidebar.actions": "Thao tác",
   "sidebar.sessionTitle": "Tiêu đề phiên",
   "sidebar.deleteSession.title": "Xóa phiên?",
-  "sidebar.deleteSession.body": "“{title}” và bản ghi hội thoại bị xóa vĩnh viễn. CLI trong terminal cũng mất phiên này.",
-  "sidebar.deleteSession.tuiTitle": "Gỡ phiên terminal?",
-  "sidebar.deleteSession.tuiBody": "“{title}” và phiên tmux bị xóa vĩnh viễn. Bản ghi hội thoại Claude Code được giữ lại.",
+  "sidebar.deleteSession.body": "“{title}” bị ẩn khỏi danh sách phiên vĩnh viễn và không thể tiếp tục tại đây. Bản ghi hội thoại của CLI được giữ lại để CLI quản lý.",
+  "sidebar.deleteSession.tuiTitle": "Xóa phiên?",
+  "sidebar.deleteSession.tuiBody": "“{title}” bị ẩn khỏi danh sách phiên vĩnh viễn và không thể tiếp tục tại đây. Bản ghi hội thoại của CLI được giữ lại để CLI quản lý.",
   "sidebar.delete": "Xóa",
   "sidebar.cancel": "Hủy",
   "sidebar.days": { other: "{count} ngày" },

@@ -183,20 +183,24 @@ describe("project and worktree pickers", () => {
       onCwd,
     });
     await act(async () => openSelect(byTestId("worktree-chip")!));
+    expect(byTestId("new-worktree-item")).toBeNull();
     const opt = [...document.querySelectorAll<HTMLElement>('[data-testid="worktree-option"]')].find((x) => x.dataset.worktree === "/p/a-wt")!;
     await act(async () => pickItem(opt));
     expect(onCwd).toHaveBeenCalledWith("/p/a-wt");
   });
 
-  it("Create worktree opens an inline branch field; Create sends the normalized branch and derives the folder like the modal", async () => {
-    const onNewWorktree = vi.fn();
+  it("the worktree toggle opens an inline branch field; Start sends the normalized branch and derives the folder like the modal", async () => {
+    const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feature-login-form");
+    const onStart = vi.fn(async () => {});
     const { byTestId } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
       onNewWorktree,
+      onStart,
     });
-    await act(async () => openSelect(byTestId("worktree-chip")!));
-    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    await act(async () => byTestId("new-worktree-toggle")!.click());
     const input = byTestId("new-worktree-name") as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("");
     await act(async () => {
       input.value = "Feature / Login Form";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -204,17 +208,39 @@ describe("project and worktree pickers", () => {
     const preview = byTestId("new-worktree-name-preview")!.textContent;
     expect(preview).toContain("feature-login-form");
     expect(preview).toContain("feature/login-form");
-    await act(async () => byTestId("new-worktree-name-create")!.click());
+    await key(input, { key: "Enter" });
+    expect(byTestId("new-worktree-name")).toBeNull();
+    expect(byTestId("worktree-chip")?.textContent).toContain("feature/login-form");
+    expect(onNewWorktree).not.toHaveBeenCalled();
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
     await settle();
-    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feature/login-form");
+    expect(onNewWorktree).toHaveBeenCalledExactlyOnceWith("/p/a", "feature/login-form");
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a/.claude/worktrees/feature-login-form", { cli: "claude" });
   });
 
-  it("Create selects the new worktree without starting, keeping the typed name and picked CLI for Start", async () => {
+  it("Start with no branch typed creates the default-named worktree implicitly", async () => {
+    const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/random-name");
+    const onStart = vi.fn(async () => {});
+    const { byTestId } = await render({
+      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
+      draftTitle: "Fix Login Bug",
+      onNewWorktree,
+      onStart,
+    });
+    await act(async () => byTestId("new-worktree-toggle")!.click());
+    expect((byTestId("new-worktree-name") as HTMLInputElement).value).toBe("");
+    expect(byTestId("new-worktree-name-preview")?.textContent).toContain("random");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onNewWorktree).toHaveBeenCalledExactlyOnceWith("/p/a", undefined);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a/.claude/worktrees/random-name", { name: "Fix Login Bug", cli: "claude" });
+  });
+
+  it("Start creates the worktree implicitly, keeping the typed name and picked CLI", async () => {
     const onStart = vi.fn(async () => {});
     const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feat-x");
-    const worktrees = { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] };
-    const { byTestId, rerender } = await render({
-      worktrees: worktrees as never,
+    const { byTestId } = await render({
+      worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
       draftTitle: "Sprint notes",
       onNewWorktree,
       onStart,
@@ -222,28 +248,15 @@ describe("project and worktree pickers", () => {
     await act(async () => openSelect(byTestId("tui-launch-cli")!));
     await act(async () => pickItem(byTestId("tui-launch-cli-pi")!));
     expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
-    await act(async () => openSelect(byTestId("worktree-chip")!));
-    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    await act(async () => byTestId("new-worktree-toggle")!.click());
     const input = byTestId("new-worktree-name") as HTMLInputElement;
     await act(async () => {
       input.value = "feat/x";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => byTestId("new-worktree-name-create")!.click());
-    await settle();
-    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
-    expect(onStart).not.toHaveBeenCalled();
-    expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
-    expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
-
-    await rerender({
-      cwd: "/p/a/.claude/worktrees/feat-x",
-      worktrees: { "/p/a": [...worktrees["/p/a"], { path: "/p/a/.claude/worktrees/feat-x", main: false, branch: "feat/x" }] } as never,
-    });
-    expect(byTestId("tui-launch-cli")!.textContent).toContain("Pi");
-    expect(byTestId("tui-launch-title")?.textContent).toBe("Sprint notes");
     await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
     await settle();
+    expect(onNewWorktree).toHaveBeenCalledExactlyOnceWith("/p/a", "feat/x");
     expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a/.claude/worktrees/feat-x", { name: "Sprint notes", cli: "pi" });
   });
 
@@ -255,46 +268,86 @@ describe("project and worktree pickers", () => {
       onNewWorktree,
       onStart,
     });
-    await act(async () => openSelect(byTestId("worktree-chip")!));
-    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    await act(async () => byTestId("new-worktree-toggle")!.click());
     const input = byTestId("new-worktree-name") as HTMLInputElement;
     await act(async () => {
       input.value = "feat/x";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => byTestId("new-worktree-name-create")!.click());
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
     await settle();
-    expect(onNewWorktree).toHaveBeenCalled();
+    expect(onNewWorktree).toHaveBeenCalledWith("/p/a", "feat/x");
     expect(onStart).not.toHaveBeenCalled();
   });
 
-  it("the name field pre-fills from the new-session tab title", async () => {
+  it("Escape closes the branch field and keeps the selected worktree", async () => {
+    const onStart = vi.fn(async () => {});
+    const onNewWorktree = vi.fn();
     const { byTestId } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }] } as never,
       draftTitle: "Fix Login Bug",
-      onNewWorktree: () => {},
+      onNewWorktree,
+      onStart,
     });
+    await act(async () => byTestId("new-worktree-toggle")!.click());
+    const input = byTestId("new-worktree-name") as HTMLInputElement;
+    expect(input.value).toBe("");
+    await act(async () => {
+      input.value = "feat/x";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(input, { key: "Escape" });
+    expect(byTestId("new-worktree-name")).toBeNull();
+    expect(byTestId("worktree-chip")?.textContent).toContain("Primary worktree");
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onNewWorktree).not.toHaveBeenCalled();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a", { name: "Fix Login Bug", cli: "claude" });
+  });
+
+  it("picking an existing worktree clears a pending new worktree", async () => {
+    const onCwd = vi.fn();
+    const onNewWorktree = vi.fn();
+    const onStart = vi.fn(async () => {});
+    const worktrees = { "/p/a": [{ path: "/p/a", main: true, branch: "main" }, { path: "/p/a-wt", main: false, branch: "worktree-feature" }] };
+    const { byTestId, rerender } = await render({ worktrees: worktrees as never, onCwd, onNewWorktree, onStart });
+    await act(async () => byTestId("new-worktree-toggle")!.click());
+    const input = byTestId("new-worktree-name") as HTMLInputElement;
+    await act(async () => {
+      input.value = "feat/x";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await key(input, { key: "Enter" });
+    expect(byTestId("worktree-chip")?.textContent).toContain("feat/x");
     await act(async () => openSelect(byTestId("worktree-chip")!));
-    await act(async () => pickItem(byTestId("new-worktree-item")!));
-    expect((byTestId("new-worktree-name") as HTMLInputElement).value).toBe("fix-login-bug");
+    const opt = [...document.querySelectorAll<HTMLElement>('[data-testid="worktree-option"]')].find((x) => x.dataset.worktree === "/p/a-wt")!;
+    await act(async () => pickItem(opt));
+    expect(onCwd).toHaveBeenCalledWith("/p/a-wt");
+    await rerender({ cwd: "/p/a-wt", worktrees: worktrees as never });
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
+    await settle();
+    expect(onNewWorktree).not.toHaveBeenCalled();
+    expect(onStart).toHaveBeenCalledExactlyOnceWith("/p/a-wt", { cli: "claude" });
   });
 
   it("a taken branch shows an inline error and creates nothing", async () => {
     const onNewWorktree = vi.fn();
+    const onStart = vi.fn(async () => {});
     const { byTestId, el } = await render({
       worktrees: { "/p/a": [{ path: "/p/a", main: true, branch: "main" }, { path: "/p/a/.claude/worktrees/fix", main: false, branch: "fix" }] } as never,
       onNewWorktree,
+      onStart,
     });
-    await act(async () => openSelect(byTestId("worktree-chip")!));
-    await act(async () => pickItem(byTestId("new-worktree-item")!));
+    await act(async () => byTestId("new-worktree-toggle")!.click());
     const input = byTestId("new-worktree-name") as HTMLInputElement;
     await act(async () => {
       input.value = "fix";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => byTestId("new-worktree-name-create")!.click());
+    await act(async () => (byTestId("tui-launch-start") as HTMLButtonElement).click());
     await settle();
     expect(onNewWorktree).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
     expect(el.querySelector('[data-testid="new-worktree-name-error"]')?.textContent).toContain("checked out in worktree fix");
   });
 

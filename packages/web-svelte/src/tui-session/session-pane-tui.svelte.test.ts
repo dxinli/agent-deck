@@ -1568,7 +1568,7 @@ describe("A5 exited sessions never attach", () => {
     expect(onAction).toHaveBeenCalledWith("restart");
   });
 
-  it("no Resume bar while running; an external row gets Continue in TUI instead", async () => {
+  it("no Resume bar while running; an external row gets Resume instead", async () => {
     await render(fakeClient(), "connected", true, { state: "running" });
     await flush();
     expect(el.querySelector('[data-testid="tui-closed-bar"]')).toBeFalsy();
@@ -1579,23 +1579,23 @@ describe("A5 exited sessions never attach", () => {
     expect(el.querySelector('[data-testid="tui-external-exited"]')).toBeTruthy();
   });
 
-  it("an external conversation whose terminal exited offers Continue in TUI instead of the running notice", async () => {
+  it("an external conversation whose terminal exited offers Resume instead of the running notice", async () => {
     const onAction = vi.fn();
     const c = fakeClient();
     await render(c, "connected", true, { state: "exited" }, { s: { ...session, external: true }, onHeaderAction: onAction });
     await flush();
     expect(el.querySelector('[data-testid="tui-external-notice"]')).toBeFalsy();
     const bar = el.querySelector<HTMLElement>('[data-testid="tui-external-exited"]')!;
-    expect(bar.textContent).toContain("has exited");
+    expect(bar.textContent).toContain("Resume");
     const button = bar.querySelector<HTMLButtonElement>('[data-testid="tui-continue"]')!;
-    expect(button.textContent).toContain("Continue in TUI");
+    expect(button.textContent).toContain("Resume");
     button.click();
     await settle();
-    expect(onAction).toHaveBeenCalledWith("open-tui");
+    expect(onAction).toHaveBeenCalledWith("restart");
     expect(c.sent().some((m) => m.type === "tui.create")).toBe(false);
   });
 
-  it("an exited external conversation whose CLI lacks continueInTui is shown read-only without a Continue button", async () => {
+  it("an exited external conversation whose CLI lacks continueInTui is shown read-only without a Resume button", async () => {
     const caps = { ...session.capabilities, continueInTui: { supported: false, reason: "no holder probe" } };
     await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true, cli: "pi", capabilities: caps } });
     await flush();
@@ -1604,7 +1604,7 @@ describe("A5 exited sessions never attach", () => {
     expect(el.querySelector('[data-testid="tui-external-readonly-notice"]')?.textContent).toContain("read-only");
   });
 
-  it("an exited external Pi conversation whose holder probe is available offers Continue in TUI", async () => {
+  it("an exited external Pi conversation whose holder probe is available offers Resume", async () => {
     const onAction = vi.fn();
     const caps = { ...session.capabilities, continueInTui: { supported: true } };
     await render(fakeClient(), "connected", true, { state: "exited" }, { s: { ...session, external: true, cli: "pi", capabilities: caps }, onHeaderAction: onAction });
@@ -1614,7 +1614,7 @@ describe("A5 exited sessions never attach", () => {
     expect(bar).toBeTruthy();
     bar.querySelector<HTMLButtonElement>('[data-testid="tui-continue"]')!.click();
     await settle();
-    expect(onAction).toHaveBeenCalledWith("open-tui");
+    expect(onAction).toHaveBeenCalledWith("restart");
   });
 
   it("a live external Pi conversation (held state) shows the read-only terminal notice without Continue", async () => {

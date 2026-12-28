@@ -101,7 +101,7 @@ TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External 
 
 1. TUI Session 生命周期：开会话、在终端里输入、看状态、重启/关闭，daemon 重启与浏览器重连后恢复。
 2. TUI 旁路：只读 Transcript 面板和 Permission Card 跟 Claude CLI 保持同步。
-3. External terminal conversation：只读列出、能打开 Transcript，没有 CLI 占用时 "Continue in TUI" 收编。
+3. External terminal conversation：只读列出、能打开 Transcript，没有 CLI 占用时 Resume 收编；Delete 隐藏会话且不可恢复。
 4. Changes：看 diff、commit、rollback。
 5. Git：切分支、stash、解冲突、graph 操作。
 6. Worktree：创建、打开、删除。

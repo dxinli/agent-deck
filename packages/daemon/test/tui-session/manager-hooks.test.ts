@@ -97,6 +97,7 @@ const payload = (kind: string, extra: Record<string, unknown> = {}) => ({ hook_e
 
 /** One user JSONL record of a transcript fixture. */
 const userText = (uuid: string, text: string) => JSON.stringify({ type: "user", uuid, message: { role: "user", content: text } });
+const userTextAt = (uuid: string, text: string, cwd = REAL) => JSON.stringify({ type: "user", uuid, cwd, message: { role: "user", content: text } });
 const readJsonl = async (ref: { file: string }) =>
   readFileSync(ref.file, "utf8")
     .split("\n")
@@ -651,6 +652,64 @@ describe("delete", () => {
     expect(s.mgr.list()[0]!.state).toBe("idle");
     expect(await s.mgr.delete(id)).toBeUndefined();
     expect(await s.mgr.delete(id)).toMatchObject({ code: "session_not_found" });
+  });
+
+  it("hides the deleted TUI conversation from adoption and drops the dismissal once the CLI cleans the transcript", async () => {
+    const s = setup({ housekeepingMs: 20 });
+    const { id } = await created(s);
+    const own = String(s.row()["cliSessionId"]);
+    const transcript = writeTranscript(s.dir, own, [userTextAt("u1", "KEEP ME")]);
+    const before = readFileSync(transcript, "utf8");
+    expect(await s.mgr.delete(id)).toBeUndefined();
+    expect(s.mgr.dismissedConversationIds().has(own)).toBe(true);
+    expect(readFileSync(transcript, "utf8")).toBe(before);
+    expect(await s.mgr.create({ cwd: REAL, name: "back", resumeSessionId: own })).toMatchObject({ code: "session_deleted" });
+    expect(await s.mgr.transcript(own, {}, REAL)).toMatchObject({ code: "session_not_found" });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.mgr.dismissedConversationIds().has(own)).toBe(true);
+    // The CLI's own cleanup removes the transcript: the daemon's periodic check drops the stale dismissal.
+    rmSync(transcript);
+    await vi.waitFor(() => expect(s.mgr.dismissedConversationIds().has(own)).toBe(false));
+  });
+
+  it("hides an external conversation on Delete, refuses adoption, and drops the dismissal once the CLI cleans the transcript", async () => {
+    const s = setup({ housekeepingMs: 20 });
+    const ext = "eeeeeeee-1111-2222-3333-444444444444";
+    const transcript = writeTranscript(s.dir, ext, [userTextAt("u1", "external prompt")]);
+    const before = readFileSync(transcript, "utf8");
+    expect(await s.mgr.delete(ext)).toBeUndefined();
+    expect(s.mgr.dismissedConversationIds().has(ext)).toBe(true);
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: ext });
+    expect(readFileSync(transcript, "utf8")).toBe(before);
+    expect(await s.mgr.create({ cwd: REAL, name: "adopt", resumeSessionId: ext })).toMatchObject({ code: "session_deleted" });
+    expect(await s.mgr.transcript(ext, {}, REAL)).toMatchObject({ code: "session_not_found" });
+    rmSync(transcript);
+    await vi.waitFor(() => expect(s.mgr.dismissedConversationIds().has(ext)).toBe(false));
+  });
+
+  it("housekeeping drops an exited TUI record once the CLI removes its transcript", async () => {
+    const s = setup({ housekeepingMs: 20 });
+    const { id } = await created(s);
+    const own = String(s.row()["cliSessionId"]);
+    const transcript = writeTranscript(s.dir, own, [userTextAt("u1", "conversation")]);
+    await s.mgr.closeSession(id);
+    expect(s.mgr.list().find((r) => r.id === id)?.state).toBe("exited");
+    rmSync(transcript);
+    await vi.waitFor(() => expect(s.mgr.list().some((r) => r.id === id)).toBe(false));
+    expect(s.broadcasts).toContainEqual({ type: "sessions.changed", deleted: id });
+  });
+
+  it("persists dismissed conversations across a manager restart until the CLI removes the transcript", async () => {
+    const s = setup({ housekeepingMs: 20 });
+    const ext = "dddddddd-1111-2222-3333-444444444444";
+    const transcript = writeTranscript(s.dir, ext, [userTextAt("u1", "external prompt")]);
+    expect(await s.mgr.delete(ext)).toBeUndefined();
+    s.mgr.close();
+    const later = setup({ stateDir: s.dir, housekeepingMs: 20 });
+    await later.mgr.start();
+    expect(later.mgr.dismissedConversationIds().has(ext)).toBe(true);
+    rmSync(transcript);
+    await vi.waitFor(() => expect(later.mgr.dismissedConversationIds().has(ext)).toBe(false));
   });
 
   it("a failed tmux kill keeps a live session: still attachable, still polled, settings kept (review MUST-FIX 1)", async () => {

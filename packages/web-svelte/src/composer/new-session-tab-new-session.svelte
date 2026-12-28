@@ -10,7 +10,7 @@
   import type { Key } from "@web/i18n.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { Button } from "@/components/ui/button";
-  import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+  import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
   import SideBadge from "@/components/app/sides.svelte";
   import ProjectAvatar from "../chrome/tabs-bar-project-avatar.svelte";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
@@ -62,6 +62,7 @@
 
   const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
+  // The Select value while a new worktree is pending (never an item: the menu lists existing worktrees only).
   const NEW_WT = "\0worktree";
   const creating = $derived(worktreeJob && !worktreeJob.error);
 
@@ -90,58 +91,63 @@
   let wtName = $state("");
   let wtInput = $state<HTMLInputElement | null>(null);
   let wtError = $state<string | undefined>();
+  // null: run in the selected worktree; string: run in a new worktree, empty when the daemon picks the default name.
+  let newWt = $state<string | null>(null);
+  let wtBefore: string | null = null;
+  let wtDone = false;
   let wtSubmitted = false;
   let seenJobError = $state<string | undefined>();
   const wtBranch = $derived(normalizeBranchName(wtName));
-  const wtProblem = $derived(wtBranch ? branchNameError(wtBranch) : undefined);
+  const wtTarget = $derived(namingWt ? wtBranch : (newWt ?? ""));
+  const showingNewWt = $derived(namingWt || newWt !== null);
+  const wtProblem = $derived(wtTarget ? branchNameError(wtTarget) : undefined);
   const wtPreview = $derived.by(() => {
     const random = t("app.main.worktreeRandomName");
-    return { folder: wtBranch ? branchFolder(wtBranch) : random, branch: wtBranch || random };
+    return { folder: wtTarget ? branchFolder(wtTarget) : random, branch: wtTarget || random };
   });
   async function openNameWorktree() {
-    namingWt = true;
-    // The draft title through the Name rule, cut to the 64-character folder limit when it is longer.
-    wtName = normalizeBranchName(normalizeBranchName(draftTitle ?? "").slice(0, 64));
-    wtError = undefined;
+    if (!namingWt) {
+      wtBefore = newWt;
+      wtName = newWt ?? "";
+      wtError = undefined;
+      wtDone = false;
+      namingWt = true;
+    }
     await tick();
     wtInput?.focus();
     wtInput?.select();
   }
-  function cancelNameWorktree() {
+  function finishNameWorktree(raw: string, cancel = false) {
+    if (!namingWt || wtDone) return;
+    wtDone = true;
     namingWt = false;
-    wtName = "";
+    if (cancel) {
+      newWt = wtBefore;
+      wtName = "";
+      wtError = undefined;
+      return;
+    }
+    newWt = normalizeBranchName(raw);
     wtError = undefined;
   }
-  async function createNamedWorktree() {
-    if (creating) return;
-    const branch = wtBranch;
-    if (branch) {
-      const problem = wtProblem;
-      if (problem) {
-        wtError = problem;
-        return;
-      }
-      const folder = branchFolder(branch);
-      const taken = (worktrees[project] ?? []).find((w) => w.branch === branch || lastSegment(w.path) === folder);
-      if (taken) {
-        wtError = taken.branch === branch ? t("app.main.worktreeBranchCheckedOut", { branch, folder: lastSegment(taken.path) }) : t("app.main.worktreeNameTaken", { name: branch });
-        return;
-      }
-    }
-    wtSubmitted = true;
-    namingWt = false;
-    wtError = undefined;
-    // Creating the worktree only selects it: the user starts the Session explicitly with Start.
-    await onNewWorktree?.(project, branch || undefined);
+  function newWorktreeProblem(branch: string): string | undefined {
+    const problem = branchNameError(branch);
+    if (problem) return problem;
+    const folder = branchFolder(branch);
+    const taken = (worktrees[project] ?? []).find((w) => w.branch === branch || lastSegment(w.path) === folder);
+    if (!taken) return undefined;
+    return taken.branch === branch ? t("app.main.worktreeBranchCheckedOut", { branch, folder: lastSegment(taken.path) }) : t("app.main.worktreeNameTaken", { name: branch });
   }
   $effect(() => {
     const err = worktreeJob?.error;
     if (!err) return void (seenJobError = undefined);
-    if (!wtSubmitted || namingWt || err === seenJobError) return;
+    if (!wtSubmitted || err === seenJobError) return;
     seenJobError = err;
-    namingWt = true;
     wtError = err;
-    void tick().then(() => (wtInput?.focus(), wtInput?.select()));
+    if (!namingWt) {
+      namingWt = true;
+      void tick().then(() => (wtInput?.focus(), wtInput?.select()));
+    }
   });
   let lastWtCwd = untrack(() => cwd);
   $effect(() => {
@@ -149,8 +155,11 @@
     if (next === lastWtCwd) return;
     lastWtCwd = next;
     namingWt = false;
+    wtDone = false;
     wtName = "";
     wtError = undefined;
+    wtSubmitted = false;
+    newWt = null;
   });
 
   let tuiError = $state<string>();
@@ -160,10 +169,30 @@
   async function startTui() {
     if (!canStartTui || !cwd) return;
     tuiError = undefined;
+    wtError = undefined;
+    const creatingWt = namingWt || newWt !== null;
+    const branch = creatingWt ? (namingWt ? wtBranch : newWt!) : "";
+    if (branch) {
+      const problem = newWorktreeProblem(branch);
+      if (problem) {
+        wtError = problem;
+        return;
+      }
+    }
     tuiStarting = true;
     try {
+      let at = cwd;
+      if (creatingWt) {
+        wtSubmitted = true;
+        const path = await onNewWorktree?.(project, branch || undefined);
+        if (!path) return;
+        at = path;
+        wtSubmitted = false;
+        namingWt = false;
+        newWt = null;
+      }
       const name = draftTitle?.trim() || undefined;
-      await onStart(cwd, { ...(name && { name }), cli });
+      await onStart(at, { ...(name && { name }), cli });
       namingSession = false;
     } catch (e) {
       tuiError = (e as Error).message;
@@ -278,33 +307,47 @@
         <span class="inline-flex min-w-0 max-w-full items-center gap-1">
           <span aria-hidden="true" class="select-none text-faint">/</span>
           {#if namingWt}
-            <form class="inline-flex min-w-0 max-w-full items-center gap-1" onsubmit={(e) => (e.preventDefault(), createNamedWorktree())}>
-              <GitBranchPlusIcon aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
-              <input
-                bind:this={wtInput}
-                bind:value={wtName}
-                oninput={() => (wtError = undefined)}
-                onkeydown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cancelNameWorktree();
-                  }
-                }}
-                placeholder={t("app.main.worktreeNamePlaceholder")}
-                aria-label={t("app.main.worktreeNamePlaceholder")}
-                maxlength={120}
-                class="h-8 min-w-36 max-w-56 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-                data-testid="new-worktree-name"
-              />
-              <Button type="submit" size="sm" disabled={creating || !!wtProblem} data-testid="new-worktree-name-create">{t("app.main.worktreeNameCreate")}</Button>
-              <Button type="button" variant="ghost" size="sm" onclick={cancelNameWorktree} data-testid="new-worktree-name-cancel">{t("app.main.cancel")}</Button>
-            </form>
+            <input
+              bind:this={wtInput}
+              bind:value={wtName}
+              oninput={() => (wtError = undefined)}
+              onblur={(e) => finishNameWorktree(e.currentTarget.value)}
+              onkeydown={(e) => {
+                if (isImeKey(e)) return;
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  finishNameWorktree(wtName, true);
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  finishNameWorktree(e.currentTarget.value);
+                }
+              }}
+              placeholder={t("app.main.worktreeNamePlaceholder")}
+              aria-label={t("app.main.worktreeNamePlaceholder")}
+              maxlength={120}
+              class="h-8 min-w-36 max-w-56 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+              data-testid="new-worktree-name"
+            />
           {:else}
-            <Select value={cwd} onValueChange={(v) => (v === NEW_WT ? void openNameWorktree() : v && onCwd(v))}>
-              <SelectTrigger aria-label={t("app.main.runSessionInLabel", { name: here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd)) })} title={cwd} data-testid="worktree-chip" class="h-7! min-w-0 max-w-full max-md:h-11! cursor-pointer gap-1.5 rounded-md border-0 bg-transparent px-[11px] text-muted-foreground text-sm font-normal hover:bg-accent hover:text-foreground">
-                {#if here?.main}<MonitorIcon />{:else}<GitBranchIcon />{/if}
-                <span class="min-w-0 max-w-50 truncate">{here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd))}</span>
+            <Select value={newWt !== null ? NEW_WT : cwd} onValueChange={(v) => {
+              wtError = undefined;
+              namingWt = false;
+              newWt = null;
+              if (v && v !== NEW_WT) onCwd(v);
+            }}>
+              <SelectTrigger aria-label={t("app.main.runSessionInLabel", { name: newWt !== null ? (newWt || t("app.main.worktreeRandomName")) : here?.main ? t("app.main.primaryWorktree") : (here?.branch ?? projectName(cwd)) })} title={newWt !== null ? undefined : cwd} data-testid="worktree-chip" class="h-7! min-w-0 max-w-full max-md:h-11! cursor-pointer gap-1.5 rounded-md border-0 bg-transparent px-[11px] text-muted-foreground text-sm font-normal hover:bg-accent hover:text-foreground">
+                {#if newWt !== null}
+                  <GitBranchIcon />
+                  <span class="min-w-0 max-w-50 truncate">{newWt || t("app.main.worktreeRandomName")}</span>
+                {:else if here?.main}
+                  <MonitorIcon />
+                  <span class="min-w-0 max-w-50 truncate">{t("app.main.primaryWorktree")}</span>
+                {:else}
+                  <GitBranchIcon />
+                  <span class="min-w-0 max-w-50 truncate">{here?.branch ?? projectName(cwd)}</span>
+                {/if}
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false} side="bottom" align="start" class="w-auto min-w-48 max-w-[calc(100vw-2rem)] p-0.5">
                 <SelectGroup>
@@ -318,19 +361,24 @@
                     </SelectItem>
                   {/each}
                 </SelectGroup>
-                {#if onNewWorktree}
-                  <SelectSeparator />
-                  <SelectItem value={NEW_WT} class="min-h-7 cursor-pointer gap-2 rounded-sm py-1 pr-8 pl-3 font-normal pointer-coarse:min-h-11 data-[selected]:font-medium" data-testid="new-worktree-item">
-                    <GitBranchPlusIcon />
-                    <span class="truncate">{t("app.main.newWorktree")}</span>
-                  </SelectItem>
-                {/if}
               </SelectContent>
             </Select>
           {/if}
+          {#if onNewWorktree}
+            <button
+              type="button"
+              class="-m-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={t("app.main.newWorktree")}
+              title={t("app.main.newWorktree")}
+              onclick={openNameWorktree}
+              data-testid="new-worktree-toggle"
+            >
+              <GitBranchPlusIcon aria-hidden="true" class="size-4 shrink-0" />
+            </button>
+          {/if}
         </span>
       {/if}
-      {#if namingWt}
+      {#if showingNewWt}
         <p class="w-full text-center text-muted-foreground text-xs" data-testid="new-worktree-name-preview">
           {t("app.main.worktreeNamePreview", { folder: wtPreview.folder, branch: wtPreview.branch })}
         </p>

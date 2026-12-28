@@ -43,6 +43,7 @@ const fakeTui = {
   detachAll: () => {},
   terminal: () => undefined,
   list: () => [],
+  dismissedConversationIds: () => new Set(),
   hook: () => "ok" as const,
   transcript: async () => ({ parts: [] }),
   hooksReady: () => {},

@@ -1,5 +1,6 @@
 // WebSocket wire protocol. JSON, one message per frame. TUI-only (ADR-0011):
-// a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only).
+// a Session is a TUI Session (owned by the daemon) or an external terminal conversation (a transcript only, read-only;
+// Delete hides it until the CLI's own cleanup removes the transcript, ADR-0034).
 import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
@@ -288,16 +289,17 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** TUI Session mode (docs/architecture/sessions.md): creates a tmux-hosted CLI TUI session in `cwd` (an allowlisted
    * root, Hub machine only). `name`: the session's label; `resume`: "new" (a fresh CLI Session ID) or omitted; "last" is
    * `bad_request` until a per-project resume choice exists. `resumeSessionId`: resume that existing transcript into the
-   * new TUI Session ("Continue in TUI" of an external terminal conversation), refused while another live CLI holds it
-   * (`session_running`), when another TUI Session owns it (`session_owned`) or when no transcript exists (`no_transcript`).
-   * A resumed conversation's title is derived from its own transcript (read-only); only `tui.rename` marks a title as
-   * user-set. A concurrent lifecycle action on the same source is `busy`.
-   * The daemon allocates a Session ID and tmux session `adeck_<sessionId>`, starts `claude` in it, and replies
+   * new TUI Session (the Resume action of an exited external terminal conversation), refused while another live CLI holds
+   * it (`session_running`), when another TUI Session owns it (`session_owned`), when the conversation was deleted
+   * (`session_deleted`) or when no transcript exists (`no_transcript`). A resumed conversation's title is derived from its
+   * own transcript (read-only); only `tui.rename` marks a title as user-set. A concurrent lifecycle action on the same
+   * source is `busy`.
+   * The daemon allocates a Session ID and tmux session `adeck_<sessionId>`, starts the CLI in it, and replies
    * TuiCreateResult (`terminalId` is `tui:<sessionId>`).
    * Errors: `claude_missing` (the Claude CLI is not installed), `tmux_missing` (tmux is not installed), `port_in_use` (its
    * tmux socket is taken), `cwd_not_allowed` (outside the roots or gone), `bad_request` (resume "last" or a malformed
-   * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `tmux_failed` (any other tmux failure; its
-   * message is the user's). */
+   * resumeSessionId), `no_transcript`, `session_running`, `session_owned`, `session_deleted`, `tmux_failed` (any other tmux
+   * failure; its message is the user's). */
   | { type: "tui.create"; name: string; cwd: string; /** Which CLI adapter runs the new Session; omitted = the resolved default (Project `cli` override, else `sessions.defaultCli`, else `claude`). */ cli?: CliName; resume?: "new" | "last"; resumeSessionId?: string }
   /** Attachs this connection to the TUI session's Attach PTY (DESIGN §6.2): the daemon registers a listener, captures the
    * pane's current screen and geometry, then sends `tui.attach.result` (its own message shape, with this request's `reqId`);
@@ -327,10 +329,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * from the Transcript (adoption never overrides a user title, not even after a `/clear`). Persisted in the registry.
    * Errors: `session_not_found`, `bad_name` (empty or over 200 characters). Reply `{}`. Broadcasts `sessions.changed`. */
   | { type: "tui.rename"; sessionId: string; name: string }
-  /** Deletes a TUI Session for good (R15): kills its tmux session even while running, then removes its record, its settings
-   * file and its FIFO. The Claude Code Transcript is never touched (C5: read-only). Attached tabs are detached (the tmux
-   * session is gone). Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays). Reply `{}`.
-   * Broadcasts `sessions.changed` with `deleted`. */
+  /** Deletes a session for good (R15, ADR-0034): a TUI Session is closed/killed even while running, then its record, its
+   * settings file and its FIFO are removed; an external terminal conversation has no record and is only hidden. In both
+   * cases the CLI conversation ids are dismissed: the single list omits them and `tui.create resumeSessionId` refuses them
+   * (`session_deleted`) until the CLI's own cleanup removes the transcript. The transcript is never touched (C5: read-only).
+   * Attached tabs are detached. Errors: `session_not_found`, `delete_failed` (the tmux kill failed; the record stays).
+   * Reply `{}`. Broadcasts `sessions.changed` with `deleted`. */
   | { type: "tui.delete"; sessionId: string }
   /** Reads the transcript of a terminal conversation (a TUI Session ID, or an external terminal conversation's session
    *  id with `cwd`): the read-only Transcript panel pages through its parts with `before` / `anchor` / `after` and
