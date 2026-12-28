@@ -25,6 +25,9 @@ describe("Hub routing table", () => {
     expect(routeOf("daemon.stop")).toEqual({ by: "hub" });
     expect(routeOf("daemon.restart")).toEqual({ by: "hub" });
   });
+  it("databases.list, databases.connection and databases.forget stay on the Hub when a Side has the same source", () => {
+    for (const t of ["databases.list", "databases.connection", "databases.forget"]) expect(routeOf(t)).toEqual({ by: "hub" });
+  });
   it("an unknown or malformed type is routed by `side` only", () => {
     for (const t of ["nope", undefined, 7, "__proto__", "constructor", "toString"]) expect(routeOf(t)).toEqual({ by: "named" });
   });

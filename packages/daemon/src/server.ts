@@ -62,7 +62,8 @@ import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
-import { resolveDatabasesEnvironment, type DatabasesEnvironment } from "./databases.ts";
+import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
+import { createDatabasesEndpointManager } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -279,6 +280,16 @@ export function createDaemon(opts: {
     const p = typeof path === "string" && isAbsolute(path) && !refused(path) ? real(path) : undefined;
     return p && inRoots(p) ? p : undefined;
   };
+  const allowedProjectCwds = () =>
+    projects
+      .list([])
+      .map((cwd) => allowed(cwd))
+      .filter((cwd): cwd is string => !!cwd);
+  const databaseEndpoints = createDatabasesEndpointManager(databases, {
+    tailscaleEnabled: databases.tailscaleEnabled,
+    ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
+    resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+  });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
   const outsideGrants = createOutsideGrants({ real, refused, allowed });
   const missingInRoots = (path: unknown) => {
@@ -1202,6 +1213,7 @@ export function createDaemon(opts: {
   const ctx: DaemonContext = {
     machine,
     databases,
+    databaseEndpoints,
     allowed,
     outsideGrants,
     inside,
@@ -1439,7 +1451,10 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
+  let endpointStop: Promise<void> | undefined;
+  const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
+  void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
+  http.on("close", () => (void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
     transcriptCaches: () => [],
@@ -1450,6 +1465,7 @@ export function createDaemon(opts: {
     busy: () => tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state)),
     /** Graceful stop (attach Grace period, daemon.stop/restart): closes every terminal and the TUI manager (saves the registry; never kill-session). */
     stopAll: async () => {
+      await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
       tui.close();
     },

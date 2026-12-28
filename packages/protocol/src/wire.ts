@@ -119,8 +119,48 @@ export type DatabaseScanState =
   | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
   | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
   | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState };
-/** Reply to `databases.list`: the fixed Machine and Projects sections. Never contains passwords. */
-export type DatabasesListResult = { machine: DatabaseScanState; projects: DatabaseScanState };
+/** Allocation of one Data endpoint; `port` is fixed for the lifetime of the mapping. */
+export type DatabaseEndpointState =
+  | { status: "unallocated" }
+  | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
+  | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
+
+/** One Data source's stable endpoint information in `databases.list` (never a password). */
+export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
+
+/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+export type DatabasesListResult = {
+  machine: DatabaseScanState;
+  projects: DatabaseScanState;
+  endpoints?: DatabaseSourceEndpoint[];
+  tailscale?: { enabled: boolean; hostname?: string };
+};
+
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+export type DatabaseConnectionDescriptor = {
+  sourceKey: string;
+  kind: DatabaseSourceKind;
+  engine?: string;
+  name?: string;
+  host: string;
+  port: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  vhost?: string;
+  endpoint: { port: number; host: string; address: string };
+};
+
+export type DatabaseConnectionResult = { descriptor: DatabaseConnectionDescriptor };
+
+export type DatabaseForgetResult = { sourceKey: string; retiredPort?: number };
+
+export type DatabaseConnectionErrorCode =
+  | "unknown_source"
+  | "source_unreachable"
+  | "tailscale_disabled"
+  | "endpoint_allocation_failed"
+  | "port_range_exhausted";
 
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
@@ -314,6 +354,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternalTarget"; path: string }
   /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
   | { type: "databases.list" }
+  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
+  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
   | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }

@@ -1,8 +1,8 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -10,7 +10,7 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type DatabasesListResult, type Serv
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
-import { defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
+import { databasesTailscaleOptions, defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const dir = mkdtempSync(join(tmpdir(), "databases-"));
@@ -25,7 +25,7 @@ function daemon(
     token,
     projects: opts.projects,
     appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
-    databases: { dockerExec: async () => ({ stdout: "" }), ...databases },
+    databases: { dockerExec: async () => ({ stdout: "" }), endpointFile: join(dir, `data-endpoints-${Math.random()}.json`), ...databases },
   });
 }
 
@@ -1171,5 +1171,639 @@ describe("Linux /proc/net/tcp host probe", () => {
     await expect(defaultHostProbe("darwin")).resolves.toEqual({ status: "unsupported", platform: "darwin" });
     await expect(defaultHostProbe("win32")).resolves.toEqual({ status: "unsupported", platform: "win32" });
     await expect(defaultHostProbe("linux", async () => Promise.reject(new Error("missing")))).resolves.toEqual({ status: "supported", platform: "linux", listeners: [] });
+  });
+});
+
+describe("databases.connection and databases.forget", () => {
+  const tailscale = (enabled = true) => ({
+    tailscaleEnabled: enabled,
+    tailscaleHostname: "hub.example.ts.net",
+  });
+
+  function fakeTailscale() {
+    const started: { port: number; targetPort: number; stopped: boolean }[] = [];
+    const tailscaleTcp = (port: number, targetPort: number) => {
+      const entry = { port, targetPort, stopped: false };
+      started.push(entry);
+      return {
+        stop: async () => {
+          entry.stopped = true;
+        },
+      };
+    };
+    return { started, tailscaleTcp };
+  }
+
+  function fakeRelay() {
+    const started: { port: number; closed: boolean; target: () => Promise<{ host: string; port: number } | undefined> }[] = [];
+    const relay = async (port: number, target: () => Promise<{ host: string; port: number } | undefined>) => {
+      const entry = { port, closed: false, target };
+      started.push(entry);
+      return {
+        close: async () => {
+          entry.closed = true;
+        },
+      };
+    };
+    return { started, relay };
+  }
+
+  const dockerPg = (hostPort: string, extra: { image?: string; env?: string[] } = {}) =>
+    fakeDocker([
+      {
+        name: "app-pg",
+        image: extra.image ?? "postgres:16",
+        ports: { "5432/tcp": [{ HostIp: "0.0.0.0", HostPort: hostPort }] },
+        env: extra.env ?? ["POSTGRES_USER=alice", "POSTGRES_PASSWORD=secret-value", "POSTGRES_DB=shop"],
+      },
+    ]);
+
+  it("allocates a persistent endpoint only on connection, returns password only when requested, and persists 0600 JSON", async () => {
+    const endpointFile = join(dir, `ep-${Math.random()}.json`);
+    const ts = fakeTailscale();
+    const rl = fakeRelay();
+    const docker = dockerPg("15432");
+    const d = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: ts.tailscaleTcp,
+      relay: rl.relay,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    const connection = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+    expect(connection).toMatchObject({
+      type: "reply",
+      result: {
+        descriptor: {
+          sourceKey: "docker:app-pg",
+          kind: "postgres",
+          host: "127.0.0.1",
+          port: 15432,
+          user: "alice",
+          database: "shop",
+          endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+        },
+      },
+    });
+    expect(JSON.stringify(connection)).not.toContain("secret-value");
+    expect(rl.started).toHaveLength(1);
+    expect(ts.started).toEqual([{ port: 15432, targetPort: 15432, stopped: false }]);
+
+    const withPassword = await req({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
+    expect(withPassword).toMatchObject({ type: "reply", result: { descriptor: { password: "secret-value", endpoint: { port: 15432 } } } });
+    expect(rl.started).toHaveLength(1);
+
+    expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toEqual({ version: 1, nextPort: 15433, endpoints: { "docker:app-pg": { port: 15432 } }, retired: [] });
+    if (process.platform !== "win32") expect(statSync(endpointFile).mode & 0o777).toBe(0o600);
+    const listed = await req({ type: "databases.list" });
+    expect(listed).toMatchObject({
+      type: "reply",
+      result: {
+        endpoints: [{ sourceKey: "docker:app-pg", state: { status: "allocated", port: 15432, address: "hub.example.ts.net:15432" } }],
+        tailscale: { enabled: true, hostname: "hub.example.ts.net" },
+      },
+    });
+    await d.stopAll();
+    await d.close();
+    expect(rl.started[0]!.closed).toBe(true);
+    expect(ts.started[0]!.stopped).toBe(true);
+  });
+
+  it("returns distinct errors for unknown, unreachable, Tailscale disabled, and port range exhaustion", async () => {
+    const docker = dockerPg("15432");
+    const disabled = daemon({ ...tailscale(false), dockerExec: docker.exec, hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) });
+    const reqDisabled = await client(disabled);
+    expect(await reqDisabled({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "error", code: "tailscale_disabled" });
+    expect(await reqDisabled({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: { endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unavailable", reason: "tailscale_disabled" } }] },
+    });
+    await disabled.close();
+
+    const d = daemon({
+      ...tailscale(),
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.connection", sourceKey: "docker:nope" })).toMatchObject({ type: "error", code: "unknown_source" });
+    const unreachableDocker = fakeDocker([
+      { name: "app-pg", image: "postgres:16", ports: { "5432/tcp": null } },
+    ]);
+    await d.close();
+
+    const unreachable = daemon({
+      ...tailscale(),
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+      dockerExec: unreachableDocker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const reqUnreachable = await client(unreachable);
+    expect(await reqUnreachable({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "error", code: "source_unreachable" });
+    await unreachable.close();
+
+    const endpointFile = join(dir, `exhausted-${Math.random()}.json`);
+    // Seed a valid file where every port is retired: 15432..16383 inclusive.
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15432, endpoints: {}, retired: Array.from({ length: 952 }, (_, i) => 15432 + i) }));
+    const exhausted = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const reqExhausted = await client(exhausted);
+    expect(await reqExhausted({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "error", code: "port_range_exhausted" });
+    expect(await reqExhausted({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: { endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unavailable", reason: "port_exhausted" } }] },
+    });
+    await exhausted.close();
+  });
+
+  it("forgets an endpoint, retires its port permanently, stops relay and watcher, and never reuses the port", async () => {
+    const endpointFile = join(dir, `forget-${Math.random()}.json`);
+    const ts = fakeTailscale();
+    const rl = fakeRelay();
+    const docker = fakeDocker([
+      { name: "pg-a", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15432" }] } },
+      { name: "pg-b", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15433" }] } },
+    ]);
+    const d = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: ts.tailscaleTcp,
+      relay: rl.relay,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15432 } } } });
+    expect(await req({ type: "databases.forget", sourceKey: "docker:pg-a" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:pg-a", retiredPort: 15432 } });
+    expect(rl.started[0]!.closed).toBe(true);
+    expect(ts.started[0]!.stopped).toBe(true);
+    expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: {}, retired: [15432] });
+
+    expect(await req({ type: "databases.forget", sourceKey: "docker:nope" })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-b" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15433 } } } });
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15434 } } } });
+    const stored = JSON.parse(readFileSync(endpointFile, "utf8"));
+    expect(stored.retired).toEqual([15432]);
+    expect(stored.endpoints["docker:pg-b"].port).toBe(15433);
+    await d.close();
+  });
+
+  it("rebuilds saved relays and watchers on daemon startup and releases them on stopAll", async () => {
+    const endpointFile = join(dir, `rebuild-${Math.random()}.json`);
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15434, endpoints: { "docker:app-pg": { port: 15432 } }, retired: [] }));
+    const ts = fakeTailscale();
+    const rl = fakeRelay();
+    const docker = dockerPg("15432");
+    const d = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: ts.tailscaleTcp,
+      relay: rl.relay,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    await vi.waitFor(() => expect(rl.started).toHaveLength(1));
+    await vi.waitFor(() => expect(ts.started).toHaveLength(1));
+    expect(rl.started[0]!.port).toBe(15432);
+    expect(ts.started[0]).toMatchObject({ port: 15432, targetPort: 15432 });
+    await d.stopAll();
+    expect(rl.started[0]!.closed).toBe(true);
+    expect(ts.started[0]!.stopped).toBe(true);
+    await d.close();
+  });
+
+  it("isolates one endpoint watcher failure so other endpoints and the daemon keep working", async () => {
+    const endpointFile = join(dir, `isolate-${Math.random()}.json`);
+    const ts = fakeTailscale();
+    const failingWatch = (port: number, targetPort: number) => {
+      if (port === 15432) throw new Error("tailscale port 15432 in use");
+      return ts.tailscaleTcp(port, targetPort);
+    };
+    const rl = fakeRelay();
+    const docker = fakeDocker([
+      { name: "pg-a", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15432" }] } },
+      { name: "pg-b", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15433" }] } },
+    ]);
+    const d = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: failingWatch,
+      relay: rl.relay,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "error", code: "endpoint_allocation_failed" });
+    expect(await req({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: { endpoints: expect.arrayContaining([{ sourceKey: "docker:pg-a", state: { status: "unallocated" } }]) },
+    });
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-b" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15433 } } } });
+    expect(ts.started).toHaveLength(1);
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15434 } } } });
+    expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply" });
+    await d.close();
+  });
+
+  it("isolates a relay bind conflict to that endpoint while other endpoints keep working", async () => {
+    const endpointFile = join(dir, `relay-conflict-${Math.random()}.json`);
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(15432, "127.0.0.1", resolve));
+    const watchers: number[] = [];
+    const docker = fakeDocker([
+      { name: "pg-a", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15432" }] } },
+      { name: "pg-b", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "15433" }] } },
+    ]);
+    const d = daemon({
+      ...tailscale(),
+      endpointFile,
+      tailscaleTcp: (port) => (watchers.push(port), { stop: async () => {} }),
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "error", code: "endpoint_allocation_failed" });
+    expect(await req({ type: "databases.connection", sourceKey: "docker:pg-b" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15433 } } } });
+    expect(watchers).toEqual([15433]);
+    expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply", result: { tailscale: { enabled: true } } });
+    await d.stopAll();
+    await d.close();
+    await new Promise<void>((resolve) => blocker.close(() => resolve()));
+  });
+
+  it("reports saved endpoint mappings when Tailscale is off so they can still be forgotten", async () => {
+    const endpointFile = join(dir, `off-saved-${Math.random()}.json`);
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15433, endpoints: { "docker:app-pg": { port: 15432 } }, retired: [] }));
+    const docker = dockerPg("5432");
+    const d = daemon({
+      tailscaleEnabled: false,
+      endpointFile,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: {
+        tailscale: { enabled: false },
+        endpoints: [{ sourceKey: "docker:app-pg", state: { status: "allocated", port: 15432, active: false } }],
+      },
+    });
+    expect(await req({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "error", code: "tailscale_disabled" });
+    expect(await req({ type: "databases.forget", sourceKey: "docker:app-pg" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:app-pg", retiredPort: 15432 } });
+    expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: {}, retired: [15432] });
+    await d.close();
+  });
+});
+
+describe("Tailscale threading", () => {
+  it("enables Data endpoints only when Tailscale is enabled, with the preflight hostname", () => {
+    expect(databasesTailscaleOptions({ tailscale: true, hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: true, tailscaleHostname: "hub.example.ts.net" });
+    expect(databasesTailscaleOptions({ tailscale: true })).toEqual({ tailscaleEnabled: true });
+    expect(databasesTailscaleOptions({ hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: false });
+    expect(databasesTailscaleOptions({ tailscale: false, hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: false });
+  });
+});
+
+describe("Data endpoint loopback relay", () => {
+  function tcpEchoServer(prefix: string): Promise<{ port: number; close: () => Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const sockets = new Set<Socket>();
+      const srv = createServer((sock) => {
+        sockets.add(sock);
+        sock.on("close", () => sockets.delete(sock));
+        sock.on("error", () => {});
+        sock.write(prefix);
+        sock.on("data", (chunk) => sock.write(Buffer.concat([Buffer.from("echo:"), Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)])));
+      });
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        resolve({
+          port: (srv.address() as AddressInfo).port,
+          close: () =>
+            new Promise<void>((done) => {
+              for (const s of sockets) s.destroy();
+              srv.close(() => done());
+            }),
+        });
+      });
+    });
+  }
+
+  function dial(port: number): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const sock = createConnection({ host: "127.0.0.1", port });
+      sock.once("connect", () => resolve(sock));
+      sock.once("error", reject);
+    });
+  }
+
+  function readUntil(sock: Socket, needle: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      let buf = "";
+      const onData = (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        if (buf.includes(needle)) {
+          sock.off("data", onData);
+          resolve(buf);
+        }
+      };
+      sock.on("data", onData);
+      sock.once("error", reject);
+      setTimeout(() => reject(new Error(`timed out waiting for ${needle}; got ${buf}`)), 2000).unref();
+    });
+  }
+
+  it("resolves the current Docker published port on every new connection and pipes both ways", async () => {
+    const endpointFile = join(dir, `relay-${Math.random()}.json`);
+    let publishedPort = 15432;
+    const dockerExec = async (args: string[]) => {
+      if (args[0] === "ps") return { stdout: "app-pg\n" };
+      if (args[0] === "inspect") {
+        return {
+          stdout: JSON.stringify([
+            {
+              Name: "/app-pg",
+              State: { Running: true },
+              Config: { Image: "postgres:16", Env: ["POSTGRES_PASSWORD=secret"], Labels: {} },
+              NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "0.0.0.0", HostPort: String(publishedPort) }] } },
+            },
+          ]),
+        };
+      }
+      throw new Error(`unexpected docker args: ${args.join(" ")}`);
+    };
+    const first = await tcpEchoServer("one:");
+    const second = await tcpEchoServer("two:");
+    publishedPort = first.port;
+    const d = daemon({
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile,
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      dockerExec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    const reply = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+    if (reply.type !== "reply") throw new Error("expected reply");
+    const endpointPort = (reply.result as { descriptor: { endpoint: { port: number } } }).descriptor.endpoint.port;
+
+    const a = await dial(endpointPort);
+    const bannerA = await readUntil(a, "one:");
+    a.write("ping");
+    expect(await readUntil(a, "echo:ping")).toContain("echo:ping");
+    a.destroy();
+
+    publishedPort = second.port;
+    const b = await dial(endpointPort);
+    const bannerB = await readUntil(b, "two:");
+    b.write("pong");
+    expect(await readUntil(b, "echo:pong")).toContain("echo:pong");
+    b.destroy();
+    expect(bannerA).toContain("one:");
+    expect(bannerB).toContain("two:");
+
+    await d.stopAll();
+    await d.close();
+    await first.close();
+    await second.close();
+  });
+
+  it("reaches a host service bound to 0.0.0.0 or 127.0.0.1 through the fixed loopback endpoint", async () => {
+    const services = [
+      { host: "127.0.0.1", prefix: "loopback:" },
+      { host: "0.0.0.0", prefix: "wildcard:" },
+    ];
+    for (const service of services) {
+      const server = await new Promise<{ port: number; close: () => Promise<void> }>((resolve, reject) => {
+        const sockets = new Set<Socket>();
+        const srv = createServer((sock) => {
+          sockets.add(sock);
+          sock.on("close", () => sockets.delete(sock));
+          sock.on("error", () => {});
+          sock.write(service.prefix);
+          sock.on("data", (chunk) => sock.write(Buffer.concat([Buffer.from("echo:"), Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)])));
+        });
+        srv.once("error", reject);
+        srv.listen(0, service.host, () => {
+          resolve({
+            port: (srv.address() as AddressInfo).port,
+            close: () => new Promise<void>((done) => (sockets.forEach((s) => s.destroy()), srv.close(() => done()))),
+          });
+        });
+      });
+      const endpointFile = join(dir, `host-relay-${Math.random()}.json`);
+      const d = daemon({
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: service.host, port: server.port }] }),
+        probe: async () => "postgres",
+      });
+      const req = await client(d);
+      const reply = await req({ type: "databases.connection", sourceKey: `host:postgres:${server.port}` });
+      if (reply.type !== "reply") throw new Error("expected reply");
+      const endpointPort = (reply.result as { descriptor: { endpoint: { port: number } } }).descriptor.endpoint.port;
+      const sock = await dial(endpointPort);
+      expect(await readUntil(sock, service.prefix)).toContain(service.prefix);
+      sock.write("hi");
+      expect(await readUntil(sock, "echo:hi")).toContain("echo:hi");
+      sock.destroy();
+      await d.stopAll();
+      await d.close();
+      await server.close();
+    }
+  });
+
+  it("keeps a saved endpoint through a restart and allocates only after an explicit connection", async () => {
+    const endpointFile = join(dir, `restart-${Math.random()}.json`);
+    const watchers: { port: number; stopped: boolean }[] = [];
+    const tailscaleTcp = (port: number) => {
+      const entry = { port, stopped: false };
+      watchers.push(entry);
+      return { stop: async () => void (entry.stopped = true) };
+    };
+    const docker = fakeDocker([{ name: "app-pg", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "5432" }] } }]);
+    const common = {
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile,
+      tailscaleTcp,
+      relay: async () => ({ close: async () => {} }),
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported" as const, platform: "linux" as const, listeners: [] }),
+    };
+    const d1 = daemon(common);
+    const req1 = await client(d1);
+    expect(await req1({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: { endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unallocated" } }] },
+    });
+    expect(existsSync(endpointFile)).toBe(false);
+    expect(await req1({ type: "databases.connection", sourceKey: "docker:app-pg" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15432 } } } });
+    await d1.stopAll();
+    await d1.close();
+
+    const d2 = daemon(common);
+    await vi.waitFor(() => expect(watchers.filter((w) => !w.stopped)).toHaveLength(1));
+    expect(watchers.filter((w) => !w.stopped)[0]!.port).toBe(15432);
+    const req2 = await client(d2);
+    expect(await req2({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: { endpoints: [{ sourceKey: "docker:app-pg", state: { status: "allocated", port: 15432 } }] },
+    });
+    await d2.stopAll();
+    await d2.close();
+  });
+
+  it("discovers sources and lists unallocated endpoints when Tailscale is off", async () => {
+    const docker = fakeDocker([{ name: "app-pg", image: "postgres:16", ports: { "5432/tcp": [{ HostPort: "5432" }] } }]);
+    const d = daemon({
+      tailscaleEnabled: false,
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.list" })).toMatchObject({
+      type: "reply",
+      result: {
+        machine: { status: "ok", sources: [{ key: "docker:app-pg" }] },
+        tailscale: { enabled: false },
+        endpoints: [{ sourceKey: "docker:app-pg", state: { status: "unavailable", reason: "tailscale_disabled" } }],
+      },
+    });
+    await d.close();
+  });
+});
+
+describe("databases.connection host and Docker details", () => {
+  it("returns structured host descriptors without reading system config passwords and supports host endpoints", async () => {
+    const endpointFile = join(dir, `host-${Math.random()}.json`);
+    const watchers: number[] = [];
+    const d = daemon({
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      endpointFile,
+      tailscaleTcp: (port) => (watchers.push(port), { stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: "127.0.0.1", port: 5432 }] }),
+      probe: async () => "postgres",
+    });
+    const req = await client(d);
+    expect(await req({ type: "databases.connection", sourceKey: "host:postgres:5432" })).toMatchObject({
+      type: "reply",
+      result: {
+        descriptor: {
+          sourceKey: "host:postgres:5432",
+          kind: "postgres",
+          host: "127.0.0.1",
+          port: 5432,
+          endpoint: { host: "hub.example.ts.net", port: 15432 },
+        },
+      },
+    });
+    expect(watchers).toEqual([15432]);
+    await d.stopAll();
+    await d.close();
+  });
+
+  it("reads Docker connection details while respecting password-file and unknown env variables", async () => {
+    const docker = fakeDocker([
+      {
+        name: "mongo",
+        image: "mongo:7",
+        ports: { "27017/tcp": [{ HostPort: "27017" }] },
+        env: ["MONGO_INITDB_ROOT_USERNAME=root", "MONGO_INITDB_ROOT_PASSWORD=mongo-secret", "MONGO_INITDB_DATABASE=admin", "UNRELATED=hide-me"],
+      },
+      {
+        name: "rabbit",
+        image: "rabbitmq:3",
+        ports: { "5672/tcp": [{ HostPort: "5672" }] },
+        env: ["RABBITMQ_DEFAULT_USER=alice", "RABBITMQ_DEFAULT_PASS=rabbit-secret", "RABBITMQ_DEFAULT_VHOST=/prod"],
+      },
+      {
+        name: "mariadb-file",
+        image: "mariadb:11",
+        ports: { "3306/tcp": [{ HostPort: "3306" }] },
+        env: ["MARIADB_ROOT_PASSWORD_FILE=/run/secrets/root"],
+      },
+    ]);
+    const d = daemon({
+      tailscaleEnabled: true,
+      tailscaleHostname: "hub.example.ts.net",
+      tailscaleTcp: () => ({ stop: async () => {} }),
+      relay: async () => ({ close: async () => {} }),
+      dockerExec: docker.exec,
+      hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+    });
+    const req = await client(d);
+    const mongoNoPw = await req({ type: "databases.connection", sourceKey: "docker:mongo" });
+    expect(mongoNoPw).toMatchObject({
+      type: "reply",
+      result: { descriptor: { kind: "mongodb", user: "root", database: "admin" } },
+    });
+    expect(JSON.stringify(mongoNoPw)).not.toContain("mongo-secret");
+    expect(JSON.stringify(mongoNoPw)).not.toContain("hide-me");
+    const mongoPw = await req({ type: "databases.connection", sourceKey: "docker:mongo", includePassword: true });
+    expect(mongoPw).toMatchObject({ type: "reply", result: { descriptor: { password: "mongo-secret" } } });
+    const rabbit = await req({ type: "databases.connection", sourceKey: "docker:rabbit" });
+    expect(rabbit).toMatchObject({ type: "reply", result: { descriptor: { kind: "rabbitmq", user: "alice", vhost: "/prod" } } });
+    expect(JSON.stringify(rabbit)).not.toContain("rabbit-secret");
+    const filePw = await req({ type: "databases.connection", sourceKey: "docker:mariadb-file", includePassword: true });
+    expect(filePw).toMatchObject({ type: "reply", result: { descriptor: { kind: "mysql" } } });
+    expect(JSON.stringify(filePw)).not.toContain("run/secrets/root");
+    expect(JSON.stringify(filePw)).not.toContain('"password"');
+    await d.close();
+  });
+
+  it("uses Project compose details for connection descriptors and keeps Project keys intact", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    ports:",
+        '      - "5432:5432"',
+        "    environment:",
+        "      POSTGRES_USER: alice",
+        "      POSTGRES_PASSWORD: compose-secret",
+        "      POSTGRES_DB: shop",
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon(
+      {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+      { roots: [project], projects },
+    );
+    const req = await client(d);
+    const key = `project:${project}:docker-compose.yml:db`;
+    const listed = await req({ type: "databases.list" });
+    expect(listed).toMatchObject({ type: "reply", result: { projects: { sources: [{ key, kind: "postgres" }] } } });
+    expect(JSON.stringify(listed)).not.toContain("compose-secret");
+    expect(await req({ type: "databases.connection", sourceKey: key })).toMatchObject({
+      type: "error",
+      code: "source_unreachable",
+    });
+    await d.close();
   });
 });

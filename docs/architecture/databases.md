@@ -69,8 +69,11 @@
 
 - 端口范围 `15432–16383`，单调递增分配。
 - 只有第一次 Open in DBX / Copy DSN 才分配；不可达来源（未发布端口、compose service 未运行、探测失败）不分配。
+- `missing_credentials`（容器端口已发布、只是密码在 `*_PASSWORD_FILE` 里）仍可分配，因为 Copy DSN 默认不带密码；已分配后即使来源暂时停止也保留映射，恢复后 relay 重新可连。
+- 分配失败或端口被占用时把 `nextPort` 推进到下一个候选，避免反复撞同一个端口；端口范围耗尽返回 `port_range_exhausted`。
 - Forget 只删除 endpoint 映射并把端口放入 `retired`；端口永不复用给别的 source，避免 DBX 保存的连接以后悄悄连到别家。
-- Daemon 重启后按映射自动重建已分配的 endpoint；除页面操作外不需要重新打开页面。
+- Daemon 启动时按已保存映射自动重建 relay 与 watcher；除页面操作外不需要重新打开页面。优雅停机释放全部 relay 与 watcher。
+- 单个 endpoint 的端口冲突或 watcher 失败只影响该 endpoint（`databases.list` 显示 `error`/`active: false`），其他 endpoint 与 Daemon 继续工作。
 
 ### Relay 与 Tailscale
 
@@ -78,12 +81,13 @@
 - Daemon 在 loopback 监听固定端口；每个新连接时现查该 source 当前实际端口（宿主服务端口或 `docker port` 映射），再双向转发。这样容器重启并更换发布端口后固定入口仍有效，容器端口绑 `0.0.0.0` 还是 `127.0.0.1` 都能连。
 - 每个 endpoint 由独立的 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` watcher 持有；Daemon 停机时全部释放，重启时重建。
 - DBX 中填写的是 `<hub-tailnet-hostname>:<固定端口>`。
+- Tailscale 开启状态与 hostname 由 `main.ts` 从 CLI `--tailscale` / 已保存的 Launcher Tailscale 选项以及 preflight 结果传入；`--hostname` 单独使用不会开启 Data endpoint。
 
 ## 交给 DBX
 
-- `databases.list` 返回发现的 Data source，不包含密码。
-- `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（kind、host、port、user、database、vhost、endpoint 地址等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。
-- `databases.forget` 删除 endpoint 映射并退休端口。
+- `databases.list` 返回发现的 Data source、各 source 的 `endpoints` 状态（`unallocated` / `allocated` / `unavailable`）与 `tailscale: { enabled, hostname? }`，不包含密码。已保存的映射在 Tailscale 关闭时仍显示为 `allocated`（`active: false`），便于 Forget。
+- `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（sourceKey、kind、host、port、user、database、vhost、endpoint `{host, port, address}` 等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。错误码区分 `unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`。
+- `databases.forget` 删除 endpoint 映射、停止该 endpoint 的 relay 与 watcher、把端口记入 `retired`；不碰底层容器、服务或 Project 文件。未知来源返回 `unknown_source`。
 - 浏览器用 `@agent-deck/protocol` 的纯函数构造 DSN 和 `dbx://connection/new?...` 深链；深链参数细节集中在单一 adapter，以 DBX 0.6.85 的 smoke test 为准。默认不加 `one_time`，连接保存与凭据归 DBX；打不开时提示并保留 Copy DSN 兜底。
 
 ### DSN 映射
@@ -96,15 +100,15 @@
 | MongoDB | `mongodb://` | user、password、database；root 用户带 `authSource=admin` |
 | RabbitMQ | `amqp://` | user、password，vhost 编码进 path |
 
-凭据字段做标准 URL 编码。Copy DSN 默认不带密码；有密码时另设 Copy DSN with password。
+凭据字段做标准 URL 编码。Copy DSN 默认不带密码；有密码时另设 Copy DSN with password。DSN builder 位于 `@agent-deck/protocol`（`databaseDsn`），是纯函数，供浏览器与测试共用。
 
 ## 页面行为
 
 - Databases 页面是主区域 standalone 页面，固定分 **Machine** 和 **Projects** 两区；每浏览器复用一个标签。Project 菜单提供跳到该 Project 区块的入口。
 - 顶部有 Refresh；页面打开/切换时重新扫描一次，不做后台常驻监视。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
-- 每行显示 kind、运行状态、endpoint 地址、Open in DBX、Copy DSN；读到密码时多出 Open in DBX with password 与 Copy DSN with password。
-- 无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少基础凭据、不是 v1 支持的引擎都显示明确状态与下一步，不显示死按钮。Forget 需确认。
+- 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。Open in DBX 与带密码变体属于后续 handoff 范围。
+- 无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少基础凭据、不是 v1 支持的引擎都显示明确状态与下一步，不显示死按钮。Tailscale 关闭时页面顶部与行内都解释原因。
 
 ## 安全与多机
 

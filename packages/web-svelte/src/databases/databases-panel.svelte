@@ -4,10 +4,20 @@
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
-  import type { DatabaseScanState, DatabaseSource, DatabaseSourceKind, DatabasesListResult } from "@agent-deck/protocol";
+  import {
+    databaseDsn,
+    type DatabaseConnectionResult,
+    type DatabaseEndpointState,
+    type DatabaseScanState,
+    type DatabaseSource,
+    type DatabaseSourceKind,
+    type DatabasesListResult,
+  } from "@agent-deck/protocol";
   import { baseName } from "@web/paths.ts";
   import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
+  import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
+  import { Button } from "@/components/ui/button";
   import { labels } from "@/lib/runes/labels.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
@@ -19,7 +29,12 @@
   let phase = $state.raw<Phase>("idle");
   let machine = $state.raw<DatabaseScanState>();
   let projects = $state.raw<DatabaseScanState>();
+  let endpoints = $state.raw<Record<string, DatabaseEndpointState>>({});
+  let tailscale = $state.raw<DatabasesListResult["tailscale"]>();
   let loadError = $state.raw<string>();
+  let copyBusy = $state.raw<string>();
+  let actionNotice = $state.raw<{ key: string; kind: "copied" | "error"; message?: string }>();
+  let forgetTarget = $state.raw<DatabaseSource>();
   let seq = 0;
   let wasActive = false;
   let targetHandled = 0;
@@ -56,6 +71,104 @@
   const platformLabel = (platform: string) =>
     platform === "darwin" ? t("app.databases.platform.macos") : platform === "win32" ? t("app.databases.platform.windows") : platform;
 
+  const endpointUnavailableKey = (reason: Extract<DatabaseEndpointState, { status: "unavailable" }>["reason"]): Key => {
+    switch (reason) {
+      case "tailscale_disabled":
+        return "app.databases.endpoint.reason.tailscaleDisabled";
+      case "unreachable":
+        return "app.databases.endpoint.reason.unreachable";
+      case "unsupported":
+        return "app.databases.endpoint.reason.unsupported";
+      case "port_exhausted":
+        return "app.databases.endpoint.reason.portExhausted";
+      default:
+        return "app.databases.endpoint.reason.error";
+    }
+  };
+
+  const blockedReason = (source: DatabaseSource): Key | undefined => {
+    if (source.status === "unsupported" || source.kind === "other") return "app.databases.endpoint.blocked.unsupported";
+    if (source.status === "not_running" || source.status === "unreachable") return "app.databases.endpoint.blocked.unreachable";
+    if (tailscale?.enabled !== true) return "app.databases.endpoint.blocked.tailscale";
+    const endpoint = endpoints[source.key];
+    if (endpoint?.status === "unavailable") {
+      switch (endpoint.reason) {
+        case "tailscale_disabled":
+          return "app.databases.endpoint.blocked.tailscale";
+        case "unreachable":
+          return "app.databases.endpoint.blocked.unreachable";
+        case "unsupported":
+          return "app.databases.endpoint.blocked.unsupported";
+        case "port_exhausted":
+          return "app.databases.endpoint.blocked.portExhausted";
+        default:
+          return "app.databases.endpoint.blocked.error";
+      }
+    }
+    if (endpoint?.status === "allocated" && endpoint.active === false && endpoint.error) return "app.databases.endpoint.blocked.error";
+    return undefined;
+  };
+
+  const errorCode = (error: unknown) =>
+    error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+
+  const errorMessage = (error: unknown, fallback: Key): string => {
+    const code = errorCode(error);
+    if (code === "tailscale_disabled") return t("app.databases.endpoint.blocked.tailscale");
+    if (code === "source_unreachable" || code === "unknown_source") return t("app.databases.endpoint.blocked.unreachable");
+    if (code === "port_range_exhausted") return t("app.databases.endpoint.blocked.portExhausted");
+    if (code === "endpoint_allocation_failed") return t("app.databases.endpoint.blocked.error");
+    return t(fallback, { message: error instanceof Error ? error.message : String(error) });
+  };
+
+  const copyDsn = async (source: DatabaseSource) => {
+    if (copyBusy) return;
+    copyBusy = source.key;
+    actionNotice = undefined;
+    try {
+      const result = await client.request<DatabaseConnectionResult>({ type: "databases.connection", sourceKey: source.key });
+      const descriptor = result.descriptor;
+      const dsn = databaseDsn({
+        kind: descriptor.kind,
+        host: descriptor.endpoint.host,
+        port: descriptor.endpoint.port,
+        ...(descriptor.user ? { user: descriptor.user } : {}),
+        ...(descriptor.database ? { database: descriptor.database } : {}),
+        ...(descriptor.vhost ? { vhost: descriptor.vhost } : {}),
+      });
+      if (!dsn) throw new Error(t("app.databases.endpoint.unsupportedDsn"));
+      if (!navigator?.clipboard?.writeText) throw new Error(t("app.databases.endpoint.clipboardUnavailable"));
+      await navigator.clipboard.writeText(dsn);
+      actionNotice = { key: source.key, kind: "copied" };
+    } catch (error) {
+      actionNotice = { key: source.key, kind: "error", message: errorMessage(error, "app.databases.endpoint.copyFailed") };
+    } finally {
+      await scan().catch(() => {});
+      copyBusy = undefined;
+    }
+  };
+
+  const forgetPort = (key: string): number | undefined => {
+    const endpoint = endpoints[key];
+    return endpoint?.status === "allocated" ? endpoint.port : undefined;
+  };
+
+  const sourceLabel = (source: DatabaseSource) => source.service ?? source.name ?? source.address;
+
+  const confirmForget = async () => {
+    const target = forgetTarget;
+    if (!target) return;
+    forgetTarget = undefined;
+    actionNotice = undefined;
+    try {
+      await client.request({ type: "databases.forget", sourceKey: target.key });
+    } catch (error) {
+      actionNotice = { key: target.key, kind: "error", message: errorMessage(error, "app.databases.endpoint.forgetFailed") };
+    } finally {
+      await scan().catch(() => {});
+    }
+  };
+
   const scan = async () => {
     const mine = ++seq;
     phase = "loading";
@@ -65,6 +178,8 @@
       if (mine !== seq) return;
       machine = result.machine;
       projects = result.projects;
+      endpoints = Object.fromEntries((result.endpoints ?? []).map((entry) => [entry.sourceKey, entry.state]));
+      tailscale = result.tailscale;
       phase = "ready";
     } catch (e) {
       if (mine !== seq) return;
@@ -120,27 +235,68 @@
     );
   });
 
-  const projectsEmpty = $derived(phase === "ready" && projects?.status === "ok" && projects.sources.length === 0);
+  const projectsEmpty = $derived(projects?.status === "ok" && projects.sources.length === 0);
   const dockerSources = $derived(machine?.sources.filter((s) => s.key.startsWith("docker:") || s.key.startsWith("compose:")) ?? []);
   const hostSources = $derived(machine?.sources.filter((s) => s.key.startsWith("host:")) ?? []);
 </script>
 
 {#snippet sourceRow(s: DatabaseSource)}
-  <li class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm" data-testid="databases-source" data-source-key={s.key}>
-    <DatabaseIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    <span class="font-medium" data-testid="databases-source-kind">{s.kind === "other" && s.engine ? s.engine : t(kindLabel[s.kind])}</span>
-    {#if s.service}<span class="text-muted-foreground" data-testid="databases-source-service">{s.service}</span>{/if}
-    {#if s.name}<span class="text-muted-foreground" data-testid="databases-source-name">{s.name}</span>{/if}
-    <span class="text-muted-foreground" data-testid="databases-source-address">{s.address}</span>
-    {#if s.reason === "no_published_port"}
-      <span class="text-xs text-muted-foreground" data-testid="databases-source-reason">{t("app.databases.noPublishedPort")}</span>
+  {@const endpoint = endpoints[s.key]}
+  {@const blocked = blockedReason(s)}
+  <li class="flex flex-col gap-1.5 rounded-md border border-border px-3 py-2 text-sm" data-testid="databases-source" data-source-key={s.key}>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <DatabaseIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span class="font-medium" data-testid="databases-source-kind">{s.kind === "other" && s.engine ? s.engine : t(kindLabel[s.kind])}</span>
+      {#if s.service}<span class="text-muted-foreground" data-testid="databases-source-service">{s.service}</span>{/if}
+      {#if s.name}<span class="text-muted-foreground" data-testid="databases-source-name">{s.name}</span>{/if}
+      <span class="text-muted-foreground" data-testid="databases-source-address">{s.address}</span>
+      {#if s.reason === "no_published_port"}
+        <span class="text-xs text-muted-foreground" data-testid="databases-source-reason">{t("app.databases.noPublishedPort")}</span>
+      {/if}
+      {#if s.credentialSource}
+        <span class="text-xs text-muted-foreground" data-testid="databases-source-credential">
+          {t(s.hasPassword ? "app.databases.passwordAvailable" : "app.databases.missingPassword", { source: s.credentialSource })}
+        </span>
+      {/if}
+      <span class="ml-auto rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="databases-source-status">{t(statusLabel[s.status])}</span>
+    </div>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {#if endpoint?.status === "allocated"}
+        <span class="font-mono text-xs" data-testid="databases-endpoint-address">{endpoint.address}</span>
+        <span class="rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="databases-endpoint-status">{t("app.databases.endpoint.allocated")}</span>
+        {#if endpoint.error}
+          <span class="text-destructive text-xs" data-testid="databases-endpoint-error">{t("app.databases.endpoint.error", { message: endpoint.error })}</span>
+        {/if}
+      {:else if endpoint?.status === "unavailable"}
+        <span class="text-muted-foreground text-xs" data-testid="databases-endpoint-status">{t(endpointUnavailableKey(endpoint.reason))}</span>
+      {:else if tailscale?.enabled}
+        <span class="text-muted-foreground text-xs" data-testid="databases-endpoint-status">{t("app.databases.endpoint.unallocated")}</span>
+      {/if}
+      <div class="ml-auto flex items-center gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="databases-copy-dsn"
+          disabled={!!blocked || !!copyBusy}
+          onclick={() => void copyDsn(s)}
+        >
+          {copyBusy === s.key ? t("app.databases.endpoint.copying") : t("app.databases.endpoint.copyDsn")}
+        </Button>
+        {#if endpoint?.status === "allocated"}
+          <Button size="xs" variant="ghost" data-testid="databases-forget" onclick={() => (forgetTarget = s)}>{t("app.databases.endpoint.forget")}</Button>
+        {/if}
+      </div>
+    </div>
+    {#if blocked}
+      <p class="text-muted-foreground text-xs" data-testid="databases-copy-reason">{t(blocked)}</p>
     {/if}
-    {#if s.credentialSource}
-      <span class="text-xs text-muted-foreground" data-testid="databases-source-credential">
-        {t(s.hasPassword ? "app.databases.passwordAvailable" : "app.databases.missingPassword", { source: s.credentialSource })}
-      </span>
+    {#if actionNotice?.key === s.key}
+      {#if actionNotice.kind === "copied"}
+        <p class="text-muted-foreground text-xs" role="status" data-testid="databases-copy-notice">{t("app.databases.endpoint.copied")}</p>
+      {:else}
+        <p class="text-destructive text-xs" role="status" data-testid="databases-action-error">{actionNotice.message}</p>
+      {/if}
     {/if}
-    <span class="ml-auto rounded-sm border border-border px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="databases-source-status">{t(statusLabel[s.status])}</span>
   </li>
 {/snippet}
 
@@ -235,11 +391,18 @@
     </IconButton>
   </header>
 
-  {#if phase === "error" && loadError}
+  {#if tailscale?.enabled === false}
+    <p class="mb-3 text-muted-foreground text-xs" data-testid="databases-tailscale-off">{t("app.databases.endpoint.tailscaleOff")}</p>
+  {/if}
+
+  {#if phase === "error" && loadError && !machine}
     <p class="text-destructive text-sm" role="status" data-testid="databases-error">{t("app.databases.loadError", { message: loadError })}</p>
   {:else if phase === "loading" && !machine}
     <p class="text-muted-foreground text-sm" role="status" data-testid="databases-loading">{t("app.databases.loading")}</p>
-  {:else if phase === "ready"}
+  {:else if phase === "ready" || machine}
+    {#if phase === "error" && loadError}
+      <p class="mb-3 text-destructive text-sm" role="status" data-testid="databases-error">{t("app.databases.loadError", { message: loadError })}</p>
+    {/if}
     <div class="flex flex-col gap-6">
       <section class="flex flex-col gap-2" data-testid="databases-machine">
         <h2 class="font-medium text-muted-foreground text-xs uppercase tracking-wide">{t("app.databases.machine")}</h2>
@@ -257,4 +420,15 @@
       </section>
     </div>
   {/if}
+
+  <ConfirmDialog
+    open={!!forgetTarget}
+    title={t("app.databases.endpoint.forget.title")}
+    description={forgetTarget ? t("app.databases.endpoint.forget.description", { source: sourceLabel(forgetTarget), port: forgetPort(forgetTarget.key) ?? "" }) : ""}
+    confirm={t("app.databases.endpoint.forget.confirm")}
+    destructive
+    onConfirm={() => void confirmForget()}
+    onCancel={() => (forgetTarget = undefined)}
+    testId="databases-forget"
+  />
 </section>
