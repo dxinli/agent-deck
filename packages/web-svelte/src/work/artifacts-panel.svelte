@@ -169,6 +169,8 @@
         content: draft,
         ...(overwrite ? {} : { baseMtime }),
       });
+      // The dialog closed or switched to another row while the write was in flight: nothing to update here.
+      if (activeScratchPath !== artifact.path) return;
       disk = draft;
       baseMtime = r.mtime;
       conflict = false;
@@ -176,6 +178,7 @@
       loadPreview(artifact.path);
       bump();
     } catch (e) {
+      if (activeScratchPath !== artifact.path) return;
       const err = e as RequestError;
       if (err.code === "conflict") conflict = true;
       else saveError = workErrorText(err, "app.work.artifacts.saveFailed");

@@ -386,6 +386,44 @@ it("shows a localized save error and keeps the draft", async () => {
   expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("MINE ");
 });
 
+it("ignores an in-flight save when the dialog closed or switched rows before the write finished", async () => {
+  const c = fake();
+  const original = c.client.request;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  (c.client as unknown as { request: typeof original }).request = vi.fn(async (m: Req) => {
+    if (m.type === "fs.write") {
+      const r = await original(m as never);
+      await gate;
+      return r;
+    }
+    return original(m as never);
+  }) as never;
+  await openFirst(c);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MINE " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+
+  // Close while the write is in flight, then open another row: the stale reply must not touch its state.
+  q("work-dialog-close")!.click();
+  await settle();
+  q("work-discard")!.click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  all("scratch-artifact-row")[1]!.click();
+  await settle();
+  await settle();
+  const previewsBefore = c.calls.filter((m) => m.type === "fs.htmlPreview").length;
+  release();
+  await settle();
+  await settle();
+  expect(c.calls.filter((m) => m.type === "fs.htmlPreview")).toHaveLength(previewsBefore);
+  expect(q<HTMLIFrameElement>("artifact-preview")!.getAttribute("src")).toBe("/preview/outside?v=10");
+});
+
 it("confirms before closing with unsaved changes, and closes immediately when clean", async () => {
   const c = fake();
   await openFirst(c);
