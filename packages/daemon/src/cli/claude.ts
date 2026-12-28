@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAUDE_MISSING_HINT, claudeBin, findClaudeBin } from "../claude-bin.ts";
 import { claudeImagesOf, scratchpadBases } from "../artifact-preview.ts";
+import { inspectPromptImageFile } from "../codex-images.ts";
 import { patchScan, transcriptStamp } from "../session-scan.ts";
 import { liveHolders } from "../transcript.ts";
 import { findTranscriptFile, getTranscriptInfo, listTranscripts, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
@@ -91,9 +92,11 @@ export const claudeStartCommand = ({
 const spawnVersionRun = (bin: string): Promise<CliVersionRun> => runBinary(bin, ["--version"]);
 
 /** The adapter's capability table: Claude Code currently supports every feature in the app, and its commit-message
- *  model field accepts Claude model aliases (`haiku`, `sonnet`, ...). */
+ *  model field accepts Claude model aliases (`haiku`, `sonnet`, ...). `imagePaste` is the daemon's bracketed-paste
+ *  path input (`tui.imagePaste`), which the CLI itself turns into a `[Image #N]` attachment and its own paste file. */
 const CAPABILITIES: CliCapabilities = {
   ...(Object.fromEntries(CLI_CAPABILITY_KEYS.map((key) => [key, { supported: true }])) as CliCapabilities),
+  imagePaste: { supported: true, daemonImageAttach: true },
   commitMessage: { supported: true, commitMessageModelAliases: true },
 };
 
@@ -199,6 +202,13 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
             ),
     },
     liveHolders: () => liveHolders(claudeDir),
+    attachImage: (path) => {
+      const checked = inspectPromptImageFile(path, { label: "Claude" });
+      if (!checked.ok) return { code: checked.stage === "path" ? "bad_request" : "image_unsupported", message: checked.message };
+      // Send the path as a bracketed paste: Claude Code's paste handler reads the image file itself, replaces the paste
+      // with `[Image #N]` and copies the image into its own paste folder (where findImage resolves it for preview).
+      return { input: `\x1b[200~${path}\x1b[201~ ` };
+    },
     findImage: (cwd, cliSessionId, n) => {
       const nameRe = new RegExp(`^${n}\\.(png|jpe?g|gif|webp|avif|bmp)$`, "i");
       for (const base of o.imageBases ?? scratchpadBases(process.platform, tmpdir(), process.getuid?.())) {

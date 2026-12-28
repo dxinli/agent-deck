@@ -360,8 +360,9 @@ export type ClientMessage = { reqId: string; side?: string } & (
    *  (older clients). Reply TuiImageResult. Errors: `session_not_found`, `not_found`, `bad_request` (n/occurrence invalid). */
   | { type: "tui.image"; sessionId: string; n: number; occurrence?: number }
   /** Attaches an uploaded image (the `fs.upload` path of this Session) to the running CLI prompt: the CLI adapter
-   *  validates the file and formats the reference (Codex shell-quotes the path; Pi writes an `[Image #N]` marker mapped
-   *  to the file), then the daemon writes it to the session's terminal input. `path` must be a file inside this Session's
+   *  validates the file and formats the reference (Claude bracketed-pastes the path so its paste handler attaches it as
+   *  `[Image #N]`; Codex shell-quotes the path; Pi writes an `[Image #N]` marker mapped to the file), then the daemon
+   *  writes it to the session's terminal input. `path` must be a file inside this Session's
    *  own uploads folder (C9 allowlist). A failed or unsupported attachment writes nothing, so the prompt text is
    *  unchanged. Reply `{}`. Errors: `session_not_found`,
    *  `bad_request`, `path_not_allowed`, `not_running`, `image_unsupported`, `pty_write_failed`, `input_backlog`. */

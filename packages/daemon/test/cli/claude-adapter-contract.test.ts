@@ -118,8 +118,49 @@ describe("Claude adapter capabilities", () => {
       expect(cap.supported, name).toBe(true);
       expect(cap.reason, name).toBeUndefined();
     }
+    expect(adapter.capabilities.imagePaste).toEqual({ supported: true, daemonImageAttach: true });
     expect(adapter.capabilities.commitMessage.commitMessageModelAliases).toBe(true);
     // Claude has no session-scoped tui.context source (the UI must not query it).
     expect(adapter.capabilities.contextMeter.contextMeterQuery).toBeUndefined();
+  });
+});
+
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+
+describe("Claude image attach", () => {
+  it("bracketed-pastes a validated uploaded image path so Claude Code attaches it as [Image #N]", () => {
+    const dir = mkdtempSync(join(tmpdir(), "claude-attach-"));
+    try {
+      const png = join(dir, "shot.png");
+      const spaced = join(dir, "Screenshot 2026 'x'.png");
+      const jpeg = join(dir, "photo.jpeg");
+      const gif = join(dir, "anim.gif");
+      const webp = join(dir, "photo.webp");
+      const text = join(dir, "notes.txt");
+      const fake = join(dir, "fake.png");
+      const bmp = join(dir, "image.bmp");
+      writeFileSync(png, PNG_BYTES);
+      writeFileSync(spaced, PNG_BYTES);
+      writeFileSync(jpeg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
+      writeFileSync(gif, Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00;", "latin1"));
+      writeFileSync(webp, Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]));
+      writeFileSync(text, "not an image");
+      writeFileSync(fake, "not an image");
+      writeFileSync(bmp, PNG_BYTES);
+      const adapter = createClaudeAdapter({ claudeBin: () => process.execPath });
+      const attach = adapter.attachImage!;
+      expect(attach(png)).toEqual({ input: `\x1b[200~${png}\x1b[201~ ` });
+      expect(attach(spaced)).toEqual({ input: `\x1b[200~${spaced}\x1b[201~ ` });
+      expect(attach(jpeg)).toEqual({ input: `\x1b[200~${jpeg}\x1b[201~ ` });
+      expect(attach(gif)).toEqual({ input: `\x1b[200~${gif}\x1b[201~ ` });
+      expect(attach(webp)).toEqual({ input: `\x1b[200~${webp}\x1b[201~ ` });
+      for (const bad of [text, bmp, fake]) {
+        expect(attach(bad), bad).toMatchObject({ code: "image_unsupported" });
+      }
+      expect(attach(join(dir, "missing.png"))).toMatchObject({ code: "image_unsupported" });
+      expect(attach("relative.png")).toMatchObject({ code: "bad_request" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
