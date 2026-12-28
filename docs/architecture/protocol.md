@@ -35,6 +35,13 @@
 - `daemon.restart`：`hub` 路由；回 `{}` 后异步优雅停机并以 `75`（`RESTART_CODE`）退出，由 Launcher 重新拉起。非 Launcher 或 attach-started 返回 `restart_unavailable`；systemd 管理时两者都返回 `managed_by_systemd`。
 - 两者由 `agent-deck stop` / `agent-deck restart` 使用，`update.restart` 复用同一条 exit 75 重启链路。
 
+### Databases 消息
+
+- `databases.list`：`hub` 路由；返回当前 Hub 可发现的 Data source（Machine 与 Projects）和状态，**永不包含密码**。Project 条目按当前浏览器允许的 roots 过滤。
+- `databases.connection`：`hub` 路由；按 source key 返回连接 descriptor，必要时按需分配 Data endpoint；`includePassword` 默认 `false`，只有显式 `true` 时才在回复里带该 source 读到的密码。
+- `databases.forget`：`hub` 路由；删除 endpoint 映射并把端口记入 `retired`，不改动来源本身。
+- 以上消息在 v1 都是 `hub` 路由，不转发给 Side；浏览器用 `@agent-deck/protocol` 的纯函数把 descriptor 拼成 DSN 与 `dbx://` 深链。
+
 ## Side 帧（attach 管道）
 
 每行一个 JSON（`packages/daemon/src/side-frame.ts`）：`ready`（`killTree`、`hb`、`build`、`schema`、`version`、`startedBy`、`machine`）、`hb`、`running`、`push`、`message`（`{c, m}` 带关联 id）、`git`（`{g, out, err, error}`）。schema 范围 `[1,1]`；不重叠即不兼容。未知帧丢弃并记日志。
@@ -49,6 +56,7 @@
 | `daemon-id` (0600) | Daemon 标识（浏览器缓存按它失效） |
 | `daemon.json` | `{port, pid, version, startedAt, origins?, attach?, schema?, startedBy?, exec?, launcher?, managedBy?}`；不含 token。`origins` 是配对顺序的 base URL（HTTPS hostname、LAN IP、loopback），供 `start` / `restart` 打印二维码；`launcher: true` 表示由 Launcher 启动，`managedBy: "systemd"` 表示 `INVOCATION_ID` 存在 |
 | `daemon.log`、`daemon.log.1` | `agent-deck start` 的 Daemon 日志（0600，追加；超过 10 MB 启动前轮转）；非 TTY 输出不含 token，交互式 `start` / `restart` 的配对 URL/QR 在命令 stdout 而非日志里 |
+| `data-endpoints.json` (0600) | Hub 本地的 Data endpoint 映射（`version`、`nextPort`、`endpoints`、`retired`）；不放进同步的 `settings.json`；端口一旦退休不复用 |
 | `settings.json` | 应用设置（见下） |
 | `projects.json` | 用户添加的 Project（`opened` / `removed` / `seeded`） |
 | `secrets.json` | 只写不读的 token（Jira 等） |
@@ -88,6 +96,7 @@
 | `app` | 应用图标、窗口名等（Hub 本地） |
 
 - `SETTINGS_SCOPE` 决定哪些段会同步给被附着启动的 Side；Claude/Codex 账户、launcher、editor 是 Hub 本地。
+- Databases 不新增 `settings.json` 段；Data endpoint 运行态在 `<configDir>/data-endpoints.json`，数据库凭据不落盘。
 - 旧版本留下的已删段（`orchestration`、`opencode`、`usageLimit`、`focus`、`chat`、`terminalAccess`、`inlineTask`、`fork`、`back`、`discussion` 等）在 `settings.ts` 的 `REMOVED_SECTIONS` 里：读时忽略、保存时丢掉。
 
 ## 安全要点

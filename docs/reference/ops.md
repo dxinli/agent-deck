@@ -3,15 +3,15 @@
 ## 隔离与信任边界（先读）
 
 - Daemon 默认只监听 `127.0.0.1`；`--lan` 是明文 HTTP（token 可被网段内读到），只在信得过的网络用。
-- `--tailscale` 用 `tailscale serve --https=443` 反代到 loopback，给手机等设备 HTTPS；`--hostname` 用你已有的 HTTPS 反代。
+- `--tailscale` 用 `tailscale serve --https=443` 反代到 loopback，给手机等设备 HTTPS；启用 Databases 时还会按需启动 `tailscale serve --tcp=<port>` 的 Data endpoint（ADR-0035）。`--hostname` 用你已有的 HTTPS 反代。
 - 允许的目录（`--roots`，默认 home）就是权限边界；Host-local browser 的 Filesystem tab 与 HOME Terminal 可以越过它（ADR-0015），Remote browser 不能。
-- 文件权限：`token`、`daemon-id` 0600；attach socket 0600；tmux socket 0600；config 目录 0700。
+- 文件权限：`token`、`daemon-id`、`data-endpoints.json` 0600；attach socket 0600；tmux socket 0600；config 目录 0700。数据库凭据不写 config：agent-deck 只发现来源，密码由 DBX 保存。
 
 ## 文件与权限
 
 `<configDir>` = `~/.config/agent-deck`（`$XDG_CONFIG_HOME/agent-deck`；Windows `%APPDATA%\agent-deck`）。完整文件清单见 `docs/architecture/protocol.md#配置目录与文件`。
 
-- 备份：拷整个 config 目录即可（token、settings、projects、tui-sessions、history、addons…）；会话的对话正文在 CLI 自己的目录里（`~/.claude`、`$CODEX_HOME`、Pi agent 目录）。
+- 备份：拷整个 config 目录即可（token、settings、projects、tui-sessions、history、addons、data-endpoints…）；会话的对话正文在 CLI 自己的目录里（`~/.claude`、`$CODEX_HOME`、Pi agent 目录）。`data-endpoints.json` 只含端口映射、不带数据库凭据；还原后 Daemon 按映射重建 relay。
 - 日志：`agent-deck start` 启动的 Daemon 把 stdout/stderr 追加到 `<configDir>/daemon.log`（0600；超过 10 MB 时在下次 `start` 前轮转为 `daemon.log.1`）。日志不含 token、配对 URL 或二维码；交互式终端（TTY 且非 `--json`）下 `start` / `restart` 会把配对 URL 和二维码打印到控制台，非 TTY/脚本场景在本机执行 `agent-deck open --print`。attach 日志在 `<configDir>/attach-hub.log`。
 - systemd 单元运行时，Daemon 输出进 journald（`journalctl --user -u agent-deck -f`）。
 
@@ -28,7 +28,7 @@ agent-deck restart --force          # SIGKILL 旧 Daemon 后重新 start
 ```
 
 - `start` 幂等：已运行（live pid + `/auth` 通过）返回 0；`daemon.json` 的 pid 活着但 `/auth` 不通报冲突，不会起第二个 Daemon；pid 已死会清掉 stale `daemon.json`。它默认加 `--no-open`，不打开浏览器；flag > env > Settings › Launcher 的规则与前台 `agent-deck` 相同。启动日志写 `daemon.log`，等 `daemon.json` 与 `/auth` 就绪（默认 15 秒）才返回；交互式终端（非 `--json`）还会在返回前打印配对 URL 与二维码（`--tailscale` 时指向 `https://<hostname>`），已运行且交互式时同样打印。
-- `stop` 幂等：没在跑返回 0。优雅停机不等待活跃回合；关闭本机终端和 TUI manager（保存 registry，**绝不 `kill-session`**），关闭本机 Side 桥接与浏览器连接，等待本 Daemon 启动的 `tailscale serve` watcher 退出（有界 5 秒）；tmux 会话和远端 Side 继续活着。
+- `stop` 幂等：没在跑返回 0。优雅停机不等待活跃回合；关闭本机终端和 TUI manager（保存 registry，**绝不 `kill-session`**），关闭本机 Side 桥接、Data endpoint relay 与浏览器连接，等待本 Daemon 启动的 `tailscale serve` watcher（443 与 TCP Data endpoint）退出（有界 5 秒）；tmux 会话和远端 Side 继续活着。
 - `restart` 只在 Launcher 启动且不是 attach-started 时可用；未运行时等同 `start`（按保存的 Launcher 设置）。交互式终端（非 `--json`）重启完成后会打印配对 URL 与二维码；非 Launcher 直接启动（例如 `node dist/cli.js` 或源码 `tsx`）报 `restart_unavailable`，提示 `agent-deck stop && agent-deck start`。
 - 从 systemd 或 attach 上下文手动执行 `start` 时清掉 `INVOCATION_ID` 与 `AGENT_DECK_STARTED_BY`，仍算用户启动的 Daemon。
 
@@ -118,6 +118,14 @@ pi --version                # Pi CLI
 - Codex / Pi 的 CLI 路径和家目录通过它们自己的环境变量（`CODEX_HOME`、`PI_CODING_AGENT_DIR`、`PI_CODING_AGENT_SESSION_DIR`）配置。
 - 缺某个 CLI 只影响该 CLI 的会话创建；其它 CLI 照常。
 
+## Databases 与 Data endpoint
+
+- Databases 页面是主区域 standalone 页面，分 **Machine**（Linux/WSL 宿主服务 + Docker 容器）和 **Projects**（Hub 本机 Project 的 compose / `.env`）两区；打开或刷新时扫描，不做后台常驻监视。详细发现规则、身份合并和 DSN 映射见 `docs/architecture/databases.md`。
+- Data endpoint 只在 Daemon 以 `--tailscale`（或 Launcher 保存的 Tailscale 开启）运行时可用；未开启仍可发现来源，但 Open in DBX / Copy DSN 禁用。Daemon 在 loopback 监听固定端口，每个新连接时现查来源当前实际端口并双向转发，再由 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` 暴露到 tailnet。
+- 端口范围 `15432–16383`，按需分配并写入 `<configDir>/data-endpoints.json`（0600，Hub 本地，不同步到 Side）。Forget 只删除映射并把端口放进 `retired`，端口永不复用；因此已保存的 DBX 连接不会悄悄指向另一个服务。
+- 数据库凭据不由 agent-deck 持久化：`databases.list` 从不返回密码，`databases.connection` 默认 `includePassword=false`，只有用户显式点击 Open in DBX with password / Copy DSN with password 时才把密码放进当次深链或剪贴板。日志与错误不包含密码或带密码的 DSN。
+- Open in DBX 由浏览器所在设备直接跳 `dbx://`（Daemon 不启动 DBX）；只有桌面版 DBX 支持，移动端不提供。无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少凭据或引擎不支持时，页面显示明确状态，不显示死按钮。
+
 ## 排障
 
 ### `port is already in use`
@@ -131,6 +139,10 @@ pi --version                # Pi CLI
 ### `tmux_missing`
 
 装 tmux（3.2+），并确保在 PATH 里。Linux 上也可能是 `PATH` 被 systemd 最小化了（在单元里设 `Environment=PATH=…`）。
+
+### Databases 无法 Open in DBX / Data endpoint 不可用
+
+确认 Daemon 以 `--tailscale` 启动（或用 `agent-deck start --tailscale`），`tailscale status` 正常，且 `tailscale serve` 能绑定 `15432–16383` 中的端口。未发布端口的 Docker 容器、未运行的 compose service 和只监听 Unix socket 的数据库不会生成可用 endpoint。若页面显示 Docker 无权限，确认运行 Daemon 的用户能执行 `docker ps`；若单个 endpoint 冲突，可在页面 Forget 后重新分配（旧端口不会复用）。
 
 ### `claude_missing` / `codex_missing` / `pi_missing`
 
@@ -157,6 +169,7 @@ ls ~/.config/agent-deck/tui-sessions.json
 
 - 备份 config 目录 + CLI 自己的目录（`~/.claude`、`~/.codex`、Pi agent 目录）。
 - 还原：停 daemon → 放回目录 → 起 daemon。
+- `data-endpoints.json` 随 config 备份；DBX 自己的连接与凭据保存在客户端，不在 agent-deck 的备份里。
 
 ## 性能
 

@@ -1,0 +1,113 @@
+# Databases 与 Data endpoint
+
+术语以 `CONTEXT.md` 为准：**Data source** 是被发现的数据库/消息服务，**Data endpoint** 是 Daemon 为它分配的稳定 tailnet 入口，**Open in DBX** 是在客户端设备打开 DBX 的 handoff。
+
+## 范围（v1）
+
+- **Machine**：Linux / WSL Hub 本机的宿主服务与 Docker 容器；**Projects**：所有 POSIX Hub 本机已添加的 Project 配置；v1 不转发 Side，不列 Side 上的来源。
+- **引擎**：PostgreSQL、MySQL/MariaDB、Redis、MongoDB、RabbitMQ。
+- **客户端**：桌面版 DBX；Android/移动端不做配套。
+- **不做**：内置 SQL 面板、未发布端口容器的隧道、自动读取系统配置密码、应用框架专属配置解析、compose 多文件合并、Git worktree 单独扫描。
+
+## 发现
+
+### Machine（Hub 本机）
+
+- **宿主服务**：扫描 Linux 监听端口，对有界候选做协议握手确认；只列 TCP 可达服务。
+  - PostgreSQL：发 `SSLRequest`，看回 `S`/`N`。
+  - MySQL/MariaDB：看 server greeting。
+  - Redis：发 `PING`，看 `+PONG`。
+  - MongoDB：发 `hello`/`isMaster`。
+  - RabbitMQ：看 `AMQP` 头。
+  - 单次超时 300–500ms，并发有上限；只开 Unix socket 的库不列。
+  - 不自动读系统配置里的密码，凭据由用户在 DBX 填；只有恰好一个 Project 配置按同 kind + 同 port 匹配时才提示可从该配置取凭据，多个匹配不猜。
+- **Docker**：`docker ps` / `docker inspect` 读取容器、compose labels、环境变量和端口映射。
+  - 识别顺序：端口映射 + 镜像名/env 线索，必要时对发布到宿主机的端口做协议握手确认；同容器多端口按服务默认端口选（RabbitMQ 5672，忽略 15672 管理口）。
+  - 密码只从已知 env 读取：`POSTGRES_*`、`MYSQL_*`、`MONGO_INITDB_*`、`REDIS_PASSWORD`、`RABBITMQ_DEFAULT_*` 等；`*_PASSWORD_FILE` v1 不深入容器读文件，标为缺少密码。
+  - 没有发布到宿主机的端口显示“未发布端口/不可达”；v1 不建 `docker exec` 隧道或 sidecar 代理。
+
+### Projects（Hub 本机已添加的 Project）
+
+- 每个 Project 递归扫描最深 4 层；跳过 `.git`、`node_modules`、`.venv`、`vendor`、`dist`、`build`、`.cache`、`.claude/worktrees`；不跟随符号链接；单 Project 最多 100 个 compose 文件。
+- 匹配 `docker-compose*.yml/yaml` 和 `compose*.yml/yaml`；每个文件独立列出，不做多文件合并。
+- 变量来源：compose 同目录 `.env`、compose 声明的 `env_file`（相对 compose 文件解析），Project 根目录 `.env` 兜底；`${VAR}` 只用这些文件插值，不读 Daemon 的 shell 环境、不执行 compose。
+- compose 里声明的 service 即使未运行也列出并标未运行；v1 不单独扫 Git worktree。
+- Project 配置只对当前浏览器允许的 roots 内的 Project 可见；超出 roots 不出现。
+
+## Data source 身份
+
+| 来源 | key |
+|---|---|
+| 无 compose label 的 Docker 容器 | `docker:<container>` |
+| 有 compose label 的运行中容器 / 对应 compose service | `compose:<composeProject>:<service>` |
+| 只有配置、没有运行容器的 compose service | `project:<cwd>:<composeRel>:<service>` |
+| Hub 本机宿主服务 | `host:<kind>:<port>` |
+
+运行中的 compose service 与对应容器共享同一个 Data source / endpoint：Machine 区显示实时容器，Projects 区显示配置来源，两边都可用，但不会产生两条不同端口的连接。
+
+## Data endpoint
+
+### 存储
+
+`<configDir>/data-endpoints.json`（0600，Hub 本地，不放进同步的 `settings.json`）：
+
+```json
+{
+  "version": 1,
+  "nextPort": 15433,
+  "endpoints": {
+    "docker:app-postgres-1": { "port": 15432 }
+  },
+  "retired": []
+}
+```
+
+- 端口范围 `15432–16383`，单调递增分配。
+- 只有第一次 Open in DBX / Copy DSN 才分配；不可达来源（未发布端口、compose service 未运行、探测失败）不分配。
+- Forget 只删除 endpoint 映射并把端口放入 `retired`；端口永不复用给别的 source，避免 DBX 保存的连接以后悄悄连到别家。
+- Daemon 重启后按映射自动重建已分配的 endpoint；除页面操作外不需要重新打开页面。
+
+### Relay 与 Tailscale
+
+- 只有 Daemon 以 `--tailscale`（或 Launcher 保存的 Tailscale 开启）运行时，Data endpoint 才可用；未开启时仍可发现来源，但 Open in DBX / Copy DSN 禁用并提示。
+- Daemon 在 loopback 监听固定端口；每个新连接时现查该 source 当前实际端口（宿主服务端口或 `docker port` 映射），再双向转发。这样容器重启并更换发布端口后固定入口仍有效，容器端口绑 `0.0.0.0` 还是 `127.0.0.1` 都能连。
+- 每个 endpoint 由独立的 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` watcher 持有；Daemon 停机时全部释放，重启时重建。
+- DBX 中填写的是 `<hub-tailnet-hostname>:<固定端口>`。
+
+## 交给 DBX
+
+- `databases.list` 返回发现的 Data source，不包含密码。
+- `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（kind、host、port、user、database、vhost、endpoint 地址等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。
+- `databases.forget` 删除 endpoint 映射并退休端口。
+- 浏览器用 `@agent-deck/protocol` 的纯函数构造 DSN 和 `dbx://connection/new?...` 深链；深链参数细节集中在单一 adapter，以 DBX 0.6.85 的 smoke test 为准。默认不加 `one_time`，连接保存与凭据归 DBX；打不开时提示并保留 Copy DSN 兜底。
+
+### DSN 映射
+
+| kind | scheme | 说明 |
+|---|---|---|
+| PostgreSQL | `postgresql://` | user、password、database |
+| MySQL/MariaDB | `mysql://` | user、password、database |
+| Redis | `redis://` | 可选 user/password、db |
+| MongoDB | `mongodb://` | user、password、database；root 用户带 `authSource=admin` |
+| RabbitMQ | `amqp://` | user、password，vhost 编码进 path |
+
+凭据字段做标准 URL 编码。Copy DSN 默认不带密码；有密码时另设 Copy DSN with password。
+
+## 页面行为
+
+- Databases 页面是主区域 standalone 页面，固定分 **Machine** 和 **Projects** 两区；每浏览器复用一个标签。Project 菜单提供跳到该 Project 区块的入口。
+- 顶部有 Refresh；页面打开/切换时重新扫描一次，不做后台常驻监视。
+- Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
+- 每行显示 kind、运行状态、endpoint 地址、Open in DBX、Copy DSN；读到密码时多出 Open in DBX with password 与 Copy DSN with password。
+- 无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少基础凭据、不是 v1 支持的引擎都显示明确状态与下一步，不显示死按钮。Forget 需确认。
+
+## 安全与多机
+
+- 数据库凭据不存 agent-deck；`databases.list` 永不返回密码，密码只在显式动作中经已认证 WebSocket 下发。
+- 已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 endpoint 并在浏览器所在设备跳 `dbx://`；Project 配置仍受当前浏览器 roots 限制。
+- `fs.openExternal` / `machine.openExternal` 的 Host-local 门禁不变：Remote browser 不能让 Hub/Side 启动 DBX 或任意应用。
+- 日志与错误信息不包含密码或带密码的 DSN。
+
+## v1 之后
+
+Side 转发、更多引擎（如 Kafka/NATS/RocketMQ）、应用框架专属配置、容器网络隧道、macOS/Windows 原生 Machine 扫描、移动端配套都不在 v1。
