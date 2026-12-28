@@ -3,6 +3,7 @@
   // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, edit + save for `.scratch`).
   import type { EditorView } from "@codemirror/view";
+  import { untrack } from "svelte";
   import type { FsWriteResult, SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
@@ -15,7 +16,7 @@
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { trackerText, workErrorText } from "./work-display.ts";
 
-  let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
+  let { client, cwd, visible = true, refresh = 0 }: { client: Client; cwd: string; visible?: boolean; refresh?: number } = $props();
 
   let specs = $state<SpecSummary[]>();
   let tracker = $state<TrackerState>();
@@ -226,6 +227,19 @@
       );
     },
   );
+
+  // The unified refresh: re-lists and re-reads the open detail, keeping a dirty edit draft.
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      bump();
+      const spec = activeSpec;
+      if (spec) refreshDisk(spec);
+    });
+  });
 
   watch(
     () => [client, cwd],

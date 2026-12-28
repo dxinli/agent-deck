@@ -14,7 +14,6 @@
   import ListIcon from "@lucide/svelte/icons/list";
   import ListTreeIcon from "@lucide/svelte/icons/list-tree";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
@@ -103,6 +102,8 @@
     ignoreSubmodules?: boolean;
     /** Reload from disk also asks `git.repos` again. */
     onReload?: () => void;
+    /** The unified refresh signal: a new value re-reads the status and every diff. */
+    refresh?: number;
     /** Add to prompt and the selection menu (Add to chat, Quote): the text goes into the prompt box. Without it the panel offers neither. */
     onSend?: (text: string) => void;
     /** After a commit: files changed on disk's git state (the file tree marks). */
@@ -115,7 +116,7 @@
     generateGap?: string;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, refresh = 0, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -139,6 +140,17 @@
   let disk = $state.raw<Record<string, Disk>>({});
   let reload = $state(0);
   const bump = () => (reload += 1);
+  // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      bumpAll();
+      onReload?.();
+    });
+  });
   // Reload button and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {
     bump();
@@ -959,19 +971,6 @@
                 <Maximize2Icon />
               </Button>
             {/if}
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              class="size-11"
-              onclick={() => {
-                bumpAll();
-                onReload?.();
-              }}
-              title={t("files.reloadFromDisk")}
-              aria-label={t("files.reloadFromDisk")}
-            >
-              <RotateCwIcon />
-            </Button>
           </div>
         </div>
         {#if selectorShown && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
@@ -1007,18 +1006,6 @@
               <Maximize2Icon />
             </Button>
           {/if}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onclick={() => {
-              bumpAll();
-              onReload?.();
-            }}
-            title={t("files.reloadFromDisk")}
-            aria-label={t("files.reloadFromDisk")}
-          >
-            <RotateCwIcon />
-          </Button>
           <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
             {#each STYLES as s (s)}
               <Button

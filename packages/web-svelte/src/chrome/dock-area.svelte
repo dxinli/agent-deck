@@ -43,9 +43,11 @@
     activeSession?: string;
     onSelectSession?: (id: string) => void;
     onSessionCommand?: (id: string, c: DockedCommand) => void;
+    /** The terminal is not a tab of this area: a `terminal` text entry at the end of the tab strip, pressed while the terminal shows. */
+    terminalEntry?: { label: string; pressed: boolean; command?: string; testId?: string; onClick: () => void };
   }
 
-  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand }: Props = $props();
+  let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand, terminalEntry }: Props = $props();
 
   const other = $derived<DockArea>(area === "side" ? "bottom" : "side");
   // A menu that moved a pane does not return the focus (finalFocus false): App focuses the moved tab once the move is rendered.
@@ -200,6 +202,19 @@
 
 <div class="hidden items-center gap-1 border-b px-2 py-1 lg:flex">
   <OverflowTabs {keys} {selected} label={AREA_LABEL[area]} {tab} {menuLabel} {menuItem} />
+  {#if terminalEntry}
+    <Button
+      size="sm"
+      variant={terminalEntry.pressed ? "secondary" : "ghost"}
+      class="pointer-coarse:h-11 shrink-0"
+      aria-pressed={terminalEntry.pressed}
+      onclick={terminalEntry.onClick}
+      data-testid={terminalEntry.testId ?? "terminal-tab"}
+      data-command={terminalEntry.command}
+    >
+      {terminalEntry.label}
+    </Button>
+  {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1">
     {@render extra?.()}
     <Menu onOpenChange={opening(menuKb)} onOpenChangeComplete={menuKb.onOpenChangeComplete}>

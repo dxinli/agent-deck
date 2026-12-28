@@ -130,12 +130,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(client: Client, view?: SessionView, visible = true) {
+async function mount(client: Client, view?: SessionView, visible = true, refresh = 0) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(ArtifactsPanel, { client, cwd: "/p", view, visible }));
-  await settle();
+  const render = (r = refresh) => act(() => root.render(ArtifactsPanel, { client, cwd: "/p", view, visible, refresh: r }));
+  await render();
+  return {
+    refresh: async (n = 1) => {
+      await render(n);
+      await settle();
+    },
+  };
 }
 
 it("is a single full-width list with the project and session sections and no title row or detail pane", async () => {
@@ -540,4 +546,31 @@ it("returns focus to the row that opened the dialog on close", async () => {
   await esc();
   await vi.waitFor(() => expect(dialog()).toBeNull());
   await vi.waitFor(() => expect(document.activeElement).toBe(row));
+});
+
+it("the unified refresh signal re-lists and re-reads the open artifact, keeping a dirty draft", async () => {
+  const c = fake();
+  const m = await mount(c.client);
+  all("scratch-artifact-row")[0]!.click();
+  await settle();
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
+  await settle();
+
+  c.setDisk(scratchPages[0]!.path, "<p>EXTERNAL</p>", 50);
+  const beforeLists = c.calls.filter((x) => x.type === "artifact.list").length;
+  const beforeReads = c.calls.filter((x) => x.type === "fs.read").length;
+  await m.refresh();
+  await settle();
+  await settle();
+
+  expect(c.calls.filter((x) => x.type === "artifact.list").length).toBeGreaterThan(beforeLists);
+  expect(c.calls.filter((x) => x.type === "fs.read").length).toBeGreaterThan(beforeReads);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");
+  // Preview follows the disk version.
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q<HTMLIFrameElement>("artifact-preview")!.getAttribute("src")).toBe("/preview/inside?v=50");
 });

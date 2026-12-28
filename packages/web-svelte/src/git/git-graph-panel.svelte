@@ -5,7 +5,6 @@
   // `repoName`: names the repository in remote result and running texts. `toolbar`: first in the filter row (the repository selector).
   // `repos`, `onShowRepo`: a submodule entry of a commit that the list holds offers "Show graph of <path>".
   import ArchiveIcon from "@lucide/svelte/icons/archive";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { GitCommit, GitCommitDetail, GitCommitResult, FsReadResult, GitFileChange, GitLogResult, GitRefsResult, GitRepo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
@@ -38,8 +37,8 @@
   import GitOpResult from "./git-op-result.svelte";
   import StashSection from "./git-stash.svelte";
 
-  type Props = { client: Client; cwd: string; hidden?: boolean; exact?: boolean; onRefresh?: () => void; repoName?: string; toolbar?: Snippet; repos?: GitRepo[]; onShowRepo?: (rel: string) => void };
-  let { client, cwd, hidden = false, exact = false, onRefresh, repoName, toolbar, repos, onShowRepo }: Props = $props();
+  type Props = { client: Client; cwd: string; hidden?: boolean; exact?: boolean; onRefresh?: () => void; refresh?: number; repoName?: string; toolbar?: Snippet; repos?: GitRepo[]; onShowRepo?: (rel: string) => void };
+  let { client, cwd, hidden = false, exact = false, onRefresh, refresh = 0, repoName, toolbar, repos, onShowRepo }: Props = $props();
 
   type Page = { commits: GitCommit[]; rows: GraphRow[]; state: GraphState };
   const NO_PAGE: Page = { commits: [], rows: [], state: emptyGraph() };
@@ -259,11 +258,21 @@
 
   const headLabel = $derived(head && branches.includes(head) ? `${HEAD} (${short(head)})` : HEAD);
   const showRepo = (f: GitFileChange) => repos?.find((r) => !r.outsideRoots && pathKey(r.path) === pathKey(joinPath(cwd, f.path)))?.rel;
-  const refresh = () => {
+  const reloadGraph = () => {
     freshNext = true;
     reload += 1;
     onRefresh?.();
   };
+  // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      reloadGraph();
+    });
+  });
 </script>
 
 <div class={cn("@container min-h-0 flex-1 flex-col", hidden ? "hidden" : "flex")} data-testid="graph-panel" data-part="graph-panel">
@@ -292,9 +301,6 @@
     <FetchMenu {client} {cwd} {exact} {repoName} busy={!!op} {notGit} onRun={runRemote} {branches} {head} />
     <Button size="icon-sm" variant="ghost" class="max-md:size-11" aria-pressed={stashOpen} onclick={() => (stashOpen = !stashOpen)} title={t("files.graph.stashes")} aria-label={t("files.graph.stashes")} data-testid="graph-stashes">
       <ArchiveIcon />
-    </Button>
-    <Button size="icon-sm" variant="ghost" class="max-md:size-11" onclick={refresh} title={t("files.graph.refresh")} aria-label={t("files.graph.refresh")}>
-      <RotateCwIcon />
     </Button>
   </div>
   <span role="status" class="sr-only">

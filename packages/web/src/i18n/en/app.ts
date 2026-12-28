@@ -442,6 +442,11 @@ export default {
   "app.dock.movePane": "Move {pane} to {area}",
   "app.dock.movePaneMain": "Move {pane} to main area",
   "app.dock.tab.session": "session",
+  "app.dock.refresh": "Refresh",
+  "app.dock.refreshDisabled.session": "Sessions have nothing to refresh",
+  "app.dock.refreshDisabled.terminal": "The terminal has nothing to refresh",
+  "app.dock.refreshDisabled.addon": "This addon does not support refresh",
+  "app.dock.refreshDisabled.none": "No tab to refresh",
   // guide-steps.ts / guide-tour.tsx
   "app.guide.welcome.title": "Welcome to Agent Deck",
   "app.guide.welcome.body": "A one-minute tour of projects, sessions, files, changes, git and the terminal. Press → or Next.",
@@ -806,7 +811,6 @@ export default {
   "tui.contextMeter.reasoning": "Reasoning {tokens}",
 
   // Content panes (Spec, Tickets, Artifacts): skills-owned work artifacts.
-  "app.work.refresh": "Refresh",
   "app.work.tracker.github": "GitHub: {repo}",
   "app.work.tracker.githubGeneric": "GitHub",
   "app.work.tracker.local": "Local tracker",

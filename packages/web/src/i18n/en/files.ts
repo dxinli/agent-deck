@@ -173,7 +173,6 @@ export default {
   "files.panel.tree": "File tree",
   "files.panel.collapseAll": "Collapse all folders",
   "files.panel.reveal": "Reveal active file in tree",
-  "files.panel.reloadTree": "Reload the file tree",
   "files.panel.resizeTree": "Resize file tree",
   "files.panel.editorTabs": "Editor tabs",
   "files.panel.previewTab": "{name}, preview",

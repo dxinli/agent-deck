@@ -12,6 +12,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import ConnectionBadge from "./shell/connection-badge.svelte";
   import PanelResizer from "./shell/panel-resizer.svelte";
+  import type { RefreshBlock } from "@web/layout.ts";
   import PaneTabs, { type Pane } from "./shell/pane-tabs.svelte";
   import SidebarResizer from "./shell/sidebar-resizer.svelte";
   import SplitResizer from "./shell/split-resizer.svelte";
@@ -49,6 +50,10 @@
     pane?: Pane;
     onPane?: (p: Pane) => void;
     changes?: number;
+    /** The narrow pane switcher's unified refresh: disabled (with `refreshReason`) under a session, the terminal or an addon. */
+    refreshDisabled?: boolean;
+    refreshReason?: RefreshBlock;
+    onRefresh?: () => void;
     /** The session area is shown (a session, the new-session tab or Focus); false hides it. */
     mainShown?: boolean;
     /** No tab is open: the "open or create a session" card. */
@@ -126,6 +131,9 @@
     pane = "session",
     onPane = () => {},
     changes = 0,
+    refreshDisabled = false,
+    refreshReason,
+    onRefresh = () => {},
     mainShown = true,
     empty = false,
     split,
@@ -237,7 +245,7 @@
           {:else}
             {#if hosted}
               <div class="flex min-w-0 items-center gap-1 lg:hidden">
-                <PaneTabs {panes} value={pane} onChange={onPane} {changes} />
+                <PaneTabs {panes} value={pane} onChange={onPane} {changes} {refreshDisabled} {refreshReason} {onRefresh} />
               </div>
             {:else if loadingMain}
               <div class="h-7 shrink-0 lg:hidden" aria-hidden="true"></div>

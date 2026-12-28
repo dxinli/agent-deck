@@ -145,7 +145,7 @@ it("the header shows Collapse all and Reveal buttons only while the tree shows; 
   await show(true);
   expect(el.querySelector("[aria-label='Collapse all folders']")).not.toBeNull();
   expect(el.querySelector<HTMLButtonElement>("[aria-label='Reveal active file in tree']")!.disabled).toBe(true);
-  expect(el.querySelector("[aria-label='Reload the file tree']")!.className).toContain("max-md:size-11");
+  expect(el.querySelector("[aria-label='Reload the file tree']")).toBeNull();
   root.render(null); await settle();
 });
 

@@ -9,7 +9,6 @@
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
   import { untrack, type Snippet } from "svelte";
   import { LOCAL_SIDE, type GitRepo } from "@agent-deck/protocol";
@@ -76,6 +75,8 @@
     gitStamp?: string;
     /** The panel is on screen (the tree reads git marks only then). */
     visible?: boolean;
+    /** The unified refresh signal: a new value re-lists the root and every expanded folder and reads the git marks again. */
+    refresh?: number;
     /** The shared editor state (tabs, drafts, cursor); App owns one so the Files tab and the file dialog show the same. Default: the panel's own. */
     editors?: EditorStore;
     /** "dialog": the file dialog's body (lists tabs of files outside `cwd` too, no sync, no Pop out). */
@@ -99,7 +100,7 @@
     sync?: boolean;
   }
 
-  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
+  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, refresh = 0, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   const openExtRef = OpenExternalContext.get();
@@ -117,6 +118,16 @@
   const error = $derived(snap.current.error);
   const loading = $derived(snap.current.loading);
   let treeKey = $state(0);
+  // The unified refresh (a header button): the initial value is skipped so mounting does not list twice.
+  let lastRefresh = untrack(() => refresh);
+  $effect(() => {
+    const r = refresh;
+    untrack(() => {
+      if (lastRefresh === r) return;
+      lastRefresh = r;
+      treeKey += 1;
+    });
+  });
   let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();
   const dialog = $derived(surface === "dialog");
@@ -338,9 +349,7 @@
         <LocateFixedIcon />
       </Button>
     {/if}
-    <Button size="xs" variant="ghost" class={`${treeShown ? "" : "ml-auto "}max-md:size-11 pointer-coarse:size-11`} onclick={() => (treeKey += 1)} title={t("files.panel.reloadTree")} aria-label={t("files.panel.reloadTree")}>
-      <RotateCwIcon />
-    </Button>
+    {#if !treeShown}<span class="ml-auto"></span>{/if}
     {@render headerEnd?.()}
   </div>
   {#if error}<p class="px-2 py-1 text-destructive text-xs">{error}</p>{/if}

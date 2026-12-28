@@ -276,7 +276,7 @@ describe("an active machine page", () => {
       extra: { "terminal.list": { terminals: [{ id: "t1", title: "Terminal 1" }] } },
     });
     // Baseline: the Session shows the sidebar, the side panel and the bottom terminal, toggle expanded.
-    await click(q('[data-testid="terminal-toggle"]')!);
+    await click(q('[data-testid="terminal-tab"]')!);
     await vi.waitFor(() => expect(q('[data-testid="bottom-panel"]')).not.toBeNull(), { timeout: 5000 });
     expect(q('[data-testid="side-panel"]')).not.toBeNull();
     expect(q('[data-testid="sidebar"]')!.classList.contains("md:hidden")).toBe(false);
