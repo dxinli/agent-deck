@@ -3,6 +3,7 @@
 - 状态：accepted（2026-12-23 盘问确认）
 - 日期：2026-12-23
 - 关联：[CONTEXT.md](../../CONTEXT.md)、[DESIGN.md](../architecture/overview.md)；`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`；沿用 ADR-0012（多 CLI）与 ADR-0015（整机文件系统信任边界）
+- 修订：Spec 在 GitHub tracker 下的存储形态与识别规则由 [ADR-0035](0035-github-spec-issue-signature.md) 修订；第 2 条中“Spec 文件固定为 `.scratch/<feature-slug>/spec.md`”的表述不适用于 GitHub tracker
 
 ## 背景
 
@@ -13,13 +14,13 @@ Matt Pocock 的 skills 把功能工作流固定为：`grill-with-docs` → `to-s
 ## 决策
 
 1. **流程只有一个来源：Matt Pocock skills。**`grill-with-docs`、`to-spec`、`to-tickets`、`implement-spec` 负责提问、写 Spec、拆 Ticket 和实现；Daemon 与 UI 不重新实现流程，也不解析 CLI 的私有 transcript、plan 文件或 hook 来推断阶段。
-2. **Plan 映射为 Spec。**用户可见的 “Plan” pane 改名为 **Spec**；内部 pane id 继续用 `"plan"`，避免迁移已有布局与 URL hash。CLI 原生的 `plan mode`、`ExitPlanMode` 等名称保持不变。Spec 文件固定为 `.scratch/<feature-slug>/spec.md`。
+2. **Plan 映射为 Spec。**用户可见的 “Plan” pane 改名为 **Spec**；内部 pane id 继续用 `"plan"`，避免迁移已有布局与 URL hash。CLI 原生的 `plan mode`、`ExitPlanMode` 等名称保持不变。本地 tracker 与未配置 tracker 时 Spec 文件为 `.scratch/<feature-slug>/spec.md`；GitHub tracker 下 Spec 是 `/to-spec` 发布的 GitHub issue（见 ADR-0035）。
 3. **Artifacts 映射为 Tickets，HTML 发布物仍叫 Artifact。**`to-tickets` 的输出是一个个垂直工作单元的 **Ticket**，每张 Ticket 是一个文件：`.scratch/<feature-slug>/issues/<NN>-<slug>.md`。HTML 发布物叫 **Artifact**：Claude Artifact 与本地 `.scratch/**/*.html` 在同一个 Artifacts pane 中共存，并标明来源。两者不是同一个概念。
 4. **Ticket 存储由 Project 的 issue tracker 决定，不写死。**Daemon 读取 `docs/agents/issue-tracker.md` 与 `docs/agents/triage-labels.md`：配置为 GitHub 时通过 `gh` 读取与更新 issue，仓库在运行时从 `origin` 解析；配置为本地 Markdown 时读写 `.scratch`；没有配置时只用 `.scratch`。任何情况下都不硬编码仓库名。
 5. **GitHub 写操作严格限定为 claim / close / status 标签。**`claim` 是 `gh issue edit <n> --add-assignee @me`；`close` 是 `gh issue close`；`status` 只增删 canonical triage 标签。只读其它字段，不自动编辑 issue 正文、不代替 `implement-spec` 评论，也不改写验收复选框。
 6. **`.scratch` 只改结构与勾选，不动正文。**写操作仅替换 `Status:` 行与切换验收 `- [ ]` / `- [x]`；`Blocked by:`、正文和 `## Comments` 由 skills 维护。Ticket 的解析是容错的：缺少 `Status:` 视为 open，缺少 `Blocked by:` 视为无阻塞。
 7. **Frontier 是派生状态，不落盘。**未完成、所有未完成 blocker 已关闭/解决、且未 claim 的 Ticket 才是 frontier。GitHub 优先使用 native issue dependencies；`gh` 版本不支持该字段时降级读取正文里的 `Blocked by:`，再退化为无法判断阻塞的提示，绝不伪造阻塞关系。
-8. **Tracker 不可用必须显式降级。**`gh` 未登录、没有 `origin`、请求失败或没有权限时，`tickets.list` 返回 `tracker.available = false` 与原因，并同时返回 `.scratch` 的 Ticket，标记 `source: "scratch"`、`fallback: true`。UI 必须展示原因，不能把降级结果伪装成 GitHub 数据。
+8. **Tracker 不可用必须显式降级。**`gh` 未登录、没有 `origin`、请求失败或没有权限时，`spec.list` 与 `tickets.list` 返回 `tracker.available = false` 与原因，并同时返回 `.scratch` 的 Specs / Tickets；`spec.list` 标记 `fallback: true`，`tickets.list` 标记 `source: "scratch"`、`fallback: true`。UI 必须展示原因，不能把降级结果伪装成 GitHub 数据。
 9. **Spec / Tickets / Artifacts 按 Project cwd 作用域。**它们属于当前 checkout 的 Project，不按 Session 过滤，也不跨 worktree 合并；每个 worktree 看到自己的 `.scratch` 与自己的 `origin`。同一 Project 的多个 Session 打开同一份视图。
 10. **Artifact 预览复用现有安全链。**本地 HTML 只通过现有 `fs.htmlPreview` 打开，继续使用 allowlist / symlink 校验、16 MiB 上限、CSP 与 sandbox iframe；不新增 `artifact.preview` 消息，也不做云端 Artifact 存储。
 11. **不引入 Daemon 持久化 store。**状态全部来自 `.scratch`、GitHub 与现有 Session 数据；Daemon 不维护额外的 Spec / Ticket / Artifact 数据库，重启后重新扫描即可。

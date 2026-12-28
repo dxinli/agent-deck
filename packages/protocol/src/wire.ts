@@ -108,10 +108,10 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.clone"; path: string; url: string; name: string; id: string; side?: string }
   /** Stops the running clone `id` (kills git); the partial folder stays. The clone answers `cancelled`. Reply `{}`. */
   | { type: "project.cloneCancel"; path: string; id: string; side?: string }
-  /** Lists the Specs of a Project: every `.scratch/<feature-slug>/spec.md` in `cwd`. Reply SpecListResult. */
+  /** Lists the Specs of a Project: GitHub Spec issues when the Project uses the GitHub tracker, plus every `.scratch/<feature-slug>/spec.md` in `cwd`. Reply SpecListResult. */
   | { type: "spec.list"; cwd: string }
-  /** Reads one Spec of a Project. `path` is the canonical path `spec.list` returned. Reply SpecReadResult. */
-  | { type: "spec.read"; cwd: string; path: string }
+  /** Reads one Spec of a Project: a `.scratch` spec by its canonical `path`, or a GitHub Spec issue by numeric `id` (exactly one). Reply SpecReadResult. Errors: bad_request, not_found, path_not_allowed, tracker_unavailable, gh_failed. */
+  | { type: "spec.read"; cwd: string; path?: string; id?: string }
   /** Lists the Tickets of a Project: the recognized issue tracker when available, else `.scratch/<feature-slug>/issues/*.md`. Reply TicketsListResult. */
   | { type: "tickets.list"; cwd: string }
   /** Reads one Ticket. `id` is the `TicketSummary.id`. Reply TicketDetailResult. */
@@ -669,9 +669,12 @@ export type TrackerState =
   | { kind: "github"; repo?: string; available: boolean; reason?: string }
   | { kind: "local"; available: true }
   | { kind: "none"; available: false };
-/** One Spec file of a Project (`.scratch/<feature-slug>/spec.md`). */
-export type SpecSummary = { slug: string; title: string; path: string; mtime?: number };
-export type SpecListResult = { specs: SpecSummary[] };
+/** One Spec of a Project: a `.scratch/<feature-slug>/spec.md` file or a GitHub Spec issue. */
+export type SpecSummary =
+  | { source: "scratch"; slug: string; title: string; path: string; mtime?: number }
+  | { source: "github"; id: string; title: string; status: "open" | "closed" };
+/** Reply to `spec.list`. `fallback`: the GitHub tracker was unavailable, so `specs` only has local `.scratch` Specs. */
+export type SpecListResult = { specs: SpecSummary[]; tracker: TrackerState; fallback: boolean };
 export type SpecReadResult = SpecSummary & { markdown: string };
 /** One Ticket: a vertical work unit from the tracker or a `.scratch` issue file. */
 export type TicketSummary = {
