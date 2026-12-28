@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.1.4
+
+### Spec / Tickets
+
+- GitHub tracker 下，`/to-spec` 发布的 Spec issue 现在会出现在 Spec 面板，与本地 `.scratch` Specs 一起展示并可只读阅读：显示 issue 编号与 open/closed 状态，支持按 issue 编号查看正文；GitHub 不可用时仍列出本地 Specs 并提示降级原因。
+- Tickets 列表与 claim / close / status 操作排除 Spec issue，不再把规格文档当作 Ticket；新增 ADR-0035 记录按正文模板识别 Spec issue 的取舍，并修订 ADR-0016。
+
 ## 7.1.3
 
 ### 修复
