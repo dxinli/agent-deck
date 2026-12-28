@@ -1,11 +1,19 @@
-// Databases discovery (ADR-0035): Hub-local Machine host services and Docker containers; later, Project configs.
+// Databases discovery (ADR-0035): Hub-local Machine host services, Docker containers and Project configs.
 // The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file, clock) is injected
-// once on createDaemon; real implementations are the defaults. `databases.list` runs the Machine scan (host + Docker).
+// once on createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
-import type { DatabaseKind, DatabaseScanState, DatabaseSource, DatabasesListResult, DockerScanState, MachinePlatform } from "@agent-deck/protocol";
-import { DEFAULT_SERVICE_PORTS, KNOWN_PORTS, credentialHint, envKind, envMap, formatAddress, imageKind } from "./databases-detect.ts";
+import type {
+  DatabaseConnectionDescriptor,
+  DatabaseKind,
+  DatabaseScanState,
+  DatabaseSource,
+  DatabasesListResult,
+  DockerScanState,
+  MachinePlatform,
+} from "@agent-deck/protocol";
+import { DEFAULT_SERVICE_PORTS, KNOWN_PORTS, credentialHint, envKind, envMap, formatAddress, imageKind, sourceDetail, type DatabaseSourceDetail } from "./databases-detect.ts";
 import { defaultReadText, hostCredentialHint, scanProjects, type ProjectScanResult } from "./databases-projects.ts";
 import { cliCandidates, startTcpServe } from "./tailscale.ts";
 
@@ -29,6 +37,12 @@ export type DatabasesEnvironment = {
   relay: (port: number, target: () => Promise<{ host: string; port: number } | undefined>) => Promise<LoopbackRelay>;
   endpointFile: string;
   clock: () => number;
+  /** Whether Tailscale TCP endpoints are enabled (`--tailscale` or Launcher saved Tailscale). */
+  tailscaleEnabled: boolean;
+  /** The Hub's tailnet hostname, used in Data endpoint addresses and DSNs. */
+  tailscaleHostname?: string;
+  /** The Tailscale CLI resolved by preflight; unset: the first OS candidate. */
+  tailscaleCli?: string;
 };
 
 export const PROBE_TIMEOUT_MS = 400;
@@ -260,6 +274,34 @@ export type DockerInspectContainer = {
   NetworkSettings?: { Ports?: Record<string, { HostIp?: string; HostPort?: string }[] | null> };
 };
 
+export type DatabaseScanSnapshot = {
+  machine: DatabaseScanState;
+  projects: DatabaseScanState;
+  sources: DatabaseSource[];
+  details: Map<string, SourceDetail>;
+  docker: DockerScanDetail[];
+  projectCwds: string[];
+};
+
+function descriptionName(source: DatabaseSource): string | undefined {
+  return source.service ?? source.name;
+}
+
+export function databaseDescriptor(source: DatabaseSource, detail: SourceDetail): Omit<DatabaseConnectionDescriptor, "endpoint"> {
+  return {
+    sourceKey: source.key,
+    kind: source.kind,
+    ...(source.engine ? { engine: source.engine } : {}),
+    ...(descriptionName(source) ? { name: descriptionName(source) } : {}),
+    host: source.host,
+    port: source.port,
+    ...(detail.user ? { user: detail.user } : {}),
+    ...(detail.password !== undefined && { password: detail.password }),
+    ...(detail.database ? { database: detail.database } : {}),
+    ...(detail.vhost ? { vhost: detail.vhost } : {}),
+  };
+}
+
 /** Map Docker's (possibly IPv6 or wildcard) HostIp to the loopback address reachable from the Hub. */
 function dockerHost(ip: string | undefined): string {
   if (!ip || ip === "0.0.0.0" || ip === "::") return "127.0.0.1";
@@ -300,6 +342,13 @@ function selectPort(kind: DatabaseKind, ports: { container: number; host: string
 
 type InspectedContainer = { name: string; container: DockerInspectContainer; published: { container: number; host: string; port: number }[] };
 
+type DockerScanDetail = {
+  source: DatabaseSource;
+  kind: DatabaseKind;
+  detail: SourceDetail;
+  published: { container: number; host: string; port: number }[];
+};
+
 function parseContainer(raw: unknown): InspectedContainer | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const container = raw[0] as DockerInspectContainer;
@@ -319,7 +368,7 @@ function parseContainer(raw: unknown): InspectedContainer | undefined {
   return { name, container, published };
 }
 
-function buildDockerSource(inspected: InspectedContainer, kind: DatabaseKind): DatabaseSource {
+function buildDockerSource(inspected: InspectedContainer, kind: DatabaseKind): { source: DatabaseSource; detail: SourceDetail } {
   const { name, container, published } = inspected;
   const selected = selectPort(kind, published);
   const labels = container.Config?.Labels ?? {};
@@ -327,30 +376,37 @@ function buildDockerSource(inspected: InspectedContainer, kind: DatabaseKind): D
   const composeService = labels["com.docker.compose.service"]?.trim();
   const key = composeProject && composeService ? `compose:${composeProject}:${composeService}` : `docker:${name}`;
   const env = envMap(container.Config?.Env);
+  const detail = sourceDetail(kind, env);
   const hint = credentialHint(kind, env);
   const missingPassword = hint.hasPassword === false;
   if (!selected) {
     return {
-      key,
-      kind,
-      status: "unreachable",
-      reason: "no_published_port",
-      host: "127.0.0.1",
-      port: DEFAULT_SERVICE_PORTS[kind],
-      address: "unpublished",
-      name,
-      ...hint,
+      source: {
+        key,
+        kind,
+        status: "unreachable",
+        reason: "no_published_port",
+        host: "127.0.0.1",
+        port: DEFAULT_SERVICE_PORTS[kind],
+        address: "unpublished",
+        name,
+        ...hint,
+      },
+      detail,
     };
   }
   return {
-    key,
-    kind,
-    status: missingPassword ? "missing_credentials" : "reachable",
-    host: selected.host,
-    port: selected.port,
-    address: formatAddress(selected.host, selected.port),
-    name,
-    ...hint,
+    source: {
+      key,
+      kind,
+      status: missingPassword ? "missing_credentials" : "reachable",
+      host: selected.host,
+      port: selected.port,
+      address: formatAddress(selected.host, selected.port),
+      name,
+      ...hint,
+    },
+    detail,
   };
 }
 
@@ -369,7 +425,7 @@ function dockerFailure(error: unknown): DockerScanState {
 }
 
 /** Discover running Docker containers; any Docker failure is isolated from host-service results. */
-export async function scanDocker(env: Pick<DatabasesEnvironment, "dockerExec" | "probe">): Promise<{ sources: DatabaseSource[]; docker: DockerScanState }> {
+async function scanDockerDetailed(env: Pick<DatabasesEnvironment, "dockerExec" | "probe">): Promise<{ sources: DockerScanDetail[]; docker: DockerScanState }> {
   let names: string[];
   try {
     const ps = await env.dockerExec(["ps", "--filter", "status=running", "--format", "{{.Names}}"]);
@@ -400,11 +456,21 @@ export async function scanDocker(env: Pick<DatabasesEnvironment, "dockerExec" | 
         if (kind) break;
       }
     }
-    return kind ? buildDockerSource(parsed, kind) : undefined;
+    if (!kind) return undefined;
+    const built = buildDockerSource(parsed, kind);
+    return { source: built.source, detail: built.detail, kind, published: parsed.published };
   });
-  kinds.sort((a, b) => a.key.localeCompare(b.key));
+  kinds.sort((a, b) => a.source.key.localeCompare(b.source.key));
   return { sources: kinds, docker: warnings.length ? { status: "ok", warnings } : { status: "ok" } };
 }
+
+/** Discover running Docker containers; any Docker failure is isolated from host-service results. */
+export async function scanDocker(env: Pick<DatabasesEnvironment, "dockerExec" | "probe">): Promise<{ sources: DatabaseSource[]; docker: DockerScanState }> {
+  const detailed = await scanDockerDetailed(env);
+  return { sources: detailed.sources.map((item) => item.source), docker: detailed.docker };
+}
+
+type SourceDetail = DatabaseSourceDetail;
 
 function dedupe(sources: DatabaseSource[]): DatabaseSource[] {
   const rank = (source: DatabaseSource) => (source.status === "reachable" ? 2 : source.status === "missing_credentials" ? 1 : 0);
@@ -425,15 +491,66 @@ function dedupe(sources: DatabaseSource[]): DatabaseSource[] {
   return out;
 }
 
-/** Scan the Hub's Machine host listeners and Docker containers once. Unsupported hosts report their platform; failures are readable. */
-export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabaseScanState> {
+function loopbackTarget(host: string, port: number): { host: string; port: number } {
+  return { host: host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host, port };
+}
+
+/** The actual target of a source right now: live Docker published port or host listener; undefined when unavailable. */
+export async function resolveSourceTarget(
+  env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
+  projectCwds: string[],
+  sourceKey: string,
+  readText = defaultReadText,
+): Promise<{ host: string; port: number } | undefined> {
+  if (sourceKey.startsWith("host:")) {
+    const kind = sourceKey.split(":")[1];
+    const port = Number(sourceKey.split(":")[2]);
+    if (!kind || !Number.isInteger(port)) return undefined;
+    try {
+      const listeners = await env.hostProbe();
+      if (listeners.status !== "supported") return undefined;
+      const match = listeners.listeners.find((l) => l.port === port);
+      if (!match) return undefined;
+      const probed = await withTimeout(env.probe(match.host, match.port, { timeoutMs: PROBE_TIMEOUT_MS }), PROBE_TIMEOUT_MS + 100);
+      return probed === kind ? loopbackTarget(match.host, match.port) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (sourceKey.startsWith("docker:") || sourceKey.startsWith("compose:")) {
+    const docker = await scanDockerDetailed(env);
+    const found = docker.sources.find((item) => item.source.key === sourceKey);
+    if (!found) {
+      // A compose source may be known only by its Project config while the container is running under another key.
+      const snapshot = await scanDatabases(env, projectCwds, readText);
+      const source = snapshot.sources.find((item) => item.key === sourceKey);
+      if (!source || source.status === "not_running" || source.status === "unsupported" || source.status === "unreachable") return undefined;
+      return loopbackTarget(source.host, source.port);
+    }
+    const selected = selectPort(found.kind, found.published);
+    return selected ? loopbackTarget(selected.host, selected.port) : undefined;
+  }
+  if (sourceKey.startsWith("project:")) {
+    const snapshot = await scanDatabases(env, projectCwds, readText);
+    const found = snapshot.sources.find((source) => source.key === sourceKey);
+    if (!found || found.status === "not_running" || found.status === "unsupported" || found.status === "unreachable") return undefined;
+    return loopbackTarget(found.host, found.port);
+  }
+  return undefined;
+}
+
+async function scanMachineDetailed(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<{
+  state: DatabaseScanState;
+  sources: DatabaseSource[];
+  docker: DockerScanDetail[];
+}> {
   let result: HostProbeResult;
   try {
     result = await env.hostProbe();
   } catch (e) {
-    return { status: "error", error: e instanceof Error ? e.message : String(e), sources: [] };
+    return { state: { status: "error", error: e instanceof Error ? e.message : String(e), sources: [] }, sources: [], docker: [] };
   }
-  if (result.status === "unsupported") return { status: "unsupported", platform: result.platform, sources: [] };
+  if (result.status === "unsupported") return { state: { status: "unsupported", platform: result.platform, sources: [] }, sources: [], docker: [] };
   const [found, docker] = await Promise.all([
     mapLimit(result.listeners.slice(0, MAX_LISTENERS), PROBE_CONCURRENCY, async ({ host, port }) => {
       const kind = await withTimeout(env.probe(host, port, { timeoutMs: PROBE_TIMEOUT_MS }), PROBE_TIMEOUT_MS + 100);
@@ -441,10 +558,17 @@ export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | 
       const source: DatabaseSource = { key: `host:${kind}:${port}`, kind, status: "reachable", host, port, address: `${host}:${port}` };
       return source;
     }),
-    scanDocker(env),
+    scanDockerDetailed(env),
   ]);
   found.sort((a, b) => a.kind.localeCompare(b.kind) || a.port - b.port);
-  return { status: "ok", platform: result.platform, sources: dedupe([...docker.sources, ...found]), docker: docker.docker };
+  const dSources = docker.sources.map((item) => item.source);
+  const sources = dedupe([...dSources, ...found]);
+  return { state: { status: "ok", platform: result.platform, sources, docker: docker.docker }, sources, docker: docker.sources };
+}
+
+/** Scan the Hub's Machine host listeners and Docker containers once. Unsupported hosts report their platform; failures are readable. */
+export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabaseScanState> {
+  return (await scanMachineDetailed(env)).state;
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -456,35 +580,73 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-/** The `databases.list` reply: Machine scan plus the Projects config scan of allowed Project cwds. */
-export async function listDatabases(
+/** One full scan: Machine + Projects, with source details kept out of the list result. */
+export async function scanDatabases(
   env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
   projectCwds: string[] = [],
   readText = defaultReadText,
-): Promise<DatabasesListResult> {
-  const machine = await scanMachine(env);
+): Promise<DatabaseScanSnapshot> {
+  const machine = await scanMachineDetailed(env);
   const runningCompose = new Map<string, DatabaseSource>();
   for (const source of machine.sources) if (source.key.startsWith("compose:")) runningCompose.set(source.key, source);
   const projects: ProjectScanResult = await scanProjects(projectCwds, runningCompose, readText);
-  const machineSources = machine.sources.map((source) => {
+  const machineSources = machine.state.sources.map((source) => {
     if (source.key.startsWith("host:")) {
       const hint = hostCredentialHint(projects.projectConfigs.get(`${source.kind}:${source.port}`) ?? []);
       if (hint) return { ...source, ...hint };
     }
     return source;
   });
-  return { machine: { ...machine, sources: machineSources }, projects: projects.state };
+  const machineState = { ...machine.state, sources: machineSources };
+  const details = new Map<string, SourceDetail>();
+  for (const item of machine.docker) details.set(item.source.key, item.detail);
+  for (const [key, detail] of projects.details) details.set(key, detail);
+  for (const source of machineSources) {
+    if (!source.key.startsWith("host:")) continue;
+    const configs = projects.projectConfigs.get(`${source.kind}:${source.port}`) ?? [];
+    if (configs.length !== 1) continue;
+    const detail = projects.details.get(configs[0]!.key);
+    if (detail) details.set(source.key, detail);
+  }
+  return { machine: machineState, projects: projects.state, sources: [...machineSources, ...projects.state.sources], details, docker: machine.docker, projectCwds };
+}
+
+/** The `databases.list` reply: Machine scan plus the Projects config scan of allowed Project cwds. */
+export async function listDatabases(
+  env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
+  projectCwds: string[] = [],
+  readText = defaultReadText,
+): Promise<DatabasesListResult> {
+  const snapshot = await scanDatabases(env, projectCwds, readText);
+  return { machine: snapshot.machine, projects: snapshot.projects };
 }
 
 export function resolveDatabasesEnvironment(dataDir: string, partial?: Partial<DatabasesEnvironment>): DatabasesEnvironment {
+  const tailscaleTcp =
+    partial?.tailscaleTcp ??
+    (partial?.tailscaleCli
+      ? (port: number, targetPort: number) =>
+          startTcpServe({ cli: partial.tailscaleCli!, port, targetPort, spawn, log: (line) => console.error(line), platform: process.platform })
+      : defaultTailscaleTcp);
   return {
     hostProbe: partial?.hostProbe ?? (() => defaultHostProbe()),
     probe: partial?.probe ?? defaultProbe,
     dockerExec: partial?.dockerExec ?? defaultDockerExec,
-    tailscaleTcp: partial?.tailscaleTcp ?? defaultTailscaleTcp,
+    tailscaleTcp,
     relay: partial?.relay ?? defaultRelay,
     endpointFile: partial?.endpointFile ?? `${dataDir}/data-endpoints.json`,
     clock: partial?.clock ?? (() => Date.now()),
+    tailscaleEnabled: partial?.tailscaleEnabled ?? false,
+    ...(partial?.tailscaleHostname ? { tailscaleHostname: partial.tailscaleHostname } : {}),
+    ...(partial?.tailscaleCli ? { tailscaleCli: partial.tailscaleCli } : {}),
+  };
+}
+
+/** Tailscale options threaded from `main.ts` (CLI `--tailscale` or saved Launcher Tailscale) into the Databases seam. */
+export function databasesTailscaleOptions(o: { tailscale?: boolean; hostname?: string }): Pick<DatabasesEnvironment, "tailscaleEnabled" | "tailscaleHostname"> {
+  return {
+    tailscaleEnabled: o.tailscale === true,
+    ...(o.tailscale === true && o.hostname ? { tailscaleHostname: o.hostname } : {}),
   };
 }
 
@@ -508,20 +670,23 @@ export const defaultTailscaleTcp: DatabasesEnvironment["tailscaleTcp"] = (port, 
 export const defaultRelay: DatabasesEnvironment["relay"] = (port, target) =>
   new Promise((resolve, reject) => {
     const sockets = new Set<Socket>();
+    let closed = false;
+    const track = (socket: Socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+      socket.once("error", () => {});
+    };
     const server = createServer((client) => {
-      sockets.add(client);
-      client.on("close", () => sockets.delete(client));
-      client.on("error", () => {});
+      track(client);
       void target().then(
         (t) => {
+          if (closed || client.destroyed) return void client.destroy();
           if (!t) return void client.destroy();
           const upstream = connect(t.port, t.host);
-          sockets.add(upstream);
-          upstream.on("close", () => {
-            sockets.delete(upstream);
-            client.destroy();
-          });
-          upstream.on("error", () => client.destroy());
+          track(upstream);
+          if (closed || client.destroyed) return void upstream.destroy();
+          upstream.once("close", () => client.destroy());
+          client.once("close", () => upstream.destroy());
           client.pipe(upstream);
           upstream.pipe(client);
         },
@@ -533,8 +698,9 @@ export const defaultRelay: DatabasesEnvironment["relay"] = (port, target) =>
       resolve({
         close: () =>
           new Promise<void>((done) => {
-            for (const s of sockets) s.destroy();
+            closed = true;
             server.close(() => done());
+            for (const s of sockets) s.destroy();
           }),
       }),
     );

@@ -132,6 +132,8 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "machine.openExternal": EXPLICIT,
   "machine.openExternalTarget": HUB,
   "databases.list": HUB,
+  "databases.connection": HUB,
+  "databases.forget": HUB,
   "machine.search": EXPLICIT,
   "machine.grep": EXPLICIT,
   "machine.replace": EXPLICIT,

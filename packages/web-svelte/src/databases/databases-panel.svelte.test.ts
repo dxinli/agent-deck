@@ -180,7 +180,7 @@ describe("Databases page", () => {
     expect(sent.some((m) => m.type === "databases.list")).toBe(true);
   });
 
-  it("shows the status of unreachable and unsupported sources without action buttons", async () => {
+  it("shows the status of unreachable and unsupported sources without enabled actions", async () => {
     await mount({
       "databases.list": listWith([
         { key: "host:postgres:5432", kind: "postgres", status: "unreachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
@@ -192,6 +192,236 @@ describe("Databases page", () => {
     const statuses = [...page.el.querySelectorAll('[data-testid="databases-source-status"]')].map((el) => el.textContent);
     expect(statuses).toEqual(["Unreachable", "Missing credentials"]);
     expect(page.el.querySelector('[data-testid="databases"] button[data-testid="open-in-dbx"]')).toBeNull();
+    const copyButtons = [...page.el.querySelectorAll<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')];
+    expect(copyButtons.every((button) => button.disabled)).toBe(true);
+    expect(page.el.querySelector('[data-testid="databases-copy-reason"]')?.textContent).toContain("not reachable");
+  });
+
+  describe("Data endpoints", () => {
+    const source = {
+      key: "docker:app-pg",
+      kind: "postgres",
+      status: "reachable",
+      host: "127.0.0.1",
+      port: 5432,
+      address: "127.0.0.1:5432",
+      name: "app-pg",
+    };
+    const endpointList = (state: unknown, extra: Record<string, unknown> = {}) => ({
+      machine: { status: "ok", platform: "linux", sources: [source] },
+      projects: { status: "ok", sources: [] },
+      tailscale: { enabled: true, hostname: "hub.example.ts.net" },
+      endpoints: [{ sourceKey: "docker:app-pg", state }],
+      ...extra,
+    });
+
+    it("copies a password-free DSN, allocates once and keeps the same endpoint across refreshes", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      let allocated = false;
+      let listCalls = 0;
+      await mount({
+        "databases.list": () => {
+          listCalls += 1;
+          return endpointList(
+            allocated
+              ? { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }
+              : { status: "unallocated" },
+          );
+        },
+        "databases.connection": (m: { sourceKey: string; includePassword?: boolean }) => {
+          expect(m).toMatchObject({ type: "databases.connection", sourceKey: "docker:app-pg" });
+          expect(m.includePassword).toBeUndefined();
+          allocated = true;
+          return {
+            descriptor: {
+              sourceKey: "docker:app-pg",
+              kind: "postgres",
+              name: "app-pg",
+              host: "127.0.0.1",
+              port: 5432,
+              user: "alice",
+              database: "shop",
+              endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+            },
+          };
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-endpoint-status"]')?.textContent).toBe("Not allocated yet");
+      const button = q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!;
+      expect(button.disabled).toBe(false);
+      await click(button);
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalled(), { timeout: 3000 });
+      expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432/shop");
+      expect(sent.filter((m) => m.type === "databases.connection")).toHaveLength(1);
+      await vi.waitFor(() => expect(q('[data-testid="databases-endpoint-address"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-endpoint-address"]')?.textContent).toBe("hub.example.ts.net:15432");
+      expect(q('[data-testid="databases-endpoint-status"]')?.textContent).toBe("Allocated");
+      expect(q('[data-testid="databases-copy-notice"]')?.textContent).toContain("copied");
+      expect(listCalls).toBe(2);
+
+      await click(q('[data-testid="databases-refresh"]')!);
+      await vi.waitFor(() => expect(listCalls).toBe(3), { timeout: 3000 });
+      expect(q('[data-testid="databases-endpoint-address"]')?.textContent).toBe("hub.example.ts.net:15432");
+      expect(sent.filter((m) => m.type === "databases.connection")).toHaveLength(1);
+    });
+
+    it("disables Copy DSN and explains why when Tailscale is off", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      await mount({
+        "databases.list": endpointList(
+          { status: "unavailable", reason: "tailscale_disabled", message: "Tailscale is not enabled on this Hub" },
+          { tailscale: { enabled: false } },
+        ),
+        "databases.connection": () => {
+          throw new Error("should not be called");
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-tailscale-off"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-tailscale-off"]')?.textContent).toContain("--tailscale");
+      const button = q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!;
+      expect(button.disabled).toBe(true);
+      expect(q('[data-testid="databases-copy-reason"]')?.textContent).toContain("Tailscale");
+      await click(button);
+      expect(sent.some((m) => m.type === "databases.connection")).toBe(false);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(q('[data-testid="databases-forget"]')).toBeNull();
+    });
+
+    it("disables unreachable and unsupported sources with a reason and keeps missing-password sources usable", async () => {
+      await mount({
+        "databases.list": {
+          machine: {
+            status: "ok",
+            platform: "linux",
+            sources: [
+              { key: "host:postgres:5432", kind: "postgres", status: "unreachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
+              { key: "docker:app-mongo", kind: "mongodb", status: "missing_credentials", host: "127.0.0.1", port: 27017, address: "127.0.0.1:27017", name: "app-mongo", hasPassword: false },
+            ],
+          },
+          projects: {
+            status: "ok",
+            sources: [
+              { key: "project:/p/shop:compose.yaml:events", kind: "other", engine: "kafka", status: "unsupported", host: "127.0.0.1", port: 9092, address: "127.0.0.1:9092", projectCwd: "/p/shop", composeRel: "compose.yaml", service: "events" },
+            ],
+          },
+          tailscale: { enabled: true, hostname: "hub.example.ts.net" },
+          endpoints: [
+            { sourceKey: "host:postgres:5432", state: { status: "unavailable", reason: "unreachable", message: "The source is unreachable" } },
+            { sourceKey: "docker:app-mongo", state: { status: "unallocated" } },
+            { sourceKey: "project:/p/shop:compose.yaml:events", state: { status: "unavailable", reason: "unsupported", message: "This engine is not supported" } },
+          ],
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(page.el.querySelectorAll('[data-testid="databases-source"]').length).toBe(3), { timeout: 3000 });
+      const rows = [...page.el.querySelectorAll<HTMLElement>('[data-testid="databases-source"]')];
+      const byKey = new Map(rows.map((row) => [row.dataset.sourceKey!, row]));
+      const unreachable = byKey.get("host:postgres:5432")!;
+      const missingPassword = byKey.get("docker:app-mongo")!;
+      const unsupported = byKey.get("project:/p/shop:compose.yaml:events")!;
+      expect(unreachable.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
+      expect(unreachable.querySelector('[data-testid="databases-copy-reason"]')?.textContent).toContain("not reachable");
+      expect(unsupported.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
+      expect(unsupported.querySelector('[data-testid="databases-copy-reason"]')?.textContent).toContain("not supported");
+      expect(missingPassword.querySelector<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
+      expect(page.el.querySelector('[data-testid="databases-endpoint-address"]')).toBeNull();
+      expect(page.el.querySelector('[data-testid="open-in-dbx"]')).toBeNull();
+    });
+
+    it("asks for confirmation before forgetting and retires the endpoint on confirm", async () => {
+      let allocated = true;
+      let listCalls = 0;
+      const forgets: { sourceKey?: string }[] = [];
+      await mount({
+        "databases.list": () => {
+          listCalls += 1;
+          return endpointList(
+            allocated
+              ? { status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }
+              : { status: "unallocated" },
+          );
+        },
+        "databases.forget": (m: { sourceKey: string }) => {
+          forgets.push(m);
+          allocated = false;
+          return { sourceKey: m.sourceKey, retiredPort: 15432 };
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-forget"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-endpoint-address"]')?.textContent).toBe("hub.example.ts.net:15432");
+      await click(q('[data-testid="databases-forget"]')!);
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="databases-forget-dialog"]')).not.toBeNull(), { timeout: 3000 });
+      const dialog = document.querySelector('[data-testid="databases-forget-dialog"]')!;
+      expect(dialog.textContent).toContain("app-pg");
+      expect(dialog.textContent).toContain("15432");
+      await click(document.querySelector('[data-testid="databases-forget-cancel"]')!);
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="databases-forget-dialog"]')).toBeNull(), { timeout: 3000 });
+      expect(forgets).toEqual([]);
+      expect(sent.some((m) => m.type === "databases.forget")).toBe(false);
+
+      await click(q('[data-testid="databases-forget"]')!);
+      await vi.waitFor(() => expect(document.querySelector('[data-testid="databases-forget-confirm"]')).not.toBeNull(), { timeout: 3000 });
+      await click(document.querySelector('[data-testid="databases-forget-confirm"]')!);
+      await vi.waitFor(() => expect(forgets).toHaveLength(1), { timeout: 3000 });
+      expect(forgets[0]).toMatchObject({ type: "databases.forget", sourceKey: "docker:app-pg" });
+      expect(listCalls).toBe(2);
+      await vi.waitFor(() => expect(q('[data-testid="databases-forget"]')).toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-endpoint-address"]')).toBeNull();
+    });
+
+    it("explains a connection error such as an exhausted port range inline", async () => {
+      await mount({
+        "databases.list": endpointList({ status: "unallocated" }),
+        "databases.connection": () => {
+          throw Object.assign(new Error("Data endpoint port range 15432–16383 is exhausted"), { code: "port_range_exhausted" });
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-copy-dsn"]')).not.toBeNull(), { timeout: 3000 });
+      await click(q('[data-testid="databases-copy-dsn"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-action-error"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("exhausted");
+    });
+
+    it("disables Copy DSN and explains port exhaustion before clicking", async () => {
+      await mount({
+        "databases.list": endpointList({ status: "unavailable", reason: "port_exhausted", message: "Data endpoint port range 15432–16383 is exhausted" }),
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+      expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(true);
+      expect(q('[data-testid="databases-copy-reason"]')?.textContent).toContain("15432–16383");
+      expect(q('[data-testid="databases-endpoint-status"]')?.textContent).toContain("exhausted");
+    });
+
+    it("keeps the source list visible while a refresh is in flight", async () => {
+      let release: (() => void) | undefined;
+      let calls = 0;
+      await mount({
+        "databases.list": () => {
+          calls += 1;
+          if (calls === 1) return endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true });
+          return new Promise((resolve) => {
+            release = () => resolve(endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }));
+          });
+        },
+      });
+      await click(q('[data-testid="databases-toggle"]')!);
+      await vi.waitFor(() => expect(q('[data-testid="databases-endpoint-address"]')).not.toBeNull(), { timeout: 3000 });
+      await click(q('[data-testid="databases-refresh"]')!);
+      expect(q('[data-testid="databases-source"]')).not.toBeNull();
+      expect(q('[data-testid="databases-endpoint-address"]')?.textContent).toBe("hub.example.ts.net:15432");
+      release?.();
+      await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+      await settle();
+      expect(q('[data-testid="databases-endpoint-address"]')?.textContent).toBe("hub.example.ts.net:15432");
+    });
   });
 
   it("groups Docker containers separately from host services and shows password hints and unpublished ports", async () => {

@@ -32,6 +32,7 @@ import type { CliAdapter, CliTranscriptInfo } from "./cli/adapter.ts";
 import type { CliName } from "@agent-deck/protocol";
 import type { GhRunner } from "./work-tracker.ts";
 import type { DatabasesEnvironment } from "./databases.ts";
+import type { DatabasesEndpointManager } from "./databases-endpoints.ts";
 
 /** Lifecycle callbacks for daemon.stop / daemon.restart (main.ts owns the shutdown sequence and the process exit). */
 export type DaemonLifecycle = {
@@ -57,6 +58,8 @@ export type DaemonContext = {
   machine: MachineInfo;
   /** Databases external environment (ADR-0035): host probe, protocol probe, Docker, Tailscale, relay, endpoint file, clock. */
   databases: DatabasesEnvironment;
+  /** Databases Data endpoint lifecycle (ADR-0035): allocation, relays and Tailscale TCP watchers. */
+  databaseEndpoints: DatabasesEndpointManager;
   // Roots and paths
   allowed(path: unknown): string | undefined;
   outsideGrants: OutsideGrants;

@@ -4,7 +4,7 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import type { DatabaseKind, DatabaseSource, DatabaseSourceKind, DatabaseScanState } from "@agent-deck/protocol";
-import { DEFAULT_SERVICE_PORTS, KNOWN_PORTS, credentialHint, envKind, formatAddress, imageKind, unsupportedEngineHint } from "./databases-detect.ts";
+import { DEFAULT_SERVICE_PORTS, KNOWN_PORTS, credentialHint, envKind, formatAddress, imageKind, sourceDetail, unsupportedEngineHint, type DatabaseSourceDetail } from "./databases-detect.ts";
 import { parseComposeFile, type ComposeService, type ReadText } from "./databases-compose.ts";
 
 export const PROJECT_SCAN_MAX_DEPTH = 4;
@@ -66,6 +66,8 @@ export type ProjectScanResult = {
   state: DatabaseScanState;
   /** Every Project config that mapped to a host kind/port signature: `${kind}:${port}` → configs. */
   projectConfigs: Map<string, DatabaseSource[]>;
+  /** Structured credentials by source key for `databases.connection` (never persisted). */
+  details: Map<string, DatabaseSourceDetail>;
 };
 
 /** The Projects section: compose services of the allowed Project cwds, merged with running compose containers. */
@@ -73,6 +75,7 @@ export async function scanProjects(projectCwds: string[], runningByComposeKey: M
   const sources: DatabaseSource[] = [];
   const configSources: DatabaseSource[] = [];
   const projectConfigs = new Map<string, DatabaseSource[]>();
+  const details = new Map<string, DatabaseSourceDetail>();
   const seen = new Set<string>();
 
   for (const projectCwd of projectCwds) {
@@ -83,9 +86,11 @@ export async function scanProjects(projectCwds: string[], runningByComposeKey: M
       for (const service of parsed.services) {
         const running = runningByComposeKey.get(`compose:${parsed.composeProject}:${service.name}`);
         const built = buildProjectSource(projectCwd, file.composeRel, service);
+        if (built && built.kind !== "other") details.set(built.key, sourceDetail(built.kind, service.environment));
         if (built) configSources.push(built);
         if (!built && !running) continue;
         if (running) {
+          if (built && built.kind !== "other") details.set(running.key, sourceDetail(built.kind, service.environment));
           // The running container owns the source identity: show it under the same key in Projects too.
           if (!seen.has(running.key)) {
             seen.add(running.key);
@@ -107,7 +112,7 @@ export async function scanProjects(projectCwds: string[], runningByComposeKey: M
     list.push(source);
     projectConfigs.set(signature, list);
   }
-  return { state: { status: "ok", sources }, projectConfigs };
+  return { state: { status: "ok", sources }, projectConfigs, details };
 }
 
 /** Build the config-only source for one compose service, or undefined when it is not a data/message service. */

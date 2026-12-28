@@ -31,6 +31,7 @@ import type { DockerState, SidePhase, SideSetup } from "@agent-deck/protocol";
 import { exitOnSignal, logExit } from "./exit-log.ts";
 import { readProcessTable, watchChain, wrapperChain } from "./ancestors.ts";
 import { startServe, tailscalePreflight } from "./tailscale.ts";
+import { databasesTailscaleOptions } from "./databases.ts";
 import { askUpdate, isWsl, runClient, updateLiveHub } from "./ctl/commands.ts";
 import { runLifecycle } from "./ctl/lifecycle.ts";
 import { openApp } from "./pwa-launch.ts";
@@ -292,7 +293,11 @@ const wslInterop = () => {
   }
 };
 const openExternal = { ...(isWsl && wslInterop() && { winPath: async (p: string) => (await exec("wslpath", ["-w", p])).stdout.trim() }), run: process.env.AGENT_DECK_OPEN_LOG ? logOpen(process.env.AGENT_DECK_OPEN_LOG) : spawnOpen, editors: () => detectEditors({ platform: process.platform, env: process.env, exists: existsSync, home: homedir() }) };
-const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, machine: localMachine, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, ...state, hostnames, sides, update, buildInfo, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true, lifecycle: { stop: () => void shutdown(0), restart: () => void shutdown(RESTART_CODE), managedBySystemd, launcher: launched, attached: !!startedBy } });
+const databases = {
+  ...databasesTailscaleOptions({ tailscale, hostname }),
+  ...(ts && "cli" in ts ? { tailscaleCli: ts.cli } : {}),
+};
+const server = createDaemon({ daemonId, openExternal, shortcut, addonsDir: configDir(), webRoot, token, roots, machine: localMachine, push, keepAwake, onRunning: (on) => attachRunning(on), watchSleep: {}, ...state, hostnames, sides, update, buildInfo, databases, desktopForcedOff: osNotify === false, attached: !!startedBy, warmUp: true, lifecycle: { stop: () => void shutdown(0), restart: () => void shutdown(RESTART_CODE), managedBySystemd, launcher: launched, attached: !!startedBy } });
 // The attach server (ADR 0023): every POSIX Hub accepts attaching Hubs on a Unix socket (mode 0600, same user). A Hub started by an attach also
 // records its install folder in `.live` (the install sweep keeps it) and ends after its Grace period.
 const attachSock = process.platform === "win32" ? undefined : attachSocketPath(process.env, configDir());
