@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
-import type { SpecSummary } from "@agent-deck/protocol";
+import type { SpecSummary, TrackerState } from "@agent-deck/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import SpecPanel from "./spec-panel.svelte";
@@ -23,7 +23,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function fake(o: { specs?: SpecSummary[]; listError?: string; readError?: string } = {}) {
+const defaultTracker: TrackerState = { kind: "github", repo: "acme/widgets", available: true };
+
+function fake(
+  o: {
+    specs?: SpecSummary[];
+    tracker?: TrackerState;
+    fallback?: boolean;
+    listError?: string;
+    readError?: string;
+  } = {},
+) {
   const calls: Req[] = [];
   let current = o.specs ?? scratchSpecs;
   let fsChanged: ((m: { path: string }) => void) | undefined;
@@ -31,7 +41,7 @@ function fake(o: { specs?: SpecSummary[]; listError?: string; readError?: string
     calls.push(m);
     if (m.type === "spec.list") {
       if (o.listError) throw new Error(o.listError);
-      return { specs: current };
+      return { specs: current, tracker: o.tracker ?? defaultTracker, fallback: o.fallback ?? false };
     }
     if (m.type === "spec.read") {
       if (o.readError) throw new Error(o.readError);
@@ -150,6 +160,39 @@ it("falls back to the first spec when the selected one disappears after refresh"
   expect(rows).toHaveLength(2);
   expect(rows[0]!.getAttribute("aria-pressed")).toBe("true");
   expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({ type: "spec.read", cwd: "/p", id: "42" });
+});
+
+it.each([
+  ["gh missing", { kind: "github", available: false, reason: "gh missing" } as TrackerState],
+  ["no origin", { kind: "github", available: false, reason: "this Project has no origin remote" } as TrackerState],
+])("shows the unavailable tracker reason (%s) and fallback notice while still reading local specs", async (_name, tracker) => {
+  const c = fake({ tracker, fallback: true });
+  await mount(c.client);
+
+  const reason = tracker.kind === "github" ? tracker.reason : undefined;
+  const bar = q("spec-tracker")!.textContent!;
+  expect(bar).toContain(`Tracker unavailable: ${reason}`);
+  expect(bar).toContain("The tracker is unavailable, so these are the local `.scratch` specs.");
+  expect(q("spec-tracker")!.querySelector('[role="status"]')).not.toBeNull();
+  expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual(scratchSpecs.map((s) => s.path));
+  expect(c.calls.filter((m) => m.type === "spec.read")).toMatchObject([{ type: "spec.read", cwd: "/p", path: scratchSpecs[0]!.path }]);
+  expect(q("spec-detail")!.textContent).toContain("Alpha spec");
+});
+
+it.each([
+  [{ kind: "local", available: true } as TrackerState, "Local tracker"],
+  [{ kind: "none", available: false } as TrackerState, "No issue tracker"],
+  [{ kind: "github", available: true } as TrackerState, "GitHub"],
+  [{ kind: "github", repo: "acme/widgets", available: true } as TrackerState, "GitHub: acme/widgets"],
+])("names the tracker state %o", async (tracker, label) => {
+  const c = fake({ tracker });
+  await mount(c.client);
+
+  const bar = q("spec-tracker")!.textContent!;
+  expect(bar).toContain(label);
+  expect(bar).not.toContain("The tracker is unavailable");
+  expect(q("spec-tracker")!.querySelector('[role="status"]')).toBeNull();
+  expect(all("spec-row")).toHaveLength(scratchSpecs.length);
 });
 
 it("shows the empty state when the project has no specs", async () => {

@@ -2,7 +2,7 @@
   // Spec pane: GitHub Spec issues (when the project uses the GitHub tracker) and `.scratch/<feature>/spec.md`;
   // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
-  import type { SpecListResult, SpecReadResult, SpecSummary } from "@agent-deck/protocol";
+  import type { SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
   import { inDir } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
@@ -13,6 +13,8 @@
   let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
   let specs = $state<SpecSummary[]>();
+  let tracker = $state<TrackerState>();
+  let fallback = $state(false);
   let listError = $state("");
   let selected = $state<string>();
   let markdown = $state("");
@@ -30,6 +32,15 @@
   const specPath = (spec: SpecSummary) => (spec.source === "scratch" ? spec.path : undefined);
   const specId = (spec: SpecSummary) => (spec.source === "github" ? spec.id : undefined);
 
+  function trackerText(state: TrackerState): string {
+    if (state.kind === "github") {
+      if (!state.available && state.reason) return t("app.work.spec.trackerUnavailable", { reason: state.reason });
+      return state.repo ? t("app.work.spec.tracker.github", { repo: state.repo }) : t("app.work.spec.tracker.githubGeneric");
+    }
+    if (state.kind === "local") return t("app.work.spec.tracker.local");
+    return t("app.work.spec.tracker.none");
+  }
+
   watch(
     () => [client, cwd, reload, visible],
     () => {
@@ -37,6 +48,8 @@
       if (loadedFor !== cwd) {
         loadedFor = cwd;
         specs = undefined;
+        tracker = undefined;
+        fallback = false;
         selected = undefined;
         markdown = "";
         readError = "";
@@ -48,6 +61,8 @@
         (r) => {
           if (seq !== listSeq) return;
           specs = r.specs;
+          tracker = r.tracker;
+          fallback = r.fallback;
           if (!selected || !r.specs.some((s) => specKey(s) === selected)) selected = r.specs[0] ? specKey(r.specs[0]) : undefined;
         },
         (e: Error) => {
@@ -105,6 +120,12 @@
       <RotateCwIcon class="size-3.5" aria-hidden="true" />
     </Button>
   </div>
+  {#if tracker}
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="spec-tracker">
+      <span>{trackerText(tracker)}</span>
+      {#if fallback}<span role="status">{t("app.work.spec.fallback")}</span>{/if}
+    </div>
+  {/if}
   <div class="flex min-h-0 flex-1">
     <nav class="flex w-44 shrink-0 flex-col overflow-auto border-r p-1" aria-label={t("app.work.spec.title")}>
       {#if listError}
