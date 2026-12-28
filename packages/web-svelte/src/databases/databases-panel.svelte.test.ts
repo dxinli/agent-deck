@@ -267,6 +267,101 @@ describe("Databases page", () => {
     expect(q('[data-testid="databases-host-group"]')!.textContent).toContain("Redis");
   });
 
+  it("groups Projects by Project → compose file → service and shows not-running and unsupported states", async () => {
+    await mount({
+      "databases.list": listWith(
+        [],
+        [
+          {
+            key: "compose:shop:db",
+            kind: "postgres",
+            status: "reachable",
+            host: "127.0.0.1",
+            port: 15432,
+            address: "127.0.0.1:15432",
+            name: "shop-db-1",
+            projectCwd: "/p/shop",
+            composeRel: "docker-compose.yml",
+            service: "db",
+          },
+          {
+            key: "project:/p/shop:docker-compose.yml:cache",
+            kind: "redis",
+            status: "not_running",
+            reason: "no_published_port",
+            host: "127.0.0.1",
+            port: 6379,
+            address: "unpublished",
+            projectCwd: "/p/shop",
+            composeRel: "docker-compose.yml",
+            service: "cache",
+          },
+          {
+            key: "project:/p/shop:deploy/compose.yaml:events",
+            kind: "other",
+            engine: "kafka",
+            status: "unsupported",
+            host: "127.0.0.1",
+            port: 9092,
+            address: "127.0.0.1:9092",
+            projectCwd: "/p/shop",
+            composeRel: "deploy/compose.yaml",
+            service: "events",
+          },
+        ],
+      ),
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
+    const project = q('[data-testid="databases-project"]')!;
+    expect(project.dataset.projectCwd).toBe("/p/shop");
+    expect(project.textContent).toContain("shop");
+    const files = [...project.querySelectorAll<HTMLElement>('[data-testid="databases-project-compose"]')];
+    expect(files.map((f) => f.dataset.composeRel)).toEqual(["deploy/compose.yaml", "docker-compose.yml"]);
+    const rows = [...project.querySelectorAll<HTMLElement>('[data-testid="databases-source"]')];
+    expect(rows.map((r) => r.dataset.sourceKey)).toEqual(["project:/p/shop:deploy/compose.yaml:events", "compose:shop:db", "project:/p/shop:docker-compose.yml:cache"]);
+    expect(rows[0]!.textContent).toContain("kafka");
+    expect(rows[0]!.textContent).toContain("Unsupported");
+    expect(rows[1]!.textContent).toContain("Reachable");
+    expect(rows[2]!.textContent).toContain("Not running");
+    expect(rows[2]!.textContent).toContain("No published host port");
+  });
+
+  it("opens Databases focused on a Project from the Project menu and scrolls to its block", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    await mount({
+      "session.list": { sessions: [], projects: ["/p/shop"] },
+      "databases.list": listWith(
+        [],
+        [
+          {
+            key: "project:/p/shop:docker-compose.yml:db",
+            kind: "postgres",
+            status: "not_running",
+            host: "127.0.0.1",
+            port: 5432,
+            address: "127.0.0.1:5432",
+            projectCwd: "/p/shop",
+            composeRel: "docker-compose.yml",
+            service: "db",
+          },
+        ],
+      ),
+    });
+    page.el.querySelector<HTMLElement>('[data-cwd="/p/shop"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
+    expect(item, "group-menu-databases").not.toBeNull();
+    await click(item);
+    expect(tabIds(page.el)).toEqual(["databases"]);
+    await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
+    const project = q('[data-testid="databases-project"]')!;
+    expect(project.dataset.projectCwd).toBe("/p/shop");
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalled(), { timeout: 3000 });
+    expect(document.activeElement).toBe(project);
+    scroll.mockRestore();
+  });
+
   it("hides the docks while the Databases page is active and keeps the sidebar", async () => {
     await mount();
     await click(q('[data-testid="databases-toggle"]')!);

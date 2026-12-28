@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
@@ -9,19 +9,34 @@ import WebSocket from "ws";
 import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type DatabasesListResult, type ServerMessage } from "@agent-deck/protocol";
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
+import { createProjects } from "../src/projects.ts";
 import { defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const dir = mkdtempSync(join(tmpdir(), "databases-"));
 
-function daemon(databases: Parameters<typeof createDaemon>[0]["databases"]) {
+function daemon(
+  databases: Parameters<typeof createDaemon>[0]["databases"],
+  opts: { roots?: string[]; projects?: ReturnType<typeof createProjects> } = {},
+) {
   return createDaemon({
     webRoot: dir,
-    roots: [dir],
+    roots: opts.roots ?? [dir],
     token,
+    projects: opts.projects,
     appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
     databases: { dockerExec: async () => ({ stdout: "" }), ...databases },
   });
+}
+
+function projectDir(files: Record<string, string>) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "databases-project-")));
+  for (const [rel, content] of Object.entries(files)) {
+    const file = join(root, rel);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, content);
+  }
+  return root;
 }
 
 type DockerContainerFixture = {
@@ -82,6 +97,509 @@ describe("databases.list", () => {
         projects: { status: "ok", sources: [] },
       },
     });
+    await d.close();
+  });
+
+  it("scans Hub-local Projects recursively and lists compose services with Project keys", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    ports:",
+        '      - "5432:5432"',
+        "  cache:",
+        "    image: redis:7",
+        "    ports:",
+        '      - "16379:6379"',
+      ].join("\n"),
+      "deploy/compose.yaml": [
+        "services:",
+        "  queue:",
+        "    image: rabbitmq:3",
+        "    ports:",
+        '      - "25672:5672"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const sources = (reply.result as DatabasesListResult).projects.sources;
+    expect(sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: `project:${project}:docker-compose.yml:db`,
+          kind: "postgres",
+          status: "not_running",
+          projectCwd: project,
+          composeRel: "docker-compose.yml",
+          service: "db",
+        }),
+        expect.objectContaining({ key: `project:${project}:docker-compose.yml:cache`, kind: "redis", status: "not_running" }),
+        expect.objectContaining({ key: `project:${project}:deploy/compose.yaml:queue`, kind: "rabbitmq", status: "not_running" }),
+      ]),
+    );
+    await d.close();
+  });
+
+  it("scans to depth 4, skips ignored folders and does not follow symlinks", async () => {
+    const files: Record<string, string> = {};
+    const compose = (image: string) => ["services:", "  db:", `    image: ${image}`, "    ports:", '      - "5432:5432"'].join("\n");
+    files["docker-compose.yml"] = compose("postgres:16");
+    files["a/b/c/compose.yml"] = compose("postgres:16");
+    files["a/b/c/d/compose.yml"] = compose("postgres:16");
+    files["a/b/c/d/e/compose.yml"] = compose("postgres:16");
+    for (const dir of [".git", "node_modules", ".venv", "vendor", "dist", "build", ".cache", ".claude/worktrees"]) files[`${dir}/docker-compose.yml`] = compose("postgres:16");
+    const project = projectDir(files);
+    const outside = projectDir({ "compose.yml": compose("postgres:16") });
+    symlinkSync(outside, join(project, "linked"));
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const sources = (reply.result as DatabasesListResult).projects.sources;
+    const composeRels = sources.map((s) => s.composeRel);
+    expect(composeRels).toContain("docker-compose.yml");
+    expect(composeRels).toContain("a/b/c/compose.yml");
+    expect(composeRels).toContain("a/b/c/d/compose.yml");
+    expect(composeRels).not.toContain("a/b/c/d/e/compose.yml");
+    for (const dir of [".git", "node_modules", ".venv", "vendor", "dist", "build", ".cache", ".claude/worktrees", "linked"]) {
+      expect(composeRels.some((rel) => rel?.startsWith(`${dir}/`)), dir).toBe(false);
+    }
+    await d.close();
+  });
+
+  it("caps each Project at 100 compose files", async () => {
+    const files: Record<string, string> = {};
+    const compose = ["services:", "  db:", "    image: postgres:16", "    ports:", '      - "5432:5432"'].join("\n");
+    for (let i = 0; i < 120; i++) files[`svc${String(i).padStart(3, "0")}/compose.yml`] = compose;
+    const project = projectDir(files);
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    expect((reply.result as DatabasesListResult).projects.sources).toHaveLength(100);
+    await d.close();
+  });
+
+  it("interpolates only from compose-dir .env, declared env_file and the Project root .env fallback", async () => {
+    process.env.DATABASES_TEST_SECRET = "from-daemon-shell";
+    try {
+      const project = projectDir({
+        ".env": ["ROOT_ONLY=root-value", "SHARED=root-wins", "APPDB_PORT=15432"].join("\n"),
+        "docker-compose.yml": [
+          "services:",
+          "  db:",
+          "    image: postgres:${TAG:-16}",
+          "    env_file:",
+          "      - ./env/db.env",
+          "    environment:",
+          "      POSTGRES_PASSWORD: ${ROOT_ONLY}",
+          "      POSTGRES_USER: ${SHELL_SECRET:-fallback-user}",
+          "    ports:",
+          '      - "${APPDB_PORT}:5432"',
+        ].join("\n"),
+        "env/db.env": ["TAG=17-alpine", "APPDB_PORT=25432"].join("\n"),
+      });
+      const projects = createProjects();
+      projects.open(project);
+      const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+      const req = await client(d);
+      const reply = await req({ type: "databases.list" });
+      if (reply.type !== "reply") throw new Error("expected a reply");
+      const source = (reply.result as DatabasesListResult).projects.sources.find((s) => s.composeRel === "docker-compose.yml");
+      expect(source).toMatchObject({
+        key: `project:${project}:docker-compose.yml:db`,
+        kind: "postgres",
+        port: 25432,
+        status: "not_running",
+        hasPassword: true,
+        credentialSource: "POSTGRES_PASSWORD",
+      });
+    } finally {
+      delete process.env.DATABASES_TEST_SECRET;
+    }
+  });
+
+  it("prefers compose-dir .env over env_file and Project root .env, and uses sed-style defaults without daemon shell env", async () => {
+    process.env.DATABASES_PORT = "9999";
+    process.env.DATABASES_TAG = "from-daemon-shell";
+    try {
+      const project = projectDir({
+        ".env": ["SHARED=root", "ROOT_TOKEN=root-token", "ONLY_ROOT=present"].join("\n"),
+        "deploy/.env": ["SHARED=compose", "DEPLOY_ONLY=yes"].join("\n"),
+        "deploy/docker-compose.yaml": [
+          "services:",
+          "  db:",
+          "    image: postgres:${DATABASES_TAG:-16}",
+          "    env_file: ./db.env",
+          "    environment:",
+          "      POSTGRES_PASSWORD: ${SHARED}",
+          "      POSTGRES_USER: ${ROOT_TOKEN}",
+          "      POSTGRES_DB: ${ONLY_ROOT:-${SHARED}}",
+          "    ports:",
+          '      - "${DATABASES_PORT:-25432}:5432"',
+        ].join("\n"),
+        "deploy/db.env": ["SHARED=envfile", "ROOT_TOKEN=envfile-token", "POSTGRES_PASSWORD=from-envfile"].join("\n"),
+      });
+      const projects = createProjects();
+      projects.open(project);
+      const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+      const req = await client(d);
+      const reply = await req({ type: "databases.list" });
+      if (reply.type !== "reply") throw new Error("expected a reply");
+      const source = (reply.result as DatabasesListResult).projects.sources.find((s) => s.composeRel === "deploy/docker-compose.yaml");
+      expect(source).toMatchObject({
+        key: `project:${project}:deploy/docker-compose.yaml:db`,
+        kind: "postgres",
+        port: 25432,
+        status: "not_running",
+        hasPassword: true,
+        credentialSource: "POSTGRES_PASSWORD",
+      });
+      // The compose-dir .env wins over the Project root .env ("SHARED=root") for service interpolation.
+      const sourceFile = (reply.result as DatabasesListResult).projects.sources.find((s) => s.composeRel === "deploy/docker-compose.yaml");
+      expect(sourceFile?.port).toBe(25432);
+      expect(sourceFile?.hasPassword).toBe(true);
+    } finally {
+      delete process.env.DATABASES_PORT;
+      delete process.env.DATABASES_TAG;
+    }
+  });
+
+  it("ignores env_file paths outside the Project root", async () => {
+    const outside = projectDir({ "secret.env": ["POSTGRES_PASSWORD=outside"].join("\n") });
+    const project = projectDir({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    env_file:",
+        `      - ${join(outside, "secret.env")}`,
+        "    ports:",
+        '      - "15432:5432"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const source = (reply.result as DatabasesListResult).projects.sources.find((s) => s.composeRel === "docker-compose.yml");
+    expect(source).toMatchObject({ kind: "postgres", status: "not_running" });
+    expect(source).not.toHaveProperty("credentialSource");
+    await d.close();
+  });
+
+  it("marks not-running, unpublished, unsupported and omits ordinary app services", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    ports:",
+        '      - "15432:5432"',
+        "  cache:",
+        "    image: redis:7",
+        "  events:",
+        "    image: bitnami/kafka:3",
+        "    ports:",
+        '      - "19092:9092"',
+        "  web:",
+        "    image: nginx:alpine",
+        "    ports:",
+        '      - "8080:80"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const sources = (reply.result as DatabasesListResult).projects.sources;
+    expect(sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: `project:${project}:docker-compose.yml:db`, kind: "postgres", status: "not_running", port: 15432 }),
+        expect.objectContaining({ key: `project:${project}:docker-compose.yml:cache`, kind: "redis", status: "unreachable", reason: "no_published_port" }),
+        expect.objectContaining({ key: `project:${project}:docker-compose.yml:events`, kind: "other", engine: "kafka", status: "unsupported" }),
+      ]),
+    );
+    expect(sources.some((s) => s.service === "web")).toBe(false);
+    await d.close();
+  });
+
+  it("shares a running compose container identity between Machine and Projects and hints host credentials only on a unique match", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "name: shop",
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: secret",
+        "    ports:",
+        '      - "15432:5432"',
+      ].join("\n"),
+      "deploy/compose.yaml": [
+        "services:",
+        "  db2:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: secret",
+        "    ports:",
+        '      - "25432:5432"',
+      ].join("\n"),
+    });
+    const redisA = projectDir({ "docker-compose.yml": "services:\n  cacheA:\n    image: redis:7\n    environment:\n      REDIS_PASSWORD: secret\n    ports: [\"16379:6379\"]\n" });
+    const redisB = projectDir({ "docker-compose.yml": "services:\n  cacheB:\n    image: redis:7\n    environment:\n      REDIS_PASSWORD: secret\n    ports: [\"16379:6379\"]\n" });
+    const projects = createProjects();
+    for (const cwd of [project, redisA, redisB]) projects.open(cwd);
+    const docker = fakeDocker([
+      {
+        name: "shop-db-1",
+        image: "postgres:16",
+        ports: { "5432/tcp": [{ HostPort: "15432" }] },
+        labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": "db" },
+      },
+    ]);
+    const d = daemon(
+      {
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: "127.0.0.1", port: 15432 }, { host: "127.0.0.1", port: 25432 }, { host: "127.0.0.1", port: 16379 }] }),
+        probe: async (host, port) => (port === 16379 ? "redis" : "postgres"),
+        dockerExec: docker.exec,
+      },
+      { roots: [project, redisA, redisB], projects },
+    );
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const result = reply.result as DatabasesListResult;
+    const machine = result.machine.sources;
+    const projectSources = result.projects.sources;
+    expect(machine.find((s) => s.key === "compose:shop:db")).toMatchObject({ kind: "postgres", port: 15432 });
+    expect(projectSources.find((s) => s.key === "compose:shop:db")).toMatchObject({ projectCwd: project, composeRel: "docker-compose.yml", service: "db" });
+    expect(projectSources.some((s) => s.key === `project:${project}:docker-compose.yml:db`)).toBe(false);
+    // A single Project config matching kind + port supplies the host credential hint.
+    expect(machine.find((s) => s.key === "host:postgres:25432")).toMatchObject({ hasPassword: true, credentialSource: "POSTGRES_PASSWORD" });
+    // Two Project configs match Redis on 16379: no credential hint is guessed.
+    expect(machine.find((s) => s.key === "host:redis:16379")).not.toHaveProperty("credentialSource");
+    await d.close();
+  });
+
+  it("uses a running compose config for a unique host credential hint", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "name: live",
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: secret",
+        "    ports:",
+        '      - "15432:5432"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const docker = fakeDocker([
+      {
+        name: "live-db-1",
+        image: "postgres:16",
+        ports: { "5432/tcp": [{ HostPort: "25432" }] },
+        env: ["POSTGRES_PASSWORD=secret"],
+        labels: { "com.docker.compose.project": "live", "com.docker.compose.service": "db" },
+      },
+    ]);
+    const d = daemon(
+      {
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: "127.0.0.1", port: 15432 }] }),
+        probe: async () => "postgres",
+        dockerExec: docker.exec,
+      },
+      { roots: [project], projects },
+    );
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const result = reply.result as DatabasesListResult;
+    expect(result.machine.sources.find((s) => s.key === "host:postgres:15432")).toMatchObject({ hasPassword: true, credentialSource: "POSTGRES_PASSWORD" });
+    expect(result.projects.sources.find((s) => s.key === "compose:live:db")).toMatchObject({ kind: "postgres", hasPassword: true });
+    await d.close();
+  });
+
+  it("does not guess a host credential hint when a running and a config-only Project config share the port", async () => {
+    const live = projectDir({
+      "docker-compose.yml": [
+        "name: live",
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: secret",
+        "    ports:",
+        '      - "15432:5432"',
+      ].join("\n"),
+    });
+    const extra = projectDir({
+      "docker-compose.yml": "services:\n  db2:\n    image: postgres:16\n    environment:\n      POSTGRES_PASSWORD: secret\n    ports: [\"15432:5432\"]\n",
+    });
+    const projects = createProjects();
+    projects.open(live);
+    projects.open(extra);
+    const docker = fakeDocker([
+      {
+        name: "live-db-1",
+        image: "postgres:16",
+        ports: { "5432/tcp": [{ HostPort: "25432" }] },
+        labels: { "com.docker.compose.project": "live", "com.docker.compose.service": "db" },
+      },
+    ]);
+    const d = daemon(
+      {
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [{ host: "127.0.0.1", port: 15432 }] }),
+        probe: async () => "postgres",
+        dockerExec: docker.exec,
+      },
+      { roots: [live, extra], projects },
+    );
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const result = reply.result as DatabasesListResult;
+    expect(result.machine.sources.find((s) => s.key === "host:postgres:15432")).not.toHaveProperty("credentialSource");
+    await d.close();
+  });
+
+  it("lists unsupported compose services even when they publish no host port", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "services:",
+        "  events:",
+        "    image: bitnami/kafka:3",
+        "  web:",
+        "    image: nginx:alpine",
+        "    ports:",
+        '      - "8080:80"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const sources = (reply.result as DatabasesListResult).projects.sources;
+    expect(sources).toContainEqual(
+      expect.objectContaining({ key: `project:${project}:docker-compose.yml:events`, kind: "other", engine: "kafka", status: "unsupported", reason: "no_published_port" }),
+    );
+    expect(sources.some((s) => s.service === "web")).toBe(false);
+    await d.close();
+  });
+
+  it("filters Projects to the daemon's allowed roots", async () => {
+    const allowedProject = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports: [\"5432:5432\"]\n" });
+    const outsideProject = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
+    const projects = createProjects();
+    projects.open(allowedProject);
+    projects.open(outsideProject);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [allowedProject], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const sources = (reply.result as DatabasesListResult).projects.sources;
+    expect(sources.every((s) => s.projectCwd === allowedProject)).toBe(true);
+    expect(sources.some((s) => s.projectCwd === outsideProject)).toBe(false);
+    await d.close();
+  });
+
+  it("uses the compose project name, lists each compose file independently and marks NATS unsupported", async () => {
+    const project = projectDir({
+      "docker-compose.yml": [
+        "name: Shop_Prod",
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    ports:",
+        '      - "15432:5432"',
+        "  events:",
+        "    image: nats:2",
+        "    ports:",
+        '      - "24222:4222"',
+      ].join("\n"),
+      "docker-compose.override.yml": [
+        "name: Shop_Prod",
+        "services:",
+        "  cache:",
+        "    image: redis:7",
+        "    ports:",
+        '      - "16379:6379"',
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const docker = fakeDocker([
+      {
+        name: "shop_prod-db-1",
+        image: "postgres:16",
+        ports: { "5432/tcp": [{ HostPort: "15432" }] },
+        labels: { "com.docker.compose.project": "shop_prod", "com.docker.compose.service": "db" },
+      },
+    ]);
+    const d = daemon(
+      { hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }), dockerExec: docker.exec },
+      { roots: [project], projects },
+    );
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    const result = reply.result as DatabasesListResult;
+    // The running container's compose identity matches the overridden project name, not the folder name.
+    expect(result.machine.sources.find((s) => s.key === "compose:shop_prod:db")).toMatchObject({ kind: "postgres", port: 15432 });
+    expect(result.projects.sources.find((s) => s.key === "compose:shop_prod:db")).toMatchObject({ composeRel: "docker-compose.yml", service: "db" });
+    // Each compose file is listed independently: the override's own service is not merged into the base file.
+    expect(result.projects.sources.find((s) => s.key === `project:${project}:docker-compose.override.yml:cache`)).toMatchObject({ kind: "redis", status: "not_running", port: 16379 });
+    expect(result.projects.sources.find((s) => s.key === `project:${project}:docker-compose.yml:events`)).toMatchObject({ kind: "other", engine: "nats", status: "unsupported" });
+    await d.close();
+  });
+
+  it("parses the common compose layout with zero-indent port and environment lists", async () => {
+    const project = projectDir({
+      "compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    ports:",
+        '    - "15432:5432"',
+        "    environment:",
+        "    - POSTGRES_PASSWORD=secret",
+        "    - POSTGRES_USER=alice",
+      ].join("\n"),
+    });
+    const projects = createProjects();
+    projects.open(project);
+    const d = daemon({ hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) }, { roots: [project], projects });
+    const req = await client(d);
+    const reply = await req({ type: "databases.list" });
+    if (reply.type !== "reply") throw new Error("expected a reply");
+    expect((reply.result as DatabasesListResult).projects.sources).toEqual([
+      expect.objectContaining({
+        key: `project:${project}:compose.yml:db`,
+        kind: "postgres",
+        status: "not_running",
+        port: 15432,
+        hasPassword: true,
+        credentialSource: "POSTGRES_PASSWORD",
+      }),
+    ]);
     await d.close();
   });
 

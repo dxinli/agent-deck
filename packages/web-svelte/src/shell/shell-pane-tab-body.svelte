@@ -163,7 +163,7 @@
         <PaneFallback />
       {:then m}
         {@const DatabasesPanel = m.default}
-        <DatabasesPanel {client} active={here && (app.ws.lg || pn.pane === "session")} />
+        <DatabasesPanel {client} active={here && (app.ws.lg || pn.pane === "session")} projectTarget={app.paneTab.databasesTarget} />
       {/await}
     {/if}
   {:else if !cwd || !client}
