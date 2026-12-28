@@ -46,15 +46,19 @@ const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && !
 /** Parses complete JSON lines of a text window; cut first/last lines are skipped. */
 function parseWindow(text: string): Row[] {
   const out: Row[] = [];
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      const o = JSON.parse(t);
-      if (isRow(o)) out.push(o);
-    } catch {
-      // A partial line at the window edge, or a line that is no JSON.
+  for (let from = 0, len = text.length; from < len; ) {
+    let to = text.indexOf("\n", from);
+    if (to < 0) to = len;
+    // JSON.parse skips surrounding whitespace itself: no trim copy per line.
+    if (to > from && text.charCodeAt(from) !== 0x0a) {
+      try {
+        const o = JSON.parse(text.slice(from, to));
+        if (isRow(o)) out.push(o);
+      } catch {
+        // A partial line at the window edge, or a line that is no JSON.
+      }
     }
+    from = to + 1;
   }
   return out;
 }
@@ -106,9 +110,15 @@ function sidechainFirstLine(head: string): boolean {
 }
 
 function normalizeText(s: string): string {
+  // Fast path: a plain single-line string with no control characters needs none of the three passes.
+  if (s.length <= 4096 && !/[\u0000-\u001f\u007f-\u009f]/.test(s)) {
+    const hasInvisible = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s);
+    const out = hasInvisible ? s.replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "") : s;
+    return out.includes("  ") ? out.replace(/ +/g, " ").trim() : out.trim();
+  }
   return s
     .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
-    .replace(/[​-‏‪-‮⁦-⁩﻿]/g, "")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }

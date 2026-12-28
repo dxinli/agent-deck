@@ -9,6 +9,7 @@ import type { Client } from "@/files/terminal-panel.types.ts";
 /** Parts are whole and {id}-keyed; a page may repeat an id the newest page already carried. */
 const merge = (base: Part[], extra: Part[]): Part[] => {
   if (!extra.length) return base;
+  if (!base.length) return extra.slice();
   const at = new Map(base.map((p, i) => [p.id, i]));
   const out = base.slice();
   for (const part of extra) {
@@ -49,13 +50,16 @@ export class TuiTranscript {
   private promptTranscriptId: string | undefined;
   private promptBranchKey: string | undefined;
 
-  /** A synthetic read-only view for the shared renderers: no daemon subscription, no actions. */
+  /** A synthetic read-only view for the shared renderers: no daemon subscription, no actions. Memoized per `parts` array. */
+  private cachedView?: { parts: Part[]; view: SessionView };
   get view(): SessionView {
+    if (this.cachedView?.parts === this.parts) return this.cachedView.view;
     const view = emptySession();
     for (const part of this.parts) {
       view.parts.set(part.id, part);
       view.order.push(part.id);
     }
+    this.cachedView = { parts: this.parts, view };
     return view;
   }
 

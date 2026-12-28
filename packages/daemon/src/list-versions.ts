@@ -12,15 +12,31 @@ export type Versioned<T extends Listed> = T & { version: string; delta?: true; i
 
 interface Held {
   version: string;
-  /** Row id -> JSON of the row. */
-  rows: Map<string, string>;
+  /** Row id -> the row object (shallow-compared; no per-row JSON serialization on every list). */
+  rows: Map<string, Row>;
   order: string[];
-  /** JSON of the result without its sessions. */
+  /** JSON of the result without its sessions (small: projects, worktrees, ...). */
   rest: string;
 }
 
 /** Versions held: 8 lists of ~200 KB. */
 export const LIST_VERSIONS_KEPT = 8;
+
+/** Deep-ish equality of two session rows: their JSON representation is what a client sees. */
+function sameRow(a: Row, b: Row): boolean {
+  if (a === b) return true;
+  const ak = Object.keys(a) as (keyof Row)[];
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (const k of ak) {
+    const av = a[k];
+    const bv = b[k];
+    if (av === bv) continue;
+    if (av && bv && typeof av === "object" && typeof bv === "object" && JSON.stringify(av) === JSON.stringify(bv)) continue;
+    return false;
+  }
+  return true;
+}
 
 export function createListVersions(epoch: string, kept = LIST_VERSIONS_KEPT) {
   const held: Held[] = [];
@@ -29,8 +45,13 @@ export function createListVersions(epoch: string, kept = LIST_VERSIONS_KEPT) {
     /** The reply for `result`: a delta against version `since` when it is held, else the full result. Records `result` as a version unless it equals the newest. */
     encode<T extends Listed>(result: T, since?: unknown): Versioned<T> {
       const { sessions, ...others } = result;
-      const rows = new Map(sessions.map((s) => [s.id, JSON.stringify(s)] as const));
-      const order = [...rows.keys()];
+      const rows = new Map<string, Row>();
+      const order: string[] = [];
+      for (const s of sessions) {
+        if (rows.has(s.id)) continue;
+        rows.set(s.id, s);
+        order.push(s.id);
+      }
       const rest = JSON.stringify(others);
       const newest = held.at(-1);
       let current: Held;
@@ -42,13 +63,23 @@ export function createListVersions(epoch: string, kept = LIST_VERSIONS_KEPT) {
       }
       const base = typeof since === "string" ? held.find((h) => h.version === since) : undefined;
       if (!base) return { ...result, version: current.version };
-      const changed = sessions.filter((s) => base.rows.get(s.id) !== rows.get(s.id));
+      const changed = sessions.filter((s) => {
+        const before = base.rows.get(s.id);
+        return before === undefined || !sameRow(before, s);
+      });
       return { ...others, sessions: changed, ids: order, delta: true, version: current.version } as unknown as Versioned<T>;
     },
   };
 }
 
-function sameRows(h: Held, rows: Map<string, string>, order: string[]): boolean {
+function sameRows(h: Held, rows: Map<string, Row>, order: string[]): boolean {
   if (h.order.length !== order.length) return false;
-  return order.every((id, i) => h.order[i] === id && h.rows.get(id) === rows.get(id));
+  for (let i = 0; i < order.length; i++) {
+    const id = order[i]!;
+    if (h.order[i] !== id) return false;
+    const before = h.rows.get(id);
+    const after = rows.get(id);
+    if (before !== after && (!before || !after || !sameRow(before, after))) return false;
+  }
+  return true;
 }

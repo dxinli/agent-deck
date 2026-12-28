@@ -27,6 +27,8 @@ function mapUserImages(part: Part, map: (src: string, data: { mediaType: string;
   if (part.type !== "user_text" || !part.images.length) return part;
   let changed = false;
   const images = part.images.map((src) => {
+    // Only a data URL can be omitted: skip the prefix regex and length math for every other string.
+    if (!src.startsWith("data:")) return src;
     const next = map(src, dataUrlMeta(src));
     if (next !== src) changed = true;
     return next;

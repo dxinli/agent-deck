@@ -419,8 +419,7 @@ describe("Codex hook state reducer", () => {
   it("SessionStart is idle at the prompt, adopts the session/transcript and a /clear resets the title", () => {
     const start = run(initialCodexHookState(), ev("SessionStart", { source: "startup", sessionId: ID, transcriptPath: "/t.jsonl" }));
     expect(start.next).toMatchObject({ live: "idle", activity: "started" });
-    expect(start.effect).toMatchObject({ state: "idle", activity: "started", adopt: { cliSessionId: ID, transcriptPath: "/t.jsonl" } });
-    expect(start.effect.exited).toBeUndefined();
+    expect(start.effect).toMatchObject({ adopt: { cliSessionId: ID, transcriptPath: "/t.jsonl" } });
     const clear = run(initialCodexHookState(), ev("SessionStart", { source: "clear", sessionId: ID2, cwd: "/repo/slug" }));
     expect(clear.next).toMatchObject({ live: "idle", activity: "cleared" });
     expect(clear.effect).toMatchObject({ adopt: { cliSessionId: ID2 }, titleReset: "slug", transcriptChanged: true });
@@ -450,7 +449,7 @@ describe("Codex hook state reducer", () => {
     // A PreToolUse for the same call while the dialog is open must not leave needs_input.
     const pre = run(open.next, ev("PreToolUse", { toolName: "Bash", summary: "Bash: touch /tmp/x" }));
     expect(pre.next).toBe(open.next);
-    expect(pre.changed).toBe(false);
+    expect(pre.next).toBe(open.next);
     // A PostToolUse of another tool leaves the card; the same tool+input resolves it as allow.
     expect(run(open.next, ev("PostToolUse", { toolName: "Read", summary: "Read: /x" })).next).toBe(open.next);
     const done = run(open.next, ev("PostToolUse", { toolName: "Bash", summary: "Bash: touch /tmp/x" }));
@@ -464,16 +463,15 @@ describe("Codex hook state reducer", () => {
     const stop = run(open, ev("Stop"));
     expect(stop.next).toMatchObject({ live: "idle", turn: false, stoppedPromptId: "turn-1" });
     expect(stop.next.activity).toBeUndefined();
-    expect(stop.effect).toMatchObject({ state: "idle", activity: null, resolveCard: { cardId: "card-1", decision: "timeout" } });
+    expect(stop.effect.resolveCard).toEqual({ cardId: "card-1", decision: "timeout" });
     const late = run(stop.next, ev("PreToolUse", { toolName: "Bash", summary: "late" }));
     expect(late.next).toBe(stop.next);
-    expect(late.changed).toBe(false);
+    expect(late.next).toBe(stop.next);
 
     const open2 = run(initialCodexHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
     const interrupted = run(open2, ev("Interrupt"));
     expect(interrupted.next).toMatchObject({ live: "idle", turn: false, activity: "interrupted", stoppedPromptId: "turn-1" });
     expect(interrupted.effect.resolveCard).toEqual({ cardId: "card-1", decision: "timeout" });
-    expect(interrupted.effect.state).toBe("idle");
   });
 
   it("subagents, compaction and SessionEnd map to state/activity; only a real exit reason exits", () => {
@@ -492,10 +490,10 @@ describe("Codex hook state reducer", () => {
 
     const open = run(initialCodexHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
     const exit = run(open, ev("SessionEnd", { reason: "other" }));
-    expect(exit.effect).toMatchObject({ state: "exited", exited: true, resolveCard: { cardId: "card-1", decision: "timeout" } });
+    expect(exit.effect).toMatchObject({ exited: true, resolveCard: { cardId: "card-1", decision: "timeout" } });
     for (const reason of ["clear", "resume", undefined, ""]) {
       const r = run(prompt, ev("SessionEnd", { reason }));
-      expect(r.changed, String(reason)).toBe(false);
+      expect(r.next).toBe(prompt);
       expect(r.effect.exited).toBeUndefined();
     }
   });
@@ -506,8 +504,8 @@ describe("Codex hook state reducer", () => {
     expect(expired.next.card).toBeUndefined();
     expect(expired.next.live).toBe("needs_input");
     expect(expired.effect.resolveCard).toEqual({ cardId: "card-1", decision: "timeout" });
-    expect(expireCodexCard(expired.next).changed).toBe(false);
+    expect(expireCodexCard(expired.next).effect.resolveCard).toBeUndefined();
     const stop = run(open, ev("Stop")).next;
-    expect(run(stop, ev("Stop")).changed).toBe(false);
+    expect(run(stop, ev("Stop")).next).toBe(stop);
   });
 });

@@ -48,19 +48,21 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
   };
   /** Files at a commit that media.read read (a commit's file never changes): least recently used first, at most MEDIA_BLOB_CACHE_MAX bytes per connection. */
   const blobs = new Map<string, Buffer>();
+  let blobBytes = 0;
   const blobCached = (key: string) => {
     const b = blobs.get(key);
     if (b) (blobs.delete(key), blobs.set(key, b));
     return b;
   };
   const blobKeep = (key: string, buf: Buffer) => {
+    const prev = blobs.get(key);
+    if (prev) (blobs.delete(key), (blobBytes -= prev.length));
     blobs.set(key, buf);
-    let total = 0;
-    blobs.forEach((b) => (total += b.length));
+    blobBytes += buf.length;
     for (const [k, b] of blobs) {
-      if (total <= MEDIA_BLOB_CACHE_MAX || k === key) break;
+      if (blobBytes <= MEDIA_BLOB_CACHE_MAX || k === key) break;
       blobs.delete(k);
-      total -= b.length;
+      blobBytes -= b.length;
     }
   };
   type MediaFail = { code: string; message: string; size?: number };
@@ -510,6 +512,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     handlers,
     close() {
       blobs.clear();
+      blobBytes = 0;
       unwatchAll();
       grepping?.abort();
       replacing?.abort();

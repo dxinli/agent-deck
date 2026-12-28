@@ -33,7 +33,7 @@ export function createCache(app: App): CacheSlice {
       cachedMeta ??= late.meta;
       flushSync(() => applyHydrated(late));
     };
-    const h = await cache!.hydrate({ tokenHash: tokenHash(storedToken() ?? ""), tabIds: [], onLate });
+    const h = await cache!.hydrate({ tokenHash: tokenHash(storedToken() ?? ""), onLate });
     cachedMeta = h.meta;
     return h.meta && h.list ? h : undefined;
   }
@@ -63,10 +63,9 @@ export function createCache(app: App): CacheSlice {
   $effect(() => {
     if (!cache) return;
     const s = createSaveScheduler({
-      saveViews: () => {},
       saveList: () => {
         const full = app.conn.listFull;
-        if (full) void cacheGate.then(() => cache.saveList(JSON.stringify(full), full.version ?? "", { listedIds: full.sessions.map((x) => x.id) }));
+        if (full) void cacheGate.then(() => cache.saveList(JSON.stringify(full), full.version ?? ""));
       },
     });
     saver = s;
@@ -91,9 +90,7 @@ export function createCache(app: App): CacheSlice {
     hydrate: async () => (cache ? hydrate() : undefined),
     applyHydrated,
     newer: () => void (newerThanCache = true),
-    readCached: undefined,
     onHello,
-    remove: () => {},
     markList: () => saver?.markList(),
     destroy: () => (saver?.dispose(), void cache?.destroy()),
   };

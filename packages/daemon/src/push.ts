@@ -1,145 +1,15 @@
 // Web Push: VAPID keys and subscriptions in the config dir, same rules as Orca (MIT; behaviour only, no code).
 // The payload is encrypted for the subscribing browser only (ADR 0019); the push service sees ciphertext.
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import webpush from "web-push";
-import type { Event, Part, PushPayload, SessionState, WebPushSubscription } from "@agent-deck/protocol";
+import type { PushPayload, WebPushSubscription } from "@agent-deck/protocol";
 import { configDir } from "./token.ts";
 
-export const FINISH_DELAY_MS = 1500;
-export const MIN_GAP_MS = 5000;
 /** Web Push allows ~4 KB of plaintext per message. */
 export const MAX_PAYLOAD_BYTES = 3800;
 const SUBJECT = process.env.AGENT_DECK_VAPID_SUBJECT ?? "https://github.com/dxinli/agent-deck";
-
-type PendingPart = Extract<Part, { type: "permission_request" | "question" }>;
-type Tracked = { state: SessionState; text?: string; error?: string; request?: PendingPart; timer?: ReturnType<typeof setTimeout>; lastSent: number; escalated: Set<string>; /** Open detached questions of a coordinator (GH-851): no finished push while one is open. */ detached: Set<string>; /** The group this session's last push counted it in (groups below). */ group?: string };
-/** Workers of one coordinator blocked on the same request share one notification (tag) that counts them. */
-type Group = { tag: string; what: string; members: Set<string>; shown: boolean; title: string };
-/** What a push adds to the plain `(sessionId, body)`: the notification's tag, silence and replace-only flags, and whose title it carries. */
-export type PushExtra = { tag?: string; silent?: boolean; replace?: boolean; titleSession?: string };
-
-/**
- * Turns session events into pushes: "needs input" at once, "finished" (an error counts) 1.5 s after the turn ends unless
- * work resumes or background tasks still run, at most one per session per 5 s (an escalated request pushes at once), none while `suppressed` (a focused, visible tab shows the session) and none for a `quiet` session except an escalated request.
- * An escalated request that settles (answered, stopped, cancelled) calls `replace` once, at once, also while `suppressed`: its notification must not stay.
- */
-export function createNotifier(opts: {
-  push: (sessionId: string, body: string, extra?: PushExtra) => void;
-  suppressed: (sessionId: string) => boolean;
-  /** An earlier notification (`tag`: its group's; absent: the session's) no longer applies: the daemon replaces it with a silent one. */
-  replace?: (sessionId: string, body: string, tag?: string) => void;
-  /** The coordinator of a worker session, undefined for any other: workers of one coordinator blocked on the same request group (GH-163). */
-  group?: (sessionId: string) => string | undefined;
-  /** A worker whose notifications are off (Settings › Orchestration, GH-387): no push but an escalated request's (forced) one and its settle. Read per push. */
-  quiet?: (sessionId: string) => boolean;
-}) {
-  const sessions = new Map<string, Tracked>();
-  const groups = new Map<string, Group>();
-  const countBody = (g: Group) => (g.members.size === 1 ? `Needs input · ${g.what}` : `${g.members.size} workers need input · ${short(g.what)}`);
-
-  /** A needs-input push of a worker joins its request's group: one tag, a count in the body; true when a push went out. */
-  function fireGrouped(id: string, t: Tracked, body: string, force: boolean) {
-    const coordinator = opts.group?.(id);
-    if (coordinator === undefined || !t.request) return fire(id, t, body, force);
-    // A quiet worker (not escalated) never joins: it would be counted in, and replaced or re-announced, by a notification it never took part in.
-    if (!force && opts.quiet?.(id)) return false;
-    const key = `${coordinator}\u0000${describe(t.request)}`;
-    let g = groups.get(key);
-    if (!g) groups.set(key, (g = { tag: `req-${createHash("sha1").update(key).digest("hex").slice(0, 16)}`, what: describe(t.request), members: new Set(), shown: false, title: coordinator }));
-    const had = g.members.has(id);
-    g.members.add(id);
-    t.group = key;
-    if ((had && !force) || opts.suppressed(id)) return false;
-    // The first push keeps the 5 s gap; a later one only changes the count of a notification that was really shown.
-    if (!g.shown && !force && Date.now() - t.lastSent < MIN_GAP_MS) return false;
-    t.lastSent = Date.now();
-    // A worker request is no count change: it pushes with sound, under the group's tag (it replaces the count notification).
-    const counted = g.shown && !force;
-    const text = counted ? countBody(g) : force && g.members.size > 1 ? body.replace(/^Needs input/, `${g.members.size} workers need input`) : body; // count first: a long body is cut from the end
-    opts.push(id, text, { tag: g.tag, titleSession: g.title, ...(counted && { silent: true, replace: true }) });
-    g.shown = true;
-    return true;
-  }
-
-  /** The session no longer waits on its request: the group's notification shows the new count, or goes when it was the last. True when it had a group. */
-  function leave(id: string, t: Tracked) {
-    const key = t.group;
-    t.group = undefined;
-    const g = key === undefined ? undefined : groups.get(key);
-    if (!g || !g.members.delete(id)) return false;
-    if (g.members.size === 0) groups.delete(key!);
-    if (g.shown) {
-      if (g.members.size === 0) opts.replace?.(id, `No longer needs input · ${clip(g.what, 200)}`, g.tag);
-      else opts.push([...g.members].at(-1)!, countBody(g), { tag: g.tag, titleSession: g.title, silent: true, replace: true });
-    }
-    return true;
-  }
-
-  /** True when a push went out. */
-  function fire(id: string, t: Tracked, body: string, force = false) {
-    if (opts.suppressed(id) || (!force && opts.quiet?.(id)) || (!force && Date.now() - t.lastSent < MIN_GAP_MS)) return false;
-    t.lastSent = Date.now();
-    opts.push(id, body);
-    return true;
-  }
-
-  return {
-    observe({ sessionId: id, part }: Event) {
-      let t = sessions.get(id);
-      if (!t) sessions.set(id, (t = { state: "idle", lastSent: -Infinity, escalated: new Set(), detached: new Set() }));
-      if (part.type === "user_text") t.text = t.error = undefined;
-      else if (part.type === "assistant_text") t.text = part.text;
-      else if (part.type === "raw" && (part.message as { error?: unknown })?.error) t.error = String((part.message as { error: unknown }).error);
-      else if (part.type === "permission_request" || part.type === "question") {
-        t.request = part.settled ? undefined : part;
-        // A grouped worker's notification is replaced through its group (leave), not through the session tag.
-        if (part.settled) t.detached.delete(part.requestId);
-        if (part.settled && leave(id, t)) t.escalated.delete(part.requestId);
-        // One push per request (a worker's request arrives escalated); only a focused tab of this (worker) session suppresses it.
-        // Only a push that went out is replaced later: a replacement for a notification never shown would show itself.
-        // A coordinator's detached question (GH-851): the session goes idle, not needs_input; it pushes at once like an escalated one, outside any worker group.
-        if (!part.settled && part.type === "question" && part.detached) {
-          t.detached.add(part.requestId);
-          if (!t.escalated.has(part.requestId) && fire(id, t, `Needs input · ${describe(part)}`, true)) t.escalated.add(part.requestId);
-        } else if (!part.settled && part.escalated && !t.escalated.has(part.requestId)) {
-          if (fireGrouped(id, t, `Needs input · ${describe(part)}`, true)) t.escalated.add(part.requestId);
-        } else if (part.settled && t.escalated.delete(part.requestId))
-          opts.replace?.(id, `No longer needs input · ${part.type === "question" ? questionEnd(part) : (part.decision ?? "settled")} · ${clip(describe(part), 200)}`);
-      }
-      if (part.type !== "session_state") return;
-      const busy = t.state === "running" || t.state === "needs_input";
-      t.state = part.state;
-      clearTimeout(t.timer);
-      if (part.state !== "needs_input") leave(id, t);
-      if (part.state === "needs_input") fireGrouped(id, t, `Needs input · ${t.request ? describe(t.request) : "waiting for an answer"}`, false);
-      // An open detached question already pushed "Needs input": no "finished" push replaces it.
-      else if (part.state === "idle" && !part.working && busy && !part.keepWarm && t.detached.size === 0) {
-        const body = t.error ? `Error · ${t.error}` : (lastLine(t.text) ?? "Finished");
-        t.timer = setTimeout(() => fire(id, t, body), FINISH_DELAY_MS);
-      }
-    },
-  };
-}
-
-/** How a settled question ended, for its replacing notification: a /clear moved it (the new session pushes its own "Needs input"), another daemon handled it, answered, cancelled. */
-const questionEnd = (p: Extract<PendingPart, { type: "question" }>) => (p.closed === "moved" ? "moved to the new session" : p.closed === "elsewhere" ? "handled elsewhere" : p.answers ? "answered" : "cancelled");
-
-/** A path in `what` cut to its last two segments: "Read: …/implement-issue/SKILL.md". */
-const short = (what: string) => what.replace(/(\S*[\\/])([^\\/\s]+[\\/][^\\/\s]+)$/, "…/$2");
-
-/** "Bash: npm test": the tool and its command, path or input; a question's text. */
-function describe(p: PendingPart) {
-  if (p.type === "question") return p.questions.map((q) => q.question).join(" ");
-  const { tool, input } = p;
-  const i = (input ?? {}) as Record<string, unknown>;
-  const detail = i.command ?? i.file_path ?? i.path ?? i.url ?? i.pattern;
-  return `${tool}: ${typeof detail === "string" ? detail : JSON.stringify(input)}`;
-}
-
-const lastLine = (text?: string) => text?.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
 
 /** Truncates the text so the JSON payload stays within MAX_PAYLOAD_BYTES. */
 export function fitPayload(p: PushPayload): PushPayload {

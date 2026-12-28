@@ -198,7 +198,6 @@ export function createConn(app: App): ConnSlice {
     tuiStates = drop(tuiStates);
     tuiCards = drop(tuiCards);
     transcriptTicks = drop(transcriptTicks);
-    app.cache.remove(sessionId);
     list = list.filter((s) => s.id !== sessionId);
     const before = app.ws.store.get().active;
     app.ws.store.dispatch({ type: "forget", id: sessionId, deleted });

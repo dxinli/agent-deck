@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { anySessionRunning, createKeepAwake, loadKeepAwake, wakeLockReason, saveKeepAwake, subscribeKeepAwake, wakeLockSupported, type KeepAwakeStatus } from "./keep-awake.ts";
+import { createKeepAwake, loadKeepAwake, wakeLockReason, saveKeepAwake, subscribeKeepAwake, wakeLockSupported, type KeepAwakeStatus } from "./keep-awake.ts";
 
 class Sentinel extends EventTarget {
   released = false;
@@ -55,17 +55,6 @@ describe("keep awake setting", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: "other" }));
     expect(l).toHaveBeenCalledTimes(1);
     off();
-  });
-});
-
-describe("anySessionRunning", () => {
-  const item = (id: string, state: string) => ({ id, state }) as never;
-  it("counts running and needs_input, not idle", () => {
-    expect(anySessionRunning([item("a", "idle")], {})).toBe(false);
-    expect(anySessionRunning([item("a", "running")], {})).toBe(true);
-    expect(anySessionRunning([item("a", "needs_input")], {})).toBe(true);
-    expect(anySessionRunning([item("a", "exited")], {})).toBe(false);
-    expect(anySessionRunning([item("a", "idle")], { a: { state: "needs_input" } as never })).toBe(true);
   });
 });
 

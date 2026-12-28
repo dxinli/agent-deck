@@ -174,7 +174,7 @@ export function createAlerts(app: App): AlertsSlice {
     cards.map((card) => {
       const s = app.conn.list.find((x) => x.id === card.sessionId);
       const cwd = s?.cwd ?? "";
-      return { card, d: describeCard(card, undefined, cwd), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
+      return { card, d: describeCard(card), title: s?.title || t("app.palette.untitled"), place: cwd ? (worktreeName(cwd, app.conn.worktrees) ?? projectName(cwd)) : "", cwd: cwd || undefined };
     }),
   );
 

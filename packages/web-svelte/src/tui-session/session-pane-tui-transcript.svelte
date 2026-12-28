@@ -33,6 +33,7 @@
   let { client, sessionId, tick, cwd, contextUsage, onContextUsage }: Props = $props();
   const store = new TuiTranscript();
   const view = $derived(store.view);
+  const items = $derived(timeline(view));
   /** The newest context window usage a CLI reported (shared with the header; the store covers an older daemon's page). */
   const context = $derived(contextUsage ?? store.contextUsage);
   $effect(() => {
@@ -126,7 +127,7 @@
            transcript's full height (14k px), so nothing scrolled and the newest messages were unreachable. -->
       <div class="flex min-h-0 flex-1 flex-col">
         <VirtualTimeline
-          items={timeline(view)}
+          {items}
           itemKey={timelineKey}
           renderItem={renderRow}
           onReachTop={store.older ? () => void store.olderPage(client) : undefined}

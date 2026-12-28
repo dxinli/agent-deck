@@ -123,8 +123,15 @@ export async function searchTranscripts(
           skipping = false;
         }
         const end = buf.length - 1;
-        if (end > 0 && buf.toString(decode, 0, end).toLowerCase().includes(needle))
-          for (const line of buf.toString("utf8", 0, end).split("\n")) if (hits.length < limits.hitsPerSession) scanLine(line, hits);
+        // The prefilter decodes the chunk once (latin1 when the query is ASCII: half the bytes of utf8), then only matching chunks are decoded as utf8 per line.
+        if (end > 0 && buf.toString(decode, 0, end).toLowerCase().includes(needle)) {
+          for (let a = 0; a < end && hits.length < limits.hitsPerSession; ) {
+            let b = buf.indexOf(10, a);
+            if (b < 0 || b > end) b = end;
+            if (b > a) scanLine(buf.toString("utf8", a, b), hits);
+            a = b + 1;
+          }
+        }
         if (hits.length >= limits.hitsPerSession || over()) break;
       }
       if (parts.length && !skipping && hits.length < limits.hitsPerSession) scanLine(Buffer.concat(parts).toString("utf8"), hits);

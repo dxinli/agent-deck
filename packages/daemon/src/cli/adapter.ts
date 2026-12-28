@@ -97,12 +97,8 @@ export type CliHookState = {
   error?: string;
 };
 
-/** What the manager does after a reduction besides storing `next`. */
+/** What the manager does after a reduction besides storing `next` (the state itself carries live/activity/error). */
 export type CliHookEffect = {
-  /** The base state to broadcast (a real SessionEnd reports "exited"; the manager still finalizes). */
-  state?: CliHookLive | "exited";
-  /** The activity to broadcast; null clears it (undefined = not part of this event). */
-  activity?: string | null;
   openCard?: PermissionCard;
   resolveCard?: { cardId: string; decision: "allow" | "deny" | "timeout" };
   /** Adopt the hook's authoritative conversation id / transcript path (immediate /clear drift). */
@@ -114,7 +110,7 @@ export type CliHookEffect = {
   exited?: boolean;
 };
 
-export type CliHookReduceResult = { next: CliHookState; effect: CliHookEffect; changed: boolean };
+export type CliHookReduceResult = { next: CliHookState; effect: CliHookEffect };
 
 export type CliHookReduceContext = { now: number; newId: () => string };
 

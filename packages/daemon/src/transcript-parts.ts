@@ -157,6 +157,11 @@ export class PartWindow {
     const to = this.head + Math.min(this.length, end);
     return from < to ? (this.items.slice(from, to) as Part[]) : [];
   }
+  /** The newest `limit` retained parts (a common page request), without a full slice of the index. */
+  tail(limit: number): Part[] {
+    const n = Math.min(limit, this.length);
+    return n > 0 ? (this.items.slice(this.items.length - n) as Part[]) : [];
+  }
 }
 
 /** Forward page from a cached tail window: `anchor` inclusive or `after` exclusive; undefined when the cursor is not
@@ -268,8 +273,13 @@ export class ForwardParts implements Sink {
  *  lies before the retained window (the caller then rebuilds the page from the file). */
 export function windowPage(w: PartWindow, before: string | undefined, limit: number): { parts: Part[]; older?: string } | undefined {
   let end: number;
-  if (before === undefined) end = w.length;
-  else {
+  if (before === undefined) {
+    const parts = w.tail(limit);
+    if (!parts.length) return { parts };
+    const older = w.length > parts.length || w.dropped > 0 ? parts[0]!.id : undefined;
+    return { parts, ...(older !== undefined && { older }) };
+  }
+  {
     const at = w.indexOf(before);
     if (at < 0 || (at < limit && w.dropped > 0)) return undefined;
     end = at;

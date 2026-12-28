@@ -1,35 +1,21 @@
-// View cache (GH-771, plan section 2.C): session views, infos, titles and the last session list are kept in IndexedDB so a page reload shows
-// them before the socket opens. Pure helpers (serialize, trim, eviction choice, save scheduler) are separate from the IDB wrapper.
-// Failure rule (same as browser-logs.ts): no indexedDB, open error, quota error, blocked open > 3 s -> the cache turns unavailable, every call
-// resolves empty, nothing is thrown, and nothing is ever written to the console (it would feed the browser logs).
-import type { Part, SessionInfo } from "@agent-deck/protocol";
-import { emptySession, SHOWN_SEGMENTS, trimPages, type SessionView } from "./store.ts";
-
+// List cache (GH-771, plan section 2.C): the last session list is kept in IndexedDB so a page reload shows it before the socket opens.
+// Failure rule (same as browser-logs.ts): no indexedDB, open error, quota error, blocked open > 3 s -> the cache turns unavailable,
+// every call resolves empty, nothing is thrown, and nothing is ever written to the console (it would feed the browser logs).
 export const DB_NAME = "agent-deck-cache";
-export const SCHEMA = 2;
-/** Characters (UTF-16 units) of one record JSON. */
-export const MAX_SESSION_CHARS = 4_000_000;
-export const MAX_TOTAL_CHARS = 40_000_000;
-export const MAX_SESSIONS = 60;
+export const SCHEMA = 3;
 export const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
+export const MAX_SESSIONS = 60;
 export const HYDRATE_MS = 300;
 export const BLOCKED_MS = 3000;
-export const SAVE_QUIET_MS = 2000;
-export const SAVE_GAP_MS = 5000;
 export const LIST_QUIET_MS = 1000;
 
 const META = "meta";
 const LIST = "list";
-const VIEW_META = "viewMeta";
-const VIEW_DATA = "viewData";
 
-export type CachedView = { view: SessionView; info: SessionInfo; title: string; trimmed?: true };
-export type ViewMeta = { id: string; savedAt: number; chars: number; trimmed: boolean };
 export type CacheMeta = { schema: number; daemonId: string; tokenHash: string };
 /** `version`: the list's `version` as the daemon named it (a string, GH-767). */
 export type CachedList = { json: string; version: string | number };
-export type Hydrated = { meta?: CacheMeta; list?: CachedList; views: Map<string, CachedView> };
-export type SaveEntry = { id: string; view: SessionView; info: SessionInfo; title: string };
+export type Hydrated = { meta?: CacheMeta; list?: CachedList };
 
 // ---- Pure helpers ----
 
@@ -45,117 +31,6 @@ export function tokenHash(token: string): string {
   return a.toString(36) + b.toString(36);
 }
 
-type Record1 = { v: 1; view: Record<string, unknown> & { parts: Part[] }; info: SessionInfo; title: string; trimmed?: true };
-
-function toRecord(view: SessionView, info: SessionInfo, title: string, parts: Part[], aux = view.aux): Record1 {
-  // The page boundaries are paging state, not a cache entry: a restored view starts as one segment with its `older` cursor.
-  const { parts: _p, order: _o, stale: _s, auxEdits: _e, auxArtifacts: _a, boundaries: _b, ...scalars } = view;
-  return { v: 1, view: { ...scalars, aux, parts }, info, title };
-}
-
-const orderedParts = (view: SessionView): Part[] => view.order.flatMap((id) => {
-  const p = view.parts.get(id);
-  return p ? [p] : [];
-});
-
-/**
- * The record JSON of a view, or undefined when it is not cacheable: a `stale` view, or one whose record exceeds the per session cap even after
- * `trimToCap` (aux alone over the cap, or not even the newest turn fits). Only the shown page budget is stored (`SHOWN_SEGMENTS` segments, the
- * same rule the view keeps in memory), so the cache and memory agree. Not stored: stale views, `auxEdits` / `auxArtifacts` flags (re-asked),
- * the page boundaries (a restored view starts as one segment), optimistic prompts (they are not part of the view).
- */
-export function serializeView(view: SessionView, info: SessionInfo, title: string, cap = MAX_SESSION_CHARS): string | undefined {
-  return serializeViewRecord(view, info, title, cap)?.json;
-}
-
-/** `serializeView` with the fact whether the record was cut to the cap (decided here, not read back from the text). */
-export function serializeViewRecord(view: SessionView, info: SessionInfo, title: string, cap = MAX_SESSION_CHARS): { json: string; trimmed: boolean } | undefined {
-  if (view.stale) return undefined;
-  const kept = trimPages(view, SHOWN_SEGMENTS);
-  const full = JSON.stringify(toRecord(kept, info, title, orderedParts(kept)));
-  if (full.length <= cap) return { json: full, trimmed: false };
-  const json = trimToCap(kept, info, title, cap);
-  return json === undefined ? undefined : { json, trimmed: true };
-}
-
-/**
- * Keeps the newest whole turns (a turn starts at a `user_text` part; parts before the first one are the oldest segment) whose record JSON fits
- * `cap`. The cut result has `trimmed: true`, no `logEpoch` and no `older` (the cursor no longer matches; the resume reply brings it).
- * Undefined when aux alone is over the cap or not even the newest turn fits.
- */
-export function trimToCap(view: SessionView, info: SessionInfo, title: string, cap = MAX_SESSION_CHARS): string | undefined {
-  if (view.stale) return undefined;
-  const parts = orderedParts(view);
-  const starts: number[] = [];
-  parts.forEach((p, i) => {
-    if (p.type === "user_text") starts.push(i);
-  });
-  if (starts[0] !== 0) starts.unshift(0);
-  const build = (k: number): string => {
-    const rec = toRecord(view, info, title, parts.slice(starts[starts.length - k]));
-    const { logEpoch: _l, older: _o, ...rest } = rec.view as Record<string, unknown>;
-    return JSON.stringify({ ...rec, view: rest, trimmed: true });
-  };
-  if (parts.length === 0 || build(1).length > cap) return undefined;
-  let lo = 1;
-  let hi = starts.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (build(mid).length <= cap) lo = mid;
-    else hi = mid - 1;
-  }
-  return build(lo);
-}
-
-/** Inverse of `serializeView`; undefined for malformed JSON or another record version. */
-export function reviveView(json: string): CachedView | undefined {
-  try {
-    const rec = JSON.parse(json) as Partial<Record1> | null;
-    if (!rec || rec.v !== 1 || !rec.view || !Array.isArray(rec.view.parts) || !rec.info) return undefined;
-    const { parts, ...scalars } = rec.view;
-    const view: SessionView = { ...emptySession(), ...(scalars as Partial<SessionView>), order: parts.map((p) => p.id), parts: new Map(parts.map((p) => [p.id, p])) };
-    if (!Array.isArray(view.aux)) view.aux = [];
-    return { view, info: rec.info, title: rec.title ?? "", ...(rec.trimmed ? { trimmed: true as const } : {}) };
-  } catch {
-    return undefined;
-  }
-}
-
-export type EvictOptions = { maxTotalChars?: number; maxSessions?: number; maxAgeMs?: number };
-
-/**
- * Ids to remove. Always: older than 14 days (by `savedAt`), and, when `listedIds` is given, sessions missing from the last applied list.
- * Then by priority while over 40 M chars or 60 sessions: open tabs (`openTabsByUsed`, most recently shown first) are kept before the others
- * (newest `savedAt` first).
- */
-export function chooseEvictions(metas: ViewMeta[], listedIds: ReadonlySet<string> | undefined, openTabsByUsed: readonly string[], now: number, opt: EvictOptions = {}): string[] {
-  const maxTotal = opt.maxTotalChars ?? MAX_TOTAL_CHARS;
-  const maxSessions = opt.maxSessions ?? MAX_SESSIONS;
-  const maxAge = opt.maxAgeMs ?? MAX_AGE_MS;
-  const out: string[] = [];
-  const alive: ViewMeta[] = [];
-  for (const m of metas) {
-    if (now - m.savedAt > maxAge || (listedIds && !listedIds.has(m.id))) out.push(m.id);
-    else alive.push(m);
-  }
-  const tabRank = new Map(openTabsByUsed.map((id, i) => [id, i]));
-  alive.sort((a, b) => {
-    const ra = tabRank.get(a.id);
-    const rb = tabRank.get(b.id);
-    if (ra !== undefined || rb !== undefined) return ra === undefined ? 1 : rb === undefined ? -1 : ra - rb;
-    return b.savedAt - a.savedAt;
-  });
-  let chars = 0;
-  alive.forEach((m, i) => {
-    chars += m.chars;
-    if (i >= maxSessions || chars > maxTotal) {
-      chars -= m.chars;
-      out.push(m.id);
-    }
-  });
-  return out;
-}
-
 export type Timer = (fn: () => void, ms: number) => () => void;
 const realTimer: Timer = (fn, ms) => {
   const t = setTimeout(fn, ms);
@@ -163,8 +38,6 @@ const realTimer: Timer = (fn, ms) => {
 };
 
 export type SaveScheduler = {
-  /** The view of this session changed (lastSeq moved): save 2 s after the last change, at most every 5 s per session. */
-  markView(id: string): void;
   /** A list was applied: save 1 s after the last one. */
   markList(): void;
   /** pagehide / visibilitychange hidden: save everything dirty now. */
@@ -172,49 +45,32 @@ export type SaveScheduler = {
   dispose(): void;
 };
 
-/** Debounce for views and the list; `saveViews` gets the ids due together (one transaction), `saveList` runs once. Timers and clock are injectable. */
-export function createSaveScheduler(o: { saveViews: (ids: string[]) => void; saveList: () => void; setTimer?: Timer; now?: () => number; quietMs?: number; gapMs?: number; listMs?: number }): SaveScheduler {
+/** Debounce for the list; `saveList` runs once. Timers and clock are injectable. */
+export function createSaveScheduler(o: { saveList: () => void; setTimer?: Timer; now?: () => number; listMs?: number }): SaveScheduler {
   const setTimer = o.setTimer ?? realTimer;
   const now = o.now ?? Date.now;
-  const quiet = o.quietMs ?? SAVE_QUIET_MS;
-  const gap = o.gapMs ?? SAVE_GAP_MS;
   const listMs = o.listMs ?? LIST_QUIET_MS;
-  const due = new Map<string, number>();
-  const lastSaved = new Map<string, number>();
   let listDue: number | undefined;
   let cancel: (() => void) | undefined;
   let disposed = false;
-
   const run = (all: boolean) => {
-    const t = now();
-    const ids = [...due].filter(([, d]) => all || d <= t).map(([id]) => id);
-    for (const id of ids) {
-      due.delete(id);
-      lastSaved.set(id, t);
-    }
-    const doList = listDue !== undefined && (all || listDue <= t);
-    if (doList) listDue = undefined;
-    if (ids.length) o.saveViews(ids);
-    if (doList) o.saveList();
-    arm();
+    cancel?.();
+    cancel = undefined;
+    const doList = listDue !== undefined && (all || listDue <= now());
+    if (!doList) return;
+    listDue = undefined;
+    o.saveList();
   };
   const arm = () => {
     cancel?.();
     cancel = undefined;
-    if (disposed) return;
-    const next = Math.min(listDue ?? Infinity, ...due.values());
-    if (next === Infinity) return;
+    if (disposed || listDue === undefined) return;
     cancel = setTimer(() => {
       cancel = undefined;
       run(false);
-    }, Math.max(0, next - now()));
+    }, Math.max(0, listDue - now()));
   };
   return {
-    markView(id) {
-      if (disposed) return;
-      due.set(id, Math.max(now() + quiet, (lastSaved.get(id) ?? -Infinity) + gap));
-      arm();
-    },
     markList() {
       if (disposed) return;
       listDue = now() + listMs;
@@ -226,7 +82,6 @@ export function createSaveScheduler(o: { saveViews: (ids: string[]) => void; sav
     dispose() {
       disposed = true;
       cancel?.();
-      due.clear();
       listDue = undefined;
     },
   };
@@ -235,23 +90,15 @@ export function createSaveScheduler(o: { saveViews: (ids: string[]) => void; sav
 // ---- IndexedDB wrapper ----
 
 export type ViewCacheOptions = { factory?: IDBFactory; now?: () => number; setTimer?: Timer; blockedMs?: number };
-export type SaveOptions = { openTabsByUsed?: string[]; listedIds?: string[] };
 
 export type ViewCache = {
-  /**
-   * One read of meta, list, viewMeta, then viewData of `tabIds`; empty on any failure, on timeout, on token or schema mismatch (cache cleared). A read that finishes after
-   * the timeout is passed to `onLate` (the caller decides whether it is still of use); a timeout means "unknown", not "nothing stored".
-   */
-  hydrate(o: { tokenHash: string; tabIds: string[]; timeoutMs?: number; onLate?: (h: Hydrated) => void }): Promise<Hydrated>;
+  /** One read of meta and list; empty on any failure, on timeout, on token or schema mismatch (cache cleared). */
+  hydrate(o: { tokenHash: string; timeoutMs?: number; onLate?: (h: Hydrated) => void }): Promise<Hydrated>;
   /** The stored meta alone (undefined: none stored, or the cache is unavailable). */
   readMeta(): Promise<CacheMeta | undefined>;
-  readView(id: string): Promise<CachedView | undefined>;
-  /** Puts every cacheable entry (committed at once), then evicts in a second transaction (age, caps; the not listed rule only when `listedIds` is given). */
-  saveViews(entries: SaveEntry[], o?: SaveOptions): Promise<void>;
-  /** Put the list, then evict like `saveViews`; pass the ids of the list so unlisted sessions are removed. */
-  saveList(json: string, version: string | number, o?: SaveOptions): Promise<void>;
+  /** Put the list (one record, replaced in place). */
+  saveList(json: string, version: string | number): Promise<void>;
   writeMeta(m: { daemonId: string; tokenHash: string }): Promise<void>;
-  remove(id: string): Promise<void>;
   clear(): Promise<void>;
   /** Unpair: deletes the database; the cache is unavailable afterwards. */
   destroy(): Promise<void>;
@@ -294,7 +141,7 @@ export function createViewCache(opt: ViewCacheOptions = {}): ViewCache {
         const req = f.open(DB_NAME, 1);
         let cancelBlocked: (() => void) | undefined;
         req.onupgradeneeded = () => {
-          for (const name of [META, LIST, VIEW_META, VIEW_DATA]) req.result.createObjectStore(name);
+          for (const name of [META, LIST]) req.result.createObjectStore(name);
         };
         req.onsuccess = () => {
           cancelBlocked?.();
@@ -331,23 +178,9 @@ export function createViewCache(opt: ViewCacheOptions = {}): ViewCache {
   };
 
   const clearAll = (db: IDBDatabase) => {
-    const tx = db.transaction([META, LIST, VIEW_META, VIEW_DATA], "readwrite");
-    for (const n of [META, LIST, VIEW_META, VIEW_DATA]) tx.objectStore(n).clear();
+    const tx = db.transaction([META, LIST], "readwrite");
+    for (const n of [META, LIST]) tx.objectStore(n).clear();
     return txDone(tx);
-  };
-
-  /** Its own readwrite transaction after the puts: evict by the rules. */
-  const evict = async (db: IDBDatabase, o: SaveOptions | undefined): Promise<void> => {
-    const tx = db.transaction([VIEW_META, VIEW_DATA], "readwrite");
-    const done = txDone(tx);
-    const metaStore = tx.objectStore(VIEW_META);
-    const stored = (await reqP(metaStore.getAll())) as ViewMeta[];
-    const doomed = chooseEvictions(stored, o?.listedIds ? new Set(o.listedIds) : undefined, o?.openTabsByUsed ?? [], now());
-    for (const id of doomed) {
-      metaStore.delete(id);
-      tx.objectStore(VIEW_DATA).delete(id);
-    }
-    await done;
   };
 
   /**
@@ -366,29 +199,21 @@ export function createViewCache(opt: ViewCacheOptions = {}): ViewCache {
     get available() {
       return !unavailable;
     },
-    async hydrate({ tokenHash: hash, tabIds, timeoutMs = HYDRATE_MS, onLate }) {
-      const empty: Hydrated = { views: new Map() };
+    async hydrate({ tokenHash: hash, timeoutMs = HYDRATE_MS, onLate }) {
+      const empty: Hydrated = {};
       let late = false;
       const work = guard<Hydrated>(empty, async (db) => {
-        const tx = db.transaction([META, LIST, VIEW_META, VIEW_DATA], "readonly");
-        const [meta, list, metas] = await Promise.all([
+        const tx = db.transaction([META, LIST], "readonly");
+        const [meta, list] = await Promise.all([
           reqP(tx.objectStore(META).get("meta")) as Promise<CacheMeta | undefined>,
           reqP(tx.objectStore(LIST).get("list")) as Promise<CachedList | undefined>,
-          reqP(tx.objectStore(VIEW_META).getAll()) as Promise<ViewMeta[]>,
         ]);
         if (!meta) return empty;
         if (meta.schema !== SCHEMA || meta.tokenHash !== hash) {
           await clearAll(db);
           return empty;
         }
-        const have = new Set(metas.map((m) => m.id));
-        const views = new Map<string, CachedView>();
-        const rows = await Promise.all(tabIds.filter((id) => have.has(id)).map(async (id) => [id, (await reqP(tx.objectStore(VIEW_DATA).get(id))) as { json: string } | undefined] as const));
-        for (const [id, row] of rows) {
-          const v = row && reviveView(row.json);
-          if (v) views.set(id, v);
-        }
-        return { meta, list, views };
+        return { meta, ...(list && { list }) };
       });
       let cancel: (() => void) | undefined;
       const timeout = new Promise<Hydrated>((resolve) => {
@@ -403,41 +228,13 @@ export function createViewCache(opt: ViewCacheOptions = {}): ViewCache {
       return result;
     },
     readMeta: () => guard<CacheMeta | undefined>(undefined, async (db) => (await reqP(db.transaction(META, "readonly").objectStore(META).get("meta"))) as CacheMeta | undefined),
-    readView: (id) =>
-      guard<CachedView | undefined>(undefined, async (db) => {
-        const row = (await reqP(db.transaction(VIEW_DATA, "readonly").objectStore(VIEW_DATA).get(id))) as { json: string } | undefined;
-        return row && reviveView(row.json);
-      }),
-    saveViews: (entries, o) =>
-      guard<void>(undefined, async (db) => {
-        const t = now();
-        const rows = entries.flatMap((e) => {
-          const rec = serializeViewRecord(e.view, e.info, e.title);
-          return rec === undefined ? [] : [{ id: e.id, json: rec.json, meta: { id: e.id, savedAt: t, chars: rec.json.length, trimmed: rec.trimmed } satisfies ViewMeta }];
-        });
-        await putNow(db, [VIEW_META, VIEW_DATA], (tx) => {
-          for (const r of rows) {
-            tx.objectStore(VIEW_META).put(r.meta, r.id);
-            tx.objectStore(VIEW_DATA).put({ json: r.json }, r.id);
-          }
-        });
-        await evict(db, o);
-      }),
-    saveList: (json, version, o) =>
+    saveList: (json, version) =>
       guard<void>(undefined, async (db) => {
         await putNow(db, [LIST], (tx) => tx.objectStore(LIST).put({ json, version } satisfies CachedList, "list"));
-        await evict(db, o);
       }),
     writeMeta: (m) =>
       guard<void>(undefined, async (db) => {
         await putNow(db, [META], (tx) => tx.objectStore(META).put({ schema: SCHEMA, ...m } satisfies CacheMeta, "meta"));
-      }),
-    remove: (id) =>
-      guard<void>(undefined, async (db) => {
-        const tx = db.transaction([VIEW_META, VIEW_DATA], "readwrite");
-        tx.objectStore(VIEW_META).delete(id);
-        tx.objectStore(VIEW_DATA).delete(id);
-        await txDone(tx);
       }),
     clear: () => guard<void>(undefined, clearAll),
     async destroy() {

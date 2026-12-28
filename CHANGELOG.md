@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.1.2
+
+### 清理与性能
+
+- 删除 SDK 时代无调用的残留模块与协议类型（PartIndex、partHash、Event/Snapshot 分页类型、store 分页/快照函数、推送通知器、只读视图缓存序列化等）；三个 CLI hook reducer 共用 hook-core。
+- 简化状态机：hook effect 去掉重复的 state/activity 与可推导的 changed；manager 记录去掉冗余 exited 布尔；Replace / Home Terminal / swipe 状态去掉重复字段。
+- 优化热路径：预分配环形输出缓冲、按字节解析 DEC 模式、延迟 base64 编码、减少 JSONL/内容搜索/列表版本的逐行拷贝与序列化、缓存 PluralRules 与提示词正则、Transcript 视图记忆化、git graph 哈希索引与长行分片拼接。
+
 ## 7.1.1
 
 ### 新建会话

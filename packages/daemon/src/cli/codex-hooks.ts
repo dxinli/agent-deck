@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import type { PermissionCard } from "@agent-deck/protocol";
 import { quote } from "../tui-session/quote.ts";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
+import { closeOpenCard, cwdBasename, hookResult, initialHookState, sameHookState } from "./hook-core.ts";
 
 /** The shared Codex bridge script's file name (one per hooks folder, rewritten only when its text differs). */
 export const CODEX_HOOK_SCRIPT_NAME = "codex-hook.mjs";
@@ -415,15 +416,7 @@ export function parseCodexHook(raw: unknown): CliHookEvent | undefined {
   return event;
 }
 
-export const initialCodexHookState = (): CliHookState => ({ live: "idle" });
-
-const same = (a: CliHookState, b: CliHookState) => a.live === b.live && a.activity === b.activity && a.card?.cardId === b.card?.cardId && !!a.turn === !!b.turn;
-
-const basename = (cwd: string | undefined) => (cwd ? (cwd.split("/").filter(Boolean).pop() ?? cwd) : undefined);
-
-/** Resolve the open card as `decision` (the reducer keeps the rest of the state). */
-const closeCard = (prev: CliHookState, decision: "allow" | "deny" | "timeout"): { next: CliHookState; effect: CliHookEffect } =>
-  prev.card ? { next: { ...prev, card: undefined }, effect: { resolveCard: { cardId: prev.card.cardId, decision } } } : { next: prev, effect: {} };
+export const initialCodexHookState = initialHookState;
 
 /** A SessionEnd reason that means the pane is over (Codex 0.179.0 reports `other`; unknown/clear/resume do not exit). */
 export const isCodexExitReason = (reason: string | undefined): boolean => reason === "other";
@@ -434,39 +427,38 @@ export function reduceCodexHook(prev: CliHookState, ev: CliHookEvent, ctx: CliHo
     case "SessionStart": {
       const cleared = ev.source === "clear";
       // SessionStart fires on the first prompt, not at TUI startup, and may land after a turn began: keep running then.
-      const closed = closeCard(prev, "timeout");
-      const live: CliHookLive = closed.next.turn ? "running" : "idle";
-      const next: CliHookState = { ...closed.next, live, activity: cleared ? "cleared" : "started" };
-      const effect: CliHookEffect = { ...closed.effect, state: live, activity: next.activity };
+      const live: CliHookLive = prev.turn ? "running" : "idle";
+      const { state, resolved } = closeOpenCard(prev, "timeout");
+      const next: CliHookState = { ...state, live, activity: cleared ? "cleared" : "started" };
+      const effect: CliHookEffect = {};
       if (ev.sessionId) effect.adopt = { cliSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) };
       if (cleared) {
-        const title = basename(ev.cwd);
+        const title = cwdBasename(ev.cwd);
         if (title) effect.titleReset = title;
         effect.transcriptChanged = true;
       }
-      return { next, effect, changed: !same(prev, next) || !!effect.resolveCard || !!effect.adopt };
+      return hookResult(next, resolved, effect);
     }
 
     case "UserPromptSubmit": {
-      const closed = closeCard(prev, "timeout");
-      const next: CliHookState = { ...closed.next, live: "running", turn: true, activity: "prompt", ...(ev.promptId !== undefined && { promptId: ev.promptId }) };
-      return { next, effect: { ...closed.effect, state: "running", activity: "prompt" }, changed: !same(prev, next) || !!closed.effect.resolveCard };
+      const { state, resolved } = closeOpenCard(prev, "timeout");
+      const next: CliHookState = { ...state, live: "running", turn: true, activity: "prompt", ...(ev.promptId !== undefined && { promptId: ev.promptId }) };
+      return hookResult(next, resolved);
     }
 
     case "PreToolUse": {
       // A late tool event of the turn Stop/Interrupt ended is stale, not a new turn.
-      if (ev.promptId !== undefined && prev.stoppedPromptId !== undefined && ev.promptId === prev.stoppedPromptId) return { next: prev, effect: {}, changed: false };
+      if (ev.promptId !== undefined && prev.stoppedPromptId !== undefined && ev.promptId === prev.stoppedPromptId) return { next: prev, effect: {} };
       // The TUI's own approval dialog owns the answer: keep needs_input and the card while it is open.
-      if (prev.card) return { next: prev, effect: {}, changed: false };
-      const activity = ev.summary ?? ev.toolName ?? "tool";
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity };
-      return { next, effect: { state: "running", activity }, changed: !same(prev, next) };
+      if (prev.card) return { next: prev, effect: {} };
+      const next: CliHookState = { ...prev, live: "running", turn: true, activity: ev.summary ?? ev.toolName ?? "tool" };
+      return { next, effect: {} };
     }
 
     case "PermissionRequest": {
       // Codex has no tool_use_id on PermissionRequest and no approval/denial hook: the card is keyed by tool + input
       // summary and cleared by PostToolUse/Stop/Interrupt/new prompt (or the display TTL).
-      const closed = closeCard(prev, "timeout");
+      const { state, resolved } = closeOpenCard(prev, "timeout");
       const card: PermissionCard = {
         cardId: ctx.newId(),
         tool: ev.toolName ?? "tool",
@@ -475,72 +467,63 @@ export function reduceCodexHook(prev: CliHookState, ev: CliHookEvent, ctx: CliHo
         ...(ev.toolInput !== undefined && { input: ev.toolInput }),
       };
       const activity = ev.toolName ? `${ev.toolName} needs input` : "needs input";
-      const next: CliHookState = { ...closed.next, live: "needs_input", turn: true, activity, card };
-      return { next, effect: { ...closed.effect, state: "needs_input", activity, openCard: card }, changed: true };
+      return hookResult({ ...state, live: "needs_input", turn: true, activity, card }, resolved, { openCard: card });
     }
 
     case "PostToolUse": {
       // Codex fires PostToolUse for completed, failed and sandbox-denied runs alike: it ends the card/needs_input wait
       // (the TUI dialog was answered) and returns to running. Another tool's PostToolUse must not close this card.
       const card = prev.card;
-      if (card && ev.toolName !== undefined && (card.tool !== ev.toolName || (ev.summary !== undefined && card.summary !== ev.summary))) return { next: prev, effect: {}, changed: false };
-      const closed = closeCard(prev, "allow");
-      const activity = `${ev.summary ?? ev.toolName ?? "tool"} done`;
-      const next: CliHookState = { ...closed.next, live: "running", turn: true, activity };
-      return { next, effect: { ...closed.effect, state: "running", activity }, changed: !same(prev, next) || !!closed.effect.resolveCard };
+      if (card && ev.toolName !== undefined && (card.tool !== ev.toolName || (ev.summary !== undefined && card.summary !== ev.summary))) return { next: prev, effect: {} };
+      const { state, resolved } = closeOpenCard(prev, "allow");
+      const next: CliHookState = { ...state, live: "running", turn: true, activity: `${ev.summary ?? ev.toolName ?? "tool"} done` };
+      return hookResult(next, resolved);
     }
 
     case "Stop": {
-      const closed = closeCard(prev, "timeout");
-      const next: CliHookState = { ...closed.next, live: "idle", turn: false, activity: undefined, ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) };
-      const effect: CliHookEffect = { ...closed.effect, state: "idle", activity: null };
-      const changed = !same(prev, next) || !!closed.effect.resolveCard || (ev.promptId !== undefined && ev.promptId !== prev.stoppedPromptId);
-      return { next: changed ? next : prev, effect, changed };
+      const { state, resolved } = closeOpenCard(prev, "timeout");
+      const next: CliHookState = { ...state, live: "idle", turn: false, activity: undefined, ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) };
+      const same = sameHookState(prev, next) && !resolved && (ev.promptId === undefined || ev.promptId === prev.stoppedPromptId);
+      return hookResult(same ? prev : next, resolved);
     }
 
     case "Interrupt": {
       // Esc aborts the turn (Codex emits Interrupt, not Stop): back to idle at the prompt, close any open card as timeout.
-      const closed = closeCard(prev, "timeout");
-      const next: CliHookState = { ...closed.next, live: "idle", turn: false, activity: "interrupted", ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) };
-      const effect: CliHookEffect = { ...closed.effect, state: "idle", activity: "interrupted" };
-      return { next, effect, changed: !same(prev, next) || !!closed.effect.resolveCard };
+      const { state, resolved } = closeOpenCard(prev, "timeout");
+      const next: CliHookState = { ...state, live: "idle", turn: false, activity: "interrupted", ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) };
+      return hookResult(next, resolved);
     }
 
     case "SubagentStart": {
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "subagent" };
-      return { next, effect: { state: "running", activity: "subagent" }, changed: !same(prev, next) };
+      return { next: { ...prev, live: "running", turn: true, activity: "subagent" }, effect: {} };
     }
 
     case "SubagentStop": {
-      const next: CliHookState = { ...prev, live: "idle", activity: "subagent done" };
-      return { next, effect: { state: "idle", activity: "subagent done" }, changed: !same(prev, next) };
+      return { next: { ...prev, live: "idle", activity: "subagent done" }, effect: {} };
     }
 
     case "PreCompact": {
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "compacting" };
-      return { next, effect: { state: "running", activity: "compacting" }, changed: !same(prev, next) };
+      return { next: { ...prev, live: "running", turn: true, activity: "compacting" }, effect: {} };
     }
 
     case "PostCompact": {
-      const live: CliHookLive = prev.turn ? "running" : "idle";
-      const next: CliHookState = { ...prev, live, activity: "compacted" };
-      return { next, effect: { state: live, activity: "compacted" }, changed: !same(prev, next) };
+      return { next: { ...prev, live: prev.turn ? "running" : "idle", activity: "compacted" }, effect: {} };
     }
 
     case "SessionEnd": {
-      if (!isCodexExitReason(ev.reason)) return { next: prev, effect: {}, changed: false };
-      const closed = closeCard(prev, "timeout");
-      return { next: closed.next, effect: { ...closed.effect, state: "exited", exited: true }, changed: true };
+      if (!isCodexExitReason(ev.reason)) return { next: prev, effect: {} };
+      const { state, resolved } = closeOpenCard(prev, "timeout");
+      return hookResult(state, resolved, { exited: true });
     }
 
     default:
       // Claude-only kinds (Notification, PermissionDenied, PostToolUseFailure) are never produced by parseCodexHook.
-      return { next: prev, effect: {}, changed: false };
+      return { next: prev, effect: {} };
   }
 }
 
 /** The card TTL: close the open card as timeout but keep needs_input (the TUI dialog may still be open). */
 export function expireCodexCard(prev: CliHookState): CliHookReduceResult {
-  const closed = closeCard(prev, "timeout");
-  return { next: closed.next, effect: closed.effect, changed: !!closed.effect.resolveCard };
+  const { state, resolved } = closeOpenCard(prev, "timeout");
+  return hookResult(state, resolved);
 }

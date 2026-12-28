@@ -57,18 +57,32 @@ const VELOCITY_WINDOW_MS = 80;
 const allowed = (cfg: SwipeConfig, sign: number) => cfg.allow === "both" || (cfg.allow === "negative" && sign < 0) || (cfg.allow === "positive" && sign > 0);
 const along = (cfg: SwipeConfig, from: Sample, p: Sample) => (cfg.axis === "x" ? p.x - from.x : p.y - from.y);
 
+/** Appends a sample and keeps only the recent window (the velocity window plus the first sample inside it). */
+function windowed(samples: Sample[], p: Sample): Sample[] {
+  const next = [...samples, p];
+  let from = 0;
+  while (from < next.length - 1 && p.t - next[from]!.t > VELOCITY_WINDOW_MS) from++;
+  return from > 0 ? next.slice(from) : next;
+}
+
 function drag(cfg: SwipeConfig, start: Sample, samples: Sample[], p: Sample): SwipeState {
   const d = along(cfg, start, p);
   const raw = Math.abs(d) > cfg.slop ? d - Math.sign(d) * cfg.slop : 0;
   const blocked = raw !== 0 && !allowed(cfg, raw);
-  return { phase: "dragging", start, samples: [...samples, p], raw, offset: blocked ? rubber(raw, cfg.rubberLimit) : raw, blocked };
+  return { phase: "dragging", start, samples: windowed(samples, p), raw, offset: blocked ? rubber(raw, cfg.rubberLimit) : raw, blocked };
 }
 
 /** Speed along the axis over the last 80 ms of samples (px/ms, signed). */
 function velocity(cfg: SwipeConfig, samples: Sample[]) {
-  const last = samples.at(-1)!;
-  const first = samples.find((s) => last.t - s.t <= VELOCITY_WINDOW_MS) ?? last;
-  return last.t > first.t ? (along(cfg, first, last)) / (last.t - first.t) : 0;
+  const last = samples[samples.length - 1]!;
+  let first = samples[0]!;
+  for (let i = 0; i < samples.length; i++) {
+    if (last.t - samples[i]!.t <= VELOCITY_WINDOW_MS) {
+      first = samples[i]!;
+      break;
+    }
+  }
+  return last.t > first.t ? along(cfg, first, last) / (last.t - first.t) : 0;
 }
 
 export function swipe(state: SwipeState, a: SwipeAction, cfg: SwipeConfig, size: number): SwipeState {
@@ -80,9 +94,9 @@ export function swipe(state: SwipeState, a: SwipeAction, cfg: SwipeConfig, size:
       const dy = a.p.y - state.start.y;
       const [ax, ay] = [Math.abs(dx), Math.abs(dy)];
       const big = Math.max(ax, ay);
-      if (big < cfg.slop) return { ...state, samples: [...state.samples, a.p] };
+      if (big < cfg.slop) return { ...state, samples: windowed(state.samples, a.p) };
       const lock = ax >= cfg.lockRatio * ay ? "x" : ay >= cfg.lockRatio * ax ? "y" : big < 2 * cfg.slop ? undefined : ax > ay ? "x" : "y";
-      if (!lock) return { ...state, samples: [...state.samples, a.p] };
+      if (!lock) return { ...state, samples: windowed(state.samples, a.p) };
       return lock === cfg.axis ? drag(cfg, state.start, state.samples, a.p) : { phase: "ignored", start: state.start };
     }
     if (state.phase === "dragging") return drag(cfg, state.start, state.samples, a.p);

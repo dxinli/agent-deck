@@ -33,8 +33,6 @@ export type HomeTerminalGroupState = {
   creating: boolean;
   closing: string[];
   lastExit?: { terminalId: string; exitCode?: number };
-  /** Set only when the Side was removed from config; the host page/tab is then cleaned up. */
-  removed: boolean;
 };
 
 export type HomeTerminalEvent =
@@ -141,7 +139,6 @@ export function createHomeTerminalState(
   info: MachineInfoResult,
   sideState: HomeTerminalSidePresence = "ready",
 ): HomeTerminalGroupState {
-  const removed = sideState === "removed";
   return {
     side,
     sideState,
@@ -153,7 +150,6 @@ export function createHomeTerminalState(
     hadTerminal: false,
     creating: false,
     closing: [],
-    removed,
   };
 }
 
@@ -240,7 +236,6 @@ const disposeState = (state: HomeTerminalGroupState): HomeTerminalGroupState => 
   next.creating = false;
   next.closing = [];
   delete next.lastExit;
-  next.removed = true;
   return next;
 };
 
@@ -290,7 +285,7 @@ const removeTerminal = (
  */
 export function reduceHomeTerminal(state: HomeTerminalGroupState, event: HomeTerminalEvent): HomeTerminalReduction {
   const effects: HomeTerminalEffect[] = [];
-  if (state.removed && event.type !== "side-removed") return { state, effects };
+  if (state.sideState === "removed" && event.type !== "side-removed") return { state, effects };
 
   switch (event.type) {
     case "side-removed":
@@ -574,7 +569,6 @@ export function activeHomeTerminal(state: HomeTerminalGroupState, viewerId: stri
 
 /** Empty-state branch for the page: unavailable/removed, loading, error, retained empty state, or shells. */
 export function homeTerminalEmptyState(state: HomeTerminalGroupState, viewerId?: string): HomeTerminalEmptyState {
-  if (state.removed) return "removed";
   if (!state.availability.usable) return "unavailable";
   if (state.sideState === "removed") return "removed";
   if (state.sideState !== "ready") return "side-unavailable";
@@ -587,7 +581,7 @@ export function homeTerminalEmptyState(state: HomeTerminalGroupState, viewerId?:
 
 /** Retry is explicit and never starts a Side. Only transient errors or a temporarily unavailable Side qualify. */
 export function homeTerminalRetryPlan(state: HomeTerminalGroupState, viewerId: string): HomeTerminalRetryPlan {
-  if (state.removed || state.sideState === "removed") return { allowed: false, reason: "side-removed" };
+  if (state.sideState === "removed") return { allowed: false, reason: "side-removed" };
   if (!state.availability.usable) return { allowed: false, reason: state.availability.reason };
   const viewer = state.viewers[viewerId];
   if (state.creating || viewer?.pending) return { allowed: false, reason: "busy" };
@@ -601,7 +595,7 @@ export function homeTerminalRetryPlan(state: HomeTerminalGroupState, viewerId: s
 
 /** A New terminal action is available whenever the Side/HOME is usable and no create is already in flight. */
 export function canCreateHomeTerminal(state: HomeTerminalGroupState, viewerId?: string): boolean {
-  if (state.removed || state.sideState !== "ready" || !state.availability.usable || state.creating) return false;
+  if (state.sideState !== "ready" || !state.availability.usable || state.creating) return false;
   return !viewerId || state.viewers[viewerId]?.pending !== "create";
 }
 
