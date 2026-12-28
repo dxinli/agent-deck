@@ -673,7 +673,8 @@ export type TrackerState =
 export type SpecSummary =
   | { source: "scratch"; slug: string; title: string; path: string; mtime?: number }
   | { source: "github"; id: string; title: string; status: "open" | "closed" };
-export type SpecListResult = { specs: SpecSummary[] };
+/** Reply to `spec.list`. `fallback`: the GitHub tracker was unavailable, so `specs` only has local `.scratch` Specs. */
+export type SpecListResult = { specs: SpecSummary[]; tracker: TrackerState; fallback: boolean };
 export type SpecReadResult = SpecSummary & { markdown: string };
 /** One Ticket: a vertical work unit from the tracker or a `.scratch` issue file. */
 export type TicketSummary = {

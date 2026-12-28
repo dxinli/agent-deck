@@ -20,7 +20,7 @@ Matt Pocock 的 skills 把功能工作流固定为：`grill-with-docs` → `to-s
 5. **GitHub 写操作严格限定为 claim / close / status 标签。**`claim` 是 `gh issue edit <n> --add-assignee @me`；`close` 是 `gh issue close`；`status` 只增删 canonical triage 标签。只读其它字段，不自动编辑 issue 正文、不代替 `implement-spec` 评论，也不改写验收复选框。
 6. **`.scratch` 只改结构与勾选，不动正文。**写操作仅替换 `Status:` 行与切换验收 `- [ ]` / `- [x]`；`Blocked by:`、正文和 `## Comments` 由 skills 维护。Ticket 的解析是容错的：缺少 `Status:` 视为 open，缺少 `Blocked by:` 视为无阻塞。
 7. **Frontier 是派生状态，不落盘。**未完成、所有未完成 blocker 已关闭/解决、且未 claim 的 Ticket 才是 frontier。GitHub 优先使用 native issue dependencies；`gh` 版本不支持该字段时降级读取正文里的 `Blocked by:`，再退化为无法判断阻塞的提示，绝不伪造阻塞关系。
-8. **Tracker 不可用必须显式降级。**`gh` 未登录、没有 `origin`、请求失败或没有权限时，`tickets.list` 返回 `tracker.available = false` 与原因，并同时返回 `.scratch` 的 Ticket，标记 `source: "scratch"`、`fallback: true`。UI 必须展示原因，不能把降级结果伪装成 GitHub 数据。
+8. **Tracker 不可用必须显式降级。**`gh` 未登录、没有 `origin`、请求失败或没有权限时，`spec.list` 与 `tickets.list` 返回 `tracker.available = false` 与原因，并同时返回 `.scratch` 的 Specs / Tickets；`spec.list` 标记 `fallback: true`，`tickets.list` 标记 `source: "scratch"`、`fallback: true`。UI 必须展示原因，不能把降级结果伪装成 GitHub 数据。
 9. **Spec / Tickets / Artifacts 按 Project cwd 作用域。**它们属于当前 checkout 的 Project，不按 Session 过滤，也不跨 worktree 合并；每个 worktree 看到自己的 `.scratch` 与自己的 `origin`。同一 Project 的多个 Session 打开同一份视图。
 10. **Artifact 预览复用现有安全链。**本地 HTML 只通过现有 `fs.htmlPreview` 打开，继续使用 allowlist / symlink 校验、16 MiB 上限、CSP 与 sandbox iframe；不新增 `artifact.preview` 消息，也不做云端 Artifact 存储。
 11. **不引入 Daemon 持久化 store。**状态全部来自 `.scratch`、GitHub 与现有 Session 数据；Daemon 不维护额外的 Spec / Ticket / Artifact 数据库，重启后重新扫描即可。

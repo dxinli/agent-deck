@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
-import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult } from "@agent-deck/protocol";
+import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult, TrackerState } from "@agent-deck/protocol";
 import type { GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
@@ -93,14 +93,16 @@ describe("area-work", () => {
     expect(res.result.specs[0]).toMatchObject({ source: "github", id: "12", title: "Open newest", status: "open" });
     expect(res.result.specs[2]).toMatchObject({ source: "github", id: "3", title: "Closed spec", status: "closed" });
     expect(res.result.specs[3]).toMatchObject({ source: "scratch", slug: "alpha", title: "Alpha" });
+    expect(res.result.tracker).toEqual({ kind: "github", repo: "acme/widgets", available: true });
+    expect(res.result.fallback).toBe(false);
     expect(ghCalls).toHaveLength(1);
   });
 
-  const localCases: ["local" | "none", string | undefined][] = [
-    ["local", "Issues live in `.scratch/`."],
-    ["none", undefined],
+  const localCases: ["local" | "none", string | undefined, TrackerState][] = [
+    ["local", "Issues live in `.scratch/`.", { kind: "local", available: true }],
+    ["none", undefined, { kind: "none", available: false }],
   ];
-  it.each(localCases)("lists only .scratch Specs for a %s tracker without calling GitHub", async (_kind, trackerDoc) => {
+  it.each(localCases)("lists only .scratch Specs for a %s tracker without calling GitHub", async (_kind, trackerDoc, expectedTracker) => {
     const ghCalls: string[][] = [];
     const originCalls: string[] = [];
     const { cwd, call } = setup(
@@ -123,16 +125,33 @@ describe("area-work", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", title: "Login flow" }]);
+    expect(res.result.tracker).toEqual(expectedTracker);
+    expect(res.result.fallback).toBe(false);
     expect(ghCalls).toEqual([]);
     expect(originCalls).toEqual([]);
   });
 
-  const unavailableCases: [string, GhRunner, () => Promise<string | undefined>][] = [
-    ["gh fails", async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }), async () => "acme/widgets"],
-    ["no origin", async () => ({ ok: true, stdout: "[]", stderr: "" }), async () => undefined],
-    ["non-JSON", async () => ({ ok: true, stdout: "not json", stderr: "" }), async () => "acme/widgets"],
+  const unavailableCases: [string, GhRunner, () => Promise<string | undefined>, TrackerState][] = [
+    [
+      "gh fails",
+      async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }),
+      async () => "acme/widgets",
+      { kind: "github", repo: "acme/widgets", available: false, reason: "not logged in" },
+    ],
+    [
+      "no origin",
+      async () => ({ ok: true, stdout: "[]", stderr: "" }),
+      async () => undefined,
+      { kind: "github", available: false, reason: "this Project has no origin remote" },
+    ],
+    [
+      "non-JSON",
+      async () => ({ ok: true, stdout: "not json", stderr: "" }),
+      async () => "acme/widgets",
+      { kind: "github", repo: "acme/widgets", available: false, reason: "gh returned invalid JSON" },
+    ],
   ];
-  it.each(unavailableCases)("keeps listing .scratch Specs when GitHub is unavailable (%s)", async (_name, gh, origin) => {
+  it.each(unavailableCases)("keeps listing .scratch Specs when GitHub is unavailable (%s)", async (_name, gh, origin, expectedTracker) => {
     const { cwd, call } = setup(gh, origin);
     mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
     writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
@@ -142,6 +161,8 @@ describe("area-work", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", title: "Login flow" }]);
+    expect(res.result.tracker).toEqual(expectedTracker);
+    expect(res.result.fallback).toBe(true);
   });
 
   it("reads a GitHub Spec issue by numeric id and returns only its body markdown", async () => {

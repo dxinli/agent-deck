@@ -13,7 +13,7 @@ Project 的 issue tracker 是 GitHub 时，`/to-spec` 把 Spec 发布为普通 G
 
 1. **仅 GitHub tracker 按正文模板识别 Spec issue。**issue 正文行首同时包含 `/to-spec` 模板的三个二级标题 `## Problem Statement`、`## Solution`、`## User Stories`（允许标题行尾空白）才是 Spec；缺少任一标题、ticket 模板或普通 issue 都不是 Spec。判定只读正文，不使用 label，不依赖 sub-issue/parent 关系，也不使用 `wayfinder:map`。
 2. **不新增 label，不改已安装 skills。**`/to-spec` 与 `/to-tickets` 共用 `ready-for-agent`，triage 标签词汇没有 spec/ticket 类型角色；新增类型 label 需要改所有已安装 skills 并给存量 issue 补标。现有 GitHub Spec issue 正文已带这三个标题，无需补标或迁移，原有 `ready-for-agent` 保留不动。
-3. **Spec 存储按 Project 的 issue tracker 决定。**GitHub tracker 下列表为 GitHub Spec issue 与本地 `.scratch/<slug>/spec.md` 的并集：GitHub Specs 在前（open 在 closed 前，同状态按 issue 编号从新到旧），`.scratch` Specs 按 slug 排序。local / none tracker 只返回本地 Specs 且不访问 GitHub。GitHub tracker 不可用时仍返回本地 `.scratch` Specs，不把失败当成完整的 GitHub 数据。
+3. **Spec 存储按 Project 的 issue tracker 决定。**GitHub tracker 下列表为 GitHub Spec issue 与本地 `.scratch/<slug>/spec.md` 的并集：GitHub Specs 在前（open 在 closed 前，同状态按 issue 编号从新到旧），`.scratch` Specs 按 slug 排序。local / none tracker 只返回本地 Specs 且不访问 GitHub。GitHub tracker 不可用时仍返回本地 `.scratch` Specs，不把失败当成完整的 GitHub 数据。`spec.list` 的 `tracker` 沿用 `TrackerState`，并以 `fallback` 标记是否只列出了本地回退结果：GitHub 正常时 `available=true`、`fallback=false`；不可用时 `available=false` 带原因、`fallback=true`；local / none 时 `fallback=false`。Spec 面板显示 tracker 状态、不可用原因与降级提示，同时仍可列出并读取本地 Specs。
 4. **GitHub Spec 只读。**`spec.read` 接受 `.scratch` 的 `path` 或 GitHub 数值 issue `id`（二选一）：本地路径保持原有 allowlist、lstat/realpath 与大小校验；GitHub 读取前再次验证正文仍匹配模板，不存在或不再匹配返回 `not_found`，只返回正文（不含评论），不修改 issue 任何字段。面板只读渲染 Markdown，不提供编辑、评论、claim、close 或 status 操作。
 5. **Tickets 复用同一签名排除 Spec issue。**GitHub tracker 下 Tickets 列表过滤正文匹配签名的 issue；`tickets.read` 与 `tickets.update` 对 Spec issue 返回 `not_found`，且更新前不发出任何 GitHub 写操作。`.scratch` Spec 与 Ticket 的目录边界保持不变。
 
@@ -35,6 +35,6 @@ Project 的 issue tracker 是 GitHub 时，`/to-spec` 把 Spec 发布为普通 G
 ## 证据
 
 - `packages/daemon/src/work-tracker.ts`：`isSpecIssueBody`（供 Tickets 排除逻辑复用的正文签名判定）、`listGithubSpecs`、`readGithubSpec`。
-- `packages/daemon/src/area-work.ts`：`spec.list` 的并集/排序/本地回退与 `spec.read` 的 path/id 分支。
-- `packages/web-svelte/src/work/spec-panel.svelte`：GitHub Spec 行（编号与 open/closed 状态）、按 id 读取与只读 Markdown。
+- `packages/daemon/src/area-work.ts`：`spec.list` 的并集/排序/本地回退、`tracker` / `fallback` 与 `spec.read` 的 path/id 分支。
+- `packages/web-svelte/src/work/spec-panel.svelte`：GitHub Spec 行（编号与 open/closed 状态）、按 id 读取、只读 Markdown 与 tracker 不可用/降级提示。
 - 2026-12-29 实现确认：仅 GitHub tracker 生效，签名不依赖 label、父子关系或 `wayfinder:map`。

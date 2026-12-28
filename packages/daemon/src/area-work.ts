@@ -51,9 +51,13 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (!cwd) return failCwd(r, msg.cwd);
     const root = scratchRootOf(cwd);
     const scratch = root ? listSpecs(root) : [];
-    if (detectTracker(cwd) !== "github") return r.reply({ specs: scratch });
+    const detected = detectTracker(cwd);
+    if (detected !== "github") return r.reply({ specs: scratch, tracker: trackerState(detected), fallback: false });
     const github = await listGithubSpecs(cwd, ghRunner, resolveOrigin);
-    return r.reply({ specs: github.ok ? [...github.specs, ...scratch] : scratch });
+    if (!github.ok) {
+      return r.reply({ specs: scratch, tracker: trackerState("github", github.repo, github.reason), fallback: true });
+    }
+    return r.reply({ specs: [...github.specs, ...scratch], tracker: trackerState("github", github.repo), fallback: false });
   };
 
   const specRead = async (msg: Msg<"spec.read">, r: Respond) => {
