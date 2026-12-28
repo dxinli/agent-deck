@@ -40,7 +40,7 @@
 - `databases.list`：`hub` 路由；返回当前 Hub 可发现的 Data source（Machine 与 Projects）、endpoint 状态（`unallocated` / `allocated` / `unavailable`）和 `tailscale: { enabled, hostname? }`，**永不包含密码**。Project 条目按当前浏览器允许的 roots 过滤。
 - `databases.connection`：`hub` 路由；按 source key 返回连接 descriptor，必要时按需分配 Data endpoint；`includePassword` 默认 `false`，只有显式 `true` 时才在回复里带该 source 读到的密码。错误码：`unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`。
 - `databases.forget`：`hub` 路由；删除 endpoint 映射、停止对应 relay/Tailscale watcher 并把端口记入 `retired`，不改动来源本身；未知来源返回 `unknown_source`。
-- 以上消息在 v1 都是 `hub` 路由，不转发给 Side；浏览器用 `@agent-deck/protocol` 的纯函数把 descriptor 拼成 DSN 与 `dbx://` 深链。
+- 以上消息在 v1 都是 `hub` 路由，不转发给 Side；浏览器用 `@agent-deck/protocol` 的纯函数 `databaseDsn` 与 `dbxConnectionLink` 把 descriptor 拼成 DSN 与 `dbx://connection/new?...` 深链，query 参数选择集中在 `dbxConnectionLink`。
 
 ## Side 帧（attach 管道）
 

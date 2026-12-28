@@ -124,7 +124,8 @@ pi --version                # Pi CLI
 - Data endpoint 只在 Daemon 以 `--tailscale`（或 Launcher 保存的 Tailscale 开启）运行时可用；未开启仍可发现来源，但 Open in DBX / Copy DSN 禁用。Daemon 在 loopback 监听固定端口，每个新连接时现查来源当前实际端口并双向转发，再由 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` 暴露到 tailnet。
 - 端口范围 `15432–16383`，按需分配并写入 `<configDir>/data-endpoints.json`（0600，Hub 本地，不同步到 Side）。Forget 只删除映射并把端口放进 `retired`，端口永不复用；因此已保存的 DBX 连接不会悄悄指向另一个服务。
 - 数据库凭据不由 agent-deck 持久化：`databases.list` 从不返回密码，`databases.connection` 默认 `includePassword=false`，只有用户显式点击 Open in DBX with password / Copy DSN with password 时才把密码放进当次深链或剪贴板。日志与错误不包含密码或带密码的 DSN。
-- Open in DBX 由浏览器所在设备直接跳 `dbx://`（Daemon 不启动 DBX）；只有桌面版 DBX 支持，移动端不提供。无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少凭据或引擎不支持时，页面显示明确状态，不显示死按钮。
+- Open in DBX 由浏览器所在设备直接跳 `dbx://connection/new?...`（Daemon 不启动 DBX，也不经 `fs.openExternal` / `machine.openExternal`）；Host-local 与 Remote 桌面浏览器都可用，移动端不显示 DBX 入口。默认深链不带密码、不加 `one_time`；有密码时需显式点击 Open in DBX with password / Copy DSN with password。未分配 endpoint 的首次 Open / Copy 会按需分配。无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少凭据或引擎不支持时，页面显示明确状态，不显示死按钮；深链打不开或无法确认时提示并保留 Copy DSN 兜底。
+- DBX 0.6.85 的 `dbx://connection/new` 没有 RabbitMQ/AMQP field-mode profile；RabbitMQ 行仍生成 `type=rabbitmq` 深链，若客户端不识别，使用 Copy DSN 兜底。
 
 ## 排障
 
@@ -142,7 +143,7 @@ pi --version                # Pi CLI
 
 ### Databases 无法 Open in DBX / Data endpoint 不可用
 
-确认 Daemon 以 `--tailscale` 启动（或用 `agent-deck start --tailscale`），`tailscale status` 正常，且 `tailscale serve` 能绑定 `15432–16383` 中的端口。未发布端口的 Docker 容器、未运行的 compose service 和只监听 Unix socket 的数据库不会生成可用 endpoint。若页面显示 Docker 无权限，确认运行 Daemon 的用户能执行 `docker ps`；若单个 endpoint 冲突，可在页面 Forget 后重新分配（旧端口不会复用）。
+确认 Daemon 以 `--tailscale` 启动（或用 `agent-deck start --tailscale`），`tailscale status` 正常，且 `tailscale serve` 能绑定 `15432–16383` 中的端口。未发布端口的 Docker 容器、未运行的 compose service 和只监听 Unix socket 的数据库不会生成可用 endpoint。若页面显示 Docker 无权限，确认运行 Daemon 的用户能执行 `docker ps`；若单个 endpoint 冲突，可在页面 Forget 后重新分配（旧端口不会复用）。若桌面 DBX 没有被浏览器唤起，确认客户端已安装 DBX 0.6.85+ 并注册了 `dbx://` protocol handler；也可直接使用 Copy DSN。
 
 ### `claude_missing` / `codex_missing` / `pi_missing`
 

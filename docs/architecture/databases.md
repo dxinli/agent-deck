@@ -88,7 +88,9 @@
 - `databases.list` 返回发现的 Data source、各 source 的 `endpoints` 状态（`unallocated` / `allocated` / `unavailable`）与 `tailscale: { enabled, hostname? }`，不包含密码。已保存的映射在 Tailscale 关闭时仍显示为 `allocated`（`active: false`），便于 Forget。
 - `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（sourceKey、kind、host、port、user、database、vhost、endpoint `{host, port, address}` 等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。错误码区分 `unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`。
 - `databases.forget` 删除 endpoint 映射、停止该 endpoint 的 relay 与 watcher、把端口记入 `retired`；不碰底层容器、服务或 Project 文件。未知来源返回 `unknown_source`。
-- 浏览器用 `@agent-deck/protocol` 的纯函数构造 DSN 和 `dbx://connection/new?...` 深链；深链参数细节集中在单一 adapter，以 DBX 0.6.85 的 smoke test 为准。默认不加 `one_time`，连接保存与凭据归 DBX；打不开时提示并保留 Copy DSN 兜底。
+- 浏览器用 `@agent-deck/protocol` 的纯函数构造 DSN 和 `dbx://connection/new?...` 深链；query 参数选择集中在单一 adapter（`dbxConnectionLink`），宿主名固定用 descriptor 的 endpoint tailnet 地址，端口固定用 endpoint 端口。默认不带密码、不加 `one_time`，连接保存与凭据归 DBX；只有显式带密码动作才把密码放进该次深链。
+- 深链字段采用 DBX 0.6.85 的 field mode：`type`、`host`、`port`，以及有值时的 `user`、`password`、`database`、`name`、`url_params`。MongoDB 的 `root` 用户带 `url_params=authSource=admin`；RabbitMQ 的 vhost 映射到 `database`（缺省为 `/`）。凭据、数据库名、vhost 和 name 都做 RFC 3986 URL 编码，空的可选字段省略。
+- DBX 0.6.85 的 `dbx://connection/new` parser 没有 RabbitMQ/AMQP field-mode profile（`type=rabbitmq` 会按未知类型拒绝）；adapter 仍为五种 kind 生成 `type=rabbitmq` 深链，但真实客户端的 RabbitMQ 深链需要等待 DBX 支持；页面提示失败并保留 Copy DSN 作为兜底。
 
 ### DSN 映射
 
@@ -102,18 +104,34 @@
 
 凭据字段做标准 URL 编码。Copy DSN 默认不带密码；有密码时另设 Copy DSN with password。DSN builder 位于 `@agent-deck/protocol`（`databaseDsn`），是纯函数，供浏览器与测试共用。
 
+### DBX 深链映射
+
+| 字段 | 规则 |
+|---|---|
+| `type` | `postgres` / `mysql` / `redis` / `mongodb` / `rabbitmq` |
+| `host`、`port` | descriptor 的 `endpoint.host` 与 `endpoint.port`，即 `<hub-tailnet-hostname>:<固定端口>` |
+| `user`、`database`、`name` | 有值时传；空值省略 |
+| `password` | 仅显式带密码动作传入，默认省略 |
+| `url_params` | MongoDB `root` 用户传 `authSource=admin` |
+| `one_time` | 永不添加 |
+
+RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`。带密码与不带密码的深链都只包含该次动作所需参数；密码不写进页面状态、DOM 或日志，也不落盘。
+
 ## 页面行为
 
 - Databases 页面是主区域 standalone 页面，固定分 **Machine** 和 **Projects** 两区；每浏览器复用一个标签。Project 菜单提供跳到该 Project 区块的入口。
 - 顶部有 Refresh；页面打开/切换时重新扫描一次，不做后台常驻监视。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
-- 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。Open in DBX 与带密码变体属于后续 handoff 范围。
+- 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Open in DBX、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。
+- 可连接来源（`reachable` 或 `missing_credentials`）在桌面浏览器显示 Open in DBX；未分配时点击会先按需分配 endpoint，并在提示中说明首次使用会分配固定 endpoint。发现密码（`hasPassword`）时额外显示显式 Open in DBX with password 与 Copy DSN with password；只有点击带密码动作才发送 `databases.connection { includePassword: true }`。
+- 浏览器在客户端设备通过隐藏链接跳 `dbx://connection/new?...`，Daemon 不启动 DBX，也不调用 `fs.openExternal` / `machine.openExternal`。Host-local 与 Remote 桌面浏览器都可用；移动端（含 Android/iOS 手机浏览器的 UA）不显示任何 DBX 入口，只保留 Copy DSN（分配 endpoint 时提示会按需分配）。
+- 深链跳转无法被浏览器确认成功，点击后会显示兜底提示“若 DBX 未打开，请安装 DBX 或使用 Copy DSN”；若分配/连接失败或跳转抛错，行内显示失败原因并继续保留 Copy DSN。
 - 无 Tailscale、端口冲突、Docker 无权限、来源不可达、compose service 未运行、缺少基础凭据、不是 v1 支持的引擎都显示明确状态与下一步，不显示死按钮。Tailscale 关闭时页面顶部与行内都解释原因。
 
 ## 安全与多机
 
 - 数据库凭据不存 agent-deck；`databases.list` 永不返回密码，密码只在显式动作中经已认证 WebSocket 下发。
-- 已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 endpoint 并在浏览器所在设备跳 `dbx://`；Project 配置仍受当前浏览器 roots 限制。
+- 已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 endpoint 并在浏览器所在设备跳 `dbx://`；Project 配置仍受当前浏览器 roots 限制。Remote browser 的深链 handoff 不经过 Daemon。
 - `fs.openExternal` / `machine.openExternal` 的 Host-local 门禁不变：Remote browser 不能让 Hub/Side 启动 DBX 或任意应用。
 - 日志与错误信息不包含密码或带密码的 DSN。
 
