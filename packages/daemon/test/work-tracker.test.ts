@@ -188,7 +188,7 @@ describe("work-tracker GitHub Specs", () => {
     const cwd = temp();
     const gh = fakeGh(() => ({
       ok: true,
-      stdout: JSON.stringify([{ number: 1, title: "Issue", body, state: "OPEN" }]),
+      stdout: JSON.stringify([[{ number: 1, title: "Issue", body, state: "OPEN" }]]),
       stderr: "",
     }));
     const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
@@ -198,9 +198,8 @@ describe("work-tracker GitHub Specs", () => {
     if (isSpec) expect(res.specs[0]).toMatchObject({ source: "github", id: "1", title: "Issue", status: "open" });
   });
 
-  it("lists open GitHub Spec issues before closed ones, newest issue number first, requesting all states", async () => {
+  it("lists open GitHub Spec issues before closed ones, newest issue number first", async () => {
     const cwd = temp();
-    const calls: string[][] = [];
     const issues = [
       { number: 3, title: "Old closed", body: SPEC_BODY, state: "CLOSED" },
       { number: 5, title: "Open newer", body: SPEC_BODY, state: "OPEN" },
@@ -208,10 +207,7 @@ describe("work-tracker GitHub Specs", () => {
       { number: 8, title: "Ticket", body: "## What to build\n", state: "OPEN" },
       { number: 9, title: "Old closed newer", body: SPEC_BODY, state: "CLOSED" },
     ];
-    const gh = fakeGh((args) => {
-      calls.push(args);
-      return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
-    });
+    const gh = fakeGh(() => ({ ok: true, stdout: JSON.stringify([issues]), stderr: "" }));
     const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -221,9 +217,31 @@ describe("work-tracker GitHub Specs", () => {
       ["9", "closed"],
       ["3", "closed"],
     ]);
-    expect(calls[0]).toContain("--state");
-    expect(calls[0]).toContain("all");
-    expect(calls[0]).toContain("number,title,body,state");
+  });
+
+  it("lists GitHub Spec issues across every REST page and ignores pull requests", async () => {
+    const cwd = temp();
+    const pages = [
+      [
+        { number: 12, title: "Open newest", body: SPEC_BODY, state: "open" },
+        { number: 11, title: "Pull request", body: SPEC_BODY, state: "open", pull_request: { url: "https://example.com/pr/11" } },
+      ],
+      [
+        { number: 5, title: "Open older", body: SPEC_BODY, state: "open" },
+        { number: 3, title: "Closed older", body: SPEC_BODY, state: "closed" },
+      ],
+      [{ number: 9, title: "Closed newer", body: SPEC_BODY, state: "closed" }],
+    ];
+    const gh = fakeGh(() => ({ ok: true, stdout: JSON.stringify(pages), stderr: "" }));
+    const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.specs.map((s) => [s.id, s.status, s.title])).toEqual([
+      ["12", "open", "Open newest"],
+      ["5", "open", "Open older"],
+      ["9", "closed", "Closed newer"],
+      ["3", "closed", "Closed older"],
+    ]);
   });
 
   it("reports gh failure, invalid JSON and a missing origin for GitHub Specs", async () => {

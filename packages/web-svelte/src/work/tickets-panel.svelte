@@ -8,7 +8,6 @@
     TicketsListResult,
     TicketSummary,
     TicketUpdateAction,
-    TrackerState,
   } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
@@ -17,6 +16,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
+  import { trackerText, workErrorText } from "./work-display.ts";
 
   let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
@@ -73,28 +73,9 @@
   }
   const body = $derived(detail ? bodyWithoutAcceptance(detail.body) : "");
 
-  function trackerText(state: TrackerState): string {
-    if (state.kind === "github") {
-      if (!state.available && state.reason) return t("app.work.tickets.trackerUnavailable", { reason: state.reason });
-      return state.repo ? t("app.work.tickets.tracker.github", { repo: state.repo }) : t("app.work.tickets.tracker.githubGeneric");
-    }
-    if (state.kind === "local") return t("app.work.tickets.tracker.local");
-    return t("app.work.tickets.tracker.none");
-  }
-
   function failureText(e: RequestError): string {
-    switch (e.code) {
-      case "unsupported_action":
-        return t("app.work.tickets.errUnsupported");
-      case "tracker_unavailable":
-        return t("app.work.tickets.errUnavailable");
-      case "gh_failed":
-        return t("app.work.tickets.errGh", { message: e.message });
-      case "fs_error":
-        return t("app.work.tickets.errFs", { message: e.message });
-      default:
-        return t("app.work.tickets.actionFailed", { message: e.message });
-    }
+    if (e.code === "fs_error") return t("app.work.tickets.errFs", { message: e.message });
+    return workErrorText(e, "app.work.tickets.actionFailed");
   }
 
   watch(

@@ -110,7 +110,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "project.cloneCancel"; path: string; id: string; side?: string }
   /** Lists the Specs of a Project: GitHub Spec issues when the Project uses the GitHub tracker, plus every `.scratch/<feature-slug>/spec.md` in `cwd`. Reply SpecListResult. */
   | { type: "spec.list"; cwd: string }
-  /** Reads one Spec of a Project: a `.scratch` spec by its canonical `path`, or a GitHub Spec issue by numeric `id` (exactly one). Reply SpecReadResult. */
+  /** Reads one Spec of a Project: a `.scratch` spec by its canonical `path`, or a GitHub Spec issue by numeric `id` (exactly one). Reply SpecReadResult. Errors: bad_request, not_found, path_not_allowed, tracker_unavailable, gh_failed. */
   | { type: "spec.read"; cwd: string; path?: string; id?: string }
   /** Lists the Tickets of a Project: the recognized issue tracker when available, else `.scratch/<feature-slug>/issues/*.md`. Reply TicketsListResult. */
   | { type: "tickets.list"; cwd: string }

@@ -67,6 +67,8 @@ type GhIssue = {
   blockedBy?: GhBlockedBy;
   /** Older gh JSON: count of open blockers. */
   issue_dependencies_summary?: { blocked_by?: number; blocking?: number };
+  /** REST issue objects carry this for pull requests; they are not issues. */
+  pull_request?: unknown;
 };
 
 const SPEC_HEADINGS = ["## Problem Statement", "## Solution", "## User Stories"] as const;
@@ -78,8 +80,8 @@ export function isSpecIssueBody(body: string | null | undefined): boolean {
   return SPEC_HEADINGS.every((heading) => lines.has(heading));
 }
 
-const issueSpecStatus = (state: string | undefined): "open" | "closed" =>
-  String(state ?? "").toUpperCase() === "CLOSED" ? "closed" : "open";
+const isClosedState = (state: string | undefined): boolean => String(state ?? "").trim().toUpperCase() === "CLOSED";
+const issueSpecStatus = (state: string | undefined): "open" | "closed" => (isClosedState(state) ? "closed" : "open");
 
 type GithubSpecSummary = Extract<SpecSummary, { source: "github" }>;
 
@@ -88,9 +90,20 @@ const assigneeNames = (issue: GhIssue) => (issue.assignees ?? []).map((a) => (ty
 
 const statusLabel = (labels: string[]) => TRIAGE_ROLES.find((r) => labels.includes(r)) ?? "open";
 
-function ghJson<T>(gh: GhRunner, cwd: string, args: string[]): Promise<{ ok: boolean; data?: T; reason?: string }> {
+type GhJsonResult<T> = { ok: true; data: T } | { ok: false; reason: string; notFound?: boolean };
+
+/** Only an explicit missing-issue error counts as not found; repo, permission, auth and HTTP failures do not. */
+const ghIssueNotFound = (stderr: string): boolean => /(could not resolve to an issue\b|no such issue\b)/i.test(stderr);
+
+function ghJson<T>(gh: GhRunner, cwd: string, args: string[]): Promise<GhJsonResult<T>> {
   return gh(args, { cwd }).then((r) => {
-    if (!r.ok) return { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
+    if (!r.ok) {
+      return {
+        ok: false,
+        reason: (r.stderr || "gh failed").trim().slice(0, 400),
+        ...(ghIssueNotFound(r.stderr) ? { notFound: true } : {}),
+      };
+    }
     try {
       return { ok: true, data: JSON.parse(r.stdout) as T };
     } catch {
@@ -106,11 +119,11 @@ const withDependencyFields = async <T>(
   gh: GhRunner,
   cwd: string,
   args: (fields: string) => string[],
-): Promise<{ ok: boolean; data?: T; reason?: string }> => {
+): Promise<GhJsonResult<T>> => {
   const fields = [`${LIST_FIELDS},blockedBy`, `${LIST_FIELDS},issue_dependencies_summary`, LIST_FIELDS];
   let r = await ghJson<T>(gh, cwd, args(fields[0]!));
   for (const f of fields.slice(1)) {
-    if (r.ok) return r;
+    if (r.ok || r.notFound) return r;
     r = await ghJson<T>(gh, cwd, args(f));
   }
   return r;
@@ -138,7 +151,53 @@ const nativeBlockers = (i: GhIssue): string[] => {
   return nativeBlockerCount(i) > 0 ? ["?"] : [];
 };
 
-/** Lists open and closed GitHub issues whose body matches the `/to-spec` template as GitHub Specs. */
+const ticketFields = (i: GhIssue) => {
+  const labels = labelNames(i);
+  const assigned = assigneeNames(i).length > 0;
+  const body = i.body ?? "";
+  const completed = isClosedState(i.state);
+  const bodyBlockers = parseBlockedBy(body);
+  const native = nativeBlockers(i);
+  const blockers = bodyBlockers.length ? bodyBlockers : native;
+  return { labels, assigned, body, completed, bodyBlockers, native, blockers };
+};
+
+const ticketDetail = (i: GhIssue): TicketDetail => {
+  const f = ticketFields(i);
+  const blocked = f.native.length > 0 || f.bodyBlockers.length > 0;
+  return {
+    id: String(i.number),
+    title: i.title,
+    source: "github",
+    status: f.completed ? "closed" : f.assigned ? "claimed" : statusLabel(f.labels),
+    labels: f.labels,
+    blockers: f.blockers,
+    blocked,
+    claimed: f.assigned,
+    completed: f.completed,
+    frontier: !f.completed && !blocked && !f.assigned,
+    body: f.body,
+    acceptance: parseAcceptance(f.body),
+  };
+};
+
+export type GithubTicketLookup =
+  | { kind: "ticket"; ticket: TicketDetail }
+  | { kind: "spec" }
+  | { kind: "not_found" }
+  | { kind: "failed"; reason: string };
+
+/** Reads one GitHub issue and classifies it for Ticket operations: Spec issues are rejected, gh failures stay failed. */
+export async function classifyGithubTicket(cwd: string, id: string, gh: GhRunner = runGh): Promise<GithubTicketLookup> {
+  if (!/^\d+$/.test(id)) return { kind: "not_found" };
+  const r = await withDependencyFields<GhIssue>(gh, cwd, (fields) => ["issue", "view", id, "--json", fields]);
+  if (!r.ok) return r.notFound ? { kind: "not_found" } : { kind: "failed", reason: r.reason };
+  if (!r.data || typeof r.data !== "object") return { kind: "not_found" };
+  if (isSpecIssueBody(r.data.body)) return { kind: "spec" };
+  return { kind: "ticket", ticket: ticketDetail(r.data) };
+}
+
+/** Lists all GitHub issues across REST pages whose body matches the `/to-spec` template as GitHub Specs. */
 export async function listGithubSpecs(
   cwd: string,
   gh: GhRunner = runGh,
@@ -146,11 +205,23 @@ export async function listGithubSpecs(
 ): Promise<{ ok: true; specs: GithubSpecSummary[]; repo?: string } | { ok: false; reason: string; repo?: string }> {
   const repo = await resolveOrigin(cwd);
   if (!repo) return { ok: false, reason: "this Project has no origin remote" };
-  const r = await ghJson<GhIssue[]>(gh, cwd, ["issue", "list", "--state", "all", "--limit", "200", "--json", "number,title,body,state"]);
-  if (!r.ok || !r.data) return { ok: false, reason: r.reason ?? "gh failed", repo };
+  const r = await ghJson<unknown>(gh, cwd, ["api", "--paginate", "--slurp", `repos/${repo}/issues?state=all&per_page=100`]);
+  if (!r.ok) return { ok: false, reason: r.reason, repo };
   if (!Array.isArray(r.data)) return { ok: false, reason: "gh returned invalid JSON", repo };
+  const pages = r.data;
+  const issues: unknown[] = [];
+  if (pages.every((page) => Array.isArray(page))) {
+    for (const page of pages) issues.push(...(page as unknown[]));
+  } else if (pages.every((page) => page && typeof page === "object")) {
+    issues.push(...pages);
+  } else {
+    return { ok: false, reason: "gh returned invalid JSON", repo };
+  }
   const specs: GithubSpecSummary[] = [];
-  for (const issue of r.data) {
+  for (const raw of issues) {
+    if (!raw || typeof raw !== "object") continue;
+    const issue = raw as GhIssue;
+    if (issue.pull_request) continue;
     if (typeof issue.number !== "number" || typeof issue.title !== "string") continue;
     if (!isSpecIssueBody(issue.body)) continue;
     specs.push({
@@ -166,11 +237,6 @@ export async function listGithubSpecs(
   return { ok: true, specs, repo };
 }
 
-const ghIssueNotFound = (stderr: string): boolean => {
-  if (/command not found/i.test(stderr)) return false;
-  return /(could not resolve to an issue|no such issue|not found)/i.test(stderr);
-};
-
 /** Reads one GitHub Spec issue by numeric id, verifying its body still matches the `/to-spec` template. */
 export async function readGithubSpec(
   cwd: string,
@@ -178,17 +244,9 @@ export async function readGithubSpec(
   gh: GhRunner = runGh,
 ): Promise<{ ok: true; spec: SpecReadResult } | { ok: false; reason: string; notFound?: boolean }> {
   if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number", notFound: true };
-  const r = await gh(["issue", "view", id, "--json", "number,title,body,state"], { cwd });
-  if (!r.ok) {
-    const reason = (r.stderr || "gh failed").trim().slice(0, 400);
-    return { ok: false, reason, ...(ghIssueNotFound(r.stderr) ? { notFound: true } : {}) };
-  }
-  let data: GhIssue | null;
-  try {
-    data = JSON.parse(r.stdout) as GhIssue | null;
-  } catch {
-    return { ok: false, reason: "gh returned invalid JSON" };
-  }
+  const r = await ghJson<GhIssue | null>(gh, cwd, ["issue", "view", id, "--json", "number,title,body,state"]);
+  if (!r.ok) return r;
+  const data = r.data;
   if (!data || typeof data !== "object") return { ok: false, reason: `no such spec issue: ${id}`, notFound: true };
   const body = data.body ?? "";
   if (!isSpecIssueBody(body)) return { ok: false, reason: `no such spec: ${id}`, notFound: true };
@@ -214,61 +272,32 @@ export async function listGithubTickets(
   if (!repo) return { ok: false, reason: "this Project has no origin remote" };
   const base = ["issue", "list", "--state", "open", "--limit", "200", "--json"];
   const r = await withDependencyFields<GhIssue[]>(gh, cwd, (fields) => [...base, fields]);
-  if (!r.ok || !r.data) return { ok: false, reason: r.reason ?? "gh failed", repo };
+  if (!r.ok) return { ok: false, reason: r.reason, repo };
+  if (!r.data) return { ok: false, reason: "gh failed", repo };
   const issues = r.data;
   const open = new Set(issues.map((i) => String(i.number)));
   const rows = issues.filter((i) => !isSpecIssueBody(i.body)).map((i): TicketSummary => {
-    const labels = labelNames(i);
-    const assigned = assigneeNames(i).length > 0;
-    const body = i.body ?? "";
-    const bodyBlockers = parseBlockedBy(body);
-    const native = nativeBlockers(i);
-    const blockers = bodyBlockers.length ? bodyBlockers : native;
-    const blocked = native.length > 0 || bodyBlockers.some((b) => open.has(b));
-    const completed = String(i.state ?? "").toUpperCase() === "CLOSED";
+    const f = ticketFields(i);
+    const blocked = f.native.length > 0 || f.bodyBlockers.some((b) => open.has(b));
     return {
       id: String(i.number),
       title: i.title,
       source: "github",
-      status: completed ? "closed" : assigned ? "claimed" : statusLabel(labels),
-      labels,
-      blockers,
+      status: f.completed ? "closed" : f.assigned ? "claimed" : statusLabel(f.labels),
+      labels: f.labels,
+      blockers: f.blockers,
       blocked,
-      claimed: assigned,
-      completed,
-      frontier: !completed && !blocked && !assigned,
+      claimed: f.assigned,
+      completed: f.completed,
+      frontier: !f.completed && !blocked && !f.assigned,
     };
   });
   return { ok: true, tickets: rows.sort((a, b) => Number(a.id) - Number(b.id)), repo };
 }
 
 export async function readGithubTicket(cwd: string, id: string, gh: GhRunner = runGh): Promise<TicketDetail | undefined> {
-  if (!/^\d+$/.test(id)) return undefined;
-  const r = await withDependencyFields<GhIssue>(gh, cwd, (fields) => ["issue", "view", id, "--json", fields]);
-  if (!r.ok || !r.data) return undefined;
-  const i = r.data;
-  const labels = labelNames(i);
-  const assigned = assigneeNames(i).length > 0;
-  const body = i.body ?? "";
-  const completed = String(i.state ?? "").toUpperCase() === "CLOSED";
-  const bodyBlockers = parseBlockedBy(body);
-  const native = nativeBlockers(i);
-  const blockers = bodyBlockers.length ? bodyBlockers : native;
-  const blocked = native.length > 0 || bodyBlockers.length > 0;
-  return {
-    id: String(i.number),
-    title: i.title,
-    source: "github",
-    status: completed ? "closed" : assigned ? "claimed" : statusLabel(labels),
-    labels,
-    blockers,
-    blocked,
-    claimed: assigned,
-    completed,
-    frontier: !completed && !blocked && !assigned,
-    body,
-    acceptance: parseAcceptance(body),
-  };
+  const r = await classifyGithubTicket(cwd, id, gh);
+  return r.kind === "ticket" ? r.ticket : undefined;
 }
 
 const repoArgs = (repo?: string) => (repo ? ["--repo", repo] : []);
