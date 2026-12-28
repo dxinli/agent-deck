@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
-import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketsListResult } from "@agent-deck/protocol";
+import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketUpdateAction, TicketsListResult } from "@agent-deck/protocol";
 import type { GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
@@ -259,6 +259,210 @@ describe("area-work", () => {
     const { cwd, call } = setup();
     expect((await call("spec.list", { cwd: "/etc" })).ok).toBe(false);
     expect((await call("spec.read", { cwd, path: "/etc/passwd" })).ok).toBe(false);
+  });
+
+  it("excludes GitHub Spec issues from tickets.list and keeps ordinary GitHub Tickets", async () => {
+    const ghCalls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      ghCalls.push(args);
+      return {
+        ok: true,
+        stdout: JSON.stringify([
+          {
+            number: 1,
+            title: "Spec issue",
+            body: "## Problem Statement\n\n## Solution\n\n## User Stories\n",
+            state: "OPEN",
+            labels: [{ name: "ready-for-agent" }],
+            assignees: [],
+            blockedBy: { nodes: [], totalCount: 0 },
+          },
+          {
+            number: 2,
+            title: "Blocked ticket",
+            body: "**Blocked by:** 3",
+            state: "OPEN",
+            labels: [{ name: "ready-for-agent" }],
+            assignees: [],
+            blockedBy: { nodes: [], totalCount: 0 },
+          },
+          {
+            number: 3,
+            title: "Claimed ticket",
+            body: "",
+            state: "OPEN",
+            labels: [{ name: "needs-triage" }],
+            assignees: [{ login: "alice" }],
+            blockedBy: { nodes: [], totalCount: 0 },
+          },
+        ]),
+        stderr: "",
+      };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    const res = await call<TicketsListResult>("tickets.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.result).toMatchObject({
+      source: "github",
+      fallback: false,
+      tracker: { kind: "github", available: true, repo: "acme/widgets" },
+    });
+    expect(res.result.tickets.map((t) => t.id)).toEqual(["2", "3"]);
+    expect(res.result.tickets[0]).toMatchObject({
+      id: "2",
+      title: "Blocked ticket",
+      source: "github",
+      status: "ready-for-agent",
+      labels: ["ready-for-agent"],
+      blockers: ["3"],
+      blocked: true,
+      claimed: false,
+      completed: false,
+      frontier: false,
+    });
+    expect(res.result.tickets[1]).toMatchObject({
+      id: "3",
+      title: "Claimed ticket",
+      status: "claimed",
+      labels: ["needs-triage"],
+      blockers: [],
+      blocked: false,
+      claimed: true,
+      completed: false,
+      frontier: false,
+    });
+    expect(ghCalls[0]).toContain("--state");
+    expect(ghCalls[0]).toContain("open");
+  });
+
+  it("returns not_found for a GitHub Spec issue on tickets.read while ordinary GitHub and .scratch Tickets still read", async () => {
+    const { cwd, call } = setup(async (args) => {
+      const id = args[2];
+      if (id === "42") {
+        return {
+          ok: true,
+          stdout: JSON.stringify({ number: 42, title: "Spec issue", body: SPEC_BODY, state: "OPEN", labels: [], assignees: [] }),
+          stderr: "",
+        };
+      }
+      if (id === "7") {
+        return {
+          ok: true,
+          stdout: JSON.stringify({
+            number: 7,
+            title: "Ticket issue",
+            body: "- [ ] A\n- [x] B",
+            state: "OPEN",
+            labels: [{ name: "ready-for-agent" }],
+            assignees: [],
+            blockedBy: { nodes: [], totalCount: 0 },
+          }),
+          stderr: "",
+        };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    mkdirSync(join(cwd, ".scratch", "login-flow", "issues"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "login-flow", "issues", "01-form.md"), "# 01: Form\n\n**Status:** ready-for-agent\n\n- [ ] Field\n");
+
+    expect(await call("tickets.read", { cwd, id: "42" })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await call("tickets.read", { cwd, id: "7" })).toMatchObject({
+      ok: true,
+      result: {
+        ticket: {
+          id: "7",
+          title: "Ticket issue",
+          source: "github",
+          status: "ready-for-agent",
+          acceptance: [
+            { index: 0, text: "A", checked: false },
+            { index: 1, text: "B", checked: true },
+          ],
+        },
+      },
+    });
+    expect(await call("tickets.read", { cwd, id: "login-flow/01" })).toMatchObject({
+      ok: true,
+      result: { ticket: { id: "login-flow/01", source: "scratch" } },
+    });
+  });
+
+  const specUpdateActions: [string, TicketUpdateAction][] = [
+    ["claim", { kind: "claim" }],
+    ["close", { kind: "close" }],
+    ["status", { kind: "status", status: "ready-for-agent" }],
+    ["check", { kind: "check", index: 0, checked: true }],
+  ];
+  it.each(specUpdateActions)("returns not_found for %s on a GitHub Spec issue without any GitHub write", async (_kind, action) => {
+    const ghCalls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      ghCalls.push(args);
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "42") {
+        return {
+          ok: true,
+          stdout: JSON.stringify({ number: 42, title: "Spec issue", body: SPEC_BODY, state: "OPEN", labels: [], assignees: [] }),
+          stderr: "",
+        };
+      }
+      return { ok: true, stdout: "", stderr: "" };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("tickets.update", { cwd, id: "42", action })).toMatchObject({ ok: false, code: "not_found" });
+    expect(ghCalls.filter((args) => args[0] === "issue" && args[1] !== "view")).toEqual([]);
+  });
+
+  it("updates ordinary GitHub Tickets for claim, status and close while check stays unsupported", async () => {
+    const issue = {
+      number: 7,
+      title: "Ticket issue",
+      body: "- [ ] A\n",
+      state: "OPEN",
+      labels: [{ name: "ready-for-agent" }],
+      assignees: [] as { login: string }[],
+      blockedBy: { nodes: [], totalCount: 0 },
+    };
+    const ghCalls: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      ghCalls.push(args);
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
+        return { ok: true, stdout: JSON.stringify(issue), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "7") {
+        if (args.includes("--add-assignee")) issue.assignees = [{ login: "alice" }];
+        if (args.includes("--add-label")) issue.labels = [{ name: args[args.indexOf("--add-label") + 1]! }];
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "close" && args[2] === "7") {
+        issue.state = "CLOSED";
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+
+    expect(await call<TicketDetailResult>("tickets.update", { cwd, id: "7", action: { kind: "claim" } })).toMatchObject({
+      ok: true,
+      result: { ticket: { id: "7", status: "claimed", claimed: true, frontier: false } },
+    });
+    expect(
+      await call<TicketDetailResult>("tickets.update", { cwd, id: "7", action: { kind: "status", status: "ready-for-human" } }),
+    ).toMatchObject({ ok: true, result: { ticket: { id: "7", labels: ["ready-for-human"] } } });
+    expect(await call<TicketDetailResult>("tickets.update", { cwd, id: "7", action: { kind: "close" } })).toMatchObject({
+      ok: true,
+      result: { ticket: { id: "7", status: "closed", completed: true, frontier: false } },
+    });
+    expect(await call("tickets.update", { cwd, id: "7", action: { kind: "check", index: 0, checked: true } })).toMatchObject({
+      ok: false,
+      code: "unsupported_action",
+    });
+    expect(ghCalls.some((args) => args[0] === "issue" && args[1] === "edit" && args.includes("--add-assignee"))).toBe(true);
+    expect(ghCalls.some((args) => args[0] === "issue" && args[1] === "close")).toBe(true);
   });
 
   it("falls back to .scratch Tickets when the GitHub tracker is unavailable", async () => {
