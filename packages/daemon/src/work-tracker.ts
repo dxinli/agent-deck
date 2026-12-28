@@ -217,7 +217,7 @@ export async function listGithubTickets(
   if (!r.ok || !r.data) return { ok: false, reason: r.reason ?? "gh failed", repo };
   const issues = r.data;
   const open = new Set(issues.map((i) => String(i.number)));
-  const rows = issues.map((i): TicketSummary => {
+  const rows = issues.filter((i) => !isSpecIssueBody(i.body)).map((i): TicketSummary => {
     const labels = labelNames(i);
     const assigned = assigneeNames(i).length > 0;
     const body = i.body ?? "";

@@ -9,6 +9,7 @@ import {
   claimGithubTicket,
   closeGithubTicket,
   detectTracker,
+  isSpecIssueBody,
   listGithubSpecs,
   listGithubTickets,
   originRepo,
@@ -108,7 +109,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (id.includes("/")) return root ? scratchTicketDetail(root, id) : undefined;
     if (detectTracker(cwd) === "github") {
       const gh = await readGithubTicket(cwd, id, ghRunner);
-      if (gh) return gh;
+      if (gh) return isSpecIssueBody(gh.body) ? undefined : gh;
     }
     const byNumber = root ? scratchTicketSummaries(root).find((t) => t.id.endsWith(`/${id}`)) : undefined;
     return byNumber && root ? scratchTicketDetail(root, byNumber.id) : undefined;
@@ -156,6 +157,8 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (detectTracker(cwd) !== "github") return r.fail("tracker_unavailable", "this Project has no recognized issue tracker");
     const repo = await resolveOrigin(cwd);
     if (!repo) return r.fail("tracker_unavailable", "this Project has no origin remote");
+    const spec = await readGithubSpec(cwd, msg.id, ghRunner);
+    if (spec.ok) return r.fail("not_found", `no such ticket: ${msg.id}`);
     if (action.kind === "check") return r.fail("unsupported_action", "acceptance checkboxes are only editable in .scratch tickets");
     const res =
       action.kind === "claim"
