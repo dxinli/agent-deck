@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.1.1
+
+### 新建会话
+
+- 统一 worktree 入口：移除 Create worktree 菜单项；点击 worktree chip 旁的分支加号即可内联输入分支名，留空使用默认随机名；worktree 在点击 Start 时隐式创建并直接进入新会话。
+
+### 会话与删除
+
+- 统一 Delete 行为：TUI Session 与 exited 外部会话都从列表永久隐藏且不能恢复；transcript 保持只读，后台定时对齐各 CLI 自身 transcript 清理并清理隐藏记录与空 exited 记录。
+- 外部终端会话菜单统一为 Resume / Delete，移除 Continue in TUI；被外部终端持有期间保持只读。
+
+### 修复
+
+- `agent-deck update` 失败时保留 npm 退出码与更完整的错误输出。
+
 ## 7.1.0
 
 ### Transcript 与导航
