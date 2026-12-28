@@ -16,6 +16,7 @@ const mixedSpecs: SpecSummary[] = [
 ];
 
 type Req = { type: string; cwd?: string; path?: string; id?: string; [k: string]: unknown };
+type FakeError = string | { code?: string; message: string };
 const roots: { unmount(): void }[] = [];
 
 afterEach(() => {
@@ -25,13 +26,18 @@ afterEach(() => {
 
 const defaultTracker: TrackerState = { kind: "github", repo: "acme/widgets", available: true };
 
+const rejectWith = (e: FakeError): never => {
+  if (typeof e === "string") throw new Error(e);
+  throw Object.assign(new Error(e.message), e.code ? { code: e.code } : {});
+};
+
 function fake(
   o: {
     specs?: SpecSummary[];
     tracker?: TrackerState;
     fallback?: boolean;
-    listError?: string;
-    readError?: string;
+    listError?: FakeError;
+    readError?: FakeError;
   } = {},
 ) {
   const calls: Req[] = [];
@@ -40,11 +46,11 @@ function fake(
   const request = vi.fn(async (m: Req) => {
     calls.push(m);
     if (m.type === "spec.list") {
-      if (o.listError) throw new Error(o.listError);
+      if (o.listError) rejectWith(o.listError);
       return { specs: current, tracker: o.tracker ?? defaultTracker, fallback: o.fallback ?? false };
     }
     if (m.type === "spec.read") {
-      if (o.readError) throw new Error(o.readError);
+      if (o.readError) rejectWith(o.readError);
       const spec = current.find((s) => (s.source === "github" ? s.id === m.id : s.path === m.path))!;
       const bodyKey = spec.source === "github" ? `#${spec.id}` : m.path;
       return { ...spec, markdown: `# ${spec.title}\n\nBody for ${bodyKey}` };
@@ -133,7 +139,7 @@ it("keeps the selected spec across a refresh even when the list order changes", 
   q("spec-panel")!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
   await settle();
 
-  expect(c.calls.filter((m) => m.type === "spec.list")).toHaveLength(2);
+  expect(all("spec-row").some((row) => row.dataset.specId === "99" && row.textContent?.includes("New GitHub spec"))).toBe(true);
   const selectedRow = all("spec-row").find((row) => row.getAttribute("aria-pressed") === "true")!;
   expect(selectedRow.dataset.specPath).toBe("/p/.scratch/alpha/spec.md");
   expect(c.calls.filter((m) => m.type === "spec.read").at(-1)).toMatchObject({
@@ -216,18 +222,49 @@ it("shows a read error", async () => {
   expect(q("spec-detail")!.querySelector('[role="alert"]')!.textContent).toContain("cannot read spec");
 });
 
+it.each([
+  [{ code: "not_found", message: "no such spec: 42" }, "Not found.", "no such spec: 42"],
+  [{ code: "tracker_unavailable", message: "this Project has no origin remote" }, "The tracker is unavailable.", "this Project has no origin remote"],
+  [{ code: "gh_failed", message: "not logged in" }, "The GitHub CLI failed: not logged in", undefined],
+  [{ code: "path_not_allowed", message: "outside the allowlisted roots" }, "That path is not allowed.", "outside the allowlisted roots"],
+  [{ code: "bad_request", message: "provide either path or id" }, "Invalid request.", "provide either path or id"],
+  [{ code: "unknown", message: "boom" }, "Could not read the spec: boom", undefined],
+] as [FakeError, string, string | undefined][])("shows a localized read error for %o", async (error, text, hidden) => {
+  const c = fake({ readError: error });
+  await mount(c.client);
+  const alert = q("spec-detail")!.querySelector('[role="alert"]')!.textContent!;
+  expect(alert).toContain(text);
+  if (hidden) expect(alert).not.toContain(hidden);
+});
+
+it.each([
+  [{ code: "not_found", message: "no such project" }, "Not found.", "no such project"],
+  [{ code: "tracker_unavailable", message: "this Project has no origin remote" }, "The tracker is unavailable.", "this Project has no origin remote"],
+  [{ code: "gh_failed", message: "not logged in" }, "The GitHub CLI failed: not logged in", undefined],
+  [{ code: "unknown", message: "boom" }, "Could not load the specs: boom", undefined],
+] as [FakeError, string, string | undefined][])("shows a localized list error for %o", async (error, text, hidden) => {
+  const c = fake({ listError: error });
+  await mount(c.client);
+  const alert = q("spec-panel")!.querySelector('[role="alert"]')!.textContent!;
+  expect(alert).toContain(text);
+  if (hidden) expect(alert).not.toContain(hidden);
+});
+
 it("refreshes on file changes inside the project and ignores changes elsewhere", async () => {
   const c = fake();
   await mount(c.client);
-  expect(c.calls.filter((m) => m.type === "spec.list")).toHaveLength(1);
+  const initial = all("spec-row").map((row) => row.dataset.specPath);
 
+  c.setSpecs([...scratchSpecs, { source: "scratch", slug: "gamma", title: "Gamma spec", path: "/p/.scratch/gamma/spec.md" }]);
   c.changed("/p/.scratch/alpha/spec.md");
   await settle();
-  expect(c.calls.filter((m) => m.type === "spec.list")).toHaveLength(2);
+  expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual([...initial, "/p/.scratch/gamma/spec.md"]);
 
+  const refreshed = all("spec-row").map((row) => row.dataset.specPath);
+  c.setSpecs([{ source: "scratch", slug: "elsewhere", title: "Elsewhere spec", path: "/elsewhere/spec.md" }]);
   c.changed("/elsewhere/spec.md");
   await settle();
-  expect(c.calls.filter((m) => m.type === "spec.list")).toHaveLength(2);
+  expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual(refreshed);
 });
 
 it("asks nothing while hidden", async () => {

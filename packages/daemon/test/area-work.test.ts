@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
 import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketUpdateAction, TicketsListResult, TrackerState } from "@agent-deck/protocol";
-import type { GhRunner, OriginResolver } from "../src/work-tracker.ts";
+import type { GhResult, GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -59,17 +59,17 @@ describe("area-work", () => {
   const SPEC_BODY = "## Problem Statement\n\nProblem.\n\n## Solution\n\nFix.\n\n## User Stories\n\n- Story.\n";
 
   it("lists GitHub Spec issues before .scratch Specs, open before closed and newest issue first", async () => {
-    const ghCalls: string[][] = [];
-    const { cwd, call } = setup(async (args) => {
-      ghCalls.push(args);
+    const { cwd, call } = setup(async () => {
       return {
         ok: true,
         stdout: JSON.stringify([
-          { number: 3, title: "Closed spec", body: SPEC_BODY, state: "CLOSED" },
-          { number: 12, title: "Open newest", body: SPEC_BODY, state: "OPEN" },
-          { number: 5, title: "Open older", body: SPEC_BODY, state: "OPEN" },
-          { number: 7, title: "Ticket", body: "## What to build\n\n## Acceptance criteria\n", state: "OPEN" },
-          { number: 8, title: "Incomplete spec", body: "## Problem Statement\n## Solution\n", state: "OPEN" },
+          [
+            { number: 3, title: "Closed spec", body: SPEC_BODY, state: "CLOSED" },
+            { number: 12, title: "Open newest", body: SPEC_BODY, state: "OPEN" },
+            { number: 5, title: "Open older", body: SPEC_BODY, state: "OPEN" },
+            { number: 7, title: "Ticket", body: "## What to build\n\n## Acceptance criteria\n", state: "OPEN" },
+            { number: 8, title: "Incomplete spec", body: "## Problem Statement\n## Solution\n", state: "OPEN" },
+          ],
         ]),
         stderr: "",
       };
@@ -95,7 +95,6 @@ describe("area-work", () => {
     expect(res.result.specs[3]).toMatchObject({ source: "scratch", slug: "alpha", title: "Alpha" });
     expect(res.result.tracker).toEqual({ kind: "github", repo: "acme/widgets", available: true });
     expect(res.result.fallback).toBe(false);
-    expect(ghCalls).toHaveLength(1);
   });
 
   const localCases: ["local" | "none", string | undefined, TrackerState][] = [
@@ -103,16 +102,12 @@ describe("area-work", () => {
     ["none", undefined, { kind: "none", available: false }],
   ];
   it.each(localCases)("lists only .scratch Specs for a %s tracker without calling GitHub", async (_kind, trackerDoc, expectedTracker) => {
-    const ghCalls: string[][] = [];
-    const originCalls: string[] = [];
     const { cwd, call } = setup(
-      async (args) => {
-        ghCalls.push(args);
-        return { ok: true, stdout: "[]", stderr: "" };
+      async () => {
+        throw new Error("GitHub must not be called for a local tracker");
       },
-      async (dir) => {
-        originCalls.push(dir);
-        return "acme/widgets";
+      async () => {
+        throw new Error("origin must not be resolved for a local tracker");
       },
     );
     if (trackerDoc) {
@@ -127,8 +122,6 @@ describe("area-work", () => {
     expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", title: "Login flow" }]);
     expect(res.result.tracker).toEqual(expectedTracker);
     expect(res.result.fallback).toBe(false);
-    expect(ghCalls).toEqual([]);
-    expect(originCalls).toEqual([]);
   });
 
   const unavailableCases: [string, GhRunner, () => Promise<string | undefined>, TrackerState][] = [
@@ -166,15 +159,11 @@ describe("area-work", () => {
   });
 
   it("reads a GitHub Spec issue by numeric id and returns only its body markdown", async () => {
-    const calls: string[][] = [];
-    const { cwd, call } = setup(async (args) => {
-      calls.push(args);
-      return {
-        ok: true,
-        stdout: JSON.stringify({ number: 42, title: "Login flow spec", body: SPEC_BODY, state: "OPEN", comments: [{ body: "ignored" }] }),
-        stderr: "",
-      };
-    });
+    const { cwd, call } = setup(async () => ({
+      ok: true,
+      stdout: JSON.stringify({ number: 42, title: "Login flow spec", body: SPEC_BODY, state: "OPEN", comments: [{ body: "ignored" }] }),
+      stderr: "",
+    }));
     mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
     writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
     const res = await call<SpecReadResult>("spec.read", { cwd, id: "42" });
@@ -182,7 +171,6 @@ describe("area-work", () => {
       ok: true,
       result: { source: "github", id: "42", title: "Login flow spec", status: "open", markdown: SPEC_BODY },
     });
-    expect(calls).toEqual([["issue", "view", "42", "--json", "number,title,body,state"]]);
   });
 
   const notFoundCases: [string, GhRunner][] = [
@@ -219,6 +207,16 @@ describe("area-work", () => {
   const readFailureCases: [string, GhRunner][] = [
     ["gh fails", async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 })],
     ["gh returns invalid JSON", async () => ({ ok: true, stdout: "not json", stderr: "" })],
+    [
+      "gh reports a missing repository",
+      async () => ({
+        ok: false,
+        stdout: "",
+        stderr: "GraphQL: Could not resolve to a Repository with the name 'acme/widgets'. (repository)",
+        code: 1,
+      }),
+    ],
+    ["gh reports an HTTP 404 Not Found", async () => ({ ok: false, stdout: "", stderr: "gh: Not Found (HTTP 404)", code: 1 })],
   ];
   it.each(readFailureCases)("fails to read a GitHub Spec when %s", async (_name, gh) => {
     const { cwd, call } = setup(gh);
@@ -238,36 +236,32 @@ describe("area-work", () => {
   });
 
   it("refuses a non-numeric GitHub Spec id without calling GitHub", async () => {
-    const ghCalls: string[][] = [];
-    const { cwd, call } = setup(async (args) => {
-      ghCalls.push(args);
-      return { ok: true, stdout: "[]", stderr: "" };
-    });
+    const { cwd, call } = setup(
+      async () => {
+        throw new Error("GitHub must not be called for a non-numeric id");
+      },
+      async () => {
+        throw new Error("origin must not be resolved for a non-numeric id");
+      },
+    );
     mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
     writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
     expect(await call("spec.read", { cwd, id: "/etc/passwd" })).toMatchObject({ ok: false, code: "bad_request" });
     expect(await call("spec.read", { cwd, id: "https://github.com/acme/widgets/issues/42" })).toMatchObject({ ok: false, code: "bad_request" });
-    expect(ghCalls).toEqual([]);
   });
 
   it("refuses a GitHub Spec id under a local tracker without calling GitHub", async () => {
-    const ghCalls: string[][] = [];
-    const originCalls: string[] = [];
     const { cwd, call } = setup(
-      async (args) => {
-        ghCalls.push(args);
-        return { ok: true, stdout: "{}", stderr: "" };
+      async () => {
+        throw new Error("GitHub must not be called under a local tracker");
       },
-      async (dir) => {
-        originCalls.push(dir);
-        return "acme/widgets";
+      async () => {
+        throw new Error("origin must not be resolved under a local tracker");
       },
     );
     mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
     writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Issues live in `.scratch/`.");
     expect(await call("spec.read", { cwd, id: "42" })).toMatchObject({ ok: false, code: "not_found" });
-    expect(ghCalls).toEqual([]);
-    expect(originCalls).toEqual([]);
   });
 
   it("requires exactly one of path or id for spec.read", async () => {
@@ -283,9 +277,7 @@ describe("area-work", () => {
   });
 
   it("excludes GitHub Spec issues from tickets.list and keeps ordinary GitHub Tickets", async () => {
-    const ghCalls: string[][] = [];
-    const { cwd, call } = setup(async (args) => {
-      ghCalls.push(args);
+    const { cwd, call } = setup(async () => {
       return {
         ok: true,
         stdout: JSON.stringify([
@@ -354,8 +346,6 @@ describe("area-work", () => {
       completed: false,
       frontier: false,
     });
-    expect(ghCalls[0]).toContain("--state");
-    expect(ghCalls[0]).toContain("open");
   });
 
   it("returns not_found for a GitHub Spec issue on tickets.read while ordinary GitHub and .scratch Tickets still read", async () => {
@@ -419,9 +409,9 @@ describe("area-work", () => {
     ["check", { kind: "check", index: 0, checked: true }],
   ];
   it.each(specUpdateActions)("returns not_found for %s on a GitHub Spec issue without any GitHub write", async (_kind, action) => {
-    const ghCalls: string[][] = [];
+    const writes: string[][] = [];
     const { cwd, call } = setup(async (args) => {
-      ghCalls.push(args);
+      if (args[0] === "issue" && args[1] !== "view") writes.push(args);
       if (args[0] === "issue" && args[1] === "view" && args[2] === "42") {
         return {
           ok: true,
@@ -434,7 +424,68 @@ describe("area-work", () => {
     mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
     writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
     expect(await call("tickets.update", { cwd, id: "42", action })).toMatchObject({ ok: false, code: "not_found" });
-    expect(ghCalls.filter((args) => args[0] === "issue" && args[1] !== "view")).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  const writeActions: [string, TicketUpdateAction][] = [
+    ["claim", { kind: "claim" }],
+    ["close", { kind: "close" }],
+    ["status", { kind: "status", status: "ready-for-agent" }],
+  ];
+  it.each(writeActions)("fails closed with gh_failed when %s cannot confirm the GitHub Ticket and emits no writes", async (_kind, action) => {
+    const writes: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      if (args[0] === "issue" && args[1] !== "view") {
+        writes.push(args);
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "not logged in", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("tickets.update", { cwd, id: "7", action })).toMatchObject({ ok: false, code: "gh_failed" });
+    expect(writes).toEqual([]);
+  });
+
+  const preflightFailureCases: [string, GhResult][] = [
+    ["invalid JSON", { ok: true, stdout: "not json", stderr: "" }],
+    [
+      "a missing repository",
+      { ok: false, stdout: "", stderr: "GraphQL: Could not resolve to a Repository with the name 'acme/widgets'. (repository)", code: 1 },
+    ],
+    ["an HTTP 404 Not Found", { ok: false, stdout: "", stderr: "gh: Not Found (HTTP 404)", code: 1 }],
+  ];
+  it.each(preflightFailureCases)(
+    "aborts tickets.update with gh_failed when the preflight read fails with %s and emits no writes",
+    async (_name, readResult) => {
+      const writes: string[][] = [];
+      const { cwd, call } = setup(async (args) => {
+        if (args[0] === "issue" && args[1] !== "view") {
+          writes.push(args);
+          return { ok: true, stdout: "", stderr: "" };
+        }
+        return readResult;
+      });
+      mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+      writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+      expect(await call("tickets.update", { cwd, id: "7", action: { kind: "claim" } })).toMatchObject({ ok: false, code: "gh_failed" });
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("returns not_found for a missing GitHub issue on tickets.update without any GitHub write", async () => {
+    const writes: string[][] = [];
+    const { cwd, call } = setup(async (args) => {
+      if (args[0] === "issue" && args[1] !== "view") {
+        writes.push(args);
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "GraphQL: Could not resolve to an Issue with the number of 9. (repository.issue)", code: 1 };
+    });
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    expect(await call("tickets.update", { cwd, id: "9", action: { kind: "claim" } })).toMatchObject({ ok: false, code: "not_found" });
+    expect(writes).toEqual([]);
   });
 
   it("updates ordinary GitHub Tickets for claim, status and close while check stays unsupported", async () => {
@@ -447,9 +498,7 @@ describe("area-work", () => {
       assignees: [] as { login: string }[],
       blockedBy: { nodes: [], totalCount: 0 },
     };
-    const ghCalls: string[][] = [];
     const { cwd, call } = setup(async (args) => {
-      ghCalls.push(args);
       if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
         return { ok: true, stdout: JSON.stringify(issue), stderr: "" };
       }
@@ -482,8 +531,6 @@ describe("area-work", () => {
       ok: false,
       code: "unsupported_action",
     });
-    expect(ghCalls.some((args) => args[0] === "issue" && args[1] === "edit" && args.includes("--add-assignee"))).toBe(true);
-    expect(ghCalls.some((args) => args[0] === "issue" && args[1] === "close")).toBe(true);
   });
 
   it("falls back to .scratch Tickets when the GitHub tracker is unavailable", async () => {

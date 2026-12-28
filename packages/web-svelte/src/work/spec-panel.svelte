@@ -3,12 +3,14 @@
   // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type { SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
+  import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
+  import { trackerText, workErrorText } from "./work-display.ts";
 
   let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
@@ -27,18 +29,34 @@
   let readSeq = 0;
 
   const bump = () => void (reload += 1);
-  const specKey = (spec: SpecSummary) => (spec.source === "github" ? `github:${spec.id}` : `scratch:${spec.path}`);
-  const specSubtitle = (spec: SpecSummary) => (spec.source === "github" ? `#${spec.id} · ${spec.status}` : spec.slug);
-  const specPath = (spec: SpecSummary) => (spec.source === "scratch" ? spec.path : undefined);
-  const specId = (spec: SpecSummary) => (spec.source === "github" ? spec.id : undefined);
 
-  function trackerText(state: TrackerState): string {
-    if (state.kind === "github") {
-      if (!state.available && state.reason) return t("app.work.spec.trackerUnavailable", { reason: state.reason });
-      return state.repo ? t("app.work.spec.tracker.github", { repo: state.repo }) : t("app.work.spec.tracker.githubGeneric");
+  type SpecView = {
+    key: string;
+    title: string;
+    subtitle: string;
+    path?: string;
+    id?: string;
+    read: { type: "spec.read"; cwd: string; path?: string; id?: string };
+  };
+
+  /** Everything the pane derives from a Spec's source in one place: row identity, labels and read request. */
+  function specView(spec: SpecSummary, cwd: string): SpecView {
+    if (spec.source === "github") {
+      return {
+        key: `github:${spec.id}`,
+        title: spec.title,
+        subtitle: `#${spec.id} · ${spec.status}`,
+        id: spec.id,
+        read: { type: "spec.read", cwd, id: spec.id },
+      };
     }
-    if (state.kind === "local") return t("app.work.spec.tracker.local");
-    return t("app.work.spec.tracker.none");
+    return {
+      key: `scratch:${spec.path}`,
+      title: spec.title,
+      subtitle: spec.slug,
+      path: spec.path,
+      read: { type: "spec.read", cwd, path: spec.path },
+    };
   }
 
   watch(
@@ -63,11 +81,13 @@
           specs = r.specs;
           tracker = r.tracker;
           fallback = r.fallback;
-          if (!selected || !r.specs.some((s) => specKey(s) === selected)) selected = r.specs[0] ? specKey(r.specs[0]) : undefined;
+          if (!selected || !r.specs.some((s) => specView(s, cwd).key === selected)) {
+            selected = r.specs[0] ? specView(r.specs[0], cwd).key : undefined;
+          }
         },
         (e: Error) => {
           if (seq !== listSeq) return;
-          listError = e.message;
+          listError = workErrorText(e as RequestError, "app.work.spec.listFailed");
         },
       );
     },
@@ -77,16 +97,13 @@
     () => [client, cwd, selected, reload, visible],
     () => {
       if (!visible || !cwd || !selected) return;
-      const spec = specs?.find((s) => specKey(s) === selected);
+      const spec = specs?.find((s) => specView(s, cwd).key === selected);
       if (!spec) return;
+      const view = specView(spec, cwd);
       const seq = ++readSeq;
       reading = true;
       readError = "";
-      const req =
-        spec.source === "github"
-          ? { type: "spec.read" as const, cwd, id: spec.id }
-          : { type: "spec.read" as const, cwd, path: spec.path };
-      client.request<SpecReadResult>(req).then(
+      client.request<SpecReadResult>(view.read).then(
         (r) => {
           if (seq !== readSeq) return;
           reading = false;
@@ -95,7 +112,7 @@
         (e: Error) => {
           if (seq !== readSeq) return;
           reading = false;
-          readError = e.message;
+          readError = workErrorText(e as RequestError, "app.work.spec.readFailed");
         },
       );
     },
@@ -135,20 +152,21 @@
       {:else if specs.length === 0}
         <p class="p-2 text-muted-foreground text-xs">{t("app.work.spec.empty")}</p>
       {:else}
-        {#each specs as spec (specKey(spec))}
+        {#each specs as spec (specView(spec, cwd).key)}
+          {@const view = specView(spec, cwd)}
           <button
             type="button"
-            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${selected === specKey(spec) ? "bg-muted" : "hover:bg-muted/50"}`}
-            aria-pressed={selected === specKey(spec)}
-            onclick={() => (selected = specKey(spec))}
+            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${selected === view.key ? "bg-muted" : "hover:bg-muted/50"}`}
+            aria-pressed={selected === view.key}
+            onclick={() => (selected = view.key)}
             data-testid="spec-row"
-            data-spec-key={specKey(spec)}
+            data-spec-key={view.key}
             data-spec-source={spec.source}
-            data-spec-path={specPath(spec)}
-            data-spec-id={specId(spec)}
+            data-spec-path={view.path}
+            data-spec-id={view.id}
           >
-            <span class="max-w-full truncate text-sm">{spec.title}</span>
-            <span class="max-w-full truncate text-muted-foreground text-xs">{specSubtitle(spec)}</span>
+            <span class="max-w-full truncate text-sm">{view.title}</span>
+            <span class="max-w-full truncate text-muted-foreground text-xs">{view.subtitle}</span>
           </button>
         {/each}
       {/if}
