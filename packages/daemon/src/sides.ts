@@ -559,7 +559,10 @@ export const forwardSidePush = (push: Pick<Push, "send">) => (p: PushPayload) =>
  * length so far when the cap was hit): it is never buffered beyond `max`, the next line is read normally.
  */
 function lines(stream: Readable, onLine: (line: string) => void, max = Infinity, onTooLong?: () => void) {
-  let rest = "";
+  // A long line spanning many chunks is kept as pieces and joined once at its newline: `rest + tail` per chunk copied
+  // the growing prefix quadratically (a side's 128 MiB base64 git output).
+  let rest: string[] = [];
+  let restLen = 0;
   let skipping = false;
   stream.setEncoding("utf8");
   stream.on("data", (d: string) => {
@@ -572,16 +575,22 @@ function lines(stream: Readable, onLine: (line: string) => void, max = Infinity,
         skipping = false;
         continue;
       }
-      const line = rest ? rest + part : part;
-      rest = "";
+      let line: string;
+      if (rest.length) {
+        rest.push(part);
+        line = rest.join("");
+        rest = [];
+        restLen = 0;
+      } else line = part;
       if (line.length > max) onTooLong?.();
       else onLine(line);
     }
     // No newline left: the tail is the start (or continuation) of the next line.
     if (skipping || from === d.length) return;
     const tail = from === 0 ? d : d.slice(from);
-    rest = rest ? rest + tail : tail;
-    if (rest.length > max) (skipping = true), (rest = ""), onTooLong?.();
+    rest.push(tail);
+    restLen += tail.length;
+    if (restLen > max) (skipping = true), (rest = []), (restLen = 0), onTooLong?.();
   });
 }
 

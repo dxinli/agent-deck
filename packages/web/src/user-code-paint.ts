@@ -103,6 +103,7 @@ const held = (b: Block) => (b.wait ?? 0) > now();
 const blocks = new Map<HTMLElement, Block>();
 /** Ranges of blocks that left the screen or the page; removed from the highlights in a slot after the scroll, not during it. */
 const stale: [Highlight, StaticRange][] = [];
+let staleHead = 0;
 let io: IntersectionObserver | undefined;
 
 /** One Highlight per light/dark color pair: `::highlight(user-code-N)`. */
@@ -344,11 +345,20 @@ function pump() {
 
 /** Removes stale ranges (a slice of them) until `until`; true when none are left. */
 function sweep(until: number) {
-  while (stale.length) {
-    for (const [h, r] of stale.splice(0, CHUNK)) h.delete(r);
+  while (staleHead < stale.length) {
+    const end = Math.min(staleHead + CHUNK, stale.length);
+    for (let i = staleHead; i < end; i++) {
+      const [h, r] = stale[i]!;
+      h.delete(r);
+    }
+    staleHead = end;
     if (now() >= until) break;
   }
-  return !stale.length;
+  if (staleHead >= stale.length) {
+    stale.length = 0;
+    staleHead = 0;
+  }
+  return staleHead >= stale.length;
 }
 
 /** Paints blocks on screen (nearest the middle first) until `until`. */
@@ -424,6 +434,7 @@ export function resetUserCodePaint() {
   for (const el of [...blocks.keys()]) io?.unobserve(el);
   blocks.clear();
   stale.length = 0;
+  staleHead = 0;
   progress.clear();
   cache.clear();
   cacheBytes = 0;

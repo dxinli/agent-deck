@@ -279,8 +279,8 @@ export interface GuideSlice {
 export interface CacheSlice {
   readonly enabled: boolean; hydrate(): Promise<import("@web/view-cache.ts").Hydrated | undefined>; applyHydrated(h: import("@web/view-cache.ts").Hydrated): void;
   newer(): void;
-  readCached: ((id: string) => Promise<void>) | undefined; onHello(hello: import("@web/client.ts").DaemonHello, gen: number, resume: () => void): boolean;
-  remove(id: string): void; markList(): void; destroy(): void;
+  onHello(hello: import("@web/client.ts").DaemonHello, gen: number, resume: () => void): boolean;
+  markList(): void; destroy(): void;
 }
 
 export interface App {

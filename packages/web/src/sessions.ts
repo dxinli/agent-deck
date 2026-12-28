@@ -132,7 +132,10 @@ export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): Se
   const byRepo = new Map<string, SessionGroup[]>();
   for (const g of groups) {
     const key = repoKeyOf(g, ctx.origins);
-    if (key) byRepo.set(key, [...(byRepo.get(key) ?? []), g]);
+    if (!key) continue;
+    const list = byRepo.get(key);
+    if (list) list.push(g);
+    else byRepo.set(key, [g]);
   }
   const rank = sideRank(ctx);
   const done = new Set<string>();
@@ -143,7 +146,12 @@ export function mergeRepositories(groups: SessionGroup[], ctx: MergeContext): Se
     if (done.has(key!)) return [];
     done.add(key!);
     const bySide = new Map<string, SessionGroup[]>();
-    for (const m of same) bySide.set(ctx.sideOf(m.cwd), [...(bySide.get(ctx.sideOf(m.cwd)) ?? []), m]);
+    for (const m of same) {
+      const side = ctx.sideOf(m.cwd);
+      const list = bySide.get(side);
+      if (list) list.push(m);
+      else bySide.set(side, [m]);
+    }
     const sides = [...bySide.keys()].sort((a, b) => rank(a) - rank(b));
     const allMains: WorktreeRow[] = [];
     const allLinked: WorktreeRow[] = [];

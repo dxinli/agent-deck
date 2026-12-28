@@ -1,7 +1,7 @@
 // Popup viewer targets: what a card or a palette command opens.
 import { planOfCall, type Part } from "@agent-deck/protocol";
 import type { SessionView, ToolCall } from "./store.ts";
-import { pendingPermission, wholeParts } from "./store.ts";
+import { wholeParts } from "./store.ts";
 import { editFiles } from "./tools.ts";
 
 /** One side of a `compare` target: `label` names the version (a timeline row's title). */
@@ -73,7 +73,13 @@ export const latestPlanCall = (view: SessionView): ToolCall | undefined => findP
 export const latestPlan = (view: SessionView): string | undefined => findPlan(view)?.plan;
 
 /** The plan approval waits for an answer. */
-export const planWaiting = (view: SessionView): boolean => pendingPermission(view)?.tool === "ExitPlanMode";
+export const planWaiting = (view: SessionView): boolean => {
+  for (const id of view.order) {
+    const p = view.parts.get(id);
+    if (p?.type === "permission_request" && !p.settled) return p.tool === "ExitPlanMode";
+  }
+  return false;
+};
 
 /** The file path an Edit/Write call targets. */
 export const callPath = (call: ToolCall) => ((call.input as { file_path?: unknown } | null)?.file_path as string | undefined) ?? "";

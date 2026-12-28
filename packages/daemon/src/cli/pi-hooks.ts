@@ -10,6 +10,7 @@ import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join } from "node:path";
 import { MAX_UPLOAD_BYTES, type ContextTokenBreakdown, type ContextUsage } from "@agent-deck/protocol";
 import type { CliHookEffect, CliHookEvent, CliHookEventKind, CliHookLive, CliHookReduceContext, CliHookReduceResult, CliHookState } from "./adapter.ts";
+import { initialHookState } from "./hook-core.ts";
 import { isObj } from "../pi-util.ts";
 import { PI_IMAGE_MAP_FILE } from "./pi-images.ts";
 
@@ -572,9 +573,7 @@ export function parsePiHook(payload: unknown): CliHookEvent | undefined {
   }
 }
 
-export const initialPiHookState = (): CliHookState => ({ live: "idle" });
-
-const same = (a: CliHookState, b: CliHookState) => a.live === b.live && a.activity === b.activity && a.card?.cardId === b.card?.cardId && !!a.turn === !!b.turn && a.error === b.error;
+export const initialPiHookState = initialHookState;
 
 /** Pi reports `session_shutdown.reason === "quit"` when the TUI exits; new/resume/fork/reload switch within the process. */
 export const isPiExitReason = (reason: string | undefined): boolean => reason === "quit" || reason === "other";
@@ -584,76 +583,46 @@ export function reducePiHook(prev: CliHookState, ev: CliHookEvent, _ctx: CliHook
   switch (ev.kind) {
     case "SessionStart": {
       const live: CliHookLive = prev.turn ? "running" : "idle";
-      const activity = ev.source === "clear" ? "cleared" : "started";
-      const next: CliHookState = { ...prev, live, activity, error: undefined };
-      const effect: CliHookEffect = { state: live, activity };
-      if (ev.sessionId) effect.adopt = { cliSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) };
-      return { next, effect, changed: !same(prev, next) || !!effect.adopt };
+      const next: CliHookState = { ...prev, live, activity: ev.source === "clear" ? "cleared" : "started", error: undefined };
+      const effect: CliHookEffect = ev.sessionId ? { adopt: { cliSessionId: ev.sessionId, ...(ev.transcriptPath !== undefined && { transcriptPath: ev.transcriptPath }) } } : {};
+      return { next, effect };
     }
-    case "UserPromptSubmit": {
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "prompt", error: undefined };
-      return { next, effect: { state: "running", activity: "prompt" }, changed: !same(prev, next) };
-    }
+    case "UserPromptSubmit":
+      return { next: { ...prev, live: "running", turn: true, activity: "prompt", error: undefined }, effect: {} };
     case "PreToolUse": {
-      if (ev.toolUseId !== undefined && prev.stoppedPromptId !== undefined && ev.toolUseId === prev.stoppedPromptId) return { next: prev, effect: {}, changed: false };
-      const activity = ev.summary ?? ev.toolName ?? "tool";
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity };
-      return { next, effect: { state: "running", activity }, changed: !same(prev, next) };
+      if (ev.toolUseId !== undefined && prev.stoppedPromptId !== undefined && ev.toolUseId === prev.stoppedPromptId) return { next: prev, effect: {} };
+      return { next: { ...prev, live: "running", turn: true, activity: ev.summary ?? ev.toolName ?? "tool" }, effect: {} };
     }
     case "PostToolUse":
-    case "PostToolUseFailure": {
-      const activity = `${ev.summary ?? ev.toolName ?? "tool"} ${ev.kind === "PostToolUse" ? "done" : "failed"}`;
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity };
-      return { next, effect: { state: "running", activity }, changed: !same(prev, next) };
-    }
-    case "Stop": {
-      const next: CliHookState = { ...prev, live: "idle", turn: false, activity: undefined, ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) };
-      return { next, effect: { state: "idle", activity: null }, changed: !same(prev, next) };
-    }
-    case "Interrupt": {
-      const next: CliHookState = { ...prev, live: "idle", turn: false, activity: "interrupted" };
-      return { next, effect: { state: "idle", activity: "interrupted" }, changed: !same(prev, next) };
-    }
-    case "UiPromptStart": {
-      const activity = ev.summary ?? "needs input";
-      const next: CliHookState = { ...prev, live: "needs_input", activity };
-      return { next, effect: { state: "needs_input", activity }, changed: !same(prev, next) };
-    }
-    case "UiPromptEnd": {
-      const live: CliHookLive = prev.turn ? "running" : "idle";
-      const activity = prev.turn ? "running" : undefined;
-      const next: CliHookState = { ...prev, live, activity };
-      return { next, effect: { state: live, activity: activity ?? null }, changed: !same(prev, next) };
-    }
-    case "PreCompact": {
-      const next: CliHookState = { ...prev, live: "running", turn: true, activity: "compacting" };
-      return { next, effect: { state: "running", activity: "compacting" }, changed: !same(prev, next) };
-    }
-    case "PostCompact": {
-      const live: CliHookLive = prev.turn ? "running" : "idle";
-      const next: CliHookState = { ...prev, live, activity: "compacted" };
-      return { next, effect: { state: live, activity: "compacted" }, changed: !same(prev, next) };
-    }
-    case "SessionEnd": {
-      if (!isPiExitReason(ev.reason)) return { next: prev, effect: {}, changed: false };
-      return { next: prev, effect: { state: "exited", exited: true }, changed: true };
-    }
-    case "AttachFailed": {
-      const next: CliHookState = { ...prev, error: ev.message ?? "Image attachment failed" };
-      return { next, effect: {}, changed: !same(prev, next) };
-    }
+    case "PostToolUseFailure":
+      return { next: { ...prev, live: "running", turn: true, activity: `${ev.summary ?? ev.toolName ?? "tool"} ${ev.kind === "PostToolUse" ? "done" : "failed"}` }, effect: {} };
+    case "Stop":
+      return { next: { ...prev, live: "idle", turn: false, activity: undefined, ...(ev.promptId !== undefined && { stoppedPromptId: ev.promptId }) }, effect: {} };
+    case "Interrupt":
+      return { next: { ...prev, live: "idle", turn: false, activity: "interrupted" }, effect: {} };
+    case "UiPromptStart":
+      return { next: { ...prev, live: "needs_input", activity: ev.summary ?? "needs input" }, effect: {} };
+    case "UiPromptEnd":
+      return { next: { ...prev, live: prev.turn ? "running" : "idle", activity: prev.turn ? "running" : undefined }, effect: {} };
+    case "PreCompact":
+      return { next: { ...prev, live: "running", turn: true, activity: "compacting" }, effect: {} };
+    case "PostCompact":
+      return { next: { ...prev, live: prev.turn ? "running" : "idle", activity: "compacted" }, effect: {} };
+    case "SessionEnd":
+      return isPiExitReason(ev.reason) ? { next: prev, effect: { exited: true } } : { next: prev, effect: {} };
+    case "AttachFailed":
+      return { next: { ...prev, error: ev.message ?? "Image attachment failed" }, effect: {} };
     case "ContextUsage":
     case "TitleChanged":
     case "SessionTree":
-      return { next: prev, effect: { transcriptChanged: true }, changed: false };
+      return { next: prev, effect: { transcriptChanged: true } };
     default:
-      return { next: prev, effect: {}, changed: false };
+      return { next: prev, effect: {} };
   }
 }
 
-export function expirePiCard(prev: CliHookState): CliHookReduceResult {
-  return { next: prev, effect: {}, changed: false };
-}
+/** Pi never opens a card, so nothing expires. */
+export const expirePiCard = (prev: CliHookState): CliHookReduceResult => ({ next: prev, effect: {} });
 
 /** No trust prompt: Pi loads `-e` extensions because agent-deck passed them explicitly; project trust is separate. */
 export const PI_HOOK_FILE_EXT_RE = EXT_RE;

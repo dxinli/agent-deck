@@ -21,7 +21,7 @@ function ascii(data: Uint8Array, from: number, to: number): string {
 export class DecModeTracker {
   private modes = new Set<number>();
   /** An unfinished escape sequence's bytes (from its ESC): at most one short CSI crosses a chunk boundary. */
-  private pending: number[] = [];
+  private pending = Buffer.alloc(0);
 
   feed(chunk: string | Uint8Array): void {
     // Work on the raw bytes: every output chunk used to be decoded to a whole latin1 string just to scan for ESC.
@@ -30,7 +30,7 @@ export class DecModeTracker {
       const merged = new Uint8Array(this.pending.length + data.length);
       merged.set(this.pending, 0);
       merged.set(data, this.pending.length);
-      this.pending.length = 0;
+      this.pending = Buffer.alloc(0);
       data = merged;
     }
     let i = 0;
@@ -39,7 +39,7 @@ export class DecModeTracker {
       const esc = data.indexOf(ESC, i);
       if (esc < 0) return;
       if (esc + 1 >= data.length) {
-        this.pending.push(ESC);
+        this.pending = Buffer.from(data.subarray(esc));
         return;
       }
       if (data[esc + 1] !== CSI) {
@@ -49,17 +49,35 @@ export class DecModeTracker {
       let j = esc + 2;
       while (j < data.length && isParamOrIntermediate(data[j]!)) j++;
       if (j >= data.length) {
-        for (let k = esc; k < data.length; k++) this.pending.push(data[k]!);
+        this.pending = Buffer.from(data.subarray(esc));
         return;
       }
-      const final = String.fromCharCode(data[j]!);
-      const body = ascii(data, esc + 2, j);
-      if ((final === "h" || final === "l") && body.startsWith("?")) {
-        for (const part of body.slice(1).split(";")) {
-          const mode = Number(part);
-          if (!Number.isInteger(mode) || mode < 0) continue;
-          if (final === "h") this.modes.add(mode);
-          else this.modes.delete(mode);
+      const final = data[j]!;
+      if (final === 0x68 /* h */ || final === 0x6c /* l */) {
+        // Parse the parameter body directly from the bytes: no intermediate string for every CSI in the stream.
+        if (data[esc + 2] === 0x3f /* ? */) {
+          let at = esc + 3;
+          while (at < j) {
+            let mode = 0;
+            let any = false;
+            while (at < j && data[at] !== 0x3b /* ; */) {
+              const b = data[at]!;
+              if (b < 0x30 || b > 0x39) {
+                mode = -1;
+                any = false;
+                while (at < j && data[at] !== 0x3b) at++;
+                break;
+              }
+              mode = mode * 10 + (b - 0x30);
+              any = true;
+              at++;
+            }
+            if (any && mode >= 0) {
+              if (final === 0x68) this.modes.add(mode);
+              else this.modes.delete(mode);
+            }
+            at++; // the separator
+          }
         }
       }
       i = j + 1;

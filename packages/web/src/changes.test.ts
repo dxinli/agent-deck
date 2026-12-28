@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { Part, ToolStatus } from "@agent-deck/protocol";
-import { applyEvent, emptySession, withEdits, withPage, withSubscribe, type SessionView } from "./store.ts";
+import { applyEvent, emptySession, type SessionView } from "./store.ts";
 import { baseline, callStats, fileStats, sessionChanges } from "./changes.ts";
 
 function view(parts: Part[]): SessionView {
@@ -118,7 +118,7 @@ describe("sessionChanges with aux", () => {
       { part: result("e1", "ok", "orig"), pos: 2 },
       { part: loaded.parts.get("e2")!, pos: 3 },
     ];
-    const changes = sessionChanges({ ...loaded, older: { before: "u", pos: 5 }, aux });
+    const changes = sessionChanges({ ...loaded, aux });
     expect(changes.map((c) => c.path)).toEqual(["/a.ts", "/b.ts"]);
     expect(changes[0]!.original).toBe("orig");
   });
@@ -159,11 +159,9 @@ describe("sessionChanges incremental", () => {
     expect(sessionChanges(s).map((c) => c.path)).toContain("/e");
   });
 
-  it("follows paging, aux merges and snapshots", () => {
+  it("follows aux parts and live updates of the loaded order", () => {
     let s = feed(emptySession(), call("e2", "Edit", edit("/b", "a", "b")));
-    s = { ...s, older: { before: "c1", pos: 5 } };
-    same(s);
-    s = withEdits(s, "c1", [{ part: call("e1", "Edit", edit("/a", "a", "b")), pos: 1 }]);
+    s = { ...s, aux: [{ part: call("e1", "Edit", edit("/a", "a", "b")), pos: 1 }] };
     same(s);
     expect(sessionChanges(s).map((c) => c.path)).toEqual(["/a", "/b"]);
     // An aux edit loaded as a live part moves into the loaded order.
@@ -171,12 +169,6 @@ describe("sessionChanges incremental", () => {
     same(s);
     s = feed(s, text("t"));
     same(s);
-    s = withPage(s, "c1", { parts: [call("e0", "Edit", edit("/z", "a", "b"))], older: undefined } as never);
-    same(s);
-    expect(sessionChanges(s)[0]!.path).toBe("/z");
-    const snap = withSubscribe(s, { logEpoch: "other", seq: 99, session: {}, snapshot: { heads: [], attentionSeq: 0, page: { parts: [call("n1", "Edit", edit("/n", "a", "b"))] }, aux: [] } } as never) as SessionView;
-    same(snap);
-    expect(sessionChanges(snap).map((c) => c.path)).toEqual(["/n"]);
   });
 
   it("views branching from one base give the full walk each", () => {

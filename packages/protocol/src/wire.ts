@@ -570,43 +570,10 @@ export type PushPayload = {
   replace?: boolean;
 };
 
-/** Claude Code `/rewind` modes: `both` restores code, then conversation. */
-export type RewindMode = "code" | "conversation" | "both";
-
-/**
- * `pos`: set when the event updates a timeline part that already exists; the seq of that part's first event (its position in the
- * session's order). A paged client uses it to tell updates of parts in a page it has not loaded from the ones it holds.
- */
-export type Event = { type: "event"; sessionId: string; seq: number; pos?: number; part: Part };
-
-/** Paging constants: a page holds whole turns, at least PAGE_TURNS of them or PAGE_PARTS parts. */
-export const PAGE_TURNS = 10;
-export const PAGE_PARTS = 400;
-/** A snapshot `from` a turn (after a daemon restart) is capped at this many parts; over it the last page is sent. */
-export const MAX_FROM_PARTS = 3000;
-
-/** Where a page ends: `before` = id of the oldest loaded turn start (a top-level user_text), `pos` = its first seq in this daemon run. */
-export type Cursor = { before: string; pos: number };
+/** One normalized event applied to a client view (seq-ordered, idempotent). */
+export type Event = { type: "event"; sessionId: string; seq: number; part: Part };
+/** A part with its position (seq) in the session. */
 export type PosPart = { part: Part; pos: number };
-/** Whole turns, oldest part first (parts as `omitMedia` leaves them); `older` absent = the start of the session. */
-export type TimelinePage = { parts: Part[]; older?: Cursor };
-/**
- * Paged subscribe reply: `heads` = the latest session_state, commands, context_usage, external_turn, todo_update events; `aux` = parts of the
- * unloaded region that whole-session features need (subagent, turn_result, running background Bash calls).
- */
-export type Snapshot = { heads: Event[]; attentionSeq: number; page: TimelinePage; aux: PosPart[] };
-/** A part the client already holds: its current `partHash` equals the one the client sent in `session.subscribe` `known` (GH-771). */
-export type RefPart = { ref: string };
-/** The `Snapshot` as a `session.subscribe` reply carries it when the request had `known`: `refs` is set, and `page.parts` and `aux[].part` may hold `RefPart`s. The client's store merges it into a plain `Snapshot`. */
-export type SnapshotWire = Omit<Snapshot, "page" | "aux"> & { refs?: true; page: { parts: (Part | RefPart)[]; older?: Cursor }; aux: { part: Part | RefPart; pos: number }[] };
-/** Limits of `session.subscribe` `known`: entries, part id length, hash length. */
-export const KNOWN_MAX = 5000;
-export const KNOWN_ID_MAX = 200;
-export const KNOWN_HASH_MAX = 16;
-export type PageResult = { page: TimelinePage };
-export type MediaResult = { dataUrl: string };
-export type EditsResult = { parts: PosPart[] };
-export type ArtifactsResult = { parts: PosPart[] };
 
 export type ServerMessage =
   | { type: "reply"; reqId: string; result: unknown }
@@ -892,8 +859,6 @@ export type RecentProject = { cwd: string; sessionCount: number; lastActivity: n
 /** `cwd`: the canonical path of the opened project. */
 export type ProjectOpenResult = { cwd: string };
 export type FsListResult = { entries: FsEntry[] };
-/** Dry run of a code rewind: files it would restore (empty = no code options); `conversation` false for the first prompt. */
-export type RewindPreview = { filesChanged: string[]; insertions: number; deletions: number; conversation: boolean; /** The modes the engine offers; absent = all the preview allows. */ modes?: RewindMode[] };
 /** Paths relative to the searched cwd, best first; folders end with `/`. */
 export type FsSearchResult = { paths: string[] };
 /** One line of a file: a match line has `ranges` ([start, end) UTF-16 offsets in `text`, possibly empty), a context line has none. A gap in `n` is a break between groups. */

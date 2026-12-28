@@ -1,6 +1,4 @@
 // Keep screen awake (GH-361): a Screen Wake Lock held while this page is visible. Per-browser setting, no daemon involved.
-import type { SessionListItem } from "@agent-deck/protocol";
-import { shownState, type SessionView } from "./store.ts";
 import { t } from "./i18n.ts";
 
 export type KeepAwakeSetting = { on: boolean; onlyRunning: boolean };
@@ -137,5 +135,3 @@ export function createKeepAwake({ wakeLock, doc, onStatus }: { wakeLock: Pick<Wa
   };
 }
 
-/** "Running" for "Only while a session is running": a listed, unarchived session that works or waits for the user (permission or question). */
-export const anySessionRunning = (list: SessionListItem[], views: Record<string, SessionView>): boolean => list.some((s) => ["running", "needs_input"].includes(shownState(views[s.id]) ?? s.state));

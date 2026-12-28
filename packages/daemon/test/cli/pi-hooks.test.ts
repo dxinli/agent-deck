@@ -444,7 +444,7 @@ describe("reducePiHook", () => {
     expect(reducePiHook(s, parsePiHook({ type: "session_shutdown", reason: "fork" })!, ctx).effect.exited).toBeUndefined();
     expect(reducePiHook(s, parsePiHook({ type: "session_shutdown", reason: "quit" })!, ctx).effect.exited).toBe(true);
 
-    expect(expirePiCard(s)).toEqual({ next: s, effect: {}, changed: false });
+    expect(expirePiCard(s)).toEqual({ next: s, effect: {} });
   });
 
   it("stores an image attachment failure and clears it on the next prompt or session start", () => {
@@ -452,7 +452,6 @@ describe("reducePiHook", () => {
     let r = reducePiHook(s, parsePiHook({ type: "image_attach_failed", message: "Pi image attachment failed: not a valid image: shot.png" })!, ctx);
     s = r.next;
     expect(s.error).toBe("Pi image attachment failed: not a valid image: shot.png");
-    expect(r.changed).toBe(true);
     r = reducePiHook(s, parsePiHook({ type: "session_start", reason: "startup", sessionId: "s1", cwd: "/p" })!, ctx);
     s = r.next;
     expect(s.error).toBeUndefined();
@@ -475,7 +474,6 @@ describe("reducePiHook", () => {
       const r = reducePiHook(s, parsePiHook(p)!, ctx);
       expect(r.next).toBe(s);
       expect(r.effect.transcriptChanged).toBe(true);
-      expect(r.changed).toBe(false);
     }
   });
 });

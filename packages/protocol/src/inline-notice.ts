@@ -79,7 +79,7 @@ export function inlineNotice(text: string): InlineNotice | undefined {
   if (!text.startsWith("<task-notification>")) return undefined;
   const at = text.indexOf("<result>");
   const head = at < 0 ? text : text.slice(0, at);
-  const tag = (name: string) => new RegExp(`<${name}>(.*?)</${name}>`).exec(head)?.[1];
+  const tag = (name: string) => inlineTag(head, name);
   if (tag("task-type") !== "inline_task") return undefined;
   const taskId = tag("task-id") ?? "";
   const toolUseId = tag("tool-use-id") ?? taskId;
@@ -95,6 +95,14 @@ export function inlineNotice(text: string): InlineNotice | undefined {
     }
   }
   return { taskId, toolUseId, status, summary: tag("summary") ?? "", ...(result && { result }) };
+}
+
+const tagPatterns = new Map<string, RegExp>();
+/** The first `<name>...</name>` body of `text`, without compiling a fresh RegExp per tag name. */
+function inlineTag(text: string, name: string): string | undefined {
+  let re = tagPatterns.get(name);
+  if (!re) tagPatterns.set(name, (re = new RegExp(`<${name}>(.*?)</${name}>`)));
+  return re.exec(text)?.[1];
 }
 
 /** Whether a tool result output is a background placeholder (status running, background true). */

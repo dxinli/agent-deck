@@ -85,9 +85,14 @@ export function createTuiRuntime(o: TuiRuntimeOptions): TuiRuntime {
   let cols = TUI_INITIAL_COLS;
   let rows = TUI_INITIAL_ROWS;
 
+  /** The base64 of `frame`, computed lazily once a listener is willing to take it (a lone slow client costs no encoding). */
   const sendFrame = (frame: Buffer) => {
-    const data = frame.toString("base64");
-    for (const l of listeners) (l.backlog?.() ?? 0) <= LISTENER_BACKLOG_BYTES && l.onOutput(data);
+    let data: string | undefined;
+    for (const l of listeners) {
+      if ((l.backlog?.() ?? 0) > LISTENER_BACKLOG_BYTES) continue;
+      data ??= frame.toString("base64");
+      l.onOutput(data);
+    }
   };
   /** Emits `chunk` as one frame, or split at safe boundaries when a burst exceeds the raw frame cap (Q5). No copy: the
    *  frame is encoded before the FIFO reader reuses its buffer. */

@@ -1510,7 +1510,11 @@ const statText = (st: ConnStat, buffered?: string) =>
  * socket (sides.ts runSide) hands over the message object it already parsed from its pipe frame.
  */
 function parseIncoming(data: RawData | object): unknown {
-  return typeof data === "object" && data !== null && !Buffer.isBuffer(data) && !(data instanceof ArrayBuffer) && !Array.isArray(data) ? data : JSON.parse(String(data));
+  if (Buffer.isBuffer(data)) return JSON.parse(data.toString("utf8"));
+  if (Array.isArray(data)) return JSON.parse(Buffer.concat(data).toString("utf8"));
+  if (data instanceof ArrayBuffer) return JSON.parse(Buffer.from(data).toString("utf8"));
+  if (typeof data === "object" && data !== null) return data;
+  return JSON.parse(String(data));
 }
 
 function sendData(ws: Conn, data: string, chars: number) {

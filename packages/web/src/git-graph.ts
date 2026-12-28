@@ -18,7 +18,10 @@ export function layoutPage(commits: { hash: string; parents: string[] }[], state
   const rows: GraphRow[] = [];
   for (const c of commits) {
     const input = lanes;
-    let col = input.findIndex((l) => l.hash === c.hash);
+    // Index the input lanes by hash once: col lookup and the parent merge are O(1) instead of scanning lanes per commit.
+    const byHash = new Map<string, number>();
+    for (let i = 0; i < input.length; i++) if (!byHash.has(input[i]!.hash)) byHash.set(input[i]!.hash, i);
+    let col = byHash.get(c.hash) ?? -1;
     let color: number;
     const tip = col < 0;
     if (tip) {
@@ -36,10 +39,15 @@ export function layoutPage(commits: { hash: string; parents: string[] }[], state
       if (l.hash === c.hash && i === col && c.parents[0]) first = output.push({ hash: c.parents[0], color }) - 1;
     });
     if (tip && c.parents[0]) first = output.push({ hash: c.parents[0], color }) - 1;
+    const outIndex = new Map<string, number>();
+    for (let i = 0; i < output.length; i++) if (!outIndex.has(output[i]!.hash)) outIndex.set(output[i]!.hash, i);
     c.parents.forEach((p, k) => {
       if (k === 0) return void edges.push(first);
-      let at = output.findIndex((l) => l.hash === p);
-      if (at < 0) at = output.push({ hash: p, color: next++ % LANE_COLORS }) - 1;
+      let at = outIndex.get(p);
+      if (at === undefined) {
+        at = output.push({ hash: p, color: next++ % LANE_COLORS }) - 1;
+        outIndex.set(p, at);
+      }
       edges.push(at);
     });
     rows.push({ col, color, input, output, parents: c.parents, edges, through });

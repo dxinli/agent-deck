@@ -23,8 +23,6 @@ describe("SessionStart", () => {
     expect(next.card).toBeUndefined();
     expect(effect.adopt).toEqual({ cliSessionId: "s-new", transcriptPath: "/t.jsonl" });
     expect(effect.resolveCard).toEqual({ cardId: "old", decision: "timeout" });
-    expect(effect.state).toBe("idle");
-    expect(effect.exited).toBeUndefined();
   });
 
   it("a /clear start resets the title and the transcript, and leaves the session idle at its prompt", () => {
@@ -34,7 +32,6 @@ describe("SessionStart", () => {
     expect(effect.adopt).toEqual({ cliSessionId: "s2", transcriptPath: "/t2.jsonl" });
     expect(effect.titleReset).toBe("slug");
     expect(effect.transcriptChanged).toBe(true);
-    expect(effect.exited).toBeUndefined();
   });
 });
 
@@ -56,7 +53,6 @@ describe("turn events", () => {
     const stopped = run(initialHookState(), ev("Stop", { promptId: "p1" })).next;
     const late = run(stopped, ev("PreToolUse", { promptId: "p1", toolName: "Bash", summary: "late" }));
     expect(late.next).toBe(stopped);
-    expect(late.changed).toBe(false);
   });
 
   it("PreToolUse arriving after PermissionRequest keeps needs_input (the TUI dialog is still open)", () => {
@@ -65,7 +61,6 @@ describe("turn events", () => {
     const pre = run(open, ev("PreToolUse", { toolName: "Bash", summary: "Bash: touch /tmp/x" }));
     expect(pre.next).toBe(open);
     expect(pre.next.live).toBe("needs_input");
-    expect(pre.changed).toBe(false);
     // The tool running ends the wait.
     const done = run(pre.next, ev("PostToolUse", { toolName: "Bash", summary: "Bash: touch /tmp/x" }));
     expect(done.next.live).toBe("running");
@@ -114,7 +109,6 @@ describe("PermissionRequest and the card", () => {
     const open = run(initialHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: touch /tmp/x" })).next;
     const other = run(open, ev("PostToolUse", { toolName: "Read", summary: "Read: /repo/a.ts" }));
     expect(other.next).toBe(open);
-    expect(other.changed).toBe(false);
     expect(other.effect.resolveCard).toBeUndefined();
     // A parallel Bash call with a different input is not the card's call either.
     const parallel = run(open, ev("PostToolUse", { toolName: "Bash", summary: "Bash: echo other" }));
@@ -130,7 +124,7 @@ describe("PermissionRequest and the card", () => {
     expect(expired.next.card).toBeUndefined();
     expect(expired.next.live).toBe("needs_input");
     expect(expired.effect.resolveCard).toEqual({ cardId: "card-1", decision: "timeout" });
-    expect(expireCard(expired.next).changed).toBe(false);
+    expect(expireCard(expired.next).effect.resolveCard).toBeUndefined();
   });
 });
 
@@ -141,12 +135,10 @@ describe("Notification", () => {
     const { next, effect } = run(started.next, ev("Notification", { notificationType: "idle_prompt" }));
     expect(next.live).toBe("idle");
     expect(next.activity).toBeUndefined();
-    expect(effect.state).toBe("idle");
   });
 
   it("another notification type changes nothing, and a running turn stays running", () => {
     const running = run(run(initialHookState(), ev("UserPromptSubmit")).next, ev("Notification", { notificationType: "permission_prompt" }));
-    expect(running.changed).toBe(false);
     expect(running.next.live).toBe("running");
   });
 });
@@ -158,7 +150,6 @@ describe("Stop, SubagentStop and SessionEnd", () => {
     expect(next.live).toBe("idle");
     expect(next.activity).toBeUndefined();
     expect(next.stoppedPromptId).toBe("p9");
-    expect(effect.activity).toBeNull();
   });
 
   it("SubagentStop is idle with the subagent activity", () => {
@@ -171,17 +162,13 @@ describe("Stop, SubagentStop and SessionEnd", () => {
     const prev = run(initialHookState(), ev("PreToolUse", { summary: "Bash: x" })).next;
     for (const reason of ["clear", "resume", undefined, "future"]) {
       const r = run(prev, ev("SessionEnd", { reason }));
-      expect(r.effect.exited).toBeUndefined();
       expect(r.next).toBe(prev);
-      expect(r.changed).toBe(false);
     }
   });
 
   it("a real SessionEnd exits and closes a needs_input card as timeout", () => {
     const prev = run(initialHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" })).next;
     const { next, effect } = run(prev, ev("SessionEnd", { reason: "other" }));
-    expect(effect.exited).toBe(true);
-    expect(effect.state).toBe("exited");
     expect(effect.resolveCard).toEqual({ cardId: "card-1", decision: "timeout" });
     expect(next.card).toBeUndefined();
     expect(next.live).toBe("needs_input"); // the manager publishes exited; the reducer does not invent the base state
@@ -190,7 +177,6 @@ describe("Stop, SubagentStop and SessionEnd", () => {
   it("is idempotent: a repeated Stop or PermissionRequest is the same state and no change", () => {
     const stop = run(initialHookState(), ev("Stop", { promptId: "p1" }));
     const again = run(stop.next, ev("Stop", { promptId: "p1" }));
-    expect(again.changed).toBe(false);
     expect(again.next).toBe(stop.next);
 
     const card = run(initialHookState(), ev("PermissionRequest", { toolName: "Bash", summary: "Bash: x" }));

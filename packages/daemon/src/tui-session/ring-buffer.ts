@@ -89,51 +89,54 @@ export function splitFrames(buf: Buffer, maxRaw: number): Buffer[] {
 }
 
 const EMPTY = Buffer.alloc(0);
-/** Dropped head slots compact once this many accumulate (keeps array growth bounded without shifting per append). */
-const COMPACT_AT = 64;
 
-/** The Live Output ring (DESIGN section 8): bounded at `cap` bytes (default 1 MiB), replayed on every attach. */
+/**
+ * The Live Output ring (DESIGN section 8): bounded at `cap` bytes (default 1 MiB), replayed on every attach.
+ * One preallocated circular buffer: appending copies the chunk in place (wrapping at the end) with no per-chunk
+ * allocation; the safe-boundary trim happens once, in `snapshot()` on attach.
+ */
 export class TuiRingBuffer {
-  // Chunks, not one growing Buffer: at the cap the old append copied 1 MiB on every FIFO poll (200/s) just to drop a
-  // few hundred bytes. A head cursor drops old chunks in O(1) and compacts only once a batch of them is dead; `snapshot`
-  // concatenates once, on attach.
-  private parts: Buffer[] = [];
-  private head = 0;
-  private size = 0;
+  private buf: Buffer | undefined;
+  private start = 0;
+  private length = 0;
   constructor(readonly cap = 1024 * 1024) {}
-  /** Appends `chunk`, trimming the overflow at a safe boundary. The bytes are copied: the FIFO reader reuses its buffer. */
+  /** Appends `chunk`, keeping the newest `cap` bytes. The bytes are copied: the FIFO reader reuses its buffer. */
   append(chunk: Buffer) {
-    if (!chunk.length) return;
-    this.parts.push(Buffer.from(chunk));
-    this.size += chunk.length;
-    while (this.size > this.cap && this.head < this.parts.length) {
-      const head = this.parts[this.head]!;
-      const over = this.size - this.cap;
-      if (head.length <= over) {
-        this.parts[this.head] = EMPTY;
-        this.head++;
-        this.size -= head.length;
-      } else {
-        // Keep the newest bytes of the head, cut where no escape sequence or code point is split; a safe cut may drop a
-        // little more than `over`, which is fine (the ring is a cap, not an exact window).
-        const kept = safeTrimStart(head, head.length - over);
-        this.size -= head.length - kept.length;
-        if (kept.length) this.parts[this.head] = kept;
-        else (this.parts[this.head] = EMPTY), this.head++;
-      }
+    const n = chunk.length;
+    if (!n) return;
+    const cap = this.cap;
+    if (!this.buf) this.buf = Buffer.allocUnsafe(cap);
+    const buf = this.buf;
+    if (n >= cap) {
+      chunk.copy(buf, 0, n - cap);
+      this.start = 0;
+      this.length = cap;
+      return;
     }
-    if (this.head > 0 && (this.head >= COMPACT_AT || this.head * 2 >= this.parts.length)) this.compact();
+    const pos = (this.start + this.length) % cap;
+    if (this.length + n <= cap) {
+      this.length += n;
+    } else {
+      // The oldest `overflow` bytes are overwritten: advance the head past them.
+      this.start = (this.start + this.length + n - cap) % cap;
+      this.length = cap;
+    }
+    const first = Math.min(n, cap - pos);
+    chunk.copy(buf, pos, 0, first);
+    if (first < n) chunk.copy(buf, 0, first);
   }
-  /** Drops the dead prefix; releases dropped chunk references and bounds the array length. */
-  private compact() {
-    this.parts = this.parts.slice(this.head);
-    this.head = 0;
-  }
-  /** The buffered bytes (empty when nothing was captured yet); the concatenation happens here, not on every append. */
+  /** The newest `cap` bytes, cut at a safe boundary (never splits an escape sequence or a code point); empty when nothing was captured. */
   snapshot(): Buffer {
-    const live = this.parts.length - this.head;
-    if (live <= 0) return EMPTY;
-    if (live === 1) return this.parts[this.head]!;
-    return Buffer.concat(this.parts.slice(this.head), this.size);
+    if (!this.buf || this.length === 0) return EMPTY;
+    let out: Buffer;
+    if (this.start + this.length <= this.cap) out = this.buf.subarray(this.start, this.start + this.length);
+    else {
+      const tail = this.cap - this.start;
+      out = Buffer.allocUnsafe(this.length);
+      this.buf.copy(out, 0, this.start);
+      this.buf.copy(out, tail, 0, this.length - tail);
+    }
+    // Copy: the returned snapshot must not be rewritten by later appends to the ring.
+    return Buffer.from(safeTrimStart(out, this.cap));
   }
 }

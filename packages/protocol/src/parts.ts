@@ -187,21 +187,6 @@ export type Part = { parentId?: string } & (
   | { type: "external_turn"; id: "external_turn"; running: boolean }
 );
 
-/** Part types that are not timeline entries: they set session state or edit the order (never in `order`). The daemon's PartIndex skips them; the web store handles each one explicitly in applyEvent. */
-export const TIMELINE_EXCLUDED: ReadonlySet<Part["type"]> = new Set<Part["type"]>([
-  "session_state", "commands", "context_usage", "todo_update", "external_turn", "session_cleared", "rewind", "retract",
-]);
-
-/** Part types of which only the latest event matters ("heads": session state, commands, context usage, todos, ...). The daemon's PartIndex keeps the latest of each; a reconnect replay skips the superseded ones (GH-1192). */
-export const HEAD_PART_TYPES: ReadonlySet<Part["type"]> = new Set<Part["type"]>(["session_state", "commands", "context_usage", "external_turn", "todo_update"]);
-
-/** A session_state that makes the session unread: needs input, or finished (idle without background work) after being busy. */
-export function isAttention(prev: SessionState, part: { state: SessionState; working?: true; keepWarm?: true }): boolean {
-  if (part.keepWarm) return false;
-  const busy = prev === "running" || prev === "needs_input";
-  return part.state === "needs_input" || (busy && part.state === "idle" && !part.working);
-}
-
 /** A Bash call that runs or ran as a background shell: `run_in_background`, or moved to the background (GH-440). Any status. */
 export const isBackgroundShell = (p: Part): p is Extract<Part, { type: "tool_call" }> =>
   p.type === "tool_call" && p.tool === "Bash" && (p.shell === "background" || (p.input as { run_in_background?: unknown } | null)?.run_in_background === true);

@@ -90,7 +90,7 @@ export type MachineReplaceRequest = {
   files: ReplaceRequestFile[];
 };
 export type ReplacePhase = "editing" | "previewing" | "preview-ready" | "applying" | "applied" | "error";
-export type ReplacePreview = { key: string; result: FsReplaceResult; applyFiles: ReplaceRequestFile[] };
+export type ReplacePreview = { result: FsReplaceResult; applyFiles: ReplaceRequestFile[] };
 export type ReplaceState = {
   draft: ReplaceDraft;
   key: string;
@@ -581,7 +581,7 @@ const previewApplyFiles = (result: FsReplaceResult, draft: ReplaceDraft): { file
 /** True only after the latest dry run produced applyable lines and no input changed since. */
 export function canConfirmReplace(state: ReplaceState, info?: MachineInfoResult): boolean {
   if (state.phase !== "preview-ready" || !state.preview) return false;
-  if (state.preview.key !== state.key || state.key !== replaceDraftKey(state.draft)) return false;
+  if (state.key !== replaceDraftKey(state.draft)) return false;
   if (state.preview.applyFiles.length === 0) return false;
   if (info && validateReplaceDraft(state.draft, info) !== undefined) return false;
   if (info && !isReplaceAllowed(info, state.draft.cwd)) return false;
@@ -629,7 +629,7 @@ export function completeReplacePreview(
     draft: state.draft,
     key: state.key,
     phase: "preview-ready",
-    preview: { key, result, applyFiles: prepared.files },
+    preview: { result, applyFiles: prepared.files },
   };
 }
 

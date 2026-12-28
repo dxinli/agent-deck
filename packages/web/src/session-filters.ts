@@ -38,8 +38,13 @@ export const formatTag = (tag: FilterTag) => `@${tag.key}=${/\s/.test(tag.value)
  * The sidebar search: `@project=<name>`, `@side=`, `@branch=`, `@engine=`, `@status=` (quotes for spaces) anywhere in the query are tags; the rest is `text`.
  * An empty value, an unknown key or a token inside a word is plain text. `complete: false` (while typing) keeps a token at the very end of the query as text.
  */
+const QUERY_RE: Record<"complete" | "typing", RegExp> = {
+  complete: new RegExp(`(^|\\s)@(${FILTER_KEYS.join("|")})=(?:"([^"]+)"|([^\\s"]\\S*))(?=\\s|$)`, "gi"),
+  typing: new RegExp(`(^|\\s)@(${FILTER_KEYS.join("|")})=(?:"([^"]+)"|([^\\s"]\\S*))(?=\\s)`, "gi"),
+};
+
 export function parseSessionQuery(query: string, complete = true): ParsedQuery {
-  const re = new RegExp(`(^|\\s)@(${FILTER_KEYS.join("|")})=(?:"([^"]+)"|([^\\s"]\\S*))(?=\\s${complete ? "|$" : ""})`, "gi");
+  const re = QUERY_RE[complete ? "complete" : "typing"];
   const tags: FilterTag[] = [];
   const rest = query.replace(re, (_m, _lead: string, key: string, quoted: string | undefined, bare: string | undefined) => {
     const k = key.toLowerCase() as FilterKey;

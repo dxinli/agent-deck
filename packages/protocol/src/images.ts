@@ -49,7 +49,8 @@ export function omitMedia(part: Part): Part {
   if (part.type === "user_text" && part.images.some((i) => i.length > MEDIA_INLINE_MAX)) {
     let changed = false;
     const images = part.images.map((i) => {
-      const m = i.length > MEDIA_INLINE_MAX ? /^data:([^;,]+);base64,/.exec(i) : null;
+      if (i.length <= MEDIA_INLINE_MAX || !i.startsWith("data:")) return i;
+      const m = /^data:([^;,]+);base64,/.exec(i);
       if (!m) return i;
       changed = true;
       return omittedImage(m[1]!, decodedBytes(i.slice(m[0].length)));

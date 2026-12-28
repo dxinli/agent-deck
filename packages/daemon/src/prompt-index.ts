@@ -13,10 +13,12 @@ export type StoredPromptAnchor = PromptAnchor & { offset?: number };
 
 /** Collapses whitespace and caps a preview without splitting a UTF-16 surrogate pair. */
 export function previewText(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = /\s{2,}|^\s|\s$|\n|\t|\r/.test(text) ? text.replace(/\s+/g, " ").trim() : text;
   if (flat.length <= max) return flat;
-  const cut = flat.slice(0, max);
-  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+  let cut = flat.slice(0, max);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut;
 }
 
 const wireOf = (a: StoredPromptAnchor): PromptAnchor => ({

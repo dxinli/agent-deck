@@ -138,7 +138,7 @@ describe("HOME availability, reasons, Side presence and retry eligibility", () =
 describe("idle/loading/attached/error/exited lifecycle", () => {
   it("starts idle, lists once on active open, and does not duplicate a pending list", () => {
     const state = initial();
-    expect(state).toMatchObject({ side: "local", sideState: "ready", listed: false, creating: false, removed: false });
+    expect(state).toMatchObject({ side: "local", sideState: "ready", listed: false, creating: false });
     expect(homeTerminalEmptyState(state)).toBe("empty");
 
     const first = open(state, "v1");
@@ -399,7 +399,6 @@ describe("Side lifecycle, availability changes and daemon restart", () => {
     expect(removed.effects).toEqual([]);
     expect(removed.state).toMatchObject({
       sideState: "removed",
-      removed: true,
       terminals: [],
       attachments: {},
       viewers: {},
@@ -412,7 +411,7 @@ describe("Side lifecycle, availability changes and daemon restart", () => {
     expect(ignored.state).toBe(removed.state);
 
     const removedByState = reduceHomeTerminal(state, { type: "side-state", state: "removed" });
-    expect(removedByState.state.removed).toBe(true);
+    expect(removedByState.state.sideState).toBe("removed");
     expect(removedByState.state.terminals).toEqual([]);
   });
 
