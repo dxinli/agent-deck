@@ -104,7 +104,7 @@ export default {
   "sidebar.filter.desc.side": "máy này hoặc một Side đã kết nối",
   "sidebar.filter.desc.branch": "nhánh của một worktree",
   "sidebar.filter.desc.engine": "Claude hoặc OpenCode",
-  "sidebar.filter.desc.status": "đang chạy, cần chú ý, thiếu",
+  "sidebar.filter.desc.status": "đang chạy, cần chú ý, thiếu, đã lưu trữ",
   "sidebar.filter.desc.mode": "terminal TUI hoặc chat SDK",
   "sidebar.filter.mode.tui": "TUI",
   "sidebar.filter.mode.sdk": "SDK",

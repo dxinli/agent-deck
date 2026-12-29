@@ -235,13 +235,33 @@ describe("tui.restart into a chosen directory", () => {
     expect(projects).toEqual([REAL]);
   });
 
-  it("refuses a malformed or outside target directory with its own error", async () => {
+  it.each([
+    ["an outside directory", "/etc/shadow", "cwd_not_allowed"],
+    ["a malformed cwd", 42, "bad_request"],
+  ])("refuses %s for a Missing-cwd Session with its own error", async (_name, cwd, code) => {
     const { tui, call, dir, projects } = setup(recording().run);
     seedMissing(dir);
     await tui.start();
-    expect(await call("tui.restart", { sessionId: ID, cwd: "/etc/shadow" })).toMatchObject([{ type: "error", code: "cwd_not_allowed" }]);
-    expect(await call("tui.restart", { sessionId: ID, cwd: 42 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(await call("tui.restart", { sessionId: ID, cwd })).toMatchObject([{ type: "error", code }]);
     expect(projects).toEqual([]);
+  });
+
+  it.each([
+    ["an outside directory", "/etc/shadow"],
+    ["a malformed cwd", 42],
+  ])("ignores %s on a normal-cwd session and restarts normally", async (_name, cwd) => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    writeFileSync(
+      join(dir, "tui-sessions.json"),
+      JSON.stringify({
+        version: 1,
+        sessions: [{ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: REAL, createdAt: Date.now() - 1000, state: "exited", exitedAt: Date.now() - 1000, exitCode: 1 }],
+      }),
+      { mode: 0o600 },
+    );
+    await tui.start();
+    expect(await call("tui.restart", { sessionId: ID, cwd })).toMatchObject([{ type: "reply", result: { resumed: true, session: { id: ID, cwd: REAL, state: "idle" } } }]);
+    expect(projects).toEqual([REAL]);
   });
 
   it("opens the chosen directory (not the old missing cwd) while a Pi relocation waits for Continue/Fork", async () => {

@@ -56,8 +56,17 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
   const restart = async (msg: Msg<"tui.restart">, r: Respond) => {
     const cwd = tui.sessionCwd(msg.sessionId);
     if (cwd && isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
+    // Only a Missing-cwd Session takes the explicit target directory; a normal session ignores `cwd`.
+    let recordedMissing = false;
+    if (cwd) {
+      try {
+        recordedMissing = !statSync(cwd).isDirectory();
+      } catch {
+        recordedMissing = true;
+      }
+    }
     let target: string | undefined;
-    if (msg.cwd !== undefined) {
+    if (recordedMissing && msg.cwd !== undefined) {
       if (typeof msg.cwd !== "string") return r.fail("bad_request", "cwd must be a string");
       target = allowed(msg.cwd);
       let exists = false;

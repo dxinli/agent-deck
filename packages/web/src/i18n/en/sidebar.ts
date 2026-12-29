@@ -102,7 +102,7 @@ export default {
   "sidebar.filter.desc.side": "this machine or a connected Side",
   "sidebar.filter.desc.branch": "branch of a worktree",
   "sidebar.filter.desc.engine": "Claude or OpenCode",
-  "sidebar.filter.desc.status": "running, needs attention, missing",
+  "sidebar.filter.desc.status": "running, needs attention, missing, archived",
   "sidebar.filter.desc.mode": "TUI terminal or SDK chat",
   "sidebar.filter.mode.tui": "TUI",
   "sidebar.filter.mode.sdk": "SDK",
