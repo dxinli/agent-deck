@@ -1,11 +1,8 @@
-// Pane tab slice: the machine Tool views (Filesystem, HOME Terminal, Databases), open-by-path and `agent-deck open` hashes.
-// Removed main-area pane / file / artifact tabs close silently; Session files live in the Files pane and machine files edit in the Filesystem Tool view.
-import type { FsOutsideResult } from "@agent-deck/protocol";
-import { ensureReadable, type Readable } from "@web/open-path.ts";
-import { editorKey, isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, identityOf, kindOf, legacyItemOwner } from "@web/pane-ref.ts";
+// Tool view actions slice: the machine Tool views (Filesystem, HOME Terminal, Databases), open-by-path and `agent-deck open` hashes.
+// Session files live in the Files pane and machine files edit in the Filesystem Tool view.
+import { LOCAL_SIDE, type FsOutsideResult } from "@agent-deck/protocol";
 import { toolPath, toolUrl } from "@web/tool-routes.ts";
 import { openFromHash } from "@web/tabs.ts";
-import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PaneTabSlice } from "./app-types.ts";
 import { sticky, watch } from "./runes.svelte.ts";
@@ -15,47 +12,10 @@ export function createPaneTab(app: App): PaneTabSlice {
   let databasesTarget = $state.raw<{ cwd: string; seq: number }>();
   let databasesTargetSeq = 0;
 
-  // A legacy main-area Pane / item / standalone tab closes silently, and so does a later tab of an identity
-  // that is open already (two stored Files tabs of one folder: another browser tab, an Undo race).
-  watch(
-    () => [app.ws.tabs, app.conn.list],
-    () => {
-      const seen = new Set<string>();
-      const stray = app.ws.tabs.filter((tab) => {
-        if (isFixedPaneRef(tab) || isLegacyDatabasesRef(tab) || isLegacyMachineRef(tab) || legacyItemOwner(tab)) return true;
-        const k = kindOf(tab);
-        if (!k) return false;
-        const id = identityOf(tab, app.ws.cwdOfOwner);
-        if (seen.has(id)) return true;
-        seen.add(id);
-        return false;
-      });
-      if (stray.length) app.tabs.closeGroup(stray);
-    },
-  );
-  // A removed Session file item tab (no main-area file tabs exist any more) hands its file back to Files with the draft;
-  // old machine item tabs stay available to the Filesystem Tool view.
-  watch(
-    () => app.panels.editorTabs,
-    () => {
-      for (const [key, tab] of Object.entries(app.panels.editorTabs)) if (tab.item && tab.transport !== "machine") app.panels.editors.toFiles(key);
-    },
-  );
-
   /** Open file by path (GH-1112): the Filesystem Tool view locates the file; `agent-deck open <folder>` keeps the "add as project?" flow. */
   let pathDialog = $state.raw<{ value: string; error?: string }>();
-  let outsideAsk = $state.raw<{ path: string; done: (ok: boolean) => void }>();
-  const lastOutside = sticky(() => outsideAsk);
   let folderAsk = $state<string>();
   const lastFolder = sticky(() => folderAsk);
-  // One dialog, one question at a time: a second tab that needs a confirm waits for the first answer.
-  let outsideQueue: Promise<unknown> = Promise.resolve();
-  const confirmOutside = (path: string) => {
-    const ask = outsideQueue.then(() => new Promise<boolean>((done) => (outsideAsk = { path, done })));
-    outsideQueue = ask;
-    return ask;
-  };
-  const ensureFile = (path: string): Promise<Readable> => ensureReadable(path, (m) => app.conn.client!.request(m), confirmOutside);
   /** A file by absolute path opens the Filesystem Tool view on the local Side and locates it in the in-page editor. */
   async function openByPath(path: string) {
     app.panels.fileDialog = undefined;
@@ -129,15 +89,6 @@ export function createPaneTab(app: App): PaneTabSlice {
     set pathDialog(v) {
       pathDialog = v;
     },
-    get outsideAsk() {
-      return outsideAsk;
-    },
-    set outsideAsk(v) {
-      outsideAsk = v;
-    },
-    get lastOutsideAsk() {
-      return lastOutside.current;
-    },
     get folderAsk() {
       return folderAsk;
     },
@@ -148,6 +99,5 @@ export function createPaneTab(app: App): PaneTabSlice {
       return lastFolder.current;
     },
     submitPath,
-    ensureFile,
   };
 }

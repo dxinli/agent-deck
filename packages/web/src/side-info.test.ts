@@ -132,7 +132,7 @@ describe("sideStatus", () => {
   });
 });
 
-it("looks up titles and badges by Side id for standalone pages, including unknown ids", () => {
+it("looks up titles and badges by Side id, including unknown ids", () => {
   const local = S("local", "Linux");
   const wsl = S("wsl:Ubuntu", "WSL: Ubuntu");
   const docker = S("docker:api", "Docker: api");
@@ -162,10 +162,9 @@ describe("machine Side resolution (ADR 0015)", () => {
   const wsl = S("wsl:Ubuntu", "WSL: Ubuntu");
   const win = S("win", "Windows");
 
-  it("resolves current Session Side -> active standalone Side -> new-session project Side -> Hub", () => {
+  it("resolves current Session Side -> new-session project Side -> Hub", () => {
     const sideOf = (cwd: string) => (cwd === "/wsl/proj" ? "wsl:Ubuntu" : "local");
-    expect(machineSideOf({ shownCwd: "/wsl/proj", activeSide: "docker:api", draftCwd: "/other", sideOf })).toBe("wsl:Ubuntu");
-    expect(machineSideOf({ activeSide: "docker:api", draftCwd: "/other", sideOf })).toBe("docker:api");
+    expect(machineSideOf({ shownCwd: "/wsl/proj", draftCwd: "/other", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ draftCwd: "/wsl/proj", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ sideOf })).toBe("local");
   });

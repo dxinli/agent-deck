@@ -88,7 +88,7 @@
     /** Open in editor (dialog only, for a file inside `cwd`): close the dialog and show the Files tab. */
     onOpenInFiles?: () => void;
     /** Reveal in Files: the tree shows this file (a new `seq` reveals again). */
-    revealPath?: { path: string; seq: number; /** A folder (a breadcrumb click in a file tab). */ dir?: boolean };
+    revealPath?: { path: string; seq: number; /** A folder (a breadcrumb click in an editor tab). */ dir?: boolean };
     /** The reveal request was carried out: the app clears it, so a later mount does not reveal it again. */
     onRevealed?: () => void;
     headerEnd?: Snippet;
@@ -121,12 +121,8 @@
   let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();
   const dialog = $derived(surface === "dialog");
-  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) => {
-    const key = editorKey(sideKey, path);
-    // A file that was open as a standalone / machine item tab moves into Files when opened here (one place per file).
-    if (store.get().tabs[key]?.item) store.toFiles(key);
-    return store.open(path, { cwd, side: sideKey, ...opts });
-  };
+  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) =>
+    store.open(path, { cwd, side: sideKey, ...opts });
 
   $effect(() => {
     const p = openPath;
@@ -151,7 +147,7 @@
   const shown = $derived(
     paths.filter((k) => {
       const tab = tabs[k]!;
-      if (tab.item || tab.side !== sideKey) return false;
+      if (tab.side !== sideKey) return false;
       return inDir(tab.path, cwd) || (dialog && !!tab.outside);
     }),
   );

@@ -8,8 +8,8 @@ export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
 export type DockArea = "side" | "bottom";
 export type Layout = { areas: Record<DockArea, PaneId[]> };
-/** Why the dock refresh has nothing to do on a tab: a session, the terminal or an addon (no refresh capability). */
-export type RefreshBlock = "session" | "terminal" | "addon" | "none";
+/** Why the panel refresh has nothing to do on a pane: the terminal or an addon (no refresh capability). */
+export type RefreshBlock = "terminal" | "addon" | "none";
 /** The refresh button's accessible name and tooltip: the label, with the reason while it is disabled. */
 export function refreshLabel(block: RefreshBlock | undefined): string {
   const label = t("app.dock.refresh");

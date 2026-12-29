@@ -93,7 +93,7 @@ export default {
   "app.palette.placeholder": "Tìm lệnh và phiên",
   "app.palette.searchingMessages": "Đang tìm tin nhắn…",
   "app.palette.noResults": "Không có kết quả",
-  "app.palette.openInTab": "đang mở trong tab",
+  "app.palette.openInTab": "đang mở",
   "app.palette.current": "hiện tại",
   // find-in-files.tsx
   "app.find.title": "Tìm trong tệp",
@@ -395,7 +395,7 @@ export default {
   "app.sidePanel.checkAgain": "Kiểm tra lại",
   "app.sidePanel.retry": "Thử lại",
   "app.sidePanel.install": "Cài đặt",
-  // layout.ts / dock-area.tsx
+  // layout.ts / dock-area.svelte
   "app.layout.pane.changes": "Thay đổi",
   "app.layout.pane.files": "Tệp",
   "app.layout.pane.graph": "Đồ thị Git",
@@ -404,7 +404,6 @@ export default {
   "app.layout.pane.tickets": "Ticket",
   "app.layout.pane.artifacts": "Artifact",
   "app.layout.pane.filesystem": "Hệ thống tệp",
-  "app.layout.pane.homeTerminal": "Terminal",
   "app.layout.area.side": "Bảng bên",
   "app.layout.area.bottom": "Bảng dưới",
   "app.dock.tab.changes": "thay đổi",
@@ -415,9 +414,7 @@ export default {
   "app.dock.tab.tickets": "ticket",
   "app.dock.tab.artifacts": "artifact",
   "app.dock.morePanes": "Thêm {count} khung",
-  "app.dock.tab.session": "phiên",
   "app.dock.refresh": "Làm mới",
-  "app.dock.refreshDisabled.session": "Phiên không có gì để làm mới",
   "app.dock.refreshDisabled.terminal": "Terminal không có gì để làm mới",
   "app.dock.refreshDisabled.addon": "Tiện ích này không hỗ trợ làm mới",
   "app.dock.refreshDisabled.none": "Không có tab để làm mới",
@@ -426,7 +423,7 @@ export default {
   "app.guide.welcome.body": "Hướng dẫn một phút về dự án, phiên, tệp, thay đổi, git và terminal. Nhấn → hoặc Tiếp.",
   "app.guide.project.narrow": "Dự án là một thư mục trên máy này. Các phiên chạy trong đó. Chạm ☰, rồi **Thêm dự án**.",
   "app.guide.project.title": "Thêm dự án",
-  "app.guide.project.body": "Dự án là một thư mục trên máy này. Các phiên chạy trong đó, và tệp, thay đổi, lịch sử git hiện bên cạnh cuộc trò chuyện.",
+  "app.guide.project.body": "Dự án là một thư mục trên máy này. Các phiên chạy trong đó, và tệp, thay đổi, lịch sử git hiện bên cạnh phiên.",
   "app.guide.new-session.title": "Bắt đầu một phiên",
   "app.guide.new-session.body": "**+** mở tab Phiên mới: chọn dự án và CLI, rồi bắt đầu phiên. Mỗi phiên là một tab.",
   "app.guide.sidebar.narrow": "☰ mở danh sách dự án và phiên.",
@@ -467,7 +464,7 @@ export default {
   "app.guideTour.next": "Tiếp",
   "app.guideTour.live": "Bước {index}/{total}. {title}. {body}",
   // focus.ts / focus-page.tsx
-  // tabs-bar.tsx / tab-menu.ts / pane-ref.ts
+  // tabs-bar.svelte / tab-menu.ts
   "app.tabs.status.running": "đang chạy",
   "app.tabs.status.needsInput": "cần phản hồi",
   "app.tabs.status.unread": "chưa đọc",
@@ -497,11 +494,9 @@ export default {
   "app.tabMenu.splitRight": "Chia sang phải",
   "app.tabMenu.splitDown": "Chia xuống dưới",
   "app.tabMenu.copyPath": "Sao chép đường dẫn",
-  "app.tabMenu.goToSession": "Đến phiên",
   "app.tabMenu.copyId": "Sao chép ID phiên",
   "app.tabMenu.copyCwd": "Sao chép đường dẫn cwd",
   "app.tabMenu.reveal": "Hiện trong thanh bên",
-  "app.paneKind.file": "Tệp",
   // App.tsx
   "app.main.newSession": "Phiên mới",
   "app.main.promptNotSent": "Chưa gửi prompt: {message}",
@@ -963,7 +958,6 @@ export default {
   "app.cmd.openDatabases": "Mở cơ sở dữ liệu",
   "app.toolView.back": "Quay lại",
   "app.toolView.close": "Đóng",
-  "app.toolView.notAvailable": "Tool view này chưa khả dụng.",
   "app.databases.title": "Cơ sở dữ liệu",
   "app.databases.refresh": "Làm mới",
   "app.databases.loading": "Đang quét dịch vụ cơ sở dữ liệu…",

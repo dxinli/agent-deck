@@ -339,7 +339,7 @@ describe("Session files stay in the Files pane", () => {
     await waitFilesEditor("/p/demo/src/a.ts");
   });
 
-  it("restores an old Session file item tab and draft into the Files pane and cleans the removed tab records", async () => {
+  it("restores an old persisted file tab and draft into the Files pane and cleans the removed tab records", async () => {
     page.unmount();
     treeReplies();
     localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, `file:${ID}:/p/demo/src/a.ts`, `artifact:${ID}:p1`]));

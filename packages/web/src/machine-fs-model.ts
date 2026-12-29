@@ -695,11 +695,6 @@ const basenameOf = (path: string): string => {
   return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1) || path || "/";
 };
 
-/** Standalone Filesystem tab title; always includes its Side. */
-export function filesystemTabTitle(side: string): string {
-  return `Filesystem · ${side}`;
-}
-
 /**
  * Editor-tab labels across Sides. A file shows its basename by default; when different Sides share a basename
  * (including the same path), every colliding label gets ` · <side>`. Tooltips always include path and Side.

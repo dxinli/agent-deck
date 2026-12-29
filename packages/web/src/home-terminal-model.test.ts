@@ -14,7 +14,6 @@ import {
   homeTerminalAvailability,
   homeTerminalEmptyState,
   homeTerminalRetryPlan,
-  homeTerminalTabTitle,
   homeTerminalUnavailableReason,
   isRetryableHomeTerminalError,
   reduceHomeTerminal,
@@ -493,7 +492,7 @@ describe("empty states, helpers and retry plans", () => {
     expect(homeTerminalRetryPlan(removed, "v1")).toEqual({ allowed: false, reason: "side-removed" });
   });
 
-  it("exposes the shared group, attachments, active selection and tab title", () => {
+  it("exposes the shared group, attachments and active selection", () => {
     const state = attachedState(["v1", "v2"]);
     expect(homeGroupTerminals(state)).toEqual([terminal("t1")]);
     expect(findHomeTerminal(state, "t1")).toEqual(terminal("t1"));
@@ -502,6 +501,5 @@ describe("empty states, helpers and retry plans", () => {
     expect(homeTerminalAttachments(state, "missing")).toEqual([]);
     expect(activeHomeTerminal(state, "v1")).toEqual(terminal("t1"));
     expect(activeHomeTerminal(state, "missing")).toBeUndefined();
-    expect(homeTerminalTabTitle("ssh:prod")).toBe("Terminal · ssh:prod");
   });
 });

@@ -24,8 +24,7 @@ import { phone } from "@/lib/runes/narrow.svelte";
 import { repos as reposOf } from "@/lib/runes/repos.svelte";
 import { openViewer as openViewerRune } from "@/lib/runes/viewer.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, PanelsSlice, PanelTarget } from "./app-types.ts";
-import type { Pane } from "./pane-tabs.svelte";
+import type { App, PanelPane, PanelsSlice, PanelTarget } from "./app-types.ts";
 import { sticky, stable, watch } from "./runes.svelte.ts";
 
 const sameTarget = (a: PanelTarget | undefined, b: PanelTarget | undefined) => a === b || (!!a && !!b && a.key === b.key && a.cwd === b.cwd && a.sessionId === b.sessionId);
@@ -34,13 +33,13 @@ export function createPanels(app: App): PanelsSlice {
   const lgOf = () => app.ws.lg;
   const phoneRune = phone();
 
-  let paneHist = $state.raw<Record<string, Pane[]>>({});
+  let paneHist = $state.raw<Record<string, PanelPane[]>>({});
   const hist = $derived((app.ws.currentId && paneHist[app.ws.currentId]) || []);
-  const histPane = $derived<Pane>(hist[0] ?? "session");
+  const histPane = $derived<PanelPane>(hist[0] ?? "session");
   let paneTabs = $state.raw(loadPaneTabs());
   let sheetOpen = $state(false);
   let sheetOpener: HTMLElement | null = null;
-  function setPane(p: Pane) {
+  function setPane(p: PanelPane) {
     const id = app.ws.currentId;
     if (!id) return;
     rememberPane(p);
@@ -159,7 +158,6 @@ export function createPanels(app: App): PanelsSlice {
     const id = app.ws.currentId;
     return isSession(id) ? id : last && app.ws.sessionOf(last) ? last : undefined;
   });
-  const panelView = $derived(undefined);
   const panelCwd = $derived(panelTarget?.cwd);
   const changedPaths: string[] = [];
   let listedChanges = $state.raw<PanelsSlice["listedChanges"]>();
@@ -167,7 +165,7 @@ export function createPanels(app: App): PanelsSlice {
 
   let gitProbe = $state(false);
   let gitChecked = $state<string>();
-  const pane = $derived<Pane>(histPane);
+  const pane = $derived<PanelPane>(histPane);
   const knownGit = $derived(!!panelCwd && !!app.conn.worktrees[projectOf(panelCwd, app.conn.worktrees)]);
   const reposRune = reposOf(
     () => app.conn.client,
@@ -189,9 +187,8 @@ export function createPanels(app: App): PanelsSlice {
   let refreshCounts = $state.raw<Partial<Record<PaneId, number>>>({});
   const refresh = (p: PaneId) => void (refreshCounts = { ...refreshCounts, [p]: (refreshCounts[p] ?? 0) + 1 });
   const refreshSeq = (p: PaneId) => refreshCounts[p] ?? 0;
-  const refreshBlock = (p: Pane | undefined): RefreshBlock | undefined => {
+  const refreshBlock = (p: PaneId | undefined): RefreshBlock | undefined => {
     if (p === undefined) return "none";
-    if (p === "session") return "session";
     if (p === "terminal") return "terminal";
     if (isAddonPane(p)) return "addon";
     return isRefreshablePane(p) ? undefined : "none";
@@ -243,7 +240,7 @@ export function createPanels(app: App): PanelsSlice {
   );
 
   const openArea = (a: DockArea, v = true) => (a === "side" ? (panel = v) : (bottomOpen = v));
-  function reveal(p: Pane) {
+  function reveal(p: PanelPane) {
     setPane(p);
     if (p === "session") return;
     if (!lgOf()) return void openSheet();
@@ -255,7 +252,7 @@ export function createPanels(app: App): PanelsSlice {
     if (repoList?.projectKey) setRepoChoice(repoList.projectKey, r.rel);
     reveal("graph");
   }
-  function selectPane(p: Pane) {
+  function selectPane(p: PanelPane) {
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
   }
@@ -437,9 +434,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     get paneOwner() {
       return paneOwner;
-    },
-    get panelView() {
-      return panelView;
     },
     get panelCwd() {
       return panelCwd;

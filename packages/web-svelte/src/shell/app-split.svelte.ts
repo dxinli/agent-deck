@@ -41,7 +41,7 @@ export function createSplit(app: App): SplitSlice {
   const onScreen = (id: string) => (splitShown ? split()!.ids.includes(id) : id === app.ws.activeId);
 
   // A Session tab dragged onto the session area (GH-356): an edge splits there, the middle of a split shows the Session in it.
-  // Only Session drags take part: pane, file, artifact and standalone tabs never show a split target.
+  // Only Session drags take part: other tabs never show a split target.
   const drop = splitDrop({
     enabled: () => app.ws.lg && isSession(app.ws.store.get().active),
     accept: (d) => isSession(d.tab),

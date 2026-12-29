@@ -4,7 +4,6 @@ import { beginSlices, endSlices } from "./app-pre.svelte.ts";
 import type { App } from "./app-types.ts";
 import { createActions } from "./app-actions.svelte.ts";
 import { createConn } from "./app-connection.svelte.ts";
-import { createDocks } from "./app-docks.svelte.ts";
 import { createPaneTab } from "./app-pane-tab.svelte.ts";
 import { createPanels } from "./app-panels.svelte.ts";
 import { createTerm } from "./app-terminal.svelte.ts";
@@ -34,7 +33,6 @@ export function createApp(): App {
   app.panels = createPanels(app);
   app.paneTab = createPaneTab(app);
   app.term = createTerm(app);
-  app.docks = createDocks(app);
   app.split = createSplit(app);
   app.alerts = createAlerts(app);
   app.cmds = createCmds(app);

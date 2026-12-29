@@ -11,8 +11,6 @@ import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
 import type { DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
-import type { parseRef } from "@web/pane-ref.ts";
-import type { Drag } from "@web/pane-drop.ts";
 import type { Split, SplitDir } from "@web/split.ts";
 import type { DropState } from "@web/split-drop.ts";
 import type { OpenViewer, ViewerState } from "@web/viewer.ts";
@@ -21,7 +19,6 @@ import type { AddonApi, AddonsState, AddonCommandRun } from "@web/addons.ts";
 import type { ThemePref } from "@web/theme.ts";
 import type { UpdateInfo } from "@web/update.ts";
 import type { RepoList } from "@web/repo-choice.ts";
-import type { Readable } from "@web/open-path.ts";
 import type { UploadOwner } from "@web/upload-owner.ts";
 import type { EditorStore } from "@web/editor-store.ts";
 import type { ChapterId, GuideHost } from "@web/guide.ts";
@@ -29,15 +26,15 @@ import type { Card } from "@web/notify.ts";
 import type { Phase } from "@web/lifecycle.ts";
 import type { sideLookup } from "@web/side-info.ts";
 import type { CardItem } from "@/chrome/notifications.types.ts";
-import type { DropAt } from "@/chrome/dock-area.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { ToolQuery, ToolView } from "@web/tool-routes.ts";
-import type { Pane } from "./pane-tabs.svelte";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
 export type PanelTarget = { key: string; cwd: string; sessionId?: string };
+/** A pane selection of the fixed Side / Bottom panel, or the Pane sheet's "back to session" entry. */
+export type PanelPane = PaneId | "session";
 export type ToastAction = { label: string; onClick: () => void };
 export type ToastState = { key: number; message: string; action?: ToastAction };
 export type ToastInput = string | { message: string; action: ToastAction } | undefined;
@@ -101,7 +98,7 @@ export interface WsSlice {
   readonly tabs: string[]; readonly activeId: string | undefined;
   readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
   readonly strip: string[]; readonly openTabIds: ReadonlySet<string>;
-  readonly paneRef: ReturnType<typeof parseRef>; readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
+  readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
   readonly active: SessionInfo | undefined; readonly view: SessionView | undefined; readonly shown: SessionInfo | undefined;
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
   scrollKeys: Record<string, number>; bumpScroll(id: string): void;
@@ -130,7 +127,7 @@ export interface TabsSlice {
   readonly mergeOn: boolean; readonly tabMerge: MergeContext | undefined; readonly keysFinal: boolean;
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
-  tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
+  tabInfo(id: string): TabInfo; tabLabel(id: string): string;
   closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
   dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
@@ -162,19 +159,19 @@ export interface ActionsSlice {
 
 export interface PanelsSlice {
   readonly layout: Layout; readonly addonPanes: PaneId[]; readonly hosts: Record<PaneId, HTMLDivElement>;
-  paneHist: Record<string, Pane[]>; readonly pane: Pane; setPane(p: Pane): void; reveal(p: Pane): void; selectPane(p: Pane): void;
+  paneHist: Record<string, PanelPane[]>; readonly pane: PanelPane; setPane(p: PanelPane): void; reveal(p: PanelPane): void; selectPane(p: PanelPane): void;
   /** Below lg: the full-screen Pane sheet opened from the Session header. */
   readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
   panel: boolean; fileTree: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
-  readonly panelView: SessionView | undefined; readonly panelCwd: string | undefined;
+  readonly panelCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
   reloadRepos(): void; readonly graphCwd: string | undefined;
   /** The unified refresh: bumps the pane's signal; its panel re-reads like its old refresh button. */
   refresh(p: PaneId): void; refreshSeq(p: PaneId): number;
   /** Undefined when the pane supports refresh; else why the refresh button is disabled. */
-  refreshBlock(p: Pane | undefined): RefreshBlock | undefined;
+  refreshBlock(p: PaneId | undefined): RefreshBlock | undefined;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
@@ -204,8 +201,8 @@ export interface PaneTabSlice {
   openFilesystem(side: string): string; openHomeTerminal(side: string): string;
   openDatabases(projectCwd?: string): string;
   readonly databasesTarget: { cwd: string; seq: number } | undefined;
-  pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
-  folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;
+  pathDialog: { value: string; error?: string } | undefined;
+  folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void;
 }
 
 export interface TermSlice {
@@ -214,14 +211,6 @@ export interface TermSlice {
   readonly termMounted: boolean;
   wantTerminal(cwd: string): void; askTerminal(): void;
   openLogin(cli?: CliName): void; runInTerminal(command: string): void; toggleTerminal(): void; newTerminal(): void;
-}
-
-export interface DocksSlice {
-  dropAt: DropAt | undefined; stripDrag: Drag | undefined;
-  sideEl: HTMLElement | null; bottomEl: HTMLElement | null;
-  dragging(a: DockArea): boolean; takes(a: DockArea): (e: { dataTransfer: DataTransfer | null }) => boolean;
-  dropTab(a: DockArea): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean; onDropTab: (e: unknown) => void };
-  dropCls(a: DockArea): string;
 }
 
 export interface SplitSlice {
@@ -284,5 +273,5 @@ export interface CacheSlice {
 
 export interface App {
   ui: UiSlice; conn: ConnSlice; ws: WsSlice; route: RouteSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
-  docks: DocksSlice; split: SplitSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
+  split: SplitSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }

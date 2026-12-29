@@ -47,8 +47,6 @@ export default {
   "session.permission.label": "Permission request",
   "session.permission.planTitle": "Ready to code? {engine} has written up a plan",
   "session.permission.title": "Permission required",
-  "session.permission.openPlanTab": "Open plan in tab",
-  "session.permission.openTab": "Open in tab",
   "session.permission.openPlanPopup": "Open plan in popup",
   "session.permission.openPopup": "Open in popup",
   "session.permission.stop": "Stop",

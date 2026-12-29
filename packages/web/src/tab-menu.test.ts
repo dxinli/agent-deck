@@ -13,10 +13,9 @@ it("GH-359 session tab sections: move, close block, copy and reveal in order wit
   ]);
   expect(tabMenuSections(all)[1]![1]!.testId).toBe("tab-menu-closeOthers");
   expect(tabMenuSections(all).flat().map((x) => x.id)).not.toContain("pin");
-  expect(tabMenuSections({ ...all, pane: { label: "Plan" } }).flat().map((x) => x.id)).not.toContain("pin");
 });
 
-it("GH-401 a session tab never offers moving into a dock, even with a legacy dock flag; the New session tab and pane tabs are unchanged", () => {
+it("GH-401 a session tab never offers moving into a dock, even with a legacy dock flag; the New session tab is unchanged", () => {
   const sections = tabMenuSections(all);
   expect(sections.map((s) => s.map((x) => x.label))).toEqual([
     ["Move left", "Move right"],
@@ -28,9 +27,6 @@ it("GH-401 a session tab never offers moving into a dock, even with a legacy doc
   for (const x of [...sections.flat(), ...tabMenuSections(legacy).flat()]) expect(["moveSide", "moveBottom"]).not.toContain(x.id);
   const legacyNew = { ...all, session: false, dock: true };
   expect(tabMenuSections(legacyNew)).toHaveLength(2);
-  const pane = { ...all, pane: { label: "Plan" } };
-  const legacyPane = { ...pane, dock: true };
-  expect(tabMenuSections(legacyPane)).toEqual(tabMenuSections(pane));
 });
 
 it("GH-359 the New session tab has the move and close sections only", () => {
@@ -68,34 +64,9 @@ it("GH-356 the split section is last, disabled without a second session, and abs
   expect(tabMenuSections({ ...all, session: false, split: { can: true } })).toHaveLength(2);
 });
 
-it("a legacy pane tab menu has no move-to-panel or split items; it keeps close and Go to session", () => {
-  const sections = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
-  expect(sections.map((x) => x.map((e) => e.label))).toEqual([
-    ["Move left", "Move right"],
-    ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Go to session"],
-  ]);
-  const flat = sections.flat();
-  for (const gone of ["moveSide", "moveBottom", "copyId", "reveal", "splitRight", "splitDown", "splitNote"]) expect(flat.map((e) => e.id)).not.toContain(gone);
-  expect(flat.filter((e) => e.disabled)).toEqual([]);
-  expect(flat.find((e) => e.id === "goToSession")!.testId).toBe("tab-menu-goToSession");
-});
-
-it("only Session tabs get Split right / down; legacy pane and Git graph menus never do", () => {
-  for (const pane of [{ label: "Git graph" }, { label: "Plan" }]) {
-    const ids = tabMenuSections({ ...all, pane, split: { can: true } }).flat().map((e) => e.id);
-    for (const gone of ["splitRight", "splitDown", "splitNote", "moveSide", "moveBottom"]) expect(ids, pane.label).not.toContain(gone);
-  }
+it("only Session tabs get Split right / down; the New session tab never does", () => {
   expect(tabMenuSections({ ...all, session: false, split: { can: true } }).flat().map((e) => e.id)).not.toContain("splitRight");
-});
-
-it("legacy pane tabs have no file-specific, dock or split entries", () => {
-  const legacy = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
-  expect(legacy.map((s) => s.map((x) => x.id))).toEqual([
-    ["moveLeft", "moveRight"],
-    ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
-    ["goToSession"],
-  ]);
-  const flat = legacy.flat();
-  for (const gone of ["copyPath", "moveToFiles", "moveToArtifacts", "copyRel", "revealInFiles", "moveSide", "moveBottom", "splitRight", "splitDown", "pin"]) expect(flat.map((e) => e.id)).not.toContain(gone);
+  for (const gone of ["splitNote", "moveSide", "moveBottom", "copyPath", "moveToFiles", "moveToArtifacts", "copyRel", "revealInFiles", "pin"]) {
+    expect(tabMenuSections({ ...all, split: { can: true } }).flat().map((e) => e.id)).not.toContain(gone);
+  }
 });

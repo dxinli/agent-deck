@@ -4,7 +4,6 @@ import { cardText, describeCard, IN_APP_EVENT, loadInApp, type Card } from "@web
 import { disablePush, enablePush, pushSupported } from "@web/push.ts";
 import { draggedTab } from "@web/tab-status.ts";
 import { onDaemonMachine } from "@web/open-external-menu.ts";
-import { ownerOf } from "@web/pane-ref.ts";
 import { offer, promptBusy, setRecommendationHost, subscribeRecommendations } from "@web/recommendations.ts";
 import { worktreeName } from "@web/sessions.ts";
 import { NEW_TAB, projectName } from "@web/tabs.ts";
@@ -79,7 +78,7 @@ export function createAlerts(app: App): AlertsSlice {
     () => {
       if (app.conn.status !== "connected") return;
       const id = app.ws.activeId;
-      const sessionId = app.ui.focused && id && id !== NEW_TAB ? ownerOf(id) : undefined;
+      const sessionId = app.ui.focused && id && id !== NEW_TAB ? id : undefined;
       client().request({ type: "push.focus", ...(sessionId && { sessionId }) }).catch(() => {});
     },
   );

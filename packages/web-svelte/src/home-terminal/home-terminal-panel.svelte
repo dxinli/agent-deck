@@ -18,7 +18,7 @@
    * `side`: SideInfo.id of the Side whose HOME this page is; sent on every machine.* request.
    * `client`: the app connection's client (connect() in shell/app-connection.svelte.ts); machine.terminal.* frames are
    *   received through client.onMachineTerminal() (and the app-connection fan-out, deduped).
-   * `active`: the page is the visible focused main-area pane. Inactive pages neither create nor attach; they only detach
+   * `active`: the page is the visible focused Tool view page. Inactive pages neither create nor attach; they only detach
    *   (deactivation unmounts the view, whose cleanup sends machine.terminal.detach — the shell keeps running).
    */
   interface Props {

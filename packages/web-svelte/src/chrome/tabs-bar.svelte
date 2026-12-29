@@ -1,7 +1,7 @@
 <script lang="ts">
   // Titlebar tabs (OpenCode titlebar-tab-strip): avatar + title + close; middle click closes, drag reorders, overflow scrolls.
   // Reorder without drag (WCAG 2.5.7): Alt+Shift+Arrow or Ctrl+Shift+PageUp/PageDown on a focused tab, or the tab context menu.
-  // Flat strip: Session tabs and the New session tab in stored order, no grouping, collapse, compact or pin.
+  // Flat strip: Session tabs and the New session tab in stored order.
   // Below md the strip collapses into a switcher (a Select showing the active tab).
   // Tab context menu: Close others / to the right / all, Reopen closed tab, Copy session ID / cwd path, Reveal in sidebar, Clean up tabs submenu; Shift+F10 or the ContextMenu key opens it.
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
@@ -28,8 +28,6 @@
   import { GHOST, QUIET_PRESSED, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
 
   interface Props {
-    /** GH-402: a strip tab starts (id) or ends (undefined) a drag; App shows what the tab can be dropped on. */
-    onDragTab?: (id?: string) => void;
     tabs: string[];
     activeId?: string;
     info: (id: string) => TabInfo;
@@ -64,7 +62,7 @@
   }
 
 
-  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onTabCommand, cleanupMenu, onCleanup, canReopen, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, onDragTab }: Props = $props();
+  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onTabCommand, cleanupMenu, onCleanup, canReopen, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed }: Props = $props();
 
   // The states only the session header showed: error and closed, noted in the switcher below md where the header row is gone.
   const stateNote = (x: TabInfo) => (x.state === "exited" ? t("tui.state.exited") : "");
@@ -206,7 +204,6 @@
         {onSelect}
         {onClose}
         {onMove}
-        {onDragTab}
         cleanup={cleanupMenu && onCleanup ? () => cleanupMenu() : undefined}
         onCleanup={cleanupMenu && onCleanup ? cleanUp : undefined}
         onMenuMove={(by) => moveBy(id, by)}
@@ -248,7 +245,7 @@
           class={`${GHOST} max-md:h-11! min-w-0 flex-1 touch-none overflow-hidden bg-secondary! px-1.5 font-medium text-foreground`}
           {...trigger.props}
         >
-          {#if active && activeId}<TabIcon s={status(activeId, active)} cwd={active.cwd} kind={active.kind} />{/if}
+          {#if active && activeId}<TabIcon s={status(activeId, active)} cwd={active.cwd} />{/if}
           <span {@attach (el) => (trigger.setTitle(el), () => trigger.setTitle(null))} class="flex min-w-0 flex-col text-left">
             <span class="truncate" data-slot="tab-switcher-title">
               {#if active?.titleLoading}<TitleSkeleton title={active.title} />{:else}{active?.title ?? t("app.tabs.openTabs")}{/if}
@@ -264,7 +261,7 @@
             {@const label = rowStatusText(s, stateNote(x))}
             {@const srName = srStatus(s, stateNote(x))}
             <SwipeRow {id} {swiped} label={srName ? [x.title, place(x), srName].filter(Boolean).join(", ") : undefined} onClose={onSwipeClose ?? onClose}>
-              <TabIcon {s} cwd={x.cwd} kind={x.kind} />
+              <TabIcon {s} cwd={x.cwd} />
               <span class="flex min-w-0 flex-1 flex-col">
                 {#if x.titleLoading}<TitleSkeleton title={x.title} />{:else}<span class="truncate">{x.title}</span>{/if}
                 {#if place(x)}<span class="truncate text-muted-foreground text-xs leading-4">{place(x)}</span>{/if}

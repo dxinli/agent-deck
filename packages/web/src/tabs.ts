@@ -1,7 +1,7 @@
 // Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner, ownerOf, parseRef } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyTabOwner } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -15,7 +15,7 @@ export function closeTab(tabs: string[], id: string, active?: string) {
   return { tabs: rest, active: active === id ? (rest[at] ?? rest[at - 1]) : active };
 }
 
-/** Closes several tabs at once (a group). An active tab among them is replaced by the first tab after it, else the last one before it (Chrome), else none. */
+/** Closes several tabs at once (Close others / right / all). An active tab among them is replaced by the first tab after it, else the last one before it (Chrome), else none. */
 export function closeMany(tabs: string[], ids: string[], active?: string) {
   const gone = new Set(ids);
   const rest = tabs.filter((t) => !gone.has(t));
@@ -49,20 +49,10 @@ export function moveTab(tabs: string[], from: string, to: string) {
  * True when every tab's session is resolved, so auto-close may run (GH-196): needs the first session list (`listLoaded`)
  * and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a
  * dropped connection; there is no timeout, so such a tab would otherwise wait forever; it settles like a known one). The
- * new-session tab and removed standalone refs have no session and are always settled.
+ * new-session tab has no session and is always settled.
  */
 export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: string) => boolean, failed: ReadonlySet<string> = new Set()) {
-  return listLoaded && tabs.every((id) => id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
-}
-
-/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes / removed standalone and item tabs never open as tabs. */
-export function insertPaneTab(tabs: string[], ref: string) {
-  if (isFixedPaneRef(ref) || isLegacyDatabasesRef(ref) || isLegacyMachineRef(ref) || legacyItemOwner(ref) || tabs.includes(ref)) return tabs;
-  const at = tabs.indexOf(ownerOf(ref));
-  if (at < 0) return [...tabs, ref];
-  const next = [...tabs];
-  next.splice(at + 1, 0, ref);
-  return next;
+  return listLoaded && tabs.every((id) => id === NEW_TAB || known(id) || failed.has(id));
 }
 
 export function replaceTab(tabs: string[], old: string, id: string) {
@@ -71,9 +61,8 @@ export function replaceTab(tabs: string[], old: string, id: string) {
   return tabs.includes(id) ? tabs.filter((t) => t !== old) : tabs.map((t, i) => (i === at ? id : t));
 }
 
-/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart; removed standalone and item refs are always stale. */
-export const staleTabs = (tabs: string[], known: Set<string>) =>
-  tabs.filter((id) => id !== NEW_TAB && (isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyItemOwner(id) !== undefined || !known.has(ownerOf(id))));
+/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */
+export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !known.has(id));
 
 /** Project avatar color (OpenCode project-avatar-v2 palette). */
 export const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"] as const;
@@ -100,7 +89,7 @@ export function avatarColors(cwds: Iterable<string>) {
 
 export const avatarColor = (cwd: string, known?: Map<string, AvatarColor>) => known?.get(cwd) ?? AVATAR_COLORS[hashSlot(cwd)]!;
 
-// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, or a pane ref.
+// The active tab lives in the URL hash, so a reload reopens it: a session id or "#new" for the new-session tab.
 export const tabHash = (id: string) => `#${encodeURIComponent(id)}`;
 // A subagent view adds its run: `#<session id>/agent/<subagent part id>`.
 const SESSION_HASH = /^#([0-9a-f-]{36}|ses_[A-Za-z0-9]+)(?:\/agent\/([^/]+))?$/i;
@@ -111,16 +100,14 @@ const safeDecode = (s: string) => {
     return "";
   }
 };
-/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Removed standalone/machine hashes open nothing; legacy pane and item hashes fall back to their owner Session. */
+/** Only Session and New session hashes round-trip. Removed Pane / item hashes fall back to their owner Session; removed machine / Databases hashes open nothing. */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   const raw = safeDecode(hash.slice(1));
   if (isLegacyDatabasesRef(raw) || isLegacyMachineRef(raw)) return undefined;
-  const legacy = legacyItemOwner(raw);
+  const legacy = legacyTabOwner(raw);
   if (legacy) return legacy;
-  const ref = parseRef(raw);
-  if (ref && isFixedPaneRef(raw)) return ref.owner || undefined;
-  return ref ? raw : SESSION_HASH.exec(hash)?.[1];
+  return SESSION_HASH.exec(hash)?.[1];
 };
 /** `#open-file=<path>` / `#open-folder=<path>` (`agent-deck open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
@@ -143,9 +130,9 @@ const KEY = "agent-deck.tabs";
 export function loadTabs(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    // Old main-area Pane tabs (built-in or addon pane) and removed Session file / artifact tabs are dropped: fixed panes live in
-    // their panels and Session files open in the Files pane.
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t) && !isLegacyDatabasesRef(t) && !isLegacyMachineRef(t) && !legacyItemOwner(t)))] : [];
+    // Removed Pane / addon pane / Session file / artifact tabs, standalone machine pages/files and Databases tabs are dropped:
+    // fixed panes live in their panels, session and machine files open in the Files pane / Filesystem Tool view.
+    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isLegacyDatabasesRef(t) && !isLegacyMachineRef(t) && !legacyTabOwner(t)))] : [];
   } catch {
     return [];
   }

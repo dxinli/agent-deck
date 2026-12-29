@@ -38,7 +38,7 @@ export type CommandContext = {
   splitPrev?: () => void;
   joinSplits?: () => void;
   quickOpen: () => void;
-  /** Asks for an absolute path and opens that file in a standalone tab (GH-1112). */
+  /** Asks for an absolute path and opens it in the Filesystem Tool view (GH-1112). */
   openPath: () => void;
   /** Opens the whole-machine Filesystem page of the Side whose machine pages apply (ADR 0015); absent while that Side is not ready. */
   openFilesystem?: () => void;

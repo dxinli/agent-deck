@@ -49,8 +49,6 @@ export default {
   "session.permission.label": "Yêu cầu cấp quyền",
   "session.permission.planTitle": "Sẵn sàng viết mã? {engine} đã soạn xong kế hoạch",
   "session.permission.title": "Cần cấp quyền",
-  "session.permission.openPlanTab": "Mở kế hoạch trong tab",
-  "session.permission.openTab": "Mở trong tab",
   "session.permission.openPlanPopup": "Mở kế hoạch trong cửa sổ nổi",
   "session.permission.openPopup": "Mở trong cửa sổ nổi",
   "session.permission.stop": "Dừng",

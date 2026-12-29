@@ -131,21 +131,6 @@ it("phone: the third pick of a neighbour tab shows the swipe tip", async () => {
   expect(show).toHaveBeenCalledExactlyOnceWith("Tip: swipe up or down on the tab name to switch tabs.", undefined);
 });
 
-it.each([
-  ["terminal", "Terminal"],
-  ["artifacts", "Artifacts"],
-] as const)("phone: the switcher lists a %s pane tab as a row with its title", async (kind, title) => {
-  const info = (id: string): TabInfo => (id === "pane" ? { title, kind, cwd: "/p/a", unread: false, transcript: false } : INFO[id]!);
-  const el = document.createElement("div");
-  document.body.append(el);
-  root = createRoot(el);
-  root!.render(TabsBar, { tabs: ["a", "pane"], activeId: "a", info: info, onSelect: () => {}, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }); await settle();
-  el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); await settle();
-  await wait(60);
-  const row = rows().find((r) => r.textContent?.includes(title))!;
-  expect(row).toBeTruthy();
-});
-
 it("phone: a running row shows the spinner and no running text; its accessible name keeps running", { tags: ["regression"] }, async () => {
   const { bar, openList } = mount();
   await bar(["a", "x"], "a");

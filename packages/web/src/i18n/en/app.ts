@@ -91,7 +91,7 @@ export default {
   "app.palette.placeholder": "Search commands and sessions",
   "app.palette.searchingMessages": "Searching messages…",
   "app.palette.noResults": "No results",
-  "app.palette.openInTab": "open in a tab",
+  "app.palette.openInTab": "already open",
   "app.palette.current": "current",
   // find-in-files.tsx
   "app.find.title": "Find in files",
@@ -393,7 +393,7 @@ export default {
   "app.sidePanel.checkAgain": "Check again",
   "app.sidePanel.retry": "Retry",
   "app.sidePanel.install": "Install",
-  // layout.ts / dock-area.tsx
+  // layout.ts / dock-area.svelte
   "app.layout.pane.changes": "Changes",
   "app.layout.pane.files": "Files",
   "app.layout.pane.graph": "Git graph",
@@ -402,7 +402,6 @@ export default {
   "app.layout.pane.tickets": "Tickets",
   "app.layout.pane.artifacts": "Artifacts",
   "app.layout.pane.filesystem": "Filesystem",
-  "app.layout.pane.homeTerminal": "Terminal",
   "app.layout.area.side": "Side panel",
   "app.layout.area.bottom": "Bottom panel",
   "app.dock.tab.changes": "changes",
@@ -413,9 +412,7 @@ export default {
   "app.dock.tab.tickets": "tickets",
   "app.dock.tab.artifacts": "artifacts",
   "app.dock.morePanes": { one: "{count} more pane", other: "{count} more panes" },
-  "app.dock.tab.session": "session",
   "app.dock.refresh": "Refresh",
-  "app.dock.refreshDisabled.session": "Sessions have nothing to refresh",
   "app.dock.refreshDisabled.terminal": "The terminal has nothing to refresh",
   "app.dock.refreshDisabled.addon": "This addon does not support refresh",
   "app.dock.refreshDisabled.none": "No tab to refresh",
@@ -424,7 +421,7 @@ export default {
   "app.guide.welcome.body": "A one-minute tour of projects, sessions, files, changes, git and the terminal. Press → or Next.",
   "app.guide.project.narrow": "A project is a folder on this machine. Sessions run in it. Tap ☰, then **Add project**.",
   "app.guide.project.title": "Add a project",
-  "app.guide.project.body": "A project is a folder on this machine. Sessions run in it, and its files, changes and git history show beside the chat.",
+  "app.guide.project.body": "A project is a folder on this machine. Sessions run in it, and its files, changes and git history show beside the session.",
   "app.guide.new-session.title": "Start a session",
   "app.guide.new-session.body": "**+** opens a New session tab: pick the project and CLI, then start the session. Each session is a tab.",
   "app.guide.sidebar.narrow": "☰ opens projects and sessions.",
@@ -465,7 +462,7 @@ export default {
   "app.guideTour.next": "Next",
   "app.guideTour.live": "Step {index} of {total}. {title}. {body}",
   // focus.ts / focus-page.tsx
-  // tabs-bar.tsx / tab-menu.ts / pane-ref.ts
+  // tabs-bar.svelte / tab-menu.ts
   "app.tabs.status.running": "running",
   "app.tabs.status.needsInput": "needs input",
   "app.tabs.status.unread": "unread",
@@ -495,11 +492,9 @@ export default {
   "app.tabMenu.splitRight": "Split right",
   "app.tabMenu.splitDown": "Split down",
   "app.tabMenu.copyPath": "Copy path",
-  "app.tabMenu.goToSession": "Go to session",
   "app.tabMenu.copyId": "Copy session ID",
   "app.tabMenu.copyCwd": "Copy cwd path",
   "app.tabMenu.reveal": "Reveal in sidebar",
-  "app.paneKind.file": "File",
   // App.tsx
   "app.main.newSession": "New session",
   "app.main.promptNotSent": "Prompt not sent: {message}",
@@ -962,7 +957,6 @@ export default {
   "app.cmd.openDatabases": "Open databases",
   "app.toolView.back": "Back",
   "app.toolView.close": "Close",
-  "app.toolView.notAvailable": "This Tool view is not available yet.",
   "app.databases.title": "Databases",
   "app.databases.refresh": "Refresh",
   "app.databases.loading": "Scanning for database services…",

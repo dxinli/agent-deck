@@ -1,6 +1,6 @@
-// Split view: the session area shows two Sessions side by side or stacked. Panes, files, artifacts and standalone pages never take part in a split. `activeId` stays the single source of truth for "the current session": the active split always shows it.
+// Split view: the Main area shows two Sessions side by side or stacked. Only Sessions take part; `activeId` stays the single source of truth for "the current session": the active split always shows it.
 import { NEW_TAB, closeTab } from "./tabs.ts";
-import { isLegacyDatabasesRef, isLegacyMachineRef, isPaneRef, legacyItemOwner } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyTabOwner } from "./pane-ref.ts";
 import { t } from "./i18n.ts";
 
 export type SplitDir = "row" | "col";
@@ -15,7 +15,7 @@ export const MIN_RATIO = 0.15;
 export const MAX_RATIO = 0.85;
 
 export const isSession = (id: unknown): id is string =>
-  typeof id === "string" && !!id && id !== NEW_TAB && !isPaneRef(id) && !isLegacyDatabasesRef(id) && !isLegacyMachineRef(id) && !legacyItemOwner(id);
+  typeof id === "string" && !!id && id !== NEW_TAB && !isLegacyDatabasesRef(id) && !isLegacyMachineRef(id) && !legacyTabOwner(id);
 /** Both splits can be drawn: both are listed Sessions. */
 export const splitShowable = (ids: readonly string[], o: { listed: (session: string) => boolean; ready: (session: string) => boolean }): boolean =>
   ids.length === MAX_SPLITS && ids.every((id) => isSession(id) && o.listed(id) && o.ready(id));
@@ -46,10 +46,10 @@ export function parseSplit(raw: string | null): Split | undefined {
   }
 }
 
-/** Applied each render: drops closed and non-session tabs, puts the active session in the active split. Same object when nothing changes. A non-session active tab (New session, file, standalone) suspends the split. */
+/** Applied each render: drops closed and non-session tabs, puts the active session in the active split. Same object when nothing changes. A non-session active tab (New session) suspends the split. */
 export function followSplit(s: Split | undefined, activeId: string | undefined, tabs: readonly string[]): Split | undefined {
   if (!s) return undefined;
-  // Only Sessions stay in a split: closed tabs, panes, files, artifacts and standalone pages are dropped.
+  // Only Sessions stay in a split: closed tabs and removed legacy refs are dropped.
   const open = s.ids.map((id) => (tabs.includes(id) && isSession(id) ? id : undefined));
   let ids: (string | undefined)[] = open;
   let at = s.at;

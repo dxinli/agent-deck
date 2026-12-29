@@ -4,7 +4,6 @@ import { untrack } from "svelte";
 import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner, ownerOf, parseRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
@@ -43,8 +42,7 @@ export function createWs(app: App): WsSlice {
   const activeId = $derived(lay.active);
   const strip = $derived(lay.tabs);
   const openTabIds = $derived(new Set(tabs));
-  const paneRef = $derived(parseRef(activeId));
-  const currentId = $derived(paneRef ? paneRef.owner : activeId);
+  const currentId = $derived(activeId);
   const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state : undefined);
   const phase = $derived(phaseOf(stateOf(currentId)));
   const justFinished = false;
@@ -61,11 +59,7 @@ export function createWs(app: App): WsSlice {
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
-  const existsTab = (id: string) => {
-    if (id === NEW_TAB) return true;
-    if (isFixedPaneRef(id) || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyItemOwner(id)) return false;
-    return app.conn.list.some((s) => s.id === ownerOf(id));
-  };
+  const existsTab = (id: string) => id === NEW_TAB || app.conn.list.some((s) => s.id === id);
 
   function performLayout(e: WorkspaceEffect) {
     if (e.type === "url") {
@@ -113,7 +107,7 @@ export function createWs(app: App): WsSlice {
 
   function closeTabs(gone: Set<string>) {
     if (!gone.size) return;
-    if (gone.has(ownerOf(hashTab() ?? ""))) openUi(undefined);
+    if (gone.has(hashTab() ?? "")) openUi(undefined);
     store.dispatch({ type: "dropOwners", owners: [...gone] });
   }
 
@@ -192,9 +186,6 @@ export function createWs(app: App): WsSlice {
     },
     get openTabIds() {
       return openTabIds;
-    },
-    get paneRef() {
-      return paneRef;
     },
     get currentId() {
       return currentId;

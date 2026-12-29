@@ -1,7 +1,9 @@
 // Drag a Session tab onto the session area (GH-356): an overlay shows what the drop does; native capture listeners, because xterm and previews inside the area swallow React's drag events (same reason as `useAreaDrop`). Only Session drags take part in a split.
 import { TAB_DRAG_TYPE, draggedTab } from "./tab-status.ts";
-import type { Drag } from "./pane-drop.ts";
 import { type DropZone, type SplitRefusal, dropZone } from "./split.ts";
+
+/** A strip tab being dragged. */
+export type Drag = { tab: string };
 
 /** Overlay rectangle in px relative to the area. */
 export type DropState = { zone: DropZone; box: { left: number; top: number; width: number; height: number }; /** Index of the split under the pointer (centre zone), -1 when none. */ over: number; /** Why a drop here does nothing (the overlay shows it). */ refused?: SplitRefusal };

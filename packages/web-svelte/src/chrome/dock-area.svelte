@@ -4,9 +4,8 @@
   import { AREA_LABEL, paneTabText, type DockArea, type PaneId } from "@web/layout.ts";
   import { Button } from "@/components/ui/button";
   import OverflowTabs from "../shell/overflow-tabs.svelte";
-  import type { DragEv } from "./dock-area.ts";
 
-  /** Wide screens only (below lg the panes are the pane switcher). `extra`: area buttons left of the tab strip's overflow menu. */
+  /** Wide screens only (below lg the panes are in the Pane sheet). `extra`: area buttons left of the tab strip's overflow menu. */
   interface Props {
     area: DockArea;
     panes: PaneId[];
@@ -14,14 +13,11 @@
     changes: number;
     onSelect: (p: PaneId) => void;
     extra?: Snippet;
-    /** GH-402: drags of legacy strip tabs (a file to Files, an artifact to Artifacts) that a pane tab accepts and what dropping one does. */
-    accepts?: (e: DragEv) => boolean;
-    onDropTab?: (e: DragEv) => void;
     /** The terminal is not a tab of this area: a `terminal` text entry at the end of the tab strip, pressed while the terminal shows. */
     terminalEntry?: { label: string; pressed: boolean; command?: string; onClick: () => void };
   }
 
-  let { area, panes, active, changes, onSelect, extra, accepts, onDropTab, terminalEntry }: Props = $props();
+  let { area, panes, active, changes, onSelect, extra, terminalEntry }: Props = $props();
 
   const keys = $derived([...panes]);
   const selected = $derived(active);
@@ -37,18 +33,6 @@
     size="sm"
     variant={p === active ? "secondary" : "ghost"}
     class="pointer-coarse:h-11"
-    ondragover={(e: DragEvent) => {
-      if (!accepts?.(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer!.dropEffect = "move";
-    }}
-    ondrop={(e: DragEvent) => {
-      if (!accepts?.(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      onDropTab?.(e as DragEv);
-    }}
     role="tab"
     aria-selected={p === active}
     onclick={() => onSelect(p)}

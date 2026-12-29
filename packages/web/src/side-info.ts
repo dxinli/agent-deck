@@ -127,11 +127,11 @@ export const saveSideFor = (kind: SideKind, id: string) => {
   }
 };
 
-/** The Side whose machine pages (Filesystem, HOME Terminal) an "open" shows: the shown Session's Side, else the active standalone page's Side, else the new-session project's Side, else the Hub's local Side. */
-export function machineSideOf(o: { shownCwd?: string; activeSide?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
+/** The Side whose machine Tool views (Filesystem, HOME Terminal) an "open" shows: the shown Session's Side, else the new-session project's Side, else the Hub's local Side. */
+export function machineSideOf(o: { shownCwd?: string; draftCwd?: string; sideOf: (cwd: string) => string }): string {
   const shown = o.shownCwd === undefined ? undefined : o.sideOf(o.shownCwd);
   const draft = o.draftCwd === undefined ? undefined : o.sideOf(o.draftCwd);
-  return shown ?? o.activeSide ?? draft ?? LOCAL_SIDE;
+  return shown ?? draft ?? LOCAL_SIDE;
 }
 
 /** A Side's machine pages can open: the Side is listed and ready, and not a Windows Side (ADR 0015: POSIX only). While the list is unknown the local Side stays openable so the page itself can report. */

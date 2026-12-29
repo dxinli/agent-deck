@@ -32,5 +32,4 @@
   onNew={() => app.send.newSession()}
   home={app.ui.sidebar}
   onHome={() => (app.ui.sidebar = !app.ui.sidebar)}
-  onDragTab={app.ws.lg ? (id) => (app.docks.stripDrag = id ? { tab: id } : undefined) : undefined}
 />

@@ -43,22 +43,21 @@ function setup(saved: Partial<Saved>, files: Record<string, { content: string; m
 
 const lastWrite = (write: ReturnType<typeof vi.fn>): Saved => write.mock.calls.at(-1)![0];
 
-it("restore rebuilds tabs in saved order with active, preview and item flags", async () => {
+it("restore rebuilds tabs in saved order with active and preview flags", async () => {
   const { store } = setup(
-    { tabs: [T("/p/b"), T("/p/a", { preview: true }), T("/p/i", { item: true })], active: K("/p/a"), recent: [K("/p/a"), K("/p/b")] },
+    { tabs: [T("/p/b"), T("/p/a", { preview: true }), T("/p/i")], active: K("/p/a"), recent: [K("/p/a"), K("/p/b")] },
     { "/p/a": { content: "A", mtime: 1 }, "/p/b": { content: "B", mtime: 1 }, "/p/i": { content: "I", mtime: 1 } },
   );
   await store.restore();
   expect(Object.keys(store.get().tabs)).toEqual([K("/p/b"), K("/p/a"), K("/p/i")]);
   expect(store.get().activePath).toBe(K("/p/a"));
   expect(store.get().tabs[K("/p/a")]!.preview).toBe(true);
-  expect(store.get().tabs[K("/p/i")]!.item).toBe(true);
   expect(store.get().recent).toEqual([K("/p/a"), K("/p/b")]);
 });
 
-it("a clean missing file is dropped, a dirty one becomes a gone tab with its draft, an item without draft is left to its file tab", async () => {
+it("a clean missing file is dropped, a dirty one becomes a gone tab with its draft, a missing file with a notice stays", async () => {
   const { store } = setup(
-    { tabs: [T("/p/clean"), T("/p/dirty"), T("/p/item", { item: true }), T("/p/ok")], drafts: { [K("/p/dirty")]: { draft: "mine", mtime: 1 } } },
+    { tabs: [T("/p/clean"), T("/p/dirty"), T("/p/item"), T("/p/ok")], drafts: { [K("/p/dirty")]: { draft: "mine", mtime: 1 } } },
     { "/p/ok": { content: "ok", mtime: 1 } },
   );
   await store.restore();
@@ -67,8 +66,8 @@ it("a clean missing file is dropped, a dirty one becomes a gone tab with its dra
 });
 
 it("open() of a pending path before restore takes its draft; restore keeps that tab", async () => {
-  const { store } = setup({ tabs: [T("/p/a", { item: true }), T("/p/b")], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 }, "/p/b": { content: "B", mtime: 1 } });
-  await store.open("/p/a", { cwd: "/p", item: true });
+  const { store } = setup({ tabs: [T("/p/a"), T("/p/b")], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 }, "/p/b": { content: "B", mtime: 1 } });
+  await store.open("/p/a", { cwd: "/p" });
   expect(store.get().tabs[K("/p/a")]).toMatchObject({ draft: "mine", disk: "A" });
   await store.restore();
   expect(store.get().tabs[K("/p/a")]!.draft).toBe("mine");
@@ -187,18 +186,18 @@ it("two reloads keep a conflict; save never writes while in conflict (a plain sa
 });
 
 it("open() of a pending draft whose file is gone keeps a gone tab with the draft, and the next write keeps the draft", async () => {
-  const { store, write } = setup({ tabs: [T("/p/a", { item: true })], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, {});
-  await store.open("/p/a", { cwd: "/p", item: true });
-  expect(store.get().tabs[K("/p/a")]).toMatchObject({ gone: true, draft: "mine", item: true });
+  const { store, write } = setup({ tabs: [T("/p/a")], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, {});
+  await store.open("/p/a", { cwd: "/p" });
+  expect(store.get().tabs[K("/p/a")]).toMatchObject({ gone: true, draft: "mine" });
   await store.restore();
   await vi.advanceTimersByTimeAsync(400);
   expect(lastWrite(write).drafts[K("/p/a")]!.draft).toBe("mine");
 });
 
 it("open() of a pending draft during a disconnect puts the entry back; the next open or restore still has the draft", async () => {
-  const { store, write, disconnect, connect } = setup({ tabs: [T("/p/a", { item: true })], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 } });
+  const { store, write, disconnect, connect } = setup({ tabs: [T("/p/a")], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 } });
   disconnect();
-  await store.open("/p/a", { cwd: "/p", item: true });
+  await store.open("/p/a", { cwd: "/p" });
   expect(store.get().tabs[K("/p/a")]).toBeUndefined();
   connect();
   await store.restore();
@@ -240,7 +239,7 @@ it("a draft of a path that is no longer allowed says so, not 'Deleted on disk'",
 });
 
 it("a write during the pending read of open() keeps the saved draft", async () => {
-  const { store, write, request, disconnect, connect } = setup({ tabs: [T("/p/a", { item: true })], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 }, "/p/c": { content: "C", mtime: 1 } });
+  const { store, write, request, disconnect, connect } = setup({ tabs: [T("/p/a")], drafts: { [K("/p/a")]: { draft: "mine", mtime: 1 } } }, { "/p/a": { content: "A", mtime: 1 }, "/p/c": { content: "C", mtime: 1 } });
   disconnect();
   await store.restore(); // restored, /p/a stays pending
   connect();
@@ -252,7 +251,7 @@ it("a write during the pending read of open() keeps the saved draft", async () =
     if (m.type === "fs.read" && m.path === "/p/a") await gate;
     return base(m);
   });
-  const opening = store.open("/p/a", { cwd: "/p", item: true });
+  const opening = store.open("/p/a", { cwd: "/p" });
   store.update(K("/p/c"), (t) => ({ ...t, draft: "typed" }));
   await vi.advanceTimersByTimeAsync(400);
   expect(lastWrite(write).drafts[K("/p/a")]).toEqual({ draft: "mine", mtime: 1 });

@@ -1,7 +1,6 @@
 // Tabs slice: flat tab strip, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
-import { PER_CWD, kindOf, ownerOf, paneTabTitle } from "@web/pane-ref.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
@@ -110,17 +109,11 @@ export function createTabs(app: App): TabsSlice {
   });
 
   const ownerTitle = (o: string) => app.ws.ownerTitle(o);
-  const paneTitle = (ref: string) => {
-    const k = kindOf(ref);
-    if (!k) return ownerTitle(ownerOf(ref));
-    const c = PER_CWD.includes(k) ? app.ws.cwdOfOwner(ownerOf(ref)) : undefined;
-    return paneTabTitle(k, c ? (worktreeName(c, app.conn.worktrees) ?? projectName(c)) : ownerTitle(ownerOf(ref)));
-  };
-  const tabLabel = (id: string) => (kindOf(id) ? paneTitle(id) : ownerTitle(ownerOf(id)));
+  const tabLabel = (id: string) => (id === NEW_TAB ? t("app.main.newSession") : ownerTitle(id));
 
   function tabInfo(id: string) {
     if (id === NEW_TAB) return { title: app.send.draftTitle || t("app.main.newSession"), unread: false };
-    const s = app.ws.sessionOf(ownerOf(id));
+    const s = app.ws.sessionOf(id);
     const cwd = s?.cwd;
     const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
     const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
@@ -270,10 +263,9 @@ export function createTabs(app: App): TabsSlice {
       closeSeveral(targets);
       if (kind === "others" && activeGone) app.ws.open(id);
     } else if (c === "reopen") reopenClosed();
-    else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
+    else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(id)?.cwd, "cwd path");
     else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
-    else if (c === "goToSession") (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
   }
 
   function reopenClosed() {
@@ -317,7 +309,6 @@ export function createTabs(app: App): TabsSlice {
       revealSeq = v;
     },
     tabInfo,
-    paneTitle,
     tabLabel,
     closeFromList,
     closeGroup,

@@ -3,9 +3,9 @@
 // App dispatches intents and performs the effects; the URL hash and the React state are adapters on top.
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { clearLegacyLayoutKeys } from "./layout.ts";
-import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, isPaneRef, legacyItemOwner, ownerOf } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyTabOwner } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
-import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
   /** Stored tab order (`agent-deck.tabs`). */
@@ -28,7 +28,6 @@ export type WorkspaceState = {
 export type WorkspaceIntent =
   | { type: "open"; id: string | undefined; fromUrl?: boolean }
   | { type: "url"; tab: string | undefined; run: string | undefined }
-  | { type: "openPane"; ref: string }
   | { type: "created"; id: string }
   | { type: "heir"; from: string; to: string }
   | { type: "heirReplied"; id: string }
@@ -53,9 +52,7 @@ export type WorkspaceIntent =
 export type WorkspaceEffect =
   /** A tab shows it: hold. `explicit`: an open by the user (App adds the project when the view or list row is missing). */
   | { type: "show"; id: string; explicit?: true }
-  /** A pane tab shows from its owner's view. */
-  | { type: "ensure"; id: string }
-  /** A closed tab of a live session (or one with a pane tab left). */
+  /** A closed tab of a live session. */
   | { type: "background"; id: string }
   | { type: "drop"; id: string }
   /** Write the URL hash; `hash` undefined: `location.pathname + location.search`. */
@@ -138,8 +135,8 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
     if (!fromUrl) d.fx.push({ type: "url", hash: undefined });
     id = undefined;
   }
-  // Removed Session file / artifact tabs and old fixed pane tabs fall back to their owner Session.
-  if (id && (isFixedPaneRef(id) || legacyItemOwner(id))) id = ownerOf(id);
+  // Removed Pane / addon pane / Session file / artifact tabs fall back to their owner Session.
+  if (id) id = legacyTabOwner(id) ?? id;
   const sp = d.s.split;
   if (id && sp && splitOn(d) && id !== d.s.active && sp.ids.includes(id)) return focusSplit(d, id, fromUrl);
   const prevActive = d.s.active;
@@ -150,7 +147,6 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   setTabs(d, openTab(d.s.tabs, id));
   if (fresh) d.fx.push({ type: "tabOpened" });
   if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
-  if (isPaneRef(id)) return void d.fx.push({ type: "ensure", id: ownerOf(id) });
   if (id !== NEW_TAB) d.fx.push({ type: "show", id, explicit: true });
 }
 
@@ -163,18 +159,10 @@ function activate(d: Draft, next: string | undefined) {
 }
 
 /** What closing a session tab leaves behind: its place on the closed stack, and its subscription (live: followed in the background; else dropped). */
-function release(d: Draft, id: string, left: string[]) {
-  if (id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id)) return;
+function release(d: Draft, id: string, _left: string[]) {
+  if (id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyTabOwner(id)) return;
   d.s.closed = pushClosed(d.s.closed, id, d.tabs0.indexOf(id));
-  const o = ownerOf(id);
-  const live = d.host.live(o);
-  if (isPaneRef(id)) {
-    // A live owner stays followed by the list; a tab of the owner (or another pane tab) keeps its view.
-    if (!live && !left.some((t) => ownerOf(t) === o)) d.fx.push({ type: "drop", id: o });
-    return;
-  }
-  // A pane tab of this session stays: its view keeps following in the background.
-  d.fx.push(live || left.some((t) => isPaneRef(t) && ownerOf(t) === id) ? { type: "background", id } : { type: "drop", id });
+  d.fx.push(d.host.live(id) ? { type: "background", id } : { type: "drop", id });
 }
 
 function apply(d: Draft, i: WorkspaceIntent) {
@@ -186,11 +174,6 @@ function apply(d: Draft, i: WorkspaceIntent) {
       if (i.tab) open(d, i.tab, true);
       s.run = i.run;
       return;
-    case "openPane":
-      // Built-in and addon panes live in their fixed panels, and removed standalone / item / Databases tabs never open again.
-      if (isFixedPaneRef(i.ref) || isLegacyDatabasesRef(i.ref) || isLegacyMachineRef(i.ref) || legacyItemOwner(i.ref)) return;
-      setTabs(d, insertPaneTab(s.tabs, i.ref));
-      return open(d, i.ref);
     case "created":
       setTabs(d, replaceTab(s.tabs, NEW_TAB, i.id));
       return open(d, i.id);
@@ -233,7 +216,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       setTabs(d, r.tabs);
       // Back in place; it becomes the shown tab only if it was the one shown when it closed.
       if (i.show) return open(d, i.id);
-      if (!isPaneRef(i.id)) d.fx.push({ type: "show", id: i.id });
+      d.fx.push({ type: "show", id: i.id });
       return;
     }
     case "undoClose": {
@@ -252,7 +235,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       s.closed = stack;
       setTabs(d, tabs);
       d.result.restored = restored;
-      for (const id of restored) if (id !== NEW_TAB && !isPaneRef(id) && id !== shown) d.fx.push({ type: "show", id });
+      for (const id of restored) if (id !== NEW_TAB && id !== shown) d.fx.push({ type: "show", id });
       if (shown) open(d, shown);
       return;
     }
@@ -306,15 +289,14 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return;
     case "forget": {
       const id = i.id;
-      // Its legacy pane / item refs go with it.
       const strip0 = s.tabs;
-      setTabs(d, s.tabs.filter((t) => ownerOf(t) !== id));
+      setTabs(d, s.tabs.filter((t) => t !== id));
       s.heirOf = without(s.heirOf, id);
       s.tabKeys = without(s.tabKeys, id);
       const h = s.active;
-      if (h && ownerOf(h) === id) {
+      if (h === id) {
         // Deleted like a closed tab: its neighbour becomes active.
-        const next = i.deleted ? closeMany(strip0, strip0.filter((t) => ownerOf(t) === id), h).active : undefined;
+        const next = i.deleted ? closeMany(strip0, strip0.filter((t) => t === id), h).active : undefined;
         if (next) return open(d, next);
         s.active = undefined;
         d.fx.push({ type: "url", hash: undefined });
@@ -325,8 +307,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
     case "dropOwners": {
       const gone = new Set(i.owners);
       if (!gone.size) return;
-      setTabs(d, s.tabs.filter((t) => !gone.has(ownerOf(t))));
-      if (s.active && gone.has(ownerOf(s.active))) {
+      setTabs(d, s.tabs.filter((t) => !gone.has(t)));
+      if (s.active && gone.has(s.active)) {
         open(d, undefined);
         d.fx.push({ type: "url", hash: undefined });
       }

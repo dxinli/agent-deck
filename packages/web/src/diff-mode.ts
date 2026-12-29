@@ -1,5 +1,5 @@
 // Changes tab view modes: what the panel diffs (session changes, uncommitted work, work against a branch),
-// the session scope filter and the default mode of Settings. All per browser, like the tab grouping.
+// the session scope filter and the default mode of Settings. All per browser, like the other layout preferences.
 import { t } from "./i18n.ts";
 
 export type DiffMode = "session" | "uncommitted" | "branch";

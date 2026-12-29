@@ -2,7 +2,7 @@
   // Whole-machine Filesystem Tool view page (ADR-0040; ADR-0015): one Side at a time. Host-local browsers list `/` entries
   // at the tree's top level (no separate `/` row; opening at the Side's HOME), Remote browsers see only the Side's
   // allowlisted roots. Every request on this page is a `machine.*` request with the explicit `side`; file editors keep
-  // the shared Side + canonical path state inside the page (no standalone file tabs); paths outside the roots stay read-only.
+  // the shared Side + canonical path state inside the Filesystem Tool view; paths outside the roots stay read-only.
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import FilePlusIcon from "@lucide/svelte/icons/file-plus";
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
@@ -172,7 +172,7 @@
     return externalEntries({ isDir: entry.kind === "dir", editors: ext.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!ext.remoteBrowser, disabled: entry.kind === "special" || !!entry.outside || !!entry.loop });
   };
 
-  /** A path the standalone file tab must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
+  /** A path the Filesystem Tool view must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
   const outsideRoots = (path: string) => {
     const p = normalizeMachinePath(path);
     if (!p || !info) return true;

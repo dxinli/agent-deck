@@ -17,7 +17,7 @@
   import ToastRegion from "./components/app/toast-region.svelte";
 
   interface Props {
-    /** Daemon connection; "unauthorized" swaps the main area for `pairing` and hides the tabs. */
+    /** Daemon connection; "unauthorized" swaps the Main area for `pairing` and hides the tabs. */
     connection?: ConnectionStatus;
     /** An error line at the top of the sidebar. */
     error?: string;
@@ -51,15 +51,8 @@
     /** `data-phase` and `data-just-finished` of the session area. */
     phase?: string;
     justFinished?: boolean;
-    /** Drag and drop outlines of the two docks (React `dropCls`, `data-drop-target`). */
-    sideDropClass?: string;
-    sideDropTarget?: boolean;
-    bottomDropClass?: string;
-    bottomDropTarget?: boolean;
-    /** Bindable elements: the session area (width for split fit), the two docks (drop targets). */
+    /** Bindable element: the session area (width for split fit). */
     areaEl?: HTMLElement | null;
-    sideEl?: HTMLElement | null;
-    bottomEl?: HTMLElement | null;
     // Slots
     /** Replaces the whole shell (the addon preview page). */
     preview?: Snippet;
@@ -84,9 +77,6 @@
     sidePanel?: Snippet;
     /** The inside of <section id="bottom-panel">: dock header, pane slots. */
     terminal?: Snippet;
-    /** Drop strips shown while a pane tab is dragged over an empty dock. */
-    sideDropStrip?: Snippet;
-    bottomDropStrip?: Snippet;
     /** Dialogs, between the titlebar and the work area. */
     dialogs?: Snippet;
     /** After the work area: selection buttons, guide tour, key prefix hint. */
@@ -121,13 +111,7 @@
     onResizeSplit = () => {},
     phase,
     justFinished = false,
-    sideDropClass = "",
-    sideDropTarget = false,
-    bottomDropClass = "",
-    bottomDropTarget = false,
     areaEl = $bindable(null),
-    sideEl = $bindable(null),
-    bottomEl = $bindable(null),
     preview,
     backdrop,
     sidebar,
@@ -140,8 +124,6 @@
     pairing,
     sidePanel,
     terminal,
-    sideDropStrip,
-    bottomDropStrip,
     dialogs,
     overlays,
     status,
@@ -163,15 +145,7 @@
       class={`min-h-0 min-w-0 flex-1 flex-col lg:w-(--panel-w) lg:flex-none ${panelHost && sideShown ? "flex" : "hidden lg:hidden"}`}
       style={`--panel-w: ${panelWidth}px`}
     >
-      <section
-        class={`${CARD} flex-1 ${sideDropClass}`}
-        id="side-panel"
-        data-testid="side-panel"
-        data-part="side-panel"
-        aria-label={t("app.main.sidePanel")}
-        data-drop-target={sideDropTarget ? "" : undefined}
-        bind:this={sideEl}
-      >
+      <section class={`${CARD} flex-1`} id="side-panel" data-testid="side-panel" data-part="side-panel" aria-label={t("app.main.sidePanel")}>
         {@render sidePanel?.()}
       </section>
     </div>
@@ -247,7 +221,6 @@
             {/if}
             {@render resizer()}
             {@render sideCol()}
-            {@render sideDropStrip?.()}
           {/if}
         </main>
         {#if connection !== "unauthorized" && panelTarget && bottomShown}
@@ -257,16 +230,12 @@
           <section
             id="bottom-panel"
             aria-label={t("app.main.bottomPanel")}
-            class={`${CARD} ${!panelHost ? "hidden" : bottomMax ? "flex-1" : "h-(--terminal-h) max-h-[60vh] min-h-25 flex-none"} ${bottomDropClass}`}
+            class={`${CARD} ${!panelHost ? "hidden" : bottomMax ? "flex-1" : "h-(--terminal-h) max-h-[60vh] min-h-25 flex-none"}`}
             data-testid="bottom-panel"
             data-dock="bottom"
-            data-drop-target={bottomDropTarget ? "" : undefined}
-            bind:this={bottomEl}
           >
             {@render terminal?.()}
           </section>
-        {:else if connection !== "unauthorized" && panelTarget && panelHost}
-          {@render bottomDropStrip?.()}
         {/if}
       </div>
     </div>

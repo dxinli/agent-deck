@@ -52,7 +52,6 @@
     onSelect={pn.selectPane}
     extra={area === "side" ? sideExtra : bottomExtra}
     {terminalEntry}
-    {...app.docks.tabDrop(area)}
   />
   {#each panes as p (p)}
     <PaneSlot host={pn.hosts[p]} />

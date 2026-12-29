@@ -7,7 +7,6 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { click, q, render, settle, typeInto } from "./dialogs-test-utils.svelte";
 import GraphPane from "./git-graph-panel-graph-pane.svelte";
 import GraphPanel from "./git-graph-panel.svelte";
-import GraphTab from "./graph-tab.svelte";
 
 // jsdom has no layout: the list reports a size, so the virtualizer shows its rows.
 beforeAll(() => {
@@ -405,15 +404,4 @@ it("GraphPane: without a repository list it says Loading graph… and reads noth
   await settle();
   expect(document.body.textContent).toContain("Loading graph…");
   expect(c.sent).toHaveLength(0);
-});
-
-it("GraphTab: asks git.repos for its folder and shows the graph of the default repository (exact)", async () => {
-  const c = fake();
-  const inner = c.request as unknown as (m: Req) => Promise<unknown>;
-  (c as unknown as { request: unknown }).request = vi.fn(async (m: Req) => (m.type === "git.repos" ? (c.sent.push(m), { repos: [{ path: "/p/repo", rel: "repo", kind: "nested" }] }) : inner(m)));
-  view = render(GraphTab as never, { client: c, cwd: "/p", hidden: false, connected: true, openFiles: [], seq: 0, repoKey: "/p" });
-  await settle();
-  expect(c.sent.find((m) => m.type === "git.repos")).toMatchObject({ cwd: "/p" });
-  expect(logs(c)[0]).toMatchObject({ cwd: "/p/repo", exact: true });
-  expect(q("graph-panel")).not.toBeNull();
 });

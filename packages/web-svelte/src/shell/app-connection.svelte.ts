@@ -10,7 +10,6 @@ import { cleanTitle } from "@web/pasted-text.ts";
 import { accountScopeOf } from "@web/project-settings.ts";
 import { pushSubscription, sendSubscription } from "@web/push.ts";
 import { sideLookup } from "@web/side-info.ts";
-import { ownerOf } from "@web/pane-ref.ts";
 import { projectCwd } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { applySettingsChanged, fromSettingsGet, publishSettings, type SettingsView } from "@web/settings-projection.ts";
@@ -166,12 +165,11 @@ export function createConn(app: App): ConnSlice {
         const old = restored.filter((id) => id !== NEW_TAB);
         restored = undefined;
         for (const id of new Set(old)) {
-          const owner = ownerOf(id);
-          if (known.has(owner)) continue;
-          const mapped = resolveId(owner);
+          if (known.has(id)) continue;
+          const mapped = resolveId(id);
           if (mapped && known.has(mapped)) {
-            if (mapped !== owner) app.ws.follow(owner, mapped);
-          } else forget(owner);
+            if (mapped !== id) app.ws.follow(id, mapped);
+          } else forget(id);
         }
       }
     } catch (e) {

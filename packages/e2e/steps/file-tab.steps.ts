@@ -10,7 +10,6 @@ const filesystemTabs = (page: Page): Locator => filesystemPanel(page).locator('[
 const row = (page: Page, rel: string): Locator => page.locator(`[data-testid="tree-entry"]${endsWithPath("data-path", rel)}`).first();
 const files = (page: Page): Locator => page.getByTestId("files-panel");
 const filesTabs = (page: Page): Locator => files(page).getByTestId("editor-tab");
-const topStripIds = (page: Page) => page.locator('[data-testid="tab-strip"] [data-testid="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-tab-id") ?? ""));
 
 Given("the scratch project has the file {string} with the text {string}", async ({ project }, rel: string, text: string) => {
   const file = join(project.path, rel);
@@ -54,11 +53,6 @@ Then("the Files editor shows the file {string} with the text {string}", async ({
 Then("there is one Files editor tab {string}", async ({ page }, name: string) => {
   await expect(filesTabs(page)).toHaveCount(1);
   await expect(filesTabs(page).filter({ hasText: name })).toHaveCount(1);
-});
-
-Then("there is no top-level file tab", async ({ page }) => {
-  const ids = await topStripIds(page);
-  expect(ids.filter((id) => id.startsWith("file:") || id.startsWith("artifact:"))).toEqual([]);
 });
 
 Then("the Files editor tab {string} is dirty", async ({ page }, name: string) => {

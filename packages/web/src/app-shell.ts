@@ -2,7 +2,6 @@
 import type { Worktree, WorktreeStatusResult } from "@agent-deck/protocol";
 import { BLOCK_TEXT } from "./cleanup.ts";
 import { t as tt } from "./i18n.ts";
-import { isPaneRef } from "./pane-ref.ts";
 import { keepsBranch, removeWorktreeText, timeAgo } from "./sessions.ts";
 import { emptySession } from "./store.ts";
 import { NEW_TAB, tabFromHash } from "./tabs.ts";
@@ -55,12 +54,21 @@ export const loadNumber = (key: string, fallback: number) => {
     return fallback;
   }
 };
-/** The Side panel's stored show/hide choice; no stored choice starts collapsed. An old stored hidden flag (or explicit "0") is honored. */
+/** The Side panel's stored show/hide choice; no stored choice starts collapsed. An old stored hidden flag (or explicit "0") is honored and migrated away. */
 export const loadSidePanelOpen = () => {
   try {
     const open = localStorage.getItem(SIDE_PANEL_OPEN_KEY);
     if (open !== null) return open === "1";
-    return localStorage.getItem(PANEL_HIDDEN_KEY) === "0";
+    const legacy = localStorage.getItem(PANEL_HIDDEN_KEY);
+    if (legacy === null) return false;
+    const legacyOpen = legacy === "0";
+    try {
+      if (legacyOpen) localStorage.setItem(SIDE_PANEL_OPEN_KEY, "1");
+      localStorage.removeItem(PANEL_HIDDEN_KEY);
+    } catch {
+      // Storage blocked: the old key cannot be removed now.
+    }
+    return legacyOpen;
   } catch {
     return false;
   }
@@ -77,10 +85,10 @@ export const saveSidePanelOpen = (open: boolean) => {
 /** `r` without the entry of `id`. */
 export const without = <T>(r: Record<string, T>, id: string) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== id));
 
-/** The session in the URL hash; none for the new-session tab, the Focus page and a pane tab (`plan:<session>`). */
+/** The session in the URL hash; none for the new-session tab and old removed tab hashes. */
 export const hashId = () => {
   const t = hashTab();
-  return t && t !== NEW_TAB && !isPaneRef(t) ? t : undefined;
+  return t && t !== NEW_TAB ? t : undefined;
 };
 
 export const pageFocusedNow = () => document.visibilityState === "visible" && document.hasFocus();

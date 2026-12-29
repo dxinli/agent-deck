@@ -12,12 +12,10 @@ Feature: Session files open and edit in the Files pane (GH-399)
     And I open the tree file "src/a.ts"
     Then the Files editor shows the file "src/a.ts" with the text "export const a = 1;"
     And there is one Files editor tab "a.ts"
-    And there is no top-level file tab
     And I capture "files-pane-from-tree"
     When I Quick open "src/a.ts"
     Then the Files editor shows the file "src/a.ts" with the text "export const a = 1;"
     And there is one Files editor tab "a.ts"
-    And there is no top-level file tab
     And I capture "files-pane-quick-open"
     When I type "// edit " at the start of the Files editor "a.ts"
     Then the Files editor tab "a.ts" is dirty
@@ -32,11 +30,9 @@ Feature: Session files open and edit in the Files pane (GH-399)
     When I open the file by path "projects/loose/a.ts"
     Then the Filesystem Tool view shows the file "a.ts" with the text "export const loose = 1;"
     And there is one Filesystem editor tab "a.ts"
-    And there is no top-level file tab
     And I capture "filesystem-tool-file"
     When I reload the page
     Then the Filesystem Tool view shows the file "a.ts" with the text "export const loose = 1;"
-    And there is no top-level file tab
     And I capture "filesystem-tool-file-reload"
     Given the viewport is 390x844
     Then the page is exactly 390px wide

@@ -1,16 +1,11 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
     expect(staleTabs(["a", "gone", NEW_TAB, "b"], new Set(["a", "b"]))).toEqual(["gone"]);
     expect(staleTabs(["a", NEW_TAB], new Set(["a"]))).toEqual([]);
-    // Removed standalone file / machine pages / Databases tabs are stale and settled, never left in the strip.
-    for (const old of ["file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", "databases"]) {
-      expect(staleTabs([old, "gone"], new Set()), old).toEqual([old, "gone"]);
-      expect(keysFinal([old], true, () => false), old).toBe(true);
-    }
   });
 
   it("opening a session adds its tab at the end once; opening it again only focuses it", () => {
@@ -173,12 +168,6 @@ describe("tab readiness", () => {
     expect(keysFinal([], true, has)).toBe(true);
     expect(keysFinal(["a", "b"], false, has)).toBe(false); // list not loaded yet
     expect(keysFinal(["a", "c"], true, has)).toBe(false); // c not resolved yet
-    const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
-    // A legacy session file tab still waits for its owner session while it is in the list.
-    const file = `file:${U}:/p/a.ts`;
-    expect(keysFinal([file], true, () => false)).toBe(false);
-    expect(keysFinal([file], true, (id) => id === U)).toBe(true);
-    expect(keysFinal([file], true, () => false, new Set([U]))).toBe(true);
   });
 
   it("keysFinal: a tab whose subscribe failed counts as resolved, so tabs settle forever (GH-201)", () => {
@@ -219,17 +208,9 @@ describe("GH-359 bulk close targets", () => {
   });
 });
 
-describe("GH-395 pane tabs", () => {
+describe("removed pane and item tab hashes", () => {
   const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
-  const V = "1a2b3c4d-1234-4abc-8def-0123456789ab";
   const ref = `plan:${U}`;
-  it("staleTabs reports removed session file refs and removed standalone refs as stale", () => {
-    const file = `file:${U}:/p/a.ts`;
-    const artifact = `artifact:${U}:p1`;
-    expect(staleTabs([U, file, artifact], new Set([U]))).toEqual([file, artifact]);
-    expect(staleTabs([file, NEW_TAB], new Set([V]))).toEqual([file]);
-    expect(staleTabs(["file:@local:/x/a.ts"], new Set())).toEqual(["file:@local:/x/a.ts"]);
-  });
   it("tabFromHash degrades legacy fixed pane and removed session file / artifact hashes to their owner Session", () => {
     expect(tabHash(ref)).toBe(`#plan%3A${U}`);
     for (const k of ["plan", "files", "graph", "terminal", "artifacts"]) {
@@ -246,12 +227,6 @@ describe("GH-395 pane tabs", () => {
     expect(tabFromHash("#plan%3Anope")).toBeUndefined();
     expect(tabFromHash("#%E0%A4%A")).toBeUndefined();
     expect(tabFromHash(`#${U}`)).toBe(U);
-  });
-  it("insertPaneTab refuses removed standalone refs and fixed panel panes and item refs never open as tabs", () => {
-    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", "file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
-      const tabs = ["x", U];
-      expect(insertPaneTab(tabs, gone), gone).toBe(tabs);
-    }
   });
 });
 

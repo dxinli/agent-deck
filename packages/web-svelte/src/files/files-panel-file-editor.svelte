@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The editor body of one file tab: conflict bar, error, notice, media, header (breadcrumb, markdown view, Save, `place`), CodeEditor, markdown preview. Files panel, file dialog and the file tab show it.
+  // The editor body of one Files editor tab: conflict bar, error, notice, media, header (breadcrumb, markdown view, Save, `place`), CodeEditor, markdown preview. Files panel, file dialog and the Filesystem Tool view show it.
   import MessageSquarePlusIcon from "@lucide/svelte/icons/message-square-plus";
   import type { EditorView } from "codemirror";
   import { untrack, type Snippet } from "svelte";
@@ -43,7 +43,7 @@
     onOpenCommit?: (repo: GitRepo, hash: string) => void;
     /** The mounted CodeEditor's view (the selection menu and Alt+K read it); one ref per mounted editor. */
     viewRef: { current: EditorView | undefined };
-    /** Without it (a standalone file tab, GH-1112) there is no "Add to chat" and no Alt+K. */
+    /** Without it there is no "Add to chat" and no Alt+K. */
     onSend?: (mention: string) => void;
     /** A breadcrumb folder was clicked; without it the path is plain text. */
     onFolder?: (dir: string) => void;
@@ -51,7 +51,7 @@
     onLink: (path: string, line?: number) => void;
     /** The header's last button(s): Pop out, Open in editor. */
     place?: Snippet;
-    /** View-level read-only (ADR 0015): a standalone machine file tab outside the Side's roots stays read-only. */
+    /** View-level read-only (ADR 0015): a machine file outside the Side's roots stays read-only in the Filesystem Tool view. */
     viewReadOnly?: boolean;
   }
 
@@ -90,7 +90,7 @@
   const view: MdView = $derived(!md ? "source" : sourceOnly === key ? "source" : mdView === "split" && narrow.current ? "preview" : mdView);
   const mdModes = $derived(narrow.current ? (["source", "preview"] as const) : (["source", "preview", "split"] as const));
   const previewDoc = $derived(active?.draft ?? "");
-  /** GH-1020: an HTML file tab shows its source or, per tab, the rendered page. */
+  /** GH-1020: an HTML editor tab shows its source or, per tab, the rendered page. */
   const html = $derived(!!active && !machine && !active.media && isHtml(path));
   const htmlPreview = $derived(html && active?.htmlView === "preview");
   let htmlUrl = $state<{ url: string; outside?: true }>();

@@ -6,7 +6,6 @@
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import XIcon from "@lucide/svelte/icons/x";
   import { cn } from "@web/lib/utils";
-  import { kindLabel } from "@web/pane-ref.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
@@ -53,15 +52,14 @@
     menuRename: boolean;
     onAction: (a: SessionAction) => void;
     onRenamed: (title: string | undefined) => void;
-    onDragTab?: (id?: string) => void;
   };
-  let { id, t, active, focusable, first, last, onSelect, onClose, onMove, onDragTab, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
+  let { id, t, active, focusable, first, last, onSelect, onClose, onMove, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
 
   const badge = SideLabel.get();
   const coarse = touchPrimary();
   const m = keyContextMenu();
   const s = $derived(status(id, t));
-  const session = $derived(id !== NEW_TAB && !t.kind);
+  const session = $derived(id !== NEW_TAB);
   const sideLabel = $derived(badge(t.cwd ?? "")?.label);
   const dragOver = (e: DragEvent) => {
     if (!e.dataTransfer!.types.includes(TAB_DRAG_TYPE)) return;
@@ -83,7 +81,6 @@
   const sections = $derived(
     tabMenuSections({
       session: id !== NEW_TAB,
-      pane: t.kind ? { label: kindLabel(t.kind) } : undefined,
       first,
       last,
       canOthers,
@@ -115,12 +112,11 @@
     data-active={active || undefined}
     data-first={first || undefined}
     draggable={!renaming && !coarse.current}
-    ondragend={() => (setDraggedTab(undefined), onDragTab?.(undefined))}
+    ondragend={() => setDraggedTab(undefined)}
     ondragstart={(e: DragEvent) => {
       setDraggedTab(id);
       e.dataTransfer!.setData(TAB_DRAG_TYPE, id);
       e.dataTransfer!.effectAllowed = "move";
-      onDragTab?.(id);
     }}
     ondragover={dragOver}
     ondrop={(e: DragEvent) => {

@@ -53,15 +53,6 @@ it("move reorders tabs freely in manual order", () => {
   expect(r.state.tabs).toEqual([B, C, A]);
 });
 
-it("openPane never opens fixed panes, removed item tabs or removed standalone pages/files", () => {
-  for (const ref of ["file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", "databases", `file:${A}:/p/a.ts`, `artifact:${A}:p1`, `plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
-    const r = run(ws({ tabs: [B, A] }), { type: "openPane", ref });
-    expect(r.state.tabs, ref).toEqual([B, A]);
-    expect(r.state.active, ref).toBeUndefined();
-    expect(r.effects, ref).toEqual([]);
-  }
-});
-
 it("old pane-main and removed item hashes and opens degrade to the owner Session; stored fixed pane tabs are dropped on load", () => {
   const fromHash = loadWorkspace(`#files:${A}`, true);
   expect(fromHash.active).toBe(A);
@@ -292,11 +283,11 @@ describe("removed standalone pages and file tabs (ADR 0040)", () => {
     }
   });
 
-  it("forget and dropOwners remove removed item tabs with their owner Session", () => {
-    const forgotten = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, B], active: B }), { type: "forget", id: A, deleted: true });
+  it("forget and dropOwners remove the Session's tab", () => {
+    const forgotten = run(ws({ tabs: [A, B], active: B }), { type: "forget", id: A, deleted: true });
     expect(forgotten.state.tabs).toEqual([B]);
     expect(forgotten.state.active).toBe(B);
-    const dropped = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, B], active: B }), { type: "dropOwners", owners: [A] });
+    const dropped = run(ws({ tabs: [A, B], active: B }), { type: "dropOwners", owners: [A] });
     expect(dropped.state.tabs).toEqual([B]);
     expect(dropped.state.active).toBe(B);
   });
@@ -383,9 +374,6 @@ describe("removed standalone pages and file tabs (ADR 0040)", () => {
     const opened = run(ws({ tabs: [A], active: A }), { type: "open", id: DB });
     expect(opened.state).toMatchObject({ tabs: [A], active: undefined });
     expect(opened.effects).toEqual([{ type: "url", hash: undefined }]);
-    const pane = run(ws({ tabs: [A], active: A }), { type: "openPane", ref: DB });
-    expect(pane.state).toMatchObject({ tabs: [A], active: A });
-    expect(pane.effects).toEqual([]);
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,

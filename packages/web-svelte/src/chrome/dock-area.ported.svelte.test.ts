@@ -4,7 +4,6 @@ import type { ComponentProps } from "svelte";
 import { act, createRoot, settle, squash } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DockHeader from "./dock-area.svelte";
-import DropStrip from "./dock-area-drop-strip.svelte";
 import type { DockArea } from "@web/layout.ts";
 
 let el: HTMLDivElement;
@@ -16,9 +15,9 @@ beforeEach(() => {
 afterEach(() => (act(() => root.unmount()), el.remove()));
 
 const h = (area: DockArea, over: Partial<ComponentProps<typeof DockHeader>> = {}) => {
-  const fns = { onSelect: vi.fn(), accepts: vi.fn(), onDropTab: vi.fn() };
-  const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as ComponentProps<typeof DockHeader>["panes"], active: (area === "side" ? "files" : "terminal") as ComponentProps<typeof DockHeader>["active"], changes: 3, ...fns, ...over };
-  return { fns, render: () => act(async () => root.render(DockHeader, { ...props })) };
+  const onSelect = vi.fn();
+  const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as ComponentProps<typeof DockHeader>["panes"], active: (area === "side" ? "files" : "terminal") as ComponentProps<typeof DockHeader>["active"], changes: 3, onSelect, ...over };
+  return { fns: { onSelect }, render: () => act(async () => root.render(DockHeader, { ...props })) };
 };
 const doc = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 
@@ -31,24 +30,6 @@ it("renders a labelled tablist with the active pane selected; click selects", as
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
   tabs[0]!.click(); await settle();
   expect(fns.onSelect).toHaveBeenCalledWith("changes");
-});
-
-const fire = (target: Element, type: string, types: string[] = [], data = new Map<string, string>()) => {
-  const e = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(e, { dataTransfer: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types, dropEffect: "", effectAllowed: "" } });
-  target.dispatchEvent(e);
-  return e;
-};
-
-it("DropStrip accepts a strip tab drag only with `accepts`", async () => {
-  const onDropTab = vi.fn();
-  const onOver = vi.fn();
-  const TAB = "application/x-agent-deck-tab";
-  root.render(DropStrip, { area: "bottom", over: false, onOver, onLeave: () => {}, accepts: (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(TAB), onDropTab }); await settle();
-  expect(fire(el.firstElementChild!, "dragover", [TAB]).defaultPrevented).toBe(true);
-  expect(onOver).toHaveBeenCalled();
-  await fire(el.firstElementChild!, "drop", [TAB]); await settle();
-  expect(onDropTab).toHaveBeenCalled();
 });
 
 it("the panel header shows only its fixed pane tabs and has no session dock tabs or context menu", async () => {
@@ -69,7 +50,7 @@ it("GH-512 a narrow side header puts the last panes into the more menu; the acti
     disconnect() {}
   } as never;
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 60 });
-  Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 200 });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 200 });
   try {
     const { fns, render } = h("side", { panes: ["changes", "files", "graph", "plan", "artifacts"], active: "artifacts" });
     await render();

@@ -20,15 +20,12 @@
 </script>
 
 <OnFirstOpen
-  open={pt.pathDialog !== undefined || pt.outsideAsk !== undefined || pt.folderAsk !== undefined}
+  open={pt.pathDialog !== undefined || pt.folderAsk !== undefined}
   load={() => import("@/files/open-path-dialogs.svelte")}
   props={{
     pathDialog: pt.pathDialog,
     onPathChange: (v: { value: string; error?: string } | undefined) => (pt.pathDialog = v),
     onSubmitPath: pt.submitPath,
-    outsideOpen: pt.outsideAsk !== undefined,
-    outsidePath: pt.lastOutsideAsk?.path ?? "",
-    onOutside: (ok: boolean) => (pt.outsideAsk?.done(ok), (pt.outsideAsk = undefined)),
     folderOpen: pt.folderAsk !== undefined,
     folderPath: pt.lastFolderAsk ?? "",
     onFolderYes: () => {

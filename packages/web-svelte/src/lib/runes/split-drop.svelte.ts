@@ -1,8 +1,7 @@
 // Replaces useSplitDrop (split-drop-react.ts). `attach` is a Svelte attachment: `<div {@attach drop.attach}>`.
 import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
-import type { Drag } from "@web/pane-drop.ts";
 import type { SplitRefusal } from "@web/split.ts";
-import { dragOf, dropTarget, idOf, type DropState } from "@web/split-drop.ts";
+import { dragOf, dropTarget, idOf, type Drag, type DropState } from "@web/split-drop.ts";
 
 /** `enabled`: a tab drop makes sense now (wide, a session shows). `accept`: the drag takes part in a split (only Sessions do). The callbacks are read at each event. */
 export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined; accept?: (d: Drag) => boolean }) {

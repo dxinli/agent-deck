@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Files pane editor tabs and the legacy item-tab hand-off; standalone / machine top-level file tabs are removed (ADR-0040).
+// Files pane editor tabs; standalone / machine top-level file tabs are removed (ADR-0040).
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
@@ -39,16 +39,6 @@ const drawPanel = async (el: HTMLElement, client: ReturnType<typeof setup>["clie
   await act(async () => root!.render(FilesPanel, { client, status: "connected", cwd: "/p", editors: store, onSend: () => {}, showTree: true, onToggleTree: () => {}, sync: false, ...extra }));
   await settle();
 };
-
-it("an item tab is not an editor tab of Files, in the panel or the dialog; Files' other tabs show", async () => {
-  const { client, store, el } = setup();
-  await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  await store.open("/p/b.md", { cwd: "/p", preview: false, item: true });
-  for (const surface of ["panel", "dialog"] as const) {
-    await drawPanel(el, client, store, { surface });
-    expect([...el.querySelectorAll("[data-testid=editor-tab]")].map((t) => t.getAttribute("title"))).toEqual(["/p/a.ts"]);
-  }
-});
 
 it("the panel header has no Open in tab button and opening a file keeps it in Files", async () => {
   const { client, store, el } = setup();
@@ -90,15 +80,6 @@ it("the tree's file menu has no Open in tab and a middle click on a file row cre
   const ids = [...document.querySelectorAll<HTMLElement>('[data-testid^="tree-menu-"]')].map((i) => i.dataset.testid);
   expect(ids).toContain("tree-menu-open");
   expect(ids).not.toContain("tree-menu-openTab");
-});
-
-it("opening a path that is a store item tab brings it into Files as one editor tab", async () => {
-  const { client, store, el } = setup();
-  await store.open("/p/a.ts", { cwd: "/p", preview: false, item: true });
-  await drawPanel(el, client, store, { openPath: "/p/a.ts", onOpened: () => {} });
-  expect(store.get().tabs[k("/p/a.ts")]!.item).toBeUndefined();
-  expect(el.querySelectorAll("[data-testid=editor-tab]")).toHaveLength(1);
-  expect(q(el, "editor-tab")!.getAttribute("title")).toBe("/p/a.ts");
 });
 
 it("revealPath reveals once and tells the app (onRevealed) so a later mount does not reveal it again", async () => {

@@ -11,12 +11,12 @@
    */
   let { s, t, aligned = false }: { s: TabStatus; t: TabInfo; aligned?: boolean } = $props();
   const badge = SideLabel.get();
-  const plain = $derived(!t.multiSide || !!t.kind || !t.cwd || s === "new" || !badge(t.cwd));
+  const plain = $derived(!t.multiSide || !t.cwd || s === "new" || !badge(t.cwd));
 </script>
 
 {#snippet lead()}
   {#if plain}
-    <TabIcon {s} cwd={t.cwd} kind={t.kind} />
+    <TabIcon {s} cwd={t.cwd} />
   {:else}
     {#if s === "running" || s === "needs_input"}<TabIcon {s} cwd={t.cwd} />{/if}
     <span class="relative inline-flex shrink-0">

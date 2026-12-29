@@ -16,7 +16,7 @@ export const GHOST = `h-7! cursor-pointer gap-1.5 rounded-md border-0 bg-transpa
 export const ROW = "min-h-7 cursor-pointer gap-2 rounded-sm py-1 pr-8 pl-3 font-normal pointer-coarse:min-h-11 data-[selected]:font-medium";
 
 /** The accessible name parts a Side badge replaces the icon for: the Side (the badge itself is no text for a tab's name). */
-export const sideNote = (t: TabInfo, side?: string) => (t.multiSide && !t.kind ? [side].filter(Boolean) : []);
+export const sideNote = (t: TabInfo, side?: string) => (t.multiSide ? [side].filter(Boolean) : []);
 
 /** The status text a menu row shows: none for a status its icon already shows (running: spinner, needs input: alert); a state note wins. */
 export const rowStatusText = (s: TabStatus, note: string) => note || (s === "running" || s === "needs_input" ? "" : STATUS_LABEL[s]);

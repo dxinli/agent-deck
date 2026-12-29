@@ -3,7 +3,6 @@ import type { DockArea, PaneId } from "@web/layout.ts";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DockHeader from "./dock-area.svelte";
-import DropStrip from "./dock-area-drop-strip.svelte";
 import SlotsHost from "./dock-area-slots-host.svelte";
 
 let app: ReturnType<typeof mount> | undefined;
@@ -15,11 +14,11 @@ afterEach(() => {
 
 type Props = Record<string, unknown>;
 const header = (area: DockArea, over: Props = {}) => {
-  const fns = { onSelect: vi.fn(), accepts: vi.fn(), onDropTab: vi.fn() };
-  const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, ...fns, ...over };
+  const onSelect = vi.fn();
+  const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, onSelect, ...over };
   app = mount(DockHeader, { target: document.body, props: props as never });
   flushSync();
-  return fns;
+  return { onSelect };
 };
 const doc = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 const tabEl = (pane: string) => document.querySelector<HTMLElement>(`[data-pane-tab="${pane}"]`)!;
@@ -27,13 +26,6 @@ const settle = async () => (await tick(), await new Promise((r) => setTimeout(r,
 const openContext = async (target: Element) => {
   target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 4, clientY: 4 }));
   await settle();
-};
-const fire = (target: Element, type: string, types: string[] = [], data = new Map<string, string>()) => {
-  const e = new Event(type, { bubbles: true, cancelable: true });
-  Object.assign(e, { dataTransfer: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types, dropEffect: "", effectAllowed: "" } });
-  target.dispatchEvent(e);
-  flushSync();
-  return e;
 };
 
 describe("DockHeader", () => {
@@ -71,57 +63,17 @@ describe("DockHeader", () => {
     expect(doc("terminal-tab")).toBeNull();
   });
 
-  it("has no pane-move / flip / reset menu, no draggable pane tabs, and no pane context menu", async () => {
+  it("has no pane-move / flip / reset menu, no draggable or drop-target pane tabs, and no pane context menu", async () => {
     header("side");
     expect(doc("dock-menu-side")).toBeNull();
     expect(tabEl("files").hasAttribute("draggable")).toBe(false);
     expect(tabEl("files").hasAttribute("data-drop-before")).toBe(false);
+    const drag = new Event("dragover", { bubbles: true, cancelable: true });
+    Object.assign(drag, { dataTransfer: { types: ["application/x-agent-deck-tab"], dropEffect: "" } });
+    tabEl("files").dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(false);
     await openContext(tabEl("graph"));
     for (const id of ["pane-move", "pane-move-main", "pane-reset", "dock-move", "dock-move-main", "dock-side-flip", "dock-reset"]) expect(doc(id)).toBeNull();
-  });
-
-  it("accepts strip tab drags on pane tabs through `accepts`; drop calls onDropTab without an insertion point", () => {
-    const TAB = "application/x-agent-deck-tab";
-    const onDropTab = vi.fn();
-    const accepts = vi.fn((e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(TAB));
-    header("side", { accepts, onDropTab });
-    expect(fire(tabEl("changes"), "dragover", [TAB]).defaultPrevented).toBe(true);
-    fire(tabEl("changes"), "drop", [TAB]);
-    expect(onDropTab).toHaveBeenCalledWith(expect.anything());
-    expect(accepts).toHaveBeenCalled();
-  });
-
-  it("without `accepts` a strip tab drag stays ignored on pane tabs", () => {
-    const fns = header("side");
-    expect(fire(tabEl("changes"), "dragover", ["application/x-agent-deck-tab"]).defaultPrevented).toBe(false);
-    expect(fns.onDropTab).not.toHaveBeenCalled();
-  });
-
-});
-
-describe("DropStrip", () => {
-  const mountStrip = (over: Props = {}) => {
-    const fns = { onOver: vi.fn(), onLeave: vi.fn(), onDropTab: vi.fn() };
-    app = mount(DropStrip, { target: document.body, props: { area: "bottom" as DockArea, over: false, ...fns, ...over } as never });
-    flushSync();
-    return { fns, strip: document.body.firstElementChild! };
-  };
-  const TAB = "application/x-agent-deck-tab";
-
-  it("names its area and ignores strip tab drags without `accepts`", () => {
-    const { fns, strip } = mountStrip();
-    expect(strip.textContent!.trim()).toBe("Bottom panel");
-    expect(fire(strip, "dragover", [TAB]).defaultPrevented).toBe(false);
-    fire(strip, "drop", [TAB]);
-    expect(fns.onDropTab).not.toHaveBeenCalled();
-  });
-
-  it("takes a strip tab drag with `accepts`", () => {
-    const { fns, strip } = mountStrip({ accepts: (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(TAB) });
-    expect(fire(strip, "dragover", [TAB]).defaultPrevented).toBe(true);
-    expect(fns.onOver).toHaveBeenCalled();
-    fire(strip, "drop", [TAB]);
-    expect(fns.onDropTab).toHaveBeenCalled();
   });
 });
 

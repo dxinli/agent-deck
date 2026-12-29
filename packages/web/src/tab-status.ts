@@ -1,7 +1,6 @@
 // Pure tab status and drag state (no React); tabs-bar.ts re-exports them.
 import type { CliName, SessionState } from "@agent-deck/protocol";
 import { t as tt } from "./i18n.ts";
-import type { PaneKind } from "./pane-ref.ts";
 import { NEW_TAB } from "./tabs.ts";
 
 export type TabInfo = {
@@ -20,8 +19,6 @@ export type TabInfo = {
   transcript?: boolean;
   /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
   titleLoading?: boolean;
-  /** A legacy pane tab kind: its icon, no session state, a pane tab menu. */
-  kind?: PaneKind;
 };
 
 export type TabStatus = "new" | "running" | "needs_input" | "unread" | "idle";

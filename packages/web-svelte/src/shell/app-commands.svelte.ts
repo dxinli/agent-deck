@@ -146,7 +146,7 @@ export function createCmds(app: App): CmdsSlice {
   const activeFilesPath = $derived.by(() => {
     const pn = app.panels;
     const owner = pn.paneOwner;
-    return pn.inSight("files") && filesTab && filesTab.transport === "fs" && !filesTab.item && owner && inDir(filesTab.path, app.ws.cwdOfOwner(owner) ?? "\0") ? filesTab.path : undefined;
+    return pn.inSight("files") && filesTab && filesTab.transport === "fs" && owner && inDir(filesTab.path, app.ws.cwdOfOwner(owner) ?? "\0") ? filesTab.path : undefined;
   });
   // The Side whose machine pages (Filesystem, HOME Terminal) apply: the shown Session's, else the new-session project's, else the Hub's.
   const machineSide = $derived(

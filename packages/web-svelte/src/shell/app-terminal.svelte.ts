@@ -1,5 +1,5 @@
 // Terminal slice: availability per folder, the fixed bottom terminal's mount rules, login and run requests.
-// Shell Terminal is fixed in the Bottom panel; it is never a main-area tab.
+// Shell Terminal is fixed in the Bottom panel.
 import type { CliName, TerminalListResult } from "@agent-deck/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, TermSlice } from "./app-types.ts";
