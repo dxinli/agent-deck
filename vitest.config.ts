@@ -23,6 +23,8 @@ if (missing.length > 0) throw new Error(`vitest.changed.ts names test files that
 const shared = {
   setupFiles: ["vitest.env.ts", "packages/web/src/vitest.setup.ts"],
   testTimeout,
+  // Persist transformed modules between runs (CI caches node_modules/.vitest-cache). Entries are keyed by file content, config and lockfile.
+  fsModuleCache: true,
 };
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./packages/web/src", import.meta.url)) } },
@@ -59,7 +61,7 @@ export default defineConfig({
         plugins: [lucideIcon(), svelte({ configFile: fileURLToPath(new URL("./packages/web-svelte/svelte.config.js", import.meta.url)) })],
         resolve: { alias: { "@": fileURLToPath(new URL("./packages/web-svelte/src", import.meta.url)), "@web": fileURLToPath(new URL("./packages/web/src", import.meta.url)) }, conditions: ["browser"] },
         // bits-ui and its helpers ship .svelte files: Vitest must run them through the Svelte plugin, not load them as Node externals.
-        test: { testTimeout, server: { deps: { inline: [/bits-ui/, /svelte-toolbelt/, /runed/, /@lucide\/svelte/] } }, setupFiles: ["vitest.env.ts", "packages/web-svelte/src/vitest.setup.ts"], name: "web-svelte", include: SVELTE_TESTS, environment: "jsdom", pool: "threads" },
+        test: { testTimeout, fsModuleCache: true, server: { deps: { inline: [/bits-ui/, /svelte-toolbelt/, /runed/, /@lucide\/svelte/] } }, setupFiles: ["vitest.env.ts", "packages/web-svelte/src/vitest.setup.ts"], name: "web-svelte", include: SVELTE_TESTS, environment: "jsdom", pool: "threads" },
       },
     ],
   },
