@@ -115,6 +115,62 @@ describe("side panel", () => {
     expect(fsLists()).toBeGreaterThan(before);
   });
 
+  it("a main-area Files pane tab has the unified refresh button and clicking it re-reads Files", async () => {
+    page.unmount();
+    localStorage.setItem("agent-deck.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "graph", "plan", "tickets", "artifacts"], bottom: ["terminal"], main: ["files"] } }));
+    replies["fs.list"] = { entries: [] };
+    await import("@/files/files-panel.svelte");
+    location.hash = `#files:${ID}`;
+    page = renderApp();
+    await settle();
+    const fsLists = () => sent.filter((m) => m.type === "fs.list" && m.path === "/p/demo").length;
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
+    const b = () => page.el.querySelector<HTMLElement>('[data-testid="tab-refresh"]')!;
+    expect(b()).toBeTruthy();
+    expect(b().getAttribute("aria-label")).toBe("Refresh");
+    expect(b().getAttribute("aria-disabled")).toBeNull();
+    const before = fsLists();
+    b().click();
+    await settle();
+    expect(fsLists()).toBeGreaterThan(before);
+  });
+
+  it("session and terminal tabs show no refresh entry in the tabs bar", async () => {
+    expect(page.el.querySelector('[data-testid="tab-refresh"]')).toBeNull();
+    page.unmount();
+    localStorage.setItem("agent-deck.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "files", "graph", "plan", "tickets", "artifacts"], bottom: [], main: ["terminal"] } }));
+    location.hash = `#terminal:${ID}`;
+    page = renderApp();
+    await settle();
+    expect(page.el.querySelector(`[data-tab-id="terminal:${ID}"]`)).toBeTruthy();
+    expect(page.el.querySelector('[data-testid="tab-refresh"]')).toBeNull();
+  });
+
+  it("an addon pane tab in the main area shows the refresh button disabled with the addon reason", async () => {
+    page.unmount();
+    localStorage.setItem("agent-deck.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "files", "graph", "plan", "tickets", "artifacts"], bottom: ["terminal"], main: ["addon:example:stats"] } }));
+    replies["addons.list"] = {
+      addons: [
+        {
+          name: "example",
+          source: { kind: "local", path: "/x" },
+          approved: ["ui.pane"],
+          state: "enabled",
+          base: "/addon/n/example/",
+          manifest: { name: "example", version: "1", description: "", capabilities: ["ui.pane"], themes: [], views: [{ id: "stats", title: "Stats", entry: "pane.html", kind: "pane" }], commands: [], renderers: [] },
+        },
+      ],
+      picks: {},
+    };
+    location.hash = `#addon:example:stats:${ID}`;
+    page = renderApp();
+    await settle();
+    const r = () => page.el.querySelector<HTMLElement>('[data-testid="tab-refresh"]')!;
+    expect(r()).toBeTruthy();
+    expect(r().getAttribute("aria-disabled")).toBe("true");
+    expect(r().getAttribute("aria-label")).toBe("Refresh — This addon does not support refresh");
+  });
+
   it("an addon pane tab has no refresh capability: the refresh button is disabled with the addon reason", async () => {
     page.unmount();
     replies["addons.list"] = {

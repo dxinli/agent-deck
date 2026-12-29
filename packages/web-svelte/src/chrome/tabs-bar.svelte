@@ -6,8 +6,10 @@
   // Pinned tabs: icon only, first in their group. Tab context menu: Close others / to the right / all, Reopen closed tab, Copy session ID / cwd path, Reveal in sidebar, Clean up tabs submenu; Shift+F10 or the ContextMenu key opens it.
   import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PlusIcon from "@lucide/svelte/icons/plus";
+  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import { untrack } from "svelte";
   import { cn } from "@web/lib/utils";
+  import { refreshLabel, type PaneId, type RefreshBlock } from "@web/layout.ts";
   import { ringLocate } from "@web/locate.ts";
   import { count, offer } from "@web/recommendations.ts";
   import type { SessionAction } from "@web/session-action.ts";
@@ -69,6 +71,8 @@
     canSplit?: (id: string) => boolean;
     /** The tab shown in the split that is not active: marked with the split's icon. */
     splitShown?: { id: string; dir: "row" | "col"; /** Its split, 1 = left or top. */ n: number; /** The split is not drawn for lack of room. */ hidden?: boolean };
+    /** The unified refresh of the active main-area pane tab: its pane, why it is blocked (an addon pane), and the action. Absent: no refresh button. */
+    refresh?: { pane: PaneId; block?: RefreshBlock; onClick: (pane: PaneId) => void };
     onNew: () => void;
     /** Sidebar toggle (md and up), OpenCode's legacy-layout `sidebar` icon: aria-pressed while the sessions sidebar shows, no pressed fill.
      * Not OpenCode's `grid-plus`: that one opens its Home page, this one only shows and hides the sidebar. */
@@ -83,7 +87,7 @@
   }
 
 
-  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onMoveGroup, onMoveGroupTo, onCloseGroup, onCloseOtherGroups, onTabCommand, cleanupMenu, onCleanup, canReopen, pinned, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, grouping = "project", compact = false, onDragTab, drop }: Props = $props();
+  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onMoveGroup, onMoveGroupTo, onCloseGroup, onCloseOtherGroups, onTabCommand, cleanupMenu, onCleanup, canReopen, pinned, canSplit, splitShown, refresh, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, grouping = "project", compact = false, onDragTab, drop }: Props = $props();
 
   // The states only the session header showed: error and closed, noted in the switcher below md where the header row is gone.
   const stateNote = (x: TabInfo) => (x.state === "exited" ? t("tui.state.exited") : "");
@@ -438,6 +442,11 @@
   {/if}
   {#if activeId}
     <PhoneClose label={t("app.tabs.closeTab", { title: active?.title ?? t("app.tabs.closeTabFallback") })} onClose={() => onClose(activeId)} cleanup={cleanupMenu && onCleanup ? () => cleanupMenu() : undefined} onCleanup={cleanUp} />
+  {/if}
+  {#if refresh}
+    <IconButton label={refreshLabel(refresh.block)} disabled={!!refresh.block} onClick={() => refresh.onClick(refresh.pane)} testId="tab-refresh">
+      <RotateCwIcon />
+    </IconButton>
   {/if}
   <IconButton label={t("app.tabs.newSession")} onClick={onNew} testId="tab-new" command="session.new" bind:ref={newButton}>
     <PlusIcon />
