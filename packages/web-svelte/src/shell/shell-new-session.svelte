@@ -2,7 +2,7 @@
   // The new-session tab (TUI launch block, ADR-0011).
   import { LOCAL_SIDE } from "@agent-deck/protocol";
   import { defaultCliOf } from "@web/project-settings.ts";
-  import { projectOf } from "@web/sessions.ts";
+  import { projectOf, usableProjects } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import NewSessionTab from "@/composer/new-session-tab.svelte";
@@ -10,6 +10,7 @@
 
   const app = useApp();
   const job = $derived(app.actions.worktreeJob);
+  const projects = $derived(usableProjects(app.conn.projects, app.conn.list));
   const defaultCli = $derived(defaultCliOf(app.conn.settingsView ?? {}, app.conn.cwdSides, app.send.draftProject, app.conn.worktrees));
   // R15/C9: a TUI Session runs only on the Hub's own machine (DESIGN §16): Side projects and Side worktrees are disabled.
   const sideReason = $derived(t("tui.hubOnlyProject"));
@@ -19,7 +20,7 @@
   $effect(() => {
     const project = app.send.draftProject;
     if (!project || onHub(project)) return;
-    const hub = app.conn.projects.find(onHub);
+    const hub = projects.find(onHub);
     if (hub) app.send.draftCwd = hub;
   });
 </script>
@@ -28,7 +29,7 @@
 {#if app.ws.tabs.includes(NEW_TAB)}
   <NewSessionTab
     active={app.ws.activeId === NEW_TAB}
-    projects={app.conn.projects}
+    {projects}
     worktrees={app.conn.worktrees}
     cwd={app.send.draftProject}
     onCwd={(c) => {

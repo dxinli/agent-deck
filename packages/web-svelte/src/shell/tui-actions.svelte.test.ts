@@ -75,6 +75,36 @@ afterEach(() => {
 });
 
 describe("TUI actions in the shell", () => {
+  it("the new-session draft and picker exclude a display-only fallback Missing-cwd project", async () => {
+    const MISSING = "/p/fallback";
+    const fresh = base("22222222-2222-2222-2222-222222222222", "Fallback", { cwd: MISSING, missing: true, state: "exited", terminalId: undefined });
+    replies["session.list"] = {
+      sessions: [row, fresh],
+      projects: [MISSING, "/p/demo"],
+      worktrees: { "/p/demo": [{ path: "/p/demo", main: true, branch: "main" }, { path: "/p/demo/.claude/worktrees/gone", main: false, missing: true }] },
+    };
+    page = renderApp();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    flushSync();
+    await settle();
+    const chip = () => document.querySelector<HTMLElement>('[data-testid="project-chip"]')!;
+    expect(chip().textContent).toContain("demo");
+    expect(chip().textContent).not.toContain("fallback");
+    chip().click();
+    flushSync();
+    await settle(0);
+    const options = () => [...document.querySelectorAll<HTMLElement>('[data-testid="project-option"]')].map((x) => x.dataset.project);
+    expect(options()).toEqual(["/p/demo"]);
+    document.querySelector<HTMLElement>('[data-testid="project-option"][data-project="/p/demo"]')!.click();
+    flushSync();
+    await settle(0);
+    document.querySelector<HTMLElement>('[data-testid="tui-launch-start"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.create", cwd: "/p/demo" }));
+  });
+
   it("starting a new session creates a TUI session named after its folder", async () => {
     page = renderApp();
     await settle();

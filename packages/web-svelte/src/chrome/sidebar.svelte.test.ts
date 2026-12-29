@@ -421,9 +421,26 @@ describe("missing worktrees and Missing-cwd Sessions", () => {
   it("hides a fallback Missing-cwd Session group by default and shows it with the missing filter", () => {
     const fallback = "/home/u/fallback";
     const { groups, rows, search } = render({ projects: [P, fallback], worktrees: {}, list: [item("fb", fallback, "Fallback session", 1, "exited", { missing: true })] });
+    const heading = (g: HTMLElement) => txt(g.querySelector('[data-testid="group-toggle"]'));
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(heading(groups()[0]!)).toContain("web");
+    expect(heading(groups()[0]!)).not.toContain("fallback");
+    expect(document.querySelector(`[data-cwd="${fallback}"]`)).toBeNull();
     expect(rows()).toEqual([]);
     search("@status=missing ");
-    expect(groups().map((g) => g.dataset.cwd)).toContain(fallback);
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([fallback]);
+    expect(heading(groups()[0]!)).toContain("fallback");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["fb"]);
+  });
+
+  it("classic layout hides a fallback Missing-cwd Session group by default and shows it with the missing filter", () => {
+    saveSidebarView({ ...loadSidebarView(), layout: "classic" });
+    const fallback = "/home/u/fallback";
+    const { groups, rows, search } = render({ projects: [P, fallback], worktrees: {}, list: [item("fb", fallback, "Fallback session", 1, "exited", { missing: true })] });
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows()).toEqual([]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([fallback]);
     expect(rows().map((r) => r.dataset.sessionId)).toEqual(["fb"]);
   });
 

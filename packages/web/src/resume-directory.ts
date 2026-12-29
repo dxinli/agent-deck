@@ -1,7 +1,7 @@
 // Directory choices for resuming a Missing-cwd Session: opened Projects and their existing worktrees.
 import type { Worktree } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
-import { projectCwd } from "./sessions.ts";
+import { projectCwd, usableProjects, usableWorktree } from "./sessions.ts";
 
 /** One directory offered by the resume directory picker. */
 export type ResumeDirectoryOption = {
@@ -27,7 +27,7 @@ export function resumeDirectoryOptions(projects: readonly string[], worktrees: R
     const p = projectCwd(project);
     add(p, baseName(p) || p, "project", p);
     for (const w of worktrees[project] ?? worktrees[p] ?? []) {
-      if (w.main || w.missing || w.outsideRoots) continue;
+      if (w.main || !usableWorktree(w)) continue;
       add(w.path, w.branch ?? (baseName(w.path) || w.path), "worktree", p);
     }
   }
@@ -55,10 +55,7 @@ export function resumeDirectoryDefault(cwd: string, projects: readonly string[],
 }
 
 /** Opened Projects usable as resume targets: display-only fallback Projects of Missing-cwd Sessions are excluded. */
-export function resumeProjectCandidates(projects: readonly string[], sessions: readonly { cwd: string; missing?: true }[] = []): string[] {
-  const missing = new Set(sessions.filter((s) => s.missing).map((s) => projectCwd(s.cwd)));
-  return projects.filter((p) => !missing.has(projectCwd(p)));
-}
+export const resumeProjectCandidates = usableProjects;
 
 /** Whether `cwd` is a Missing-cwd Session (its own row is marked, or it belongs to a Missing worktree row). */
 export function isMissingCwd(cwd: string, worktrees: Record<string, Worktree[]> = {}, missing = false): boolean {

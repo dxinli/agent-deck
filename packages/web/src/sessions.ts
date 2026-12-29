@@ -31,6 +31,15 @@ export const groupKey = (g: Pick<SessionGroup, "cwd" | "repo">) => (g.repo ? `re
 export const projectOf = (cwd: string, worktrees: Record<string, Worktree[]> = {}) =>
   worktrees[cwd] ? cwd : (Object.keys(worktrees).find((p) => worktrees[p]!.some((w) => w.path === cwd)) ?? cwd);
 
+/** A worktree row usable as a working directory: existing (not a Missing worktree) and inside the allowlisted roots. */
+export const usableWorktree = (w: Pick<Worktree, "missing" | "outsideRoots">) => !w.missing && !w.outsideRoots;
+
+/** Opened Projects usable as working directories: display-only fallback Projects of Missing-cwd Sessions are excluded. */
+export function usableProjects(projects: readonly string[], sessions: readonly Pick<SessionListItem, "cwd" | "missing">[] = []): string[] {
+  const missing = new Set(sessions.filter((s) => s.missing).map((s) => projectCwd(s.cwd)));
+  return projects.filter((p) => !missing.has(projectCwd(p)));
+}
+
 /**
  * Whether the web app offers removal of `w`: any linked worktree inside the roots that is not locked. A symlinked path is refused by the
  * daemon (status `blocked: "symlink"`).
@@ -262,7 +271,9 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     (found.row ?? found.g).sessions.push(s);
   }
   const all = [...groups.values()];
-  return (ctx ? mergeRepositories(all, ctx) : all).filter(inScope).flatMap((g) => {
+  return (ctx ? mergeRepositories(all, ctx) : all)
+    .filter((g) => (missingView || !missingPaths.has(projectCwd(g.cwd))) && inScope(g))
+    .flatMap((g) => {
     const named = !q || [g.cwd, ...(g.repo ? g.members : [])].some((c) => has(projectName(c)) || has(baseName(c)));
     const own = g.repo && sideTags.length ? g.worktrees.filter((r) => sideOk(r.project ?? r.path)) : g.worktrees;
     const rows = own.filter((r) => r.sessions.length || (!sessionTagged && (named || has(r.branch) || (!!r.side && has(ctx?.sideLabel?.(r.project ?? r.path))))));
