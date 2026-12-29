@@ -30,8 +30,9 @@ export type CliContractFixture = {
   broadcasts: ServerMessage[];
   /** Every tmux argv the fake runner saw (new-session, pipe-pane, kill-session, ...). */
   tmuxCalls: string[][];
-  /** Writes a read-only transcript fixture for a conversation and returns its file and derived title. */
-  writeTranscript(cliSessionId: string, firstPrompt: string): Promise<{ file: string; title: string }> | { file: string; title: string };
+  /** Writes a read-only transcript fixture for a conversation and returns its file and derived title. `opts.cwd`
+   *  writes it under another working directory (the transcript's own recorded cwd differs from the record's). */
+  writeTranscript(cliSessionId: string, firstPrompt: string, opts?: { cwd?: string }): Promise<{ file: string; title: string }> | { file: string; title: string };
   /** Marks the conversation as held by a live CLI process (active-holder detection). */
   hold(cliSessionId: string, status?: "busy" | "waiting" | "idle"): Promise<void> | void;
   /** Builds the adapter's native hook payload for a semantic event. */
@@ -199,6 +200,32 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       expect(found?.file).toBe(file);
     });
 
+    it("locates a transcript written under another cwd by cliSessionId, while the record's own cwd wins when both exist", async () => {
+      const f = make();
+      const cliId = f.adapter.newSessionId();
+      const oldCwd = join(f.stateDir, "previous-cwd");
+      const { file: elsewhere, title } = await f.writeTranscript(cliId, "Cross-directory transcript", { cwd: oldCwd });
+
+      // The record's cwd has no file for this conversation: every cwd-scoped lookup falls back to the transcript by id.
+      expect(f.adapter.transcript.file(f.cwd, cliId)).toBe(elsewhere);
+      expect(f.adapter.transcript.exists(f.cwd, cliId)).toBe(true);
+      expect(f.adapter.transcript.ownsPath(elsewhere, f.cwd, cliId)).toBe(true);
+      expect(await f.adapter.transcript.info(cliId, { cwd: f.cwd })).toMatchObject({ sessionId: cliId, summary: title, filePath: elsewhere });
+      expect(await f.adapter.transcript.resumeTarget({ cwd: f.cwd, stored: cliId, fresh: false, createdAt: 0 })).toEqual({
+        cliSessionId: cliId,
+        resumed: true,
+        reason: "stored",
+      });
+
+      // A transcript in the record's own cwd still takes priority over the other directory's copy.
+      const { file: here } = await f.writeTranscript(cliId, "Same-directory transcript");
+      expect(f.adapter.transcript.file(f.cwd, cliId)).toBe(here);
+      expect(f.adapter.transcript.ownsPath(here, f.cwd, cliId)).toBe(true);
+      expect(f.adapter.transcript.ownsPath(elsewhere, f.cwd, cliId)).toBe(false);
+      expect(await f.adapter.transcript.info(cliId, { cwd: f.cwd })).toMatchObject({ sessionId: cliId, summary: "Same-directory transcript", filePath: here });
+      expect(await f.adapter.transcript.resumeTarget({ cwd: f.cwd, stored: cliId, fresh: false, createdAt: 0 })).toMatchObject({ cliSessionId: cliId, resumed: true });
+    });
+
     it("resumes an exited session with the adapter's resume launch command", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "resume" });
@@ -234,6 +261,20 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       const restarted = await f.manager.restart(session.id);
       expect(restarted).toMatchObject({ session: { id: session.id, state: "idle" }, resumed: true });
       expect(f.launchedResume(externalId)).toBe(true);
+    });
+
+    it("adopts a free external conversation whose transcript is under another, deleted cwd", async () => {
+      const f = make();
+      if (!f.adapter.capabilities.continueInTui.supported) return;
+      const externalId = f.adapter.newSessionId();
+      const deletedCwd = join(f.stateDir, "deleted-worktree");
+      const { title } = await f.writeTranscript(externalId, "Adopt from another cwd", { cwd: deletedCwd });
+      const adopted = await f.manager.create({ cwd: f.cwd, name: title, resumeSessionId: externalId });
+      expect(adopted).not.toHaveProperty("code");
+      const session = (adopted as { session: { id: string; cli?: string; cliSessionId?: string; cwd: string; state: string; title?: string } }).session;
+      expect(session).toMatchObject({ cli: f.adapter.id, cliSessionId: externalId, cwd: f.cwd, state: "idle", title });
+      expect(f.launchedResume(externalId)).toBe(true);
+      expect(await f.manager.transcript(session.id)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text" })]) });
     });
 
     it("enforces conversation ownership and active-holder detection", async () => {

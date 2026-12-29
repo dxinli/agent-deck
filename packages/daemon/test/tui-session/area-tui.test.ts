@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTuiArea, type TuiAreaContext } from "../../src/area-tui.ts";
 import { createTerminalArea } from "../../src/area-terminal.ts";
 import { createCodexAdapter } from "../../src/cli/codex.ts";
+import { createPiAdapter } from "../../src/cli/pi.ts";
 import type { Respond } from "../../src/dispatch.ts";
 import { transcriptFile } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
@@ -209,6 +210,88 @@ describe("tui.restart gates a worktree being removed (M1 review #10)", () => {
     );
     await tui.start();
     expect(await call("tui.restart", { sessionId: ID })).toMatchObject([{ type: "error", code: "worktree_removing" }]);
+  });
+});
+
+describe("tui.restart into a chosen directory", () => {
+  const ID = "11111111-2222-3333-4444-555555555555";
+  const A = "aaaaaaaa-1111-2222-3333-444444444444";
+  const seedMissing = (dir: string) =>
+    writeFileSync(
+      join(dir, "tui-sessions.json"),
+      JSON.stringify({
+        version: 1,
+        sessions: [{ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: join(REAL, ".claude", "worktrees", "gone"), createdAt: Date.now() - 1000, state: "exited", exitedAt: Date.now() - 1000, exitCode: 1 }],
+      }),
+      { mode: 0o600 },
+    );
+
+  it("forwards the target cwd to the manager, moves the session and opens the chosen project", async () => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    seedMissing(dir);
+    await tui.start();
+    const out = await call("tui.restart", { sessionId: ID, cwd: REAL });
+    expect(out[0]).toMatchObject({ type: "reply", result: { resumed: true, session: { id: ID, cwd: REAL, state: "idle" } } });
+    expect(projects).toEqual([REAL]);
+  });
+
+  it.each([
+    ["an outside directory", "/etc/shadow", "cwd_not_allowed"],
+    ["a malformed cwd", 42, "bad_request"],
+  ])("refuses %s for a Missing-cwd Session with its own error", async (_name, cwd, code) => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    seedMissing(dir);
+    await tui.start();
+    expect(await call("tui.restart", { sessionId: ID, cwd })).toMatchObject([{ type: "error", code }]);
+    expect(projects).toEqual([]);
+  });
+
+  it.each([
+    ["an outside directory", "/etc/shadow"],
+    ["a malformed cwd", 42],
+  ])("ignores %s on a normal-cwd session and restarts normally", async (_name, cwd) => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    writeFileSync(
+      join(dir, "tui-sessions.json"),
+      JSON.stringify({
+        version: 1,
+        sessions: [{ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: REAL, createdAt: Date.now() - 1000, state: "exited", exitedAt: Date.now() - 1000, exitCode: 1 }],
+      }),
+      { mode: 0o600 },
+    );
+    await tui.start();
+    expect(await call("tui.restart", { sessionId: ID, cwd })).toMatchObject([{ type: "reply", result: { resumed: true, session: { id: ID, cwd: REAL, state: "idle" } } }]);
+    expect(projects).toEqual([REAL]);
+  });
+
+  it("opens the chosen directory (not the old missing cwd) while a Pi relocation waits for Continue/Fork", async () => {
+    const agentDir = mkdtempSync(join(tmpdir(), "tui-area-pi-agent-"));
+    const sessionDir = join(agentDir, "sessions");
+    mkdirSync(sessionDir, { recursive: true });
+    const pi = createPiAdapter({
+      agentDir,
+      sessionDir,
+      piBin: () => process.execPath,
+      versionRun: async () => ({ status: 0, stdout: "1.12.0\n", stderr: "" }),
+      holderProbe: { supported: true, snapshot: () => ({ processes: [], uncertain: false }) },
+    });
+    const { tui, call, dir, projects } = setup(recording().run, () => false, () => process.execPath, [], { cli: pi });
+    const gone = join(REAL, ".claude", "worktrees", "gone");
+    const folder = join(sessionDir, `--${gone.replace(/[\\/:]/g, "-")}--`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, `2026-12-22T00-00-00Z_${A}.jsonl`),
+      JSON.stringify({ type: "session", version: 3, id: A, timestamp: "2026-12-22T00:00:00.000Z", cwd: gone }) + "\n",
+    );
+    writeFileSync(
+      join(dir, "tui-sessions.json"),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: ID, cli: "pi", cliSessionId: A, name: "gone", cwd: gone, createdAt: Date.now() - 1000, state: "exited", exitedAt: Date.now() - 1000, exitCode: 1 }] }),
+      { mode: 0o600 },
+    );
+    await tui.start();
+    const out = await call("tui.restart", { sessionId: ID, cwd: REAL });
+    expect(out[0]).toMatchObject({ type: "reply", result: { resumed: true, session: { id: ID, cli: "pi", cliSessionId: A, cwd: gone, state: "idle" } } });
+    expect(projects).toEqual([REAL]);
   });
 });
 

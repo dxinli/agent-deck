@@ -158,6 +158,9 @@ export interface ActionsSlice {
   removingPath(path: string): boolean; markRemoving(path: string, on: boolean): void;
   cleanup: CleanupScope | undefined; cleanupRequest<T>(m: Request): Promise<T>; labeling: string | undefined;
   projectSettings: { open: boolean; cwd: string; side?: string } | undefined;
+  /** The resume directory picker for a Missing-cwd Session (shared with External conversations). */
+  resumeDir: { sessionId: string; initial?: string } | undefined;
+  askResumeDir(sessionId: string): void; confirmResumeDir(cwd: string): Promise<void>; cancelResumeDir(): void;
   readonly last: { readonly removing: string | undefined; readonly removingAll: string[] | undefined; readonly removingWt: import("@web/app-shell.ts").RemovingWt | undefined };
   confirmRemoveProject(): void; takeRemovedRow(): { next?: string } | undefined;
   confirmRemoveWorktree(): void; cancelRemoveWorktree(): void; takeRemovedWt(): string | undefined;

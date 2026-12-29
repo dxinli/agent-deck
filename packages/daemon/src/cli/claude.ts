@@ -11,7 +11,7 @@ import { claudeImagesOf, scratchpadBases } from "../artifact-preview.ts";
 import { inspectPromptImageFile } from "../codex-images.ts";
 import { patchScan, transcriptStamp } from "../session-scan.ts";
 import { liveHolders } from "../transcript.ts";
-import { findTranscriptFile, getTranscriptInfo, listTranscripts, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
+import { findTranscriptFile, findTranscriptFileSync, getTranscriptInfo, listTranscripts, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
 import { createTimelineReader } from "../tui-hooks/timeline.ts";
 import { parseHook } from "../tui-hooks/events.ts";
 import { HOOK_SCRIPT_NAME, hookUrl, removeSettings, settingsJson, writeHookScript, writeSettings } from "../tui-hooks/settings.ts";
@@ -21,6 +21,7 @@ import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliFailure,
@@ -171,20 +172,25 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
     },
     transcript: {
       available: !!projectsDir,
-      file: (cwd, cliSessionId) => (projectsDir ? transcriptFile(projectsDir, cwd, cliSessionId) : undefined),
+      file: (cwd, cliSessionId) => {
+        if (!projectsDir) return undefined;
+        // The canonical path of the record's cwd, else the transcript found by id in another project folder (Resume
+        // in another directory keeps writing the original file); the canonical path stays when no file exists yet.
+        return findTranscriptFileSync(projectsDir, cliSessionId, cwd)?.file ?? transcriptFile(projectsDir, cwd, cliSessionId);
+      },
       ownsPath: (file, cwd, cliSessionId) => {
         if (!projectsDir) return false;
         try {
           const got = resolve(file);
-          return dirname(got) === resolve(projectsDir, projectFolder(cwd)) && basename(got) === `${cliSessionId}.jsonl`;
+          if (basename(got) !== `${cliSessionId}.jsonl`) return false;
+          if (dirname(got) === resolve(projectsDir, projectFolder(cwd))) return true;
+          // Another folder's file counts only while the record's own cwd has none: the moved-cwd fallback.
+          return ownsRelocatedTranscript(got, findTranscriptFileSync(projectsDir, cliSessionId, cwd)?.file);
         } catch {
           return false;
         }
       },
-      exists: (cwd, cliSessionId) => {
-        if (!projectsDir) return false;
-        return existsSync(transcriptFile(projectsDir, cwd, cliSessionId));
-      },
+      exists: (cwd, cliSessionId) => !!projectsDir && !!findTranscriptFileSync(projectsDir, cliSessionId, cwd),
       probe,
       reader,
       info: (cliSessionId, opts) => (projectsDir ? getTranscriptInfo(projectsDir, cliSessionId, opts) : Promise.resolve(undefined)),

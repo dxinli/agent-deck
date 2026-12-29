@@ -329,7 +329,7 @@ describe("Codex rollouts, titles and holders", () => {
     expect(await discover.find(base)).toEqual({ cliSessionId: CHILD });
   });
 
-  it("resolves resume targets: fresh, newest in cwd, skipping claimed/held conversations, then stored if its file exists", async () => {
+  it("resolves resume targets: fresh, newest in cwd, skipping claimed/held conversations, then stored by id across directories", async () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");
     const other = temp("codex-other-");
@@ -346,7 +346,11 @@ describe("Codex rollouts, titles and holders", () => {
     writeRollout(home, ID2, other);
     expect(await adapter.transcript.resumeTarget({ ...rt, cwd: other, stored: undefined })).toMatchObject({ cliSessionId: ID2, resumed: true, reason: "newest" });
     const empty = temp("codex-empty-");
-    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: ID })).toMatchObject({ cliSessionId: ID2, resumed: false, reason: "no-file" });
+    // The stored id's rollout lives under another cwd (the record moved directories): still resolvable by id.
+    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: ID })).toEqual({ cliSessionId: ID, resumed: true, reason: "stored" });
+    // A stored id with no rollout anywhere reports no-file (a fresh id, never --resume <unknown>).
+    const missing = "ffffffff-1111-2222-3333-444444444444";
+    expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: missing })).toMatchObject({ cliSessionId: ID2, resumed: false, reason: "no-file" });
     expect(await adapter.transcript.resumeTarget({ ...rt, cwd: empty, stored: undefined })).toMatchObject({ cliSessionId: ID2, resumed: false, reason: "fresh" });
     expect(await adapter.transcript.file(cwd, ID)).toBeDefined();
   });

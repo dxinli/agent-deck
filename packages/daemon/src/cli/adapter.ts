@@ -4,6 +4,7 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
+import { resolve } from "node:path";
 import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, PromptIndexCursor, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS } from "@agent-deck/protocol";
 
@@ -244,14 +245,20 @@ export type CliResumeTargetOptions = {
 /** The change stamp of the adapter's transcript store (for the incremental session list refresh). */
 export type CliTranscriptStamp = ReadonlyMap<string, string>;
 
+/** The moved-cwd fallback tail of an adapter's `ownsPath`: outside the record's cwd a hook-reported file counts only
+ *  while cwd has no transcript and the file is the by-id transcript selected there. */
+export const ownsRelocatedTranscript = (file: string, selected: string | undefined): boolean => !!selected && resolve(selected) === resolve(file);
+
 export type CliTranscriptAdapter = {
   /** The adapter can locate transcripts (its transcript root is configured). */
   readonly available: boolean;
-  /** The canonical transcript file path for a conversation in cwd; undefined when no file can be named. */
+  /** The transcript file path for a conversation: the canonical path in cwd when present, else the transcript found by
+   *  conversation id in another directory (Resume in another cwd); undefined when no file can be named. */
   file(cwd: string, cliSessionId: string): string | undefined;
-  /** True when `file` is this conversation's transcript path in cwd (a hook-reported path worth trusting). */
+  /** True when `file` is this conversation's transcript path: in cwd, or — when cwd has none — the by-id transcript in
+   *  another directory (a hook-reported path worth trusting). */
   ownsPath(file: string, cwd: string, cliSessionId: string): boolean;
-  /** Whether the conversation has a transcript file in cwd. */
+  /** Whether the conversation has a transcript file in cwd or, failing that, under another directory by conversation id. */
   exists(cwd: string, cliSessionId: string): boolean;
   /** Transcript-reality probe for resume/restart/drift; undefined when no transcript root is configured. */
   readonly probe: CliTranscriptProbe | undefined;
@@ -267,7 +274,8 @@ export type CliTranscriptAdapter = {
   patch(last: { stamp: CliTranscriptStamp; result: CliTranscriptInfo[] }, stamp: CliTranscriptStamp): Promise<CliTranscriptInfo[] | undefined>;
   /** Locate a transcript by conversation id (cwd first, else any folder). */
   find(cliSessionId: string, cwd?: string): Promise<{ file: string; cwd?: string } | undefined>;
-  /** The resume target both restart and handoff resolve from transcript reality. */
+  /** The resume target both restart and handoff resolve from transcript reality: the newest transcript in cwd within
+   *  the creation floor, else the stored id when its file exists in cwd or, failing that, in another directory by id. */
   resumeTarget(o: CliResumeTargetOptions): Promise<CliResumeTarget>;
 };
 
@@ -283,6 +291,9 @@ export type CliLaunchOptions = {
   cliSessionId: string;
   /** `true` or a conversation id: resume that conversation; absent or "new": start with `cliSessionId`. */
   resume?: string | boolean;
+  /** `true`: the launch resumes a Missing-cwd Session in another directory (`cwd`) chosen by the user. Pi passes the
+   *  transcript's absolute jsonl path to `--session` to trigger its native Continue / Fork / Cancel choice. */
+  relocated?: boolean;
   /** What `hooks.install` produced for this launch (adapter-specific). */
   hooks?: CliHookInstallation;
 };
@@ -335,6 +346,10 @@ export type CliAdapter = {
   newSessionId(): string;
   /** The login-shell command that runs the interactive CLI (new or resumed) in tmux. */
   launchCommand(o: CliLaunchOptions): string;
+  /** Optional: a relocated Resume only moves the record's cwd once the CLI actually starts the conversation (a
+   *  SessionStart hook); the CLI may first prompt the user to Continue/Fork/Cancel (Pi). Absent: the move commits at
+   *  launch. */
+  deferRelocatedCwd?: boolean;
   /** Per-session hook installation and payload parsing/reduction. */
   hooks: CliHooksAdapter;
   /** Transcript location, read-only reader, metadata/listing and resume target. */

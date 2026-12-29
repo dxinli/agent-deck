@@ -29,6 +29,7 @@ import {
 } from "./codex-hooks.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliDiscoveryAdapter,
@@ -325,14 +326,12 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     return all[0];
   };
 
-  const fileInCwd = (cwd: string, id: string): Rollout | undefined => mainRolloutsOf(id).find((r) => sameDir(r.cwd, cwd));
-
   /** Uploaded images of the current Codex composer prompt keyed by CLI Session ID: Codex shows `[Image #N]` at once
    *  but writes its rollout only on submit. `stamp` is the rollout stamp at the first pending image; a changed rollout
    *  starts a new prompt, and a submit hook clears the entry. */
   const pendingImages = new Map<string, { stamp: string; paths: Map<number, string> }>();
   const rolloutStamp = (cwd: string, cliSessionId: string): string => {
-    const file = fileInCwd(cwd, cliSessionId)?.file;
+    const file = locate(cliSessionId, cwd)?.file;
     if (!file) return "";
     try {
       const st = statSync(file);
@@ -756,7 +755,8 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     },
     transcript: {
       available: !!codexHome,
-      file: (cwd, cliSessionId) => fileInCwd(cwd, cliSessionId)?.file,
+      // Same-cwd rollout first; when the record's cwd has none (a moved cwd), the rollout found by id wins.
+      file: (cwd, cliSessionId) => locate(cliSessionId, cwd)?.file,
       ownsPath: (file, cwd, cliSessionId) => {
         try {
           const got = resolve(file);
@@ -764,12 +764,14 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
           const name = basename(got);
           if (!name.startsWith("rollout-") || !(name.endsWith(".jsonl") || name.endsWith(".jsonl.zst"))) return false;
           const meta = metaOf(got);
-          return !!meta && !meta.child && meta.id === cliSessionId && sameDir(meta.cwd, cwd);
+          if (!meta || meta.child || meta.id !== cliSessionId) return false;
+          if (sameDir(meta.cwd, cwd)) return true;
+          return ownsRelocatedTranscript(got, locate(cliSessionId, cwd)?.file);
         } catch {
           return false;
         }
       },
-      exists: (cwd, cliSessionId) => !!fileInCwd(cwd, cliSessionId),
+      exists: (cwd, cliSessionId) => !!locate(cliSessionId, cwd),
       probe,
       reader,
       info: async (cliSessionId, opts) => {
@@ -794,14 +796,14 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
           if (rt.held && (await rt.held(c.id))) continue;
           return { cliSessionId: c.id, resumed: true, reason: "newest" };
         }
-        if (rt.stored && fileInCwd(rt.cwd, rt.stored)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
+        if (rt.stored && locate(rt.stored, rt.cwd)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
         return { cliSessionId: newId(), resumed: false, reason: rt.stored ? "no-file" : "fresh" };
       },
     },
     liveHolders: () => holders(),
     findImage: (cwd, cliSessionId, n, occurrence, o) => {
       if (!Number.isInteger(n) || n < 1) return undefined;
-      const file = fileInCwd(cwd, cliSessionId)?.file;
+      const file = locate(cliSessionId, cwd)?.file;
       const fromRollout = file ? findCodexPromptImage(file, n, imageBases, occurrence) : undefined;
       if (fromRollout) return fromRollout;
       // Before the first prompt's rollout exists (or for the unsubmitted next prompt), Codex already shows `[Image #N]`:

@@ -15,7 +15,7 @@ import { isPaneRef, isStandalone, sideOfRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
 import { defaultCliOf } from "@web/project-settings.ts";
-import { resumeSearchText, projectOf } from "@web/sessions.ts";
+import { cleanupWorktree, resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
 import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
@@ -198,7 +198,7 @@ export function createCmds(app: App): CmdsSlice {
     const focusSplitContent = (t: string) => split.focusSplitContent(t);
     return appCommands({
       newWorktree: canWorktree ? () => (actions.creatingWt = gitProject) : undefined,
-      cleanUp: Object.values(conn.worktrees).some((l) => l.some((w) => !w.main)) ? () => (actions.cleanup = { kind: "all" }) : undefined,
+      cleanUp: Object.values(conn.worktrees).some((l) => l.some(cleanupWorktree)) ? () => (actions.cleanup = { kind: "all" }) : undefined,
       tabs: strip,
       openIds: ws.tabs,
       activeId,

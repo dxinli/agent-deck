@@ -110,6 +110,34 @@ describe("tui.create sequence (DESIGN section 6.1)", () => {
     expect(await s.mgr.create({ cwd: REAL, name: "missing", resumeSessionId: "dddddddd-1111-2222-3333-444444444444" })).toMatchObject({ code: "no_transcript" });
   });
 
+  it("resumeSessionId finds a transcript under another, deleted cwd and starts in the chosen cwd", async () => {
+    const projectsDir = mkdtempSync(join(tmpdir(), "tui-projects-"));
+    const r = recording();
+    const { mgr } = setup({ projectsDir, run: r.run });
+    const resume = "eeeeeeee-1111-2222-3333-444444444444";
+    const gone = join(REAL, ".claude", "worktrees", "gone");
+    const file = transcriptFile(projectsDir, gone, resume);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      [
+        JSON.stringify({ type: "user", uuid: "u1", parentUuid: null, sessionId: resume, cwd: gone, message: { role: "user", content: "Deleted worktree prompt" } }),
+        JSON.stringify({ type: "assistant", uuid: "a1", parentUuid: "u1", sessionId: resume, cwd: gone, message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] } }),
+      ].join("\n") + "\n",
+    );
+    expect(existsSync(gone)).toBe(false);
+    const created = await mgr.create({ cwd: REAL, name: "fallback", resumeSessionId: resume });
+    expect(created).toMatchObject({ session: { cliSessionId: resume, cwd: REAL, state: "idle", title: "Deleted worktree prompt" } });
+    const start = r.calls.find((c) => c.includes("new-session"))!;
+    expect(start[start.indexOf("-c") + 1]).toBe(REAL);
+    const script = start[start.length - 1]!;
+    expect(script).toContain("cd ");
+    expect(script).toContain(REAL);
+    expect(script).toContain("--resume");
+    expect(script).toContain(resume);
+    expect(script).not.toContain(gone);
+  });
+
   it("runs config, new-session, mkfifo, pipe-pane, session options, capture seed, then the Attach PTY", async () => {
     const r = recording();
     const { mgr } = setup({ run: r.run });
