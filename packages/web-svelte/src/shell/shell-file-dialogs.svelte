@@ -13,7 +13,7 @@
   const dlg = $derived(pn.fileDialog);
   const shown = $derived(app.ws.shown);
   const vcwd = $derived(viewer?.cwd ?? shown?.cwd);
-  const dcwd = $derived(dlg?.owner?.cwd ?? pn.panelTarget?.cwd);
+  const dcwd = $derived(pn.panelTarget?.cwd);
   // GH-54: the viewer's Changes view gates commit message generation by the shown Session's capabilities.
   const generateGap = $derived(gapReason(shown?.capabilities, "commitMessage"));
 </script>
@@ -37,7 +37,7 @@
     }}
   />
 {/if}
-{#if (dlg?.owner || pn.panelTarget) && client && dcwd}
+{#if pn.panelTarget && client && dcwd}
   <OnFirstOpen
     open={!!dlg}
     load={() => import("@/files/file-dialog.svelte")}
@@ -50,21 +50,18 @@
       side: app.conn.sideOf.sideOf(dcwd),
       sideLabel: app.conn.sideOf.label(dcwd),
       store: pn.editors,
-      // GH-503: opened from a docked session, the panels (Files, Changes, graph) are the shown session's: those actions are hidden, and Send goes to the docked prompt box.
-      gitStamp: dlg?.owner ? undefined : pn.treeStamp,
-      repos: dlg?.owner && dlg.owner.cwd !== pn.panelCwd ? undefined : pn.repoList,
-      onShowGraph: dlg?.owner ? undefined : () => ((pn.fileDialog = undefined), pn.reveal("graph")),
-      onOpenCommit: dlg?.owner ? undefined : (repo: GitRepo, hash: string) => ((pn.fileDialog = undefined), pn.openCommit(repo, hash)),
+      gitStamp: pn.treeStamp,
+      repos: pn.repoList,
+      onShowGraph: () => ((pn.fileDialog = undefined), pn.reveal("graph")),
+      onOpenCommit: (repo: GitRepo, hash: string) => ((pn.fileDialog = undefined), pn.openCommit(repo, hash)),
       onClose: () => (pn.fileDialog = undefined),
-      onSend: (m: string) => {
-        const o = dlg?.owner;
+      onSend: () => {
         pn.fileDialog = undefined;
-        if (o) app.docks.dockCtl(o.id).quote(m);
-        else pn.setPane("session");
+        pn.setPane("session");
       },
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
-      onShowChanges: dlg?.owner ? undefined : (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),
-      onOpenInFiles: dlg?.owner ? undefined : () => ((pn.fileDialog = undefined), pn.reveal("files")),
+      onShowChanges: (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),
+      onOpenInFiles: () => ((pn.fileDialog = undefined), pn.reveal("files")),
     }}
   />
 {/if}

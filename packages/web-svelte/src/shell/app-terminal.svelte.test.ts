@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, sent, setStatus, settle } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, resize, sent, setStatus, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -63,6 +63,31 @@ const openSide = async () => {
 };
 
 describe("terminal dock", () => {
+  it("narrow: Shell Terminal opens in the full-screen Pane sheet, starts a shell there and returns to the session on close", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(q("panes-button")).not.toBeNull(), { timeout: 3000 });
+    q("panes-button")!.click();
+    await settle();
+    expect.soft(q("pane-sheet"), "Pane sheet opened").not.toBeNull();
+    q("pane-terminal")!.click();
+    await settle();
+    expect.soft(q("pane-terminal")?.getAttribute("aria-selected"), "Shell Terminal selected").toBe("true");
+    await vi.waitFor(() => expect(q("terminal-panel")).not.toBeNull(), { timeout: 5000 });
+    expect.soft(q("terminal-panel")?.dataset.dock, "terminal rendered in the sheet").toBe("sheet");
+    expect.soft(q("terminal-panel")?.closest('[data-testid="pane-sheet"]'), "terminal inside the Pane sheet").not.toBeNull();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "terminal.create", cwd: "/p/demo" })), { timeout: 5000 });
+    q("pane-sheet-back")!.click();
+    await settle();
+    expect.soft(q("pane-sheet"), "Back closes the Pane sheet").toBeNull();
+    expect.soft(q("session-area")!.classList.contains("hidden"), "session visible again").toBe(false);
+
+    q("panes-button")!.click();
+    await settle();
+    expect.soft(q("pane-terminal")?.getAttribute("aria-selected"), "Shell Terminal remembered as the selected pane").toBe("true");
+    await vi.waitFor(() => expect(q("terminal-panel")?.closest('[data-testid="pane-sheet"]')).not.toBeNull(), { timeout: 5000 });
+  });
+
   it("a reconnect that keeps the status at connected still re-reads the folder's shells", { tags: ["regression"] }, async () => {
     const calls = () => sent.filter((m) => m.type === "terminal.list").length;
     const before = calls();

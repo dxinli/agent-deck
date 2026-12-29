@@ -10,15 +10,14 @@
   const app = useApp();
   const cmds = app.cmds;
   const shown = $derived(app.ws.shown);
-  const owner = $derived(cmds.quickOpenOwner);
 </script>
 
 {#if cmds.quickOpen && shown}
   <QuickOpen
     connected={app.conn.status === "connected"}
-    onSearch={app.send.search(owner?.cwd ?? shown.cwd)}
+    onSearch={app.send.search(shown.cwd)}
     initialQuery={cmds.quickOpenQuery}
-    onOpen={(p) => (cmds.hideQuickOpen(false), owner ? app.panels.popFile(joinPath(owner.cwd, p), undefined, undefined, owner) : app.panels.openInPanel(p))}
+    onOpen={(p) => (cmds.hideQuickOpen(false), app.panels.openInPanel(p))}
     onMention={(p) => {
       cmds.hideQuickOpen(false);
       app.panels.showSession();

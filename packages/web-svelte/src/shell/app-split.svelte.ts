@@ -2,8 +2,6 @@
 // (App.tsx 707-714 (visibleIds), 1286-1310, 2285-2345 (splitDrop, areaRef, drawnRatio, splitShown, partner ensure, onScreen, splitProps), 3522-3528).
 import { CARD } from "@web/app-layout.ts";
 import { SPLIT_MIN_H, SPLIT_MIN_W, dropRefusal, isSession, ratioFor, splitShowable, type Split, type SplitDir } from "@web/split.ts";
-import { stripOf } from "@web/workspace-layout.ts";
-import { mainDrop } from "@web/pane-drop.ts";
 import { splitDrop } from "@/lib/runes/split-drop.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, SplitSlice } from "./app-types.ts";
@@ -37,7 +35,7 @@ export function createSplit(app: App): SplitSlice {
         ready: (id) => !!app.ws.sessionOf(id),
       }),
   );
-  const visibleIds = $derived<string[]>([...(splitOn ? split()!.ids : [app.ws.activeId]), ...app.docks.dockedVisible].filter((id): id is string => !!id));
+  const visibleIds = $derived<string[]>([...(splitOn ? split()!.ids : [app.ws.activeId])].filter((id): id is string => !!id));
   const inSplit = (id: string) => splitShown && split()!.ids.includes(id);
   /** On screen: in the shown split, else the active tab. */
   const onScreen = (id: string) => (splitShown ? split()!.ids.includes(id) : id === app.ws.activeId);
@@ -46,13 +44,11 @@ export function createSplit(app: App): SplitSlice {
   // Only Session drags take part: pane, file, artifact and standalone tabs never show a split target.
   const drop = splitDrop({
     enabled: () => app.ws.lg && isSession(app.ws.store.get().active),
-    accept: (d) => isSession("tab" in d ? d.tab : d.docked),
-    dragged: () => (app.docks.stripDrag && "docked" in app.docks.stripDrag ? app.docks.stripDrag : undefined),
-    refuse: (d, tg) => ("tab" in d ? dropRefusal(app.ws.store.get().split, splitOn, stripOf(app.ws.store.get()), app.ws.store.get().active, d.tab, tg.zone, tg.over) : app.docks.mainRefusal(d, tg.zone, tg.over)),
+    accept: (d) => isSession(d.tab),
+    refuse: (d, tg) => dropRefusal(app.ws.store.get().split, splitOn, app.ws.store.get().tabs, app.ws.store.get().active, d.tab, tg.zone, tg.over),
     onDrop: (d, tg) => {
-      if (!("tab" in d)) return app.docks.runMain(mainDrop(d, tg.zone, app.docks.dropCtx, tg.over));
       const id = d.tab;
-      if (!isSession(id) || !stripOf(app.ws.store.get()).includes(id)) return;
+      if (!isSession(id) || !app.ws.store.get().tabs.includes(id)) return;
       if (tg.zone !== "center") return splitTab(id, tg.zone === "left" || tg.zone === "right" ? "row" : "col", tg.zone === "left" || tg.zone === "top");
       if (app.ws.store.get().split && splitOn && tg.over >= 0) return showInSplit(id, tg.over);
       app.ws.open(id);

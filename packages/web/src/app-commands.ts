@@ -1,7 +1,6 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
 import type { SessionListItem } from "@agent-deck/protocol";
 import { grp, type PaletteItem } from "./palette-types.ts";
-import { type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
@@ -11,7 +10,7 @@ import { projectName } from "./tabs.ts";
 
 export type CommandContext = {
   tabs: string[];
-  /** Every open session tab, docked ones included (`tabs` is the strip: next/previous/goto). */
+  /** Every open session tab (`tabs` is the strip: next/previous/goto). */
   openIds: string[];
   activeId?: string;
   sessions: SessionListItem[];
@@ -29,8 +28,6 @@ export type CommandContext = {
   closeOthers?: () => void;
   closeRight?: () => void;
   closeAll?: () => void;
-  /** Shows the current session in the side or bottom panel (GH-401); absent on narrow screens and without a session. */
-  dockSession?: (area: DockArea) => void;
   /** Clean up tabs (GH-378): counts per rule for the whole strip; absent: no cleanup commands. */
   tabCleanup?: CleanupMenu;
   cleanUpTabs?: (rule: CleanupRule) => void;
@@ -149,8 +146,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         c.tabCleanup.items.map((i) => ({ id: `cleanup:${i.rule}`, groupId: "cleanup", group: c.tabCleanup!.kept.text || t("app.cmd.rules"), title: i.label, meta: t("app.cmd.tabCount", { count: i.count }), disabled: i.count === 0, run: () => c.cleanUpTabs!(i.rule) })),
       ),
     ...(c.tabCleanup && c.cleanUpTabs ? c.tabCleanup.items.map((i) => cmd(`tab.cleanup.${i.rule}`, i.label, () => c.cleanUpTabs!(i.rule), true)) : []),
-    c.dockSession && cmd("session.dock.side", t("app.cmd.sessionDockSide"), () => c.dockSession!("side")),
-    c.dockSession && cmd("session.dock.bottom", t("app.cmd.sessionDockBottom"), () => c.dockSession!("bottom")),
     c.splitRight && cmd("split.right", t("app.cmd.splitRight"), c.splitRight),
     c.splitDown && cmd("split.down", t("app.cmd.splitDown"), c.splitDown),
     c.splitNext && cmd("split.next", t("app.cmd.splitNext"), c.splitNext),

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { press, renderApp, replies, resetFakeDaemon, screen, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { press, renderApp, replies, resetFakeDaemon, resize, screen, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -177,5 +177,23 @@ describe("session-only split view", () => {
     expect(splitFor(D).getAttribute("aria-label")).toBe("Delta, split 1 of 2, active");
     expect(splitFor(B).getAttribute("aria-label")).toBe("Beta, split 2 of 2");
     expect(JSON.parse(localStorage.getItem("agent-deck.split")!)).toMatchObject({ ids: [D, B], at: 0 });
+  });
+
+  it("narrowing hides the split and shows one Session; widening brings the split back", async () => {
+    await mount();
+    const choose = await openMenu(B);
+    await choose("Split right");
+    expect(splits()).toHaveLength(2);
+
+    resize(780);
+    await settle();
+    expect.soft(splits().length, "split hidden below lg").toBe(0);
+    expect.soft(q('[data-testid="session-area"]')!.getAttribute("data-split"), "no split attribute below lg").toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session shown in the main area").toBe(false);
+
+    resize(1440);
+    await settle();
+    expect.soft(splits().length, "split restored on desktop").toBe(2);
+    expect.soft(q('[data-testid="session-area"]')!.getAttribute("data-split"), "split row restored").toBe("row");
   });
 });

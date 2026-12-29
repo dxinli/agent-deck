@@ -1,13 +1,13 @@
 // Tab context menu above the session items (GH-359): data, so more sections (Split, GH-356) slot in. Only Session tabs offer Split view.
 import { t } from "./i18n.ts";
 
-export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "copyPath";
+export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "goToSession" | "copyPath";
 export type TabMenuEntry = { id: "moveLeft" | "moveRight" | "close" | TabCommand; label: string; title?: string; disabled?: boolean; testId: string };
 
 const entry = (id: TabMenuEntry["id"], label: string, disabled = false, title?: string): TabMenuEntry => ({ id, label, disabled, testId: `tab-menu-${id}`, ...(title && { title }) });
 
 /** Sections of the tab context menu, a separator between sections: move, close, copy and reveal, then split for Session tabs. The New session tab (`session` false) has the first two only. */
-export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): go to its session; no move-to-panel or split. */ pane?: { label: string; /** A standalone file tab: copy its path (Session file tabs no longer exist). */ item?: "file"; /** GH-1112: a file tab opened by path: no session to go to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. Only Session tabs read it. */ split?: { can: boolean } }): TabMenuEntry[][] {
+export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** A pane tab (GH-395): go to its session; no split. */ pane?: { label: string; /** A standalone file tab: copy its path (Session file tabs no longer exist). */ item?: "file"; /** GH-1112: a file tab opened by path: no session to go to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. Only Session tabs read it. */ split?: { can: boolean } }): TabMenuEntry[][] {
   const sections = [
     [entry("moveLeft", t("app.tabMenu.moveLeft"), s.first), entry("moveRight", t("app.tabMenu.moveRight"), s.last)],
     [entry("close", t("app.tabMenu.close")), entry("closeOthers", t("app.tabMenu.closeOthers"), !s.canOthers), entry("closeRight", t("app.tabMenu.closeRight"), !s.canRight), entry("closeAll", t("app.tabMenu.closeAll"), !s.canAll), entry("reopen", t("app.tabMenu.reopen"), !s.canReopen)],
@@ -20,8 +20,7 @@ export function tabMenuSections(s: { session: boolean; first: boolean; last: boo
     return [...sections, ...(paneSection.length ? [paneSection] : []), ...goToSession];
   }
   const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can)]] : [];
-  const dock = s.dock ? [[entry("moveSide", t("app.tabMenu.moveSide")), entry("moveBottom", t("app.tabMenu.moveBottom"))]] : [];
-  return [...sections, ...dock, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
+  return [...sections, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
 }
 
 /** The first item of the newest open menu that is not disabled. */

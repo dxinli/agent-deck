@@ -1,19 +1,16 @@
 // Replaces useSplitDrop (split-drop-react.ts). `attach` is a Svelte attachment: `<div {@attach drop.attach}>`.
 import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
-import { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
 import type { Drag } from "@web/pane-drop.ts";
 import type { SplitRefusal } from "@web/split.ts";
 import { dragOf, dropTarget, idOf, type DropState } from "@web/split-drop.ts";
 
-/** `enabled`: a tab drop makes sense now (wide, a session shows). `accept`: the drag takes part in a split (only Sessions do). `dragged`: the dock or docked tab being dragged (dragover cannot read the data; App state). The callbacks are read at each event. */
-export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined; dragged?: () => Drag | undefined; accept?: (d: Drag) => boolean }) {
+/** `enabled`: a tab drop makes sense now (wide, a session shows). `accept`: the drag takes part in a split (only Sessions do). The callbacks are read at each event. */
+export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined; accept?: (d: Drag) => boolean }) {
   let state = $state.raw<DropState>();
   const attach = (n: HTMLElement) => {
     const dragged = (e: DragEvent, read: boolean): Drag | undefined => {
-      if (!e.dataTransfer || !on.enabled()) return undefined;
-      if (![TAB_DRAG_TYPE, DOCKED_DRAG_TYPE].some((t) => e.dataTransfer!.types.includes(t))) return undefined;
-      // dragover cannot read the data: the strip tab sets `draggedTab`, App knows the dock tabs.
-      const d = dragOf(e, on.dragged?.(), read);
+      if (!e.dataTransfer || !on.enabled() || !e.dataTransfer.types.includes(TAB_DRAG_TYPE)) return undefined;
+      const d = dragOf(e, read);
       if (!d || !idOf(d) || (on.accept && !on.accept(d))) return undefined;
       return d;
     };

@@ -1,6 +1,5 @@
 // Drag a Session tab onto the session area (GH-356): an overlay shows what the drop does; native capture listeners, because xterm and previews inside the area swallow React's drag events (same reason as `useAreaDrop`). Only Session drags take part in a split.
 import { TAB_DRAG_TYPE, draggedTab } from "./tab-status.ts";
-import { DOCKED_DRAG_TYPE } from "./dock-drag.ts";
 import type { Drag } from "./pane-drop.ts";
 import { type DropZone, type SplitRefusal, dropZone } from "./split.ts";
 
@@ -27,13 +26,10 @@ export function dropTarget(area: HTMLElement, x: number, y: number): DropState {
   return { zone, box, over };
 }
 
-/** The drag an event carries, by its type: a strip tab or a docked session tab (`read`: the data, only readable in a drop). */
-export const dragOf = (e: DragEvent, known: Drag | undefined, read: boolean): Drag | undefined => {
+/** The drag an event carries, by its type: a strip tab (`read`: the data, only readable in a drop). */
+export const dragOf = (e: DragEvent, read: boolean): Drag | undefined => {
   const t = e.dataTransfer;
-  if (!t) return undefined;
-  const get = (type: string) => (read ? t.getData(type) : "");
-  if (t.types.includes(TAB_DRAG_TYPE)) return { tab: (read ? get(TAB_DRAG_TYPE) : draggedTab() || t.getData(TAB_DRAG_TYPE)) || "" };
-  if (t.types.includes(DOCKED_DRAG_TYPE)) return { docked: read ? get(DOCKED_DRAG_TYPE) : known && "docked" in known ? known.docked : "" };
-  return undefined;
+  if (!t || !t.types.includes(TAB_DRAG_TYPE)) return undefined;
+  return { tab: (read ? t.getData(TAB_DRAG_TYPE) : draggedTab() || t.getData(TAB_DRAG_TYPE)) || "" };
 };
-export const idOf = (d: Drag) => ("tab" in d ? d.tab : d.docked);
+export const idOf = (d: Drag) => d.tab;

@@ -91,7 +91,6 @@
       canAll,
       canReopen,
       hasCwd: !!t.cwd,
-      dock: canSplit !== undefined,
       split: canSplit === undefined ? undefined : { can: canSplit },
     })
       // Without onCommand: Move and Close tab only.

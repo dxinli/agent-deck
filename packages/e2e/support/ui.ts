@@ -28,6 +28,27 @@ export async function pickPane(page: Page, id: string, scope?: Locator): Promise
   await page.getByRole("menuitem").and(page.getByTestId(`pane-${id}`)).click();
 }
 
+/** Opens pane `id` on desktop (fixed Side/Bottom panel, opening a collapsed Side panel) or in the narrow Pane sheet. */
+export async function openPaneOnPage(page: Page, id: string): Promise<void> {
+  // Wait until the app shows either the narrow Panes button (in the Session header) or the desktop side-panel toggle.
+  const narrowButton = page.locator('[data-testid="panes-button"]:visible').first();
+  const panelToggle = page.locator('[data-testid="panel-toggle"]:visible').first();
+  await narrowButton.or(panelToggle).first().waitFor({ timeout: 30_000 });
+  if (await narrowButton.isVisible()) {
+    const sheet = page.getByTestId("pane-sheet");
+    if (!(await sheet.isVisible())) {
+      await narrowButton.click();
+      await expect(sheet).toBeVisible();
+    }
+    await pickPane(page, id, sheet);
+    return;
+  }
+  if ((await panelToggle.getAttribute("aria-expanded")) !== "true") await panelToggle.click();
+  const side = page.getByTestId("side-panel");
+  await side.getByTestId(`pane-${id}`).or(side.getByTestId("pane-overflow")).first().waitFor({ timeout: 15_000 });
+  await pickPane(page, id, side);
+}
+
 export async function waitConnected(page: Page): Promise<void> {
   // On a phone the connection badge lives in the drawer: it is attached but not always visible.
   // By state, not by its text: the badge text follows the UI language (GH-510).

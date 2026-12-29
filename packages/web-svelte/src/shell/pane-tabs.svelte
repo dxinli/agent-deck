@@ -41,7 +41,7 @@
     menuItem={(k) => ({ onSelect: () => onChange(k as Pane), testId: `pane-${k}`, command: paneCommand(k as Pane) })}
   >
     {#snippet tab(p)}
-      <Button size="sm" variant={p === value ? "secondary" : "ghost"} class="pointer-coarse:h-11" role="tab" aria-selected={p === value} onclick={() => onChange(p as Pane)} data-testid={`pane-${p}`} data-overflow-key={p} data-command={paneCommand(p as Pane)}>
+      <Button size="sm" variant={p === value ? "secondary" : "ghost"} class="pointer-coarse:h-11" role="tab" aria-selected={p === value} onclick={() => onChange(p as Pane)} data-testid={`pane-${p}`} data-pane-tab={p} data-overflow-key={p} data-command={paneCommand(p as Pane)}>
         {text(p)}
         {@render count(p)}
       </Button>

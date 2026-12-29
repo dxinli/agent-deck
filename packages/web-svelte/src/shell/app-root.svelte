@@ -3,7 +3,6 @@
   // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
   import { untrack } from "svelte";
   import type { FsReadResult } from "@agent-deck/protocol";
-  import type { PaneId } from "@web/layout.ts";
   import { avatarColors, NEW_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -25,6 +24,7 @@
   import ShellPrefixHint from "./shell-prefix-hint.svelte";
   import ShellMain from "./shell-main.svelte";
   import ShellMainExtra from "./shell-main-extra.svelte";
+  import ShellPaneSheet from "./shell-pane-sheet.svelte";
   import ShellSidebar from "./shell-sidebar.svelte";
   import ShellTabs from "./shell-tabs.svelte";
   import ShellStatus from "./shell-status.svelte";
@@ -63,8 +63,6 @@
   SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
   SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
 
-  const narrowRefreshBlock = $derived(app.panels.refreshBlock(app.panels.narrowValue));
-
   // The connection and everything hanging off it; the teardown closes it.
   $effect(() => untrack(() => app.conn.start()));
 </script>
@@ -85,6 +83,7 @@
 {#snippet overlays()}<ShellOverlays /><ShellPickers /><ShellConfigDialogs /><ShellFileDialogs /><ShellPrefixHint />{/snippet}
 {#snippet sidePanel()}<ShellDock area="side" />{/snippet}
 {#snippet terminal()}<ShellDock area="bottom" />{/snippet}
+{#snippet paneSheet()}<ShellPaneSheet />{/snippet}
 {#snippet sideDropStrip()}<ShellDropStrip area="side" />{/snippet}
 {#snippet bottomDropStrip()}<ShellDropStrip area="bottom" />{/snippet}
 {#snippet main()}<ShellMain />{/snippet}
@@ -119,19 +118,8 @@
     bottomMax={app.panels.bottomMax}
     terminalHeight={app.panels.terminalHeight}
     onTerminalHeight={(h) => (app.panels.terminalHeight = h)}
-    hosted={!!app.ws.hosted}
-    panes={app.panels.narrowPanes}
-    pane={app.panels.narrowValue}
-    onPane={app.panels.switchPane}
-    changes={app.panels.changeCount}
-    refreshDisabled={!!narrowRefreshBlock}
-    refreshReason={narrowRefreshBlock}
-    onRefresh={() => {
-      // A falsy block means a refreshable pane: refreshBlock reports "session" for sessions.
-      if (!narrowRefreshBlock) app.panels.refresh(app.panels.narrowValue as PaneId);
-    }}
-    loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
+    paneSheetShown={app.panels.sheetShown}
     empty={app.ws.activeId !== NEW_TAB && !app.ws.mainShown}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
@@ -151,6 +139,7 @@
     {headerActions}
     {sidebar}
     {main}
+    {paneSheet}
     {dialogs}
     {overlays}
     {mainExtra}

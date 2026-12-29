@@ -16,7 +16,7 @@ export function refreshLabel(block: RefreshBlock | undefined): string {
   return block ? `${label} — ${t(`app.dock.refreshDisabled.${block}` as Key)}` : label;
 }
 
-/** All built-in panes, e.g. for pane hosts and the narrow pane switcher. */
+/** All built-in panes, e.g. for pane hosts and the Pane sheet. */
 export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"];
 /** The fixed Side panel panes, in tab order. */
 export const SIDE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
@@ -83,7 +83,7 @@ export function activePane(panes: PaneId[], hist: readonly string[], remembered?
   return panes.includes("files") ? "files" : panes[0];
 }
 
-/** GH-381: the last selected pane per panel, and overall (the narrow pane switcher's value), per browser. */
+/** GH-381: the last selected pane per panel, and overall (the Pane sheet's value), per browser. */
 export type PaneTabs = Partial<Record<DockArea, PaneId>> & { narrow?: PaneId | "session" };
 const TABS_KEY = "agent-deck.paneTabs";
 const NO_TABS: PaneTabs = {};
@@ -140,9 +140,9 @@ export function rememberPane(p: PaneId | "session") {
   savePaneTabs(n);
 }
 
-const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock"];
+const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"];
 
-/** Drops the stored layout settings of the old movable-pane model (moved panes, side flip, old terminal dock); blocked storage is ignored. */
+/** Drops the stored layout settings of removed features (moved panes, side flip, old terminal dock, docked sessions); blocked storage is ignored. */
 export function clearLegacyLayoutKeys() {
   for (const key of LEGACY_LAYOUT_KEYS) {
     try {

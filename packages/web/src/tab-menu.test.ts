@@ -16,19 +16,21 @@ it("GH-359 session tab sections: move, close block, copy and reveal in order wit
   expect(tabMenuSections({ ...all, pane: { label: "Plan" } }).flat().map((x) => x.id)).not.toContain("pin");
 });
 
-it("GH-401 a session tab with dock offers Move to side / bottom panel after the close block; without dock none; pane and file tabs are unchanged", () => {
-  const docked = tabMenuSections({ ...all, dock: true });
-  expect(docked.map((s) => s.map((x) => x.label))).toEqual([
+it("GH-401 a session tab never offers moving into a dock, even with a legacy dock flag; the New session tab and pane tabs are unchanged", () => {
+  const sections = tabMenuSections(all);
+  expect(sections.map((s) => s.map((x) => x.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Move to side panel", "Move to bottom panel"],
     ["Copy cwd path", "Reveal in sidebar"],
   ]);
-  expect(docked[2]!.map((x) => x.id)).toEqual(["moveSide", "moveBottom"]);
-  expect(tabMenuSections(all).flat().map((x) => x.id)).not.toContain("moveSide");
-  expect(tabMenuSections({ ...all, session: false, dock: true })).toHaveLength(2);
+  const legacy = { ...all, dock: true };
+  expect(tabMenuSections(legacy)).toEqual(sections);
+  for (const x of [...sections.flat(), ...tabMenuSections(legacy).flat()]) expect(["moveSide", "moveBottom"]).not.toContain(x.id);
+  const legacyNew = { ...all, session: false, dock: true };
+  expect(tabMenuSections(legacyNew)).toHaveLength(2);
   const pane = { ...all, pane: { label: "Plan" } };
-  expect(tabMenuSections({ ...pane, dock: true })).toEqual(tabMenuSections(pane));
+  const legacyPane = { ...pane, dock: true };
+  expect(tabMenuSections(legacyPane)).toEqual(tabMenuSections(pane));
 });
 
 it("GH-359 the New session tab has the move and close sections only", () => {

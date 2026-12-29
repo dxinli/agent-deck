@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, legacyItemOwner, narrowPaneFor, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
+import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, legacyItemOwner, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -115,17 +115,6 @@ describe("GH-399 file refs", () => {
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("local"), () => undefined)).toBe(filesystemRef("local"));
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
   });
-  it("narrow screens show file tabs and standalone pages in the session pane", () => {
-    expect(narrowPaneFor("session", U, true)).toBe("session");
-    // A legacy session file ref degrades to the session pane (it is no longer a pane ref).
-    expect(narrowPaneFor("session", `file:${U}:/p/a.ts`, true)).toBe("session");
-    expect(narrowPaneFor("session", `file:@local:/p/a.ts`, true)).toBe("session");
-    expect(narrowPaneFor("session", filesystemRef("local"), true)).toBe("session");
-    expect(narrowPaneFor("session", homeTerminalRef("local"), true)).toBe("session");
-    expect(narrowPaneFor("session", `plan:${U}`, true)).toBe("plan");
-    expect(narrowPaneFor("files", U, true)).toBe("files");
-    expect(narrowPaneFor("graph", U, false)).toBe("files");
-  });
 });
 
 describe("removed artifact refs (GH-400)", () => {
@@ -182,7 +171,6 @@ describe("databases standalone page", () => {
     expect(isStandalone("databases")).toBe(true);
     expect(sideOfRef("databases")).toBeUndefined();
     expect(identityOf("databases", () => undefined)).toBe("databases");
-    expect(narrowPaneFor("session", "databases", true)).toBe("session");
     expect(paneTabFor([], "databases", "", () => undefined)).toBe("databases");
     expect(paneTabFor(["databases"], "databases", "", () => undefined)).toBe("databases");
     expect(paneTabTitle("databases", "")).toBe("Databases");

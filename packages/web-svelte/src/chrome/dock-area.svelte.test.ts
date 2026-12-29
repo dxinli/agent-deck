@@ -2,7 +2,6 @@
 import type { DockArea, PaneId } from "@web/layout.ts";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DOCKED_DRAG_TYPE } from "./dock-area.ts";
 import DockHeader from "./dock-area.svelte";
 import DropStrip from "./dock-area-drop-strip.svelte";
 import SlotsHost from "./dock-area-slots-host.svelte";
@@ -16,7 +15,7 @@ afterEach(() => {
 
 type Props = Record<string, unknown>;
 const header = (area: DockArea, over: Props = {}) => {
-  const fns = { onSelect: vi.fn(), accepts: vi.fn(), onDropTab: vi.fn(), onDragDocked: vi.fn() };
+  const fns = { onSelect: vi.fn(), accepts: vi.fn(), onDropTab: vi.fn() };
   const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, ...fns, ...over };
   app = mount(DockHeader, { target: document.body, props: props as never });
   flushSync();
@@ -29,8 +28,6 @@ const openContext = async (target: Element) => {
   target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 4, clientY: 4 }));
   await settle();
 };
-const choose = async (id: string) => (doc(id).click(), await settle());
-
 const fire = (target: Element, type: string, types: string[] = [], data = new Map<string, string>()) => {
   const e = new Event(type, { bubbles: true, cancelable: true });
   Object.assign(e, { dataTransfer: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types, dropEffect: "", effectAllowed: "" } });
@@ -100,52 +97,6 @@ describe("DockHeader", () => {
     expect(fns.onDropTab).not.toHaveBeenCalled();
   });
 
-  describe("docked sessions", () => {
-    const sess = [
-      { id: "s1", title: "First", cwd: "/p/a", unread: false, state: "running" as const },
-      { id: "s2", title: "Second", cwd: "/p/b", unread: true },
-      { id: "s3", title: "Third", cwd: "/p/c", unread: false, state: "needs_input" as const },
-    ];
-    const sessionTabs = () => [...document.querySelectorAll<HTMLElement>("[data-docked-tab]")];
-
-    it("render a tab each after the pane tabs; the active one is selected; marks show; click selects", () => {
-      const onSelectSession = vi.fn();
-      header("side", { sessions: sess, activeSession: "s2", onSelectSession });
-      const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
-      expect(tabs.map((t) => t.dataset.dockedTab ?? t.dataset.paneTab)).toEqual(["changes", "files", "graph", "s1", "s2", "s3"]);
-      expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "false", "false", "true", "false"]);
-      expect(sessionTabs().map((t) => t.querySelector(".sr-only")?.textContent)).toEqual(["running", "unread", "needs input"]);
-      sessionTabs()[0]!.click();
-      expect(onSelectSession).toHaveBeenCalledWith("s1");
-    });
-
-    it("the tab menu moves it to the other panel or the main area, or closes it", async () => {
-      const onSessionCommand = vi.fn();
-      header("side", { sessions: sess, activeSession: "s1", onSessionCommand });
-      await openContext(sessionTabs()[1]!);
-      expect(doc("docked-move").textContent!.trim()).toBe("Move to bottom panel");
-      await choose("docked-move");
-      expect(onSessionCommand).toHaveBeenLastCalledWith("s2", "moveBottom");
-      await openContext(sessionTabs()[1]!);
-      await choose("docked-move-main");
-      expect(onSessionCommand).toHaveBeenLastCalledWith("s2", "main");
-      await openContext(sessionTabs()[1]!);
-      await choose("docked-close");
-      expect(onSessionCommand).toHaveBeenLastCalledWith("s2", "close");
-    });
-
-    it("a docked session tab is draggable, carries its id and reports the drag start and end", () => {
-      const onDragDocked = vi.fn();
-      header("side", { sessions: sess, activeSession: "s1", onDragDocked });
-      const data = new Map<string, string>();
-      expect(sessionTabs()[0]!.getAttribute("draggable")).toBe("true");
-      fire(sessionTabs()[0]!, "dragstart", [], data);
-      expect(data.get(DOCKED_DRAG_TYPE)).toBe("s1");
-      expect(onDragDocked).toHaveBeenCalledWith("s1");
-      fire(sessionTabs()[0]!, "dragend", []);
-      expect(onDragDocked).toHaveBeenLastCalledWith(undefined);
-    });
-  });
 });
 
 describe("DropStrip", () => {
