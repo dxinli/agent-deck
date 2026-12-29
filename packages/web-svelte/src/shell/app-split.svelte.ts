@@ -3,8 +3,6 @@
 import { isPaneRef, kindOf } from "@web/pane-ref.ts";
 import { CARD } from "@web/app-layout.ts";
 import { SPLIT_MIN_H, SPLIT_MIN_W, ratioFor, splitContent, splitShowable, dropRefusal, type Split, type SplitDir } from "@web/split.ts";
-import { stripOf } from "@web/workspace-layout.ts";
-import { mainDrop } from "@web/pane-drop.ts";
 import { splitDrop } from "@/lib/runes/split-drop.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import { raf, watch } from "./runes.svelte.ts";
@@ -39,7 +37,7 @@ export function createSplit(app: App): SplitSlice {
         ready: (id) => !!app.ws.sessionOf(id),
       }),
   );
-  const visibleIds = $derived<string[]>([...(splitOn ? split()!.ids : [app.ws.activeId]), ...app.docks.dockedVisible].filter((id): id is string => !!id));
+  const visibleIds = $derived<string[]>([...(splitOn ? split()!.ids : [app.ws.activeId])].filter((id): id is string => !!id));
   const inSplit = (id: string) => splitShown && split()!.ids.includes(id);
   /** On screen: in the shown split, else the active tab. */
   const onScreen = (id: string) => (splitShown ? split()!.ids.includes(id) : id === app.ws.activeId);
@@ -47,12 +45,10 @@ export function createSplit(app: App): SplitSlice {
   // A tab dragged onto the session area (GH-356): an edge splits there, the middle of a split shows the tab in it.
   const drop = splitDrop({
     enabled: () => app.ws.lg && splitContent(app.ws.store.get().active),
-    dragged: () => (app.docks.stripDrag && "docked" in app.docks.stripDrag ? app.docks.stripDrag : undefined),
-    refuse: (d, tg) => ("tab" in d ? dropRefusal(app.ws.store.get().split, splitOn, stripOf(app.ws.store.get()), app.ws.store.get().active, d.tab, tg.zone, tg.over) : app.docks.mainRefusal(d, tg.zone, tg.over)),
+    refuse: (d, tg) => dropRefusal(app.ws.store.get().split, splitOn, app.ws.store.get().tabs, app.ws.store.get().active, d.tab, tg.zone, tg.over),
     onDrop: (d, tg) => {
-      if (!("tab" in d)) return app.docks.runMain(mainDrop(d, tg.zone, app.docks.dropCtx, tg.over));
       const id = d.tab;
-      if (!stripOf(app.ws.store.get()).includes(id)) return;
+      if (!app.ws.store.get().tabs.includes(id)) return;
       if (tg.zone !== "center") return splitTab(id, tg.zone === "left" || tg.zone === "right" ? "row" : "col", tg.zone === "left" || tg.zone === "top");
       if (app.ws.store.get().split && splitOn && tg.over >= 0) return showInSplit(id, tg.over);
       app.ws.open(id);

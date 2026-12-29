@@ -28,7 +28,7 @@ import { changesFocus } from "@/lib/runes/changes-focus.svelte";
 import { editorStore } from "@/lib/runes/editor-store.svelte";
 import { locale, t } from "@/lib/runes/i18n.svelte";
 import { keymap } from "@/lib/runes/keymap.svelte";
-import type { App, CmdsSlice, Owner } from "./app-types.ts";
+import type { App, CmdsSlice } from "./app-types.ts";
 
 export function createCmds(app: App): CmdsSlice {
   let palette = $state.raw<{ start?: string }>();
@@ -36,7 +36,6 @@ export function createCmds(app: App): CmdsSlice {
   let prefixOn = $state.raw(false);
   let quickOpen = $state.raw(false);
   let quickOpenQuery = $state.raw("");
-  let quickOpenOwner = $state.raw<Owner>();
   let quickOpener: Element | null = null;
   let findOpen = $state.raw(false);
   let findQuery = $state.raw<string>();
@@ -97,7 +96,6 @@ export function createCmds(app: App): CmdsSlice {
   function hideQuickOpen(restoreFocus: boolean) {
     quickOpen = false;
     quickOpenQuery = "";
-    quickOpenOwner = undefined;
     if (restoreFocus && quickOpener instanceof HTMLElement) quickOpener.focus();
   }
 
@@ -176,10 +174,9 @@ export function createCmds(app: App): CmdsSlice {
   const commands = $derived.by(() => {
     void specOf("palette.open");
     void loc.locale;
-    const { ui, conn, ws, send, tabs: tb, panels: pn, term, docks, split, actions, paneTab, alerts } = app;
+    const { ui, conn, ws, send, tabs: tb, panels: pn, term, split, actions, paneTab, alerts } = app;
     const shown = ws.shown;
     const draftShown = send.draftShown;
-    const paneRef = ws.paneRef;
     const activeId = ws.activeId;
     const lay = ws.lay;
     const strip = ws.strip;
@@ -204,7 +201,6 @@ export function createCmds(app: App): CmdsSlice {
       openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
       openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
       openDatabases: () => void app.paneTab.openDatabases(),
-      dockSession: lg && shown && !paneRef && !draftShown ? (a) => docks.dockSession(shown.id, a) : undefined,
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,
       splitNext: splitShown
@@ -370,12 +366,6 @@ export function createCmds(app: App): CmdsSlice {
     },
     set quickOpenQuery(v) {
       quickOpenQuery = v;
-    },
-    get quickOpenOwner() {
-      return quickOpenOwner;
-    },
-    set quickOpenOwner(v) {
-      quickOpenOwner = v;
     },
     get canQuickOpen() {
       return canQuickOpen;

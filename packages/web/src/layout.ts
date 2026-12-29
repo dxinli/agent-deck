@@ -140,9 +140,9 @@ export function rememberPane(p: PaneId | "session") {
   savePaneTabs(n);
 }
 
-const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock"];
+const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"];
 
-/** Drops the stored layout settings of the old movable-pane model (moved panes, side flip, old terminal dock); blocked storage is ignored. */
+/** Drops the stored layout settings of removed features (moved panes, side flip, old terminal dock, docked sessions); blocked storage is ignored. */
 export function clearLegacyLayoutKeys() {
   for (const key of LEGACY_LAYOUT_KEYS) {
     try {

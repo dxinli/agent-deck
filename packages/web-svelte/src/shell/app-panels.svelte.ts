@@ -25,7 +25,7 @@ import { phone } from "@/lib/runes/narrow.svelte";
 import { repos as reposOf } from "@/lib/runes/repos.svelte";
 import { openViewer as openViewerRune } from "@/lib/runes/viewer.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, Owner, PanelsSlice, PanelTarget } from "./app-types.ts";
+import type { App, PanelsSlice, PanelTarget } from "./app-types.ts";
 import type { Pane } from "./pane-tabs.svelte";
 import { sticky, stable, watch } from "./runes.svelte.ts";
 
@@ -185,17 +185,17 @@ export function createPanels(app: App): PanelsSlice {
   const areaPanes = (a: DockArea): PaneId[] => (lgOf() ? layoutNow.areas[a] : a === "side" ? [...PANE_IDS, ...addonPanes] : []).filter(available);
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
   const activeOf = (a: DockArea) => activePane(selectable(a), hist, paneTabs[a]);
-  const sideShown = $derived(lgOf() && panel && (selectable("side").length > 0 || app.docks.dockedHere("side").length > 0));
-  const bottomShown = $derived(lgOf() && bottomOpen && (selectable("bottom").length > 0 || app.docks.dockedHere("bottom").length > 0));
+  const sideShown = $derived(lgOf() && panel && selectable("side").length > 0);
+  const bottomShown = $derived(lgOf() && bottomOpen && selectable("bottom").length > 0);
   const shows = (p: PaneId) => {
     if (!lgOf()) return p === "files" ? pane === "files" || (pane === "graph" && !isGit) : pane === p && available(p);
     const a = areaOf(p);
-    return (a === "side" ? sideShown : bottomShown) && activeOf(a) === p && !app.docks.dockSelOf(a);
+    return (a === "side" ? sideShown : bottomShown) && activeOf(a) === p;
   };
   const inSight = (p: PaneId) => shows(p) && !(bottomMax && lgOf() && areaOf(p) === "side");
   /** The active main-area tab is a machine page (Filesystem, HOME Terminal or Databases): no session, no dock, no sidebar. */
   const machinePageActive = $derived(["filesystem", "home-terminal", "databases"].includes(kindOf(app.ws.activeId ?? "") ?? ""));
-  const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
+  const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
   watch(
@@ -217,7 +217,6 @@ export function createPanels(app: App): PanelsSlice {
     reveal("graph");
   }
   function selectPane(p: Pane) {
-    if (p !== "session") app.ws.store.dispatch({ type: "pickDocked", area: areaOf(p), id: undefined });
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
   }
@@ -236,25 +235,25 @@ export function createPanels(app: App): PanelsSlice {
     openFile = { path: joinPath(cwd, p), line, focus: true };
     reveal("files");
   }
-  function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
-    const cwd = owner?.cwd ?? panelTarget?.cwd;
+  function popFile(path?: string, line?: number, opener?: HTMLElement | null) {
+    const cwd = panelTarget?.cwd;
     if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs" });
-    fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), owner };
+    fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
   }
   const openViewer = openViewerRune(
     () => app.ws.shown,
     (v) => (isFileTarget(v.target) ? popFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
   );
-  function openFileLink(path: string, line?: number, owner?: Owner) {
-    const cwd = owner?.cwd ?? panelTarget?.cwd;
+  function openFileLink(path: string, line?: number) {
+    const cwd = panelTarget?.cwd;
     // A machine page has no Session folder: a bare name cannot be resolved with the host `fs.search`.
-    if (!cwd || machinePageActive) return popFile(path, line, undefined, owner);
-    const open = (p: string) => popFile(p, line, undefined, owner);
+    if (!cwd || machinePageActive) return popFile(path, line);
+    const open = (p: string) => popFile(p, line);
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
         if (!r) open(path);
         else if ("open" in r) open(r.open);
-        else if ("pick" in r) ((app.cmds.quickOpenQuery = r.pick), (app.cmds.quickOpenOwner = owner), app.cmds.showQuickOpen());
+        else if ("pick" in r) ((app.cmds.quickOpenQuery = r.pick), app.cmds.showQuickOpen());
         else app.ui.setToast(tt("files.notFound", { name: r.missing }));
       },
       () => open(path),

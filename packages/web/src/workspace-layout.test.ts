@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NEW_TAB, saveTabs } from "./tabs.ts";
 import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, loadWorkspace, persistToStorage, step } from "./workspace-layout.ts";
 
-// Session ids are uuids: the docked map and the split only take those.
+// Session ids are uuids: the split only takes those.
 const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const C = "cccccccc-cccc-cccc-cccc-cccccccccccc";
@@ -13,7 +13,7 @@ const host = (live: string[] = []): WorkspaceHost => {
   let n = 0;
   return { splitFits: () => true, exists: () => true, live: (o) => live.includes(o), newKey: () => `k${++n}`, perform: vi.fn() };
 };
-const ws = (p: Partial<WorkspaceState> = {}): WorkspaceState => ({ tabs: [], active: undefined, run: undefined, split: undefined, docked: {}, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: [], wide: true, ...p });
+const ws = (p: Partial<WorkspaceState> = {}): WorkspaceState => ({ tabs: [], active: undefined, run: undefined, split: undefined, tabKeys: {}, heirOf: {}, closed: [], wide: true, ...p });
 const run = (s: WorkspaceState, i: WorkspaceIntent, h = host()) => step(s, i, h);
 const has = (effects: WorkspaceEffect[], e: WorkspaceEffect) => expect(effects).toContainEqual(e);
 
@@ -29,16 +29,15 @@ it("/clear in the active split keeps its place, split slot and key", () => {
   has(r.effects, { type: "show", id: D, explicit: true });
 });
 
-it("/clear on a docked tab keeps it docked and selected while the split and the active tab stay", () => {
+it("/clear of a background tab keeps the active tab and split and adds no docked state", () => {
   const split = { dir: "row" as const, ids: [B, C], at: 0, ratio: 0.5 };
-  const r = run(ws({ tabs: [A, B, C], active: B, split, docked: { [A]: "side" }, dockSel: { side: A }, dockRun: { [A]: "run1" } }), { type: "heir", from: A, to: D });
-  expect(r.state.docked).toEqual({ [D]: "side" });
-  expect(r.state.dockSel).toEqual({ side: D });
-  expect(r.state.dockRun).toEqual({ [D]: "run1" });
+  const r = run(ws({ tabs: [A, B, C], active: B, split }), { type: "heir", from: A, to: D });
   expect(r.state.tabs).toEqual([D, B, C]);
   expect(r.state.split).toMatchObject({ ids: [B, C] });
   expect(r.state.active).toBe(B);
+  expect(r.state.heirOf).toEqual({ [D]: A });
   expect(r.effects.some((e) => e.type === "url")).toBe(false);
+  for (const k of ["docked", "dockSel", "dockRun"]) expect(Object.hasOwn(r.state, k)).toBe(false);
 });
 
 it("opening a session appends its tab at the end and keeps the stored manual order", () => {
@@ -91,8 +90,8 @@ it.each([
 });
 
 it("closing many tabs puts them on the stack in strip order and activates the first tab after them", () => {
-  const closed = run(ws({ tabs: [A, B, C, D], active: B, docked: { [D]: "bottom" } }), { type: "closeMany", ids: [A, B] }, host([A]));
-  expect(closed.state).toMatchObject({ tabs: [C, D], active: C, closed: [{ id: A, at: 0 }, { id: B, at: 1 }], docked: { [D]: "bottom" } });
+  const closed = run(ws({ tabs: [A, B, C, D], active: B }), { type: "closeMany", ids: [A, B] }, host([A]));
+  expect(closed.state).toMatchObject({ tabs: [C, D], active: C, closed: [{ id: A, at: 0 }, { id: B, at: 1 }] });
   expect(closed.effects.filter((e) => e.type === "background" || e.type === "drop")).toEqual([{ type: "background", id: A }, { type: "drop", id: B }]);
   has(closed.effects, { type: "show", id: C, explicit: true });
   has(closed.effects, { type: "url", hash: `#${C}` });
@@ -107,33 +106,62 @@ it("closing many tabs puts them on the stack in strip order and activates the fi
   has(back.effects, { type: "url", hash: `#${B}` });
 });
 
-it("closing every strip tab with a docked session left shows the New session tab", () => {
-  const r = run(ws({ tabs: [A, B, C], active: A, docked: { [C]: "side" } }), { type: "closeMany", ids: [A, B] });
-  expect(r.state.active).toBe(NEW_TAB);
-  expect(r.state.tabs).toEqual([C, NEW_TAB]);
+it("closing every tab leaves the empty workspace and clears the hash", () => {
+  const r = run(ws({ tabs: [A, B, C], active: A }), { type: "closeMany", ids: [A, B, C] });
+  expect(r.state.active).toBeUndefined();
+  expect(r.state.tabs).toEqual([]);
+  has(r.effects, { type: "url", hash: undefined });
 });
 
-it.each([
-  ["wide: it shows in its dock, the main tab stays", ws({ tabs: [A, B], active: B, docked: { [A]: "side" } }), { type: "open", id: A } as WorkspaceIntent, { active: B, dockSel: { side: A } }, [{ type: "revealDock", area: "side" }]],
-  ["a window widened over a docked active tab: the dock shows it, the strip neighbour takes over", ws({ tabs: [A, B], active: A, docked: { [A]: "side" }, wide: false }), { type: "wide", on: true } as WorkspaceIntent, { active: B, dockSel: { side: A } }, [{ type: "revealDock", area: "side" }, { type: "url", hash: `#${B}` }]],
-  ["narrow: the map is ignored", ws({ tabs: [A, B], active: B, docked: { [A]: "side" }, wide: false }), { type: "open", id: A } as WorkspaceIntent, { active: A, dockSel: {} }, [{ type: "url", hash: `#${A}` }]],
-] as [string, WorkspaceState, WorkspaceIntent, Partial<WorkspaceState>, WorkspaceEffect[]][])("a Docked session never becomes the current tab: %s", (_, s, i, state, effects) => {
-  const r = run(s, i);
-  expect(r.state).toMatchObject(state);
-  for (const e of effects) has(r.effects, e);
+it("Session tabs cannot enter a dock: the workspace has no docked state and old docked storage is ignored and cleared", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  try {
+    saveTabs([A, B]);
+    store.set("agent-deck.dockedSessions", JSON.stringify({ [A]: "side", [B]: "bottom" }));
+    const s = loadWorkspace(`#${B}`, true);
+    expect(s.tabs).toEqual([A, B]);
+    expect(s.active).toBe(B);
+    for (const k of ["docked", "dockSel", "dockRun"]) expect(Object.hasOwn(s, k), k).toBe(false);
+    expect(store.has("agent-deck.dockedSessions")).toBe(false);
+    // Opening a session the old map marked as docked simply shows it in the main area.
+    const opened = run(s, { type: "open", id: A });
+    expect(opened.state).toMatchObject({ tabs: [A, B], active: A });
+    has(opened.effects, { type: "url", hash: `#${A}` });
+    has(opened.effects, { type: "show", id: A, explicit: true });
+    expect(opened.effects.map((e) => e.type as string)).not.toContain("revealDock");
+    // /clear heir on a tab keeps the strip order and the active tab, with no docked remapping.
+    const cleared = run(s, { type: "heir", from: A, to: C });
+    expect(cleared.state.tabs).toEqual([C, B]);
+    expect(cleared.state.active).toBe(B);
+    expect(cleared.state.heirOf).toEqual({ [C]: A });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
-it("docking a split tab ends the split and the main area shows its strip neighbour", () => {
-  const r = run(ws({ tabs: [A, B, C], active: B, split: { dir: "row", ids: [A, B], at: 1, ratio: 0.5 } }), { type: "dock", id: B, area: "side" });
-  expect(r.state).toMatchObject({ split: undefined, active: C, docked: { [B]: "side" }, dockSel: { side: B } });
-  has(r.effects, { type: "revealDock", area: "side" });
-});
-
-it("docking the active split tab next to the other split tab keeps that tab's subagent view and ends the split", () => {
-  const split = { dir: "row" as const, ids: [A, B], at: 1, ratio: 0.5, runs: { [A]: "r1" } };
-  const r = run(ws({ tabs: [A, B], active: B, split }), { type: "dock", id: B, area: "side" });
-  expect(r.state).toMatchObject({ split: undefined, active: A, run: "r1", docked: { [B]: "side" } });
-  has(r.effects, { type: "url", hash: `#${A}/agent/r1` });
+it("old docked storage never throws: junk reads as empty and blocked storage cleanup is safe", () => {
+  const store = new Map<string, string>([
+    ["agent-deck.tabs", JSON.stringify([A])],
+    ["agent-deck.dockedSessions", "{nope"],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: () => {},
+    removeItem: () => {
+      throw new Error("blocked");
+    },
+  });
+  try {
+    expect(() => loadWorkspace("", true)).not.toThrow();
+    expect(loadWorkspace("", true).tabs).toEqual([A]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("Quick compact beside a source with a background task", { tags: ["regression"] }, () => {
@@ -154,14 +182,6 @@ describe("Quick compact beside a source with a background task", { tags: ["regre
     expect(r.state.split?.ids).toEqual([N, S]);
     expect(r.state.active).toBe(N);
     has(r.effects, { type: "url", hash: `#${N}` });
-  });
-  it("a docked source: no split, the dock shows the source beside the new session", () => {
-    const r = beside(ws({ tabs: [A, S], active: A, docked: { [S]: "side" } }));
-    expect(r.result.applied).toBeUndefined();
-    expect(r.state.split).toBeUndefined();
-    expect(r.state.active).toBe(N);
-    expect(r.state.dockSel).toEqual({ side: S });
-    has(r.effects, { type: "revealDock", area: "side" });
   });
 });
 
@@ -252,6 +272,7 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       ["agent-deck.tab-groups-collapsed.worktree", JSON.stringify(["/a/wt"])],
       ["agent-deck.layout", JSON.stringify({ side: "left", areas: { side: [], bottom: [], main: ["files", "terminal"] } })],
       ["agent-deck.terminalDock", "side"],
+      ["agent-deck.dockedSessions", JSON.stringify({ [A]: "side" })],
     ]);
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -262,8 +283,8 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       const s = loadWorkspace("", true);
       expect(s.tabs).toEqual([B, NEW_TAB, A]);
       expect(s.active).toBeUndefined();
-      expect(Object.hasOwn(s, "pinned")).toBe(false);
-      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.layout", "agent-deck.terminalDock"]) expect(store.has(k), k).toBe(false);
+      for (const k of ["pinned", "docked", "dockSel", "dockRun"]) expect(Object.hasOwn(s, k), k).toBe(false);
+      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"]) expect(store.has(k), k).toBe(false);
       expect(JSON.parse(store.get("agent-deck.tabs")!)).toContain(`files:${A}`);
     } finally {
       vi.unstubAllGlobals();
@@ -282,6 +303,21 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     try {
       expect(() => loadWorkspace("", true)).not.toThrow();
       expect(loadWorkspace("", true).tabs).toEqual([A]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("persistToStorage never writes docked state", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      persistToStorage(ws({ tabs: [A], active: A }), ws({ tabs: [A, B], active: B }));
+      expect([...store.keys()].filter((k) => k.includes("dock"))).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

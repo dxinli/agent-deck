@@ -2,13 +2,13 @@
 import { t } from "./i18n.ts";
 import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 
-export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "moveToFiles" | "moveToArtifacts" | "copyPath" | "copyRel" | "revealInFiles" | ExternalId;
+export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "goToSession" | "moveToFiles" | "moveToArtifacts" | "copyPath" | "copyRel" | "revealInFiles" | ExternalId;
 export type TabMenuEntry = { id: "moveLeft" | "moveRight" | "close" | "splitNote" | TabCommand; label: string; title?: string; disabled?: boolean; testId: string };
 
 const entry = (id: TabMenuEntry["id"], label: string, disabled = false, title?: string): TabMenuEntry => ({ id, label, disabled, testId: `tab-menu-${id}`, ...(title && { title }) });
 
 /** Sections of the tab context menu, a separator between sections: move, close, copy and reveal, then split. The New session tab (`session` false) has the first two only. */
-export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): move to a dock, go to its session; no copy or reveal. */ pane?: { label: string; /** An item tab, no dock: a file (GH-399: Move to Files, copy paths, Reveal in Files) or an artifact (GH-400: none of those). */ item?: "file" | "artifact"; /** GH-1112: a file tab opened by path: no session to go to, no Files to move to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. */ split?: { can: boolean; /** Git graph: the reason line follows the disabled items. */ whole?: boolean }; /** GH-612: open-in-app section of a file tab (open-external-menu.ts). */ external?: ExternalEntry[] }): TabMenuEntry[][] {
+export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** A legacy pane tab (GH-395): go to its session; no copy or reveal. */ pane?: { label: string; /** An item tab, no dock: a file (GH-399: Move to Files, copy paths, Reveal in Files) or an artifact (GH-400: none of those). */ item?: "file" | "artifact"; /** GH-1112: a file tab opened by path: no session to go to, no Files to move to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. */ split?: { can: boolean; /** Git graph: the reason line follows the disabled items. */ whole?: boolean }; /** GH-612: open-in-app section of a file tab (open-external-menu.ts). */ external?: ExternalEntry[] }): TabMenuEntry[][] {
   const sections = [
     [entry("moveLeft", t("app.tabMenu.moveLeft"), s.first), entry("moveRight", t("app.tabMenu.moveRight"), s.last)],
     [entry("close", t("app.tabMenu.close")), entry("closeOthers", t("app.tabMenu.closeOthers"), !s.canOthers), entry("closeRight", t("app.tabMenu.closeRight"), !s.canRight), entry("closeAll", t("app.tabMenu.closeAll"), !s.canAll), entry("reopen", t("app.tabMenu.reopen"), !s.canReopen)],
@@ -30,8 +30,7 @@ export function tabMenuSections(s: { session: boolean; first: boolean; last: boo
     return [...sections, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession, ...split];
   }
   const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can)]] : [];
-  const dock = s.dock ? [[entry("moveSide", t("app.tabMenu.moveSide")), entry("moveBottom", t("app.tabMenu.moveBottom"))]] : [];
-  return [...sections, ...dock, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
+  return [...sections, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
 }
 
 /** The first item of the newest open menu that is not disabled. */

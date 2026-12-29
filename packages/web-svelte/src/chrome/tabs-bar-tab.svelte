@@ -94,7 +94,6 @@
       canAll,
       canReopen,
       hasCwd: !!t.cwd,
-      dock: canSplit !== undefined,
       split: canSplit === undefined ? undefined : { can: canSplit, whole: t.kind === "graph" },
       external: openExt && t.kind === "file" && t.cwd && openExt.canOpen(t.cwd) ? externalEntries({ isDir: false, editors: openExt.editors, local: !t.cwd || openExt.isLocal(t.cwd), remote: openExt.isRemote(t.cwd) || !!openExt.remoteBrowser }) : undefined,
     })

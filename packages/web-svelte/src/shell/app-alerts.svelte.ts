@@ -144,7 +144,7 @@ export function createAlerts(app: App): AlertsSlice {
   }
   $effect(() => {
     setRecommendationHost({
-      blocked: () => !!app.guide.guideRun || !!app.docks.stripDrag || draggedTab() !== undefined || promptBusy(),
+      blocked: () => !!app.guide.guideRun || draggedTab() !== undefined || promptBusy(),
       show: (message, b) => (rec = { key: ++recKey, message, ...(b && { action: { label: b.label, onClick: b.run } }) }),
     });
     return () => setRecommendationHost(undefined);
