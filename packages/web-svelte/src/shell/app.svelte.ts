@@ -12,6 +12,7 @@ import { createSend } from "./app-send.svelte.ts";
 import { createSplit } from "./app-split.svelte.ts";
 import { createTabs } from "./app-tabs.svelte.ts";
 import { createUi } from "./app-ui.svelte.ts";
+import { createRoute } from "./app-route.svelte.ts";
 import { createWs } from "./app-workspace.svelte.ts";
 import { createAlerts } from "./app-alerts.svelte.ts";
 import { createCmds } from "./app-commands.svelte.ts";
@@ -26,6 +27,7 @@ export function createApp(): App {
   app.ui = createUi(app);
   app.conn = createConn(app);
   app.ws = createWs(app);
+  app.route = createRoute(app);
   app.send = createSend(app);
   app.tabs = createTabs(app);
   app.actions = createActions(app);

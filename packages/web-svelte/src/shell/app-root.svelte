@@ -26,6 +26,7 @@
   import ShellMainExtra from "./shell-main-extra.svelte";
   import ShellPaneSheet from "./shell-pane-sheet.svelte";
   import ShellSidebar from "./shell-sidebar.svelte";
+  import ShellToolView from "./shell-tool-view.svelte";
   import ShellTabs from "./shell-tabs.svelte";
   import ShellStatus from "./shell-status.svelte";
   import ShellToasts from "./shell-toasts.svelte";
@@ -99,6 +100,9 @@
   {/await}
 {/snippet}
 
+{#if app.route.tool}
+  <ShellToolView />
+{:else}
 <TooltipProvider>
 <Slots>
   <App
@@ -153,3 +157,4 @@
   />
 </Slots>
 </TooltipProvider>
+{/if}

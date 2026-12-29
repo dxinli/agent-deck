@@ -85,8 +85,10 @@ export function createWs(app: App): WsSlice {
   };
 
   function performLayout(e: WorkspaceEffect) {
-    if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
-    else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
+    if (e.type === "url") {
+      e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
+      app.route?.rememberWorkspace();
+    } else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
     else if (e.type === "sessionGone") app.conn.error = t("app.main.sessionGone");
   }
 
@@ -120,7 +122,10 @@ export function createWs(app: App): WsSlice {
     const isShown = hashId() === from;
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
-    if (hashId() === from) history.replaceState(null, "", tabHash(to));
+    if (hashId() === from) {
+      history.replaceState(null, "", tabHash(to));
+      app.route?.rememberWorkspace();
+    }
   }
 
   function closeTabs(gone: Set<string>) {

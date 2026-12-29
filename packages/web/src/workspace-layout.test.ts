@@ -390,11 +390,14 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     }
   });
 
-  it("persists and restores the single Databases page like another standalone page", () => {
+  it("drops the removed Databases tab, active state and hash without leaving a blank workspace", () => {
     const DB = "databases";
     const opened = run(ws({ tabs: [A], active: A }), { type: "open", id: DB });
-    expect(opened.state).toMatchObject({ tabs: [A, DB], active: DB });
-    expect(opened.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+    expect(opened.state).toMatchObject({ tabs: [A], active: undefined });
+    expect(opened.effects).toEqual([{ type: "url", hash: undefined }]);
+    const pane = run(ws({ tabs: [A], active: A }), { type: "openPane", ref: DB });
+    expect(pane.state).toMatchObject({ tabs: [A], active: A });
+    expect(pane.effects).toEqual([]);
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -402,12 +405,14 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       removeItem: (k: string) => void store.delete(k),
     });
     try {
-      saveTabs([DB]);
-      persistToStorage(ws({ active: A }), ws({ active: DB }));
-      expect(loadWorkspace("", true)).toMatchObject({ active: DB, tabs: [DB] });
+      saveTabs([A, DB, FS]);
+      store.set("agent-deck.standalone-active", DB);
+      expect(loadWorkspace("", true)).toMatchObject({ tabs: [A, FS], active: undefined });
+      expect(store.has("agent-deck.standalone-active")).toBe(false);
+      expect(loadWorkspace(`#${DB}`, true)).toMatchObject({ tabs: [A, FS], active: undefined });
       const closed = run(ws({ tabs: [A, DB], active: DB }), { type: "close", id: DB }, host([A]));
-      expect(closed.state.tabs).toEqual([A]);
-      expect(closed.effects.filter((e) => e.type === "drop" || e.type === "background")).toEqual([]);
+      expect(closed.state).toMatchObject({ tabs: [A], active: A });
+      expect(closed.state.closed).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

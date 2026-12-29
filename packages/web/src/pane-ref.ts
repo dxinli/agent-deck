@@ -1,10 +1,11 @@
 // Pane refs (GH-395/396): strip/tab ids of legacy fixed panes, `plan:<session uuid>`, `artifacts:<session uuid>` (GH-176), `files:<session uuid>`, `graph:<session uuid>`, `terminal:<session uuid>` (GH-397). Sessions stay bare uuids.
 // Standalone tabs (ADR 0015): `file:@<encoded side>:<path>` (GH-1112, machine/standalone files until the Tool views), `filesystem:@<encoded side>` and `home-terminal:@<encoded side>`.
 // Removed main-area Session file and artifact tabs (GH-399/GH-400) are not pane refs: old ids are cleaned and degraded to their owner Session (legacyItemOwner).
+// The removed standalone Databases tab (ADR-0040) is not a pane ref either: the legacy id is cleaned from stored tabs / hashes and has its own Tool view route.
 import { t } from "./i18n.ts";
 import { type AddonPaneId, isAddonPane, paneLabel } from "./layout.ts";
 import { isWinPath, normalizePath } from "./paths.ts";
-export type BuiltinKind = "plan" | "tickets" | "files" | "graph" | "terminal" | "file" | "artifacts" | "filesystem" | "home-terminal" | "databases";
+export type BuiltinKind = "plan" | "tickets" | "files" | "graph" | "terminal" | "file" | "artifacts" | "filesystem" | "home-terminal";
 /** An addon pane (GH-516): the kind is its pane id, `addon:<name>:<view>`; the ref is `addon:<name>:<view>:<session uuid>`. */
 export type PaneKind = BuiltinKind | AddonPaneId;
 /** `file`: a standalone or machine file tab, `file:@<encoded side>:<path>`; it carries its Side in the owner. */
@@ -19,8 +20,9 @@ const LEGACY_FILE_REF = /^file:([0-9a-f-]{36}):([\s\S]+)$/;
 const LEGACY_ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
 // The whole-machine Filesystem and HOME Terminal pages: one per Side, no session behind them.
 const SIDE_REF = /^(filesystem|home-terminal):(@[^:]+)$/;
-// The Databases page: one per browser, no Side or session behind it.
-export const DATABASES_REF = "databases";
+/** The removed standalone Databases tab id (ADR-0040): cleaned from old tab / active storage, never a tab again. */
+export const LEGACY_DATABASES_REF = "databases";
+export const isLegacyDatabasesRef = (id: string | undefined): boolean => id === LEGACY_DATABASES_REF;
 
 /** The owner Session of a removed Session file or artifact tab id, else undefined. */
 export function legacyItemOwner(id: string | undefined): string | undefined {
@@ -30,7 +32,6 @@ export function legacyItemOwner(id: string | undefined): string | undefined {
 
 /** undefined for sessions, removed item tabs, the new-session and focus tabs, and junk. */
 export function parseRef(id: string | undefined): PaneRef | undefined {
-  if (id === DATABASES_REF) return { kind: "databases", owner: "" };
   const m = id === undefined ? null : REF.exec(id);
   if (m) return { kind: m[1] as PaneKind, owner: m[2]! };
   const f = id === undefined ? null : FILE_REF.exec(id);
@@ -38,7 +39,7 @@ export function parseRef(id: string | undefined): PaneRef | undefined {
   const s = id === undefined ? null : SIDE_REF.exec(id);
   return s ? { kind: s[1] as PaneKind, owner: s[2]! } : undefined;
 }
-export const refOf = (r: PaneRef): string => (r.kind === "databases" ? DATABASES_REF : r.kind === "file" ? fileRef(r.owner, r.path ?? "") : `${r.kind}:${r.owner}`);
+export const refOf = (r: PaneRef): string => (r.kind === "file" ? fileRef(r.owner, r.path ?? "") : `${r.kind}:${r.owner}`);
 /** A standalone tab (GH-1112, ADR 0015): no session behind it, keyed by side; `@<encoded side>`. */
 export const standaloneOwner = (side: string): string => `@${encodeURIComponent(side)}`;
 export const isStandaloneOwner = (owner: string): boolean => owner.startsWith("@");
@@ -68,7 +69,7 @@ export const kindOf = (id: string): PaneKind | undefined => parseRef(id)?.kind;
 /** A standalone page or file tab: no session behind it (GH-1112, ADR 0015). */
 export const isStandalone = (id: string): boolean => {
   const k = kindOf(id);
-  return (k === "file" && isStandaloneOwner(ownerOf(id))) || k === "filesystem" || k === "home-terminal" || k === "databases";
+  return (k === "file" && isStandaloneOwner(ownerOf(id))) || k === "filesystem" || k === "home-terminal";
 };
 
 export const KIND_LABEL: Record<BuiltinKind, string> = {
@@ -98,9 +99,6 @@ export const KIND_LABEL: Record<BuiltinKind, string> = {
   },
   get "home-terminal"() {
     return t("app.layout.pane.homeTerminal");
-  },
-  get databases() {
-    return t("app.layout.pane.databases");
   },
 };
 /** Kinds whose identity is the owner's folder (design §1.3): one tab per project folder. */
@@ -142,4 +140,4 @@ export function paneTabFor(tabs: readonly string[], kind: PaneKind, owner: strin
 }
 /** "Plan · <title>", "Files · <project>", "Filesystem · <side>", "Terminal · <side>". */
 export const kindLabel = (kind: PaneKind): string => (isAddonPane(kind) ? paneLabel(kind) : KIND_LABEL[kind]);
-export const paneTabTitle = (kind: PaneKind, ownerTitle: string): string => (kind === "databases" ? kindLabel(kind) : `${kindLabel(kind)} · ${ownerTitle}`);
+export const paneTabTitle = (kind: PaneKind, ownerTitle: string): string => `${kindLabel(kind)} · ${ownerTitle}`;

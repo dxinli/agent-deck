@@ -1,6 +1,6 @@
 // Split view: the session area shows two Sessions side by side or stacked. Panes, files, artifacts and standalone pages never take part in a split. `activeId` stays the single source of truth for "the current session": the active split always shows it.
 import { NEW_TAB, closeTab } from "./tabs.ts";
-import { isPaneRef, legacyItemOwner } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isPaneRef, legacyItemOwner } from "./pane-ref.ts";
 import { t } from "./i18n.ts";
 
 export type SplitDir = "row" | "col";
@@ -14,7 +14,8 @@ export const SPLIT_MIN_H = 200;
 export const MIN_RATIO = 0.15;
 export const MAX_RATIO = 0.85;
 
-export const isSession = (id: unknown): id is string => typeof id === "string" && !!id && id !== NEW_TAB && !isPaneRef(id) && !legacyItemOwner(id);
+export const isSession = (id: unknown): id is string =>
+  typeof id === "string" && !!id && id !== NEW_TAB && !isPaneRef(id) && !isLegacyDatabasesRef(id) && !legacyItemOwner(id);
 /** Both splits can be drawn: both are listed Sessions. */
 export const splitShowable = (ids: readonly string[], o: { listed: (session: string) => boolean; ready: (session: string) => boolean }): boolean =>
   ids.length === MAX_SPLITS && ids.every((id) => isSession(id) && o.listed(id) && o.ready(id));

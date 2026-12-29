@@ -3,7 +3,7 @@
 // App dispatches intents and performs the effects; the URL hash and the React state are adapters on top.
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { clearLegacyLayoutKeys } from "./layout.ts";
-import { isFixedPaneRef, isPaneRef, isStandalone, legacyItemOwner, ownerOf } from "./pane-ref.ts";
+import { isFixedPaneRef, isLegacyDatabasesRef, isPaneRef, isStandalone, legacyItemOwner, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
 import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadStandaloneActive, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveStandaloneActive, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
@@ -133,6 +133,11 @@ function focusSplit(d: Draft, id: string, fromUrl: boolean) {
 
 /** Opens or focuses a tab; `undefined` shows no tab. `tabs0`: the tabs before the step, which decide whether the tab is new. */
 function open(d: Draft, id: string | undefined, fromUrl = false) {
+  // The removed Databases tab / hash is not a workspace tab: clear the active tab safely instead of opening a blank page.
+  if (id && isLegacyDatabasesRef(id)) {
+    if (!fromUrl) d.fx.push({ type: "url", hash: undefined });
+    id = undefined;
+  }
   // Removed Session file / artifact tabs and old fixed pane tabs fall back to their owner Session.
   if (id && (isFixedPaneRef(id) || legacyItemOwner(id))) id = ownerOf(id);
   const sp = d.s.split;
@@ -166,7 +171,7 @@ function activate(d: Draft, next: string | undefined) {
 
 /** What closing a session tab leaves behind: its place on the closed stack, and its subscription (live: followed in the background; else dropped). */
 function release(d: Draft, id: string, left: string[]) {
-  if (id === NEW_TAB) return;
+  if (id === NEW_TAB || isLegacyDatabasesRef(id)) return;
   d.s.closed = pushClosed(d.s.closed, id, d.tabs0.indexOf(id));
   if (isStandalone(id)) return;
   const o = ownerOf(id);
@@ -190,8 +195,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
       s.run = i.run;
       return;
     case "openPane":
-      // Built-in and addon panes live in their fixed panels, and removed Session file / artifact tabs never open again.
-      if (isFixedPaneRef(i.ref) || legacyItemOwner(i.ref)) return;
+      // Built-in and addon panes live in their fixed panels, and removed Session file / artifact / Databases tabs never open again.
+      if (isFixedPaneRef(i.ref) || isLegacyDatabasesRef(i.ref) || legacyItemOwner(i.ref)) return;
       setTabs(d, insertPaneTab(s.tabs, i.ref));
       return open(d, i.ref);
     case "created":

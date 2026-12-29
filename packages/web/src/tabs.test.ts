@@ -9,6 +9,9 @@ describe("tabs", () => {
     // GH-1112: a standalone file tab has no session, so it is never stale and never blocks tabs settling.
     expect(staleTabs(["file:@local:/x/a.ts", "gone"], new Set())).toEqual(["gone"]);
     expect(keysFinal(["file:@local:/x/a.ts"], true, () => false)).toBe(true);
+    // Removed Databases standalone tab is stale and settled.
+    expect(staleTabs(["databases", "gone"], new Set())).toEqual(["databases", "gone"]);
+    expect(keysFinal(["databases"], true, () => false)).toBe(true);
   });
 
   it("opening a session adds its tab at the end once; opening it again only focuses it", () => {
@@ -98,6 +101,18 @@ describe("tabs storage", () => {
     expect(loadStandaloneActive()).toBeUndefined();
   });
 
+  it("the removed Databases standalone tab, hash and standalone-active do not round-trip and are cleaned", () => {
+    expect(tabFromHash(tabHash("databases"))).toBeUndefined();
+    expect(tabFromHash("#databases")).toBeUndefined();
+    expect(tabFromHash("#%64atabases")).toBeUndefined();
+    saveStandaloneActive("databases");
+    expect(loadStandaloneActive()).toBeUndefined();
+    expect(store.has("agent-deck.standalone-active")).toBe(false);
+    store.set("agent-deck.standalone-active", "databases");
+    expect(loadStandaloneActive()).toBeUndefined();
+    expect(store.has("agent-deck.standalone-active")).toBe(false);
+  });
+
   it("old pin, grouping, compact and collapsed keys do not affect the stored tab order", () => {
     store.set("agent-deck.pinned-tabs", JSON.stringify(["a"]));
     store.set("agent-deck.tabGrouping", "worktree");
@@ -129,11 +144,11 @@ describe("tabs storage", () => {
     expect(loadTabs()).toEqual(["a"]);
   });
 
-  it("drops old main-area Pane tabs and removed session file / artifact tabs but keeps standalone pages", () => {
+  it("drops old main-area Pane tabs, removed session file / artifact tabs and the removed Databases tab but keeps other standalone pages", () => {
     const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
     store.set(
       "agent-deck.tabs",
-      JSON.stringify([U, `plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/p/a.ts", "filesystem:@local"]),
+      JSON.stringify([U, `plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", "file:@local:/p/a.ts", "filesystem:@local"]),
     );
     expect(loadTabs()).toEqual([U, "file:@local:/p/a.ts", "filesystem:@local"]);
   });
@@ -228,7 +243,7 @@ describe("GH-395 pane tabs", () => {
     expect(insertPaneTab(["x", "y", V], standalone)).toEqual(["x", "y", V, standalone]);
     const open = ["x", U, standalone];
     expect(insertPaneTab(open, standalone)).toBe(open);
-    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
+    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
       const tabs = ["x", U];
       expect(insertPaneTab(tabs, gone), gone).toBe(tabs);
     }

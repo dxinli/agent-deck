@@ -29,7 +29,7 @@ const click = async (el: Element) => {
 
 const emptyList = () => ({ machine: { status: "ok", sources: [] }, projects: { status: "ok", sources: [] } });
 
-async function mount(extra: Record<string, unknown> = {}, opts: { width?: number } = {}) {
+async function mount(extra: Record<string, unknown> = {}, opts: { width?: number; path?: string } = {}) {
   if (opts.width) screen.width = opts.width;
   Object.assign(replies, {
     "session.list": { sessions: [], projects: [] },
@@ -39,6 +39,7 @@ async function mount(extra: Record<string, unknown> = {}, opts: { width?: number
     "databases.list": emptyList(),
     ...extra,
   });
+  history.replaceState(null, "", opts.path ?? "/");
   page = renderApp();
   await settle();
 }
@@ -60,19 +61,21 @@ afterEach(() => {
 });
 
 describe("Databases entry points", () => {
-  it("opens and focuses one Databases tab from the topbar without an active Session", async () => {
+  it("opens the Databases Tool view from the topbar without an active Session and adds no workspace tab", async () => {
     await mount();
     const button = q('[data-testid="databases-toggle"]')!;
     expect(button).not.toBeNull();
     await click(button);
-    expect(tabIds(page.el)).toEqual(["databases"]);
-    await click(button);
-    expect(tabIds(page.el)).toEqual(["databases"]);
-    expect(q('[data-tab-id="databases"] [role="tab"]')!.textContent?.trim()).toBe("Databases");
+    expect(location.pathname).toBe("/tools/databases");
+    expect(q('[data-testid="tool-view"]')?.dataset.tool).toBe("databases");
+    expect(q('[data-testid="tool-view-title"]')?.textContent).toBe("Databases");
+    expect(q('[data-testid="tool-view-back"]')).not.toBeNull();
+    expect(tabIds(page.el)).toEqual([]);
+    expect(localStorage.getItem("agent-deck.tabs") ?? "[]").not.toContain("databases");
     await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
   });
 
-  it("opens the Databases page from the sidebar and closes the drawer", async () => {
+  it("opens the Databases Tool view from the sidebar and leaves the workspace drawer behind", async () => {
     screen.width = 390;
     await mount();
     await click(q('[data-testid="open-drawer"]')!);
@@ -80,11 +83,12 @@ describe("Databases entry points", () => {
     const entry = q('[data-testid="sidebar-databases"]')!;
     expect(entry, "sidebar-databases entry").not.toBeNull();
     await click(entry);
-    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(false);
-    expect(tabIds(page.el)).toEqual(["databases"]);
+    expect(location.pathname).toBe("/tools/databases");
+    expect(q('[data-testid="sidebar"]')).toBeNull();
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
   });
 
-  it("offers Open databases in the command palette and opens the tab", async () => {
+  it("offers Open databases in the command palette and opens the Tool view", async () => {
     await mount();
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const item = row("databases.open")!;
@@ -92,7 +96,8 @@ describe("Databases entry points", () => {
     expect(item.querySelector('[data-testid="palette-title"]')!.textContent).toBe("Open databases");
     (item as HTMLElement).click();
     await settle();
-    expect(tabIds(page.el)).toEqual(["databases"]);
+    expect(location.pathname).toBe("/tools/databases");
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
   });
 
   it("hides the topbar entry on narrow screens while the sidebar carries it", async () => {
@@ -135,7 +140,7 @@ describe("Databases page", () => {
     await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
   });
 
-  it("rescans when the tab becomes active again", async () => {
+  it("scans again when the Tool view is reopened from the workspace", async () => {
     let calls = 0;
     await mount({
       "databases.list": () => {
@@ -145,9 +150,10 @@ describe("Databases page", () => {
     });
     await click(q('[data-testid="databases-toggle"]')!);
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
-    // Open another main-area page, then return to Databases.
-    await click(q('[data-testid="filesystem-toggle"]')!);
-    await click(q('[data-tab-id="databases"] [role="tab"]')!);
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="databases-toggle"]')).not.toBeNull(), { timeout: 3000 });
+    await click(q('[data-testid="databases-toggle"]')!);
     await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
   });
 
@@ -937,7 +943,8 @@ describe("Databases page", () => {
     const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
     expect(item, "group-menu-databases").not.toBeNull();
     await click(item);
-    expect(tabIds(page.el)).toEqual(["databases"]);
+    expect(location.pathname).toBe("/tools/databases");
+    expect(q('[data-testid="tool-view"]')?.dataset.tool).toBe("databases");
     await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
     const project = q('[data-testid="databases-project"]')!;
     expect(project.dataset.projectCwd).toBe("/p/shop");
@@ -946,11 +953,15 @@ describe("Databases page", () => {
     scroll.mockRestore();
   });
 
-  it("hides the docks while the Databases page is active and keeps the sidebar", async () => {
+  it("unmounts the workspace (sidebar, tab strip and docks) while the Databases Tool view is active", async () => {
     await mount();
     await click(q('[data-testid="databases-toggle"]')!);
-    expect(q('[data-testid="sidebar"]')!.classList.contains("md:hidden")).toBe(false);
-    const sidePanel = q('[data-testid="side-panel"]');
-    expect(sidePanel?.parentElement?.classList.contains("hidden") ?? true).toBe(true);
+    expect(q('[data-testid="tool-view"]')).not.toBeNull();
+    expect(q('[data-testid="titlebar"]')).toBeNull();
+    expect(q('[data-testid="sidebar"]')).toBeNull();
+    expect(q('[data-testid="tab-strip"]')).toBeNull();
+    expect(q('[data-testid="side-panel"]')).toBeNull();
+    expect(q('[data-testid="bottom-panel"]')).toBeNull();
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
   });
 });

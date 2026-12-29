@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Databases page (ADR-0036): one standalone main-area page per browser. Machine and Projects sections are fixed;
-  // opening/activating the page or pressing Refresh runs one bounded scan. No background watcher.
+  // Databases Tool view page (ADR-0036, ADR-0040): one whole-page view per browser at `/tools/databases`. Machine and
+  // Projects sections are fixed; opening/activating the page or pressing Refresh runs one bounded scan. No background watcher.
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";
@@ -490,15 +490,12 @@
 {/snippet}
 
 <section class="flex min-h-0 flex-1 flex-col overflow-auto p-4" data-testid="databases" aria-label={t("app.databases.title")}>
-  <header class="mb-4 flex items-center gap-2">
-    <DatabaseIcon class="size-4 text-muted-foreground" aria-hidden="true" />
-    <h1 class="font-semibold text-base">{t("app.databases.title")}</h1>
-    <IconButton class="ml-auto" label={t("app.databases.refresh")} onClick={() => void scan()} testId="databases-refresh" disabled={phase === "loading"}>
+  <div class="mb-3 flex items-center gap-2">
+    <p class="min-w-0 flex-1 text-muted-foreground text-xs" data-testid="databases-context" data-browser-context={browserContext}>{t(browserContextKey)}</p>
+    <IconButton class="shrink-0" label={t("app.databases.refresh")} onClick={() => void scan()} testId="databases-refresh" disabled={phase === "loading"}>
       <RefreshCwIcon class={phase === "loading" ? "animate-spin motion-reduce:animate-none" : undefined} />
     </IconButton>
-  </header>
-
-  <p class="mb-3 text-muted-foreground text-xs" data-testid="databases-context" data-browser-context={browserContext}>{t(browserContextKey)}</p>
+  </div>
 
   {#if tailscale?.enabled === false}
     <p class="mb-3 text-muted-foreground text-xs" data-testid="databases-tailscale-off">{t("app.databases.endpoint.tailscaleOff")}</p>

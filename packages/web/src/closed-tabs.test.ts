@@ -1,6 +1,6 @@
 // @module-tag user-visible
-import { expect, it } from "vitest";
-import { MAX_CLOSED, popClosed, pushClosed, restoreClosed } from "./closed-tabs.ts";
+import { expect, it, vi } from "vitest";
+import { MAX_CLOSED, loadClosed, popClosed, pushClosed, restoreClosed } from "./closed-tabs.ts";
 
 it("keeps the last 10, newest on top, no duplicates", () => {
   let s = pushClosed([], "a", 0);
@@ -38,4 +38,20 @@ it("GH-359 restoreMany puts entries back at their indexes in ascending order, sk
   expect(r.restored).toEqual(["b", "d"]);
   expect(r.stack).toEqual([{ id: "x", at: 9 }]);
   expect(restoreMany([], ["a"], [{ id: "z", at: 40 }], () => true).tabs).toEqual(["a", "z"]);
+});
+
+it("drops removed Databases tab records from the stored closed stack", () => {
+  const map = new Map<string, string>([
+    ["agent-deck.closed-tabs", JSON.stringify([{ id: "a", at: 0 }, { id: "databases", at: 1 }, { id: "b", at: 2 }])],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: () => {},
+    removeItem: () => {},
+  });
+  try {
+    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

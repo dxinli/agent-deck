@@ -32,6 +32,7 @@ import type { CardItem } from "@/chrome/notifications.types.ts";
 import type { DropAt } from "@/chrome/dock-area.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
+import type { ToolView } from "@web/tool-routes.ts";
 import type { Pane } from "./pane-tabs.svelte";
 
 export type Client = ReturnType<typeof connect>;
@@ -188,6 +189,13 @@ export interface PanelsSlice {
   readonly openExternal: OpenExternal | undefined;
 }
 
+export interface RouteSlice {
+  readonly tool: ToolView | undefined;
+  open(tool: ToolView, path?: string): void;
+  close(): void;
+  rememberWorkspace(): void;
+}
+
 export interface PaneTabSlice {
   fileFocus: { ref: string; seq: number } | undefined;
   openByPath(path: string): Promise<void>;
@@ -274,6 +282,6 @@ export interface CacheSlice {
 }
 
 export interface App {
-  ui: UiSlice; conn: ConnSlice; ws: WsSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
+  ui: UiSlice; conn: ConnSlice; ws: WsSlice; route: RouteSlice; send: SendSlice; tabs: TabsSlice; actions: ActionsSlice; panels: PanelsSlice; paneTab: PaneTabSlice; term: TermSlice;
   docks: DocksSlice; split: SplitSlice; alerts: AlertsSlice; cmds: CmdsSlice; addons: AddonsSlice; guide: GuideSlice; cache: CacheSlice;
 }

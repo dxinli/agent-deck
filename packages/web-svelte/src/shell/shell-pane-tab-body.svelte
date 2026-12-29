@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The body of one main-area ref tab: standalone / machine file tabs and the machine pages (Filesystem, HOME Terminal, Databases).
-  // Session files live in the Files pane; built-in and addon panes live in their fixed panels and never render as main-area tabs.
+  // The body of one main-area ref tab: standalone / machine file tabs and the machine pages still in the main area (Filesystem, HOME Terminal).
+  // Databases is a whole-page Tool view (`/tools/databases`); Session files live in the Files pane; built-in and addon panes live in their fixed panels.
   import { dirName } from "@web/paths.ts";
   import { editorKey, kindOf, pathOf, sideOfRef } from "@web/pane-ref.ts";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -96,15 +96,6 @@
       {/await}
     {:else}
       <p class="m-auto text-muted-foreground text-sm">{t("app.homeTerminal.loading")}</p>
-    {/if}
-  {:else if kind === "databases"}
-    {#if client}
-      {#await import("@/databases/databases-panel.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const DatabasesPanel = m.default}
-        <DatabasesPanel {client} active={here} projectTarget={app.paneTab.databasesTarget} />
-      {/await}
     {/if}
   {/if}
 </div>

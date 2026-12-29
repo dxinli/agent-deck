@@ -1,10 +1,11 @@
-// Pane tab slice: standalone / machine file tabs and the machine pages in the main area, open by path, `agent-deck open` hashes.
-// Session files live in the Files pane and artifact previews in the Artifacts pane; removed item tabs close or degrade safely.
+// Pane tab slice: standalone / machine file tabs and the machine pages still in the main area, open by path, `agent-deck open` hashes.
+// Databases is a whole-page Tool view (`/tools/databases`); Session files live in the Files pane and artifact previews in the Artifacts pane.
 import type { FsOutsideResult } from "@agent-deck/protocol";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { dirName } from "@web/paths.ts";
-import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isFixedPaneRef, kindOf, legacyItemOwner, paneTabFor, standaloneOwner } from "@web/pane-ref.ts";
+import { editorKey, filesystemRef, homeTerminalRef, identityOf, isFixedPaneRef, kindOf, legacyItemOwner, paneTabFor, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
+import { toolPath } from "@web/tool-routes.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t } from "@/lib/runes/i18n.svelte";
@@ -84,6 +85,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     const o = openFromHash(location.hash);
     if (!o) return;
     history.replaceState(null, "", location.pathname + location.search);
+    app.route.rememberWorkspace();
     if (o.kind === "file") void openByPath(o.path);
     else if (app.conn.projects.includes(o.path)) app.send.newSession(o.path);
     else
@@ -109,10 +111,11 @@ export function createPaneTab(app: App): PaneTabSlice {
   const openFilesystem = (side: string) => openPaneTab(filesystemRef(side));
   /** The HOME Terminal page of a Side: one tab per Side (its first active open creates the HOME shell). */
   const openHomeTerminal = (side: string) => openPaneTab(homeTerminalRef(side));
-  /** The Databases page: one tab per browser, independent of any Session. `projectCwd`: scroll to that Project's block. */
+  /** The Databases Tool view (`/tools/databases`): independent of any Session. `projectCwd`: scroll to that Project's block. */
   const openDatabases = (projectCwd?: string) => {
     databasesTarget = projectCwd ? { cwd: projectCwd, seq: ++databasesTargetSeq } : undefined;
-    return openPaneTab(DATABASES_REF);
+    app.route.open("databases");
+    return toolPath("databases");
   };
   /**
    * "Open in tab" for a machine file (ADR 0015; the Filesystem Tool view removes this entry in a later ticket): a standalone

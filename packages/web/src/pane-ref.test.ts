@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, legacyItemOwner, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
+import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isLegacyDatabasesRef, isStandalone, legacyItemOwner, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -163,16 +163,15 @@ describe("addon pane refs (GH-516)", () => {
   });
 });
 
-describe("databases standalone page", () => {
-  it("is one ref per browser, standalone, with no Side owner, and keeps its plain title", () => {
-    expect(parseRef("databases")).toEqual({ kind: "databases", owner: "" });
-    expect(refOf({ kind: "databases", owner: "" })).toBe("databases");
-    expect(isPaneRef("databases")).toBe(true);
-    expect(isStandalone("databases")).toBe(true);
+describe("removed Databases standalone page", () => {
+  it("databases is no longer a pane ref or standalone tab; the old id is recognized only for storage cleanup", () => {
+    expect(parseRef("databases")).toBeUndefined();
+    expect(isPaneRef("databases")).toBe(false);
+    expect(isStandalone("databases")).toBe(false);
+    expect(kindOf("databases")).toBeUndefined();
     expect(sideOfRef("databases")).toBeUndefined();
     expect(identityOf("databases", () => undefined)).toBe("databases");
-    expect(paneTabFor([], "databases", "", () => undefined)).toBe("databases");
-    expect(paneTabFor(["databases"], "databases", "", () => undefined)).toBe("databases");
-    expect(paneTabTitle("databases", "")).toBe("Databases");
+    expect(isLegacyDatabasesRef("databases")).toBe(true);
+    for (const id of ["/tools/databases", "filesystem:@local", "databases:x", "", undefined]) expect(isLegacyDatabasesRef(id), String(id)).toBe(false);
   });
 });
