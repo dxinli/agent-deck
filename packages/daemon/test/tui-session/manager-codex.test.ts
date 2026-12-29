@@ -134,7 +134,7 @@ const setup = (o: {
     return file;
   };
   const newSessionCmds = () => tmuxCalls.filter((c) => c.includes("new-session")).map((c) => c[c.length - 1] ?? "");
-  const registryRows = () => JSON.parse(readFileSync(registry, "utf8")).sessions as { cli?: string; cliSessionId: string; sessionId: string; state: string; hookToken?: string }[];
+  const registryRows = () => JSON.parse(readFileSync(registry, "utf8")).sessions as { cli?: string; cliSessionId: string; sessionId: string; cwd: string; state: string; hookToken?: string }[];
   const hooksDir = o.hooksDir ?? join(dir, "hooks");
   const markerPath = (id: string) => join(hooksDir, `codex-${id}.json`);
   const hooksJsonPath = join(codexHome, "hooks.json");
@@ -341,6 +341,28 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.newSessionCmds().at(-1)).toContain(`--no-daemon`);
     expect(s.newSessionCmds().at(-1)).toContain(`resume -C`);
     expect(s.newSessionCmds().at(-1)).toContain(ID);
+  });
+
+  it("restarts a Missing-cwd Codex session into the chosen directory with resume -C <D> <id>", async () => {
+    const s = setup();
+    const gone = join(s.cwd, ".claude", "worktrees", "gone");
+    s.writeRollout(ID, { cwd: gone, mtime: Date.now() });
+    writeFileSync(
+      join(s.dir, "tui-sessions.json"),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: REC, cli: "codex", cliSessionId: ID, name: "moved", cwd: gone, createdAt: 900_000, state: "exited", exitedAt: 950_000, exitCode: 1 }] }),
+      { mode: 0o600 },
+    );
+    await s.manager.start();
+    const restarted = await s.manager.restart(REC, { cwd: s.cwdB });
+    expect(restarted).toMatchObject({ resumed: true, session: { id: REC, cli: "codex", cliSessionId: ID, cwd: s.cwdB } });
+    const newSession = s.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!;
+    expect(newSession[newSession.indexOf("-c") + 1]).toBe(s.cwdB);
+    const cmd = s.newSessionCmds().at(-1)!;
+    expect(cmd).toContain("--no-daemon resume -C");
+    expect(cmd).toContain(s.cwdB);
+    expect(cmd).toContain(ID);
+    expect(cmd).not.toContain(gone);
+    expect(s.registryRows().find((r) => r.sessionId === REC)).toMatchObject({ cwd: s.cwdB, cliSessionId: ID });
   });
 
   it("keeps a live Codex row on reconcile without launching or resuming anything", async () => {

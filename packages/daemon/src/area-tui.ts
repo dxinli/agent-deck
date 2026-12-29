@@ -51,11 +51,27 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
   };
 
   /** A restarted session's cwd is a project too; a worktree being removed is refused exactly like tui.create, and the
-   *  manager gates the path again (cwd_not_allowed when gone). */
+   *  manager gates the path again (cwd_not_allowed when gone). A Missing-cwd Session requires an explicit target
+   *  directory D inside the allowlisted roots; a normal cwd ignores `cwd` (existing behavior). */
   const restart = async (msg: Msg<"tui.restart">, r: Respond) => {
     const cwd = tui.sessionCwd(msg.sessionId);
     if (cwd && isRemoving(cwd)) return r.fail("worktree_removing", "This worktree is being removed");
-    const restarted = await tui.restart(msg.sessionId, { fresh: msg.fresh });
+    let target: string | undefined;
+    if (msg.cwd !== undefined) {
+      if (typeof msg.cwd !== "string") return r.fail("bad_request", "cwd must be a string");
+      target = allowed(msg.cwd);
+      let exists = false;
+      if (target) {
+        try {
+          exists = statSync(target).isDirectory();
+        } catch {
+          exists = false;
+        }
+      }
+      if (!target || !exists) return r.fail("cwd_not_allowed", `not a directory inside the allowlisted roots: ${msg.cwd}`);
+      if (isRemoving(target)) return r.fail("worktree_removing", "This worktree is being removed");
+    }
+    const restarted = await tui.restart(msg.sessionId, { fresh: msg.fresh, ...(target !== undefined && { cwd: target }) });
     if (restarted && "code" in restarted) return r.fail(restarted.code, restarted.message);
     addProject(restarted.session.cwd);
     return r.reply(restarted);

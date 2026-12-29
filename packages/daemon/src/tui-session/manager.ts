@@ -195,7 +195,9 @@ export type TuiManager = {
   readonly ready: Promise<void>;
   /** Starts an exited session again in a new tmux session (same Session ID); resume from transcript reality, or `fresh`.
    *  Without `fresh`, no transcript is `no_transcript` (the row stays exited): Resume never starts a new conversation. */
-  restart(sessionId: string, o?: { fresh?: boolean }): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure>;
+  /** Restarts an exited session. `cwd` is the chosen target directory for a Missing-cwd Session (validated inside
+   *  the roots; ignored when the recorded cwd still exists). */
+  restart(sessionId: string, o?: { fresh?: boolean; cwd?: string }): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure>;
   /** Closes a running session (R1/R15): kills tmux, stops the runtime, keeps the row/record as exited (restartable, C5).
    *  `not_running` for an already exited session; the record stays when the tmux kill fails. */
   closeSession(sessionId: string): Promise<{ session: SessionListItem } | TuiManagerFailure>;
@@ -1984,13 +1986,20 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** True once the session was deleted (its tombstone or its record removal): a restart still awaiting must not revive it. */
   const goneNow = (sessionId: string) => deleting.has(sessionId) || !records.has(sessionId);
 
-  const restart = async (sessionId: string, { fresh = false } = {}): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure> => {
+  const restart = async (sessionId: string, { fresh = false, cwd: targetCwd }: { fresh?: boolean; cwd?: string } = {}): Promise<{ session: SessionListItem; resumed: boolean } | TuiManagerFailure> => {
     if (closed) return { code: "tmux_failed", message: "the daemon is shutting down" };
     if (inFlight.has(sessionId)) return busyFailure(sessionId);
     const rec = record(sessionId);
     if (!rec) return { code: "session_not_found", message: `no TUI session ${sessionId}` };
     if (rec.state !== "exited") return { code: "not_exited", message: `TUI session ${sessionId} is running; close it inside the terminal instead` };
-    if (!cwdOk(rec.cwd)) return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${rec.cwd}` };
+    const oldDefaultName = defaultName(rec.cwd);
+    // A Missing-cwd Session needs an explicit target directory D inside the allowed roots; a normal cwd keeps its own.
+    let launchCwd = rec.cwd;
+    if (!cwdOk(rec.cwd)) {
+      if (typeof targetCwd !== "string" || !targetCwd || !cwdOk(targetCwd))
+        return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${typeof targetCwd === "string" && targetCwd ? targetCwd : rec.cwd}` };
+      launchCwd = targetCwd;
+    }
     const a = adapterOf(rec.cli);
     const resolved = a.resolveBinary();
     if ("code" in resolved) return resolved;
@@ -2003,6 +2012,19 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     try {
       if (await adapter.missing()) return goneNow(sessionId) ? deletedUnder() : { code: "tmux_missing", message: tmuxMissingMessage() };
       if (goneNow(sessionId)) return deletedUnder();
+      // Resuming a Missing-cwd Session moves the conversation to another folder: if an external CLI still holds it, two
+      // CLIs on one transcript would corrupt it (the same held rule as Continue in TUI).
+      if (launchCwd !== rec.cwd && !fresh) {
+        const tx = a.transcript;
+        if (tx.probe) {
+          let held = false;
+          try {
+            held = await (tx.probe.mayHoldAny ? tx.probe.mayHoldAny(rec.cwd, rec.cliSessionId) : tx.probe.heldByAny(rec.cwd, rec.cliSessionId, ownHolderExclude(rec)));
+          } catch {}
+          if (goneNow(sessionId)) return deletedUnder();
+          if (held) return { code: "session_running", message: "that conversation is running in a terminal or another CLI; exit it first" };
+        }
+      }
       // The resume target is transcript reality (Q5): the newest transcript within the floor wins (a `/clear` typed just
       // before the exit), else the stored id only when its file exists. A missing transcript never starts a new
       // conversation on its own: only an explicit `fresh` request (API-only) does.
@@ -2027,11 +2049,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await adapter.killSessionQuiet(tmuxName);
         await adapter.newSession(
           tmuxName,
-          rec.cwd,
+          launchCwd,
           120,
           36,
           a.launchCommand({
-            cwd: rec.cwd,
+            cwd: launchCwd,
             bin,
             sessionId,
             cliSessionId: target.cliSessionId,
@@ -2051,6 +2073,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await ensureFifo(fifoPath(o.stateDir, sessionId));
         await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
         await adapter.setSessionOptions(tmuxName);
+        if (launchCwd !== rec.cwd) {
+          if (!rec.userTitle && rec.name === oldDefaultName) rec.name = defaultName(launchCwd);
+          rec.cwd = launchCwd;
+          rec.transcriptPath = undefined;
+          rec.transcriptStamp = undefined;
+        }
         if (target.cliSessionId !== stored) rememberConversation(rec, stored, target.cliSessionId);
         rec.cliSessionId = target.cliSessionId;
         if (a.discover) rec.discoverSnapshot = a.discover.snapshot(rec.cwd);

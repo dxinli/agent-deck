@@ -762,7 +762,10 @@ export function createDaemon(opts: {
       worktrees,
       origins,
       cliCapabilities: Object.fromEntries(clis.map((a) => [a.id, a.capabilities])),
-      sessions: listed.filter((s) => topIds.has(s.id)).sort((a, b) => b.lastActivity - a.lastActivity),
+      sessions: listed
+        .filter((s) => topIds.has(s.id))
+        .sort((a, b) => b.lastActivity - a.lastActivity)
+        .map((s) => (missingInRoots(trim(s.cwd)) ? { ...s, missing: true as const } : s)),
     };
   }
 

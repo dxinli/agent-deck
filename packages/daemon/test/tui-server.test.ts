@@ -329,7 +329,7 @@ describe("a TUI Session whose cwd disappeared", () => {
       const rows = result.worktrees?.[root] ?? [];
       expect(rows).toContainEqual({ path: wt, main: false, missing: true });
       expect(rows.find((r) => r.path === wt)).not.toHaveProperty("branch");
-      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: wt, title: "Worktree session" });
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: wt, title: "Worktree session", missing: true });
       expect(result.recentProjects.some((p) => p.cwd === wt)).toBe(false);
     } finally {
       await d.close();
@@ -445,7 +445,7 @@ describe("a TUI Session whose cwd disappeared", () => {
       const result = await d.listed();
       expect(result.projects).not.toContain(wt);
       expect(result.worktrees?.[root]).toContainEqual({ path: wt, main: false, missing: true });
-      expect(result.sessions.find((s) => s.id === id)).toMatchObject({ id, cwd: wt, external: true, cli: "codex", title: "gone worktree prompt", state: "exited" });
+      expect(result.sessions.find((s) => s.id === id)).toMatchObject({ id, cwd: wt, external: true, cli: "codex", title: "gone worktree prompt", state: "exited", missing: true });
       expect(result.recentProjects.some((p) => p.cwd === wt)).toBe(false);
       // Held by an external CLI: listed, but live/idle (the UI keeps it read-only, as for any held external row).
       held = true;
@@ -505,7 +505,7 @@ describe("a TUI Session whose cwd disappeared", () => {
       rmSync(goneCwd, { recursive: true, force: true });
       let result = await listed();
       expect(result.projects).toContain(goneCwd);
-      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: goneCwd, title: "数据库管理" });
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: goneCwd, title: "数据库管理", missing: true });
       expect(result.recentProjects.some((p) => p.cwd === goneCwd)).toBe(false);
 
       await ask(ws, { type: "project.remove", cwd: root });

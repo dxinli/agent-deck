@@ -144,6 +144,74 @@ describe("restart()", () => {
     expect(await s.manager.restart(ID)).toMatchObject({ code: "cwd_not_allowed" });
   });
 
+  it("restarts a Missing-cwd Session into the chosen directory and moves its record there (Claude)", async () => {
+    const t = tmux();
+    const target = mkdtempSync(join(ROOT, "chosen-"));
+    const gone = join(ROOT, "gone-worktree");
+    const s = setup({ run: t.run });
+    s.transcript(A, 0, gone);
+    s.seed([meta({ cwd: gone })]);
+    await s.manager.start();
+    const restarted = await s.manager.restart(ID, { cwd: target });
+    expect(restarted).toMatchObject({ resumed: true, session: { id: ID, cwd: target, state: "idle" } });
+    expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: A, state: "running" });
+    const start = t.calls.find((c) => c.includes("new-session"))!;
+    expect(start[start.indexOf("-c") + 1]).toBe(target);
+    const script = start[start.length - 1]!;
+    expect(script).toContain(`cd `);
+    expect(script).toContain(target);
+    expect(script).toContain("--resume");
+    expect(script).toContain(A);
+    expect(script).not.toContain(gone);
+
+    // Later restarts work normally without asking for a directory again.
+    await s.manager.closeSession(ID);
+    const again = await s.manager.restart(ID);
+    expect(again).toMatchObject({ resumed: true, session: { cwd: target } });
+    const last = t.calls.filter((c) => c.includes("new-session")).at(-1)!;
+    expect(last[last.indexOf("-c") + 1]).toBe(target);
+    expect(last[last.length - 1]).toContain("cd ");
+    expect(last[last.length - 1]).toContain(target);
+    expect(last[last.length - 1]).toContain("--resume");
+  });
+
+  it("refuses an invalid target directory for a Missing-cwd Session and leaves its row exited", async () => {
+    const t = tmux();
+    const gone = join(ROOT, "gone-invalid");
+    const outside = mkdtempSync(join(tmpdir(), "tui-restart-outside-"));
+    const s = setup({ run: t.run, allowed: (p) => (p === ROOT ? ROOT : undefined) });
+    s.transcript(A, 0, gone);
+    s.seed([meta({ cwd: gone })]);
+    await s.manager.start();
+    expect(await s.manager.restart(ID, { cwd: join(ROOT, "no-such-dir") })).toMatchObject({ code: "cwd_not_allowed" });
+    expect(await s.manager.restart(ID, { cwd: outside })).toMatchObject({ code: "cwd_not_allowed" });
+    expect(t.calls.some((c) => c.includes("new-session"))).toBe(false);
+    expect(s.rows()[0]).toMatchObject({ cwd: gone, state: "exited" });
+  });
+
+  it("refuses to move a Missing-cwd Session whose conversation an external CLI holds", async () => {
+    const t = tmux();
+    let held = false;
+    const s = setup({
+      run: t.run,
+      transcript: {
+        newestFor: async () => A,
+        newestHeldFor: async () => undefined,
+        heldBy: async () => held,
+        heldByAny: async (_cwd, id) => held && id === A,
+      },
+    });
+    const gone = join(ROOT, "held-gone");
+    const target = mkdtempSync(join(ROOT, "held-target-"));
+    s.transcript(A, 0, gone);
+    s.seed([meta({ cwd: gone })]);
+    await s.manager.start();
+    held = true;
+    expect(await s.manager.restart(ID, { cwd: target })).toMatchObject({ code: "session_running" });
+    expect(t.calls.some((c) => c.includes("new-session"))).toBe(false);
+    expect(s.rows()[0]).toMatchObject({ cwd: gone, state: "exited" });
+  });
+
   it("a live pane's own CLI holder repairs a record another session's drift pointed at one conversation", async () => {
     const t = tmux([tmuxNameOf(ID)]);
     // The live pane's pid is 4242; its holder file names B, but the record was drifted to A.

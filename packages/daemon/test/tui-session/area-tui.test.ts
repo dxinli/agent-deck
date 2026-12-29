@@ -212,6 +212,38 @@ describe("tui.restart gates a worktree being removed (M1 review #10)", () => {
   });
 });
 
+describe("tui.restart into a chosen directory", () => {
+  const ID = "11111111-2222-3333-4444-555555555555";
+  const A = "aaaaaaaa-1111-2222-3333-444444444444";
+  const seedMissing = (dir: string) =>
+    writeFileSync(
+      join(dir, "tui-sessions.json"),
+      JSON.stringify({
+        version: 1,
+        sessions: [{ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: join(REAL, ".claude", "worktrees", "gone"), createdAt: Date.now() - 1000, state: "exited", exitedAt: Date.now() - 1000, exitCode: 1 }],
+      }),
+      { mode: 0o600 },
+    );
+
+  it("forwards the target cwd to the manager, moves the session and opens the chosen project", async () => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    seedMissing(dir);
+    await tui.start();
+    const out = await call("tui.restart", { sessionId: ID, cwd: REAL });
+    expect(out[0]).toMatchObject({ type: "reply", result: { resumed: true, session: { id: ID, cwd: REAL, state: "idle" } } });
+    expect(projects).toEqual([REAL]);
+  });
+
+  it("refuses a malformed or outside target directory with its own error", async () => {
+    const { tui, call, dir, projects } = setup(recording().run);
+    seedMissing(dir);
+    await tui.start();
+    expect(await call("tui.restart", { sessionId: ID, cwd: "/etc/shadow" })).toMatchObject([{ type: "error", code: "cwd_not_allowed" }]);
+    expect(await call("tui.restart", { sessionId: ID, cwd: 42 })).toMatchObject([{ type: "error", code: "bad_request" }]);
+    expect(projects).toEqual([]);
+  });
+});
+
 describe("tui.transcript through the area", () => {
   it("replies the read-only page for a session and refuses unknown ids and bad paging", async () => {
     const { tui, call } = setup(recording().run);
