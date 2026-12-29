@@ -527,7 +527,8 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
     const set = new Set<number>();
     for (const line of raw.split("\n")) {
       if (!line.includes("FLOCK")) continue;
-      for (const m of line.matchAll(/(?:\d+:\d+:)(\d+)/g)) {
+      // The device major:minor pair is printed in hex, so a device like `00:1a:` has letters.
+      for (const m of line.matchAll(/(?:[0-9a-f]+:[0-9a-f]+:)(\d+)/gi)) {
         const n = Number(m[1]);
         if (Number.isFinite(n)) set.add(n);
       }
