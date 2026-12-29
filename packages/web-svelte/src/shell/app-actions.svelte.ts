@@ -81,20 +81,27 @@ export function createActions(app: App): ActionsSlice {
     resuming = next;
   };
 
-  const resumeInTuiError = (e: RequestError): string =>
-    e.code === "session_running"
-      ? t("tui.resumeBusy")
-      : e.code === "no_transcript"
-        ? t("tui.resumeMissing")
-        : e.code === "session_owned"
-          ? t("tui.resumeBusy")
-          : e.code === "session_deleted"
-            ? t("tui.resumeDeleted")
-            : e.code === "cwd_not_allowed"
-              ? t("tui.resumeCwdInvalid")
-              : e.code === "busy"
-                ? t("sidebar.action.handoffBusy")
-                : e.message;
+  /** The user-facing error of a Resume / Continue-in-TUI request (both restart and external adoption). */
+  const resumeErrorText = (e: RequestError): string => {
+    switch (e.code) {
+      case "no_transcript":
+        return t("tui.resumeMissing");
+      case "cwd_not_allowed":
+        return t("tui.resumeCwdInvalid");
+      case "busy":
+        return t("sidebar.action.handoffBusy");
+      case "not_exited":
+        return t("tui.resumeNotExited");
+      case "session_running":
+      case "session_owned":
+      case "terminal_running":
+        return t("tui.resumeBusy");
+      case "session_deleted":
+        return t("tui.resumeDeleted");
+      default:
+        return e.message;
+    }
+  };
 
   /** Resume (an exited external conversation): adopt it into a TUI Session, then open it and close its read-only tab. */
   async function continueInTui(sessionId: string, targetCwd?: string): Promise<void> {
@@ -115,7 +122,7 @@ export function createActions(app: App): ActionsSlice {
     } catch (e) {
       const err = e as RequestError;
       if (err.message === "disconnected") return;
-      setError(resumeInTuiError(err));
+      setError(resumeErrorText(err));
       await app.conn.refreshList();
     } finally {
       setResuming(sessionId, false);
@@ -175,19 +182,6 @@ export function createActions(app: App): ActionsSlice {
     }
   }
 
-  const restartErrorText = (e: RequestError): string =>
-    e.code === "no_transcript"
-      ? t("tui.resumeMissing")
-      : e.code === "cwd_not_allowed"
-        ? t("tui.resumeCwdInvalid")
-        : e.code === "busy"
-          ? t("sidebar.action.handoffBusy")
-          : e.code === "not_exited"
-            ? t("tui.resumeNotExited")
-            : e.code === "session_running" || e.code === "terminal_running"
-              ? t("tui.resumeBusy")
-              : e.message;
-
   function restartTui(sessionId: string, targetCwd?: string): Promise<void> {
     if (resuming.has(sessionId)) return Promise.resolve();
     setError(undefined);
@@ -198,12 +192,16 @@ export function createActions(app: App): ActionsSlice {
         () => app.ws.open(sessionId),
         (e: RequestError) => {
           if (e.message === "disconnected") return;
-          setError(restartErrorText(e));
+          setError(resumeErrorText(e));
           void app.conn.refreshList();
         },
       )
       .finally(() => setResuming(sessionId, false));
   }
+
+  /** Resume an exited row in the chosen directory (or its recorded cwd): an External conversation is adopted, a TUI Session restarted. */
+  const resumeOrAdopt = (row: SessionListItem | undefined, sessionId: string, targetCwd?: string): Promise<void> =>
+    row?.external ? continueInTui(sessionId, targetCwd) : restartTui(sessionId, targetCwd);
 
   const stateOf = (s: SessionListItem) => app.conn.tuiStates[s.id]?.state ?? s.state;
 
@@ -226,8 +224,7 @@ export function createActions(app: App): ActionsSlice {
     resumeDir = undefined;
     if (!target) return;
     const row = app.conn.list.find((s) => s.id === target.sessionId);
-    if (row?.external) return continueInTui(target.sessionId, targetCwd);
-    return restartTui(target.sessionId, targetCwd);
+    await resumeOrAdopt(row, target.sessionId, targetCwd);
   }
 
   /** Sidebar row click: an exited owned TUI Session resumes; an exited external row adopts its conversation into a TUI Session; others open. */
@@ -235,13 +232,9 @@ export function createActions(app: App): ActionsSlice {
     if (resuming.has(sessionId)) return;
     const row = app.conn.list.find((s) => s.id === sessionId);
     if (!row) return app.ws.open(sessionId);
-    const missing = isMissingCwd(row.cwd, app.conn.worktrees, row.missing);
-    if (row.external) {
-      if (stateOf(row) === "exited" && row.capabilities?.continueInTui?.supported !== false) return void (missing ? askResumeDir(sessionId) : continueInTui(sessionId));
-      return app.ws.open(sessionId);
-    }
-    if (stateOf(row) === "exited") return void (missing ? askResumeDir(sessionId) : restartTui(sessionId));
-    return app.ws.open(sessionId);
+    if (stateOf(row) !== "exited" || (row.external && row.capabilities?.continueInTui?.supported === false)) return app.ws.open(sessionId);
+    if (isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
+    return void resumeOrAdopt(row, sessionId);
   }
 
   function sessionAction(where: "list" | "tab") {
@@ -259,9 +252,8 @@ export function createActions(app: App): ActionsSlice {
         return;
       }
       if (act === "restart") {
-        const missing = !!row && isMissingCwd(row.cwd, app.conn.worktrees, row.missing);
-        if (row?.external) return void (missing ? askResumeDir(sessionId) : continueInTui(sessionId));
-        return void (missing ? askResumeDir(sessionId) : restartTui(sessionId));
+        if (row && isMissingCwd(row.cwd, app.conn.worktrees, row.missing)) return void askResumeDir(sessionId);
+        return void resumeOrAdopt(row, sessionId);
       }
       if (act === "close")
         return void client()

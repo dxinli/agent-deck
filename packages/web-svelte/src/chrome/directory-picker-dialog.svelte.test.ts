@@ -48,6 +48,16 @@ it("prefills the initial directory and confirms the selected candidate", async (
   expect(onClose).toHaveBeenCalled();
 });
 
+it("matches a candidate after normalizing trailing separators", async () => {
+  const { input, confirm, option } = await setup({ initial: P });
+  typeInto(input(), `${WT}/`);
+  await settle();
+  expect(confirm().disabled).toBe(false);
+  option(WT).click();
+  await settle();
+  expect(input().value).toBe(WT);
+});
+
 it("only accepts an opened Project or its worktree: another directory keeps confirm disabled", async () => {
   const { input, confirm, option, onConfirm } = await setup({ initial: P });
   typeInto(input(), GONE);

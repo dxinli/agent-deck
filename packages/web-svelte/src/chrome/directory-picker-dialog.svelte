@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Shared directory picker dialog: resume a Missing-cwd Session into one opened Project or one of its worktrees.
-  // Ticket #154 reuses the same dialog for a Missing-cwd External terminal conversation.
+  // Shared directory picker dialog: resume a Missing-cwd TUI Session or External conversation into one opened Project or one of its worktrees.
   import { Dialog } from "@/components/ui/dialog";
   import Body from "./directory-picker-dialog-body.svelte";
   import type { DirectoryPickerOption } from "./directory-picker-dialog.types.ts";

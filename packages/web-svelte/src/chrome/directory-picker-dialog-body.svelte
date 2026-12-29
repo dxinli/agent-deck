@@ -3,6 +3,7 @@
   import XIcon from "@lucide/svelte/icons/x";
   import { trapTab } from "@web/focus-trap.ts";
   import { cn } from "@web/lib/utils";
+  import { normalizePath } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";
   import { DialogBackdrop, DialogPopup, DialogPortal, DialogTitle } from "@/components/ui/dialog";
   import type { DirectoryPickerOption } from "./directory-picker-dialog.types.ts";
@@ -23,8 +24,8 @@
   // Mounted per open: the draft starts from the prefill.
   // svelte-ignore state_referenced_locally
   let path = $state(initial ?? "");
-  const normalized = (p: string) => p.trim().replace(/(.)\/+$/, "$1");
-  const selected = $derived(options.find((o) => o.path === normalized(path)));
+  const normalized = (p: string) => normalizePath(p.trim());
+  const selected = $derived(options.find((o) => normalized(o.path) === normalized(path)));
   const invalid = $derived(!!path.trim() && !selected);
   const choose = (p: string) => (path = p);
   const submit = () => {
