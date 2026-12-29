@@ -109,9 +109,7 @@ export function createDocks(app: App): DocksSlice {
     stripDrag = undefined;
     dropAt = undefined;
     const r = d && dockDrop(d, a, dropCtx());
-    if (!r) return;
-    if (r.do === "toFiles") app.paneTab.moveToFiles(r.ref);
-    else if (r.do === "dock") dockSession(r.id, a);
+    if (r?.do === "dock") dockSession(r.id, a);
   };
   const tabDrop = (a: DockArea) => ({
     accepts: (e: { dataTransfer: DataTransfer | null }) => takes(a)(e),

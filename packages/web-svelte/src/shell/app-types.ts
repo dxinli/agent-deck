@@ -191,8 +191,7 @@ export interface PanelsSlice {
 
 export interface PaneTabSlice {
   fileFocus: { ref: string; seq: number } | undefined;
-  showFiles(owner?: string): void; openFileTab(path: string, owner?: string): void; openByPath(path: string): Promise<void>;
-  focusFileTab(path: string, side?: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
+  openByPath(path: string): Promise<void>;
   openFilesystem(side: string): string; openHomeTerminal(side: string): string; openMachineFileTab(side: string, path: string): Promise<string>;
   openDatabases(projectCwd?: string): string;
   readonly databasesTarget: { cwd: string; seq: number } | undefined;

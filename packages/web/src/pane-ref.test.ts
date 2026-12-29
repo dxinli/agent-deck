@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, narrowPaneFor, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
+import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, legacyItemOwner, narrowPaneFor, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -54,17 +54,25 @@ describe("pane refs", () => {
 });
 
 describe("GH-399 file refs", () => {
-  const V = U.replace("0f8e", "1f8e");
-  it("parse and refOf a file ref, POSIX and Windows path; junk rejected", () => {
+  it("session file refs are removed: legacyItemOwner finds the owner Session; standalone file refs still parse", () => {
+    for (const id of [`file:${U}:/p/a.ts`, `file:${U}:C:\\a\\b.ts`, `file:${U}:/p/with space:colon.ts`]) {
+      expect(parseRef(id)).toBeUndefined();
+      expect(isPaneRef(id)).toBe(false);
+      expect(legacyItemOwner(id)).toBe(U);
+      expect(ownerOf(id)).toBe(U);
+      expect(pathOf(id)).toBeUndefined();
+    }
     for (const path of ["/p/a.ts", "C:\\a\\b.ts", "/p/with space:colon.ts"]) {
-      expect(parseRef(`file:${U}:${path}`)).toEqual({ kind: "file", owner: U, path });
-      expect(refOf(parseRef(`file:${U}:${path}`)!)).toBe(`file:${U}:${path}`);
-      expect(fileRef(U, path)).toBe(`file:${U}:${path}`);
-      expect(pathOf(`file:${U}:${path}`)).toBe(path);
+      const id = fileRef(standaloneOwner("local"), path);
+      expect(parseRef(id)).toEqual({ kind: "file", owner: "@local", path });
+      expect(refOf(parseRef(id)!)).toBe(id);
+      expect(pathOf(id)).toBe(path);
+      expect(legacyItemOwner(id)).toBeUndefined();
     }
     for (const id of [`file:${U}`, `file:${U}:`, `file:abc:/p/a.ts`, `file:${U.toUpperCase()}:/p/a.ts`, `files:${U}:/p/a.ts`]) expect(parseRef(id)).toBeUndefined();
     expect(pathOf(`plan:${U}`)).toBeUndefined();
-    expect(ownerOf(`file:${U}:/p/a.ts`)).toBe(U);
+    expect(legacyItemOwner(`plan:${U}`)).toBeUndefined();
+    expect(legacyItemOwner(undefined)).toBeUndefined();
   });
   it("a standalone file tab (GH-1112): the owner is the encoded side, the path may hold colons; no session behind it", () => {
     expect(parseRef("file:@local:C:\a\b.ts")).toEqual({ kind: "file", owner: "@local", path: "C:\a\b.ts" });
@@ -78,16 +86,15 @@ describe("GH-399 file refs", () => {
   });
   it("identity is Side + normalized path; paneTabFor finds the open file tab on the same Side only", () => {
     const cwd = () => "/p";
-    expect(identityOf(`file:${U}:/p/a.ts`, cwd)).toBe(editorKey("local", "/p/a.ts"));
-    expect(identityOf(`file:${V}:/p/a.ts`, cwd)).toBe(editorKey("local", "/p/a.ts"));
-    expect(identityOf(`file:${U}:/p/a.ts`, cwd, () => "wsl:Ubuntu")).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
-    expect(paneTabFor([`file:${U}:/p/a.ts`], "file", V, cwd, "/p/a.ts")).toBe(`file:${U}:/p/a.ts`);
-    expect(paneTabFor([`file:${U}:/p/a.ts`], "file", V, cwd, "/p/b.ts")).toBe(`file:${V}:/p/b.ts`);
+    const wsl = fileRef(standaloneOwner("wsl:Ubuntu"), "/p/a.ts");
+    const local = fileRef(standaloneOwner("local"), "/p/a.ts");
+    expect(identityOf(local, cwd)).toBe(editorKey("local", "/p/a.ts"));
+    expect(identityOf(wsl, cwd)).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
     // The same absolute path on another Side is a different editor tab.
-    expect(identityOf(`file:${U}:/p/a.ts`, cwd, () => "wsl:Ubuntu")).not.toBe(identityOf(`file:${U}:/p/a.ts`, cwd));
-    expect(paneTabFor(["file:@wsl%3AUbuntu:/p/a.ts"], "file", V, cwd, "/p/a.ts", undefined, () => "local")).toBe(`file:${V}:/p/a.ts`);
-    expect(paneTabFor(["file:@wsl%3AUbuntu:/p/a.ts", `file:${U}:/p/a.ts`], "file", V, cwd, "/p/a.ts", undefined, () => "local")).toBe(`file:${U}:/p/a.ts`);
-    expect(identityOf(`file:@wsl%3AUbuntu:/p/a.ts`, cwd)).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
+    expect(identityOf(wsl, cwd)).not.toBe(identityOf(local, cwd));
+    expect(paneTabFor([wsl], "file", standaloneOwner("wsl:Ubuntu"), cwd, "/p/a.ts")).toBe(wsl);
+    expect(paneTabFor([wsl], "file", standaloneOwner("wsl:Ubuntu"), cwd, "/p/b.ts")).toBe(fileRef(standaloneOwner("wsl:Ubuntu"), "/p/b.ts"));
+    expect(paneTabFor([wsl], "file", standaloneOwner("local"), cwd, "/p/a.ts")).toBe(local);
   });
   it("editorKey normalizes the path and keeps the Side encoded; editorKeyParts reverses it", () => {
     expect(editorKey("local", "/p//a.ts")).toBe("file@local:/p/a.ts");
@@ -110,6 +117,7 @@ describe("GH-399 file refs", () => {
   });
   it("narrow screens show file tabs and standalone pages in the session pane", () => {
     expect(narrowPaneFor("session", U, true)).toBe("session");
+    // A legacy session file ref degrades to the session pane (it is no longer a pane ref).
     expect(narrowPaneFor("session", `file:${U}:/p/a.ts`, true)).toBe("session");
     expect(narrowPaneFor("session", `file:@local:/p/a.ts`, true)).toBe("session");
     expect(narrowPaneFor("session", filesystemRef("local"), true)).toBe("session");
@@ -118,43 +126,32 @@ describe("GH-399 file refs", () => {
     expect(narrowPaneFor("files", U, true)).toBe("files");
     expect(narrowPaneFor("graph", U, false)).toBe("files");
   });
-  it("file tabs are items with the label File", () => {
-    expect(isItem(`file:${U}:/p/a.ts`)).toBe(true);
-    expect(isItem(`files:${U}`)).toBe(false);
-    expect(isItem(U)).toBe(false);
-  });
 });
 
-describe("GH-400 artifact refs", () => {
-  it("parse and refOf round trip; a part id with a colon too; uppercase uuid and empty part rejected", () => {
+describe("removed artifact refs (GH-400)", () => {
+  it("artifact refs are no longer pane refs; legacyItemOwner recovers the owner Session", () => {
     for (const part of ["toolu_01X", "a:b:c"]) {
       const ref = `artifact:${U}:${part}`;
-      expect(parseRef(ref)).toEqual({ kind: "artifact", owner: U, part });
-      expect(refOf(parseRef(ref)!)).toBe(ref);
-      expect(artifactRef(U, part)).toBe(ref);
-      expect(partIdOf(ref)).toBe(part);
+      expect(parseRef(ref)).toBeUndefined();
+      expect(isPaneRef(ref)).toBe(false);
+      expect(isStandalone(ref)).toBe(false);
+      expect(legacyItemOwner(ref)).toBe(U);
+      expect(ownerOf(ref)).toBe(U);
     }
-    for (const id of [`artifact:${U}`, `artifact:${U}:`, `artifact:${U.toUpperCase()}:toolu_01X`, `artifact:abc:toolu_01X`]) expect(parseRef(id)).toBeUndefined();
-    expect(partIdOf(`plan:${U}`)).toBeUndefined();
-    expect(ownerOf(`artifact:${U}:toolu_01X`)).toBe(U);
-  });
-  it("an artifact is an item labeled Artifact; its identity is the ref", () => {
-    const ref = `artifact:${U}:toolu_01X`;
-    expect(isItem(ref)).toBe(true);
-    expect(identityOf(ref, () => "/p")).toBe(ref);
-  });
-  it("paneTabFor finds the open artifact tab of the same owner and part", () => {
-    const ref = artifactRef(U, "toolu_01X");
-    expect(paneTabFor([ref], "artifact", U, () => "/p", undefined, "toolu_01X")).toBe(ref);
-    expect(paneTabFor([ref], "artifact", U, () => "/p", undefined, "toolu_02")).toBe(artifactRef(U, "toolu_02"));
+    for (const id of [`artifact:${U}`, `artifact:${U}:`, `artifact:${U.toUpperCase()}:toolu_01X`, `artifact:abc:toolu_01X`]) {
+      expect(parseRef(id)).toBeUndefined();
+      expect(legacyItemOwner(id)).toBeUndefined();
+    }
+    expect(legacyItemOwner(`plan:${U}`)).toBeUndefined();
   });
 });
 
 describe("GH-176 artifacts kind", () => {
-  it("parseRef/refOf round-trip artifacts:<uuid>; it is a kind, not an item", () => {
+  it("parseRef/refOf round-trip artifacts:<uuid>; it is a fixed pane kind, not a removed item", () => {
     expect(parseRef(`artifacts:${U}`)).toEqual({ kind: "artifacts", owner: U });
     expect(refOf({ kind: "artifacts", owner: U })).toBe(`artifacts:${U}`);
-    expect(isItem(`artifacts:${U}`)).toBe(false);
+    expect(isPaneRef(`artifacts:${U}`)).toBe(true);
+    expect(legacyItemOwner(`artifacts:${U}`)).toBeUndefined();
     expect(parseRef(`artifacts:${U}x`)).toBeUndefined();
     expect(paneTabTitle("artifacts", "Fix")).toBe("Artifacts · Fix");
   });

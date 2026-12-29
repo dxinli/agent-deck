@@ -1,6 +1,6 @@
 // Shared editor tab state: the Files tab and the file dialog are two views of one store, so open tabs, unsaved
 // drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
-// Reuse: #399 (a file as a main-area tab) renders one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
+// Reuse: GH-1112 standalone / machine file tabs render one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type FsWriteResult, type MachineReadResult } from "@agent-deck/protocol";
@@ -45,7 +45,7 @@ export type OpenOptions = {
   focusEditor?: boolean;
   /** A file outside the session folder: the file dialog lists it, the Files tab does not. */
   outside?: boolean;
-  /** A file tab (GH-399): the new tab is an item, pinned, and does not take Files' preview slot. */
+  /** A standalone / machine file tab (GH-1112): the new tab is an item, pinned, and does not take Files' preview slot. */
   item?: boolean;
   /** A file granted read-only outside the allowed folders (GH-1112): the editor is read-only and nothing saves. */
   readOnly?: boolean;
@@ -400,7 +400,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     prune();
   }
 
-  /** Drops tabs the caller already confirmed (a file tab closed, GH-399). */
+  /** Drops tabs the caller already confirmed (a standalone / machine file tab closed). */
   function discard(keys: string[]) {
     setTabs((ts) => Object.fromEntries(Object.entries(ts).filter(([k]) => !keys.includes(k))));
     prune();
@@ -417,7 +417,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     save,
     close,
     discard,
-    /** GH-399 Open in tab: the file leaves Files for its own tab, keeping draft and parked editor state; Files shows its next tab. */
+    /** A standalone / machine file tab: the file leaves Files for its own tab, keeping draft and parked editor state; Files shows its next tab. */
     toItem(key: string) {
       set((s) => {
         const t = s.tabs[key];
@@ -427,7 +427,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
         return { ...s, tabs, activePath: next };
       });
     },
-    /** Move to Files: the tab is a Files tab again and the active one. */
+    /** Hands an item tab back to Files (its standalone tab left the strip): it is a Files tab again and the active one. */
     toFiles(key: string) {
       set((s) => {
         const t = s.tabs[key];
@@ -448,7 +448,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     },
     setActive: (key: string) => set((s) => (s.activePath === key ? s : { ...s, activePath: key })),
     pin: (key: string) => update(key, pin),
-    /** GH-1020: the HTML view of a file tab: the rendered page, or the source (the default, not stored). Machine tabs stay on source. */
+    /** GH-1020: the HTML view of a Files editor tab: the rendered page, or the source (the default, not stored). Machine tabs stay on source. */
     setHtmlView: (key: string, v: "preview" | "source") =>
       update(key, (t) => (t.transport === "machine" ? t : (({ htmlView: _, ...rest }) => (v === "preview" ? { ...rest, htmlView: "preview" as const } : rest))(t))),
     nudge: () => set((s) => ({ ...s, gitNudge: s.gitNudge + 1 })),

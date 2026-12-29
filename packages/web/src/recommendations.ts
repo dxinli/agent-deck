@@ -3,7 +3,7 @@ import { DIFF_MODES, type DiffMode } from "./diff-mode.ts";
 import { t } from "./i18n.ts";
 import type { AutoClose } from "./tab-cleanup.ts";
 
-export type RuleId = "jira" | "cleanupTabs" | "autoClose" | "diffMode" | "searchSessions" | "artifactsPane" | "contextBreakdown" | "quickCompact" | "runInTerminal" | "push" | "keepAwake" | "middleClick" | "phoneSwipe"
+export type RuleId = "jira" | "cleanupTabs" | "autoClose" | "diffMode" | "searchSessions" | "contextBreakdown" | "quickCompact" | "runInTerminal" | "push" | "keepAwake" | "phoneSwipe"
   | "commitInChanges" | "sendSelection" | "findInFiles" | "localHistory" | "defaultMode" | "switchAccount" | "openInFileManager" | "expandChip" | "filePaste";
 type Facts = {
   jira: { ready: boolean };
@@ -11,14 +11,12 @@ type Facts = {
   autoClose: { autoClose: AutoClose; n: number };
   diffMode: { mode: DiffMode; def: DiffMode; streak: number };
   searchSessions: { far: boolean; empty: boolean };
-  artifactsPane: { artifacts: number; paneSeen: boolean };
   contextBreakdown: { visible: boolean; percent: number };
   // GH-1015: `supported` = the session's Engine can Quick compact and the session has a transcript; `running` = a Quick compact of it runs.
   quickCompact: { visible: boolean; percent: number; supported: boolean; running: boolean; /** The session's sidebar row is rendered and visible (Show me opens its menu); a collapsed sidebar or a phone layout has none. */ row: boolean };
   runInTerminal: { canRun: boolean; n: number };
   push: { needed: boolean; pushOn: boolean; supported: boolean; secure: boolean; permission: NotificationPermission; local: boolean; desktopOn: boolean };
   keepAwake: { slept: boolean; supported: boolean; on: boolean };
-  middleClick: { fine: boolean; n: number };
   phoneSwipe: { phone: boolean; n: number };
   // GH-722: 1.3.0 features.
   commitInChanges: { n: number; dirty: boolean };
@@ -50,13 +48,11 @@ export const RULES: { [K in RuleId]: Rule<K> } = {
   autoClose: { id: "autoClose", trigger: "App: a cleanup closed tabs", surface: "toast", button: "turnOn", stack: true, when: (f) => f.autoClose === "off" && f.n >= 2, text: () => t("rec.autoClose") },
   diffMode: { id: "diffMode", trigger: "changes-panel: diff mode picked", surface: "toast", button: "turnOn", when: (f) => f.mode !== f.def && f.streak >= 3, text: (f) => t("rec.diffMode", { mode: DIFF_MODES.find((m) => m.value === f.mode)?.label ?? f.mode }) },
   searchSessions: { id: "searchSessions", trigger: "sidebar: the session list stopped scrolling", surface: "toast", button: "showMe", when: (f) => f.far && f.empty, text: () => t("rec.searchSessions") },
-  artifactsPane: { id: "artifactsPane", trigger: "App: an artifact tab opened", surface: "toast", button: "showMe", when: (f) => f.artifacts >= 3 && !f.paneSeen, text: () => t("rec.artifactsPane") },
   contextBreakdown: { id: "contextBreakdown", trigger: "App: the context usage after a turn arrives", surface: "toast", button: "showMe", when: (f) => f.visible && f.percent > 50, text: () => t("rec.contextBreakdown") },
   quickCompact: { id: "quickCompact", trigger: "App: context usage after a turn", surface: "toast", button: "showMe", when: (f) => f.visible && f.percent > 70 && f.supported && f.row && !f.running, text: () => t("rec.quickCompact") },
   runInTerminal: { id: "runInTerminal", trigger: "shell fence: Copy", surface: "toast", button: "showMe", when: (f) => f.canRun && f.n >= 2, text: () => t("rec.runInTerminal") },
   push: { id: "push", trigger: "App: the page became visible, or shortly after a reconnect that followed a hidden page", surface: "toast", button: "turnOn", when: (f) => f.needed && !f.pushOn && f.supported && f.secure && f.permission !== "denied" && !(f.local && f.desktopOn), text: () => t("rec.push") },
   keepAwake: { id: "keepAwake", trigger: "App: the page became visible or reconnected", surface: "toast", button: "turnOn", when: (f) => f.slept && f.supported && !f.on, text: () => t("rec.keepAwake") },
-  middleClick: { id: "middleClick", trigger: "files: Open in tab", surface: "toast", button: "none", when: (f) => f.fine && f.n >= 2, text: () => t("rec.middleClick") },
   phoneSwipe: { id: "phoneSwipe", trigger: "tabs-bar: a neighbour tab picked", surface: "toast", button: "none", when: (f) => f.phone && f.n >= 3, text: () => t("rec.phoneSwipe") },
   // GH-722
   commitInChanges: { id: "commitInChanges", trigger: "prompt box: a bash line starts with git commit or git add", surface: "toast", button: "showMe", when: (f) => f.dirty && f.n >= 2, text: () => t("rec.commitInChanges") },
@@ -207,8 +203,6 @@ export function offerAfterTurn(q: Facts["quickCompact"], quickRun: () => void, b
 
 /** Copy on a shell fence (every copy counts `shellCopy`); `showMe` rings the fence's Run in terminal button. */
 export const tipRunInTerminal = (canRun: boolean, showMe: () => void) => offer("runInTerminal", { canRun, n: count("shellCopy") }, showMe);
-
-export const tipMiddleClick = () => offer("middleClick", { fine: window.matchMedia?.("(pointer: fine)").matches ?? false, n: count("openInTab") });
 
 /** Copy path used (every site counts it); `showMe` is given only where the menu can reopen, and `canOpen` is false for a path the browser's machine cannot open. */
 export const tipOpenInFileManager = (canOpen: boolean, showMe: () => void) => {

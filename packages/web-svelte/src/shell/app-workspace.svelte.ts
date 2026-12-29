@@ -4,7 +4,7 @@ import { untrack } from "svelte";
 import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { editorKey, isFixedPaneRef, isStandalone, kindOf, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
+import { editorKey, isFixedPaneRef, isStandalone, kindOf, legacyItemOwner, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
@@ -65,7 +65,7 @@ export function createWs(app: App): WsSlice {
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
   const existsTab = (id: string) => {
     if (id === NEW_TAB) return true;
-    if (isFixedPaneRef(id)) return false;
+    if (isFixedPaneRef(id) || legacyItemOwner(id)) return false;
     if (isStandalone(id)) {
       // A standalone page or file tab belongs to one Side: it closes only when that Side leaves the configuration (an
       // unavailable, restarting or not-yet-listed Side keeps its tab). The list must be known first.
@@ -76,15 +76,8 @@ export function createWs(app: App): WsSlice {
     return app.conn.list.some((s) => s.id === ownerOf(id));
   };
 
-  /** The Side of a tab: standalone refs carry theirs; a Session file tab takes its owner Session's Side. */
-  const sideOfTab = (id: string): string | undefined => {
-    const own = sideOfRef(id);
-    if (own !== undefined) return own;
-    const r = parseRef(id);
-    if (r?.kind !== "file") return undefined;
-    const cwd = sessionOf(r.owner)?.cwd;
-    return cwd ? app.conn.sideOf.sideOf(cwd) : undefined;
-  };
+  /** The Side of a standalone tab (file, Filesystem, HOME Terminal); undefined for Session-owned refs. */
+  const sideOfTab = (id: string): string | undefined => sideOfRef(id);
   /** The editor key of a file ref: its Side and path. */
   const editorKeyOfTab = (id: string): string | undefined => {
     const r = parseRef(id);

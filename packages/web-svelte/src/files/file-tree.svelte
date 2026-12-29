@@ -13,7 +13,7 @@
   import { cn } from "@web/lib/utils";
   import { canOpenSide, externalEntries, externalHow, isExternalId, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, isWinPath, joinPath, relPath } from "@web/paths.ts";
-  import { count, offer, tipMiddleClick, tipOpenInFileManager } from "@web/recommendations.ts";
+  import { count, offer, tipOpenInFileManager } from "@web/recommendations.ts";
   import { reopenMenu } from "@web/rec-highlight.ts";
   import { setRepoChoice, type RepoList } from "@web/repo-choice.ts";
   import { ITEM, POPUP } from "@web/session-action.ts";
@@ -57,8 +57,6 @@
     onCopy?: (text: string, what: string) => void;
     /** Open in file dialog (hidden when unset). */
     onViewer?: (path: string) => void;
-    /** Open in tab (GH-399; hidden when unset): the file as a main-area tab. Middle click on a file row does the same. */
-    onOpenTab?: (path: string) => void;
     /** Show changes (a file with a git mark). */
     onShowChanges?: (path: string) => void;
     /** GH-722: Show me of the Find in files recommendation. */
@@ -97,7 +95,6 @@
     onOpen,
     onCopy,
     onViewer,
-    onOpenTab,
     onShowChanges,
     onFindInFiles,
     repos,
@@ -113,7 +110,7 @@
   }: Props = $props();
 
   /** Commands that move focus themselves (an input, a dialog, the editor): the menu does not return it to the row. */
-  const MOVES_FOCUS = new Set<TreeCommand>(["open", "openTab", "viewer", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
+  const MOVES_FOCUS = new Set<TreeCommand>(["open", "viewer", "changes", "repoChanges", "repoGraph", "mention", "rename", "duplicate", "delete", "newFile", "newFolder"]);
 
   let model = $state.raw<TreeModel>({ dirs: {}, expanded: new Set() });
   let query = $state("");
@@ -673,8 +670,6 @@
         return void startNew(path, true);
       case "open":
         return onOpen(path, { pinned: true, focusEditor: true });
-      case "openTab":
-        return (onOpenTab?.(path), tipMiddleClick());
       case "viewer":
         return onViewer?.(path);
       case "changes": {
@@ -770,7 +765,7 @@
 
   const clear = () => ((query = ""), (found = undefined));
   const coarse = "max-md:h-11 pointer-coarse:h-11";
-  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!onOpenTab, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!external.remoteBrowser }) : [], !canOpenSide(side)));
+  const sections = $derived(treeMenuSections(menuTarget, MAC, !!onViewer, !!onShowGraph, !!clip, external ? externalEntries({ isDir: menuTarget.kind !== "file", editors: external.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!external.remoteBrowser }) : [], !canOpenSide(side)));
   const chain = <E extends Event>(ours: (e: E) => void, theirs: unknown) => (e: E) => {
     ours(e);
     if (!e.defaultPrevented && typeof theirs === "function") theirs(e);
@@ -914,8 +909,6 @@
                 onfocus={() => (focused = entry.path)}
                 onclick={(e) => !selectClick(e, entry.path) && (entry.isDir ? toggle(entry) : onOpen(entry.path, {}))}
                 ondblclick={() => !entry.isDir && onOpen(entry.path, { pinned: true })}
-                onmousedown={(e) => e.button === 1 && !entry.isDir && onOpenTab && e.preventDefault()}
-                onauxclick={(e) => e.button === 1 && !entry.isDir && onOpenTab && (e.preventDefault(), onOpenTab(entry.path))}
               >
                 {#if entry.isDir}
                   <ChevronRightIcon class={`size-3.5 shrink-0 text-faint transition-transform motion-reduce:transition-none ${r.expanded ? "rotate-90" : ""}`} aria-hidden="true" />

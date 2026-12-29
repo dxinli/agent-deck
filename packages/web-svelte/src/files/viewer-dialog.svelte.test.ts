@@ -40,7 +40,7 @@ it("Close calls onClose", async () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("a diff target offers Open in Files tab, and Open in tab only with the handler", async () => {
+it("a diff target offers Open in Files tab and no Open in tab", async () => {
   const target = { kind: "diff", call: { type: "tool_call", id: "t1", toolUseId: "t1", tool: "Edit", input: { file_path: "/w/b.ts", old_string: "a", new_string: "b" }, status: "done" } };
   const onOpenInEditor = vi.fn();
   await open({ target, onOpenInEditor });

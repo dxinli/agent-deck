@@ -1,7 +1,7 @@
 // Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { isFixedPaneRef, isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
+import { isFixedPaneRef, isStandalone, legacyItemOwner, ownerOf, parseRef } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -55,9 +55,9 @@ export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: strin
   return listLoaded && tabs.every((id) => id === NEW_TAB || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
 }
 
-/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes never open as tabs. */
+/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes and removed item tabs never open as tabs. */
 export function insertPaneTab(tabs: string[], ref: string) {
-  if (isFixedPaneRef(ref) || tabs.includes(ref)) return tabs;
+  if (isFixedPaneRef(ref) || legacyItemOwner(ref) || tabs.includes(ref)) return tabs;
   const at = tabs.indexOf(ownerOf(ref));
   if (at < 0) return [...tabs, ref];
   const next = [...tabs];
@@ -71,8 +71,8 @@ export function replaceTab(tabs: string[], old: string, id: string) {
   return tabs.includes(id) ? tabs.filter((t) => t !== old) : tabs.map((t, i) => (i === at ? id : t));
 }
 
-/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */
-export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && !known.has(ownerOf(id)));
+/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart; removed Session file / artifact refs are always stale. */
+export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && (legacyItemOwner(id) !== undefined || !known.has(ownerOf(id))));
 
 /** Project avatar color (OpenCode project-avatar-v2 palette). */
 export const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"] as const;
@@ -110,10 +110,12 @@ const safeDecode = (s: string) => {
     return "";
   }
 };
-/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Legacy fixed panel pane hashes fall back to their owner Session. */
+/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Legacy fixed panel pane and removed Session file / artifact hashes fall back to their owner Session. */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   const raw = safeDecode(hash.slice(1));
+  const legacy = legacyItemOwner(raw);
+  if (legacy) return legacy;
   const ref = parseRef(raw);
   if (ref && isFixedPaneRef(raw)) return ref.owner || undefined;
   return ref && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
@@ -139,8 +141,9 @@ const KEY = "agent-deck.tabs";
 export function loadTabs(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    // Old main-area Pane tabs (built-in or addon pane) are dropped: those panes live in their fixed panels now.
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t)))] : [];
+    // Old main-area Pane tabs (built-in or addon pane) and removed Session file / artifact tabs are dropped: fixed panes live in
+    // their panels and Session files open in the Files pane.
+    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t) && !legacyItemOwner(t)))] : [];
   } catch {
     return [];
   }

@@ -1,32 +1,23 @@
 // Tab context menu above the session items (GH-359): data, so more sections (Split, GH-356) slot in. Only Session tabs offer Split view.
 import { t } from "./i18n.ts";
-import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 
-export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "moveToFiles" | "moveToArtifacts" | "copyPath" | "copyRel" | "revealInFiles" | ExternalId;
+export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "copyPath";
 export type TabMenuEntry = { id: "moveLeft" | "moveRight" | "close" | TabCommand; label: string; title?: string; disabled?: boolean; testId: string };
 
 const entry = (id: TabMenuEntry["id"], label: string, disabled = false, title?: string): TabMenuEntry => ({ id, label, disabled, testId: `tab-menu-${id}`, ...(title && { title }) });
 
 /** Sections of the tab context menu, a separator between sections: move, close, copy and reveal, then split for Session tabs. The New session tab (`session` false) has the first two only. */
-export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): move to a dock, go to its session; no copy, reveal or split. */ pane?: { label: string; /** An item tab, no dock: a file (GH-399: Move to Files, copy paths, Reveal in Files) or an artifact (GH-400: none of those). */ item?: "file" | "artifact"; /** GH-1112: a file tab opened by path: no session to go to, no Files to move to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. Only Session tabs read it. */ split?: { can: boolean }; /** GH-612: open-in-app section of a file tab (open-external-menu.ts). */ external?: ExternalEntry[] }): TabMenuEntry[][] {
+export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): go to its session; no move-to-panel or split. */ pane?: { label: string; /** A standalone file tab: copy its path (Session file tabs no longer exist). */ item?: "file"; /** GH-1112: a file tab opened by path: no session to go to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. Only Session tabs read it. */ split?: { can: boolean } }): TabMenuEntry[][] {
   const sections = [
     [entry("moveLeft", t("app.tabMenu.moveLeft"), s.first), entry("moveRight", t("app.tabMenu.moveRight"), s.last)],
     [entry("close", t("app.tabMenu.close")), entry("closeOthers", t("app.tabMenu.closeOthers"), !s.canOthers), entry("closeRight", t("app.tabMenu.closeRight"), !s.canRight), entry("closeAll", t("app.tabMenu.closeAll"), !s.canAll), entry("reopen", t("app.tabMenu.reopen"), !s.canReopen)],
   ];
   if (!s.session) return sections;
   if (s.pane) {
-    // A standalone page (ADR 0015) has no dock home; a standalone file only copies its path. Panes have fixed panels and never move or split.
-    const paneSection: TabMenuEntry[] =
-      s.pane.item === "artifact"
-        ? [entry("moveToArtifacts", t("app.tabMenu.moveToArtifacts"))]
-        : s.pane.item === "file"
-          ? s.pane.standalone
-            ? [entry("copyPath", t("app.tabMenu.copyPath"))]
-            : [entry("moveToFiles", t("app.tabMenu.moveToFiles")), entry("copyPath", t("app.tabMenu.copyPath")), entry("copyRel", t("app.tabMenu.copyRel")), entry("revealInFiles", t("app.tabMenu.revealInFiles"))]
-          : [];
-    const external = s.pane.item === "file" && s.external?.length ? [s.external.map((x) => entry(x.id, x.label, x.disabled, x.title))] : [];
+    // A standalone page (ADR 0015) has no dock home; a file tab only copies its path. Panes have fixed panels and never move or split.
+    const paneSection: TabMenuEntry[] = s.pane.item === "file" ? [entry("copyPath", t("app.tabMenu.copyPath"))] : [];
     const goToSession = s.pane.standalone ? [] : [[entry("goToSession", t("app.tabMenu.goToSession"))]];
-    return [...sections, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession];
+    return [...sections, ...(paneSection.length ? [paneSection] : []), ...goToSession];
   }
   const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can)]] : [];
   const dock = s.dock ? [[entry("moveSide", t("app.tabMenu.moveSide")), entry("moveBottom", t("app.tabMenu.moveBottom"))]] : [];

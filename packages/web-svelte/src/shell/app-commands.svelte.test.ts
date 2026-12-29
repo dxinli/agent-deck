@@ -41,13 +41,27 @@ describe("commands", () => {
     expect(document.querySelector('[data-testid="palette"]')).not.toBeNull();
   });
 
-  it("the command palette has no tab grouping or pin commands", async () => {
+  it("the command palette has no tab grouping or pin commands, and no Open in tab for a Files file", async () => {
+    replies["fs.list"] = { entries: [{ name: "a.ts", path: "/p/demo/a.ts", isDir: false }] };
+    replies["fs.read"] = { content: "x", mtime: 1 };
+    await import("@/files/files-panel.svelte");
+    page.unmount();
+    page = renderApp();
+    await settle();
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLElement>('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="editor-tab"]')).not.toBeNull(), { timeout: 5000 });
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
     expect(ids.length).toBeGreaterThan(0);
-    for (const gone of ["tab.pin", "tab.closeGroup"]) expect(ids).not.toContain(gone);
-    expect(document.querySelector('[data-testid="palette"]')!.textContent).not.toContain("Pin tab");
-    expect(document.querySelector('[data-testid="palette"]')!.textContent).not.toContain("Close tab group");
+    for (const gone of ["tab.pin", "tab.closeGroup", "file.openInTab"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    expect(text).not.toContain("Pin tab");
+    expect(text).not.toContain("Close tab group");
+    expect(text).not.toContain("Open in tab");
   });
 
   it("the command palette has no reset-layout, flip-side or pane-move commands", async () => {

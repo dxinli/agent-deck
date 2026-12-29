@@ -45,7 +45,7 @@ const click = (sel: string | HTMLElement) => act(async () => ((typeof sel === "s
 const dlg = () => q("[data-testid=file-dialog]");
 
 /** The Files tab and the file dialog on one store, as App wires them. */
-type HarnessProps = { client: ReturnType<typeof fakeClient>; store: ReturnType<typeof createEditorStore>; onSend?: (m: string) => void; onOpenInFiles?: () => void; onOpenTab?: (path: string) => void; startOpen?: boolean };
+type HarnessProps = { client: ReturnType<typeof fakeClient>; store: ReturnType<typeof createEditorStore>; onSend?: (m: string) => void; onOpenInFiles?: () => void; startOpen?: boolean };
 const Harness = (p: HarnessProps) => hx(Host, p);
 const side = () => q("[data-testid=side]")!;
 const tabTexts = (within: ParentNode) => qa("[data-testid=editor-tab] > button:first-child", within).map((t) => collapse(t.textContent));
@@ -160,7 +160,7 @@ it("on touch Pop out leaves the editor unfocused (the soft keyboard stays closed
   root.render(null); await settle();
   pointer(true);
   try {
-    // A Read card or file link: the dialog opens with no Pop out button as its opener.
+    // A Read card: the dialog opens with no Pop out button as its opener.
     const other = await setup({ startOpen: true });
     await openTab(other.store, "/p/b.ts");
     await flush();
@@ -310,42 +310,4 @@ it("the restored editor scrolls its cursor into view", async () => {
   const effects = spy.mock.calls.flatMap((c) => ((c[0] as { effects?: unknown })?.effects ? [(c[0] as { effects: unknown }).effects].flat() : [])) as { value?: { range?: { head: number } } }[];
   spy.mockRestore();
   expect(effects.some((e) => e.value?.range?.head === head)).toBe(true);
-});
-
-it("GH-399 the dialog's Open in tab shows for a file inside cwd, next to Open in editor, and calls onOpenTab", async () => {
-  const onOpenTab = vi.fn();
-  const { store } = await setup({ onOpenTab });
-  await openTab(store, "/p/a.ts");
-  await openTab(store, "/o/out.ts", { outside: true });
-  await click("[data-testid=files-popout]");
-  await flush();
-  await click(tabButton(dlg()!, 1));
-  expect(q("[data-testid=open-in-tab]", dlg()!)).toBeNull();
-  await click(tabButton(dlg()!, 0));
-  await click("[data-testid=open-in-tab]");
-  expect(onOpenTab).toHaveBeenCalledWith("/p/a.ts");
-  await new Promise((r) => setTimeout(r, 300)); await settle(); // bits-ui keeps a closing dialog until its exit animation ends
-  expect(dlg()).toBeNull();
-});
-
-// Svelte bug: the caller's synchronous focus move (target.focus() inside onOpenTab) is pulled back into the dialog by bits-ui's focus trap, which is still active while the dialog closes; focus ends on body.
-it.skip("GH-504 Open in tab leaves the focus where the caller put it: the dialog does not restore the opener", async () => {
-  const opener = document.createElement("button");
-  const target = document.createElement("button");
-  document.body.append(opener, target);
-  const client = fakeClient();
-  const store = createEditorStore(() => client);
-  await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  const Wrapper = () => {
-    let open = $state(true); const setOpen = (next: boolean) => (open = next);
-    return hx(FileDialog, { get open() { return open; }, opener: opener, client: client, status: "connected", cwd: "/p", store: store, get onClose() { return () => setOpen(false); }, onSend: () => {}, onOpenInFiles: () => {}, get onOpenTab() { return () => (setOpen(false), target.focus()); } });
-  };
-  root.render(Wrapper()); await settle();
-  await flush();
-  await click("[data-testid=open-in-tab]");
-  await new Promise((r) => setTimeout(r, 100));
-  expect(dlg()).toBeNull();
-  expect(document.activeElement).toBe(target);
-  opener.remove();
-  target.remove();
 });

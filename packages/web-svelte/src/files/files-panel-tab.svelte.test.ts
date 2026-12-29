@@ -1,7 +1,7 @@
 // @module-tag user-visible
 // Ported from packages/web/src/files-panel-tab.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// GH-399: a file as a main-area tab, its entry points in the Files panel, and the FileTab body.
-import { act, collapse, createRoot, settle } from "@/lib/test-root.svelte.ts";
+// GH-399/160: Session files stay in the Files panel; the remaining FileTab serves standalone/machine file tabs.
+import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
@@ -48,76 +48,65 @@ it("an item tab is not an editor tab of Files, in the panel or the dialog; Files
   }
 });
 
-it("the header's Open in tab calls onOpenTab with the shown file; without the prop there is no button", async () => {
+it("the panel header has no Open in tab button and opening a file keeps it in Files", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  const onOpenTab = vi.fn();
-  const draw = (tab?: (p: string) => void) => act(async () => root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onOpenTab: tab, onSend: () => {}, showTree: true, onToggleTree: () => {} }));
-  await draw();
+  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
   expect(q(el, "open-in-tab")).toBeNull();
-  await draw(onOpenTab);
-  q(el, "open-in-tab")!.click(); await settle();
-  expect(onOpenTab).toHaveBeenCalledWith("/p/a.ts");
+  expect([...el.querySelectorAll("[data-testid=editor-tab]")].map((t) => t.getAttribute("title"))).toEqual(["/p/a.ts"]);
 });
 
-it("the editor tab's context menu: Open in tab, Close, Copy path, Copy relative path; a middle click still closes", async () => {
+it("the editor tab's context menu: Close, Copy path, Copy relative path; no Open in tab; a middle click still closes", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  const onOpenTab = vi.fn();
   const onCopy = vi.fn();
-  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onOpenTab: onOpenTab, onCopy: onCopy, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
+  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onCopy: onCopy, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
   const open = async () => {
     const tab = q(el, "editor-tab")!;
     tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();
     return [...document.querySelectorAll<HTMLElement>('[data-testid="editor-tab-menu"] [role=menuitem]')];
   };
   const items = await open();
-  expect(items.map((i) => i.textContent)).toEqual(["Open in tab", "Close", "Copy path", "Copy relative path"]);
-  items[2]!.click(); await settle();
+  expect(items.map((i) => i.textContent)).toEqual(["Close", "Copy path", "Copy relative path"]);
+  items[1]!.click(); await settle();
   expect(onCopy).toHaveBeenCalledWith("/p/a.ts", "path");
   const again = await open();
-  again[3]!.click(); await settle();
+  again[2]!.click(); await settle();
   expect(onCopy).toHaveBeenLastCalledWith("a.ts", "relative path");
-  const third = await open();
-  third[0]!.click(); await settle();
-  expect(onOpenTab).toHaveBeenCalledWith("/p/a.ts");
+  expect(document.querySelector('[data-testid="editor-tab-menu-openTab"]')).toBeNull();
   el.querySelector<HTMLElement>("[data-testid=editor-tab] button")!.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 })); await settle();
   expect(q(el, "editor-tab")).toBeNull();
 });
 
-it("the tree's file menu has Open in tab and a middle click on a file row opens a tab", async () => {
+it("the tree's file menu has no Open in tab and a middle click on a file row creates no tab", async () => {
   const { client, store, el } = setup();
-  const onOpenTab = vi.fn();
-  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onOpenTab: onOpenTab, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
+  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
   const row = () => el.querySelector<HTMLElement>('[data-testid="tree-entry"][data-path="/p/a.ts"]')!;
   row().dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 })); await settle();
-  expect(onOpenTab).toHaveBeenCalledWith("/p/a.ts");
+  expect(store.get().tabs).toEqual({});
   row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })); await settle();
-  const item = document.querySelector<HTMLElement>('[data-testid="tree-menu-openTab"]')!;
-  expect(collapse(item.textContent)).toBe("Open in tab");
-  item.click(); await settle();
-  expect(onOpenTab).toHaveBeenCalledTimes(2);
+  const ids = [...document.querySelectorAll<HTMLElement>('[data-testid^="tree-menu-"]')].map((i) => i.dataset.testid);
+  expect(ids).toContain("tree-menu-open");
+  expect(ids).not.toContain("tree-menu-openTab");
 });
 
-it("opening a path that is a file tab already calls onItem and adds no Files tab", async () => {
+it("opening a path that is a store item tab brings it into Files as one editor tab", async () => {
   const { client, store, el } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false, item: true });
-  const onItem = vi.fn();
-  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, onItem: onItem, openPath: "/p/a.ts", onOpened: () => {}, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
-  expect(onItem).toHaveBeenCalledWith("/p/a.ts");
-  expect(el.querySelectorAll("[data-testid=editor-tab]")).toHaveLength(0);
+  root!.render(FilesPanel, { client: client, status: "connected", cwd: "/p", editors: store, openPath: "/p/a.ts", onOpened: () => {}, onSend: () => {}, showTree: true, onToggleTree: () => {} }); await settle();
+  expect(store.get().tabs[k("/p/a.ts")]!.item).toBeUndefined();
+  expect(el.querySelectorAll("[data-testid=editor-tab]")).toHaveLength(1);
+  expect(q(el, "editor-tab")!.getAttribute("title")).toBe("/p/a.ts");
 });
 
-it("FileTab reads the file when the store has none (reload), shows its editor and Move to Files", async () => {
+it("FileTab reads the file when the store has none (reload), shows its editor and no Move to Files", async () => {
   const { client, store, el, request } = setup();
-  const onMoveToFiles = vi.fn();
-  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: onMoveToFiles, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   expect(request).toHaveBeenCalledWith({ type: "fs.read", path: "/p/a.ts" });
   expect(store.get().tabs[k("/p/a.ts")]).toMatchObject({ item: true });
   expect(store.get().tabs[k("/p/a.ts")]!.preview).toBeUndefined();
   expect(q(el, "code-editor")).not.toBeNull();
-  q(el, "file-tab-to-files")!.click(); await settle();
-  expect(onMoveToFiles).toHaveBeenCalledWith("/p/a.ts");
+  expect(q(el, "file-tab-to-files")).toBeNull();
 });
 
 it("FileTab of a loaded tab does not read again; a new focusKey calls onFocusTab without a fine pointer", async () => {
@@ -125,7 +114,7 @@ it("FileTab of a loaded tab does not read again; a new focusKey calls onFocusTab
   await store.open("/p/a.ts", { cwd: "/p", item: true });
   request.mockClear();
   const onFocusTab = vi.fn();
-  const draw = (focusKey: number) => act(async () => root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", focusKey: focusKey, onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: onFocusTab }));
+  const draw = (focusKey: number) => act(async () => root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", focusKey: focusKey, onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: onFocusTab }));
   await draw(0);
   expect(request).not.toHaveBeenCalled();
   expect(onFocusTab).not.toHaveBeenCalled();
@@ -140,7 +129,7 @@ it("a file that cannot be read shows the read error in its FileTab instead of an
   });
   const c2 = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
   const s2 = createEditorStore(() => c2);
-  root!.render(FileTab, { store: s2, client: c2, path: "/p/gone.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: s2, client: c2, path: "/p/gone.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   expect(q(el, "file-tab-loading")!.textContent).toBe("No such file");
   expect(s2.get().tabs[k("/p/gone.ts")]).toBeUndefined();
 });
@@ -155,17 +144,17 @@ it("revealPath reveals once and tells the app (onRevealed) so a later mount does
   expect(onRevealed).toHaveBeenCalledTimes(1);
 });
 
-it("a FileTab whose store tab is a Files tab again (Reopen after Move to Files) makes it an item", async () => {
+it("a FileTab whose store tab is a Files tab again makes it an item", async () => {
   const { client, store } = setup();
   await store.open("/p/a.ts", { cwd: "/p", preview: false });
-  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   expect(store.get().tabs[k("/p/a.ts")]!.item).toBe(true);
 });
 
 it("a file tab restored with a saved draft shows the draft, dirty, and does not re-read it clean (GH-366)", async () => {
   const { client, el, request } = setup();
   const store = createEditorStore(() => client, { load: () => ({ tabs: [{ path: "/p/a.ts", side: "local", item: true }], recent: [], drafts: { [k("/p/a.ts")]: { draft: "mine", mtime: 1 } } }), write: () => {} });
-  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   expect(store.get().tabs[k("/p/a.ts")]).toMatchObject({ disk: "a", draft: "mine", item: true });
   expect(el.textContent).toContain("mine");
   expect(request.mock.calls.filter(([m]) => m.type === "fs.read")).toHaveLength(1);
@@ -187,7 +176,7 @@ it("GH-504 a new focusKey keeps claiming the editor focus until focus sticks and
   // The modal's focus trap pulls the focus away once, then the modal unmounts.
   setTimeout(() => (document.activeElement as HTMLElement | null)?.blur(), 60);
   setTimeout(() => modal.remove(), 120);
-  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", focusKey: 1, onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/p/a.ts", cwd: "/p", focusKey: 1, onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   await ((await new Promise((r) => setTimeout(r, 300)))); await settle();
   expect(document.activeElement).toBe(el.querySelector(".cm-content"));
   spy.mockRestore();
@@ -195,7 +184,7 @@ it("GH-504 a new focusKey keeps claiming the editor focus until focus sticks and
 
 it("an HTML file tab has Source and Preview (Source by default); only .html/.htm; the choice is per tab (GH-1020)", async () => {
   const { client, store, el, request } = setup();
-  const draw = (path: string) => act(async () => root!.render(FileTab, { store: store, client: client, path: path, cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }));
+  const draw = (path: string) => act(async () => root!.render(FileTab, { store: store, client: client, path: path, cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }));
   const pressed = (id: string) => q(el, id)!.getAttribute("aria-pressed");
   for (const p of ["/p/a.ts", "/p/a.html", "/p/b.htm"]) await store.open(p, { cwd: "/p", preview: false, item: true });
   await draw("/p/a.ts");
@@ -222,7 +211,7 @@ it("the HTML preview shows the saved file: an unsaved edit is said so (GH-1020)"
   const { client, store, el } = setup();
   await store.open("/p/a.html", { cwd: "/p", preview: false, item: true });
   store.setHtmlView(k("/p/a.html"), "preview");
-  root!.render(FileTab, { store: store, client: client, path: "/p/a.html", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onMoveToFiles: () => {}, onFocusTab: () => {} }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/p/a.html", cwd: "/p", onSend: () => {}, onFolder: () => {}, onLink: () => {}, onFocusTab: () => {} }); await settle();
   expect(el.textContent).not.toContain("Preview shows the saved file");
   await store.update(k("/p/a.html"), (t) => ({ ...t, draft: "<p>edited</p>" })); await settle();
   expect(el.textContent).toContain("Preview shows the saved file. Save to see your edits.");
@@ -230,7 +219,7 @@ it("the HTML preview shows the saved file: an unsaved edit is said so (GH-1020)"
 
 it("a standalone FileTab (GH-1112): no session actions, a read-only editor with its badge and no Save, the full path as plain text", async () => {
   const { client, store, el } = setup();
-  root!.render(FileTab, { store: store, client: client, path: "/o/x.ts", cwd: "/o", onLink: () => {}, onFocusTab: () => {}, standalone: true, readOnly: true }); await settle();
+  root!.render(FileTab, { store: store, client: client, path: "/o/x.ts", cwd: "/o", onLink: () => {}, onFocusTab: () => {}, readOnly: true }); await settle();
   await act(async () => {});
   expect(q(el, "file-tab-to-files")).toBeNull();
   expect(q(el, "editor-read-only")?.textContent).toBe("Read-only");

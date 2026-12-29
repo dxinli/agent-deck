@@ -1,7 +1,6 @@
 <script lang="ts">
-  // One file as a main-area tab (GH-399): the editor of `path` on the shared store, the tab is an item (kept out of Files). On a reload the store has no tab yet: it reads the file.
+  // A standalone / machine file tab (GH-1112, ADR 0015): the editor of `path` on the shared store, the tab is an item (kept out of Files). On a reload the store has no tab yet: it reads the file.
   // `focusKey`: a new value focuses the editor with a fine pointer, else calls `onFocusTab` (the strip tab: no keyboard on a touch screen).
-  import FolderInputIcon from "@lucide/svelte/icons/folder-input";
   import type { EditorView } from "codemirror";
   import { untrack } from "svelte";
   import { LOCAL_SIDE } from "@agent-deck/protocol";
@@ -9,7 +8,6 @@
   import type { EditorTransport } from "@web/files.ts";
   import { cn } from "@web/lib/utils";
   import { editorKey } from "@web/pane-ref.ts";
-  import { Button } from "@/components/ui/button";
   import { editorStore } from "@/lib/runes/editor-store.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import FileEditor from "./files-panel-file-editor.svelte";
@@ -24,21 +22,19 @@
     transport?: EditorTransport;
     client: Client;
     focusKey?: number;
-    /** The session actions (Add to chat, reveal a folder, Move to Files) exist only in a session's file tab. */
+    /** Optional session actions (@mention, reveal a folder); a standalone / machine file tab passes none. */
     onSend?: (mention: string) => void;
     onFolder?: (dir: string) => void;
     onLink: (path: string, line?: number) => void;
-    onMoveToFiles?: (path: string) => void;
     onFocusTab: () => void;
-    /** A tab opened by path (GH-1112): no session behind it. `readOnly`: the file is outside the allowed folders. */
-    standalone?: boolean;
+    /** A tab opened by path (GH-1112): read-only outside the allowed folders. */
     readOnly?: boolean;
     /** A view-level read-only override (ADR 0015: a standalone machine file tab outside the Side's roots stays read-only
      *  even though the shared editor state of a Host-local Filesystem page is writable). */
     viewReadOnly?: boolean;
   }
 
-  let { store, path, cwd, side = LOCAL_SIDE, transport = "fs", client, focusKey, onSend, onFolder, onLink, onMoveToFiles, onFocusTab, readOnly, viewReadOnly }: Props = $props();
+  let { store, path, cwd, side = LOCAL_SIDE, transport = "fs", client, focusKey, onSend, onFolder, onLink, onFocusTab, readOnly, viewReadOnly }: Props = $props();
 
   const snap = editorStore(() => store);
   const error = $derived(snap.current.error);
@@ -55,9 +51,9 @@
     const ro = !!readOnly;
     untrack(() => {
       const tab = store.get().tabs[k];
-      // Reopen closed tab after Move to Files: the store tab is a Files tab again and must leave Files.
       if (tab && ro && !tab.readOnly) store.discard([k]); // restored before the grant was known: read it again, read-only
       if (!store.get().tabs[k]) void store.open(p, { cwd, side: s, transport: tr, item: true, ...(ro ? { readOnly: ro } : {}) });
+      // A reopened standalone tab may find a Files tab in the store: make it an item.
       else if (!tab?.item) store.toItem(k);
     });
   });
@@ -78,16 +74,10 @@
   });
 </script>
 
-{#snippet toFiles()}
-  <Button size="icon-sm" variant="ghost" onclick={() => onMoveToFiles?.(path)} title={t("files.panel.moveToFiles")} aria-label={t("files.panel.moveToFiles")} class="max-md:size-11 pointer-coarse:size-11" data-testid="file-tab-to-files">
-    <FolderInputIcon />
-  </Button>
-{/snippet}
-
 {#if !loaded}
   <p class={cn("m-auto p-4 text-sm", error ? "text-destructive" : "text-muted-foreground")} role="status" data-testid="file-tab-loading">
     {error ?? t("files.loadingFile")}
   </p>
 {:else}
-  <FileEditor {store} {path} {cwd} {side} {client} {viewRef} {onSend} {onFolder} {onLink} {viewReadOnly} place={onMoveToFiles ? toFiles : undefined} />
+  <FileEditor {store} {path} {cwd} {side} {client} {viewRef} {onSend} {onFolder} {onLink} {viewReadOnly} />
 {/if}

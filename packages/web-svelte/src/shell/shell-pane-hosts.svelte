@@ -50,8 +50,6 @@
           openPath={pn.openFile?.path}
           openLine={pn.openFile?.line}
           openFocus={pn.openFile?.focus}
-          onOpenTab={(path: string) => app.paneTab.openFileTab(path)}
-          onItem={(path: string) => app.paneTab.focusFileTab(path)}
           revealPath={pn.treeReveal && inDir(pn.treeReveal.path, tgt.cwd) ? pn.treeReveal : undefined}
           onRevealed={() => (pn.treeReveal = undefined)}
           onOpened={() => (pn.openFile = undefined)}

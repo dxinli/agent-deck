@@ -1,5 +1,4 @@
 <script lang="ts">
-  import AppWindowIcon from "@lucide/svelte/icons/app-window";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import FolderIcon from "@lucide/svelte/icons/folder";
@@ -24,8 +23,6 @@
 
 {#if kind === "file" && path}
   <FileIcon {path} class="size-4 shrink-0" />
-{:else if kind === "artifact"}
-  <AppWindowIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "artifacts"}
   <LayoutGridIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "plan"}

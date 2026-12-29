@@ -21,11 +21,10 @@
     onSend?: (mention: string) => void;
     onFolder?: (dir: string) => void;
     onLink: (path: string, line?: number) => void;
-    onMoveToFiles?: (path: string) => void;
     onFocusTab: () => void;
   };
 
-  let { store, path, cwd, side, client, focusKey, onSend, onFolder, onLink, onMoveToFiles, onFocusTab }: Props = $props();
+  let { store, path, cwd, side, client, focusKey, onSend, onFolder, onLink, onFocusTab }: Props = $props();
   const transport = "machine" as EditorTransport;
   let info = $state.raw<MachineInfoResult>();
   let failed = $state(false);
@@ -57,7 +56,7 @@
 {#if failed}
   <p class="m-auto p-4 text-destructive text-sm" role="status" data-testid="machine-file-tab-loading">{t("files.notConnected")}</p>
 {:else if info}
-  <FileTab {store} {path} {cwd} {side} {transport} {client} {focusKey} {onSend} {onFolder} {onLink} {onMoveToFiles} {onFocusTab} viewReadOnly={readOnly} />
+  <FileTab {store} {path} {cwd} {side} {transport} {client} {focusKey} {onSend} {onFolder} {onLink} {onFocusTab} viewReadOnly={readOnly} />
 {:else}
   <p class="m-auto p-4 text-muted-foreground text-sm" role="status" data-testid="machine-file-tab-loading">{t("files.loadingFile")}</p>
 {/if}

@@ -34,11 +34,6 @@
       ...(generateGap && { generateGap }),
       onClose: () => (pn.viewer = undefined),
       onOpenInEditor: (p: string, line?: number) => ((pn.viewer = undefined), (pn.openFile = { path: p, line, focus: true }), pn.reveal("files")),
-      onOpenInTab: (p: string) => {
-        const sid = viewer?.sessionId;
-        pn.viewer = undefined;
-        app.paneTab.openFileTab(p, sid);
-      },
     }}
   />
 {/if}
@@ -70,8 +65,6 @@
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
       onShowChanges: dlg?.owner ? undefined : (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),
       onOpenInFiles: dlg?.owner ? undefined : () => ((pn.fileDialog = undefined), pn.reveal("files")),
-      onOpenTab: (p: string) => app.paneTab.openFileTab(p, dlg?.owner?.id),
-      onItem: (path: string) => app.paneTab.focusFileTab(path),
     }}
   />
 {/if}

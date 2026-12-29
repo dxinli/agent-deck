@@ -230,11 +230,14 @@ export function createPanels(app: App): PanelsSlice {
   const narrowValue = $derived.by<Pane>(() => narrowPaneFor(pane, app.ws.activeId, isGit) as Pane);
 
   const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));
+  function openInFiles(path: string, line?: number) {
+    openFile = { path, line, focus: true };
+    reveal("files");
+  }
   function openInPanel(p: string, line?: number) {
     const cwd = app.ws.shown?.cwd;
     if (!cwd) return;
-    openFile = { path: joinPath(cwd, p), line, focus: true };
-    reveal("files");
+    openInFiles(joinPath(cwd, p), line);
   }
   function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
@@ -249,7 +252,8 @@ export function createPanels(app: App): PanelsSlice {
     const cwd = owner?.cwd ?? panelTarget?.cwd;
     // A machine page has no Session folder: a bare name cannot be resolved with the host `fs.search`.
     if (!cwd || machinePageActive) return popFile(path, line, undefined, owner);
-    const open = (p: string) => popFile(p, line, undefined, owner);
+    // A shown Session's file link opens in the fixed Files pane editor (a docked session keeps its dialog).
+    const open = (p: string) => (owner ? popFile(p, line, undefined, owner) : openInFiles(p, line));
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
         if (!r) open(path);

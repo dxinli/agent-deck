@@ -133,7 +133,6 @@ it("phone: the third pick of a neighbour tab shows the swipe tip", async () => {
 
 it.each([
   ["terminal", "Terminal"],
-  ["artifact", "Sales dashboard"],
   ["artifacts", "Artifacts"],
 ] as const)("phone: the switcher lists a %s pane tab as a row with its title", async (kind, title) => {
   const info = (id: string): TabInfo => (id === "pane" ? { title, kind, cwd: "/p/a", unread: false, transcript: false } : INFO[id]!);

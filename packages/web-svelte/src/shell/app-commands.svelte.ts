@@ -268,7 +268,6 @@ export function createCmds(app: App): CmdsSlice {
       reopenTab: () => tb.reopenClosed(),
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
-      openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
       focusPrompt: (id?: string) => ws.focusShownPrompt(id),
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,

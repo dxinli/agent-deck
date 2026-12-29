@@ -129,13 +129,13 @@ describe("tabs storage", () => {
     expect(loadTabs()).toEqual(["a"]);
   });
 
-  it("drops old main-area Pane tabs (built-in and addon) but keeps files, artifacts and standalone pages", () => {
+  it("drops old main-area Pane tabs and removed session file / artifact tabs but keeps standalone pages", () => {
     const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
     store.set(
       "agent-deck.tabs",
       JSON.stringify([U, `plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/p/a.ts", "filesystem:@local"]),
     );
-    expect(loadTabs()).toEqual([U, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/p/a.ts", "filesystem:@local"]);
+    expect(loadTabs()).toEqual([U, "file:@local:/p/a.ts", "filesystem:@local"]);
   });
 });
 
@@ -149,7 +149,8 @@ describe("tab readiness", () => {
     expect(keysFinal(["a", "b"], false, has)).toBe(false); // list not loaded yet
     expect(keysFinal(["a", "c"], true, has)).toBe(false); // c not resolved yet
     const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
-    const file = `file:${U}:/p/a.ts`; // a file tab waits for its owner session
+    // A legacy session file tab still waits for its owner session while it is in the list.
+    const file = `file:${U}:/p/a.ts`;
     expect(keysFinal([file], true, () => false)).toBe(false);
     expect(keysFinal([file], true, (id) => id === U)).toBe(true);
     expect(keysFinal([file], true, () => false, new Set([U]))).toBe(true);
@@ -197,14 +198,14 @@ describe("GH-395 pane tabs", () => {
   const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
   const V = "1a2b3c4d-1234-4abc-8def-0123456789ab";
   const ref = `plan:${U}`;
-  it("staleTabs keeps a file tab while its owner is known and drops it with its owner", () => {
+  it("staleTabs drops removed session file refs while standalone file tabs stay", () => {
     const file = `file:${U}:/p/a.ts`;
-    expect(staleTabs([U, file], new Set([U]))).toEqual([]);
-    expect(staleTabs([file], new Set([U]))).toEqual([]);
+    const artifact = `artifact:${U}:p1`;
+    expect(staleTabs([U, file, artifact], new Set([U]))).toEqual([file, artifact]);
     expect(staleTabs([file, NEW_TAB], new Set([V]))).toEqual([file]);
-    expect(staleTabs([file], new Set(["x"]))).toEqual([file]);
+    expect(staleTabs(["file:@local:/x/a.ts"], new Set())).toEqual([]);
   });
-  it("tabFromHash degrades legacy fixed pane hashes to their owner Session", () => {
+  it("tabFromHash degrades legacy fixed pane and removed session file / artifact hashes to their owner Session", () => {
     expect(tabHash(ref)).toBe(`#plan%3A${U}`);
     for (const k of ["plan", "files", "graph", "terminal", "artifacts"]) {
       expect(tabFromHash(`#${k}%3A${U}`)).toBe(U);
@@ -212,30 +213,33 @@ describe("GH-395 pane tabs", () => {
     }
     expect(tabFromHash(`#addon:example:stats:${U}`)).toBe(U);
     expect(tabFromHash(`#plan:${U}`)).toBe(U);
+    for (const legacy of [`file:${U}:/p/a.ts`, `file:${U}:C:\\p\\a.ts`, `artifact:${U}:p1`, `artifact:${U}:a:b:c`]) {
+      expect(tabFromHash(tabHash(legacy)), legacy).toBe(U);
+      expect(tabFromHash(`#${legacy}`), legacy).toBe(U);
+    }
+    expect(tabFromHash(tabHash("file:@local:/p/a.ts"))).toBeUndefined();
     expect(tabFromHash("#plan%3Anope")).toBeUndefined();
     expect(tabFromHash("#%E0%A4%A")).toBeUndefined();
     expect(tabFromHash(`#${U}`)).toBe(U);
   });
-  it("insertPaneTab puts a file/artifact tab right of its owner, else at the end; fixed panel panes never open as tabs", () => {
-    const file = `file:${U}:/p/a.ts`;
-    expect(insertPaneTab(["x", U, "y"], file)).toEqual(["x", U, file, "y"]);
-    expect(insertPaneTab(["x", "y", V], file)).toEqual(["x", "y", V, file]);
-    expect(insertPaneTab(["y", V], file)).toEqual(["y", V, file]);
-    const open = ["x", U, file];
-    expect(insertPaneTab(open, file)).toBe(open);
-    for (const fixed of [ref, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
+  it("insertPaneTab appends a standalone file tab; fixed panel panes and removed item refs never open as tabs", () => {
+    const standalone = "file:@local:/x/a.ts";
+    expect(insertPaneTab(["x", U, "y"], standalone)).toEqual(["x", U, "y", standalone]);
+    expect(insertPaneTab(["x", "y", V], standalone)).toEqual(["x", "y", V, standalone]);
+    const open = ["x", U, standalone];
+    expect(insertPaneTab(open, standalone)).toBe(open);
+    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
       const tabs = ["x", U];
-      expect(insertPaneTab(tabs, fixed)).toBe(tabs);
+      expect(insertPaneTab(tabs, gone), gone).toBe(tabs);
     }
   });
 });
 
 describe("GH-396 files and graph tabs", () => {
-  it("GH-399 a file ref round-trips through the hash; a file ref of an unknown owner is stale", () => {
+  it("GH-399 removed session file refs degrade to their owner Session; standalone file refs stay off the hash", () => {
     const o = "0b5e6f1c-1111-4222-8333-444455556666";
-    for (const id of [`file:${o}:/p/a b#c.ts`, `file:${o}:C:\\p\\a.ts`]) expect(tabFromHash(tabHash(id))).toBe(id);
+    for (const id of [`file:${o}:/p/a b#c.ts`, `file:${o}:C:\\p\\a.ts`]) expect(tabFromHash(tabHash(id))).toBe(o);
+    expect(tabFromHash(tabHash(`artifact:${o}:p1`))).toBe(o);
     for (const id of ["file:@local:/p/a.ts", "filesystem:@local", "home-terminal:@local"]) expect(tabFromHash(tabHash(id))).toBeUndefined();
-    expect(staleTabs([`file:${o}:/p/a.ts`, o], new Set([o]))).toEqual([]);
-    expect(staleTabs([`file:${o}:/p/a.ts`], new Set())).toEqual([`file:${o}:/p/a.ts`]);
   });
 });

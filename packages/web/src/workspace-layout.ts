@@ -4,7 +4,7 @@
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked, stripTabs, subscribeDocked, undock } from "./docked-sessions.ts";
 import { clearLegacyLayoutKeys, type DockArea } from "./layout.ts";
-import { isFixedPaneRef, isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
+import { isFixedPaneRef, isPaneRef, isStandalone, legacyItemOwner, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
 import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadStandaloneActive, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveStandaloneActive, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
@@ -164,7 +164,8 @@ function focusSplit(d: Draft, id: string, fromUrl: boolean) {
 
 /** Opens or focuses a tab; `undefined` shows no tab. `tabs0`: the tabs before the step, which decide whether the tab is new. */
 function open(d: Draft, id: string | undefined, fromUrl = false) {
-  if (id && isFixedPaneRef(id)) id = ownerOf(id);
+  // Removed Session file / artifact tabs and old fixed pane tabs fall back to their owner Session.
+  if (id && (isFixedPaneRef(id) || legacyItemOwner(id))) id = ownerOf(id);
   if (id && d.s.wide && d.s.docked[id]) return selectDocked(d, id);
   const sp = d.s.split;
   if (id && sp && splitOn(d) && id !== d.s.active && sp.ids.includes(id)) return focusSplit(d, id, fromUrl);
@@ -222,8 +223,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
       s.run = i.run;
       return;
     case "openPane":
-      // Built-in and addon panes live in their fixed panels: never open one as a main-area tab.
-      if (isFixedPaneRef(i.ref)) return;
+      // Built-in and addon panes live in their fixed panels, and removed Session file / artifact tabs never open again.
+      if (isFixedPaneRef(i.ref) || legacyItemOwner(i.ref)) return;
       setTabs(d, insertPaneTab(s.tabs, i.ref));
       return open(d, i.ref);
     case "created":
@@ -380,7 +381,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return;
     case "forget": {
       const id = i.id;
-      // Its pane tabs go with it (its file tabs go back to Files through App's effect on the tabs).
+      // Its legacy pane / item refs go with it; standalone pages have no session behind them.
       const strip0 = stripOf(s);
       setTabs(d, s.tabs.filter((t) => isStandalone(t) || ownerOf(t) !== id));
       s.heirOf = without(s.heirOf, id);

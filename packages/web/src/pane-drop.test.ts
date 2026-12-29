@@ -10,7 +10,7 @@ const docked = (id: string): Drag => ({ docked: id });
 
 describe("mainDrop", () => {
   it("strip tabs keep their own drop rules (undefined)", () => {
-    for (const t of [U, `file:${U}:/a`, `artifact:${U}:p1`, NEW_TAB]) expect(mainDrop(strip(t), "center", ctx())).toBeUndefined();
+    for (const t of [U, "file:@local:/a/b.ts", `artifact:${U}:p1`, NEW_TAB]) expect(mainDrop(strip(t), "center", ctx())).toBeUndefined();
   });
   it("docked session: strip and centre undock, centre over a split shows it there, edge splits", () => {
     const d = docked("s1");
@@ -22,22 +22,14 @@ describe("mainDrop", () => {
 });
 
 describe("dockDrop", () => {
-  it("file tab: only the fixed side panel", () => {
-    const f = strip(`file:${U}:/a/b.ts`);
-    expect(dockDrop(f, "side", ctx())).toEqual({ do: "toFiles", ref: `file:${U}:/a/b.ts` });
-    expect(dockDrop(f, "bottom", ctx())).toBeUndefined();
+  it("standalone file, removed item and legacy pane tabs never move into a panel", () => {
+    for (const id of ["file:@local:/a/b.ts", `file:${U}:/a/b.ts`, `artifact:${U}:p1`, `plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
+      for (const area of ["side", "bottom"] as const) expect(dockDrop(strip(id), area, ctx()), `${id} ${area}`).toBeUndefined();
+    }
   });
-  it("artifact tab: only the fixed side panel", () => {
-    const a = strip(`artifact:${U}:p1`);
-    expect(dockDrop(a, "side", ctx())).toEqual({ do: "toArtifacts", ref: `artifact:${U}:p1` });
-    expect(dockDrop(a, "bottom", ctx())).toBeUndefined();
-  });
-  it("session tab docks; New session and legacy pane tabs are refused", () => {
+  it("session tab docks; New session is refused", () => {
     expect(dockDrop(strip(U), "bottom", ctx())).toEqual({ do: "dock", id: U });
     expect(dockDrop(strip(NEW_TAB), "bottom", ctx())).toBeUndefined();
-    for (const id of [`plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
-      for (const area of ["side", "bottom"] as const) expect(dockDrop(strip(id), area, ctx())).toBeUndefined();
-    }
   });
   it("docked session: the other area docks, its own area is a no-op", () => {
     const c = ctx({ docked: { s1: "side" } });

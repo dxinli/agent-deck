@@ -20,11 +20,11 @@ export type TabInfo = {
   transcript?: boolean;
   /** Prompted but the SDK title is not there yet (GH-133): the title shows a skeleton. */
   titleLoading?: boolean;
-  /** A pane tab (GH-395: `plan:<session>`): its kind's icon, no session state, a pane tab menu. */
+  /** A standalone page or file tab kind: its icon, no session state, a pane tab menu. */
   kind?: PaneKind;
-  /** A file tab (GH-399): its absolute path (icon by file type, tooltip). */
+  /** A standalone / machine file tab: its absolute path (icon by file type, tooltip). */
   path?: string;
-  /** A file tab opened by path (GH-1112): no session behind it. */
+  /** A tab with no session behind it (standalone / machine page or file). */
   standalone?: boolean;
 };
 

@@ -6,7 +6,6 @@
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import XIcon from "@lucide/svelte/icons/x";
   import { cn } from "@web/lib/utils";
-  import { externalEntries } from "@web/open-external-menu.ts";
   import { kindLabel } from "@web/pane-ref.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
@@ -16,7 +15,7 @@
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import CliMarker from "@/components/app/cli-marker.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
-  import { OpenExternalContext, SideLabel } from "@/lib/context";
+  import { SideLabel } from "@/lib/context";
   import { keyContextMenu } from "@/lib/runes/context-menu-key.svelte";
   import { t as tr } from "@/lib/runes/i18n.svelte";
   import CleanupItems from "./tabs-bar-cleanup-items.svelte";
@@ -58,8 +57,6 @@
   };
   let { id, t, active, focusable, first, last, onSelect, onClose, onMove, onDragTab, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
 
-  const openExtRef = OpenExternalContext.get();
-  const openExt = $derived(openExtRef.current);
   const badge = SideLabel.get();
   const coarse = touchPrimary();
   const m = keyContextMenu();
@@ -86,7 +83,7 @@
   const sections = $derived(
     tabMenuSections({
       session: id !== NEW_TAB,
-      pane: t.kind ? { label: kindLabel(t.kind), item: t.kind === "file" || t.kind === "artifact" ? t.kind : undefined, standalone: t.standalone } : undefined,
+      pane: t.kind ? { label: kindLabel(t.kind), item: t.kind === "file" ? "file" : undefined, standalone: t.standalone } : undefined,
       first,
       last,
       canOthers,
@@ -96,7 +93,6 @@
       hasCwd: !!t.cwd,
       dock: canSplit !== undefined,
       split: canSplit === undefined ? undefined : { can: canSplit },
-      external: openExt && t.kind === "file" && t.cwd && openExt.canOpen(t.cwd) ? externalEntries({ isDir: false, editors: openExt.editors, local: !t.cwd || openExt.isLocal(t.cwd), remote: openExt.isRemote(t.cwd) || !!openExt.remoteBrowser }) : undefined,
     })
       // Without onCommand: Move and Close tab only.
       .map((sec) => sec.filter((x) => onCommand || x.id === "close" || x.id.startsWith("move")))

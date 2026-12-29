@@ -49,7 +49,7 @@
     onFolder?: (dir: string) => void;
     /** A link of the markdown preview to a file. */
     onLink: (path: string, line?: number) => void;
-    /** The header's last button(s): Pop out, Open in editor, Move to Files. */
+    /** The header's last button(s): Pop out, Open in editor. */
     place?: Snippet;
     /** View-level read-only (ADR 0015): a standalone machine file tab outside the Side's roots stays read-only. */
     viewReadOnly?: boolean;

@@ -190,7 +190,6 @@ export default {
   "files.panel.sendSelectionTitle": "Insert the file and selected lines into the prompt box (Alt+K, Option+K on macOS)",
   "files.panel.save": "Save",
   "files.panel.mdPreview": "Markdown preview",
-  "files.panel.moveToFiles": "Move to Files",
   "files.panel.breadcrumb": "Breadcrumb",
   // viewer-dialog.tsx
   "files.viewer.plan": "Plan",

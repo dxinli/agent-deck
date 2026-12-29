@@ -67,8 +67,6 @@ export type CommandContext = {
   canReopen: boolean;
   /** Opens the Keyboard shortcuts dialog. */
   openShortcuts: () => void;
-  /** GH-399: the file the Files editor shows becomes a main-area tab. Absent unless a Files editor shows a file inside the owner's folder. */
-  openFileTab?: () => void;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
@@ -189,7 +187,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.panels && c.isGit && c.rebase && cmd("git.rebase", t("app.cmd.gitRebase"), c.rebase),
     c.revealFile && cmd("file.reveal", t("app.cmd.fileReveal"), c.revealFile),
     c.sendSelection && cmd("changes.sendSelection", t("app.cmd.changesSendSelection"), c.sendSelection),
-    c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),
     c.toggleComputerAwake && cmd("computerAwake.toggle", t("app.cmd.computerAwakeToggle"), c.toggleComputerAwake),

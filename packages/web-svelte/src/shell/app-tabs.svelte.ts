@@ -2,9 +2,8 @@
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
 import { isDirty } from "@web/files.ts";
-import { baseName, dirName, relPath } from "@web/paths.ts";
-import { PER_CWD, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
-import { externalHow, isExternalId } from "@web/open-external-menu.ts";
+import { baseName } from "@web/paths.ts";
+import { PER_CWD, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
@@ -141,13 +140,10 @@ export function createTabs(app: App): TabsSlice {
     const pk = kindOf(id);
     const cwd = s?.cwd;
     const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
-    if (pk === "file" && isStandalone(id)) {
+    if (pk === "file") {
+      // A live file tab is a standalone / machine file; Session files open in the Files pane.
       const tab = editorTabOf(id);
       return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), standalone: true, unread: false, transcript: false };
-    }
-    if (pk === "file") {
-      const tab = editorTabOf(id);
-      return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), cwd, worktree, unread: false, transcript: false };
     }
     if (pk) return { title: paneTitle(id), kind: pk, standalone: isStandalone(id) || undefined, cwd, worktree, unread: false, transcript: false };
     const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
@@ -324,24 +320,15 @@ export function createTabs(app: App): TabsSlice {
     } else if (c === "reopen") reopenClosed();
     else if (c === "copyCwd") {
       if (isStandalone(id)) return;
-      app.ui.copyText(kindOf(id) === "file" ? dirName(pathOf(id) ?? "") : app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
+      app.ui.copyText(app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
     } else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
     else if (c === "moveSide" || c === "moveBottom") {
-      // Only Session tabs can be docked; item tabs and standalone pages live in the main area only.
-      if (isPaneRef(id) || isStandalone(id) || isItem(id)) return;
+      // Only Session tabs can be docked; standalone tabs live in the main area only.
+      if (isPaneRef(id) || isStandalone(id)) return;
       app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
-    } else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
-    else if (c === "revealInFiles") app.paneTab.revealInFiles(id);
-    else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));
-    else if (c === "copyRel") {
-      const path = pathOf(id);
-      if (path && !isStandalone(id)) app.ui.copyText(relPath(path, app.ws.cwdOfOwner(ownerOf(id)) ?? ""), "relative path");
-    } else if (isExternalId(c)) {
-      if (isStandalone(id)) return;
-      const cwd = app.ws.cwdOfOwner(ownerOf(id));
-      if (cwd) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), cwd, { isDir: false });
-    } else if (c === "goToSession") {
+    } else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));
+    else if (c === "goToSession") {
       if (!isStandalone(id)) (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
     }
   }

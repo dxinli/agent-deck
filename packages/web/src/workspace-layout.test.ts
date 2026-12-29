@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it, vi } from "vitest";
 import { NEW_TAB, saveTabs } from "./tabs.ts";
-import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, loadWorkspace, persistToStorage, step } from "./workspace-layout.ts";
+import { type WorkspaceEffect, type WorkspaceHost, type WorkspaceIntent, type WorkspaceState, createWorkspaceLayout, loadWorkspace, persistToStorage, step } from "./workspace-layout.ts";
 
 // Session ids are uuids: the docked map and the split only take those.
 const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -54,11 +54,11 @@ it("move reorders tabs freely in manual order", () => {
   expect(r.state.tabs).toEqual([B, C, A]);
 });
 
-it("openPane opens a file tab next to its owner, else at the end, and never opens a fixed panel pane as a tab", () => {
-  const file = `file:${A}:/p/a.ts`;
-  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref: file }).state.tabs).toEqual([B, A, file, C]);
-  expect(run(ws({ tabs: [B] }), { type: "openPane", ref: file }).state.tabs).toEqual([B, file]);
-  for (const ref of [`plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
+it("openPane appends a standalone file tab and never opens fixed panes or removed item tabs", () => {
+  const standalone = "file:@local:/x/a.ts";
+  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref: standalone }).state).toMatchObject({ tabs: [B, A, C, standalone], active: standalone });
+  expect(run(ws({ tabs: [B] }), { type: "openPane", ref: standalone }).state).toMatchObject({ tabs: [B, standalone], active: standalone });
+  for (const ref of [`file:${A}:/p/a.ts`, `artifact:${A}:p1`, `plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
     const r = run(ws({ tabs: [B, A] }), { type: "openPane", ref });
     expect(r.state.tabs, ref).toEqual([B, A]);
     expect(r.state.active, ref).toBeUndefined();
@@ -66,12 +66,20 @@ it("openPane opens a file tab next to its owner, else at the end, and never open
   }
 });
 
-it("old pane-main hashes and opens degrade to the owner Session; stored fixed pane tabs are dropped on load", () => {
+it("old pane-main and removed item hashes and opens degrade to the owner Session; stored fixed pane tabs are dropped on load", () => {
   const fromHash = loadWorkspace(`#files:${A}`, true);
   expect(fromHash.active).toBe(A);
   expect(fromHash.tabs).toEqual([A]);
   expect(loadWorkspace(`#plan:${A}`, true)).toMatchObject({ active: A, tabs: [A] });
   expect(loadWorkspace(`#addon:example:stats:${A}`, true)).toMatchObject({ active: A, tabs: [A] });
+  for (const legacy of [`file:${A}:/p/a.ts`, `file:${A}:C:\\p\\a.ts`, `artifact:${A}:p1`]) {
+    expect(loadWorkspace(`#${encodeURIComponent(legacy)}`, true), legacy).toMatchObject({ active: A, tabs: [A] });
+    const opened = run(ws({ tabs: [A] }), { type: "open", id: legacy });
+    expect(opened.state.active, legacy).toBe(A);
+    expect(opened.state.tabs, legacy).toEqual([A]);
+    expect(opened.effects.some((e) => e.type === "show" && e.id === legacy), legacy).toBe(false);
+    expect(opened.effects, legacy).toContainEqual({ type: "show", id: A, explicit: true });
+  }
   const opened = run(ws({ tabs: [A] }), { type: "open", id: `files:${A}` });
   expect(opened.state.active).toBe(A);
   expect(opened.state.tabs).toEqual([A]);
@@ -287,18 +295,19 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     }
   });
 
-  it("forget and dropOwners never remove standalone pages", () => {
-    const forgotten = run(ws({ tabs: [A, FS, FILE], active: FS }), { type: "forget", id: A, deleted: true });
+  it("forget and dropOwners never remove standalone pages; removed item tabs go with their owner", () => {
+    const forgotten = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, FS, FILE], active: FS }), { type: "forget", id: A, deleted: true });
     expect(forgotten.state.tabs).toEqual([FS, FILE]);
     expect(forgotten.state.active).toBe(FS);
-    const dropped = run(ws({ tabs: [A, FS, HT], active: HT }), { type: "dropOwners", owners: [A] });
+    const dropped = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, FS, HT], active: HT }), { type: "dropOwners", owners: [A] });
     expect(dropped.state.tabs).toEqual([FS, HT]);
     expect(dropped.state.active).toBe(HT);
   });
 
-  it("removes old pin / grouping / compact / collapsed and layout keys on load; drops old pane tabs", () => {
+  it("removes old pin / grouping / compact / collapsed and layout keys on load; drops old pane, session file and artifact tabs", () => {
     const store = new Map<string, string>([
-      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A, `files:${A}`, `plan:${B}`, `addon:example:stats:${A}`])],
+      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A, `files:${A}`, `plan:${B}`, `addon:example:stats:${A}`, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, "file:@local:/x/a.ts"])],
+      ["agent-deck.closed-tabs", JSON.stringify([{ id: A, at: 0 }, { id: `file:${A}:/p/a.ts`, at: 1 }, { id: `artifact:${A}:p1`, at: 2 }])],
       ["agent-deck.pinned-tabs", JSON.stringify([A])],
       ["agent-deck.tabGrouping", "worktree"],
       ["agent-deck.tabCompact", "1"],
@@ -314,11 +323,15 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     });
     try {
       const s = loadWorkspace("", true);
-      expect(s.tabs).toEqual([B, NEW_TAB, A]);
+      expect(s.tabs).toEqual([B, NEW_TAB, A, "file:@local:/x/a.ts"]);
+      expect(s.closed).toEqual([{ id: A, at: 0 }]);
       expect(s.active).toBeUndefined();
       expect(Object.hasOwn(s, "pinned")).toBe(false);
       for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.layout", "agent-deck.terminalDock"]) expect(store.has(k), k).toBe(false);
-      expect(JSON.parse(store.get("agent-deck.tabs")!)).toContain(`files:${A}`);
+      // Mounting the workspace writes the cleaned tab list and closed stack back.
+      createWorkspaceLayout(host(), s);
+      expect(JSON.parse(store.get("agent-deck.tabs")!)).toEqual([B, NEW_TAB, A, "file:@local:/x/a.ts"]);
+      expect(JSON.parse(store.get("agent-deck.closed-tabs")!)).toEqual([{ id: A, at: 0 }]);
     } finally {
       vi.unstubAllGlobals();
     }

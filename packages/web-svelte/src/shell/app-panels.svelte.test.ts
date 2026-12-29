@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { press, renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -255,5 +255,83 @@ describe("fixed panels", () => {
     b().click();
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
+  });
+});
+
+describe("Session files stay in the Files pane", () => {
+  const ent = (path: string, isDir = false) => ({ name: path.split("/").at(-1)!, path, isDir });
+  const treeReplies = () => {
+    replies["fs.list"] = (m: { path?: string }) => ({ entries: m.path === "/p/demo/src" ? [ent("/p/demo/src/a.ts")] : m.path === "/p/demo" ? [ent("/p/demo/src", true)] : [] });
+    replies["fs.read"] = { content: "export const a = 1;", mtime: 1 };
+    replies["fs.search"] = (m: { query?: string }) => ({ paths: m.query ? ["src/a.ts"] : [] });
+  };
+  const filesTabs = () => [...page.el.querySelectorAll<HTMLElement>('[data-testid="files-panel"] [data-testid="editor-tab"]')];
+  const waitFilesEditor = async (path: string) => {
+    await vi.waitFor(() => expect(filesTabs().map((t) => t.getAttribute("title"))).toEqual([path]), { timeout: 5000 });
+  };
+  const fillQuickOpen = async (rel: string) => {
+    await press({ key: "p", code: "KeyP", ctrlKey: true });
+    const input = document.querySelector<HTMLInputElement>('[data-testid="quick-open-input"]');
+    expect(input, "quick open input").not.toBeNull();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, rel);
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector(`[role="option"][data-path="${rel}"]`), rel).not.toBeNull(), { timeout: 3000 });
+    return input!;
+  };
+
+  it("opens a Session file from the tree and Quick Open in the Files pane, never as a main-area tab or twice", async () => {
+    page.unmount();
+    treeReplies();
+    await import("@/files/files-panel.svelte");
+    await mount();
+    await openSide();
+    const row = (p: string) => page.el.querySelector<HTMLElement>(`[data-testid="tree-entry"][data-path="${p}"]`);
+    await vi.waitFor(() => expect(row("/p/demo/src"), "src folder").not.toBeNull(), { timeout: 5000 });
+    row("/p/demo/src")!.click();
+    await settle();
+    await vi.waitFor(() => expect(row("/p/demo/src/a.ts"), "a.ts").not.toBeNull(), { timeout: 5000 });
+    row("/p/demo/src/a.ts")!.click();
+    await settle();
+    await waitFilesEditor("/p/demo/src/a.ts");
+    expect(tabIds(page.el)).toEqual([ID]);
+    expect(page.el.querySelector('[data-tab-id^="file:"]')).toBeNull();
+    // Quick Open (Enter) focuses the same Files editor tab, with no duplicate and no top-level file tab.
+    const input = await fillQuickOpen("src/a.ts");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[data-testid="quick-open"]')).toBeNull();
+    expect(tabIds(page.el)).toEqual([ID]);
+    expect(filesTabs()).toHaveLength(1);
+    await waitFilesEditor("/p/demo/src/a.ts");
+  });
+
+  it("Quick Open Alt+Enter also opens in the Files pane and creates no file tab", async () => {
+    page.unmount();
+    treeReplies();
+    await import("@/files/files-panel.svelte");
+    await mount();
+    await openSide();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull(), { timeout: 5000 });
+    const input = await fillQuickOpen("src/a.ts");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[data-testid="quick-open"]')).toBeNull();
+    expect(tabIds(page.el)).toEqual([ID]);
+    await waitFilesEditor("/p/demo/src/a.ts");
+  });
+
+  it("restores an old Session file item tab and draft into the Files pane and cleans the removed tab records", async () => {
+    page.unmount();
+    treeReplies();
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, `file:${ID}:/p/demo/src/a.ts`, `artifact:${ID}:p1`]));
+    localStorage.setItem("agent-deck.editorTabs", JSON.stringify({ v: 2, tabs: [{ path: "/p/demo/src/a.ts", side: "local", item: true }], recent: [] }));
+    sessionStorage.setItem("agent-deck.editorDrafts", JSON.stringify({ "file@local:/p/demo/src/a.ts": { draft: "DRAFT", mtime: 1 } }));
+    await import("@/files/files-panel.svelte");
+    await mount();
+    await openSide();
+    await waitFilesEditor("/p/demo/src/a.ts");
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="files-panel"] .cm-content')?.textContent).toContain("DRAFT"), { timeout: 5000 });
+    expect(tabIds(page.el)).toEqual([ID]);
+    expect(JSON.parse(localStorage.getItem("agent-deck.tabs")!)).toEqual([ID]);
   });
 });

@@ -32,7 +32,7 @@ export type Tab = {
   media?: FsMediaResult;
   /** Opened from the timeline from outside the session folder: the file dialog lists it, the Files tab does not. */
   outside?: boolean;
-  /** GH-399: the file shows in its own main-area tab, not in Files; never a preview. */
+  /** A standalone / machine file tab (GH-1112): the file shows in its own main-area tab, not in Files; never a preview. */
   item?: boolean;
   /** GH-1112: a file granted read-only outside the allowed folders; the editor is read-only and nothing saves. */
   readOnly?: true;

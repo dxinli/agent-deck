@@ -79,45 +79,29 @@ it("a legacy pane tab menu has no move-to-panel or split items; it keeps close a
   expect(flat.find((e) => e.id === "goToSession")!.testId).toBe("tab-menu-goToSession");
 });
 
-it("only Session tabs get Split right / down; pane, Git graph, file, artifact and standalone page menus never do", () => {
-  for (const pane of [{ label: "Git graph" }, { label: "File", item: "file" as const }, { label: "File", item: "file" as const, standalone: true }, { label: "Artifact", item: "artifact" as const }]) {
+it("only Session tabs get Split right / down; pane, Git graph, file and standalone page menus never do", () => {
+  for (const pane of [{ label: "Git graph" }, { label: "File", item: "file" as const }, { label: "File", item: "file" as const, standalone: true }]) {
     const ids = tabMenuSections({ ...all, pane, split: { can: true } }).flat().map((e) => e.id);
     for (const gone of ["splitRight", "splitDown", "splitNote", "moveSide", "moveBottom"]) expect(ids, pane.label).not.toContain(gone);
   }
   expect(tabMenuSections({ ...all, session: false, split: { can: true } }).flat().map((e) => e.id)).not.toContain("splitRight");
 });
 
-it("GH-399 an item tab: no move to a dock or split, Move to Files, copy paths and Reveal in Files, then Go to session", () => {
-  const sections = tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } });
-  expect(sections.map((s) => s.map((x) => x.id))).toEqual([
+it("GH-399 a file tab keeps Copy path (and Go to session when owned), with no Move to Files, Reveal in Files, dock or split entries", () => {
+  const owned = tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } });
+  expect(owned.map((s) => s.map((x) => x.id))).toEqual([
     ["moveLeft", "moveRight"],
     ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
-    ["moveToFiles", "copyPath", "copyRel", "revealInFiles"],
+    ["copyPath"],
     ["goToSession"],
   ]);
-  const flat = sections.flat();
-  expect(flat.find((e) => e.id === "moveToFiles")!.label).toBe("Move to Files");
-  expect(flat.map((e) => e.id)).not.toContain("moveSide");
-  expect(flat.map((e) => e.id)).not.toContain("splitRight");
-  expect(flat.map((e) => e.id)).not.toContain("pin");
-});
-
-it("GH-400 an artifact tab: no dock moves, no file or split entries; Go to session stays; GH-176 one Move to Artifacts row", () => {
-  const sections = tabMenuSections({ ...all, pane: { label: "Artifact", item: "artifact" }, split: { can: true } });
-  const ids = sections.flat().map((e) => e.id);
-  for (const gone of ["moveSide", "moveBottom", "moveToFiles", "copyPath", "copyRel", "revealInFiles", "pin", "splitRight", "splitDown"]) expect(ids).not.toContain(gone);
-  expect(ids).toEqual(expect.arrayContaining(["goToSession", "close"]));
-  expect(sections.flat().filter((e) => e.id === "moveToArtifacts")).toEqual([expect.objectContaining({ label: "Move to Artifacts", testId: "tab-menu-moveToArtifacts" })]);
-});
-
-it("GH-612 a file tab gets the open-in-app section after its file section, and no other tab does", () => {
-  const external = [{ id: "ext:reveal" as const, how: "reveal" as const, label: "Reveal in Finder", testId: "ext-menu-reveal" }];
-  const ids = (s: Parameters<typeof tabMenuSections>[0]) => tabMenuSections(s).map((x) => x.map((e) => e.id));
-  expect(ids({ ...all, pane: { label: "File", item: "file" }, external })).toContainEqual(["ext:reveal"]);
-  expect(ids({ ...all, pane: { label: "Files" }, external }).flat()).not.toContain("ext:reveal");
-});
-
-it("GH-646 the full label of an open-in-app entry reaches the tab menu as its title", () => {
-  const external = [{ id: "ext:custom" as const, how: "custom" as const, label: "Open in A Long Name", title: "Open in A Long Name", testId: "ext-menu-custom" }];
-  expect(tabMenuSections({ ...all, pane: { label: "File", item: "file" }, external }).flat().find((e) => e.id === "ext:custom")?.title).toBe("Open in A Long Name");
+  const standalone = tabMenuSections({ ...all, pane: { label: "File", item: "file", standalone: true }, split: { can: true } });
+  expect(standalone.map((s) => s.map((x) => x.id))).toEqual([
+    ["moveLeft", "moveRight"],
+    ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
+    ["copyPath"],
+  ]);
+  const flat = owned.flat();
+  expect(flat.find((e) => e.id === "copyPath")!.label).toBe("Copy path");
+  for (const gone of ["moveToFiles", "moveToArtifacts", "copyRel", "revealInFiles", "moveSide", "moveBottom", "splitRight", "splitDown", "pin"]) expect(flat.map((e) => e.id)).not.toContain(gone);
 });

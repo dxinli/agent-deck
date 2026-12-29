@@ -1,9 +1,9 @@
-// Pane tab slice: file / artifact / standalone / machine page tabs in the main area, open by path, `agent-deck open` hashes
-// (App.tsx 776-779, 2202-2223, 3085-3175, 3176-3236, 3588 (goToRequest 3387-3398), 3976-3982).
+// Pane tab slice: standalone / machine file tabs and the machine pages in the main area, open by path, `agent-deck open` hashes.
+// Session files live in the Files pane and artifact previews in the Artifacts pane; removed item tabs close or degrade safely.
 import type { FsOutsideResult } from "@agent-deck/protocol";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
-import { dirName, inDir } from "@web/paths.ts";
-import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isFixedPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
+import { dirName } from "@web/paths.ts";
+import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isFixedPaneRef, kindOf, legacyItemOwner, paneTabFor, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { LOCAL_SIDE } from "@agent-deck/protocol";
@@ -12,29 +12,24 @@ import type { App, PaneTabSlice } from "./app-types.ts";
 import { raf, sticky, watch } from "./runes.svelte.ts";
 
 export function createPaneTab(app: App): PaneTabSlice {
-  // GH-399 file tabs: the tab whose editor takes the focus (`seq` tells a repeat apart).
+  // Standalone / machine file tabs: the tab whose editor takes the focus (`seq` tells a repeat apart).
   let fileFocus = $state.raw<{ ref: string; seq: number }>();
   // The Project the Databases page should scroll to (Project menu jump), with a sequence so a repeat jump re-runs.
   let databasesTarget = $state.raw<{ cwd: string; seq: number }>();
   let databasesTargetSeq = 0;
   const bumpFocus = (ref: string) => (fileFocus = { ref, seq: (fileFocus?.seq ?? 0) + 1 });
-  /** The Side of a Session file tab's owner: the Side of the Session's folder. */
-  const sideOfSession = (owner: string) => {
-    const cwd = app.ws.cwdOfOwner(owner);
-    return cwd ? app.conn.sideOf.sideOf(cwd) : undefined;
-  };
 
-  // A legacy main-area Pane tab (built-in or addon pane) closes silently, and so does a later tab of an identity that is open already
-  // (two stored Files tabs of one folder: another browser tab, an Undo race).
+  // A legacy main-area Pane tab or removed Session file / artifact tab closes silently, and so does a later tab of an identity
+  // that is open already (two stored Files tabs of one folder: another browser tab, an Undo race).
   watch(
     () => [app.ws.tabs, app.conn.list],
     () => {
       const seen = new Set<string>();
       const stray = app.ws.tabs.filter((tab) => {
-        if (isFixedPaneRef(tab)) return true;
+        if (isFixedPaneRef(tab) || legacyItemOwner(tab)) return true;
         const k = kindOf(tab);
         if (!k) return false;
-        const id = identityOf(tab, app.ws.cwdOfOwner, sideOfSession);
+        const id = identityOf(tab, app.ws.cwdOfOwner);
         if (seen.has(id)) return true;
         seen.add(id);
         return false;
@@ -42,7 +37,7 @@ export function createPaneTab(app: App): PaneTabSlice {
       if (stray.length) app.tabs.closeGroup(stray);
     },
   );
-  // A file tab that left the strip without Move to Files (its owner was removed or deleted) hands its file back to Files with the draft.
+  // A standalone / machine file tab that left the strip (its Side was removed or deleted) hands its file back to Files with the draft.
   watch(
     () => [app.ws.tabs, app.panels.editorTabs],
     () => {
@@ -51,22 +46,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     },
   );
 
-  /** Files stays in its fixed side panel. */
-  const showFiles = (_owner?: string) => app.panels.reveal("files");
-  /** Open in tab (GH-399): `path` (inside the owner's folder) as a main-area tab right of the owner's tab, one tab per file. The file leaves Files with its draft, cursor and undo history. */
-  const openFileTab = (path: string, owner = app.panels.paneOwner) => {
-    const cwd = owner ? app.ws.cwdOfOwner(owner) : undefined;
-    if (!owner || !cwd || !inDir(path, cwd)) return;
-    const ref = paneTabFor(app.ws.store.get().tabs, "file", owner, app.ws.cwdOfOwner, path, undefined, sideOfSession);
-    // A file not loaded yet is read by its tab (a reload does the same). The item flag first: the Files editor parks its cursor and undo history before the tab mounts.
-    app.panels.editors.toItem(editorKey(sideOfSession(owner) ?? LOCAL_SIDE, path));
-    app.panels.fileDialog = undefined;
-    app.ws.openUi(ref);
-    app.ws.store.dispatch({ type: "openPane", ref });
-    bumpFocus(ref);
-  };
-
-  /** Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `agent-deck open <folder>`. */
+  /** Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `agent-deck open <folder>` (machine files move to the Filesystem Tool view in a later ticket). */
   let pathDialog = $state.raw<{ value: string; error?: string }>();
   let outsideAsk = $state.raw<{ path: string; done: (ok: boolean) => void }>();
   const lastOutside = sticky(() => outsideAsk);
@@ -85,7 +65,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     const r = await ensureFile(path);
     if ("cancelled" in r) return;
     if ("error" in r) return app.ui.setToast(r.error);
-    const ref = paneTabFor(app.ws.store.get().tabs, "file", standaloneOwner(LOCAL_SIDE), app.ws.cwdOfOwner, r.path, undefined, sideOfSession);
+    const ref = paneTabFor(app.ws.store.get().tabs, "file", standaloneOwner(LOCAL_SIDE), app.ws.cwdOfOwner, r.path);
     app.panels.editors.toItem(editorKey(LOCAL_SIDE, r.path));
     app.panels.fileDialog = undefined;
     app.ws.openUi(ref);
@@ -125,34 +105,6 @@ export function createPaneTab(app: App): PaneTabSlice {
     return () => window.removeEventListener("hashchange", on);
   });
 
-  /** A Files open of a path that is a file tab: that tab takes the focus. */
-  const focusFileTab = (path: string, side = LOCAL_SIDE) => {
-    const key = editorKey(side, path);
-    const ref = app.ws.store.get().tabs.find((tab) => app.ws.editorKeyOfTab(tab) === key);
-    // No ref (its owner is gone): the file goes back to Files with its draft.
-    if (!ref) return void app.panels.editors.toFiles(key);
-    app.panels.fileDialog = undefined;
-    app.ws.open(ref);
-    bumpFocus(ref);
-  };
-  /** Reveal in Files: the tree shows the file (or the breadcrumb folder `dir`) of a file tab, which stays a tab. A standalone file has no Session Files: the whole-machine Filesystem page of its Side opens. */
-  const revealInFiles = (ref: string, dir?: string) => {
-    const path = dir ?? pathOf(ref);
-    if (!path) return;
-    const side = sideOfRef(ref);
-    if (side !== undefined) return void openFilesystem(side);
-    app.panels.treeReveal = { path, dir: !!dir, seq: (app.panels.treeReveal?.seq ?? 0) + 1 };
-    showFiles(ownerOf(ref));
-  };
-  /** Move to Files: the tab closes without a question or toast, the file shows in Files with its draft. */
-  const moveToFiles = (ref: string) => {
-    const path = pathOf(ref);
-    if (!path) return;
-    const key = app.ws.editorKeyOfTab(ref);
-    if (key) app.panels.editors.toFiles(key);
-    app.tabs.closeGroup([ref], true);
-    revealInFiles(ref, undefined);
-  };
   /** The whole-machine Filesystem page of a Side: one tab per Side (it stays while the Side is unavailable). */
   const openFilesystem = (side: string) => openPaneTab(filesystemRef(side));
   /** The HOME Terminal page of a Side: one tab per Side (its first active open creates the HOME shell). */
@@ -163,15 +115,15 @@ export function createPaneTab(app: App): PaneTabSlice {
     return openPaneTab(DATABASES_REF);
   };
   /**
-   * "Open in tab" for a machine file (ADR 0015): a standalone `file:@<side>:<path>` tab sharing the Side + path Editor
-   * state. The machine tab must be in the store before the tab body mounts, or it would fall back to the GH-1112 `fs` flow.
+   * "Open in tab" for a machine file (ADR 0015; the Filesystem Tool view removes this entry in a later ticket): a standalone
+   * `file:@<side>:<path>` tab sharing the Side + path Editor state.
    */
   const openMachineFileTab = async (side: string, path: string) => {
     const key = editorKey(side, path);
     const existing = app.panels.editors.get().tabs[key];
     if (!existing) await app.panels.editors.open(path, { cwd: dirName(path), side, transport: "machine", item: true });
     else if (!existing.item) app.panels.editors.toItem(key);
-    const ref = paneTabFor(app.ws.store.get().tabs, "file", standaloneOwner(side), app.ws.cwdOfOwner, path, undefined, sideOfSession);
+    const ref = paneTabFor(app.ws.store.get().tabs, "file", standaloneOwner(side), app.ws.cwdOfOwner, path);
     return openPaneTab(ref);
   };
   /** The tab of a pane ref takes the focus (its strip button; on a phone its body). */
@@ -199,12 +151,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     get databasesTarget() {
       return databasesTarget;
     },
-    showFiles,
-    openFileTab,
     openByPath,
-    focusFileTab,
-    revealInFiles,
-    moveToFiles,
     openFilesystem,
     openHomeTerminal,
     openDatabases,

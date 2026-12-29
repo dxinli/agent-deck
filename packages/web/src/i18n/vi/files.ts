@@ -192,7 +192,6 @@ export default {
   "files.panel.sendSelectionTitle": "Chèn tệp và các dòng đã chọn vào ô prompt (Alt+K, Option+K trên macOS)",
   "files.panel.save": "Lưu",
   "files.panel.mdPreview": "Xem trước Markdown",
-  "files.panel.moveToFiles": "Chuyển về Tệp",
   "files.panel.breadcrumb": "Đường dẫn",
   // viewer-dialog.tsx
   "files.viewer.plan": "Kế hoạch",

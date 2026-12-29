@@ -34,13 +34,9 @@
     onOpenCommit?: (repo: GitRepo, hash: string) => void;
     /** Open in editor: close the dialog and show the Files tab. */
     onOpenInFiles?: () => void;
-    /** Open in tab (GH-399): the caller closes the dialog and opens the file as a main-area tab. */
-    onOpenTab?: (path: string) => void;
-    /** A path that is a file tab already: the caller closes the dialog and focuses that tab. */
-    onItem?: (path: string) => void;
   }
 
-  let { open, opener, client, status, cwd, side, sideLabel, store, gitStamp, onClose, onSend, onCopy, onShowChanges, repos, onShowGraph, onOpenCommit, onOpenInFiles, onOpenTab, onItem }: Props = $props();
+  let { open, opener, client, status, cwd, side, sideLabel, store, gitStamp, onClose, onSend, onCopy, onShowChanges, repos, onShowGraph, onOpenCommit, onOpenInFiles }: Props = $props();
 
   /** The Files tab swaps its Pop out button for a status line while the dialog is open, so that opener is gone on close: its replacement gets the focus. */
   const replacement = (o: HTMLElement | null | undefined) => (o?.dataset.testid === "files-popout" ? document.querySelector<HTMLElement>("[data-testid=files-popout]") : null);
@@ -49,13 +45,8 @@
 
   // App clears the opener with the dialog, and the close asks finalFocus after that.
   let lastOpener: HTMLElement | null | undefined;
-  // Open in tab: the caller focused the new tab's editor, so the close must not pull the focus back to the opener (GH-504).
-  let keepFocus = false;
   $effect.pre(() => {
-    if (open) {
-      lastOpener = opener;
-      keepFocus = false;
-    }
+    if (open) lastOpener = opener;
   });
   let showTree = $state(true);
   // Esc that CodeMirror's search panel already handled (it closes the panel) must not close the dialog.
@@ -67,7 +58,7 @@
     <DialogBackdrop class="fixed inset-0 z-50 bg-overlay" />
     <DialogPopup
       initialFocus={() => (popOutByMouseOrKeys(opener) ? (store.view.current?.contentDOM ?? true) : true)}
-      finalFocus={() => (keepFocus ? false : lastOpener?.isConnected ? lastOpener : (replacement(lastOpener) ?? shownPrompt() ?? true))}
+      finalFocus={() => (lastOpener?.isConnected ? lastOpener : (replacement(lastOpener) ?? shownPrompt() ?? true))}
       onkeydown={(e: KeyboardEvent) => {
         if (e.key === "Escape") escHandled = e.defaultPrevented;
         trapTab(e as never);
@@ -95,8 +86,6 @@
           {onShowGraph}
           {onOpenCommit}
           {onOpenInFiles}
-          onOpenTab={onOpenTab && ((p: string) => ((keepFocus = true), onOpenTab(p)))}
-          {onItem}
           {showTree}
           onToggleTree={() => (showTree = !showTree)}
           {gitStamp}

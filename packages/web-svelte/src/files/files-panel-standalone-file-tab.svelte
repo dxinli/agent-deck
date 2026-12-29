@@ -20,7 +20,6 @@
     onSend?: (mention: string) => void;
     onFolder?: (dir: string) => void;
     onLink: (path: string, line?: number) => void;
-    onMoveToFiles?: (path: string) => void;
     onFocusTab: () => void;
     ensure: (path: string) => Promise<Readable>;
     onCancel: () => void;
@@ -54,5 +53,5 @@
     {r.error}
   </p>
 {:else}
-  <FileTab {...rest} {side} {transport} standalone readOnly={r.readOnly} />
+  <FileTab {...rest} {side} {transport} readOnly={r.readOnly} />
 {/if}
