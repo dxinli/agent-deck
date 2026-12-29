@@ -10,7 +10,7 @@ import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
-import { isPaneRef, isStandalone, sideOfRef } from "@web/pane-ref.ts";
+import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
 import { defaultCliOf } from "@web/project-settings.ts";
@@ -19,7 +19,7 @@ import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settin
 import { matchesKey } from "@web/shortcuts.ts";
 import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
 import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
-import { isSession, nextSplit } from "@web/split.ts";
+import { nextSplit } from "@web/split.ts";
 import { NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
@@ -145,7 +145,6 @@ export function createCmds(app: App): CmdsSlice {
   const gitProject = $derived(project() ? projectOf(project()!, app.conn.worktrees) : undefined);
   const canWorktree = $derived(!!gitProject && !!app.conn.worktrees[gitProject]?.some((w) => w.main && !w.outsideRoots));
 
-  const ownerOnScreen = $derived(!app.ws.paneRef || (app.split.splitShown && app.ws.split!.ids.includes(app.ws.currentId!)));
   const filesTab = $derived(ed.current.tabs[ed.current.activePath ?? ""]);
   const activeFilesPath = $derived.by(() => {
     const pn = app.panels;
@@ -270,11 +269,7 @@ export function createCmds(app: App): CmdsSlice {
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      focusPrompt: (id?: string) => {
-        const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;
-        if (s) split.focusSplit(s);
-        ws.focusShownPrompt(id ?? s);
-      },
+      focusPrompt: (id?: string) => ws.focusShownPrompt(id),
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,
       openSettings: () => (settingsOpen = true),

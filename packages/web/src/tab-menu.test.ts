@@ -66,54 +66,47 @@ it("GH-356 the split section is last, disabled without a second session, and abs
   expect(tabMenuSections({ ...all, session: false, split: { can: true } })).toHaveLength(2);
 });
 
-it("a legacy pane tab menu has no move-to-panel items; it keeps close, Go to session and split items that follow split.can", () => {
+it("a legacy pane tab menu has no move-to-panel or split items; it keeps close and Go to session", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
   expect(sections.map((x) => x.map((e) => e.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
     ["Go to session"],
-    ["Split right", "Split down"],
   ]);
   const flat = sections.flat();
-  for (const gone of ["moveSide", "moveBottom", "copyId", "reveal"]) expect(flat.map((e) => e.id)).not.toContain(gone);
+  for (const gone of ["moveSide", "moveBottom", "copyId", "reveal", "splitRight", "splitDown", "splitNote"]) expect(flat.map((e) => e.id)).not.toContain(gone);
   expect(flat.filter((e) => e.disabled)).toEqual([]);
-  const off = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: false } }).flat();
-  expect(off.filter((e) => e.disabled).map((e) => e.id)).toEqual(["splitRight", "splitDown"]);
   expect(flat.find((e) => e.id === "goToSession")!.testId).toBe("tab-menu-goToSession");
 });
 
-it("a Git graph pane menu keeps Split right, Split down and the disabled reason, with no move-to-panel rows", () => {
-  const sections = tabMenuSections({ ...all, pane: { label: "Git graph" }, split: { can: false, whole: true } });
-  const flat = sections.flat();
-  expect(flat.map((e) => e.id)).not.toContain("moveSide");
-  expect(flat.map((e) => e.id)).not.toContain("moveBottom");
-  expect(sections.at(-1)!.map((e) => e.id)).toEqual(["splitRight", "splitDown", "splitNote"]);
-  expect(sections.at(-1)!.every((e) => e.disabled)).toBe(true);
-  const note = flat.find((e) => e.id === "splitNote")!;
-  expect(note.label).toBe("Git graph needs the whole area");
-  expect(note.testId).toBe("tab-menu-splitNote");
+it("only Session tabs get Split right / down; pane, Git graph, file, artifact and standalone page menus never do", () => {
+  for (const pane of [{ label: "Git graph" }, { label: "File", item: "file" as const }, { label: "File", item: "file" as const, standalone: true }, { label: "Artifact", item: "artifact" as const }]) {
+    const ids = tabMenuSections({ ...all, pane, split: { can: true } }).flat().map((e) => e.id);
+    for (const gone of ["splitRight", "splitDown", "splitNote", "moveSide", "moveBottom"]) expect(ids, pane.label).not.toContain(gone);
+  }
+  expect(tabMenuSections({ ...all, session: false, split: { can: true } }).flat().map((e) => e.id)).not.toContain("splitRight");
 });
 
-it("GH-399 an item tab: no move to a dock, Move to Files, copy paths and Reveal in Files, then Go to session and split", () => {
+it("GH-399 an item tab: no move to a dock or split, Move to Files, copy paths and Reveal in Files, then Go to session", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } });
   expect(sections.map((s) => s.map((x) => x.id))).toEqual([
     ["moveLeft", "moveRight"],
     ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
     ["moveToFiles", "copyPath", "copyRel", "revealInFiles"],
     ["goToSession"],
-    ["splitRight", "splitDown"],
   ]);
   const flat = sections.flat();
   expect(flat.find((e) => e.id === "moveToFiles")!.label).toBe("Move to Files");
   expect(flat.map((e) => e.id)).not.toContain("moveSide");
+  expect(flat.map((e) => e.id)).not.toContain("splitRight");
   expect(flat.map((e) => e.id)).not.toContain("pin");
 });
 
-it("GH-400 an artifact tab: no dock moves, no file entries; Go to session and split stay; GH-176 one Move to Artifacts row", () => {
+it("GH-400 an artifact tab: no dock moves, no file or split entries; Go to session stays; GH-176 one Move to Artifacts row", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "Artifact", item: "artifact" }, split: { can: true } });
   const ids = sections.flat().map((e) => e.id);
-  for (const gone of ["moveSide", "moveBottom", "moveToFiles", "copyPath", "copyRel", "revealInFiles", "pin"]) expect(ids).not.toContain(gone);
-  expect(ids).toEqual(expect.arrayContaining(["goToSession", "splitRight", "splitDown", "close"]));
+  for (const gone of ["moveSide", "moveBottom", "moveToFiles", "copyPath", "copyRel", "revealInFiles", "pin", "splitRight", "splitDown"]) expect(ids).not.toContain(gone);
+  expect(ids).toEqual(expect.arrayContaining(["goToSession", "close"]));
   expect(sections.flat().filter((e) => e.id === "moveToArtifacts")).toEqual([expect.objectContaining({ label: "Move to Artifacts", testId: "tab-menu-moveToArtifacts" })]);
 });
 

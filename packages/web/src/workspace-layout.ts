@@ -112,13 +112,13 @@ export type Step = { state: WorkspaceState; effects: WorkspaceEffect[]; result: 
 export const stripOf = (s: Pick<WorkspaceState, "tabs" | "docked" | "wide">) => stripTabs(s.tabs, s.docked, s.wide);
 /** The docked ids of `area` in strip order; none on a narrow screen. */
 export const dockedHere = (s: Pick<WorkspaceState, "tabs" | "docked" | "wide">, area: DockArea) => (s.wide ? dockedIn(s.tabs, s.docked, area) : []);
-/** Would Split right / down of `id` find a partner (`outside`: `id` may be a tab a drop just opened, not in the strip yet)? */
+/** Would Split right / down of Session `id` find another Session partner (`outside`: `id` may be a tab a drop just opened, not in the strip yet)? */
 export const canSplit = (s: WorkspaceState, id: string, dir: SplitDir, before?: boolean, outside = false) => {
   const strip = stripOf(s);
   return !!splitTo(s.split, outside && !strip.includes(id) ? [...strip, id] : strip, s.active, id, dir, before);
 };
-/** Showing `id` in split `at` of the shown split would leave it without a session. */
-export const placeRefused = (split: Split, id: string, at: number) => !placeIn(split, id, at).ids.some(isSession);
+/** Showing `id` in split `at` of the shown split would put a non-session in it (only Sessions take part in a split). */
+export const placeRefused = (split: Split, id: string, at: number) => !isSession(id) || !placeIn(split, id, at).ids.every(isSession);
 /** The tab Reopen closed tab would bring back. */
 export const reopenable = (s: Pick<WorkspaceState, "closed" | "tabs">, exists: (id: string) => boolean) => popClosed(s.closed, exists, s.tabs).tab;
 
@@ -146,24 +146,19 @@ function selectDocked(d: Draft, id: string) {
   d.fx.push({ type: "revealDock", area: a });
 }
 
-/** Makes `t` the active tab of split `s`: the subagent view of each tab goes with it, the hash follows. */
+/** Makes Session `t` the active tab of split `s`: the subagent view of each tab goes with it, the hash follows. */
 function enter(d: Draft, s: Split, t: string, fromUrl: boolean) {
   const cur = d.s.active;
   const sw = cur === t ? { runs: s.runs, run: d.s.run } : switchRuns(s.runs, cur, d.s.run, t);
   d.s.split = { ...s, runs: sw.runs };
   d.s.active = t;
   d.s.run = sw.run;
-  if (!fromUrl) {
-    // A standalone page has no shareable hash: clear a session hash so a refresh restores the stored standalone page.
-    if (isStandalone(t)) {
-      if (cur !== undefined && !isStandalone(cur)) d.fx.push({ type: "url", hash: undefined });
-    } else d.fx.push({ type: "url", hash: sw.run ? runHash(t, sw.run) : tabHash(t) });
-  }
+  if (!fromUrl) d.fx.push({ type: "url", hash: sw.run ? runHash(t, sw.run) : tabHash(t) });
 }
 
 function focusSplit(d: Draft, id: string, fromUrl: boolean) {
   const s = d.s.split;
-  if (!s || !s.ids.includes(id) || id === d.s.active) return;
+  if (!s || !isSession(id) || !s.ids.includes(id) || id === d.s.active) return;
   enter(d, s, id, fromUrl);
 }
 
@@ -315,7 +310,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
     case "move":
       return setTabs(d, moveTab(s.tabs, i.from, i.to));
     case "split": {
-      // A tab that a drop just opened (a moved pane, an undocked session) may be outside the strip.
+      // A tab that a drop just opened (an undocked Session) may be outside the strip.
       const strip = stripOf(s);
       const r = splitTo(s.split, strip.includes(i.id) ? strip : [...strip, i.id], s.active, i.id, i.dir, i.before);
       if (!r) return;
@@ -324,6 +319,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return;
     }
     case "openBeside": {
+      if (!isSession(i.id) || !isSession(i.source)) return;
       open(d, i.id);
       // A docked source already shows in its dock beside the new session: no split with an unrelated tab.
       if (s.wide && s.docked[i.source]) return selectDocked(d, i.source);
@@ -334,6 +330,7 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return focusSplit(d, i.id, false);
     }
     case "placeInSplit": {
+      if (!isSession(i.id)) return;
       if (!s.split) return open(d, i.id);
       enter(d, placeIn(s.split, i.id, i.at), i.id, false);
       d.result.applied = true;

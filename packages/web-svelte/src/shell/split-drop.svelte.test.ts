@@ -5,6 +5,7 @@ import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { DOCKED_DRAG_TYPE } from "@/chrome/dock-area.ts";
 import type { Drag } from "@web/pane-drop.ts";
+import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
 import { splitDrop } from "@/lib/runes/split-drop.svelte.ts";
 
 let stop: (() => void) | undefined;
@@ -57,6 +58,17 @@ it("GH-402 a disabled area ignores the drag", () => {
   const { area } = mount({ enabled: () => false, onDrop });
   act(() => void area.dispatchEvent(ev("drop", { [DOCKED_DRAG_TYPE]: "s1" })));
   expect(onDrop).not.toHaveBeenCalled();
+});
+
+it("a drag the area does not accept (a non-session tab) shows no split-drop target and is not dropped", () => {
+  const onDrop = vi.fn();
+  const { area, state } = mount({ enabled: () => true, accept: (d) => ("tab" in d ? d.tab === "a" : true), onDrop, refuse: () => undefined });
+  act(() => void area.dispatchEvent(ev("dragover", { [TAB_DRAG_TYPE]: "file:@local:/x/a.ts" })));
+  expect(state()).toBeUndefined();
+  act(() => void area.dispatchEvent(ev("drop", { [TAB_DRAG_TYPE]: "file:@local:/x/a.ts" })));
+  expect(onDrop).not.toHaveBeenCalled();
+  act(() => void area.dispatchEvent(ev("drop", { [TAB_DRAG_TYPE]: "a" })));
+  expect(onDrop.mock.calls.map((c) => c[0])).toEqual([{ tab: "a" }]);
 });
 
 it("GH-555 a file tree row drag (application/x-agent-deck-entry) is neither shown nor dropped by the split area", () => {

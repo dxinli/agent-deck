@@ -163,6 +163,50 @@ describe("Quick compact beside a source with a background task", { tags: ["regre
     expect(r.state.dockSel).toEqual({ side: S });
     has(r.effects, { type: "revealDock", area: "side" });
   });
+  it("a non-session target or source opens no split", () => {
+    const FILE = "file:@local:/x/a.ts";
+    const target = run(ws({ tabs: [S], active: S }), { type: "openBeside", id: FILE, source: S });
+    expect(target.result.applied).toBeUndefined();
+    expect(target.state.split).toBeUndefined();
+    const source = run(ws({ tabs: [S, FILE], active: S }), { type: "openBeside", id: N, source: FILE });
+    expect(source.result.applied).toBeUndefined();
+    expect(source.state.split).toBeUndefined();
+  });
+});
+
+it("a subagent run view in a split follows the active split and its URL; switching splits keeps the other run", () => {
+  const split = { dir: "row" as const, ids: [A, B], at: 0, ratio: 0.5, runs: { [B]: "rb" } };
+  const shown = run(ws({ tabs: [A, B], active: A, split }), { type: "showRun", session: A, run: "ra" });
+  expect(shown.state).toMatchObject({ run: "ra", split: { ids: [A, B], at: 0, runs: { [B]: "rb" } } });
+  has(shown.effects, { type: "url", hash: `#${A}/agent/ra`, push: true });
+  const switched = run(shown.state, { type: "focusSplit", id: B });
+  expect(switched.state.active).toBe(B);
+  expect(switched.state.run).toBe("rb");
+  expect(switched.state.split?.runs).toEqual({ [A]: "ra" });
+  has(switched.effects, { type: "url", hash: `#${B}/agent/rb` });
+  const back = run(switched.state, { type: "focusSplit", id: A });
+  expect(back.state.run).toBe("ra");
+  expect(back.state.split?.runs).toEqual({ [B]: "rb" });
+  has(back.effects, { type: "url", hash: `#${A}/agent/ra` });
+});
+
+it("a legacy stored split with a non-session tab reads as no split; a two-Session split loads", () => {
+  const store = new Map<string, string>([
+    ["agent-deck.tabs", JSON.stringify([A, B])],
+    ["agent-deck.split", JSON.stringify({ dir: "row", ids: [A, `file:${A}:/p/a.ts`], at: 0, ratio: 0.5 })],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  try {
+    expect(loadWorkspace(`#${A}`, true).split).toBeUndefined();
+    store.set("agent-deck.split", JSON.stringify({ dir: "col", ids: [A, B], at: 1, ratio: 0.3 }));
+    expect(loadWorkspace(`#${B}`, true).split).toEqual({ dir: "col", ids: [A, B], at: 1, ratio: 0.3 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("standalone pages and file tabs (ADR 0015)", () => {
@@ -181,10 +225,10 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       // Never a shareable standalone hash; the session hash is cleared so a refresh restores the stored standalone page.
       expect(next.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
     }
-    const split = { dir: "row" as const, ids: [A, FS], at: 0, ratio: 0.5 };
-    const focused = run(ws({ tabs: [A, FS], active: A, split }), { type: "focusSplit", id: FS });
-    expect(focused.state.active).toBe(FS);
-    expect(focused.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+    const focused = run(ws({ tabs: [A, FS], active: A, split: { dir: "row" as const, ids: [A, FS], at: 0, ratio: 0.5 } }), { type: "focusSplit", id: FS });
+    expect(focused.state.active).toBe(A);
+    expect(focused.state.split).toBeUndefined();
+    expect(focused.effects.filter((e) => e.type === "url")).toEqual([]);
     // Switching between two standalone tabs writes no URL at all (it is already empty).
     const sw = run(ws({ tabs: [FS, HT], active: FS }), { type: "open", id: HT });
     expect(sw.effects.some((e) => e.type === "url")).toBe(false);
@@ -203,13 +247,23 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     expect(idle.effects).toEqual([]);
   });
 
-  it("two standalone tabs cannot split; a standalone can pair with a session", () => {
-    const r = run(ws({ tabs: [A, FS, HT], active: FS }), { type: "split", id: HT, dir: "row" });
-    expect(r.result.applied).toBeUndefined();
-    expect(r.state.split).toBeUndefined();
-    const ok = run(ws({ tabs: [A, FS, HT], active: A }), { type: "split", id: FS, dir: "row" });
+  it("only Sessions split: standalone pages, file/artifact tabs and panes cannot be split targets or partners", () => {
+    for (const target of [FS, HT, FILE, `plan:${A}`, `files:${A}`, `artifact:${A}:p1`]) {
+      const r = run(ws({ tabs: [A, target], active: A }), { type: "split", id: target, dir: "row" });
+      expect(r.result.applied, target).toBeUndefined();
+      expect(r.state.split, target).toBeUndefined();
+    }
+    // A session needs another session as partner; non-session tabs are skipped.
+    expect(run(ws({ tabs: [A, FS], active: A }), { type: "split", id: A, dir: "row" }).state.split).toBeUndefined();
+    const ok = run(ws({ tabs: [A, FS, B], active: A }), { type: "split", id: A, dir: "row", before: true });
     expect(ok.result.applied).toBe(true);
-    expect(ok.state.split?.ids).toEqual([A, FS]);
+    expect(ok.state.split?.ids).toEqual([A, B]);
+    // placeInSplit refuses a non-session and keeps the split's two sessions.
+    const split = { dir: "row" as const, ids: [A, B], at: 0, ratio: 0.5 };
+    const placed = run(ws({ tabs: [A, B, FS], active: A, split }), { type: "placeInSplit", id: FS, at: 1 });
+    expect(placed.result.applied).toBeUndefined();
+    expect(placed.state.split?.ids).toEqual([A, B]);
+    expect(placed.state.active).toBe(A);
   });
 
   it("remembers the active standalone page locally; a session hash wins and leaving it clears the stored page", () => {

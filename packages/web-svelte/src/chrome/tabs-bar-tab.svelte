@@ -95,7 +95,7 @@
       canReopen,
       hasCwd: !!t.cwd,
       dock: canSplit !== undefined,
-      split: canSplit === undefined ? undefined : { can: canSplit, whole: t.kind === "graph" },
+      split: canSplit === undefined ? undefined : { can: canSplit },
       external: openExt && t.kind === "file" && t.cwd && openExt.canOpen(t.cwd) ? externalEntries({ isDir: false, editors: openExt.editors, local: !t.cwd || openExt.isLocal(t.cwd), remote: openExt.isRemote(t.cwd) || !!openExt.remoteBrowser }) : undefined,
     })
       // Without onCommand: Move and Close tab only.
@@ -202,11 +202,11 @@
       {#if i > 0}<ContextMenuSeparator class="-mx-1 my-1 h-px bg-border" />{/if}
       {#each sec as x (x.id)}
         <ContextMenuItem
-          class={x.id === "splitNote" ? cn(ITEM, "text-muted-foreground text-xs") : ITEM}
+          class={ITEM}
           disabled={x.disabled}
           data-testid={x.testId}
           title={x.title}
-          onSelect={() => (x.id === "moveLeft" ? onMenuMove(-1) : x.id === "moveRight" ? onMenuMove(1) : x.id === "close" ? onMenuClose() : x.id === "splitNote" ? undefined : onCommand?.(x.id))}
+          onSelect={() => (x.id === "moveLeft" ? onMenuMove(-1) : x.id === "moveRight" ? onMenuMove(1) : x.id === "close" ? onMenuClose() : onCommand?.(x.id))}
         >
           {x.label}
         </ContextMenuItem>

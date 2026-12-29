@@ -16,12 +16,9 @@
   const client = $derived(app.conn.client);
   const cwd = $derived(app.ws.cwdOfOwner(owner));
   const on = $derived(ref === app.ws.activeId);
-  const split = $derived(app.split.inSplit(ref) ? app.split.splitProps(ref) : undefined);
-  const boxClass = $derived(split ? `${split.class} flex flex-col` : here ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden");
-  const boxAttrs = $derived(split ? { ...split, class: undefined } : {});
 </script>
 
-<div {...boxAttrs} class={boxClass} data-pane-tab-body={ref} tabindex="-1">
+<div class={here ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-pane-tab-body={ref} tabindex="-1">
   {#if kind === "file" && isStandalone(ref)}
     {#if client}
       {@const path = pathOf(ref)!}
