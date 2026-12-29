@@ -240,6 +240,24 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === session.id)?.cliSessionId).toBe(session.cliSessionId);
   });
 
+  it("stops late discovery after the session cwd is deleted", { tags: ["regression"] }, async () => {
+    const s = setup();
+    const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "gone-cwd" }));
+    const id = session.id;
+    const initial = session.cliSessionId!;
+    rmSync(s.cwd, { recursive: true, force: true });
+    s.broadcasts.length = 0;
+    // Both a same-path rollout (which would pass Codex's cwd check) and another cwd's lock/rollout must be ignored while
+    // the record's cwd no longer exists.
+    s.writeLock(ID);
+    s.writeRollout(ID, { cwd: s.cwd, mtime: Date.now(), prompt: "same path" });
+    s.writeLock(ID2);
+    s.writeRollout(ID2, { cwd: s.cwdB, mtime: Date.now(), prompt: "elsewhere" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.manager.list().find((r) => r.id === id)?.cliSessionId).toBe(initial);
+    expect(s.broadcasts.some((m) => m.type === "transcript.changed" && m.sessionId === id)).toBe(false);
+  });
+
   it("never adopts a subagent lock as the conversation, and heals a stored subagent id back to its parent thread", async () => {
     const s = setup();
     const session = createdSession(await s.manager.create({ cwd: s.cwd, name: "subagents" }));

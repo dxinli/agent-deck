@@ -294,6 +294,26 @@ describe("Codex rollouts, titles and holders", () => {
     expect(await discover.find({ ...base, current: ID2 })).toEqual({ cliSessionId: CHILD, transcriptPath: clearFile });
   });
 
+  it("does not adopt a new lock whose rollout belongs to another cwd", { tags: ["regression"] }, async () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    const other = temp("codex-other-");
+    const adapter = createCodexAdapter({ codexHome: home });
+    const discover = adapter.discover!;
+    const now = Date.now();
+    const base = { cwd, since: now - 10_000, snapshot: discover.snapshot(cwd), current: ID, claimed: () => false };
+
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    writeFileSync(join(locksDir, `${ID2}.lock`), "");
+    writeRollout(home, ID2, other, { firstPrompt: "elsewhere" });
+    expect(await discover.find(base)).toBeUndefined();
+
+    // A lock with no rollout yet still works (the launch-time hint before the first prompt).
+    writeFileSync(join(locksDir, `${CHILD}.lock`), "");
+    expect(await discover.find(base)).toEqual({ cliSessionId: CHILD });
+  });
+
   it("resolves resume targets: fresh, newest in cwd, skipping claimed/held conversations, then stored if its file exists", async () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");

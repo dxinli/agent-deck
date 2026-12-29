@@ -27,6 +27,8 @@ export function createProjects({ file, now = Date.now }: { file?: string; now?: 
       });
     },
     has: (cwd: string) => trim(cwd) in store.get().opened,
+    /** True for a project the user explicitly removed (until it is opened again). */
+    isRemoved: (cwd: string) => trim(cwd) in store.get().removed,
     /** Hides the project from the list; its files and transcripts stay. */
     remove(cwd: string) {
       cwd = trim(cwd);

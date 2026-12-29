@@ -689,23 +689,47 @@ export function createDaemon(opts: {
       } catch (err) {
         console.error("saving projects failed:", err);
       }
-    const open = projects.list(listed).filter((cwd) => allowed(cwd));
+    const open = projects.list(listed).filter((cwd) => allowed(cwd) || missingInRoots(cwd));
+    const existing = open.filter((cwd) => allowed(cwd));
     const worktrees: Record<string, Worktree[]> = {};
     await Promise.all(
-      open.map(async (cwd) => {
+      existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
         if (l) worktrees[cwd] = l;
       }),
     );
     const origins: Record<string, string> = {};
     await Promise.all(
-      open.map(async (cwd) => {
+      existing.map(async (cwd) => {
         const key = await originOf(cwd);
         if (key) origins[cwd] = key;
       }),
     );
     worktreePaths = new Set(Object.values(worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path)));
     const shown = new Set([...open, ...worktreePaths]);
+    const removedAtOrAbove = (cwd: string) => {
+      for (let dir = cwd; ; ) {
+        if (projects.isRemoved(dir)) return true;
+        const up = dirname(dir);
+        if (up === dir) return false;
+        dir = up;
+      }
+    };
+    // A TUI Session must not vanish because its cwd was deleted (for example a cleaned-up worktree): keep its group
+    // visible as a display-only project until the user removes it or an ancestor project. Never resurrect an explicitly
+    // removed project.
+    const fallback = new Map<string, { cwd: string; lastActivity: number }>();
+    for (const r of tuiRows) {
+      const cwd = trim(r.cwd);
+      if (shown.has(cwd) || !missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
+      const hit = fallback.get(cwd);
+      if (hit) hit.lastActivity = Math.max(hit.lastActivity, r.lastActivity);
+      else fallback.set(cwd, { cwd, lastActivity: r.lastActivity });
+    }
+    for (const { cwd } of [...fallback.values()].sort((a, b) => b.lastActivity - a.lastActivity)) {
+      open.push(cwd);
+      shown.add(cwd);
+    }
     const topIds = new Set(listed.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
     return {
       projects: open,

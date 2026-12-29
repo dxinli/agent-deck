@@ -795,7 +795,8 @@ export type ScratchArtifact = { path: string; title: string; feature: string; mt
 export type ArtifactListResult = { artifacts: ScratchArtifact[] };
 
 /**
- * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.
+ * `projects`: added project cwds (project.open, a created session, a deep link), newest activity first, plus display-only
+ * entries for TUI Sessions whose cwd disappeared inside the roots (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
  */

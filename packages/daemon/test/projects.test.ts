@@ -41,6 +41,18 @@ describe("projects", () => {
     expect(p.list([])).toEqual(["/r/x"]);
   });
 
+  it("tracks explicit removal across open and reload", { tags: ["regression"] }, () => {
+    const file = join(mkdtempSync(join(tmpdir(), "projects-")), "projects.json");
+    const p = createProjects({ file, now: () => 100 });
+    p.open("/r/x/");
+    expect(p.isRemoved("/r/x")).toBe(false);
+    p.remove("/r/x");
+    expect(p.isRemoved("/r/x/")).toBe(true);
+    expect(createProjects({ file }).isRemoved("/r/x")).toBe(true);
+    p.open("/r/x");
+    expect(p.isRemoved("/r/x")).toBe(false);
+  });
+
   it("seed (upgrade) adds the given session cwds once, not those removed after their last activity; an old file is not seeded", () => {
     const file = join(mkdtempSync(join(tmpdir(), "projects-")), "projects.json");
     writeFileSync(file, '{"opened":{"/r/opened":5},"removed":{"/r/gone":100}}');

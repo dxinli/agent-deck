@@ -740,7 +740,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   let transcriptPoll: NodeJS.Timeout | undefined;
   /** One late CLI Session ID discovery attempt (a CLI that assigns the id after launch). Never blocks create/restart. */
   const discoverOnce = async (rec: TuiRecord) => {
-    if (closed || rec.state !== "running" || !rec.runtime) return;
+    if (closed || rec.state !== "running" || !rec.runtime || !cwdOk(rec.cwd)) return;
     const a = adapterOf(rec.cli);
     const d = a.discover;
     if (!d) return;
@@ -751,7 +751,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     } catch {
       return;
     }
-    if (closed || rec.state !== "running" || records.get(rec.sessionId) !== rec) return;
+    if (closed || rec.state !== "running" || records.get(rec.sessionId) !== rec || !cwdOk(rec.cwd)) return;
     // A hook may have switched the conversation while find() was in flight: that result named the old snapshot.
     if (rec.cliSessionId !== current) return;
     if (!found || !a.isSessionId(found.cliSessionId)) return;
@@ -1805,7 +1805,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** One tick: per running record's cwd, the newest transcript; if a live CLI holds it and it is not the stored one, reconcile. */
   const driftTick = async () => {
     if (closed) return;
-    const running = [...records.values()].filter((r) => r.state === "running" && r.runtime && adapterOf(r.cli).transcript.probe);
+    const running = [...records.values()].filter((r) => r.state === "running" && r.runtime && cwdOk(r.cwd) && adapterOf(r.cli).transcript.probe);
     // The newest transcript a live CLI holds (not merely the newest: a `/clear` can leave the two files in the same mtime
     // instant, and a sibling SDK session's newer file is not this pane's conversation). None held: nothing this tick.
     // The floor is the record's own creation (Q5) — a long-running session's transcript is minutes old, not seconds.
