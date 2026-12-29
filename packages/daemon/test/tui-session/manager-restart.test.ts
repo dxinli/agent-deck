@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import type { ServerMessage } from "@agent-deck/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { createPiAdapter } from "../../src/cli/pi.ts";
+import { PI_HOLDER_SESSION_ENV } from "../../src/cli/pi-holders.ts";
 import { projectFolder } from "../../src/transcript-reader.ts";
 import { createTuiManager, type TuiManagerOptions } from "../../src/tui-session/manager.ts";
 import type { TuiMeta } from "../../src/tui-session/registry.ts";
@@ -85,6 +87,42 @@ const setup = (o: ClaudeTestManagerOptions = {}) => {
 };
 
 const meta = (o: Partial<TuiMeta> = {}): TuiMeta => ({ sessionId: ID, cli: "claude", cliSessionId: A, name: "demo", cwd: ROOT, createdAt: RECENT, state: "exited", exitedAt: RECENT, exitCode: 1, ...o });
+
+const PI_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const PI_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+/** A Pi-adapter manager fixture with a read-only Pi v3 transcript writer and its persisted hook token. */
+const piSetup = (o: { run?: TmuxRunner; addProject?: (cwd: string) => void } = {}) => {
+  const agentDir = mkdtempSync(join(tmpdir(), "tui-restart-pi-agent-"));
+  const sessionDir = join(agentDir, "sessions");
+  mkdirSync(sessionDir, { recursive: true });
+  const adapter = createPiAdapter({
+    agentDir,
+    sessionDir,
+    piBin: () => process.execPath,
+    versionRun: async () => ({ status: 0, stdout: "1.12.0\n", stderr: "" }),
+    holderProbe: { supported: true, snapshot: () => ({ processes: [], uncertain: false }) },
+  });
+  const s = setup({ cli: adapter, ...(o.run && { run: o.run }), ...(o.addProject && { addProject: o.addProject }) });
+  const writeTranscript = (id: string, cwd: string, text = "pi prompt") => {
+    const folder = join(sessionDir, `--${cwd.replace(/[\\/:]/g, "-")}--`);
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `2026-12-22T00-00-00Z_${id}.jsonl`);
+    writeFileSync(
+      file,
+      [
+        { type: "session", version: 3, id, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+        { type: "message", id: "u1", parentId: null, timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text }], timestamp: 1 } },
+      ]
+        .map((l) => JSON.stringify(l))
+        .join("\n") + "\n",
+    );
+    return file;
+  };
+  const hookToken = () =>
+    (JSON.parse(readFileSync(s.registry, "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] }).sessions.find((r) => r.sessionId === ID)?.hookToken!;
+  return { ...s, adapter, agentDir, sessionDir, writeTranscript, hookToken };
+};
 
 describe("restart()", () => {
   it("refuses a running session (not_exited) and an unknown one (session_not_found)", async () => {
@@ -525,5 +563,132 @@ describe("restart never resumes another live CLI's conversation", () => {
     expect(cmd[cmd.length - 1]).toContain(A);
     expect(cmd[cmd.length - 1]).not.toContain(B);
     expect(s.rows()[0]!.cliSessionId).toBe(A);
+  });
+});
+
+describe("restart() a Missing-cwd Pi Session", () => {
+  it("launches the transcript jsonl absolute path and moves the record only after Pi continues in the chosen directory", async () => {
+    const t = tmux();
+    const target = mkdtempSync(join(ROOT, "pi-chosen-continue-"));
+    const gone = join(ROOT, "gone-pi-continue");
+    const added: string[] = [];
+    const s = piSetup({ run: t.run, addProject: (cwd) => added.push(cwd) });
+    const file = s.writeTranscript(PI_A, gone, "continue prompt");
+    s.seed([meta({ cli: "pi", cliSessionId: PI_A, cwd: gone, name: basename(gone) })]);
+    await s.manager.start();
+
+    const restarted = await s.manager.restart(ID, { cwd: target });
+    expect(restarted).toMatchObject({ resumed: true, session: { id: ID, cli: "pi", cliSessionId: PI_A, cwd: gone, state: "idle" } });
+    const start = t.calls.find((c) => c.includes("new-session"))!;
+    expect(start[start.indexOf("-c") + 1]).toBe(target);
+    const script = start[start.length - 1]!;
+    expect(script).toContain("cd ");
+    expect(script).toContain(target);
+    expect(script).toContain("--session ");
+    expect(script).toContain(file);
+    expect(script).toMatch(/--session\s+.*\.jsonl/);
+    expect(script).not.toContain("--session-id");
+    expect(script).toContain(`export ${PI_HOLDER_SESSION_ENV}='${PI_A}'`);
+    // The record has not moved yet: Pi first shows its native Continue / Fork / Cancel prompt.
+    expect(s.rows()[0]).toMatchObject({ cwd: gone, cliSessionId: PI_A, name: basename(gone), state: "running" });
+    expect(added).toContain(target);
+    expect(added).not.toContain(gone);
+
+    // Pi chose "Continue in D": a startup SessionStart with the same conversation id and hook cwd D.
+    expect(s.manager.hook(ID, s.hookToken(), { type: "session_start", reason: "startup", sessionId: PI_A, sessionFile: file, cwd: target })).toBe("ok");
+    expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_A, name: basename(target), state: "running" });
+    expect(s.rows()[0]).not.toHaveProperty("previousCliSessionIds");
+    expect(s.manager.list().find((r) => r.id === ID)).toMatchObject({ cwd: target, cliSessionId: PI_A, state: "idle" });
+    // The transcript still finds its history by cliSessionId across directories (header cwd is the old one).
+    expect(await s.manager.transcript(ID)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "continue prompt" })]) });
+  });
+
+  it("switches to the forked conversation on Pi's Fork choice, keeping the old id as previous and the same TUI Session row", async () => {
+    const t = tmux();
+    const target = mkdtempSync(join(ROOT, "pi-chosen-fork-"));
+    const gone = join(ROOT, "gone-pi-fork");
+    const s = piSetup({ run: t.run });
+    const oldFile = s.writeTranscript(PI_A, gone, "old prompt");
+    s.seed([meta({ cli: "pi", cliSessionId: PI_A, cwd: gone, name: basename(gone) })]);
+    await s.manager.start();
+    await s.manager.restart(ID, { cwd: target });
+
+    // Pi forked into D: a new conversation id and transcript (header cwd = D), reported as the startup SessionStart.
+    const newFile = s.writeTranscript(PI_B, target, "forked prompt");
+    expect(s.manager.hook(ID, s.hookToken(), { type: "session_start", reason: "startup", sessionId: PI_B, sessionFile: newFile, cwd: target })).toBe("ok");
+    expect(s.rows()).toHaveLength(1);
+    expect(s.manager.list()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" });
+    expect(s.manager.list().find((r) => r.id === ID)).toMatchObject({ cwd: target, cliSessionId: PI_B, state: "idle" });
+    expect(s.manager.conversationIds().has(PI_A)).toBe(true);
+    expect(s.manager.conversationIds().has(PI_B)).toBe(true);
+    // The old conversation still belongs to this TUI Session (the same rule as /new and /fork).
+    expect(await s.manager.create({ cwd: target, name: "old", cli: "pi", resumeSessionId: PI_A })).toMatchObject({ code: "session_owned" });
+    // The transcript page reads the forked conversation.
+    expect(await s.manager.transcript(ID)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "forked prompt" })]) });
+    expect(oldFile).toContain(`_${PI_A}.jsonl`);
+
+    // Later normal restarts resume the new conversation id in the new directory.
+    await s.manager.closeSession(ID);
+    const again = await s.manager.restart(ID);
+    expect(again).toMatchObject({ resumed: true, session: { cwd: target, cliSessionId: PI_B, state: "idle" } });
+    const script = t.calls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
+    expect(script).toContain("--session ");
+    expect(script).toContain(PI_B);
+    expect(script).not.toContain(newFile);
+  });
+
+  it("keeps the record exited with its id and cwd unchanged when Pi's choice is cancelled", async () => {
+    let paneDead = false;
+    const target = mkdtempSync(join(ROOT, "pi-chosen-cancel-"));
+    const gone = join(ROOT, "gone-pi-cancel");
+    const calls: string[][] = [];
+    const run: TmuxRunner = async (argv) => {
+      calls.push(argv);
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("list-sessions")) return { status: 0, stdout: "", stderr: "" };
+      if (argv.includes("capture-pane")) return { status: 0, stdout: "SCREEN", stderr: "" };
+      if (argv.includes("display-message")) {
+        const tpl = argv[argv.length - 1] ?? "";
+        if (tpl.startsWith("#{window_width}")) return { status: 0, stdout: paneDead ? `120 36 1 0 ${target}\n` : `120 36 0  ${target}\n`, stderr: "" };
+        if (tpl === "#{pane_pid}") return { status: 0, stdout: "4242\n", stderr: "" };
+        return { status: 0, stdout: `0  ${target} pi\n`, stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const s = piSetup({ run });
+    const oldFile = s.writeTranscript(PI_A, gone, "cancel prompt");
+    const before = readFileSync(oldFile, "utf8");
+    s.seed([meta({ cli: "pi", cliSessionId: PI_A, cwd: gone, name: basename(gone) })]);
+    await s.manager.start();
+    await s.manager.restart(ID, { cwd: target });
+    expect(s.manager.list().find((r) => r.id === ID)).toMatchObject({ cwd: gone, cliSessionId: PI_A, state: "idle" });
+
+    // Pi's Cancel exits the process before loading the extension: no SessionStart/SessionEnd hook, just the pane ending.
+    paneDead = true;
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === ID)?.state).toBe("exited"), { timeout: 3_000 });
+    expect(s.rows()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ cwd: gone, cliSessionId: PI_A, state: "exited" });
+    expect(s.rows()[0]).not.toHaveProperty("previousCliSessionIds");
+    expect(s.rows()[0]!.cliSessionId).toBe(PI_A);
+    expect(readFileSync(oldFile, "utf8")).toBe(before);
+    // The exited row still reads its transcript by id across directories.
+    expect(await s.manager.transcript(ID)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "cancel prompt" })]) });
+  });
+
+  it("keeps a normal-cwd Pi resume on the conversation id without a relocation or deferred move", async () => {
+    const t = tmux();
+    const s = piSetup({ run: t.run });
+    const file = s.writeTranscript(PI_A, ROOT, "normal prompt");
+    s.seed([meta({ cli: "pi", cliSessionId: PI_A, cwd: ROOT, name: "normal" })]);
+    await s.manager.start();
+    const restarted = await s.manager.restart(ID);
+    expect(restarted).toMatchObject({ resumed: true, session: { id: ID, cli: "pi", cliSessionId: PI_A, cwd: ROOT, state: "idle" } });
+    expect(s.rows()[0]).toMatchObject({ cwd: ROOT, cliSessionId: PI_A, state: "running" });
+    const script = t.calls.find((c) => c.includes("new-session"))!.at(-1)!;
+    expect(script).toContain("--session ");
+    expect(script).toContain(PI_A);
+    expect(script).not.toContain(file);
+    expect(script).not.toContain("--session-id");
   });
 });

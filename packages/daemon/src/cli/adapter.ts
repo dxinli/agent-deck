@@ -286,6 +286,9 @@ export type CliLaunchOptions = {
   cliSessionId: string;
   /** `true` or a conversation id: resume that conversation; absent or "new": start with `cliSessionId`. */
   resume?: string | boolean;
+  /** `true`: the launch resumes a Missing-cwd Session in another directory (`cwd`) chosen by the user. Pi passes the
+   *  transcript's absolute jsonl path to `--session` to trigger its native Continue / Fork / Cancel choice. */
+  relocated?: boolean;
   /** What `hooks.install` produced for this launch (adapter-specific). */
   hooks?: CliHookInstallation;
 };
@@ -338,6 +341,10 @@ export type CliAdapter = {
   newSessionId(): string;
   /** The login-shell command that runs the interactive CLI (new or resumed) in tmux. */
   launchCommand(o: CliLaunchOptions): string;
+  /** Optional: a relocated Resume only moves the record's cwd once the CLI actually starts the conversation (a
+   *  SessionStart hook); the CLI may first prompt the user to Continue/Fork/Cancel (Pi). Absent: the move commits at
+   *  launch. */
+  deferRelocatedCwd?: boolean;
   /** Per-session hook installation and payload parsing/reduction. */
   hooks: CliHooksAdapter;
   /** Transcript location, read-only reader, metadata/listing and resume target. */

@@ -118,6 +118,7 @@ export const piStartCommand = ({
   sessionId,
   resume,
   extensionFile,
+  sessionFile,
 }: {
   cwd: string;
   bin: string;
@@ -127,11 +128,15 @@ export const piStartCommand = ({
   resume?: string | boolean;
   /** The per-session hook extension passed with `--extension`. */
   extensionFile?: string;
+  /** Relocated Resume: the transcript's absolute jsonl path to pass to `--session` instead of the id (Pi's native
+   *  Continue / Fork / Cancel prompt). The managed-process marker still names the conversation id. */
+  sessionFile?: string;
 }): string => {
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const ext = extensionFile ? `--extension ${quote(extensionFile)} ` : "";
-  const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed ? `--session ${quote(target)}` : `--session-id ${quote(target)}`}`;
+  const sessionArg = sessionFile ? quote(sessionFile) : quote(target);
+  const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed || sessionFile ? `--session ${sessionArg}` : `--session-id ${quote(target)}`}`;
   const env = [`export ${PI_HOLDER_SESSION_ENV}=${quote(target)}`];
   if (sessionId) env.push(`export ${PI_HOLDER_TUI_SESSION_ENV}=${quote(sessionId)}`);
   return loginShellCommand(script, env);
@@ -635,10 +640,22 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     },
     isSessionId: (id: string) => PI_SESSION_ID_RE.test(id),
     newSessionId: () => randomUUID(),
-    launchCommand: ({ cwd, bin, sessionId, cliSessionId, resume, hooks: installed }) => {
+    launchCommand: ({ cwd, bin, sessionId, cliSessionId, resume, hooks: installed, relocated }) => {
       const ext = installed?.ok ? installed.settingsFile : undefined;
-      return piStartCommand({ cwd, bin, cliSessionId, sessionId, resume, ...(ext && { extensionFile: ext }) });
+      // A relocated Resume passes the transcript's absolute jsonl path so Pi offers Continue in D / Fork into D / Cancel
+      // (passing only the id would just ask whether to fork the session found in another project).
+      const sessionFile = relocated && typeof resume === "string" && resume !== "new" ? locate(resume, cwd)?.file : undefined;
+      return piStartCommand({
+        cwd,
+        bin,
+        cliSessionId,
+        sessionId,
+        resume,
+        ...(sessionFile && { sessionFile: resolve(sessionFile) }),
+        ...(ext && { extensionFile: ext }),
+      });
     },
+    deferRelocatedCwd: true,
     hooks,
     transcript: {
       available: true,

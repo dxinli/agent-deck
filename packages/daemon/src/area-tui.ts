@@ -73,7 +73,15 @@ export function createTuiArea(ctx: TuiAreaContext, conn: Connection): Area<TuiTy
     }
     const restarted = await tui.restart(msg.sessionId, { fresh: msg.fresh, ...(target !== undefined && { cwd: target }) });
     if (restarted && "code" in restarted) return r.fail(restarted.code, restarted.message);
-    addProject(restarted.session.cwd);
+    // A deferred relocation (Pi's Continue/Fork prompt) keeps the recorded old missing cwd until the user chooses; the
+    // chosen target directory is the restarted session's directory for the project list either way.
+    let restartedCwd = restarted.session.cwd;
+    try {
+      if (!statSync(restartedCwd).isDirectory()) restartedCwd = target ?? restartedCwd;
+    } catch {
+      restartedCwd = target ?? restartedCwd;
+    }
+    addProject(restartedCwd);
     return r.reply(restarted);
   };
 

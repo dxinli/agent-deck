@@ -382,9 +382,19 @@ describe("Pi adapter capabilities and launch", () => {
     expect(resumed).toContain(ID);
     expect(resumed).not.toContain("--session-id");
     expect(resumed).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
+    // A relocated Resume passes the transcript's absolute jsonl path to Pi's native Continue / Fork / Cancel choice;
+    // the managed-process marker still names the conversation id.
+    const transcriptFile = "/agent/sessions/--old-project--/2026-12-22T00-00-00Z_" + ID + ".jsonl";
+    const relocated = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, resume: true, sessionFile: transcriptFile, extensionFile: "/state/hooks/pi-x.ts" });
+    expect(relocated).toContain(transcriptFile);
+    expect(relocated).toContain("--session");
+    expect(relocated).not.toContain("--session-id");
+    expect(relocated).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
     const TUI = "22222222-2222-4222-8222-222222222222";
     const withRecord = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, sessionId: TUI });
     expect(withRecord).toContain(`export ${PI_HOLDER_TUI_SESSION_ENV}='${TUI}'`);
+    // A normal-cwd resume keeps the conversation id (no jsonl path).
+    expect(resumed).not.toContain(transcriptFile);
   });
 
   it("a /new switch keeps the old conversation as previous and resolves the managed holder to the new conversation", async () => {

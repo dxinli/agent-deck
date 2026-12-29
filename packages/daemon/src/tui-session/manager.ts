@@ -91,6 +91,9 @@ export type TuiRecord = {
   state: "running" | "exited";
   exitCode?: number;
   exitedAt?: number;
+  /** A Missing-cwd Session's chosen target directory waiting for the CLI to actually start the conversation (Pi's
+   *  native Continue / Fork / Cancel prompt): the record's cwd moves only on the SessionStart hook; Cancel leaves it. */
+  pendingRelocation?: { cwd: string; oldDefaultName: string };
   /** M2: the persisted per-session hook token (the loopback credential; never sent to a client). */
   hookToken?: string;
   /** Absent for an exited record (nothing runs; attach is session_not_found). */
@@ -440,6 +443,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     r.hookExited = true;
     closeCard(r, "timeout");
     clearTimeout(r.cardTimer);
+    delete r.pendingRelocation;
     r.state = "exited";
     if (r.exitedAt === undefined) r.exitedAt = now();
     commit();
@@ -599,6 +603,31 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     try {
       rec.discoverSnapshot = d.snapshot(rec.cwd);
     } catch {}
+  };
+
+  /** The directory a record's runtime works in: while a relocated Resume waits for the CLI's own Continue/Fork choice
+   *  (Pi), its tmux pane already runs in the chosen directory though the record's `cwd` has not moved yet. */
+  const runtimeCwdOf = (rec: Pick<TuiRecord, "cwd" | "pendingRelocation">) => rec.pendingRelocation?.cwd ?? rec.cwd;
+
+  /** Moves a record's cwd to the directory a Missing-cwd Resume chose: a default title follows the folder name, and the
+   *  old transcript path/stamp belong to the old folder. */
+  const moveRecordCwd = (rec: TuiRecord, cwd: string, oldDefaultName: string): boolean => {
+    if (rec.cwd === cwd) return false;
+    if (!rec.userTitle && rec.name === oldDefaultName) rec.name = defaultName(cwd);
+    rec.cwd = cwd;
+    rec.transcriptPath = undefined;
+    rec.transcriptStamp = undefined;
+    return true;
+  };
+
+  /** Applies a deferred relocated cwd once its CLI started the conversation (Pi's Continue/Fork SessionStart). */
+  const commitPendingRelocation = (rec: TuiRecord): boolean => {
+    const pending = rec.pendingRelocation;
+    if (!pending) return false;
+    rec.pendingRelocation = undefined;
+    const moved = moveRecordCwd(rec, pending.cwd, pending.oldDefaultName);
+    if (moved) refreshDiscoverSnapshot(rec);
+    return moved;
   };
 
   /** Re-points a record at another conversation of its own: drops the old transcript path/stamp, refreshes discovery
@@ -807,6 +836,12 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       tuiLog("hook.stale", { session: r.sessionId, from: ev.sessionId, to: r.cliSessionId });
       return;
     }
+    // Pi's native Continue/Fork choice on a relocated Resume is this SessionStart: only now does the record move to the
+    // chosen directory. Cancel exits without a SessionStart, so the record keeps its cwd.
+    if (ev.kind === "SessionStart" && r.pendingRelocation && commitPendingRelocation(r)) {
+      commit();
+      broadcast({ type: "sessions.changed" });
+    }
     const prev = r.live;
     const { next, effect } = hooks.reduce(prev, ev, { now: now(), newId: () => randomUUID() });
 
@@ -947,7 +982,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       sessionId: rec.sessionId,
       tmuxName: tmuxNameOf(rec.sessionId),
       attachArgv: adapter.attachArgv(tmuxNameOf(rec.sessionId)),
-      cwd: rec.cwd,
+      cwd: runtimeCwdOf(rec),
       fifoPath: fifo,
       ring: new TuiRingBuffer(o.ringBytes ?? TUI_RING_BUFFER_BYTES),
       hasSession: (n) => adapter.hasSession(n),
@@ -990,7 +1025,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     clearInterval(rec.poll);
     rec.poll = setInterval(() => void pollExit(rec), STATE_POLL_MS);
     rec.poll.unref?.();
-    o.addProject?.(rec.cwd);
+    o.addProject?.(runtimeCwdOf(rec));
   };
 
   /** Every per-record timer (the exit poll, hook health/exit, the debounced transcript check, the card TTL). */
@@ -1253,6 +1288,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** The one exit path (pane_dead poll, a gone tmux server, a second Attach PTY death, a hook's real SessionEnd): idempotent. */
   const markExited = (rec: TuiRecord, exitCode?: number) => {
     if (rec.state === "exited" && !rec.runtime) return;
+    delete rec.pendingRelocation;
     rec.state = "exited";
     rec.exitCode = exitCode;
     if (rec.exitedAt === undefined) rec.exitedAt = now();
@@ -1411,6 +1447,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  the real exit time, which is what the 7-day prune measures). `code` undefined keeps the row's last known code. */
   const exitRecord = (rec: TuiRecord, code?: number) => {
     if (rec.state !== "exited") rec.exitedAt = now();
+    delete rec.pendingRelocation;
     rec.state = "exited";
     if (code !== undefined) rec.exitCode = code;
   };
@@ -2000,6 +2037,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         return { code: "cwd_not_allowed", message: `not a directory inside the allowlisted roots: ${typeof targetCwd === "string" && targetCwd ? targetCwd : rec.cwd}` };
       launchCwd = targetCwd;
     }
+    const moving = launchCwd !== rec.cwd;
     const a = adapterOf(rec.cli);
     const resolved = a.resolveBinary();
     if ("code" in resolved) return resolved;
@@ -2014,7 +2052,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       if (goneNow(sessionId)) return deletedUnder();
       // Resuming a Missing-cwd Session moves the conversation to another folder: if an external CLI still holds it, two
       // CLIs on one transcript would corrupt it (the same held rule as Continue in TUI).
-      if (launchCwd !== rec.cwd && !fresh) {
+      if (moving && !fresh) {
         const tx = a.transcript;
         if (tx.probe) {
           let held = false;
@@ -2036,6 +2074,9 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
       // Resume only resumes. Without a transcript the row stays exited and the caller says why; silently starting a new
       // conversation was the removed New conversation action, not a Resume.
       if (!fresh && !target.resumed) return { code: "no_transcript", message: `no transcript of this session's conversation in ${rec.cwd}` };
+      // Pi prompts natively (Continue / Fork / Cancel) before the conversation starts: defer the cwd move until its
+      // SessionStart hook so Cancel leaves the record unchanged.
+      const deferred = moving && target.resumed && a.deferRelocatedCwd === true;
       const tmuxName = tmuxNameOf(sessionId);
       // Before anything touches the same-named tmux session: the old runtime (FIFO reader, Attach PTY, poll) is gone, so a
       // second reader/PTY can never overlap the new session (M1 review #6). Normally the exit path already dropped it.
@@ -2058,6 +2099,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
             sessionId,
             cliSessionId: target.cliSessionId,
             resume: target.resumed ? target.cliSessionId : undefined,
+            ...(moving && { relocated: true }),
             ...(injected?.ok && { hooks: injected }),
           }),
         );
@@ -2073,15 +2115,16 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         await ensureFifo(fifoPath(o.stateDir, sessionId));
         await adapter.runPipePane(tmuxName, fifoPath(o.stateDir, sessionId));
         await adapter.setSessionOptions(tmuxName);
-        if (launchCwd !== rec.cwd) {
-          if (!rec.userTitle && rec.name === oldDefaultName) rec.name = defaultName(launchCwd);
-          rec.cwd = launchCwd;
-          rec.transcriptPath = undefined;
-          rec.transcriptStamp = undefined;
-        }
+        if (moving) {
+          if (deferred) rec.pendingRelocation = { cwd: launchCwd, oldDefaultName };
+          else {
+            delete rec.pendingRelocation;
+            moveRecordCwd(rec, launchCwd, oldDefaultName);
+          }
+        } else delete rec.pendingRelocation;
         if (target.cliSessionId !== stored) rememberConversation(rec, stored, target.cliSessionId);
         rec.cliSessionId = target.cliSessionId;
-        if (a.discover) rec.discoverSnapshot = a.discover.snapshot(rec.cwd);
+        if (a.discover) rec.discoverSnapshot = a.discover.snapshot(runtimeCwdOf(rec));
         rec.state = "running";
         rec.exitCode = undefined;
         rec.exitedAt = undefined;
@@ -2121,6 +2164,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           await adapter.killSession(tmuxName);
         } catch {}
         // Still the pre-restart exited row: its exitedAt/exitCode are the real ones (a failed restart does not age it).
+        delete rec.pendingRelocation;
         rec.state = "exited";
         commit();
         return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };
