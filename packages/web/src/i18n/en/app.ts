@@ -602,6 +602,8 @@ export default {
   "app.main.prefixThen": "{key} then",
   "app.main.cancel": "cancel",
   "app.main.panes": "Panes",
+  "app.main.backToSession": "Back to session",
+  "app.main.closePanes": "Close panes",
   "app.main.resizeSidePanel": "Resize side panel",
   "app.main.resizeSplit": "Resize split",
   "app.main.resizeSidebar": "Resize sidebar",

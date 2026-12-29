@@ -68,13 +68,6 @@ export const isStandalone = (id: string): boolean => {
   return (k === "file" && isStandaloneOwner(ownerOf(id))) || k === "filesystem" || k === "home-terminal" || k === "databases";
 };
 
-/** Narrow-screen pane tab value: file tabs and standalone pages live in the session pane, not a dock pane. */
-export function narrowPaneFor(pane: string, activeId: string | undefined, isGit: boolean): string {
-  if (pane !== "session") return pane === "graph" && !isGit ? "files" : pane;
-  const ref = parseRef(activeId);
-  if (!ref) return pane;
-  return ref.kind === "file" || isStandalone(activeId ?? "") ? "session" : ref.kind;
-}
 export const KIND_LABEL: Record<BuiltinKind, string> = {
   get plan() {
     return t("app.layout.pane.plan");

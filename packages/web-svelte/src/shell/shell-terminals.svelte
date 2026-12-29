@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The terminal panel (App.tsx 3908-3973, 4805-4807): Shell Terminal is fixed in the Bottom panel (narrow: the session pane).
+  // The terminal panel (App.tsx 3908-3973, 4805-4807): Shell Terminal is fixed in the Bottom panel (narrow: the Pane sheet).
   import { useApp } from "./app-context.ts";
   import { sticky } from "./runes.svelte.ts";
   import TerminalSection from "./shell-terminal-section.svelte";
@@ -21,7 +21,7 @@
       // Not wanted any more: its folder shows no terminal until the next active open.
       if (tm.termWanted.has(cwd)) tm.termWanted = new Set([...tm.termWanted].filter((c) => c !== cwd));
       tm.hasShells = { ...tm.hasShells, [cwd]: false };
-      if (!app.ws.lg) return pn.setPane("session");
+      if (!app.ws.lg) return pn.showSession();
       // The last terminal closed: the bottom panel hides.
       pn.openArea("bottom", false);
     },
@@ -34,7 +34,7 @@
   });
   const primary = $derived.by(() => {
     const tgt = pn.panelTarget;
-    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? "bottom" : "side") } : undefined;
+    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? "bottom" : "sheet") } : undefined;
   });
   const lastPrimary = sticky(() => primary);
 </script>

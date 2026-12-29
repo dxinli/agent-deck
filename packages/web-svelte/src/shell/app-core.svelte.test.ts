@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { reconnect, renderApp, replies, resetFakeDaemon, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
+import { reconnect, renderApp, replies, resetFakeDaemon, resize, sent, sessionsChanged, setStatus, settingsChanged, settle, tabIds, tuiState } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -86,6 +86,26 @@ describe("connect and open", () => {
     expect(tabIds(page.el)).toEqual([ID]);
     expect(q('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
     expect(q('[data-pane-tab-body^="files:"]')).toBeNull();
+  });
+
+  it("resizing between desktop and narrow keeps the same attached Session and puts the Panes button in its header below lg", async () => {
+    await mountPage();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "tui.attach", sessionId: ID })), { timeout: 3000 });
+    const attaches = () => sent.filter((m) => m.type === "tui.attach" && m.sessionId === ID).length;
+    const before = attaches();
+    resize(390);
+    await settle();
+    expect.soft(q('[data-testid="pane-tabs-refresh"]'), "old narrow pane switcher removed").toBeNull();
+    expect.soft(q('[data-testid="panes-button"]'), "Panes button appears in the session header").not.toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session stays in the main area").toBe(false);
+    expect.soft(tabIds(page.el), "session tab kept").toEqual([ID]);
+    expect.soft(location.hash, "hash kept").toBe(`#${ID}`);
+    expect.soft(attaches(), "session stays attached").toBe(before);
+    resize(1440);
+    await settle();
+    expect.soft(q('[data-testid="panes-button"]'), "no Panes button at desktop width").toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session stays shown").toBe(false);
+    expect.soft(attaches(), "session still attached after widening").toBe(before);
   });
 
   it("Unauthorized: the pairing form replaces the main area and the tabs", async () => {

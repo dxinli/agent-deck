@@ -98,6 +98,13 @@ it("with no session open the empty card sits left of the right side panel", () =
   expect(empty.parentElement).toBe(side.closest("main"));
 });
 
+it("hiding the side and bottom panels leaves the session area as the main area", () => {
+  const el = render(App, { sideShown: false, bottomShown: false, panelHost: true, panelTarget: true });
+  expect(el.querySelector('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
+  expect(el.querySelector('[data-testid="side-panel"]')!.parentElement!.classList.contains("hidden")).toBe(true);
+  expect(el.querySelector('[data-testid="bottom-panel"]')).toBeNull();
+});
+
 it("the app shell mounts without props and keeps the test ids", () => {
   const el = render(App, {});
   for (const id of ["titlebar", "sidebar", "work-area", "session-area", "side-panel", "toast-region", "attention-status", "connection-status"]) expect(el.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();

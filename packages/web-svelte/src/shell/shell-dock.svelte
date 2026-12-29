@@ -44,20 +44,23 @@
   </IconButton>
 {/snippet}
 
-<DockHeader
-  {area}
-  {panes}
-  active={active}
-  changes={pn.changeCount}
-  onSelect={pn.selectPane}
-  extra={area === "side" ? sideExtra : bottomExtra}
-  {terminalEntry}
-  {...app.docks.tabDrop(area)}
-  {...app.docks.dockedProps(area)}
-/>
-{#each panes as p (p)}
-  <PaneSlot host={pn.hosts[p]} />
-{/each}
-{#each app.docks.dockedHere(area) as id (app.ws.tabKeys[id] ?? id)}
-  <ShellDockedBody {id} {area} />
-{/each}
+{#if app.ws.lg}
+  <!-- Below lg the fixed panels are hidden and the Pane sheet owns the pane hosts. -->
+  <DockHeader
+    {area}
+    {panes}
+    active={active}
+    changes={pn.changeCount}
+    onSelect={pn.selectPane}
+    extra={area === "side" ? sideExtra : bottomExtra}
+    {terminalEntry}
+    {...app.docks.tabDrop(area)}
+    {...app.docks.dockedProps(area)}
+  />
+  {#each panes as p (p)}
+    <PaneSlot host={pn.hosts[p]} />
+  {/each}
+  {#each app.docks.dockedHere(area) as id (app.ws.tabKeys[id] ?? id)}
+    <ShellDockedBody {id} {area} />
+  {/each}
+{/if}

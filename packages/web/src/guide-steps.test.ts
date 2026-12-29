@@ -61,8 +61,9 @@ describe("chapter Your session", () => {
   it("the panel steps fall back to the side panel toggle with its own body", () => {
     for (const id of ["files", "changes", "graph"]) expect(stepById(id)!.alt).toMatchObject({ anchors: ['[data-command="panel.toggle"]'], body: "Show the side panel to see files, changes and the git graph." });
   });
-  it("the terminal step falls back to the pane row below lg, and has no side panel alternative (centered)", () => {
-    expect(stepById("terminal")!.anchors).toEqual(['[data-command="terminal.toggle"]', '[data-testid="pane-terminal"]']);
+  it("the terminal step points at the Panes button below lg, and has no side panel alternative (centered)", () => {
+    expect(stepById("terminal")!.anchors).toEqual(['[data-command="terminal.toggle"]', '[data-testid="pane-terminal"]', '[data-testid="panes-button"]']);
+    expect(adapt(stepById("terminal")!, true).anchors).toEqual(['[data-testid="panes-button"]']);
     expect(stepById("terminal")!.alt).toBeUndefined();
   });
   it("keys: only commands the app has today", () => {

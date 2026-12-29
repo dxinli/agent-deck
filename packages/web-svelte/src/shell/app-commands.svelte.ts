@@ -241,8 +241,9 @@ export function createCmds(app: App): CmdsSlice {
       toggleSidePanel: () => {
         if (pn.sideEmpty) return;
         pn.bottomMax = false;
-        if (ui.wide(1024)) pn.panel = !pn.panel;
-        else pn.setPane(pn.pane === "session" ? "files" : "session");
+        if (lg) pn.panel = !pn.panel;
+        else if (pn.sheetShown) pn.closeSheet();
+        else pn.reveal("files");
       },
       toggleTerminal: () => term.toggleTerminal(),
       showPane: (p) => {

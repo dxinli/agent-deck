@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, resize, screen, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -17,6 +17,16 @@ const ADDON = {
   state: "enabled",
   base: "/addon/n/example/",
   manifest: { name: "example", version: "1", description: "", capabilities: ["ui.pane"], themes: [], views: [{ id: "stats", title: "Stats", entry: "pane.html", kind: "pane" }], commands: [], renderers: [] },
+};
+const ADDON_PHONE = {
+  ...ADDON,
+  manifest: {
+    ...ADDON.manifest,
+    views: [
+      { id: "stats", title: "Stats", entry: "pane.html", kind: "pane" },
+      { id: "desktop", title: "Desktop", entry: "pane.html", kind: "pane", phone: false },
+    ],
+  },
 };
 
 let page: ReturnType<typeof renderApp>;
@@ -236,24 +246,180 @@ describe("fixed panels", () => {
     expect(sidePanel().querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("the narrow pane switcher keeps its unified refresh entry (below lg)", async () => {
+  it("the narrow Pane sheet keeps the unified refresh entry (below lg)", async () => {
     page.unmount();
     screen.width = 390;
     replies["fs.list"] = { entries: [] };
     await import("@/files/files-panel.svelte");
     await mount();
+    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    await settle();
     const b = () => page.el.querySelector<HTMLElement>('[data-testid="pane-tabs-refresh"]')!;
     expect(b()).toBeTruthy();
-    expect(b().getAttribute("aria-disabled")).toBe("true");
-    expect(b().getAttribute("aria-label")).toBe("Refresh — Sessions have nothing to refresh");
-    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
-    page.el.querySelector<HTMLElement>('[data-testid="pane-files"]')!.click();
-    await settle();
     expect(b().getAttribute("aria-disabled")).toBeNull();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
     const fsLists = () => sent.filter((m) => m.type === "fs.list" && m.path === "/p/demo").length;
     const before = fsLists();
     b().click();
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
+  });
+});
+
+describe("narrow Pane sheet", () => {
+  const q = <T extends Element = HTMLElement>(sel: string) => page.el.querySelector<T>(sel);
+  const sheet = () => q('[data-testid="pane-sheet"]');
+  const sheetTabs = () => [...(sheet()?.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]') ?? [])].map((t) => t.dataset.paneTab);
+  const openSheet = async () => {
+    q('[data-testid="panes-button"]')!.click();
+    await settle();
+  };
+  const gitRepo = { repos: [{ path: "/p/demo", rel: "", kind: "main" as const, branch: "main" }] };
+
+  it("narrow: the session stays in the main area and the Panes button opens a full-screen Pane sheet; selecting, Back, Escape and Close return to the session", async () => {
+    page.unmount();
+    screen.width = 390;
+    replies["fs.list"] = { entries: [] };
+    replies["git.repos"] = gitRepo;
+    await import("@/files/files-panel.svelte");
+    await mount();
+    expect.soft(sidePanel().parentElement!.classList.contains("hidden"), "side panel hidden below lg").toBe(true);
+    expect.soft(bottomPanel(), "bottom panel absent below lg").toBeNull();
+    expect.soft(q('[data-testid="pane-tabs-refresh"]'), "old narrow pane switcher removed").toBeNull();
+    expect.soft(q('[data-testid="pane-session"]'), "old narrow session tab removed").toBeNull();
+    const area = q('[data-testid="session-area"]')!;
+    expect.soft(area.classList.contains("hidden"), "main area shows the session").toBe(false);
+    const button = q('[data-testid="panes-button"]');
+    expect.soft(button?.getAttribute("aria-label"), "Panes button label").toBe("Panes");
+    expect.soft(button?.closest('[data-testid="tui-session-header"]'), "Panes button in the session header").not.toBeNull();
+    expect.soft(sheet(), "sheet closed initially").toBeNull();
+
+    button!.focus();
+    await openSheet();
+    expect.soft(sheet(), "Panes opens the Pane sheet").not.toBeNull();
+    expect.soft(sheet()?.tagName, "sheet is a labelled section").toBe("SECTION");
+    expect.soft(sheet()?.getAttribute("aria-label"), "sheet label").toBe("Panes");
+    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"]);
+    expect.soft(q('[data-testid="pane-session"]'), "no session tab in the sheet").toBeNull();
+    expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files is the default selected pane").toBe("true");
+    await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull());
+    expect.soft(q('[data-testid="file-tree"]')?.closest('[data-testid="pane-sheet"]'), "Files content renders inside the sheet").not.toBeNull();
+    expect.soft(q('[data-testid="file-tree"]')?.closest('[data-testid="session-area"]'), "Files content not inside the session area").toBeNull();
+    expect.soft(area.classList.contains("hidden"), "session area hidden behind the sheet").toBe(true);
+
+    q('[data-testid="pane-changes"]')!.click();
+    await settle();
+    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "Changes selected").toBe("true");
+    await vi.waitFor(() => expect(q('[data-testid="changes-panel"]')).not.toBeNull());
+    expect.soft(q('[data-testid="changes-panel"]')?.closest('[data-testid="pane-sheet"]'), "Changes content renders inside the sheet").not.toBeNull();
+
+    q('[data-testid="pane-sheet-back"]')!.click();
+    await settle();
+    expect.soft(sheet(), "Back closes the sheet").toBeNull();
+    expect.soft(area.classList.contains("hidden"), "session area shown again").toBe(false);
+    expect.soft(document.activeElement, "focus returns to the Panes button").toBe(button);
+
+    await openSheet();
+    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "selected pane remembered").toBe("true");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect.soft(sheet(), "Escape closes the sheet").toBeNull();
+
+    await openSheet();
+    q('[data-testid="pane-sheet-close"]')!.click();
+    await settle();
+    expect.soft(sheet(), "Close closes the sheet").toBeNull();
+  });
+
+  it("narrow Pane sheet filters panes by git and addon phone rules, keeps a valid pane when the width changes, and remembers the selected pane", async () => {
+    page.unmount();
+    screen.width = 800;
+    replies["addons.list"] = { addons: [ADDON_PHONE], picks: {} };
+    replies["git.repos"] = { repos: [] };
+    await mount();
+    const button = () => q('[data-testid="panes-button"]')!;
+    expect.soft(button()?.getAttribute("aria-label"), "Panes button exists below lg at tablet width").toBe("Panes");
+    button().click();
+    await settle();
+    expect.soft(sheetTabs(), "no Git graph outside a git repository; addon phone views shown above the phone breakpoint").toEqual([
+      "changes",
+      "files",
+      "terminal",
+      "plan",
+      "tickets",
+      "artifacts",
+      "addon:example:stats",
+      "addon:example:desktop",
+    ]);
+    q('[data-testid="pane-addon:example:desktop"]')!.click();
+    await settle();
+    expect.soft(q('[data-testid="pane-addon:example:desktop"]')?.getAttribute("aria-selected"), "desktop addon selected").toBe("true");
+
+    resize(390);
+    await settle();
+    expect.soft(sheet(), "sheet stays open after narrowing").not.toBeNull();
+    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["changes", "files", "terminal", "plan", "tickets", "artifacts", "addon:example:stats"]);
+    expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
+
+    resize(800);
+    await settle();
+    expect.soft(q('[data-testid="pane-addon:example:desktop"]')?.getAttribute("aria-selected"), "desktop addon returns as the selected pane").toBe("true");
+  });
+
+  it("narrow Pane sheet keeps Shell Terminal available to start, but falls back from a stored unavailable terminal selection", async () => {
+    page.unmount();
+    screen.width = 390;
+    localStorage.setItem("agent-deck.paneTabs", JSON.stringify({ narrow: "terminal" }));
+    await mount();
+    q('[data-testid="panes-button"]')!.click();
+    await settle();
+    expect.soft(sheetTabs(), "Shell Terminal stays listed to start a shell").toContain("terminal");
+    expect.soft(q('[data-testid="pane-terminal"]')?.getAttribute("aria-selected"), "unavailable terminal is not the shown pane").not.toBe("true");
+    expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
+  });
+
+  it("resizing between desktop and narrow keeps the session, selected pane and panel open state coherent without an orphan sheet", async () => {
+    replies["git.repos"] = gitRepo;
+    replies["terminal.list"] = { terminals: [{ id: "t1", title: "Terminal 1" }] };
+    replies["terminal.attach"] = { buffer: "" };
+    await openSide();
+    await vi.waitFor(() => expect(sidePanel().querySelector('[data-testid="pane-files"]')).not.toBeNull());
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    await settle();
+    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "desktop Changes selected").toBe("true");
+    const terminalEntry = sidePanel().querySelector<HTMLElement>('[data-testid="terminal-tab"]')!;
+    terminalEntry.click();
+    await settle();
+    await vi.waitFor(() => expect(bottomPanel()).not.toBeNull());
+    // Go back to Changes so the shared selected pane is Changes while both desktop panels stay open.
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    await settle();
+
+    resize(780);
+    await settle();
+    expect.soft(tabIds(page.el), "the session tab is kept").toEqual([ID]);
+    expect.soft(sidePanel().parentElement!.classList.contains("hidden"), "side panel hidden below lg").toBe(true);
+    expect.soft(bottomPanel(), "bottom panel hidden below lg").toBeNull();
+    expect.soft(q('[data-testid="panes-button"]'), "Panes button appears below lg").not.toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session stays the main area").toBe(false);
+
+    await openSheet();
+    expect.soft(sheet(), "sheet opens below lg").not.toBeNull();
+    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "sheet shares the selected pane").toBe("true");
+    expect.soft(q('[data-testid="changes-panel"]')?.closest('[data-testid="pane-sheet"]'), "Changes shows in the sheet").not.toBeNull();
+
+    resize(1440);
+    await settle();
+    expect.soft(sheet(), "sheet closes when widening to desktop").toBeNull();
+    expect.soft(q('[data-testid="panes-button"]'), "no Panes button on desktop").toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session visible on desktop").toBe(false);
+    expect.soft(sidePanel().parentElement!.classList.contains("hidden"), "side panel stays open").toBe(false);
+    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "desktop keeps Changes selected").toBe("true");
+    expect.soft(bottomPanel(), "bottom panel stays open").not.toBeNull();
+
+    resize(780);
+    await settle();
+    expect.soft(sheet(), "the sheet does not reopen by itself").toBeNull();
+    expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session still the main area").toBe(false);
   });
 });

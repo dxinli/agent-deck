@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { press, renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
+import { press, renderApp, replies, resetFakeDaemon, resize, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -65,6 +65,23 @@ describe("commands", () => {
     await settle();
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("narrow: showing a fixed panel pane from the keyboard opens the Pane sheet instead of changing the main area", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 3000 });
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]');
+    expect.soft(sheet, "Pane sheet opens").not.toBeNull();
+    expect.soft(sheet?.querySelector('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files selected in the sheet").toBe("true");
+    expect.soft(sheet?.querySelector('[data-testid="session-area"]'), "session area is not inside the sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session hidden behind the sheet").toBe(true);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect.soft(document.querySelector('[data-testid="pane-sheet"]'), "Escape closes the sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session visible again").toBe(false);
   });
 
   it("the quick open button opens quick open", async () => {

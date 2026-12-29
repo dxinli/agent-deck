@@ -604,6 +604,8 @@ export default {
   "app.main.prefixThen": "{key} rồi",
   "app.main.cancel": "hủy",
   "app.main.panes": "Các khung",
+  "app.main.backToSession": "Quay lại phiên",
+  "app.main.closePanes": "Đóng các khung",
   "app.main.resizeSidePanel": "Đổi kích thước bảng bên",
   "app.main.resizeSplit": "Đổi kích thước chia màn hình",
   "app.main.resizeSidebar": "Đổi kích thước thanh bên",

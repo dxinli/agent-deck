@@ -83,8 +83,8 @@ export function createTerm(app: App): TermSlice {
 
   /** Reveals the terminal pane the way a login or a command needs it. */
   const revealFor = () => {
+    if (!app.ws.lg) return (app.panels.selectPane("terminal"), app.panels.openSheet());
     askTerminal();
-    if (!app.ui.wide(1024)) return app.panels.setPane("terminal");
     if (app.panels.shows("terminal")) termFocusReq++;
     app.panels.reveal("terminal");
   };
@@ -102,7 +102,12 @@ export function createTerm(app: App): TermSlice {
   };
   const toggleTerminal = () => {
     const pn = app.panels;
-    if (!app.ui.wide(1024)) return pn.pane === "terminal" ? pn.setPane("session") : (askTerminal(), pn.setPane("terminal"));
+    if (!app.ws.lg) {
+      if (pn.sheetShown && pn.sheetPane === "terminal") return pn.closeSheet();
+      pn.selectPane("terminal");
+      pn.openSheet();
+      return;
+    }
     if (!pn.inSight("terminal")) return (askTerminal(), pn.shows("terminal") && termFocusReq++, pn.reveal("terminal"));
     pn.openArea("bottom", false);
     app.ws.focusShownPrompt();

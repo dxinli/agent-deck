@@ -163,8 +163,9 @@ export interface ActionsSlice {
 
 export interface PanelsSlice {
   readonly layout: Layout; readonly addonPanes: PaneId[]; readonly hosts: Record<PaneId, HTMLDivElement>;
-  paneHist: Record<string, Pane[]>; readonly pane: Pane; setPane(p: Pane): void; reveal(p: Pane): void; selectPane(p: Pane): void; switchPane(p: Pane): void;
-  readonly narrowPanes: Pane[]; readonly narrowValue: Pane;
+  paneHist: Record<string, Pane[]>; readonly pane: Pane; setPane(p: Pane): void; reveal(p: Pane): void; selectPane(p: Pane): void;
+  /** Below lg: the full-screen Pane sheet opened from the Session header. */
+  readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
   panel: boolean; fileTree: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
   readonly panelView: SessionView | undefined; readonly panelCwd: string | undefined;

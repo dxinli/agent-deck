@@ -11,8 +11,6 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import ConnectionBadge from "./shell/connection-badge.svelte";
   import PanelResizer from "./shell/panel-resizer.svelte";
-  import type { RefreshBlock } from "@web/layout.ts";
-  import PaneTabs, { type Pane } from "./shell/pane-tabs.svelte";
   import SidebarResizer from "./shell/sidebar-resizer.svelte";
   import SplitResizer from "./shell/split-resizer.svelte";
   import TerminalResizer from "./shell/terminal-resizer.svelte";
@@ -30,7 +28,7 @@
     sidebarShown?: boolean;
     sidebarWidth?: number;
     onSidebarWidth?: (w: number) => void;
-    /** Pane hosts are mounted (a session or folder is open): the side column, the bottom panel and the narrow pane tabs exist. */
+    /** Pane hosts are mounted (a session or folder is open): the side column and the bottom panel exist (wide screens). */
     panelHost?: boolean;
     /** There is a project the panels show (React `panelTarget`). */
     panelTarget?: boolean;
@@ -42,17 +40,6 @@
     bottomMax?: boolean;
     terminalHeight?: number;
     onTerminalHeight?: (h: number) => void;
-    /** Narrow pane tabs (below lg): the panes offered, the shown one, the changed file count. `hosted` shows them; `loadingMain` a placeholder row instead. */
-    hosted?: boolean;
-    loadingMain?: boolean;
-    panes?: Pane[];
-    pane?: Pane;
-    onPane?: (p: Pane) => void;
-    changes?: number;
-    /** The narrow pane switcher's unified refresh: disabled (with `refreshReason`) under a session, the terminal or an addon. */
-    refreshDisabled?: boolean;
-    refreshReason?: RefreshBlock;
-    onRefresh?: () => void;
     /** The session area is shown (a session, the new-session tab or Focus); false hides it. */
     mainShown?: boolean;
     /** No tab is open: the "open or create a session" card. */
@@ -86,6 +73,9 @@
     headerActions?: Snippet;
     /** The panes inside the session area: session tabs, pane tab bodies, split hint and drop overlay, aside popups follow `main`. */
     main?: Snippet;
+    /** Below lg: the full-screen Pane sheet (the session area stays mounted, hidden behind it). */
+    paneSheet?: Snippet;
+    paneSheetShown?: boolean;
     /** Siblings of the session area in <main>: asides, new-session tab, Focus page, pane hosts portals. */
     mainExtra?: Snippet;
     /** The pairing form shown while unauthorized. */
@@ -124,15 +114,6 @@
     bottomMax = false,
     terminalHeight = 280,
     onTerminalHeight = () => {},
-    hosted = false,
-    loadingMain = false,
-    panes = ["session", "changes", "files"],
-    pane = "session",
-    onPane = () => {},
-    changes = 0,
-    refreshDisabled = false,
-    refreshReason,
-    onRefresh = () => {},
     mainShown = true,
     empty = false,
     split,
@@ -153,6 +134,8 @@
     tabs,
     headerActions,
     main,
+    paneSheet,
+    paneSheetShown = false,
     mainExtra,
     pairing,
     sidePanel,
@@ -177,7 +160,7 @@
 {#snippet sideCol()}
   {#if panelTarget}
     <div
-      class={`flex min-h-0 min-w-0 flex-1 flex-col lg:w-(--panel-w) lg:flex-none ${!panelHost ? "hidden" : pane === "session" ? "hidden lg:flex" : ""} ${sideShown ? "" : "lg:hidden"}`}
+      class={`min-h-0 min-w-0 flex-1 flex-col lg:w-(--panel-w) lg:flex-none ${panelHost && sideShown ? "flex" : "hidden lg:hidden"}`}
       style={`--panel-w: ${panelWidth}px`}
     >
       <section
@@ -238,17 +221,10 @@
               {@render pairing?.()}
             </div>
           {:else}
-            {#if hosted}
-              <div class="flex min-w-0 items-center gap-1 lg:hidden">
-                <PaneTabs {panes} value={pane} onChange={onPane} {changes} {refreshDisabled} {refreshReason} {onRefresh} />
-              </div>
-            {:else if loadingMain}
-              <div class="h-7 shrink-0 lg:hidden" aria-hidden="true"></div>
-            {/if}
             <!-- Every visited session tab stays mounted (hidden), so it keeps its scroll position and draft prompt. -->
             <div
               bind:this={areaEl}
-              class={`relative ${splitShown ? `flex min-h-0 min-w-0 flex-1 ${split?.dir === "row" ? "flex-row" : "flex-col"}` : `${CARD} flex-1`} ${mainShown && pane === "session" ? "" : mainShown ? "hidden lg:flex" : "hidden"}`}
+              class={`relative ${splitShown ? `flex min-h-0 min-w-0 flex-1 ${split?.dir === "row" ? "flex-row" : "flex-col"}` : `${CARD} flex-1`} ${mainShown && !paneSheetShown ? "" : "hidden"}`}
               data-testid="session-area"
               data-part="session-area"
               data-phase={phase}
@@ -261,6 +237,9 @@
               {/if}
             </div>
             {@render mainExtra?.()}
+            {#if paneSheetShown}
+              {@render paneSheet?.()}
+            {/if}
             {#if empty}
               <div class={`${CARD} flex-1`} data-testid="empty-main">
                 <div class="m-auto text-muted-foreground">{t("app.main.openOrCreate")}</div>

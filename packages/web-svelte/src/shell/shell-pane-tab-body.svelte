@@ -97,7 +97,7 @@
           {client}
           {side}
           editors={pn.editors}
-          active={here && (app.ws.lg || pn.pane === "session")}
+          active={here}
           sides={app.conn.sides}
           sideLabel={app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side}
           onSelectSide={(next: string) => app.paneTab.openFilesystem(next)}
@@ -117,7 +117,7 @@
         <HomeTerminalPanel
           {client}
           {side}
-          active={here && (app.ws.lg || pn.pane === "session")}
+          active={here}
           sides={app.conn.sides}
           sideLabel={app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side}
           onSelectSide={(next: string) => app.paneTab.openHomeTerminal(next)}
@@ -132,7 +132,7 @@
         <PaneFallback />
       {:then m}
         {@const DatabasesPanel = m.default}
-        <DatabasesPanel {client} active={here && (app.ws.lg || pn.pane === "session")} projectTarget={app.paneTab.databasesTarget} />
+        <DatabasesPanel {client} active={here} projectTarget={app.paneTab.databasesTarget} />
       {/await}
     {/if}
   {/if}

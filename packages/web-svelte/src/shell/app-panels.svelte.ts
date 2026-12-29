@@ -11,7 +11,7 @@ import { noteRefs } from "@web/git-refs.ts";
 import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, isRefreshablePane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
-import { isStandalone, kindOf, narrowPaneFor } from "@web/pane-ref.ts";
+import { kindOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { projectOf } from "@web/sessions.ts";
@@ -39,12 +39,39 @@ export function createPanels(app: App): PanelsSlice {
   const hist = $derived((app.ws.currentId && paneHist[app.ws.currentId]) || []);
   const histPane = $derived<Pane>(hist[0] ?? "session");
   let paneTabs = $state.raw(loadPaneTabs());
+  let sheetOpen = $state(false);
+  let sheetOpener: HTMLElement | null = null;
   function setPane(p: Pane) {
     const id = app.ws.currentId;
     if (!id) return;
     rememberPane(p);
     paneTabs = withPane(paneTabs, p);
     paneHist = { ...paneHist, [id]: [p, ...(paneHist[id] ?? []).filter((q) => q !== p)] };
+    if (p === "session" && !lgOf()) silentClose();
+  }
+  function silentClose() {
+    sheetOpen = false;
+    sheetOpener = null;
+  }
+  function openSheet() {
+    if (lgOf() || !target.current) return;
+    if (!sheetOpen) sheetOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sheetOpen = true;
+  }
+  function closeSheet() {
+    if (!sheetOpen) return;
+    const opener = sheetOpener;
+    silentClose();
+    const fallback = () => {
+      const activeId = app.ws.activeId;
+      const scoped = activeId ? document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeId)}"] [data-testid="panes-button"]`) : null;
+      return scoped ?? document.querySelector<HTMLElement>('[data-testid="panes-button"]');
+    };
+    queueMicrotask(() => {
+      if (lgOf()) return;
+      const el = opener && opener !== document.body && opener.isConnected ? opener : fallback();
+      el?.focus();
+    });
   }
   const restoreTo = loadPaneTabs().narrow;
   let paneRestored = false;
@@ -109,6 +136,13 @@ export function createPanels(app: App): PanelsSlice {
     () => {
       viewer = undefined;
       fileDialog = undefined;
+      silentClose();
+    },
+  );
+  watch(
+    () => lgOf(),
+    () => {
+      if (lgOf()) silentClose();
     },
   );
 
@@ -134,7 +168,7 @@ export function createPanels(app: App): PanelsSlice {
 
   let gitProbe = $state(false);
   let gitChecked = $state<string>();
-  const pane = $derived<Pane>((!!app.ws.activeId && isStandalone(app.ws.activeId)) || (!lgOf() && histPane === "terminal" && !app.term.termAvail) ? "session" : histPane);
+  const pane = $derived<Pane>(histPane);
   const knownGit = $derived(!!panelCwd && !!app.conn.worktrees[projectOf(panelCwd, app.conn.worktrees)]);
   const reposRune = reposOf(
     () => app.conn.client,
@@ -182,13 +216,21 @@ export function createPanels(app: App): PanelsSlice {
   let graphCwd = $state<string>();
 
   const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p !== "graph" || isGit);
-  const areaPanes = (a: DockArea): PaneId[] => (lgOf() ? layoutNow.areas[a] : a === "side" ? [...PANE_IDS, ...addonPanes] : []).filter(available);
+  const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter(available);
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
+  const sheetPanes = $derived<PaneId[]>([...PANE_IDS, ...addonPanes].filter(available));
+  const sheetPane = $derived.by<PaneId | undefined>(() => {
+    const usable = sheetPanes.filter((p) => p !== "terminal" || app.term.termAvail);
+    for (const h of hist) if (usable.includes(h as PaneId)) return h as PaneId;
+    for (const r of [paneTabs.narrow, paneTabs.side, paneTabs.bottom]) if (r && r !== "session" && usable.includes(r)) return r;
+    return usable.includes("files") ? "files" : usable[0];
+  });
+  const sheetShown = $derived(!lgOf() && sheetOpen && !!target.current);
   const activeOf = (a: DockArea) => activePane(selectable(a), hist, paneTabs[a]);
   const sideShown = $derived(lgOf() && panel && (selectable("side").length > 0 || app.docks.dockedHere("side").length > 0));
   const bottomShown = $derived(lgOf() && bottomOpen && (selectable("bottom").length > 0 || app.docks.dockedHere("bottom").length > 0));
   const shows = (p: PaneId) => {
-    if (!lgOf()) return p === "files" ? pane === "files" || (pane === "graph" && !isGit) : pane === p && available(p);
+    if (!lgOf()) return sheetShown && sheetPane === p;
     const a = areaOf(p);
     return (a === "side" ? sideShown : bottomShown) && activeOf(a) === p && !app.docks.dockSelOf(a);
   };
@@ -207,7 +249,7 @@ export function createPanels(app: App): PanelsSlice {
   function reveal(p: Pane) {
     setPane(p);
     if (p === "session") return;
-    if (!lgOf()) return;
+    if (!lgOf()) return void openSheet();
     const a = areaOf(p);
     if (a === "side") bottomMax = false;
     openArea(a);
@@ -221,15 +263,10 @@ export function createPanels(app: App): PanelsSlice {
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
   }
-  function switchPane(p: Pane) {
-    const ref = app.ws.paneRef;
-    if (p === "session" && ref) return app.ws.open(ref.owner);
-    selectPane(p);
-  }
-  const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", "plan", "tickets", "artifacts", ...addonPanes]);
-  const narrowValue = $derived.by<Pane>(() => narrowPaneFor(pane, app.ws.activeId, isGit) as Pane);
-
-  const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));
+  const showSession = () => {
+    bottomMax = false;
+    if (!lgOf()) silentClose();
+  };
   function openInPanel(p: string, line?: number) {
     const cwd = app.ws.shown?.cwd;
     if (!cwd) return;
@@ -346,13 +383,17 @@ export function createPanels(app: App): PanelsSlice {
     setPane,
     reveal,
     selectPane,
-    switchPane,
-    get narrowPanes() {
-      return narrowPanes;
+    get sheetShown() {
+      return sheetShown;
     },
-    get narrowValue() {
-      return narrowValue;
+    get sheetPanes() {
+      return sheetPanes;
     },
+    get sheetPane() {
+      return sheetPane;
+    },
+    openSheet,
+    closeSheet,
     get panel() {
       return panel;
     },

@@ -44,8 +44,10 @@
     onUpload?: (file: File) => Promise<string>;
     /** The header's session menu action (lifecycle only; absent on an external row). */
     onHeaderAction?: (a: SessionAction) => void;
+    /** Below lg: opens the full-screen Pane sheet from the Session header. */
+    onPanes?: () => void;
   }
-  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction }: Props = $props();
+  let { id, s, client, status, connectionEpoch, tuiState, title, card, transcriptTick = 0, active, visible, onUpload, onHeaderAction, onPanes }: Props = $props();
   const termId = $derived(s.terminalId || tuiTerminalId(s.id));
   /** A terminal CLI outside agent-deck runs this conversation: no attachable PTY here, only the read-only transcript. */
   const external = $derived(!!s.external);
@@ -273,6 +275,7 @@
   onAction={onHeaderAction}
   {external}
   contextUsage={contextSupported ? (contextUsage ?? transcriptContextUsage) : transcriptContextUsage}
+  {onPanes}
 />
 
 <PermissionCardView card={card} />

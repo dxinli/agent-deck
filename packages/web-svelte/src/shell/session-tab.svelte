@@ -35,6 +35,7 @@
       visible={docked ? true : (visible ?? id === app.ws.activeId)}
       onUpload={app.send.upload(() => ({ sessionId: s.id }), s.cwd)}
       onHeaderAction={(a) => app.actions.sessionAction("tab")(s.id, a)}
+      onPanes={app.ws.lg ? undefined : () => app.panels.openSheet()}
     />
   {/if}
 {/if}

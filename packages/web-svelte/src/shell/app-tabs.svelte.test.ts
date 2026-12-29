@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, resize, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -108,6 +108,26 @@ describe("flat Session tabs", () => {
     await settle();
     expect(tabIds(page.el)).toEqual([S3, S2, ID]);
     expect(JSON.parse(localStorage.getItem("agent-deck.tabs")!)).toEqual([S3, S2, ID]);
+  });
+
+  it("narrow: switching to another Session from the titlebar switcher closes an open Pane sheet", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(page.el.querySelector(`[data-session-id="${S2}"] [data-testid="panes-button"]`)).not.toBeNull(), { timeout: 3000 });
+    page.el.querySelector<HTMLElement>(`[data-session-id="${S2}"] [data-testid="panes-button"]`)!.click();
+    await settle();
+    expect.soft(page.el.querySelector('[data-testid="pane-sheet"]'), "Pane sheet open before switching").not.toBeNull();
+    page.el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.click();
+    await settle();
+    const options = [...document.querySelectorAll<HTMLElement>("[role=option]")];
+    const target = options.find((o) => o.textContent?.includes("Third"))!;
+    target.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true }));
+    target.click();
+    await settle();
+    expect.soft(location.hash, "switched to the picked Session").toBe(`#${S3}`);
+    expect.soft(page.el.querySelector('[data-testid="pane-sheet"]'), "Pane sheet closes with the Session switch").toBeNull();
+    expect.soft(page.el.querySelector('[data-testid="session-area"]')!.classList.contains("hidden"), "new Session shows in the main area").toBe(false);
+    expect.soft(tabIds(page.el), "tabs unchanged").toEqual([ID, S2, S3]);
   });
 
   it("a merged project across Sides keeps the Side badge and Side name on Session tabs (GH-1051)", async () => {

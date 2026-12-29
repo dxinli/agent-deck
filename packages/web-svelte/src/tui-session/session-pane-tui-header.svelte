@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ContextUsage, SessionInfo } from "@agent-deck/protocol";
+  import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
@@ -36,8 +37,10 @@
     external?: boolean;
     /** The Session's latest context window usage (tui.context); absent hides the meter. */
     contextUsage?: ContextUsage;
+    /** Below lg: opens the full-screen Pane sheet from the Session header. Absent on wide screens. */
+    onPanes?: () => void;
   }
-  let { session, title, state, hooks, hookTrust, error, mode = "tui", onModeChange, target, onAction, external = false, contextUsage }: Props = $props();
+  let { session, title, state, hooks, hookTrust, error, mode = "tui", onModeChange, target, onAction, external = false, contextUsage, onPanes }: Props = $props();
   /** A trust-specific, non-blocking notice replaces the generic stale-status warning while hooks await first-run trust. */
   const trustPending = $derived(hooks === "degraded" && hookTrust === "pending" && state !== "exited" && !external);
   const contextMeterGap = $derived(gapReason(session.capabilities, "contextMeter"));
@@ -66,6 +69,18 @@
   <div class="ml-auto flex shrink-0 items-center gap-1">
     {#if contextUsage && !contextMeterGap}
       <ContextMeter context={contextUsage} />
+    {/if}
+    {#if onPanes}
+      <button
+        type="button"
+        data-testid="panes-button"
+        aria-label={t("app.main.panes")}
+        title={t("app.main.panes")}
+        onclick={() => onPanes?.()}
+        class="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-11 lg:hidden"
+      >
+        <PanelRightIcon class="size-4" aria-hidden="true" />
+      </button>
     {/if}
     {#if onModeChange && !external}
       <!-- Two mutually exclusive views: the interactive terminal, or the read-only Transcript. -->
