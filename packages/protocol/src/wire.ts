@@ -82,6 +82,86 @@ export type MachineListResult = { path: string | null; entries: MachineEntry[]; 
 /** `writable`: the page editor may save this path (`wholeMachine`, or inside the Side's roots). */
 export type MachineReadResult = FsReadResult & { writable: boolean; readOnly?: true };
 
+/** The database / message service engines discovered by the Databases page. */
+export const DATABASE_KINDS = ["postgres", "mysql", "redis", "mongodb", "rabbitmq"] as const;
+export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+/** A source's engine: one of the supported DatabaseKinds, or `other` for an explicitly unsupported engine. */
+export type DatabaseSourceKind = DatabaseKind | "other";
+/** One discovered Data source. Never carries credentials. */
+export type DatabaseSource = {
+  /** Stable identity key, e.g. `host:postgres:5432`. */
+  key: string;
+  kind: DatabaseSourceKind;
+  /** The engine name when `kind` is `other`, e.g. `kafka`. */
+  engine?: string;
+  status: "reachable" | "unreachable" | "unsupported" | "missing_credentials" | "not_running";
+  host: string;
+  port: number;
+  /** `host:port` for display and connections. */
+  address: string;
+  name?: string;
+  /** Whether a password was found in a known environment variable; the value is never returned. */
+  hasPassword?: boolean;
+  /** The known environment variable that holds the password or password-file reference; never its value. */
+  credentialSource?: string;
+  /** Why a source is not reachable, when the reason is actionable. */
+  reason?: "no_published_port";
+  /** Project config grouping (Projects section only): Project cwd, compose file path relative to it, and service name. */
+  projectCwd?: string;
+  composeRel?: string;
+  service?: string;
+};
+/** Docker discovery state for the Machine section; a Docker failure leaves host-service results intact. */
+export type DockerScanState =
+  | { status: "ok"; warnings?: string[] }
+  | { status: "not_installed" | "not_running" | "permission" | "error"; error: string };
+export type DatabaseScanState =
+  | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState };
+/** Allocation of one Data endpoint; `port` is fixed for the lifetime of the mapping. */
+export type DatabaseEndpointState =
+  | { status: "unallocated" }
+  | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
+  | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
+
+/** One Data source's stable endpoint information in `databases.list` (never a password). */
+export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
+
+/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+export type DatabasesListResult = {
+  machine: DatabaseScanState;
+  projects: DatabaseScanState;
+  endpoints?: DatabaseSourceEndpoint[];
+  tailscale?: { enabled: boolean; hostname?: string };
+};
+
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+export type DataSourceDescriptor = {
+  sourceKey: string;
+  kind: DatabaseSourceKind;
+  engine?: string;
+  name?: string;
+  host: string;
+  port: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  vhost?: string;
+  endpoint: { port: number; host: string; address: string };
+};
+
+export type DataSourceDescriptorResult = { descriptor: DataSourceDescriptor };
+
+export type DatabaseForgetResult = { sourceKey: string; retiredPort?: number };
+
+export type DataEndpointErrorCode =
+  | "unknown_source"
+  | "source_unreachable"
+  | "tailscale_disabled"
+  | "endpoint_allocation_failed"
+  | "port_range_exhausted";
+
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
@@ -272,6 +352,12 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
+  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  | { type: "databases.list" }
+  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
+  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
   | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }

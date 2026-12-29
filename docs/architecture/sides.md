@@ -55,6 +55,12 @@
 
 决策见 ADR-0032（修订 ADR-0025、ADR-0031）。
 
+## Databases 与多机
+
+- v1 的 Databases 只做 Hub 本机：Machine 发现（Hub 的 Linux/WSL 宿主服务与 Docker）和 Hub 本机已添加 Project 的配置发现；不转发 Side，也不列或操作 Side 上的来源。`databases.list` / `databases.connection` / `databases.forget` 都是 `hub` 路由，即使消息带 `side` 字段也只在 Hub 处理。
+- 已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 Data endpoint，并在浏览器所在设备跳客户端 `dbx://`（ADR-0037）；Project 配置与已保存映射仍只对当前浏览器允许 roots 内的 Project 可见，越界或未知来源的 `databases.connection` / `databases.forget` 返回 `unknown_source`。
+- `fs.openExternal` / `machine.openExternal` 的 Host-local 门禁不变：Open in DBX 永远由浏览器所在设备跳 URI，Remote browser 不能让 Hub/Side 启动 DBX 或任意应用。详见 `docs/architecture/databases.md`、ADR-0036、ADR-0037。
+
 ## 失败与恢复
 
 - 附着管道断了：Side 上的 Hub 和你 tmux 里的会话还在；宽限期 30 分钟内可重连（重试间隔 2s/5s/15s/30s）。

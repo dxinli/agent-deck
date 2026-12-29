@@ -53,6 +53,8 @@ export type CommandContext = {
   openFilesystem?: () => void;
   /** Opens the HOME Terminal page of that Side (ADR 0015); absent while it is not ready. */
   openHomeTerminal?: () => void;
+  /** Opens or focuses the browser's single Databases page (ADR-0036). */
+  openDatabases?: () => void;
   /** Opens Find in files (Ctrl+Shift+F), prefilled from the selection. */
   findInFiles: () => void;
   replaceInFiles: () => void;
@@ -144,6 +146,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     cmd("file.openPath", t("app.cmd.fileOpenPath"), c.openPath),
     c.openFilesystem && cmd("filesystem.open", t("app.cmd.openFilesystem"), c.openFilesystem),
     c.openHomeTerminal && cmd("homeTerminal.open", t("app.cmd.openHomeTerminal"), c.openHomeTerminal),
+    c.openDatabases && cmd("databases.open", t("app.cmd.openDatabases"), c.openDatabases),
     c.canQuickOpen && cmd("find.files", t("app.cmd.findFiles"), c.findInFiles),
     c.canQuickOpen && cmd("replace.files", t("app.cmd.replaceFiles"), c.replaceInFiles),
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),

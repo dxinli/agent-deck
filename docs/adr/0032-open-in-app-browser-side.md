@@ -3,6 +3,8 @@
 - 状态：accepted（2026-12-25）
 - 关联：修订 ADR-0025（任何已配对浏览器都可请求由 Daemon 打开外部应用）与 ADR-0031（SSH Side 在 Hub 机器用 Remote-SSH 打开）
 
+> 补充（ADR-0037）：Remote browser 可以使用 Databases 页并在浏览器所在设备跳 `dbx://` 客户端 URI；本 ADR 对 `fs.openExternal` / `machine.openExternal` 的 `not_local` 门禁不变，Remote browser 仍不能让 Hub/Side 启动 DBX 或任意应用。
+
 ## 背景
 
 原来的 Open in app（ADR-0025 / ADR-0031）由 Daemon 在它所在的机器上启动应用：本机、WSL Side 通过 Windows 互操作，SSH Side 在 Hub 机器启动 VS Code / Cursor 再 `--remote`。当 Remote browser（外部机器上的浏览器）通过 URL+token 访问 Hub（例如另一台机器上的 WSL Daemon）时，点 Open in VS Code 实际会在 Daemon 宿主机的 Windows 桌面启动 VS Code，而不是在浏览器所在设备上；同时这意味着远端浏览器能让目标主机启动任意应用，是必须禁止的安全边界。

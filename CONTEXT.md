@@ -275,6 +275,18 @@ _Avoid_: onboarding, walkthrough, wizard
 浏览器 IndexedDB 里缓存的最近会话列表（和只读视图），只为了首屏先画出来；永远不是事实来源。
 _Avoid_: offline mode, local history
 
+**Data source**:
+一个被发现的数据库或消息服务：kind、地址、端口和读取到的凭据来源，不是持久化的连接对象。来源分 Machine（Hub 本机的 WSL 宿主服务与 Docker 容器）和 Project（项目目录里的 compose、`.env` 等配置）；凭据归 DBX 所有，agent-deck 不落盘保存。
+_Avoid_: database connection, service connection, DB connection
+
+**Data endpoint**:
+Daemon 为某个 Data source 在 tailnet 上暴露的稳定入口：固定的 tailnet 端口指向 Daemon 本机 relay，relay 每次新连接时再按当前状态转发到该 source 的实际端口。按需分配，端口按 source key 持久化、绝不复用给别的 source。
+_Avoid_: DB endpoint, service endpoint, port mapping
+
+**Open in DBX**:
+把 Data source 交给客户端设备上的 DBX 的入口：浏览器在客户端设备用 `dbx://` 深链打开 DBX，DBX 经 Tailscale 连接 Data endpoint。只面向桌面版 DBX，移动端不提供；与文件/文件夹的 Open in app 分开。
+_Avoid_: Open DB, Connect DB
+
 ## 配置与扩展
 
 **Config scope**:

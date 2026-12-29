@@ -194,6 +194,8 @@ export interface PaneTabSlice {
   focusFileTab(path: string, side?: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
   showKind(p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid?: string): void;
   openFilesystem(side: string): string; openHomeTerminal(side: string): string; openMachineFileTab(side: string, path: string): Promise<string>;
+  openDatabases(projectCwd?: string): string;
+  readonly databasesTarget: { cwd: string; seq: number } | undefined;
   focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
   mainTab(p: PaneId): string | undefined;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;

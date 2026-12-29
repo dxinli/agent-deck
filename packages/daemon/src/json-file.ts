@@ -1,5 +1,6 @@
 // A small JSON file in the config dir that daemons of one user (other ports) share: projects.json, sessions.json.
-import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 /**
  * Re-reads the file before every read and change when it changed (inode, size, mtime: a save renames a new file in), so each change applies to the latest content and never overwrites
@@ -55,6 +56,7 @@ export function createJsonFile<T>(file: string | undefined, parse: (raw: unknown
     const tmp = `${file}.${process.pid}.tmp`;
     unsaved = true;
     try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
       renameSync(tmp, file);
       try {

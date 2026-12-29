@@ -4,7 +4,7 @@ import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { t } from "./i18n.ts";
 import { type AddonPaneId, isAddonPane, paneLabel } from "./layout.ts";
 import { isWinPath, normalizePath } from "./paths.ts";
-export type BuiltinKind = "plan" | "tickets" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts" | "filesystem" | "home-terminal";
+export type BuiltinKind = "plan" | "tickets" | "files" | "graph" | "terminal" | "file" | "artifact" | "artifacts" | "filesystem" | "home-terminal" | "databases";
 /** An addon pane (GH-516): the kind is its pane id, `addon:<name>:<view>`; the ref is `addon:<name>:<view>:<session uuid>`. */
 export type PaneKind = BuiltinKind | AddonPaneId; // "file" (GH-399): one file as a tab, `file:<uuid>:<absolute path>`; "artifact" (GH-400): `artifact:<uuid>:<part id>`
 export type PaneRef = { kind: PaneKind; owner: string; /** Kind "file". */ path?: string; /** Kind "artifact": the Artifact publish part. */ part?: string };
@@ -16,9 +16,12 @@ const FILE_REF = /^file:([0-9a-f-]{36}|@[^:]+):([\s\S]+)$/;
 const ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
 // The whole-machine Filesystem and HOME Terminal pages: one per Side, no session behind them.
 const SIDE_REF = /^(filesystem|home-terminal):(@[^:]+)$/;
+// The Databases page: one per browser, no Side or session behind it.
+export const DATABASES_REF = "databases";
 
 /** undefined for sessions, the new-session and focus tabs, and junk. */
 export function parseRef(id: string | undefined): PaneRef | undefined {
+  if (id === DATABASES_REF) return { kind: "databases", owner: "" };
   const m = id === undefined ? null : REF.exec(id);
   if (m) return { kind: m[1] as PaneKind, owner: m[2]! };
   const f = id === undefined ? null : FILE_REF.exec(id);
@@ -28,7 +31,7 @@ export function parseRef(id: string | undefined): PaneRef | undefined {
   const s = id === undefined ? null : SIDE_REF.exec(id);
   return s ? { kind: s[1] as PaneKind, owner: s[2]! } : undefined;
 }
-export const refOf = (r: PaneRef): string => (r.kind === "file" ? fileRef(r.owner, r.path ?? "") : r.kind === "artifact" ? artifactRef(r.owner, r.part ?? "") : `${r.kind}:${r.owner}`);
+export const refOf = (r: PaneRef): string => (r.kind === "databases" ? DATABASES_REF : r.kind === "file" ? fileRef(r.owner, r.path ?? "") : r.kind === "artifact" ? artifactRef(r.owner, r.part ?? "") : `${r.kind}:${r.owner}`);
 export const artifactRef = (owner: string, part: string): string => `artifact:${owner}:${part}`;
 export const partIdOf = (id: string): string | undefined => parseRef(id)?.part;
 /** A standalone tab (GH-1112, ADR 0015): no session behind it, keyed by side; `@<encoded side>`. */
@@ -56,7 +59,7 @@ export const kindOf = (id: string): PaneKind | undefined => parseRef(id)?.kind;
 /** A standalone page or file tab: no session behind it (GH-1112, ADR 0015). */
 export const isStandalone = (id: string): boolean => {
   const k = kindOf(id);
-  return (k === "file" && isStandaloneOwner(ownerOf(id))) || k === "filesystem" || k === "home-terminal";
+  return (k === "file" && isStandaloneOwner(ownerOf(id))) || k === "filesystem" || k === "home-terminal" || k === "databases";
 };
 
 /** Narrow-screen pane tab value: file tabs and standalone pages live in the session pane, not a dock pane. */
@@ -96,6 +99,9 @@ export const KIND_LABEL: Record<BuiltinKind, string> = {
   },
   get "home-terminal"() {
     return t("app.layout.pane.homeTerminal");
+  },
+  get databases() {
+    return t("app.layout.pane.databases");
   },
 };
 /** Kinds whose identity is the owner's folder (design §1.3): one tab per project folder. */
@@ -145,4 +151,4 @@ export const splittable = (id: string): boolean => {
 };
 /** "Plan · <title>", "Files · <project>", "Filesystem · <side>", "Terminal · <side>". */
 export const kindLabel = (kind: PaneKind): string => (isAddonPane(kind) ? paneLabel(kind) : KIND_LABEL[kind]);
-export const paneTabTitle = (kind: PaneKind, ownerTitle: string): string => `${kindLabel(kind)} · ${ownerTitle}`;
+export const paneTabTitle = (kind: PaneKind, ownerTitle: string): string => (kind === "databases" ? kindLabel(kind) : `${kindLabel(kind)} · ${ownerTitle}`);

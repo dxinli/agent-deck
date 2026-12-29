@@ -3,7 +3,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { cliCandidates, installHint, readServe, readStatus, SERVE_WATCHER, startServe, tailscalePreflight, type Exec } from "../src/tailscale.ts";
+import { cliCandidates, installHint, readServe, readStatus, SERVE_WATCHER, startServe, startTcpServe, tailscalePreflight, type Exec } from "../src/tailscale.ts";
 
 const running = { BackendState: "Running", Self: { DNSName: "m.tn.ts.net." }, CertDomains: ["m.tn.ts.net"] };
 const winServe = { TCP: { "443": { HTTPS: true } }, Web: { "m.tn.ts.net:443": { Handlers: { "/": { Proxy: "http://127.0.0.1:4280" } } } } };
@@ -142,6 +142,20 @@ describe("startServe", () => {
     await serve.stop();
     expect(Date.now() - started).toBeGreaterThanOrEqual(20);
     expect(logs).toEqual([]);
+  });
+});
+
+describe("startTcpServe", () => {
+  it("spawns a foreground tcp serve to loopback and stops by ending stdin", async () => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough() });
+    const calls: unknown[][] = [];
+    const spawn = ((...a: unknown[]) => (calls.push(a), child)) as never;
+    const serve = startTcpServe({ cli: "tailscale", port: 15432, targetPort: 5432, spawn, log: () => {}, platform: "linux" });
+    expect((calls[0]![1] as string[]).slice(2)).toEqual(["tailscale", "serve", "--tcp=15432", "tcp://127.0.0.1:5432"]);
+    const stopped = serve.stop();
+    expect((child.stdin as PassThrough).writableEnded).toBe(true);
+    child.emit("exit", null);
+    await stopped;
   });
 });
 
