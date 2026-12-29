@@ -246,6 +246,8 @@ describe("Filesystem page tab", () => {
     const body = q('[data-pane-tab-body="filesystem:@local"]');
     expect(body).not.toBeNull();
     expect(body!.closest('[data-testid="session-area"]')).not.toBeNull();
+    // The unified main-area pane refresh does not cover the standalone Filesystem / HOME Terminal pages.
+    expect(q('[data-testid="tab-refresh"]')).toBeNull();
 
     // Standalone: no dock home and no Session to go to in the tab menu.
     await openTabMenu("filesystem:@local");
@@ -261,6 +263,7 @@ describe("Filesystem page tab", () => {
     await click(termButton());
     expect(tabIds(page.el)).toEqual(["filesystem:@local", "home-terminal:@local"]);
     expect(tab("home-terminal:@local")!.getAttribute("aria-selected")).toBe("true");
+    expect(q('[data-testid="tab-refresh"]')).toBeNull();
     await click(fsButton());
     expect(tabIds(page.el)).toEqual(["filesystem:@local", "home-terminal:@local"]);
     expect(tab("filesystem:@local")!.getAttribute("aria-selected")).toBe("true");
