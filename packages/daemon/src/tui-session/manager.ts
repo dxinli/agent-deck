@@ -437,13 +437,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     broadcast({ type: "permission.resolved", sessionId: r.sessionId, cardId: card.cardId, decision });
   };
 
+  /** Drops a deferred relocated cwd (Cancel, exit or a failed restart): the record keeps its old cwd. */
+  const clearPendingRelocation = (rec: TuiRecord) => {
+    if (rec.pendingRelocation !== undefined) delete rec.pendingRelocation;
+  };
+
   /** A real SessionEnd: UI exits now, the runtime stays at most 5 s so pane_dead_status can still fill the exit code. */
   const onHookExit = (r: TuiRecord) => {
     if (r.state === "exited" || r.hookExited) return;
     r.hookExited = true;
     closeCard(r, "timeout");
     clearTimeout(r.cardTimer);
-    delete r.pendingRelocation;
+    clearPendingRelocation(r);
     r.state = "exited";
     if (r.exitedAt === undefined) r.exitedAt = now();
     commit();
@@ -624,7 +629,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   const commitPendingRelocation = (rec: TuiRecord): boolean => {
     const pending = rec.pendingRelocation;
     if (!pending) return false;
-    rec.pendingRelocation = undefined;
+    clearPendingRelocation(rec);
     const moved = moveRecordCwd(rec, pending.cwd, pending.oldDefaultName);
     if (moved) refreshDiscoverSnapshot(rec);
     return moved;
@@ -1303,7 +1308,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** The one exit path (pane_dead poll, a gone tmux server, a second Attach PTY death, a hook's real SessionEnd): idempotent. */
   const markExited = (rec: TuiRecord, exitCode?: number) => {
     if (rec.state === "exited" && !rec.runtime) return;
-    delete rec.pendingRelocation;
+    clearPendingRelocation(rec);
     rec.state = "exited";
     rec.exitCode = exitCode;
     if (rec.exitedAt === undefined) rec.exitedAt = now();
@@ -1462,7 +1467,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
    *  the real exit time, which is what the 7-day prune measures). `code` undefined keeps the row's last known code. */
   const exitRecord = (rec: TuiRecord, code?: number) => {
     if (rec.state !== "exited") rec.exitedAt = now();
-    delete rec.pendingRelocation;
+    clearPendingRelocation(rec);
     rec.state = "exited";
     if (code !== undefined) rec.exitCode = code;
   };
@@ -2133,10 +2138,10 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
         if (moving) {
           if (deferred) rec.pendingRelocation = { cwd: launchCwd, oldDefaultName };
           else {
-            delete rec.pendingRelocation;
+            clearPendingRelocation(rec);
             moveRecordCwd(rec, launchCwd, oldDefaultName);
           }
-        } else delete rec.pendingRelocation;
+        } else clearPendingRelocation(rec);
         if (target.cliSessionId !== stored) rememberConversation(rec, stored, target.cliSessionId);
         rec.cliSessionId = target.cliSessionId;
         if (a.discover) rec.discoverSnapshot = a.discover.snapshot(runtimeCwdOf(rec));
@@ -2179,7 +2184,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           await adapter.killSession(tmuxName);
         } catch {}
         // Still the pre-restart exited row: its exitedAt/exitCode are the real ones (a failed restart does not age it).
-        delete rec.pendingRelocation;
+        clearPendingRelocation(rec);
         rec.state = "exited";
         commit();
         return { code: (err as { code?: string }).code ?? "tmux_failed", message: String((err as { message?: string }).message ?? err) };

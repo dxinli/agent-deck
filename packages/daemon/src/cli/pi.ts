@@ -37,6 +37,7 @@ import {
 } from "./pi-hooks.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliFailure,
@@ -670,8 +671,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
           const header = headerOf(got);
           if (!header || header.id !== cliSessionId) return false;
           if (sameDir(header.cwd, cwd)) return true;
-          const selected = locate(cliSessionId, cwd);
-          return !!selected && resolve(selected.file) === got;
+          return ownsRelocatedTranscript(got, locate(cliSessionId, cwd)?.file);
         } catch {
           return false;
         }

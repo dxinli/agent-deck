@@ -509,7 +509,7 @@ describe("Pi adapter capabilities and launch", () => {
     const f = setup();
     try {
       const id = f.adapter.newSessionId();
-      const { file } = f.writeTranscript(id, "External elsewhere", { cwd: join(f.cwd, "gone") });
+      const { file } = await f.writeTranscript(id, "External elsewhere", { cwd: join(f.cwd, "gone") });
       const adopted = await f.manager.create({ cwd: f.cwd, name: "External elsewhere", cli: "pi", resumeSessionId: id });
       expect(adopted).toMatchObject({ session: { cli: "pi", cliSessionId: id, cwd: f.cwd } });
       const relocatedCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
@@ -519,7 +519,7 @@ describe("Pi adapter capabilities and launch", () => {
 
       // Same-cwd adoption keeps passing the conversation id (no jsonl path, no Continue/Fork/Cancel prompt).
       const sameId = f.adapter.newSessionId();
-      const same = f.writeTranscript(sameId, "External here");
+      const same = await f.writeTranscript(sameId, "External here");
       const normal = await f.manager.create({ cwd: f.cwd, name: "External here", cli: "pi", resumeSessionId: sameId });
       expect(normal).toMatchObject({ session: { cli: "pi", cliSessionId: sameId, cwd: f.cwd } });
       const normalCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;

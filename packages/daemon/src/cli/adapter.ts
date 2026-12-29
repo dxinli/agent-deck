@@ -4,6 +4,7 @@
 // reader, active-holder detection, and the capability/support table. The daemon Session manager, hooks, Transcript
 // paths and session list consume adapters instead of calling CLI-specific helpers, and never branch on a CLI name.
 // The Claude Code adapter (`claude.ts`) is the first implementation; a Codex adapter slots in behind the same seam.
+import { resolve } from "node:path";
 import type { CliCapabilities, CliCapabilityKey, CliCapabilitySupport, CliName, ContextUsage, PermissionCard, PromptIndexCursor, TuiTranscriptPromptsResult, TuiTranscriptResult } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS } from "@agent-deck/protocol";
 
@@ -243,6 +244,10 @@ export type CliResumeTargetOptions = {
 
 /** The change stamp of the adapter's transcript store (for the incremental session list refresh). */
 export type CliTranscriptStamp = ReadonlyMap<string, string>;
+
+/** The moved-cwd fallback tail of an adapter's `ownsPath`: outside the record's cwd a hook-reported file counts only
+ *  while cwd has no transcript and the file is the by-id transcript selected there. */
+export const ownsRelocatedTranscript = (file: string, selected: string | undefined): boolean => !!selected && resolve(selected) === resolve(file);
 
 export type CliTranscriptAdapter = {
   /** The adapter can locate transcripts (its transcript root is configured). */

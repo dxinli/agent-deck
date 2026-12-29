@@ -29,6 +29,7 @@ import {
 } from "./codex-hooks.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliDiscoveryAdapter,
@@ -765,8 +766,7 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
           const meta = metaOf(got);
           if (!meta || meta.child || meta.id !== cliSessionId) return false;
           if (sameDir(meta.cwd, cwd)) return true;
-          const selected = locate(cliSessionId, cwd);
-          return !!selected && resolve(selected.file) === got;
+          return ownsRelocatedTranscript(got, locate(cliSessionId, cwd)?.file);
         } catch {
           return false;
         }

@@ -21,6 +21,7 @@ import { loginShellCommand, quote } from "../tui-session/quote.ts";
 import { runBinary } from "./run-binary.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliFailure,
@@ -184,8 +185,7 @@ export function createClaudeAdapter(o: ClaudeAdapterOptions = {}): CliAdapter {
           if (basename(got) !== `${cliSessionId}.jsonl`) return false;
           if (dirname(got) === resolve(projectsDir, projectFolder(cwd))) return true;
           // Another folder's file counts only while the record's own cwd has none: the moved-cwd fallback.
-          const found = findTranscriptFileSync(projectsDir, cliSessionId, cwd);
-          return !!found && resolve(found.file) === got;
+          return ownsRelocatedTranscript(got, findTranscriptFileSync(projectsDir, cliSessionId, cwd)?.file);
         } catch {
           return false;
         }
