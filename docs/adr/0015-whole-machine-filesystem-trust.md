@@ -3,6 +3,7 @@
 - 状态：accepted（2026-12-23 盘问确认）；目录界面导航已由 [ADR-0033](0033-filesystem-parent-column.md) 修订（左侧上一级目录列表、右侧当前目录列表，面包屑承载层级，不再使用递归目录树）
 - 日期：2026-12-23
 - 关联：细化 [DESIGN.md](../architecture/overview.md) 的 UI 与安全边界；[CONTEXT.md](../../CONTEXT.md)；沿用 GH-1112 的独立文件 tab 只读规则
+- 修订：[ADR-0040](0040-session-only-main-area.md) 把 Filesystem 与 HOME Terminal 改为整页 **Tool view**，不再作为主区 standalone 标签；独立文件 tab 与 pane 分屏移除
 
 ## 背景
 

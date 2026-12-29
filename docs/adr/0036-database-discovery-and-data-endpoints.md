@@ -2,6 +2,7 @@
 
 - 状态：accepted（2026-12-28）
 - 关联：修订 [ADR-0020](0020-tailscale-remote-access.md)（`--tailscale` 从只 serve 443 HTTPS 扩展到按需 TCP Data endpoint）；关联 [ADR-0032](0032-open-in-app-browser-side.md)、[ADR-0037](0037-open-in-dbx-client-handoff.md)
+- 修订：[ADR-0040](0040-session-only-main-area.md) 把 Databases 页面改为整页 **Tool view**（`/tools/databases`），不再是主区 standalone 标签
 
 ## 背景
 
