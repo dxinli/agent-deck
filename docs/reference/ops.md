@@ -4,7 +4,7 @@
 
 - Daemon 默认只监听 `127.0.0.1`；`--lan` 是明文 HTTP（token 可被网段内读到），只在信得过的网络用。
 - `--tailscale` 用 `tailscale serve --https=443` 反代到 loopback，给手机等设备 HTTPS；启用 Databases 时还会按需启动 `tailscale serve --tcp=<port>` 的 Data endpoint（ADR-0036）。`--hostname` 用你已有的 HTTPS 反代。
-- 允许的目录（`--roots`，默认 home）就是权限边界；Host-local browser 的 Filesystem tab 与 HOME Terminal 可以越过它（ADR-0015），Remote browser 不能。
+- 允许的目录（`--roots`，默认 home）就是权限边界；Host-local browser 的 Filesystem Tool view 与 HOME Terminal Tool view 可以越过它（ADR-0015），Remote browser 不能。
 - 文件权限：`token`、`daemon-id`、`data-endpoints.json` 0600；attach socket 0600；tmux socket 0600；config 目录 0700。数据库凭据不写 config：agent-deck 只发现来源，密码由 DBX 保存。
 
 ## 文件与权限

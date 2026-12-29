@@ -69,6 +69,8 @@ agent-deck update [--now]                   # 从 GitHub Releases 安装最新�
 
 Client command 不启动 Daemon，也不创建 token；通过 `<configDir>/daemon.json` 找 Daemon。`update` 是例外：没有运行中的 Daemon 时它直接安装到 `<configDir>/versions/`，下次启动生效。
 
+`agent-deck open <file>` 在 Filesystem Tool view（`/tools/filesystem`）中定位该文件，不创建顶级文件 tab；`agent-deck open <folder>` 仍走加入 Project / 新会话流程。
+
 ### update
 
 更新源是 GitHub Releases 的 `latest.json`（默认 `https://github.com/dxinli/agent-deck/releases/latest/download/latest.json`，`AGENT_DECK_UPDATE_URL` 可覆盖）。清单给出版本、tarball 与 SHA-256；下载 `agent-deck-<version>.tgz` 校验后，用 `npm install --prefix` 装到 `<configDir>/versions/<version>`，不覆盖全局安装、不需要 sudo。`agent-deck update` 只接受 `--now`（立即重启，不等活跃回合空闲）。

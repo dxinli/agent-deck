@@ -26,6 +26,10 @@
 | `effects[]` | 覆盖在 part 或窗口上的 canvas 效果（`ui.effect`） |
 | `assets`、`css` | 资产与样式 |
 
+## Pane 视图
+
+`views[].kind === "pane"`（需要 `ui.pane`）固定作为 **Side panel** 的 pane 标签出现，不提供布局位置声明。只有启用的 addon 才显示，未启用时不占入口或空位；宽屏以下进入 **Pane sheet**（遵守视图的 `phone` 规则）；pane 多了走标签行的溢出菜单。
+
 ## 能力（capabilities）
 
 固定集合（`packages/daemon/src/addons.ts` 的 `FIXED`）：`session.read`、`prompt.insert`、`ui.status`、`ui.toast`、`ui.pane`、`ui.band`、`ui.command`、`ui.effect`、`log`；其后缀形式：`render.fence:<lang>`、`render.tool:<toolName>`、`net:<origin>`（只允许列出的 origin 联网）。
