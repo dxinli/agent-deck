@@ -505,6 +505,32 @@ describe("Pi adapter capabilities and launch", () => {
     }
   });
 
+  it("adopts an External Pi conversation from another directory with the absolute transcript jsonl path, keeping same-cwd adoption on the id", async () => {
+    const f = setup();
+    try {
+      const id = f.adapter.newSessionId();
+      const { file } = f.writeTranscript(id, "External elsewhere", { cwd: join(f.cwd, "gone") });
+      const adopted = await f.manager.create({ cwd: f.cwd, name: "External elsewhere", cli: "pi", resumeSessionId: id });
+      expect(adopted).toMatchObject({ session: { cli: "pi", cliSessionId: id, cwd: f.cwd } });
+      const relocatedCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
+      expect(relocatedCmd).toContain("--session ");
+      expect(relocatedCmd).toContain(file);
+      expect(relocatedCmd).not.toContain("--session-id");
+
+      // Same-cwd adoption keeps passing the conversation id (no jsonl path, no Continue/Fork/Cancel prompt).
+      const sameId = f.adapter.newSessionId();
+      const same = f.writeTranscript(sameId, "External here");
+      const normal = await f.manager.create({ cwd: f.cwd, name: "External here", cli: "pi", resumeSessionId: sameId });
+      expect(normal).toMatchObject({ session: { cli: "pi", cliSessionId: sameId, cwd: f.cwd } });
+      const normalCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
+      expect(normalCmd).toContain("--session ");
+      expect(normalCmd).toContain(sameId);
+      expect(normalCmd).not.toContain(same.file);
+    } finally {
+      f.close();
+    }
+  });
+
   it("fails closed when a visible Pi process cannot be inspected", async () => {
     const f = setup();
     try {

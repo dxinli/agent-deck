@@ -644,7 +644,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
       const ext = installed?.ok ? installed.settingsFile : undefined;
       // A relocated Resume passes the transcript's absolute jsonl path so Pi offers Continue in D / Fork into D / Cancel
       // (passing only the id would just ask whether to fork the session found in another project).
-      const sessionFile = relocated && typeof resume === "string" && resume !== "new" ? locate(resume, cwd)?.file : undefined;
+      const sessionFile = relocated ? locate(cliSessionId, cwd)?.file : undefined;
       return piStartCommand({
         cwd,
         bin,

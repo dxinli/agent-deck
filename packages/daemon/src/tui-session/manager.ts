@@ -683,6 +683,18 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
   };
 
+  /** Whether a resumed conversation's transcript lives outside the target `cwd` (a moved or deleted original directory):
+   *  the launch is a relocation, so Pi gets the transcript's absolute jsonl path for its native Continue / Fork / Cancel. */
+  const resumeTranscriptElsewhere = async (a: CliAdapter, cwd: string, cliSessionId: string): Promise<boolean> => {
+    if (!a.transcript.available) return false;
+    try {
+      const hit = await a.transcript.find(cliSessionId, cwd);
+      return !!hit && (!hit.cwd || resolve(hit.cwd) !== resolve(cwd));
+    } catch {
+      return false;
+    }
+  };
+
   /** The resume target both restart and handoff resolve (plan Q5): the newest transcript within the creation floor, the
    *  stored id only when its file exists, else `fresh` (restart only) or no transcript. Another live CLI's transcript
    *  and a sibling record's conversation are never the target. */
@@ -1107,6 +1119,8 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
     }
     const sessionId = randomUUID();
     const cliSessionId = resumeSessionId ?? a.newSessionId();
+    // An External conversation adopted from a Missing-cwd Session lives in another directory: its launch is relocated.
+    const relocated = resumeSessionId !== undefined && (await resumeTranscriptElsewhere(a, cwd, resumeSessionId));
     let created = false; // new-session ran: a later failure kills it, never leaving an unmanaged tombstone
     // DESIGN section 7: the tmux name carries the whole Session ID (reconcile maps it back unambiguously).
     const tmuxName = tmuxNameOf(sessionId);
@@ -1145,6 +1159,7 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
           sessionId,
           cliSessionId: cliSessionId,
           resume: resumeSessionId ? true : resume,
+          ...(relocated && { relocated: true }),
           ...(injected?.ok && { hooks: injected }),
         }),
       );

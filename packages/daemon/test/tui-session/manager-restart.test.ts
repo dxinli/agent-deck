@@ -119,8 +119,8 @@ const piSetup = (o: { run?: TmuxRunner; addProject?: (cwd: string) => void } = {
     );
     return file;
   };
-  const hookToken = () =>
-    (JSON.parse(readFileSync(s.registry, "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] }).sessions.find((r) => r.sessionId === ID)?.hookToken!;
+  const hookToken = (sessionId = ID) =>
+    (JSON.parse(readFileSync(s.registry, "utf8")) as { sessions: { sessionId: string; hookToken?: string }[] }).sessions.find((r) => r.sessionId === sessionId)?.hookToken!;
   return { ...s, adapter, agentDir, sessionDir, writeTranscript, hookToken };
 };
 
@@ -690,5 +690,92 @@ describe("restart() a Missing-cwd Pi Session", () => {
     expect(script).toContain(PI_A);
     expect(script).not.toContain(file);
     expect(script).not.toContain("--session-id");
+  });
+});
+
+describe("create() adopting a Missing-cwd External Pi conversation", () => {
+  it("launches the transcript jsonl path in the chosen directory and keeps the conversation on Continue", async () => {
+    const t = tmux();
+    const target = mkdtempSync(join(ROOT, "pi-ext-continue-"));
+    const gone = join(ROOT, "gone-pi-ext-continue");
+    const s = piSetup({ run: t.run });
+    const file = s.writeTranscript(PI_A, gone, "external continue prompt");
+    const created = await s.manager.create({ cwd: target, name: "Gone external", cli: "pi", resumeSessionId: PI_A });
+    const sessionId = (created as { session: { id: string } }).session.id;
+    expect(created).toMatchObject({ session: { id: sessionId, cli: "pi", cliSessionId: PI_A, cwd: target, state: "idle" } });
+    const start = t.calls.find((c) => c.includes("new-session"))!;
+    expect(start[start.indexOf("-c") + 1]).toBe(target);
+    const script = start[start.length - 1]!;
+    expect(script).toContain("cd ");
+    expect(script).toContain(target);
+    expect(script).toContain("--session ");
+    expect(script).toContain(file);
+    expect(script).not.toContain("--session-id");
+    expect(script).toContain(`export ${PI_HOLDER_SESSION_ENV}='${PI_A}'`);
+    expect(s.rows()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_A, state: "running" });
+
+    // Pi chose "Continue in D": a startup SessionStart with the same conversation id still open in the old file.
+    expect(s.manager.hook(sessionId, s.hookToken(sessionId), { type: "session_start", reason: "startup", sessionId: PI_A, sessionFile: file, cwd: target })).toBe("ok");
+    expect(s.rows()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_A, state: "running" });
+    expect(s.rows()[0]).not.toHaveProperty("previousCliSessionIds");
+    expect(s.manager.list().find((r) => r.id === sessionId)).toMatchObject({ cwd: target, cliSessionId: PI_A, state: "idle" });
+    expect(await s.manager.transcript(sessionId)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external continue prompt" })]) });
+  });
+
+  it("switches to the forked conversation on Pi's Fork choice, keeping the old id as previous and the same TUI Session row", async () => {
+    const t = tmux();
+    const target = mkdtempSync(join(ROOT, "pi-ext-fork-"));
+    const gone = join(ROOT, "gone-pi-ext-fork");
+    const s = piSetup({ run: t.run });
+    s.writeTranscript(PI_A, gone, "external old prompt");
+    const created = await s.manager.create({ cwd: target, name: "Gone external", cli: "pi", resumeSessionId: PI_A });
+    const sessionId = (created as { session: { id: string } }).session.id;
+
+    // Pi forked into D: a new conversation id and transcript (header cwd = D), reported as the startup SessionStart.
+    const newFile = s.writeTranscript(PI_B, target, "external forked prompt");
+    expect(s.manager.hook(sessionId, s.hookToken(sessionId), { type: "session_start", reason: "startup", sessionId: PI_B, sessionFile: newFile, cwd: target })).toBe("ok");
+    expect(s.rows()).toHaveLength(1);
+    expect(s.manager.list()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_B, previousCliSessionIds: [PI_A], name: basename(target), state: "running" });
+    expect(s.manager.list().find((r) => r.id === sessionId)).toMatchObject({ cwd: target, cliSessionId: PI_B, state: "idle" });
+    expect(s.manager.conversationIds().has(PI_A)).toBe(true);
+    expect(s.manager.conversationIds().has(PI_B)).toBe(true);
+    expect(await s.manager.create({ cwd: target, name: "old", cli: "pi", resumeSessionId: PI_A })).toMatchObject({ code: "session_owned" });
+    expect(await s.manager.transcript(sessionId)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external forked prompt" })]) });
+  });
+
+  it("leaves a clean exited record unchanged when Pi's choice is cancelled", async () => {
+    let paneDead = false;
+    const target = mkdtempSync(join(ROOT, "pi-ext-cancel-"));
+    const gone = join(ROOT, "gone-pi-ext-cancel");
+    const run: TmuxRunner = async (argv) => {
+      if (argv[1] === "-V") return { status: 0, stdout: "tmux 3.4\n", stderr: "" };
+      if (argv.includes("list-sessions")) return { status: 0, stdout: "", stderr: "" };
+      if (argv.includes("capture-pane")) return { status: 0, stdout: "SCREEN", stderr: "" };
+      if (argv.includes("display-message")) {
+        const tpl = argv[argv.length - 1] ?? "";
+        if (tpl.startsWith("#{window_width}")) return { status: 0, stdout: paneDead ? `120 36 1 0 ${target}\n` : `120 36 0 0 ${target}\n`, stderr: "" };
+        if (tpl === "#{pane_pid}") return { status: 0, stdout: "4242\n", stderr: "" };
+        return { status: 0, stdout: `0  ${target} pi\n`, stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const s = piSetup({ run });
+    const oldFile = s.writeTranscript(PI_A, gone, "external cancel prompt");
+    const before = readFileSync(oldFile, "utf8");
+    const created = await s.manager.create({ cwd: target, name: "Gone external", cli: "pi", resumeSessionId: PI_A });
+    const sessionId = (created as { session: { id: string } }).session.id;
+
+    // Pi's Cancel exits the process before loading the extension: no SessionStart/SessionEnd hook, just the pane ending.
+    paneDead = true;
+    await vi.waitFor(() => expect(s.manager.list().find((r) => r.id === sessionId)?.state).toBe("exited"), { timeout: 3_000 });
+    expect(s.rows()).toHaveLength(1);
+    expect(s.rows()[0]).toMatchObject({ sessionId, cwd: target, cliSessionId: PI_A, state: "exited" });
+    expect(s.rows()[0]).not.toHaveProperty("pendingRelocation");
+    expect(s.rows()[0]).not.toHaveProperty("previousCliSessionIds");
+    expect(readFileSync(oldFile, "utf8")).toBe(before);
+    expect(await s.manager.transcript(sessionId)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "external cancel prompt" })]) });
   });
 });
