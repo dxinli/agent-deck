@@ -135,6 +135,21 @@ describe("side panel", () => {
     expect(fsLists()).toBeGreaterThan(before);
   });
 
+  it("below lg the main-area pane tab refresh stays in the narrow pane switcher, not the tabs bar", async () => {
+    screen.width = 390;
+    page.unmount();
+    localStorage.setItem("agent-deck.layout", JSON.stringify({ side: "right", areas: { side: ["changes", "graph", "plan", "tickets", "artifacts"], bottom: ["terminal"], main: ["files"] } }));
+    replies["fs.list"] = { entries: [] };
+    await import("@/files/files-panel.svelte");
+    location.hash = `#files:${ID}`;
+    page = renderApp();
+    await settle();
+    expect(page.el.querySelector('[data-testid="tab-refresh"]')).toBeNull();
+    const narrow = page.el.querySelector<HTMLElement>('[data-testid="pane-tabs-refresh"]')!;
+    expect(narrow).toBeTruthy();
+    expect(narrow.getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("session and terminal tabs show no refresh entry in the tabs bar", async () => {
     expect(page.el.querySelector('[data-testid="tab-refresh"]')).toBeNull();
     page.unmount();
