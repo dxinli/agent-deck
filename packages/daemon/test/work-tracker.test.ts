@@ -7,6 +7,7 @@ import {
   claimGithubTicket,
   closeGithubTicket,
   detectTracker,
+  listGithubSpecs,
   listGithubTickets,
   readGithubTicket,
   repoFromUrl,
@@ -166,5 +167,90 @@ describe("work-tracker GitHub provider", () => {
     expect(calls[2]).toContain("--add-label");
     expect(calls[2]).toContain("ready-for-agent");
     expect(calls[2]).toContain("--remove-label");
+  });
+});
+
+describe("work-tracker GitHub Specs", () => {
+  const SPEC_BODY = "## Problem Statement\n\nProblem.\n\n## Solution\n\nFix.\n\n## User Stories\n\n- Story.\n";
+
+  it.each([
+    ["all three headings", SPEC_BODY, true],
+    ["headings with trailing whitespace", "## Problem Statement  \n## Solution\t\n## User Stories   \n", true],
+    ["CRLF line endings", "## Problem Statement\r\n## Solution\r\n## User Stories\r\n", true],
+    ["missing Problem Statement", "## Solution\n## User Stories\n", false],
+    ["missing Solution", "## Problem Statement\n## User Stories\n", false],
+    ["missing User Stories", "## Problem Statement\n## Solution\n", false],
+    ["ticket template", "## What to build\n\n## Acceptance criteria\n", false],
+    ["ordinary issue", "A plain bug report.\n", false],
+    ["indented headings", "  ## Problem Statement\n  ## Solution\n  ## User Stories\n", false],
+    ["headings with extra text", "## Problem Statement extra\n## Solution\n## User Stories\n", false],
+  ])("filters GitHub Spec issues by the /to-spec headings: %s", async (_name, body, isSpec) => {
+    const cwd = temp();
+    const gh = fakeGh(() => ({
+      ok: true,
+      stdout: JSON.stringify([[{ number: 1, title: "Issue", body, state: "OPEN" }]]),
+      stderr: "",
+    }));
+    const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.specs).toHaveLength(isSpec ? 1 : 0);
+    if (isSpec) expect(res.specs[0]).toMatchObject({ source: "github", id: "1", title: "Issue", status: "open" });
+  });
+
+  it("lists open GitHub Spec issues before closed ones, newest issue number first", async () => {
+    const cwd = temp();
+    const issues = [
+      { number: 3, title: "Old closed", body: SPEC_BODY, state: "CLOSED" },
+      { number: 5, title: "Open newer", body: SPEC_BODY, state: "OPEN" },
+      { number: 12, title: "Open newest", body: SPEC_BODY, state: "OPEN" },
+      { number: 8, title: "Ticket", body: "## What to build\n", state: "OPEN" },
+      { number: 9, title: "Old closed newer", body: SPEC_BODY, state: "CLOSED" },
+    ];
+    const gh = fakeGh(() => ({ ok: true, stdout: JSON.stringify([issues]), stderr: "" }));
+    const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.specs.map((s) => [s.id, s.status])).toEqual([
+      ["12", "open"],
+      ["5", "open"],
+      ["9", "closed"],
+      ["3", "closed"],
+    ]);
+  });
+
+  it("lists GitHub Spec issues across every REST page and ignores pull requests", async () => {
+    const cwd = temp();
+    const pages = [
+      [
+        { number: 12, title: "Open newest", body: SPEC_BODY, state: "open" },
+        { number: 11, title: "Pull request", body: SPEC_BODY, state: "open", pull_request: { url: "https://example.com/pr/11" } },
+      ],
+      [
+        { number: 5, title: "Open older", body: SPEC_BODY, state: "open" },
+        { number: 3, title: "Closed older", body: SPEC_BODY, state: "closed" },
+      ],
+      [{ number: 9, title: "Closed newer", body: SPEC_BODY, state: "closed" }],
+    ];
+    const gh = fakeGh(() => ({ ok: true, stdout: JSON.stringify(pages), stderr: "" }));
+    const res = await listGithubSpecs(cwd, gh, async () => "acme/widgets");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.specs.map((s) => [s.id, s.status, s.title])).toEqual([
+      ["12", "open", "Open newest"],
+      ["5", "open", "Open older"],
+      ["9", "closed", "Closed newer"],
+      ["3", "closed", "Closed older"],
+    ]);
+  });
+
+  it("reports gh failure, invalid JSON and a missing origin for GitHub Specs", async () => {
+    const cwd = temp();
+    const noOrigin = await listGithubSpecs(cwd, fakeGh(() => ({ ok: true, stdout: "[]", stderr: "" })), async () => undefined);
+    expect(noOrigin).toMatchObject({ ok: false, reason: expect.stringContaining("origin") });
+    const failed = await listGithubSpecs(cwd, fakeGh(() => ({ ok: false, stdout: "", stderr: "not logged in" })), async () => "acme/widgets");
+    expect(failed).toMatchObject({ ok: false, reason: "not logged in" });
+    const invalid = await listGithubSpecs(cwd, fakeGh(() => ({ ok: true, stdout: "not json", stderr: "" })), async () => "acme/widgets");
+    expect(invalid).toMatchObject({ ok: false, reason: "gh returned invalid JSON" });
   });
 });

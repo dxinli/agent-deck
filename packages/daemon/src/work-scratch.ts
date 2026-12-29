@@ -62,9 +62,11 @@ export function specTitle(markdown: string, slug: string): string {
   return firstHeading(markdown) ?? slug;
 }
 
+type ScratchSpecSummary = Extract<SpecSummary, { source: "scratch" }>;
+
 /** Every Spec of a Project: `.scratch/<slug>/spec.md`, sorted by slug. */
 export function listSpecs(root: ScratchRoot): SpecSummary[] {
-  const out: SpecSummary[] = [];
+  const out: ScratchSpecSummary[] = [];
   let entries: string[];
   try {
     entries = readdirSync(root.dir);
@@ -76,7 +78,7 @@ export function listSpecs(root: ScratchRoot): SpecSummary[] {
     if (!file) continue;
     try {
       const text = readFileSync(file.path, "utf8");
-      out.push({ slug, title: specTitle(text, slug), path: file.path, mtime: file.mtime });
+      out.push({ source: "scratch", slug, title: specTitle(text, slug), path: file.path, mtime: file.mtime });
     } catch {
       // A spec that vanishes or cannot be read is skipped.
     }
@@ -95,7 +97,7 @@ export function readSpec(root: ScratchRoot, path: string): SpecReadResult | unde
   } catch {
     return undefined;
   }
-  return { slug, title: specTitle(markdown, slug), path: file.path, markdown, mtime: file.mtime };
+  return { source: "scratch", slug, title: specTitle(markdown, slug), path: file.path, markdown, mtime: file.mtime };
 }
 
 /** One acceptance checkbox of a ticket. */

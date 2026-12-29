@@ -7,10 +7,13 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { listScratchArtifacts } from "./work-artifacts.ts";
 import {
   claimGithubTicket,
+  classifyGithubTicket,
   closeGithubTicket,
   detectTracker,
+  listGithubSpecs,
   listGithubTickets,
   originRepo,
+  readGithubSpec,
   readGithubTicket,
   setGithubTicketStatus,
   trackerState,
@@ -48,19 +51,38 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const cwd = projectCwd(msg.cwd);
     if (!cwd) return failCwd(r, msg.cwd);
     const root = scratchRootOf(cwd);
-    return r.reply({ specs: root ? listSpecs(root) : [] });
+    const scratch = root ? listSpecs(root) : [];
+    const detected = detectTracker(cwd);
+    if (detected !== "github") return r.reply({ specs: scratch, tracker: trackerState(detected), fallback: false });
+    const github = await listGithubSpecs(cwd, ghRunner, resolveOrigin);
+    if (!github.ok) {
+      return r.reply({ specs: scratch, tracker: trackerState("github", github.repo, github.reason), fallback: true });
+    }
+    return r.reply({ specs: [...github.specs, ...scratch], tracker: trackerState("github", github.repo), fallback: false });
   };
 
   const specRead = async (msg: Msg<"spec.read">, r: Respond) => {
     const cwd = projectCwd(msg.cwd);
     if (!cwd) return failCwd(r, msg.cwd);
-    if (!str(msg.path)) return r.fail("bad_request", "path must be a string of at most 4096 characters");
-    const path = allowed(msg.path);
-    if (!path) return r.fail(missingInRoots(msg.path) ? "not_found" : "path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
-    const root = scratchRootOf(cwd);
-    const spec = root && readSpec(root, path);
-    if (!spec) return r.fail("not_found", `no such spec: ${msg.path}`);
-    return r.reply(spec);
+    if (msg.path !== undefined) {
+      if (msg.id !== undefined) return r.fail("bad_request", "provide either path or id");
+      if (!str(msg.path)) return r.fail("bad_request", "path must be a string of at most 4096 characters");
+      const path = allowed(msg.path);
+      if (!path) return r.fail(missingInRoots(msg.path) ? "not_found" : "path_not_allowed", `outside the allowlisted roots: ${msg.path}`);
+      const root = scratchRootOf(cwd);
+      const spec = root && readSpec(root, path);
+      if (!spec) return r.fail("not_found", `no such spec: ${msg.path}`);
+      return r.reply(spec);
+    }
+    const id = msg.id;
+    if (id === undefined) return r.fail("bad_request", "provide either path or id");
+    if (!str(id, 256) || !/^\d+$/.test(id)) return r.fail("bad_request", "id must be a numeric GitHub issue number");
+    if (detectTracker(cwd) !== "github") return r.fail("not_found", `no such GitHub spec: ${id}`);
+    const repo = await resolveOrigin(cwd);
+    if (!repo) return r.fail("tracker_unavailable", "this Project has no origin remote");
+    const res = await readGithubSpec(cwd, id, ghRunner);
+    if (!res.ok) return r.fail(res.notFound ? "not_found" : "gh_failed", res.reason);
+    return r.reply(res.spec);
   };
 
   const ticketsList = async (msg: Msg<"tickets.list">, r: Respond) => {
@@ -90,8 +112,9 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const root = scratchRootOf(cwd);
     if (id.includes("/")) return root ? scratchTicketDetail(root, id) : undefined;
     if (detectTracker(cwd) === "github") {
-      const gh = await readGithubTicket(cwd, id, ghRunner);
-      if (gh) return gh;
+      const gh = await classifyGithubTicket(cwd, id, ghRunner);
+      if (gh.kind === "ticket") return gh.ticket;
+      if (gh.kind === "spec") return undefined;
     }
     const byNumber = root ? scratchTicketSummaries(root).find((t) => t.id.endsWith(`/${id}`)) : undefined;
     return byNumber && root ? scratchTicketDetail(root, byNumber.id) : undefined;
@@ -139,6 +162,9 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (detectTracker(cwd) !== "github") return r.fail("tracker_unavailable", "this Project has no recognized issue tracker");
     const repo = await resolveOrigin(cwd);
     if (!repo) return r.fail("tracker_unavailable", "this Project has no origin remote");
+    const target = await classifyGithubTicket(cwd, msg.id, ghRunner);
+    if (target.kind === "failed") return r.fail("gh_failed", target.reason);
+    if (target.kind !== "ticket") return r.fail("not_found", `no such ticket: ${msg.id}`);
     if (action.kind === "check") return r.fail("unsupported_action", "acceptance checkboxes are only editable in .scratch tickets");
     const res =
       action.kind === "claim"

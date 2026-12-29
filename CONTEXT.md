@@ -189,7 +189,7 @@ _Avoid_: backups, snapshots
 Files 面板里的一条时间线：Local history 与 git 提交合在一起看。
 
 **Spec**:
-一次工作的规格文档，放在 `.scratch/<slug>/spec.md`（由 skill 产出）；UI 面板显示为 Spec。
+一次工作的规格文档，由 skill 产出，按 Project 的 issue tracker 存储：GitHub tracker 下是带 `/to-spec` 正文模板（`## Problem Statement`、`## Solution`、`## User Stories` 三个二级标题）的 GitHub issue；本地 tracker 或未配置 tracker 时是 `.scratch/<slug>/spec.md`。UI 面板显示为 Spec。
 _Avoid_: plan
 
 **Ticket**:
