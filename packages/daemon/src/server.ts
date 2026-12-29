@@ -63,7 +63,7 @@ import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
 import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
-import { createDatabasesEndpointManager } from "./databases-endpoints.ts";
+import { createDatabasesEndpointManager, isVisibleProjectSource } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -289,6 +289,7 @@ export function createDaemon(opts: {
     tailscaleEnabled: databases.tailscaleEnabled,
     ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
     resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+    visibleSource: (sourceKey) => isVisibleProjectSource(sourceKey, allowedProjectCwds()),
   });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
   const outsideGrants = createOutsideGrants({ real, refused, allowed });

@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
@@ -10,6 +12,7 @@ import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, type DatabasesListResult, type Serv
 import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
+import { createSides, wslSide, type SideProcess } from "../src/sides.ts";
 import { databasesTailscaleOptions, defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
@@ -73,7 +76,7 @@ function fakeDocker(containers: DockerContainerFixture[]) {
 }
 
 async function client(d: ReturnType<typeof createDaemon>, opts: { host?: string } = {}) {
-  await new Promise<void>((resolve) => d.listen(0, "127.0.0.1", resolve));
+  if (!d.listening) await new Promise<void>((resolve) => d.listen(0, "127.0.0.1", resolve));
   const port = (d.address() as AddressInfo).port;
   const headers = opts.host ? { host: opts.host, origin: `http://${opts.host}` } : { origin: `http://127.0.0.1:${port}` };
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers });
@@ -85,6 +88,21 @@ async function client(d: ReturnType<typeof createDaemon>, opts: { host?: string 
     ws.send(JSON.stringify({ ...msg, reqId }));
     return (await vi.waitFor(() => inbox.find((m) => (m.type === "reply" || m.type === "error") && m.reqId === reqId) ?? Promise.reject(new Error("no reply")), { timeout: 5000 })) as Extract<ServerMessage, { type: "reply" }>;
   };
+}
+
+/** A rejected WebSocket upgrade exposes its status through `unexpected-response`; `open` is the accepted case. */
+function upgradeAttempt(
+  d: ReturnType<typeof createDaemon>,
+  opts: { headers: Record<string, string>; protocols?: string[] },
+): Promise<number | "open"> {
+  if (!d.listening) return new Promise<void>((resolve) => d.listen(0, "127.0.0.1", () => resolve())).then(() => upgradeAttempt(d, opts));
+  const port = (d.address() as AddressInfo).port;
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, opts.protocols ?? [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}${token}`], { headers: opts.headers });
+    ws.on("open", () => (resolve("open"), ws.close()));
+    ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on("error", () => {});
+  });
 }
 
 describe("databases.list", () => {
@@ -1510,6 +1528,306 @@ describe("Remote browser Databases handoff", () => {
     expect(runOpenExternal).not.toHaveBeenCalled();
     await d.stopAll();
     await d.close();
+  });
+
+  it("filters Remote Projects to allowed roots and hides saved out-of-roots endpoints from list, connection and forget", async () => {
+    const allowedProject = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports: [\"5432:5432\"]\n" });
+    const outsideProject = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
+    const projects = createProjects();
+    projects.open(allowedProject);
+    projects.open(outsideProject);
+    const endpointFile = join(dir, `remote-roots-${Math.random()}.json`);
+    const outsideKey = `project:${outsideProject}:docker-compose.yml:db`;
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15434, endpoints: { [outsideKey]: { port: 15432 } }, retired: [] }));
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [allowedProject],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      projects,
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    const req = await client(d, { host: "box.tail1234.ts.net" });
+    const list = await req({ type: "databases.list" });
+    if (list.type !== "reply") throw new Error("expected a reply");
+    const result = list.result as DatabasesListResult;
+    expect(result.projects.sources.some((s) => s.projectCwd === allowedProject)).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(outsideProject);
+    expect(result.endpoints?.some((e) => e.sourceKey === outsideKey)).toBe(false);
+    expect(await req({ type: "databases.connection", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(await req({ type: "databases.connection", sourceKey: outsideKey, includePassword: true })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(await req({ type: "databases.forget", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: { [outsideKey]: { port: 15432 } } });
+    await d.stopAll();
+    await d.close();
+  });
+
+  it("keeps saved endpoint mappings hidden for removed out-of-roots Projects without confusing a prefix-similar sibling path", async () => {
+    const allowedProject = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports: [\"5432:5432\"]\n" });
+    const outsideProject = `${allowedProject}-2`;
+    mkdirSync(outsideProject, { recursive: true });
+    writeFileSync(join(outsideProject, "docker-compose.yml"), "services:\n  db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n");
+    const projects = createProjects();
+    projects.open(allowedProject);
+    projects.open(outsideProject);
+    projects.remove(outsideProject);
+    const endpointFile = join(dir, `remote-removed-${Math.random()}.json`);
+    const allowedKey = `project:${allowedProject}:docker-compose.yml:db`;
+    const outsideKey = `project:${outsideProject}:docker-compose.yml:db`;
+    writeFileSync(endpointFile, JSON.stringify({ version: 1, nextPort: 15434, endpoints: { [allowedKey]: { port: 15432 }, [outsideKey]: { port: 15433 } }, retired: [] }));
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [allowedProject],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      projects,
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    const req = await client(d, { host: "box.tail1234.ts.net" });
+    const list = await req({ type: "databases.list" });
+    if (list.type !== "reply") throw new Error("expected a reply");
+    const result = list.result as DatabasesListResult;
+    expect(result.endpoints?.some((e) => e.sourceKey === allowedKey)).toBe(true);
+    expect(result.endpoints?.some((e) => e.sourceKey === outsideKey)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(outsideProject);
+    // The allowed Project source is visible (it fails on reachability, not on visibility).
+    expect(await req({ type: "databases.connection", sourceKey: allowedKey })).toMatchObject({ type: "error", code: "source_unreachable" });
+    expect(await req({ type: "databases.forget", sourceKey: allowedKey })).toMatchObject({ type: "reply", result: { sourceKey: allowedKey, retiredPort: 15432 } });
+    // The removed out-of-roots Project stays invisible and its mapping is untouched.
+    expect(await req({ type: "databases.connection", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(await req({ type: "databases.connection", sourceKey: outsideKey, includePassword: true })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(await req({ type: "databases.forget", sourceKey: outsideKey })).toMatchObject({ type: "error", code: "unknown_source" });
+    expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toMatchObject({ endpoints: { [outsideKey]: { port: 15433 } } });
+    await d.stopAll();
+    await d.close();
+  });
+
+  it("rejects missing-token, wrong-token and forged-Origin WebSocket upgrades while an authenticated Remote browser connects", async () => {
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [dir],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      databases: { hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }) },
+    });
+    try {
+      if (!d.listening) await new Promise<void>((resolve) => d.listen(0, "127.0.0.1", resolve));
+      const port = (d.address() as AddressInfo).port;
+      const origin = `http://127.0.0.1:${port}`;
+      expect(await upgradeAttempt(d, { headers: { origin }, protocols: [WS_PROTOCOL] })).toBe(401);
+      expect(await upgradeAttempt(d, { headers: { origin }, protocols: [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}wrong-token`] })).toBe(401);
+      expect(await upgradeAttempt(d, { headers: { origin: "http://evil.example" } })).toBe(403);
+      expect(await upgradeAttempt(d, { headers: { origin } })).toBe("open");
+      const remote = await client(d, { host: "box.tail1234.ts.net" });
+      expect(await remote({ type: "databases.list" })).toMatchObject({ type: "reply", result: { machine: { status: "ok" } } });
+    } finally {
+      await d.close();
+    }
+  });
+
+  it("lets Host-local and Remote browsers list and allocate identically; Remote cannot launch Hub apps through fs.openExternal or machine.openExternal", async () => {
+    const runOpenExternal = vi.fn(async () => {});
+    const project = projectDir({ "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n    ports: [\"5432:5432\"]\n" });
+    writeFileSync(join(project, "notes.txt"), "hello");
+    const projects = createProjects();
+    projects.open(project);
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [project],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      projects,
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      openExternal: { run: runOpenExternal, editors: () => new Map([["code", { cli: "/bin/code" }]]) },
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile: join(dir, `handoff-${Math.random()}.json`),
+        dockerExec: fakeDocker([
+          {
+            name: "app-pg",
+            image: "postgres:16",
+            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
+            env: ["POSTGRES_USER=alice", "POSTGRES_PASSWORD=secret-value", "POSTGRES_DB=shop"],
+          },
+        ]).exec,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    const local = await client(d);
+    const remote = await client(d, { host: "box.tail1234.ts.net" });
+    for (const [label, req] of [
+      ["Host-local", local],
+      ["Remote", remote],
+    ] as const) {
+      const list = await req({ type: "databases.list" });
+      expect(list, label).toMatchObject({ type: "reply", result: { machine: { sources: [{ key: "docker:app-pg" }] }, tailscale: { enabled: true } } });
+      expect(JSON.stringify(list), label).not.toContain("secret-value");
+      const connection = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+      expect(connection, label).toMatchObject({
+        type: "reply",
+        result: { descriptor: { kind: "postgres", user: "alice", database: "shop", endpoint: { host: "hub.example.ts.net", port: 15432 } } },
+      });
+      expect(JSON.stringify(connection), label).not.toContain("secret-value");
+    }
+    expect(runOpenExternal).not.toHaveBeenCalled();
+    expect(await local({ type: "fs.openExternal", path: join(project, "notes.txt"), cwd: project, with: "code" })).toMatchObject({ type: "reply", result: {} });
+    expect(runOpenExternal).toHaveBeenCalled();
+    runOpenExternal.mockClear();
+    expect(await remote({ type: "fs.openExternal", path: join(project, "notes.txt"), cwd: project, with: "code" })).toMatchObject({ type: "error", code: "not_local" });
+    expect(await remote({ type: "machine.openExternal", side: "local", path: join(project, "notes.txt"), with: "code" })).toMatchObject({ type: "error", code: "not_local" });
+    expect(runOpenExternal).not.toHaveBeenCalled();
+    await d.stopAll();
+    await d.close();
+  });
+
+  it("answers databases.* on the Hub when a ready Side exists and never forwards a side field; v1 does not list Side sources", async () => {
+    const sideRoot = projectDir({ "docker-compose.yml": "services:\n  side_db:\n    image: redis:7\n    ports: [\"6379:6379\"]\n" });
+    const sideFrames: { type: string }[] = [];
+    const spawn = (): SideProcess => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const exit = new EventEmitter();
+      let buf = "";
+      stdin.on("data", (d) => {
+        buf += d;
+        const parts = buf.split("\n");
+        buf = parts.pop()!;
+        for (const line of parts) {
+          const f = JSON.parse(line) as { c: number; m?: { type: string; reqId: string } };
+          if (f.m) {
+            sideFrames.push(f.m);
+            stdout.write(JSON.stringify({ c: f.c, m: { type: "reply", reqId: f.m.reqId, result: {} } }) + "\n");
+          }
+        }
+      });
+      stdout.write(JSON.stringify({ ready: true, schema: [1, 1], version: "1.0.0" }) + "\n");
+      return { stdin, stdout, stderr: new PassThrough(), kill: () => {}, on: (event, listener) => exit.on(event, listener) };
+    };
+    const side = createSides({ targets: [wslSide("Ubuntu")], spawn, discoverMs: 0, discover: async () => [], posixLocal: true });
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [dir],
+      token,
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      sides: side,
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile: join(dir, `side-${Math.random()}.json`),
+        dockerExec: fakeDocker([
+          {
+            name: "hub-pg",
+            image: "postgres:16",
+            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
+          },
+        ]).exec,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async () => ({ close: async () => {} }),
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    try {
+      const req = await client(d);
+      expect(await req({ type: "side.start", side: "wsl:Ubuntu" })).toMatchObject({ type: "reply" });
+      const list = await req({ type: "databases.list", side: "wsl:Ubuntu" });
+      if (list.type !== "reply") throw new Error("expected a reply");
+      const result = list.result as DatabasesListResult;
+      expect(result.machine.sources.map((s) => s.key)).toContain("docker:hub-pg");
+      expect(JSON.stringify(result)).not.toContain(sideRoot);
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "reply" });
+      expect(await req({ type: "databases.connection", side: "wsl:Ubuntu", sourceKey: `project:${sideRoot}:docker-compose.yml:side_db` })).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(await req({ type: "databases.forget", side: "wsl:Ubuntu", sourceKey: "docker:hub-pg" })).toMatchObject({ type: "reply", result: { sourceKey: "docker:hub-pg" } });
+      expect(sideFrames.filter((f) => f.type.startsWith("databases."))).toEqual([]);
+    } finally {
+      side.close();
+      await d.stopAll();
+      await d.close();
+    }
+  });
+
+  it("never puts a discovered password in list replies, errors, daemon logs or the endpoint store; only explicit includePassword replies carry it", async () => {
+    const password = "px-9f3a-secret-value";
+    const endpointFile = join(dir, `credential-${Math.random()}.json`);
+    const logs: string[] = [];
+    const spy = (level: "log" | "warn" | "error") =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map((a) => (typeof a === "string" ? a : String(a))).join(" "));
+      });
+    const spies = [spy("log"), spy("warn"), spy("error")];
+    const d = createDaemon({
+      webRoot: dir,
+      roots: [dir],
+      token,
+      hostnames: ["box.tail1234.ts.net"],
+      appSettings: createSettings({ file: join(dir, `s${Math.random()}.json`) }),
+      databases: {
+        tailscaleEnabled: true,
+        tailscaleHostname: "hub.example.ts.net",
+        endpointFile,
+        dockerExec: fakeDocker([
+          {
+            name: "app-pg",
+            image: "postgres:16",
+            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15432" }] },
+            env: ["POSTGRES_USER=alice", `POSTGRES_PASSWORD=${password}`, "POSTGRES_DB=shop"],
+          },
+          {
+            name: "app-bad",
+            image: "postgres:16",
+            ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "15433" }] },
+            env: ["POSTGRES_USER=alice", `POSTGRES_PASSWORD=${password}`, "POSTGRES_DB=shop"],
+          },
+        ]).exec,
+        tailscaleTcp: () => ({ stop: async () => {} }),
+        relay: async (port) => {
+          if (port === 15433) throw new Error("bind failed");
+          return { close: async () => {} };
+        },
+        hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
+      },
+    });
+    try {
+      const req = await client(d, { host: "box.tail1234.ts.net" });
+      const list = await req({ type: "databases.list" });
+      expect(JSON.stringify(list)).not.toContain(password);
+      const plain = await req({ type: "databases.connection", sourceKey: "docker:app-pg" });
+      expect(JSON.stringify(plain)).not.toContain(password);
+      const relayFailure = await req({ type: "databases.connection", sourceKey: "docker:app-bad" });
+      expect(relayFailure).toMatchObject({ type: "error", code: "endpoint_allocation_failed" });
+      expect(JSON.stringify(relayFailure)).not.toContain(password);
+      const wrong = await req({ type: "databases.connection", sourceKey: "docker:missing", includePassword: true });
+      expect(wrong).toMatchObject({ type: "error", code: "unknown_source" });
+      expect(JSON.stringify(wrong)).not.toContain(password);
+      const explicit = await req({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
+      expect(explicit).toMatchObject({ type: "reply", result: { descriptor: { password } } });
+      await req({ type: "databases.forget", sourceKey: "docker:app-pg" });
+      expect(readFileSync(endpointFile, "utf8")).not.toContain(password);
+      expect(logs.join("\n")).not.toContain(password);
+    } finally {
+      for (const s of spies) s.mockRestore();
+      await d.stopAll();
+      await d.close();
+    }
   });
 });
 

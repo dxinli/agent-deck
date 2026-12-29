@@ -31,6 +31,12 @@ export class EndpointStoreError extends Error {
   }
 }
 
+/** True for Machine sources and Project sources of a Project inside the connection's allowed roots. */
+export function isVisibleProjectSource(sourceKey: string, allowedProjectCwds: readonly string[]): boolean {
+  if (!sourceKey.startsWith("project:")) return true;
+  return allowedProjectCwds.some((cwd) => sourceKey.startsWith(`project:${cwd}:`));
+}
+
 const emptyStore = (): DataEndpointStore => ({ version: 1, nextPort: ENDPOINT_PORT_START, endpoints: {}, retired: [] });
 
 function parseStore(raw: unknown): DataEndpointStore {
@@ -113,11 +119,12 @@ function isAllocatable(source: DatabaseSource | undefined): boolean {
 
 export function createDatabasesEndpointManager(
   env: Pick<DatabasesEnvironment, "endpointFile" | "relay" | "tailscaleTcp">,
-  options: { tailscaleEnabled: boolean; tailscaleHostname?: string; resolveTarget: TargetResolver; log?: (line: string) => void },
+  options: { tailscaleEnabled: boolean; tailscaleHostname?: string; resolveTarget: TargetResolver; visibleSource?: (sourceKey: string) => boolean; log?: (line: string) => void },
 ): DatabasesEndpointManager {
   const runtime = new Map<string, EndpointRuntime>();
   const endpointHost = () => options.tailscaleHostname ?? "127.0.0.1";
   const log = options.log ?? ((line: string) => console.error(line));
+  const visibleSource = options.visibleSource ?? (() => true);
   let chain: Promise<void> = Promise.resolve();
   const serialize = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = chain.then(fn, fn);
@@ -222,6 +229,7 @@ export function createDatabasesEndpointManager(
   return {
     connection: async (sourceKey, source, descriptor, includePassword) => {
       return serialize(async () => {
+        if (!visibleSource(sourceKey)) throw new EndpointStoreError("unknown_source", `Unknown Data source: ${sourceKey}`);
         if (!source) {
           if (!store.endpoints[sourceKey]) throw new EndpointStoreError("unknown_source", `Unknown Data source: ${sourceKey}`);
           if (!options.tailscaleEnabled) throw new EndpointStoreError("tailscale_disabled", "Tailscale is not enabled on this Hub");
@@ -244,6 +252,7 @@ export function createDatabasesEndpointManager(
     },
     forget: async (sourceKey, knownSource) =>
       serialize(async () => {
+        if (!visibleSource(sourceKey)) throw new EndpointStoreError("unknown_source", `Unknown Data source: ${sourceKey}`);
         const mapping = store.endpoints[sourceKey];
         if (!mapping && !knownSource) throw new EndpointStoreError("unknown_source", `Unknown Data source: ${sourceKey}`);
         if (!mapping) return { sourceKey };
@@ -261,7 +270,10 @@ export function createDatabasesEndpointManager(
     listResult: async (result, sources) => {
       const byKey = new Map(sources.map((source) => [source.key, source]));
       const keys = new Set([...Object.keys(store.endpoints), ...sources.map((source) => source.key)]);
-      const endpoints = [...keys].sort().map((sourceKey) => ({ sourceKey, state: stateFor(sourceKey, byKey.get(sourceKey)) }));
+      const endpoints = [...keys]
+        .filter((sourceKey) => visibleSource(sourceKey))
+        .sort()
+        .map((sourceKey) => ({ sourceKey, state: stateFor(sourceKey, byKey.get(sourceKey)) }));
       return {
         ...result,
         endpoints,
@@ -272,6 +284,7 @@ export function createDatabasesEndpointManager(
       serialize(async () => {
         if (!options.tailscaleEnabled) return;
         for (const [sourceKey, mapping] of Object.entries(store.endpoints)) {
+          if (!visibleSource(sourceKey)) continue;
           await startRuntime(sourceKey, mapping.port);
         }
       }),

@@ -3,6 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts } from "@web/drafts.ts";
 import { press, renderApp, replies, resetFakeDaemon, screen, sent, settle, tabIds } from "../shell/app-test-utils.svelte.ts";
 
+const browserContext = vi.hoisted(() => ({ hostLocal: true }));
+
+vi.mock("@web/open-external-menu.ts", async (orig) => ({
+  ...(await orig<typeof import("@web/open-external-menu.ts")>()),
+  onDaemonMachine: () => browserContext.hostLocal,
+}));
+
 vi.mock("@web/client.ts", async (orig) => {
   const { fakeConnect } = await import("../shell/app-fake-daemon.ts");
   return {
@@ -38,6 +45,7 @@ async function mount(extra: Record<string, unknown> = {}, opts: { width?: number
 
 beforeEach(() => {
   resetFakeDaemon();
+  browserContext.hostLocal = true;
   clearDrafts();
   localStorage.clear();
   sessionStorage.clear();
@@ -148,6 +156,8 @@ describe("Databases page", () => {
     await click(q('[data-testid="databases-toggle"]')!);
     await vi.waitFor(() => expect(q('[data-testid="databases-machine-empty"]')).not.toBeNull(), { timeout: 3000 });
     expect(q('[data-testid="databases-machine-empty"]')!.textContent).toContain("No database services found");
+    expect(q('[data-testid="databases-machine-empty"]')!.textContent).toContain("Refresh");
+    expect(q('[data-testid="databases-projects-empty"]')!.textContent).toContain("Refresh");
     expect(page.el.querySelector('[data-testid="databases"]')!.textContent).not.toMatch(/Open in DBX|Copy DSN|Forget/);
     page.unmount();
 
@@ -163,6 +173,26 @@ describe("Databases page", () => {
     await click(q('[data-testid="databases-toggle"]')!);
     await vi.waitFor(() => expect(q('[data-testid="databases-error"]')).not.toBeNull(), { timeout: 3000 });
     expect(q('[data-testid="databases-error"]')!.textContent).toContain("cannot read listening sockets");
+    expect(q('[data-testid="databases-error"]')!.textContent).toContain("Refresh");
+  });
+
+  it("shows a list load error with a Refresh next step and recovers when Refresh succeeds", async () => {
+    let calls = 0;
+    await mount({
+      "databases.list": () => {
+        calls += 1;
+        if (calls === 1) throw new Error("daemon unavailable");
+        return listWith([{ key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" }]);
+      },
+    });
+    await click(q('[data-testid="databases-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-load-error"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-load-error"]')!.textContent).toContain("daemon unavailable");
+    expect(q('[data-testid="databases-load-error"]')!.textContent).toContain("Refresh to retry");
+    await click(q('[data-testid="databases-refresh"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="databases-load-error"]')).toBeNull();
+    expect(calls).toBe(2);
   });
 
   it("does not run a background watcher after the page mounts", async () => {
@@ -321,12 +351,57 @@ describe("Databases page", () => {
           },
         });
         await click(q('[data-testid="databases-toggle"]')!);
+        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("host-local");
+        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Host-local browser");
         await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
         await click(q('[data-testid="open-in-dbx"]')!);
         await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
         expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
         expect(clicked[0]).not.toContain("password=");
         expect(clicked[0]).not.toContain("one_time");
+        expect(sent.some((m) => m.type === "fs.openExternal" || m.type === "machine.openExternal")).toBe(false);
+      } finally {
+        anchorClick.mockRestore();
+      }
+    });
+
+    it("gives a Remote desktop browser the same DBX and DSN actions without sending daemon openExternal", async () => {
+      browserContext.hostLocal = false;
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const clicked: string[] = [];
+      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+      try {
+        await mount({
+          "databases.list": endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }),
+          "databases.connection": (m: { sourceKey: string; includePassword?: boolean }) => {
+            expect(m).toMatchObject({ type: "databases.connection", sourceKey: "docker:app-pg" });
+            expect(m.includePassword).toBeUndefined();
+            return {
+              descriptor: {
+                sourceKey: "docker:app-pg",
+                kind: "postgres",
+                name: "app-pg",
+                host: "127.0.0.1",
+                port: 5432,
+                user: "alice",
+                database: "shop",
+                endpoint: { host: "hub.example.ts.net", port: 15432, address: "hub.example.ts.net:15432" },
+              },
+            };
+          },
+        });
+        await click(q('[data-testid="databases-toggle"]')!);
+        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("remote");
+        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Remote browser");
+        await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
+        await click(q('[data-testid="databases-copy-dsn"]')!);
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432/shop"), { timeout: 3000 });
+        await click(q('[data-testid="open-in-dbx"]')!);
+        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
+        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
         expect(sent.some((m) => m.type === "fs.openExternal" || m.type === "machine.openExternal")).toBe(false);
       } finally {
         anchorClick.mockRestore();
@@ -554,6 +629,8 @@ describe("Databases page", () => {
         });
         await click(q('[data-testid="databases-toggle"]')!);
         await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+        expect(q('[data-testid="databases-context"]')!.dataset.browserContext).toBe("mobile");
+        expect(q('[data-testid="databases-context"]')!.textContent).toContain("Mobile browser");
         expect(q('[data-testid="open-in-dbx"]')).toBeNull();
         expect(q('[data-testid="open-in-dbx-password"]')).toBeNull();
         expect(q('[data-testid="databases-copy-dsn"]')).not.toBeNull();

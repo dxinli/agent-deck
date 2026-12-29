@@ -37,7 +37,7 @@
 - 变量来源：compose 同目录 `.env`、compose 声明的 `env_file`（相对 compose 文件解析，且不得越出 Project 根），Project 根目录 `.env` 兜底；service 内插值优先级为 `env_file` < compose 同目录 `.env` < 显式 `environment`，`${VAR}` 只用这些文件插值（支持 `:-`/`-` 默认值），不读 Daemon 的 shell 环境、不执行 compose。
 - compose 里声明的 service 即使未运行也列出并标未运行；没有发布宿主端口的 service 标 `unreachable` + `no_published_port`；v1 不支持的引擎（如 Kafka、NATS）在名字/镜像可识别时标 `unsupported`（`kind: "other"` + `engine`；未发布端口时同时带 `no_published_port`）；只含普通应用 service 的 compose 不产生 Data source。
 - compose 的 project 名取顶层 `name:`（缺省用 compose 文件所在目录名，按 Docker Compose 规则转小写）；与运行中容器合并时按 `/`-relative `composeRel` 归属到 Project，同一 `compose:<project>:<service>` 只保留一条。
-- Project 配置只对当前浏览器允许的 roots 内的 Project 可见；超出 roots 不出现。
+- Project 配置只对当前浏览器允许的 roots 内的 Project 可见；超出 roots 的 Project 不出现，其已保存的 endpoint 映射也不出现在 `databases.list`，对它们的 `databases.connection` / `databases.forget` 返回 `unknown_source`。
 
 ## Data source 身份
 
@@ -85,9 +85,9 @@
 
 ## 交给 DBX
 
-- `databases.list` 返回发现的 Data source、各 source 的 `endpoints` 状态（`unallocated` / `allocated` / `unavailable`）与 `tailscale: { enabled, hostname? }`，不包含密码。已保存的映射在 Tailscale 关闭时仍显示为 `allocated`（`active: false`），便于 Forget。
-- `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（sourceKey、kind、host、port、user、database、vhost、endpoint `{host, port, address}` 等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。错误码区分 `unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`。
-- `databases.forget` 删除 endpoint 映射、停止该 endpoint 的 relay 与 watcher、把端口记入 `retired`；不碰底层容器、服务或 Project 文件。未知来源返回 `unknown_source`。
+- `databases.list` 返回发现的 Data source、各 source 的 `endpoints` 状态（`unallocated` / `allocated` / `unavailable`）与 `tailscale: { enabled, hostname? }`，不包含密码。Project 来源与已保存的 endpoint 映射都按当前浏览器允许的 roots 过滤；已保存的映射在 Tailscale 关闭时仍显示为 `allocated`（`active: false`），便于 Forget。
+- `databases.connection` 对一个 source 按需分配 endpoint，返回结构化 descriptor（sourceKey、kind、host、port、user、database、vhost、endpoint `{host, port, address}` 等）；`includePassword` 默认 false，只有显式 true 才在回复里带密码。错误码区分 `unknown_source`、`source_unreachable`、`tailscale_disabled`、`endpoint_allocation_failed`、`port_range_exhausted`；未知来源或超出当前浏览器 roots 的 Project 来源都返回 `unknown_source`。
+- `databases.forget` 删除 endpoint 映射、停止该 endpoint 的 relay 与 watcher、把端口记入 `retired`；不碰底层容器、服务或 Project 文件。未知来源或超出当前浏览器 roots 的 Project 来源返回 `unknown_source`。
 - 浏览器用 `@agent-deck/protocol` 的纯函数构造 DSN 和 `dbx://connection/new?...` 深链；query 参数选择集中在单一 adapter（`dbxConnectionLink`），宿主名固定用 descriptor 的 endpoint tailnet 地址，端口固定用 endpoint 端口。默认不带密码、不加 `one_time`，连接保存与凭据归 DBX；只有显式带密码动作才把密码放进该次深链。
 - 深链字段采用 DBX 0.6.85 的 field mode：`type`、`host`、`port`，以及有值时的 `user`、`password`、`database`、`name`、`url_params`。MongoDB 的 `root` 用户带 `url_params=authSource=admin`；RabbitMQ 的 vhost 映射到 `database`（缺省为 `/`）。凭据、数据库名、vhost 和 name 都做 RFC 3986 URL 编码，空的可选字段省略。
 - DBX 0.6.85 的 `dbx://connection/new` parser 没有 RabbitMQ/AMQP field-mode profile（`type=rabbitmq` 会按未知类型拒绝）；adapter 仍为五种 kind 生成 `type=rabbitmq` 深链，但真实客户端的 RabbitMQ 深链需要等待 DBX 支持；页面提示失败并保留 Copy DSN 作为兜底。
@@ -121,6 +121,7 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 
 - Databases 页面是主区域 standalone 页面，固定分 **Machine** 和 **Projects** 两区；每浏览器复用一个标签。Project 菜单提供跳到该 Project 区块的入口。
 - 顶部有 Refresh；页面打开/切换时重新扫描一次，不做后台常驻监视。
+- 页面顶部明确显示当前浏览器上下文（Host-local / Remote / 移动端）及其扫描范围；Project 区只显示当前浏览器 roots 覆盖的 Project。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
 - 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Open in DBX、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。
 - 可连接来源（`reachable` 或 `missing_credentials`）在桌面浏览器显示 Open in DBX；未分配时点击会先按需分配 endpoint，并在提示中说明首次使用会分配固定 endpoint。发现密码（`hasPassword`）时额外显示显式 Open in DBX with password 与 Copy DSN with password；只有点击带密码动作才发送 `databases.connection { includePassword: true }`。
@@ -131,9 +132,10 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 ## 安全与多机
 
 - 数据库凭据不存 agent-deck；`databases.list` 永不返回密码，密码只在显式动作中经已认证 WebSocket 下发。
-- 已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 endpoint 并在浏览器所在设备跳 `dbx://`；Project 配置仍受当前浏览器 roots 限制。Remote browser 的深链 handoff 不经过 Daemon。
+- 已认证的 Remote browser 可以列出 Hub 本机 Machine Data source 和允许 roots 内 Project 的配置、按需分配 endpoint，并在浏览器所在设备跳 `dbx://` 或 Copy DSN；Project 配置与已保存映射仍受当前浏览器 roots 限制。Remote browser 的深链 handoff 不经过 Daemon。
+- `databases.list`、`databases.connection`、`databases.forget` 在路由表中都是 `hub` 路由：带 `side` 字段也不会转发到 Side，v1 不列出或操作 Side 上的来源。
 - `fs.openExternal` / `machine.openExternal` 的 Host-local 门禁不变：Remote browser 不能让 Hub/Side 启动 DBX 或任意应用。
-- 日志与错误信息不包含密码或带密码的 DSN。
+- 只有显式 `databases.connection { includePassword: true }` 的已认证 WebSocket 回复携带密码；`databases.list`、普通连接回复、错误信息、Daemon 日志、endpoint 存储与普通 UI 状态都不包含密码或带密码的 DSN。
 
 ## v1 之后
 
