@@ -306,7 +306,7 @@ export default {
   "settings.remoteOpen.title": "Mở bằng ứng dụng trên thiết bị này",
   "settings.remoteOpen.host": "SSH host",
   "settings.remoteOpen.hostPlaceholder": "ví dụ: my-host",
-  "settings.remoteOpen.hostHint": "Host trong SSH config của thiết bị này, dùng cho VS Code / Cursor qua Remote-SSH. Tệp trên SSH Side dùng alias SSH của Side đó.",
+  "settings.remoteOpen.hostHint": "Host trong SSH config của thiết bị này, dùng cho VS Code / Cursor / OpenIDEA qua Remote-SSH. Tệp trên SSH Side dùng alias SSH của Side đó.",
   "jira.urlHint": "Cloud: https://<site>.atlassian.net. Data Center hoặc Server: địa chỉ https của Jira của bạn. Đổi máy chủ sẽ xóa token.",
   "jira.email": "Email",
   "jira.emailHint": "Email tài khoản Atlassian của bạn (chỉ Jira Cloud).",

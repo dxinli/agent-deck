@@ -2,7 +2,7 @@
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/protocol";
-import { isRemoteEditor, LOCAL_SIDE } from "@agent-deck/protocol";
+import { isRemoteUriEditor, LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
@@ -292,10 +292,10 @@ export function createPanels(app: App): PanelsSlice {
   const openExternal = $derived.by<OpenExternal | undefined>(() => {
     // Android cannot launch a desktop editor (ADR 0032): no Open in app entries at all.
     if (isAndroidBrowser()) return undefined;
-    // A Remote browser opens its own VS Code / Cursor via Remote-SSH; the daemon machine never starts an app for it.
+    // A Remote browser opens its own URI-capable editor (VS Code / Cursor / OpenIDEA) via Remote-SSH; the daemon machine never starts an app for it.
     if (!onDaemonMachine()) {
       const open = (path: string, how: ExternalHow, side: string, isDir: boolean | undefined, root: string | undefined) => {
-        if (!isRemoteEditor(how)) {
+        if (!isRemoteUriEditor(how)) {
           app.ui.setToast(t("files.menu.openRemoteUnsupported"));
           return;
         }
@@ -304,7 +304,7 @@ export function createPanels(app: App): PanelsSlice {
           app.ui.setToast(t("files.menu.openRemoteNoHost"));
           return;
         }
-        // VS Code remote URIs open a folder (and its terminal): files open their project root or parent folder.
+        // Remote URIs open a folder (and its terminal): files open their project root or parent folder.
         launchClientUri(remoteEditorUri(how, alias, remoteOpenFolder(path, isDir, root)));
       };
       return {
