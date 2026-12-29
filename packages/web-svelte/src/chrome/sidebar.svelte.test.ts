@@ -418,6 +418,22 @@ describe("missing worktrees and Missing-cwd Sessions", () => {
     expect(document.querySelector('[data-session-id="gone"] [data-testid="session-branch"]')?.textContent).toBe("gone");
   });
 
+  it("hides a fallback Missing-cwd Session group by default and shows it with the missing filter", () => {
+    const fallback = "/home/u/fallback";
+    const { groups, rows, search } = render({ projects: [P, fallback], worktrees: {}, list: [item("fb", fallback, "Fallback session", 1, "exited", { missing: true })] });
+    expect(rows()).toEqual([]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toContain(fallback);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["fb"]);
+  });
+
+  it("a Missing-cwd Session row stays clickable so the app can open its resume directory picker", () => {
+    const { rows, search, click, onOpen } = render(base);
+    search("@status=missing ");
+    click(rows()[0]!);
+    expect(onOpen).toHaveBeenCalledWith("gone");
+  });
+
   it("marks a Missing worktree row as missing and offers no New session or Delete worktree actions", () => {
     const { search, onNew, onRemoveWorktree } = render(base);
     search("@status=missing ");

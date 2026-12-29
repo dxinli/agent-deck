@@ -207,6 +207,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
   const sessionTagged = !!(branchTags.length || statusTags.length || missingView);
   const missingPaths = new Set<string>();
   for (const rows of [...Object.values(worktrees), ...Object.values(merge?.worktrees ?? {})]) for (const w of rows) if (w.missing) missingPaths.add(projectCwd(w.path));
+  for (const s of items) if (s.missing) missingPaths.add(projectCwd(s.cwd));
   const sideName = filters?.sideName ?? ((cwd: string) => merge?.sideLabel?.(cwd) ?? t("sidebar.filter.thisMachine"));
   const stateOf = filters?.stateOf ?? ((s: SessionListItem) => s.state);
   const attention = filters?.attention ?? ((s: SessionListItem) => s.state === "running" || s.state === "needs_input");

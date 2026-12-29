@@ -165,6 +165,8 @@ describe("TUI actions in the shell", () => {
     await settle(0);
     await settle();
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id }));
+    expect(asks().find((m) => m.type === "tui.restart")).not.toHaveProperty("cwd");
+    expect(document.querySelector('[data-testid="directory-picker"]')).toBeNull();
     expect(location.hash).toBe(`#${row.id}`);
     expect(document.querySelector(`[data-tab-id="${row.id}"]`)).toBeTruthy();
   });
@@ -209,6 +211,136 @@ describe("TUI actions in the shell", () => {
     await settle(0);
     expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.delete", sessionId: row.id }));
     expect(asks().some((m) => m.type === "session.delete")).toBe(false);
+  });
+});
+
+describe("Resume a Missing-cwd TUI Session into a chosen directory", () => {
+  const P = "/p/demo";
+  const WT = "/p/demo/.claude/worktrees/feat";
+  const GONE = "/p/demo/.claude/worktrees/gone";
+  const missingRow = () => ({ ...row, cwd: GONE, state: "exited" as const });
+  const showMissing = async () => {
+    document.querySelector<HTMLElement>('[data-testid="sidebar-search-toggle"]')!.click();
+    await settle(0);
+    const input = document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+    input.value = "@status=missing ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    await settle(0);
+  };
+  const picker = () => document.querySelector<HTMLElement>('[data-testid="directory-picker"]');
+  const pickerInput = () => document.querySelector<HTMLInputElement>('[data-testid="directory-picker-input"]')!;
+  const pickerOption = (path: string) => document.querySelector<HTMLElement>(`[data-testid="directory-picker-option"][data-path="${path}"]`);
+  const setupMissing = () => {
+    Object.assign(replies, {
+      "session.list": {
+        sessions: [missingRow()],
+        projects: [P],
+        worktrees: { [P]: [{ path: P, main: true, branch: "main" }, { path: WT, main: false, branch: "feat/x" }, { path: GONE, main: false, missing: true }] },
+      },
+    });
+  };
+
+  it("clicking Resume opens the picker prefilled with the original Project root, offers open Projects/worktrees and sends tui.restart with the chosen cwd", async () => {
+    setupMissing();
+    replies["tui.restart"] = { session: { ...missingRow(), cwd: WT, state: "running" }, resumed: true };
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerInput().value).toBe(P);
+    expect(pickerOption(P)).toBeTruthy();
+    expect(pickerOption(WT)).toBeTruthy();
+    expect(pickerOption(GONE)).toBeNull();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    pickerOption(WT)!.click();
+    flushSync();
+    expect(pickerInput().value).toBe(WT);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.restart")).toEqual([expect.objectContaining({ type: "tui.restart", sessionId: row.id, cwd: WT })]);
+    expect(picker()).toBeNull();
+    expect(location.hash).toBe(`#${row.id}`);
+  });
+
+  it("the menu Resume opens the same picker; confirming its prefilled Project root sends cwd", async () => {
+    setupMissing();
+    page = renderApp();
+    await settle();
+    await showMissing();
+    await menuOpen("Demo tui");
+    document.querySelector<HTMLElement>('[data-testid="action-restart"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerInput().value).toBe(P);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id, cwd: P }));
+  });
+
+  it("an invalid target directory error is shown and the picker closes", async () => {
+    setupMissing();
+    replies["tui.restart"] = () => Promise.reject(Object.assign(new Error("raw cwd detail"), { code: "cwd_not_allowed" }));
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle(0);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    expect(picker()).toBeNull();
+    expect(page.el.textContent).toContain("The chosen folder no longer exists or is outside the allowed roots.");
+  });
+
+  it("a fallback Missing-cwd Session (no Missing worktree row) opens the picker with only the opened Project as candidate", async () => {
+    Object.assign(replies, {
+      "session.list": {
+        sessions: [{ ...missingRow(), missing: true as const }],
+        projects: [P, GONE],
+        worktrees: { [P]: [{ path: P, main: true, branch: "main" }] },
+      },
+    });
+    page = renderApp();
+    await settle();
+    await showMissing();
+    expect(rowEl(row.id)).toBeTruthy();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerOption(P)).toBeTruthy();
+    expect(pickerOption(GONE)).toBeNull();
+    pickerOption(P)!.click();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    expect(asks()).toContainEqual(expect.objectContaining({ type: "tui.restart", sessionId: row.id, cwd: P }));
+  });
+
+  it("Cancel closes the picker without sending a restart", async () => {
+    setupMissing();
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(row.id)!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-cancel"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeNull();
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
   });
 });
 
