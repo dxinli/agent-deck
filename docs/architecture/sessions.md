@@ -87,7 +87,7 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - FIFO 丢失 / Attach PTY 死亡：重建 Attach PTY 或 FIFO，会话不丢。
 - transcript 文件读不了/被移走：该会话显示为 gone / 不列出，但不删任何东西。
 - Session 的 `cwd` 被删除（比如清理 worktree）：TUI Session 记录不删，列表继续把它显示为临时 Project，直到用户移除该 Project 或它的父 Project；Daemon 重启对账时按 gone 标为 exited。
-- Codex 的 late discovery 只采纳 cwd 与 Session 一致的新 rollout；writer lock 对应已有 rollout 时也要 cwd 一致（尚无 rollout 的启动期 lock 仍是提示）；`cwd` 不可用时不运行 discovery 和 `/clear` drift，避免把其他目录的会话错配进来。
+- Codex 的 late discovery 只采纳 cwd 与 Session 一致、且晚于快照出现的新 rollout；writer lock 对应已有 rollout 时也要 cwd 一致（尚无 rollout 的启动期 lock 仍是提示）；`cwd` 不可用时不运行 discovery 和 `/clear` drift，避免把其他目录的会话错配进来。Daemon 重启重连的 live Session 在重连时重新取快照，避免同目录的旧对话被当成新 rollout 采纳。
 - hook 不可用：侧栏状态降级，会话照常。
 - CLI 进程退出：tmux 会话进入 exited，界面显示 "会话已结束" 并可 Resume。
 

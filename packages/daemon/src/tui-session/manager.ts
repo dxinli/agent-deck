@@ -1544,6 +1544,11 @@ export function createTuiManager(o: TuiManagerOptions): TuiManager {
   /** Row 1 / row 5: a live pane reconnects: unpipe, re-pipe once (risk 4: the old daemon's `cat` survives), backfill, runtime. */
   const rebuildLive = async (rec: TuiRecord) => {
     await syncConversationFromPane(rec);
+    // The snapshot is in memory only, so a record restored after a daemon restart starts without one: without this
+    // re-baseline, every earlier rollout in the folder (and every lock file) would look fresh to late discovery and an
+    // old conversation could be adopted as the current one. Files that exist at reconnect time are not candidates;
+    // only files that appear afterwards are (`/new`, `/clear`).
+    refreshDiscoverSnapshot(rec);
     const tmuxName = tmuxNameOf(rec.sessionId);
     tuiLog("reconnect", { session: rec.sessionId, state: "running" });
     rec.state = "running";

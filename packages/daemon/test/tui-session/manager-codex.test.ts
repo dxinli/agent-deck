@@ -355,6 +355,22 @@ describe("Codex Session lifecycle and discovery", () => {
     expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cli: "codex", cliSessionId: ID, state: "idle" });
     expect(s.newSessionCmds()).toEqual([]);
   });
+
+  it("re-baselines late discovery on reconcile so an earlier rollout in the folder is not adopted as the current one", { tags: ["regression"] }, async () => {
+    const s = setup({ tmuxSessions: [tmuxNameOf(REC)] });
+    writeFileSync(
+      join(s.dir, "tui-sessions.json"),
+      JSON.stringify({ version: 1, sessions: [{ sessionId: REC, cli: "codex", cliSessionId: ID, name: "live", cwd: s.cwd, createdAt: 900_000, state: "running" }] }),
+      { mode: 0o600 },
+    );
+    // A daemon restart rebuilds the live runtime without the in-memory discover snapshot: the record's earlier
+    // conversation (still in the store, same folder) must not look "fresh" and replace the id it is really in.
+    s.writeRollout(ID2, { mtime: Date.now() - 10_000, prompt: "earlier conversation" });
+    s.writeRollout(ID, { mtime: Date.now(), prompt: "current conversation" });
+    await s.manager.start();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(s.manager.list().find((r) => r.id === REC)).toMatchObject({ cliSessionId: ID, state: "idle" });
+  });
 });
 
 describe("Codex hooks through the manager (GH-52)", () => {
