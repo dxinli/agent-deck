@@ -5,14 +5,18 @@ import { hashTab } from "@web/app-shell.ts";
 import {
   fallbackWorkspaceUrl,
   isLegacyDatabasesHash,
+  isLegacyMachineHash,
   loadLastWorkspaceUrl,
+  parseToolQuery,
   routeFromPath,
   saveLastWorkspaceUrl,
   toolHistoryState,
   toolPath,
   toolSourceOf,
+  toolUrl,
   unknownToolFallbackUrl,
   workspaceUrl,
+  type ToolQuery,
   type ToolView,
 } from "@web/tool-routes.ts";
 import { runFromHash } from "@web/tabs.ts";
@@ -28,13 +32,18 @@ export function createRoute(app: App): RouteSlice {
       history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
       return { tool: undefined, normalized: true };
     }
-    if (isLegacyDatabasesHash(location.hash)) {
+    if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
       history.replaceState(null, "", workspaceUrl({ pathname: location.pathname, search: location.search, hash: "" }));
       return { tool: undefined, normalized: true };
     }
     return { tool: undefined, normalized: false };
   })();
   let tool = $state.raw<ToolView | undefined>(initial.tool);
+  let query = $state.raw<ToolQuery>(initial.tool ? parseToolQuery(location.search) : {});
+  const queryOf = (path: string): ToolQuery => {
+    const i = path.indexOf("?");
+    return parseToolQuery(i < 0 ? "" : path.slice(i));
+  };
 
   /** Keep the workspace URL (with its Session hash) as the fallback for direct Tool view visits. */
   function rememberWorkspace() {
@@ -60,7 +69,7 @@ export function createRoute(app: App): RouteSlice {
 
   /** Opens a Tool view in the same browser tab, recording the workspace URL (including its Session hash) in history. */
   function open(name: ToolView, path = toolPath(name)) {
-    if (tool === name && location.pathname === path) return;
+    if (tool === name && location.pathname + location.search === path) return;
     if (!tool) {
       const source = workspaceUrl(location);
       saveLastWorkspaceUrl(source);
@@ -70,7 +79,16 @@ export function createRoute(app: App): RouteSlice {
       history.pushState(source ? toolHistoryState(source) : null, "", path);
     }
     tool = name;
+    query = queryOf(path);
     app.ui.drawer = false;
+  }
+
+  /** Replaces the current Tool view URL query (Side / path) without adding a history entry; Back still leaves the Tool view. */
+  function replaceQuery(name: ToolView, next?: Record<string, string | undefined>) {
+    if (tool !== name) return;
+    const path = toolUrl(name, next);
+    history.replaceState(history.state, "", path);
+    query = queryOf(path);
   }
 
   /**
@@ -86,6 +104,7 @@ export function createRoute(app: App): RouteSlice {
     const fallback = fallbackWorkspaceUrl(loadLastWorkspaceUrl());
     history.replaceState(null, "", fallback);
     tool = undefined;
+    query = {};
     saveLastWorkspaceUrl(fallback);
     syncWorkspace();
   }
@@ -95,16 +114,19 @@ export function createRoute(app: App): RouteSlice {
       const route = routeFromPath(location.pathname);
       if (route.kind === "tool") {
         tool = route.tool;
+        query = parseToolQuery(location.search);
         return;
       }
       if (route.kind === "unknown-tool") {
         history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
         tool = undefined;
+        query = {};
         rememberWorkspace();
         syncWorkspace();
         return;
       }
       tool = undefined;
+      query = {};
       rememberWorkspace();
     };
     const onHash = () => {
@@ -122,7 +144,11 @@ export function createRoute(app: App): RouteSlice {
     get tool() {
       return tool;
     },
+    get query() {
+      return query;
+    },
     open,
+    replaceQuery,
     close,
     rememberWorkspace,
   };

@@ -1,7 +1,6 @@
 <script lang="ts">
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FolderIcon from "@lucide/svelte/icons/folder";
-  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import GitGraphIcon from "@lucide/svelte/icons/git-graph";
   import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
   import ListTodoIcon from "@lucide/svelte/icons/list-todo";
@@ -12,17 +11,14 @@
   import TicketsIcon from "@lucide/svelte/icons/tickets";
   import type { PaneKind } from "@web/pane-ref.ts";
   import type { TabStatus } from "@web/tab-status.ts";
-  import FileIcon from "@/components/app/file-icon.svelte";
   import LoaderMark from "@/components/app/slots-loader-mark.svelte";
   import ProjectAvatar from "./tabs-bar-project-avatar.svelte";
 
-  /** The icon of a tab: its pane kind's icon, else its status (running / needs input), else the project avatar. */
-  let { s, cwd, kind, path }: { s: TabStatus; cwd?: string; kind?: PaneKind; path?: string } = $props();
+  /** The icon of a tab: legacy pane kind's icon, else its status (running / needs input), else the project avatar. */
+  let { s, cwd, kind }: { s: TabStatus; cwd?: string; kind?: PaneKind } = $props();
 </script>
 
-{#if kind === "file" && path}
-  <FileIcon {path} class="size-4 shrink-0" />
-{:else if kind === "artifacts"}
+{#if kind === "artifacts"}
   <LayoutGridIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "plan"}
   <ListTodoIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
@@ -30,10 +26,6 @@
   <TicketsIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "files"}
   <FolderIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
-{:else if kind === "filesystem"}
-  <FolderTreeIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
-{:else if kind === "home-terminal"}
-  <SquareTerminalIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "graph"}
   <GitGraphIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "terminal"}

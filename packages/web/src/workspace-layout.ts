@@ -3,9 +3,9 @@
 // App dispatches intents and performs the effects; the URL hash and the React state are adapters on top.
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { clearLegacyLayoutKeys } from "./layout.ts";
-import { isFixedPaneRef, isLegacyDatabasesRef, isPaneRef, isStandalone, legacyItemOwner, ownerOf } from "./pane-ref.ts";
+import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, isPaneRef, legacyItemOwner, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
-import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadStandaloneActive, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveStandaloneActive, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 export type WorkspaceState = {
   /** Stored tab order (`agent-deck.tabs`). */
@@ -133,8 +133,8 @@ function focusSplit(d: Draft, id: string, fromUrl: boolean) {
 
 /** Opens or focuses a tab; `undefined` shows no tab. `tabs0`: the tabs before the step, which decide whether the tab is new. */
 function open(d: Draft, id: string | undefined, fromUrl = false) {
-  // The removed Databases tab / hash is not a workspace tab: clear the active tab safely instead of opening a blank page.
-  if (id && isLegacyDatabasesRef(id)) {
+  // Removed standalone pages / machine file and Databases tabs are not workspace tabs: clear the active tab safely instead of opening a blank page.
+  if (id && (isLegacyDatabasesRef(id) || isLegacyMachineRef(id))) {
     if (!fromUrl) d.fx.push({ type: "url", hash: undefined });
     id = undefined;
   }
@@ -149,15 +149,8 @@ function open(d: Draft, id: string | undefined, fromUrl = false) {
   const fresh = !d.tabs0.includes(id);
   setTabs(d, openTab(d.s.tabs, id));
   if (fresh) d.fx.push({ type: "tabOpened" });
-  // Standalone pages and file tabs have no shareable URL (ADR 0015): their active state stays local. Leaving a session
-  // tab for one clears the session hash so a refresh restores the stored standalone page.
-  if (!fromUrl) {
-    if (isStandalone(id)) {
-      if (prevActive !== undefined && !isStandalone(prevActive)) d.fx.push({ type: "url", hash: undefined });
-    } else d.fx.push({ type: "url", hash: tabHash(id) });
-  }
-  // A standalone file tab (GH-1112) has no session to follow.
-  if (isPaneRef(id)) return void (!isStandalone(id) && d.fx.push({ type: "ensure", id: ownerOf(id) }));
+  if (!fromUrl) d.fx.push({ type: "url", hash: tabHash(id) });
+  if (isPaneRef(id)) return void d.fx.push({ type: "ensure", id: ownerOf(id) });
   if (id !== NEW_TAB) d.fx.push({ type: "show", id, explicit: true });
 }
 
@@ -166,14 +159,13 @@ function activate(d: Draft, next: string | undefined) {
   if (next === d.s.active) return;
   const prev = d.s.active;
   open(d, next);
-  if (!next && prev !== undefined && !isStandalone(prev)) d.fx.push({ type: "url", hash: undefined });
+  if (!next && prev !== undefined) d.fx.push({ type: "url", hash: undefined });
 }
 
 /** What closing a session tab leaves behind: its place on the closed stack, and its subscription (live: followed in the background; else dropped). */
 function release(d: Draft, id: string, left: string[]) {
-  if (id === NEW_TAB || isLegacyDatabasesRef(id)) return;
+  if (id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id)) return;
   d.s.closed = pushClosed(d.s.closed, id, d.tabs0.indexOf(id));
-  if (isStandalone(id)) return;
   const o = ownerOf(id);
   const live = d.host.live(o);
   if (isPaneRef(id)) {
@@ -195,8 +187,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
       s.run = i.run;
       return;
     case "openPane":
-      // Built-in and addon panes live in their fixed panels, and removed Session file / artifact / Databases tabs never open again.
-      if (isFixedPaneRef(i.ref) || isLegacyDatabasesRef(i.ref) || legacyItemOwner(i.ref)) return;
+      // Built-in and addon panes live in their fixed panels, and removed standalone / item / Databases tabs never open again.
+      if (isFixedPaneRef(i.ref) || isLegacyDatabasesRef(i.ref) || isLegacyMachineRef(i.ref) || legacyItemOwner(i.ref)) return;
       setTabs(d, insertPaneTab(s.tabs, i.ref));
       return open(d, i.ref);
     case "created":
@@ -314,9 +306,9 @@ function apply(d: Draft, i: WorkspaceIntent) {
       return;
     case "forget": {
       const id = i.id;
-      // Its legacy pane / item refs go with it; standalone pages have no session behind them.
+      // Its legacy pane / item refs go with it.
       const strip0 = s.tabs;
-      setTabs(d, s.tabs.filter((t) => isStandalone(t) || ownerOf(t) !== id));
+      setTabs(d, s.tabs.filter((t) => ownerOf(t) !== id));
       s.heirOf = without(s.heirOf, id);
       s.tabKeys = without(s.tabKeys, id);
       const h = s.active;
@@ -333,8 +325,6 @@ function apply(d: Draft, i: WorkspaceIntent) {
     case "dropOwners": {
       const gone = new Set(i.owners);
       if (!gone.size) return;
-      // Standalone refs are owned by `@<side>`: a removed Side drops its standalone pages the same way a removed
-      // session drops its tabs, and session ids never collide with a standalone owner.
       setTabs(d, s.tabs.filter((t) => !gone.has(ownerOf(t))));
       if (s.active && gone.has(ownerOf(s.active))) {
         open(d, undefined);
@@ -368,7 +358,6 @@ export function step(state: WorkspaceState, intent: WorkspaceIntent, host: Works
 export type Persist = (prev: WorkspaceState, next: WorkspaceState) => void;
 export const persistToStorage: Persist = (prev, next) => {
   if (prev.tabs !== next.tabs) saveTabs(next.tabs);
-  if (prev.active !== next.active) saveStandaloneActive(next.active && isStandalone(next.active) ? next.active : undefined);
   if (prev.split !== next.split) saveSplit(next.split);
   if (prev.closed !== next.closed) saveClosed(next.closed);
 };
@@ -378,7 +367,7 @@ export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
   clearLegacyTabKeys();
   clearLegacyLayoutKeys();
   const fromHash = tabFromHash(hash);
-  const active = fromHash ?? (hash ? undefined : loadStandaloneActive());
+  const active = fromHash;
   const stored = loadTabs();
   const tabs = active ? openTab(stored, active) : stored;
   const s: WorkspaceState = { tabs, active, run: runFromHash(hash) || undefined, split: loadSplit(), tabKeys: {}, heirOf: {}, closed: loadClosed(), wide };

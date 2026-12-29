@@ -40,9 +40,20 @@ it("GH-359 restoreMany puts entries back at their indexes in ascending order, sk
   expect(restoreMany([], ["a"], [{ id: "z", at: 40 }], () => true).tabs).toEqual(["a", "z"]);
 });
 
-it("drops removed Databases tab records from the stored closed stack", () => {
+it("drops removed Databases and standalone file / machine page records from the stored closed stack", () => {
   const map = new Map<string, string>([
-    ["agent-deck.closed-tabs", JSON.stringify([{ id: "a", at: 0 }, { id: "databases", at: 1 }, { id: "b", at: 2 }])],
+    [
+      "agent-deck.closed-tabs",
+      JSON.stringify([
+        { id: "a", at: 0 },
+        { id: "databases", at: 1 },
+        { id: "b", at: 2 },
+        { id: "filesystem:@local", at: 3 },
+        { id: "home-terminal:@local", at: 4 },
+        { id: "file:@local:/x/a.ts", at: 5 },
+        { id: "c", at: 6 },
+      ]),
+    ],
   ]);
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => map.get(k) ?? null,
@@ -50,7 +61,7 @@ it("drops removed Databases tab records from the stored closed stack", () => {
     removeItem: () => {},
   });
   try {
-    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }]);
+    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }, { id: "c", at: 6 }]);
   } finally {
     vi.unstubAllGlobals();
   }

@@ -83,7 +83,7 @@
   const sections = $derived(
     tabMenuSections({
       session: id !== NEW_TAB,
-      pane: t.kind ? { label: kindLabel(t.kind), item: t.kind === "file" ? "file" : undefined, standalone: t.standalone } : undefined,
+      pane: t.kind ? { label: kindLabel(t.kind) } : undefined,
       first,
       last,
       canOthers,
@@ -135,7 +135,7 @@
     data-testid="tab"
     data-part="tab"
     data-tab-id={id}
-    title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, ...sideNote(t, sideLabel), t.worktree ?? t.project, t.path ?? t.cwd].filter(Boolean).join("\n")}
+    title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, ...sideNote(t, sideLabel), t.worktree ?? t.project, t.cwd].filter(Boolean).join("\n")}
   >
     {#snippet child({ props })}
       <!-- The trigger's own data-state (open / closed) is replaced by the tab status. -->

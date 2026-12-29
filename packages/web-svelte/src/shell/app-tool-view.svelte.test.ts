@@ -304,9 +304,9 @@ describe("browser Back and Forward", () => {
 });
 
 describe("legacy Databases storage", () => {
-  it("drops an old Databases tab, hash and standalone-active without showing a blank page or Tool view", async () => {
+  it("drops old Databases / standalone machine tabs, hashes and standalone-active without showing a blank page or Tool view", async () => {
     seedReplies();
-    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, "databases", "filesystem:@local"]));
+    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, "databases", "filesystem:@local", "home-terminal:@local", "file:@local:/x/a.ts"]));
     localStorage.setItem("agent-deck.standalone-active", "databases");
     history.replaceState(null, "", "/#databases");
     page = renderApp();
@@ -316,9 +316,9 @@ describe("legacy Databases storage", () => {
     expect(q('[data-testid="sidebar"]')).not.toBeNull();
     expect(location.pathname).toBe("/");
     expect(location.hash).toBe("");
-    expect(tabIds(page.el)).toEqual([ID, "filesystem:@local"]);
+    expect(tabIds(page.el)).toEqual([ID]);
     expect(localStorage.getItem("agent-deck.standalone-active")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("agent-deck.tabs") ?? "[]")).toEqual([ID, "filesystem:@local"]);
+    expect(JSON.parse(localStorage.getItem("agent-deck.tabs") ?? "[]")).toEqual([ID]);
     expect(q('[data-testid="empty-main"]')).not.toBeNull();
   });
 });

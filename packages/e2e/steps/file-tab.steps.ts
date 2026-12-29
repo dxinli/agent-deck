@@ -5,8 +5,8 @@ import { Given, Then, When } from "./fixtures.ts";
 import { endsWithPath } from "../support/css.ts";
 import { runDir } from "../support/paths.ts";
 
-const tab = (page: Page, name: string): Locator => page.locator('[data-testid="tab"][data-tab-id^="file:"]').filter({ hasText: name });
-const body = (page: Page, name: string): Locator => page.locator(`[data-pane-tab-body^="file:"]${endsWithPath("data-pane-tab-body", name)}`);
+const filesystemPanel = (page: Page): Locator => page.locator('[data-testid="tool-view-side"]:not(.hidden) [data-testid="machine-fs"]');
+const filesystemTabs = (page: Page): Locator => filesystemPanel(page).locator('[data-testid="machine-fs-tab"]');
 const row = (page: Page, rel: string): Locator => page.locator(`[data-testid="tree-entry"]${endsWithPath("data-path", rel)}`).first();
 const files = (page: Page): Locator => page.getByTestId("files-panel");
 const filesTabs = (page: Page): Locator => files(page).getByTestId("editor-tab");
@@ -69,12 +69,17 @@ Then("there are no Files editor tabs", async ({ page }) => {
   await expect(filesTabs(page)).toHaveCount(0);
 });
 
-Then("the file tab {string} shows the text {string}", async ({ page }, name: string, text: string) => {
-  await expect(body(page, name).locator(".cm-content")).toHaveText(text, { timeout: 30_000 });
+Then("the Filesystem Tool view shows the file {string} with the text {string}", async ({ page }, name: string, text: string) => {
+  await expect(page.getByTestId("tool-view")).toHaveAttribute("data-tool", "filesystem");
+  const panel = filesystemPanel(page);
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(filesystemTabs(page).filter({ hasText: name })).toHaveCount(1, { timeout: 30_000 });
+  await expect(panel.locator(".cm-content")).toContainText(text, { timeout: 30_000 });
 });
 
-Then("there is one file tab {string}", async ({ page }, name: string) => {
-  await expect(tab(page, name)).toHaveCount(1);
+Then("there is one Filesystem editor tab {string}", async ({ page }, name: string) => {
+  await expect(filesystemTabs(page)).toHaveCount(1);
+  await expect(filesystemTabs(page).filter({ hasText: name })).toHaveCount(1);
 });
 
 Given("the run has the file {string} with the text {string}", async ({}, rel: string, text: string) => {
@@ -95,14 +100,4 @@ When("I open the file by path {string}", async ({ page }, rel: string) => {
   await input.fill(join(runDir(), rel));
   await input.press("Enter");
   await expect(page.getByTestId("open-path-dialog")).toHaveCount(0);
-});
-
-Then("the file tab {string} has no session tab and no session actions", async ({ page }, name: string) => {
-  await expect(tab(page, name)).toHaveCount(1);
-  const ids = await topStripIds(page);
-  expect(ids.filter((i) => !i.startsWith("file:"))).toEqual([]);
-  const editor = body(page, name).locator(".cm-content");
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+a");
-  await expect(page.getByText(/Add to chat/i)).toHaveCount(0);
 });

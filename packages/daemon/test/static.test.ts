@@ -107,8 +107,8 @@ describe("static files: missing paths", () => {
     }
   });
 
-  it("falls back to index.html for a client route and for /", async () => {
-    for (const p of ["/some/route", "/"]) {
+  it("falls back to index.html for a client route, / and the /tools/* Tool view routes", async () => {
+    for (const p of ["/some/route", "/", "/tools/filesystem", "/tools/home-terminal?side=local", "/tools/databases", "/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts"]) {
       const r = await get(p);
       expect(r.status, p).toBe(200);
       expect(r.body.toString()).toBe("<h1>app</h1>");

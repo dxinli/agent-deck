@@ -32,7 +32,7 @@ import type { CardItem } from "@/chrome/notifications.types.ts";
 import type { DropAt } from "@/chrome/dock-area.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
-import type { ToolView } from "@web/tool-routes.ts";
+import type { ToolQuery, ToolView } from "@web/tool-routes.ts";
 import type { Pane } from "./pane-tabs.svelte";
 
 export type Client = ReturnType<typeof connect>;
@@ -108,7 +108,7 @@ export interface WsSlice {
   refocus: string | undefined;
   open(id: string | undefined, keepHash?: boolean): void; openUi(id: string | undefined): void; afterOpen(before: string | undefined): void;
   close(id: string): boolean | void; closeTabs(gone: Set<string>): void; follow(from: string, to: string): void;
-  sessionOf(id: string): SessionInfo | undefined; sideOfTab(id: string): string | undefined; editorKeyOfTab(id: string): string | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
+  sessionOf(id: string): SessionInfo | undefined; cwdOfOwner(o: string): string | undefined; ownerTitle(o: string): string;
   viewOf(id: string): SessionView | undefined; loadingTab(id: string): boolean; existsTab(id: string): boolean;
   focusShownPrompt(id?: string): void;
 }
@@ -176,7 +176,7 @@ export interface PanelsSlice {
   /** Undefined when the pane supports refresh; else why the refresh button is disabled. */
   refreshBlock(p: Pane | undefined): RefreshBlock | undefined;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
-  readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean; readonly machinePageActive: boolean;
+  readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
   shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
@@ -191,18 +191,19 @@ export interface PanelsSlice {
 
 export interface RouteSlice {
   readonly tool: ToolView | undefined;
+  /** The Side and path query parameters of the current Tool view URL. */
+  readonly query: ToolQuery;
   open(tool: ToolView, path?: string): void;
+  replaceQuery(tool: ToolView, query?: Record<string, string | undefined>): void;
   close(): void;
   rememberWorkspace(): void;
 }
 
 export interface PaneTabSlice {
-  fileFocus: { ref: string; seq: number } | undefined;
   openByPath(path: string): Promise<void>;
-  openFilesystem(side: string): string; openHomeTerminal(side: string): string; openMachineFileTab(side: string, path: string): Promise<string>;
+  openFilesystem(side: string): string; openHomeTerminal(side: string): string;
   openDatabases(projectCwd?: string): string;
   readonly databasesTarget: { cwd: string; seq: number } | undefined;
-  focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
   folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;
 }

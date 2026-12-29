@@ -113,12 +113,12 @@
     sidebarShown={app.ui.sidebar}
     sidebarWidth={app.ui.sidebarWidth}
     onSidebarWidth={(w) => (app.ui.sidebarWidth = w)}
-    panelHost={app.panels.panelHost && !app.panels.machinePageActive}
+    panelHost={app.panels.panelHost}
     panelTarget={!!app.panels.panelTarget}
     panelWidth={app.panels.panelWidth}
     onPanelWidth={(w) => (app.panels.panelWidth = w)}
-    sideShown={app.panels.sideShown && !app.panels.machinePageActive}
-    bottomShown={app.panels.bottomShown && !app.panels.machinePageActive}
+    sideShown={app.panels.sideShown}
+    bottomShown={app.panels.bottomShown}
     bottomMax={app.panels.bottomMax}
     terminalHeight={app.panels.terminalHeight}
     onTerminalHeight={(h) => (app.panels.terminalHeight = h)}

@@ -4,7 +4,7 @@ import { untrack } from "svelte";
 import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { editorKey, isFixedPaneRef, isStandalone, kindOf, legacyItemOwner, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
+import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner, ownerOf, parseRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
@@ -57,31 +57,14 @@ export function createWs(app: App): WsSlice {
   const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
-  const mainShown = $derived(!!shown || (!!paneRef && !isFixedPaneRef(activeId)));
+  const mainShown = $derived(!!shown);
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
   const existsTab = (id: string) => {
     if (id === NEW_TAB) return true;
-    if (isFixedPaneRef(id) || legacyItemOwner(id)) return false;
-    if (isStandalone(id)) {
-      // A standalone page or file tab belongs to one Side: it closes only when that Side leaves the configuration (an
-      // unavailable, restarting or not-yet-listed Side keeps its tab). The list must be known first.
-      const side = sideOfRef(id);
-      if (side === undefined || app.conn.sides === undefined) return true;
-      return side === LOCAL_SIDE || app.conn.sides.some((s) => s.id === side);
-    }
+    if (isFixedPaneRef(id) || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyItemOwner(id)) return false;
     return app.conn.list.some((s) => s.id === ownerOf(id));
-  };
-
-  /** The Side of a standalone tab (file, Filesystem, HOME Terminal); undefined for Session-owned refs. */
-  const sideOfTab = (id: string): string | undefined => sideOfRef(id);
-  /** The editor key of a file ref: its Side and path. */
-  const editorKeyOfTab = (id: string): string | undefined => {
-    const r = parseRef(id);
-    if (r?.kind !== "file") return undefined;
-    const side = sideOfTab(id);
-    return side === undefined ? undefined : editorKey(side, r.path ?? "");
   };
 
   function performLayout(e: WorkspaceEffect) {
@@ -135,11 +118,6 @@ export function createWs(app: App): WsSlice {
   }
 
   function close(id: string): boolean | void {
-    if (kindOf(id) === "file") {
-      if (!app.tabs.askDirtyFiles([id]).length) return false;
-      const key = editorKeyOfTab(id);
-      if (key && app.panels.editors.get().tabs[key]?.item) app.panels.editors.discard([key]);
-    }
     const before = store.get().active;
     store.dispatch({ type: "close", id });
     afterOpen(before);
@@ -265,8 +243,6 @@ export function createWs(app: App): WsSlice {
     closeTabs,
     follow,
     sessionOf,
-    sideOfTab,
-    editorKeyOfTab,
     cwdOfOwner,
     ownerTitle,
     viewOf,

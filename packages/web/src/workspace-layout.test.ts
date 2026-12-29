@@ -53,11 +53,8 @@ it("move reorders tabs freely in manual order", () => {
   expect(r.state.tabs).toEqual([B, C, A]);
 });
 
-it("openPane appends a standalone file tab and never opens fixed panes or removed item tabs", () => {
-  const standalone = "file:@local:/x/a.ts";
-  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref: standalone }).state).toMatchObject({ tabs: [B, A, C, standalone], active: standalone });
-  expect(run(ws({ tabs: [B] }), { type: "openPane", ref: standalone }).state).toMatchObject({ tabs: [B, standalone], active: standalone });
-  for (const ref of [`file:${A}:/p/a.ts`, `artifact:${A}:p1`, `plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
+it("openPane never opens fixed panes, removed item tabs or removed standalone pages/files", () => {
+  for (const ref of ["file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", "databases", `file:${A}:/p/a.ts`, `artifact:${A}:p1`, `plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
     const r = run(ws({ tabs: [B, A] }), { type: "openPane", ref });
     expect(r.state.tabs, ref).toEqual([B, A]);
     expect(r.state.active, ref).toBeUndefined();
@@ -237,45 +234,21 @@ it("a legacy stored split with a non-session tab reads as no split; a two-Sessio
   }
 });
 
-describe("standalone pages and file tabs (ADR 0015)", () => {
+describe("removed standalone pages and file tabs (ADR 0040)", () => {
   const FS = "filesystem:@local";
   const HT = "home-terminal:@local";
   const FILE = "file:@local:/x/a.ts";
 
-  it("opening a standalone tab from a session clears the session hash instead of writing a standalone hash", () => {
-    const r = run(ws({ tabs: [A] }), { type: "open", id: FS });
-    expect(r.state.active).toBe(FS);
-    expect(r.state.tabs).toEqual([A, FS]);
-    expect(r.effects.some((e) => e.type === "url")).toBe(false);
-    expect(r.effects).toContainEqual({ type: "tabOpened" });
-    for (const id of [HT, FILE]) {
-      const next = run(ws({ tabs: [A, id], active: A }), { type: "open", id });
-      // Never a shareable standalone hash; the session hash is cleared so a refresh restores the stored standalone page.
-      expect(next.effects.filter((e) => e.type === "url")).toEqual([{ type: "url", hash: undefined }]);
+  it("opening a removed standalone page or file clears the hash and never adds a tab", () => {
+    for (const id of [FS, HT, FILE, "databases"]) {
+      const r = run(ws({ tabs: [A], active: A }), { type: "open", id });
+      expect(r.state.tabs, id).toEqual([A]);
+      expect(r.state.active, id).toBeUndefined();
+      expect(r.effects, id).toEqual([{ type: "url", hash: undefined }]);
     }
-    const focused = run(ws({ tabs: [A, FS], active: A, split: { dir: "row" as const, ids: [A, FS], at: 0, ratio: 0.5 } }), { type: "focusSplit", id: FS });
-    expect(focused.state.active).toBe(A);
-    expect(focused.state.split).toBeUndefined();
-    expect(focused.effects.filter((e) => e.type === "url")).toEqual([]);
-    // Switching between two standalone tabs writes no URL at all (it is already empty).
-    const sw = run(ws({ tabs: [FS, HT], active: FS }), { type: "open", id: HT });
-    expect(sw.effects.some((e) => e.type === "url")).toBe(false);
   });
 
-  it("closing a standalone page does not drop a session and only closes the tab", () => {
-    const r = run(ws({ tabs: [A, FS], active: FS }), { type: "close", id: FS }, host([A]));
-    expect(r.state.tabs).toEqual([A]);
-    expect(r.state.active).toBe(A);
-    expect(r.effects.filter((e) => e.type === "drop" || e.type === "background")).toEqual([]);
-    has(r.effects, { type: "show", id: A, explicit: true });
-    has(r.effects, { type: "url", hash: `#${A}` });
-    // Closing a standalone tab that is not shown leaves the active tab alone: no effect at all.
-    const idle = run(ws({ tabs: [A, FS], active: A }), { type: "close", id: FS }, host([A]));
-    expect(idle.state).toMatchObject({ tabs: [A], active: A });
-    expect(idle.effects).toEqual([]);
-  });
-
-  it("only Sessions split: standalone pages, file/artifact tabs and panes cannot be split targets or partners", () => {
+  it("only Sessions split: removed standalone pages, file/artifact tabs and panes cannot be split targets or partners", () => {
     for (const target of [FS, HT, FILE, `plan:${A}`, `files:${A}`, `artifact:${A}:p1`]) {
       const r = run(ws({ tabs: [A, target], active: A }), { type: "split", id: target, dir: "row" });
       expect(r.result.applied, target).toBeUndefined();
@@ -294,7 +267,7 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     expect(placed.state.active).toBe(A);
   });
 
-  it("remembers the active standalone page locally; a session hash wins and leaving it clears the stored page", () => {
+  it("ignores the old standalone-active key and cleans it; a session hash wins", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -302,32 +275,37 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       removeItem: (k: string) => void store.delete(k),
     });
     try {
-      persistToStorage(ws({ active: A }), ws({ active: FS }));
-      expect(store.get("agent-deck.standalone-active")).toBe(FS);
+      store.set("agent-deck.standalone-active", FS);
       saveTabs([A, FS]);
-      expect(loadWorkspace("", true)).toMatchObject({ active: FS, tabs: [A, FS] });
-      expect(loadWorkspace(`#${A}`, true)).toMatchObject({ active: A, tabs: [A, FS] });
-      persistToStorage(ws({ active: FS }), ws({ active: A }));
+      expect(loadWorkspace("", true)).toMatchObject({ active: undefined, tabs: [A] });
       expect(store.has("agent-deck.standalone-active")).toBe(false);
-      expect(loadWorkspace("", true).active).toBeUndefined();
+      store.set("agent-deck.standalone-active", FS);
+      expect(loadWorkspace(`#${A}`, true)).toMatchObject({ active: A, tabs: [A] });
+      expect(store.has("agent-deck.standalone-active")).toBe(false);
+      // A removed standalone hash opens no tab and leaves the workspace usable.
+      expect(loadWorkspace(`#${encodeURIComponent(FS)}`, true)).toMatchObject({ active: undefined, tabs: [A] });
+      expect(loadWorkspace(`#${encodeURIComponent(FILE)}`, true)).toMatchObject({ active: undefined, tabs: [A] });
+      persistToStorage(ws({ tabs: [A], active: A }), ws({ tabs: [A], active: FILE }));
+      expect(store.has("agent-deck.standalone-active")).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("forget and dropOwners never remove standalone pages; removed item tabs go with their owner", () => {
-    const forgotten = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, FS, FILE], active: FS }), { type: "forget", id: A, deleted: true });
-    expect(forgotten.state.tabs).toEqual([FS, FILE]);
-    expect(forgotten.state.active).toBe(FS);
-    const dropped = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, FS, HT], active: HT }), { type: "dropOwners", owners: [A] });
-    expect(dropped.state.tabs).toEqual([FS, HT]);
-    expect(dropped.state.active).toBe(HT);
+  it("forget and dropOwners remove removed item tabs with their owner Session", () => {
+    const forgotten = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, B], active: B }), { type: "forget", id: A, deleted: true });
+    expect(forgotten.state.tabs).toEqual([B]);
+    expect(forgotten.state.active).toBe(B);
+    const dropped = run(ws({ tabs: [A, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, B], active: B }), { type: "dropOwners", owners: [A] });
+    expect(dropped.state.tabs).toEqual([B]);
+    expect(dropped.state.active).toBe(B);
   });
 
-  it("removes old pin / grouping / compact / collapsed and layout keys on load; drops old pane, session file and artifact tabs", () => {
+  it("removes old pin / grouping / compact / collapsed and layout keys on load; drops old pane, session file and artifact tabs and standalone state", () => {
     const store = new Map<string, string>([
-      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A, `files:${A}`, `plan:${B}`, `addon:example:stats:${A}`, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, "file:@local:/x/a.ts"])],
-      ["agent-deck.closed-tabs", JSON.stringify([{ id: A, at: 0 }, { id: `file:${A}:/p/a.ts`, at: 1 }, { id: `artifact:${A}:p1`, at: 2 }])],
+      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A, `files:${A}`, `plan:${B}`, `addon:example:stats:${A}`, `file:${A}:/p/a.ts`, `artifact:${A}:p1`, "databases", "file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local"])],
+      ["agent-deck.closed-tabs", JSON.stringify([{ id: A, at: 0 }, { id: `file:${A}:/p/a.ts`, at: 1 }, { id: `artifact:${A}:p1`, at: 2 }, { id: "file:@local:/x/a.ts", at: 3 }, { id: "filesystem:@local", at: 4 }])],
+      ["agent-deck.standalone-active", "filesystem:@local"],
       ["agent-deck.pinned-tabs", JSON.stringify([A])],
       ["agent-deck.tabGrouping", "worktree"],
       ["agent-deck.tabCompact", "1"],
@@ -344,14 +322,24 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     });
     try {
       const s = loadWorkspace("", true);
-      expect(s.tabs).toEqual([B, NEW_TAB, A, "file:@local:/x/a.ts"]);
+      expect(s.tabs).toEqual([B, NEW_TAB, A]);
       expect(s.closed).toEqual([{ id: A, at: 0 }]);
       expect(s.active).toBeUndefined();
       for (const k of ["pinned", "docked", "dockSel", "dockRun"]) expect(Object.hasOwn(s, k), k).toBe(false);
-      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"]) expect(store.has(k), k).toBe(false);
+      for (const k of [
+        "agent-deck.standalone-active",
+        "agent-deck.pinned-tabs",
+        "agent-deck.tabGrouping",
+        "agent-deck.tabCompact",
+        "agent-deck.tab-groups-collapsed",
+        "agent-deck.tab-groups-collapsed.worktree",
+        "agent-deck.layout",
+        "agent-deck.terminalDock",
+        "agent-deck.dockedSessions",
+      ]) expect(store.has(k), k).toBe(false);
       // Mounting the workspace writes the cleaned tab list and closed stack back.
       createWorkspaceLayout(host(), s);
-      expect(JSON.parse(store.get("agent-deck.tabs")!)).toEqual([B, NEW_TAB, A, "file:@local:/x/a.ts"]);
+      expect(JSON.parse(store.get("agent-deck.tabs")!)).toEqual([B, NEW_TAB, A]);
       expect(JSON.parse(store.get("agent-deck.closed-tabs")!)).toEqual([{ id: A, at: 0 }]);
     } finally {
       vi.unstubAllGlobals();
@@ -359,7 +347,7 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
   });
 
   it("old storage cleanup tolerates blocked storage", () => {
-    const store = new Map<string, string>([["agent-deck.tabs", JSON.stringify([A])]]);
+    const store = new Map<string, string>([["agent-deck.tabs", JSON.stringify([A])], ["agent-deck.standalone-active", "filesystem:@local"]]);
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: () => {},
@@ -375,7 +363,7 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     }
   });
 
-  it("persistToStorage never writes docked state", () => {
+  it("persistToStorage never writes docked state or standalone-active", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -384,13 +372,13 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     });
     try {
       persistToStorage(ws({ tabs: [A], active: A }), ws({ tabs: [A, B], active: B }));
-      expect([...store.keys()].filter((k) => k.includes("dock"))).toEqual([]);
+      expect([...store.keys()].filter((k) => k.includes("dock") || k.includes("standalone"))).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("drops the removed Databases tab, active state and hash without leaving a blank workspace", () => {
+  it("drops the removed Databases standalone tab and all removed standalone state without leaving a blank workspace", () => {
     const DB = "databases";
     const opened = run(ws({ tabs: [A], active: A }), { type: "open", id: DB });
     expect(opened.state).toMatchObject({ tabs: [A], active: undefined });
@@ -405,11 +393,13 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       removeItem: (k: string) => void store.delete(k),
     });
     try {
-      saveTabs([A, DB, FS]);
+      saveTabs([A, DB, FS, FILE]);
       store.set("agent-deck.standalone-active", DB);
-      expect(loadWorkspace("", true)).toMatchObject({ tabs: [A, FS], active: undefined });
+      expect(loadWorkspace("", true)).toMatchObject({ tabs: [A], active: undefined });
       expect(store.has("agent-deck.standalone-active")).toBe(false);
-      expect(loadWorkspace(`#${DB}`, true)).toMatchObject({ tabs: [A, FS], active: undefined });
+      for (const hash of [`#${DB}`, `#${encodeURIComponent(FS)}`, `#${encodeURIComponent(FILE)}`]) {
+        expect(loadWorkspace(hash, true), hash).toMatchObject({ tabs: [A], active: undefined });
+      }
       const closed = run(ws({ tabs: [A, DB], active: DB }), { type: "close", id: DB }, host([A]));
       expect(closed.state).toMatchObject({ tabs: [A], active: A });
       expect(closed.state.closed).toEqual([]);

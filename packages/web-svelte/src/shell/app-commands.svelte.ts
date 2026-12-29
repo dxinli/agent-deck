@@ -10,7 +10,6 @@ import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
-import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
 import { defaultCliOf } from "@web/project-settings.ts";
@@ -149,11 +148,10 @@ export function createCmds(app: App): CmdsSlice {
     const owner = pn.paneOwner;
     return pn.inSight("files") && filesTab && filesTab.transport === "fs" && !filesTab.item && owner && inDir(filesTab.path, app.ws.cwdOfOwner(owner) ?? "\0") ? filesTab.path : undefined;
   });
-  // The Side whose machine pages (Filesystem, HOME Terminal) apply: the shown Session's, else the active machine page's, else the new-session project's, else the Hub's.
+  // The Side whose machine pages (Filesystem, HOME Terminal) apply: the shown Session's, else the new-session project's, else the Hub's.
   const machineSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
-      activeSide: isStandalone(app.ws.activeId ?? "") ? sideOfRef(app.ws.activeId!) : undefined,
       draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
       sideOf: app.conn.sideOf.sideOf,
     }),
@@ -196,7 +194,7 @@ export function createCmds(app: App): CmdsSlice {
       tabs: strip,
       openIds: ws.tabs,
       activeId,
-      panels: pn.panelHost && !pn.machinePageActive,
+      panels: pn.panelHost,
       openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
       openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
       openDatabases: () => void app.paneTab.openDatabases(),

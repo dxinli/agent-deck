@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { release } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import type { AddonInfo, FsOutsideResult, ListResult, SessionListItem, UpdateRestartResult } from "@agent-deck/protocol";
+import { LOCAL_SIDE, type AddonInfo, type FsOutsideResult, type ListResult, type SessionListItem, type UpdateRestartResult } from "@agent-deck/protocol";
 import type { Cli } from "../cli.ts";
 import { CtlError, pidAlive, probe, readToken, request, resolvePort, tokenPath } from "./connect.ts";
 import { readDaemonFile, type DaemonInfo } from "./daemon-file.ts";
@@ -114,7 +114,8 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
             target = `${url}#open-folder=${encodeURIComponent(o.path)}`;
             opened = (await list()).projects.includes(o.path) ? `Opened project ${o.path}` : `Asked the browser to add ${o.path} as a project`;
           } else {
-            target = `${url}#open-file=${encodeURIComponent(canon)}`;
+            // A file opens in the Filesystem Tool view on the local Side, locating the file (ADR-0040).
+            target = `${url}tools/filesystem?side=${LOCAL_SIDE}&path=${encodeURIComponent(canon)}`;
             opened = `Opened ${canon}`;
           }
         } else if (arg !== undefined && looksLikePath(arg)) {

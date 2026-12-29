@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isLegacyDatabasesRef, isStandalone, legacyItemOwner, fileRef, standaloneOwner, identityOf, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
+import { editorKey, editorKeyParts, isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner, identityOf, isPaneRef, kindOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -53,48 +53,30 @@ describe("pane refs", () => {
   });
 });
 
-describe("GH-399 file refs", () => {
-  it("session file refs are removed: legacyItemOwner finds the owner Session; standalone file refs still parse", () => {
+describe("GH-399 / removed standalone file and machine page refs", () => {
+  it("session file refs are removed: legacyItemOwner finds the owner Session; old standalone file tabs are recognized only for cleanup", () => {
     for (const id of [`file:${U}:/p/a.ts`, `file:${U}:C:\\a\\b.ts`, `file:${U}:/p/with space:colon.ts`]) {
       expect(parseRef(id)).toBeUndefined();
       expect(isPaneRef(id)).toBe(false);
       expect(legacyItemOwner(id)).toBe(U);
       expect(ownerOf(id)).toBe(U);
-      expect(pathOf(id)).toBeUndefined();
+      expect(isLegacyMachineRef(id)).toBe(false);
     }
-    for (const path of ["/p/a.ts", "C:\\a\\b.ts", "/p/with space:colon.ts"]) {
-      const id = fileRef(standaloneOwner("local"), path);
-      expect(parseRef(id)).toEqual({ kind: "file", owner: "@local", path });
-      expect(refOf(parseRef(id)!)).toBe(id);
-      expect(pathOf(id)).toBe(path);
-      expect(legacyItemOwner(id)).toBeUndefined();
+    for (const id of ["file:@local:/p/a.ts", "file:@local:C:\\a\\b.ts", "file:@wsl%3AUbuntu:/a/b.ts", "filesystem:@local", "home-terminal:@wsl%3AUbuntu"]) {
+      expect(parseRef(id), id).toBeUndefined();
+      expect(isPaneRef(id), id).toBe(false);
+      expect(legacyItemOwner(id), id).toBeUndefined();
+      expect(kindOf(id), id).toBeUndefined();
+      expect(identityOf(id, () => "/p"), id).toBe(id);
+      expect(isLegacyMachineRef(id), id).toBe(true);
+      expect(ownerOf(id), id).toBe(id);
     }
-    for (const id of [`file:${U}`, `file:${U}:`, `file:abc:/p/a.ts`, `file:${U.toUpperCase()}:/p/a.ts`, `files:${U}:/p/a.ts`]) expect(parseRef(id)).toBeUndefined();
-    expect(pathOf(`plan:${U}`)).toBeUndefined();
+    for (const id of [`file:${U}`, `file:${U}:`, `file:abc:/p/a.ts`, `file:${U.toUpperCase()}:/p/a.ts`, `files:${U}:/p/a.ts`, "filesystem:local", "home-terminal:", "file:@"]) {
+      expect(parseRef(id), id).toBeUndefined();
+      expect(isLegacyMachineRef(id), id).toBe(false);
+    }
     expect(legacyItemOwner(`plan:${U}`)).toBeUndefined();
     expect(legacyItemOwner(undefined)).toBeUndefined();
-  });
-  it("a standalone file tab (GH-1112): the owner is the encoded side, the path may hold colons; no session behind it", () => {
-    expect(parseRef("file:@local:C:\a\b.ts")).toEqual({ kind: "file", owner: "@local", path: "C:\a\b.ts" });
-    const ref = fileRef(standaloneOwner("wsl:Ubuntu"), "/a/b.ts");
-    expect(ref).toBe("file:@wsl%3AUbuntu:/a/b.ts");
-    expect(parseRef(ref)).toEqual({ kind: "file", owner: "@wsl%3AUbuntu", path: "/a/b.ts" });
-    expect(refOf(parseRef(ref)!)).toBe(ref);
-    expect(isStandalone(ref)).toBe(true);
-    expect(isStandalone(`file:${U}:/p/a.ts`)).toBe(false);
-    expect(isStandalone(`plan:${U}`)).toBe(false);
-  });
-  it("identity is Side + normalized path; paneTabFor finds the open file tab on the same Side only", () => {
-    const cwd = () => "/p";
-    const wsl = fileRef(standaloneOwner("wsl:Ubuntu"), "/p/a.ts");
-    const local = fileRef(standaloneOwner("local"), "/p/a.ts");
-    expect(identityOf(local, cwd)).toBe(editorKey("local", "/p/a.ts"));
-    expect(identityOf(wsl, cwd)).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
-    // The same absolute path on another Side is a different editor tab.
-    expect(identityOf(wsl, cwd)).not.toBe(identityOf(local, cwd));
-    expect(paneTabFor([wsl], "file", standaloneOwner("wsl:Ubuntu"), cwd, "/p/a.ts")).toBe(wsl);
-    expect(paneTabFor([wsl], "file", standaloneOwner("wsl:Ubuntu"), cwd, "/p/b.ts")).toBe(fileRef(standaloneOwner("wsl:Ubuntu"), "/p/b.ts"));
-    expect(paneTabFor([wsl], "file", standaloneOwner("local"), cwd, "/p/a.ts")).toBe(local);
   });
   it("editorKey normalizes the path and keeps the Side encoded; editorKeyParts reverses it", () => {
     expect(editorKey("local", "/p//a.ts")).toBe("file@local:/p/a.ts");
@@ -104,17 +86,6 @@ describe("GH-399 file refs", () => {
     expect(editorKeyParts("plan:0f8e7d6c-1234-4abc-8def-0123456789ab")).toBeUndefined();
     expect(editorKeyParts("file@%zz:/p/a.ts")).toBeUndefined();
   });
-  it("standalone file tabs keep their Side; Filesystem and HOME Terminal are one per Side", () => {
-    expect(identityOf("file:@wsl%3AUbuntu:/p/a.ts", () => "/p")).toBe(editorKey("wsl:Ubuntu", "/p/a.ts"));
-    expect(identityOf(filesystemRef("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
-    expect(identityOf(homeTerminalRef("wsl:Ubuntu"), () => undefined)).toBe(homeTerminalRef("wsl:Ubuntu"));
-    expect(sideOfRef(filesystemRef("wsl:Ubuntu"))).toBe("wsl:Ubuntu");
-    expect(sideOfRef(homeTerminalRef("local"))).toBe("local");
-    expect(isStandalone(filesystemRef("local"))).toBe(true);
-    expect(isStandalone(homeTerminalRef("local"))).toBe(true);
-    expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("local"), () => undefined)).toBe(filesystemRef("local"));
-    expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
-  });
 });
 
 describe("removed artifact refs (GH-400)", () => {
@@ -123,7 +94,6 @@ describe("removed artifact refs (GH-400)", () => {
       const ref = `artifact:${U}:${part}`;
       expect(parseRef(ref)).toBeUndefined();
       expect(isPaneRef(ref)).toBe(false);
-      expect(isStandalone(ref)).toBe(false);
       expect(legacyItemOwner(ref)).toBe(U);
       expect(ownerOf(ref)).toBe(U);
     }
@@ -167,11 +137,10 @@ describe("removed Databases standalone page", () => {
   it("databases is no longer a pane ref or standalone tab; the old id is recognized only for storage cleanup", () => {
     expect(parseRef("databases")).toBeUndefined();
     expect(isPaneRef("databases")).toBe(false);
-    expect(isStandalone("databases")).toBe(false);
     expect(kindOf("databases")).toBeUndefined();
-    expect(sideOfRef("databases")).toBeUndefined();
     expect(identityOf("databases", () => undefined)).toBe("databases");
     expect(isLegacyDatabasesRef("databases")).toBe(true);
     for (const id of ["/tools/databases", "filesystem:@local", "databases:x", "", undefined]) expect(isLegacyDatabasesRef(id), String(id)).toBe(false);
+    expect(isLegacyMachineRef("databases")).toBe(false);
   });
 });

@@ -16,7 +16,7 @@
 
 {#snippet lead()}
   {#if plain}
-    <TabIcon {s} cwd={t.cwd} kind={t.kind} path={t.path} />
+    <TabIcon {s} cwd={t.cwd} kind={t.kind} />
   {:else}
     {#if s === "running" || s === "needs_input"}<TabIcon {s} cwd={t.cwd} />{/if}
     <span class="relative inline-flex shrink-0">

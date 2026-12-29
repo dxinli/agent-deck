@@ -11,7 +11,6 @@ import { noteRefs } from "@web/git-refs.ts";
 import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, isRefreshablePane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
-import { kindOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { projectOf } from "@web/sessions.ts";
@@ -235,8 +234,6 @@ export function createPanels(app: App): PanelsSlice {
     return (a === "side" ? sideShown : bottomShown) && activeOf(a) === p;
   };
   const inSight = (p: PaneId) => shows(p) && !(bottomMax && lgOf() && areaOf(p) === "side");
-  /** The active main-area tab is a machine page still in the main area (Filesystem, HOME Terminal): no session, no dock. */
-  const machinePageActive = $derived(["filesystem", "home-terminal"].includes(kindOf(app.ws.activeId ?? "") ?? ""));
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
@@ -286,8 +283,7 @@ export function createPanels(app: App): PanelsSlice {
   );
   function openFileLink(path: string, line?: number) {
     const cwd = panelTarget?.cwd;
-    // A machine page has no Session folder: a bare name cannot be resolved with the host `fs.search`.
-    if (!cwd || machinePageActive) return popFile(path, line);
+    if (!cwd) return popFile(path, line);
     // A file link opens in the fixed Files pane editor.
     const open = (p: string) => openInFiles(p, line);
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
@@ -490,9 +486,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     get bottomShown() {
       return bottomShown;
-    },
-    get machinePageActive() {
-      return machinePageActive;
     },
     get sideEmpty() {
       return sideEmpty;

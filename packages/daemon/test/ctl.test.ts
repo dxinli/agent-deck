@@ -150,7 +150,7 @@ describe("client against a real daemon", () => {
     writeFileSync(file, "x");
     const canon = realpathSync(file);
     const f = await run(["open", file, "--print"]);
-    expect(f.out.trim()).toBe(`http://127.0.0.1:${port}/#open-file=${encodeURIComponent(canon)}`);
+    expect(f.out.trim()).toBe(`http://127.0.0.1:${port}/tools/filesystem?side=local&path=${encodeURIComponent(canon)}`);
     expect((await run(["open", "./a.ts", "--print"], { cwd: projectDir })).out.trim()).toBe(f.out.trim());
     const text = await run(["open", file]);
     expect(text.opened).toEqual([f.out.trim()]);

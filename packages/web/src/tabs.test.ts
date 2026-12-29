@@ -1,17 +1,16 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, closeTargets, stepNoWrap, loadStandaloneActive, saveStandaloneActive, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
     expect(staleTabs(["a", "gone", NEW_TAB, "b"], new Set(["a", "b"]))).toEqual(["gone"]);
     expect(staleTabs(["a", NEW_TAB], new Set(["a"]))).toEqual([]);
-    // GH-1112: a standalone file tab has no session, so it is never stale and never blocks tabs settling.
-    expect(staleTabs(["file:@local:/x/a.ts", "gone"], new Set())).toEqual(["gone"]);
-    expect(keysFinal(["file:@local:/x/a.ts"], true, () => false)).toBe(true);
-    // Removed Databases standalone tab is stale and settled.
-    expect(staleTabs(["databases", "gone"], new Set())).toEqual(["databases", "gone"]);
-    expect(keysFinal(["databases"], true, () => false)).toBe(true);
+    // Removed standalone file / machine pages / Databases tabs are stale and settled, never left in the strip.
+    for (const old of ["file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", "databases"]) {
+      expect(staleTabs([old, "gone"], new Set()), old).toEqual([old, "gone"]);
+      expect(keysFinal([old], true, () => false), old).toBe(true);
+    }
   });
 
   it("opening a session adds its tab at the end once; opening it again only focuses it", () => {
@@ -89,27 +88,18 @@ describe("tabs storage", () => {
     } as Storage;
   });
 
-  it("standalone refs never round-trip through the hash; standalone-active is stored locally", () => {
-    for (const id of ["file:@local:/x/a.ts", "filesystem:@wsl%3AUbuntu", "home-terminal:@local"]) {
-      expect(tabFromHash(tabHash(id))).toBeUndefined();
-      saveStandaloneActive(id);
-      expect(loadStandaloneActive()).toBe(id);
+  it("removed standalone file / machine page / Databases hashes do not round-trip and old active state is cleaned", () => {
+    for (const id of ["file:@local:/x/a.ts", "filesystem:@wsl%3AUbuntu", "home-terminal:@local", "databases"]) {
+      expect(tabFromHash(tabHash(id)), id).toBeUndefined();
     }
-    saveStandaloneActive(undefined);
-    expect(loadStandaloneActive()).toBeUndefined();
-    localStorage.setItem("agent-deck.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
-    expect(loadStandaloneActive()).toBeUndefined();
-  });
-
-  it("the removed Databases standalone tab, hash and standalone-active do not round-trip and are cleaned", () => {
-    expect(tabFromHash(tabHash("databases"))).toBeUndefined();
-    expect(tabFromHash("#databases")).toBeUndefined();
-    expect(tabFromHash("#%64atabases")).toBeUndefined();
-    saveStandaloneActive("databases");
-    expect(loadStandaloneActive()).toBeUndefined();
+    for (const hash of ["#databases", "#%64atabases", "#filesystem%3A%40local", "#home-terminal%3A%40local", "#" + encodeURIComponent("file:@local:/x/a.ts")]) {
+      expect(tabFromHash(hash), hash).toBeUndefined();
+    }
+    store.set("agent-deck.standalone-active", "file:@local:/x/a.ts");
+    clearLegacyTabKeys();
     expect(store.has("agent-deck.standalone-active")).toBe(false);
-    store.set("agent-deck.standalone-active", "databases");
-    expect(loadStandaloneActive()).toBeUndefined();
+    store.set("agent-deck.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
+    clearLegacyTabKeys();
     expect(store.has("agent-deck.standalone-active")).toBe(false);
   });
 
@@ -144,13 +134,26 @@ describe("tabs storage", () => {
     expect(loadTabs()).toEqual(["a"]);
   });
 
-  it("drops old main-area Pane tabs, removed session file / artifact tabs and the removed Databases tab but keeps other standalone pages", () => {
+  it("drops old main-area Pane tabs, removed session file / artifact tabs and removed standalone file / machine page / Databases tabs", () => {
     const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
     store.set(
       "agent-deck.tabs",
-      JSON.stringify([U, `plan:${U}`, `files:${U}`, `graph:${U}`, `terminal:${U}`, `addon:example:stats:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", "file:@local:/p/a.ts", "filesystem:@local"]),
+      JSON.stringify([
+        U,
+        `plan:${U}`,
+        `files:${U}`,
+        `graph:${U}`,
+        `terminal:${U}`,
+        `addon:example:stats:${U}`,
+        `file:${U}:/p/a.ts`,
+        `artifact:${U}:p1`,
+        "databases",
+        "file:@local:/p/a.ts",
+        "filesystem:@local",
+        "home-terminal:@wsl%3AUbuntu",
+      ]),
     );
-    expect(loadTabs()).toEqual([U, "file:@local:/p/a.ts", "filesystem:@local"]);
+    expect(loadTabs()).toEqual([U]);
   });
 });
 
@@ -213,12 +216,12 @@ describe("GH-395 pane tabs", () => {
   const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
   const V = "1a2b3c4d-1234-4abc-8def-0123456789ab";
   const ref = `plan:${U}`;
-  it("staleTabs drops removed session file refs while standalone file tabs stay", () => {
+  it("staleTabs reports removed session file refs and removed standalone refs as stale", () => {
     const file = `file:${U}:/p/a.ts`;
     const artifact = `artifact:${U}:p1`;
     expect(staleTabs([U, file, artifact], new Set([U]))).toEqual([file, artifact]);
     expect(staleTabs([file, NEW_TAB], new Set([V]))).toEqual([file]);
-    expect(staleTabs(["file:@local:/x/a.ts"], new Set())).toEqual([]);
+    expect(staleTabs(["file:@local:/x/a.ts"], new Set())).toEqual(["file:@local:/x/a.ts"]);
   });
   it("tabFromHash degrades legacy fixed pane and removed session file / artifact hashes to their owner Session", () => {
     expect(tabHash(ref)).toBe(`#plan%3A${U}`);
@@ -237,13 +240,8 @@ describe("GH-395 pane tabs", () => {
     expect(tabFromHash("#%E0%A4%A")).toBeUndefined();
     expect(tabFromHash(`#${U}`)).toBe(U);
   });
-  it("insertPaneTab appends a standalone file tab; fixed panel panes and removed item refs never open as tabs", () => {
-    const standalone = "file:@local:/x/a.ts";
-    expect(insertPaneTab(["x", U, "y"], standalone)).toEqual(["x", U, "y", standalone]);
-    expect(insertPaneTab(["x", "y", V], standalone)).toEqual(["x", "y", V, standalone]);
-    const open = ["x", U, standalone];
-    expect(insertPaneTab(open, standalone)).toBe(open);
-    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
+  it("insertPaneTab refuses removed standalone refs and fixed panel panes and item refs never open as tabs", () => {
+    for (const gone of [`file:${U}:/p/a.ts`, `artifact:${U}:p1`, "databases", "file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", `plan:${U}`, `files:${U}`, `terminal:${U}`, `addon:example:stats:${U}`]) {
       const tabs = ["x", U];
       expect(insertPaneTab(tabs, gone), gone).toBe(tabs);
     }

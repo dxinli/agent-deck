@@ -25,18 +25,18 @@ Feature: Session files open and edit in the Files pane (GH-399)
     Then there are no Files editor tabs
     And I capture "files-pane-closed"
 
-  Scenario: A file in no project opens in a standalone tab and stays after a reload
+  Scenario: A file in no project opens in the Filesystem Tool view and stays after a reload
     Given the viewport is 1440x900
     And the run has the file "projects/loose/a.ts" with the text "export const loose = 1;"
     And the app is open
     When I open the file by path "projects/loose/a.ts"
-    Then the file tab "a.ts" shows the text "export const loose = 1;"
-    And the file tab "a.ts" has no session tab and no session actions
-    And I capture "file-tab-standalone"
-    When I open the file by path "projects/loose/a.ts"
-    Then there is one file tab "a.ts"
+    Then the Filesystem Tool view shows the file "a.ts" with the text "export const loose = 1;"
+    And there is one Filesystem editor tab "a.ts"
+    And there is no top-level file tab
+    And I capture "filesystem-tool-file"
     When I reload the page
-    Then the file tab "a.ts" shows the text "export const loose = 1;"
-    And I capture "file-tab-standalone-reload"
+    Then the Filesystem Tool view shows the file "a.ts" with the text "export const loose = 1;"
+    And there is no top-level file tab
+    And I capture "filesystem-tool-file-reload"
     Given the viewport is 390x844
     Then the page is exactly 390px wide

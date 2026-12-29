@@ -5,9 +5,11 @@ import {
   TOOL_VIEWS,
   fallbackWorkspaceUrl,
   isLegacyDatabasesHash,
+  isLegacyMachineHash,
   isToolPath,
   isWorkspaceUrl,
   loadLastWorkspaceUrl,
+  parseToolQuery,
   routeFromPath,
   saveLastWorkspaceUrl,
   toolFromPath,
@@ -51,6 +53,12 @@ describe("Tool view pathname routes", () => {
     expect(toolFromPath("/")).toBeUndefined();
     expect(isToolPath("/")).toBe(false);
     expect(isToolPath("/visualize")).toBe(false);
+    // A full Tool view URL with query/hash also resolves to its route.
+    for (const tool of TOOL_VIEWS) {
+      expect(toolFromPath(`${toolPath(tool)}?side=local&path=%2Fx#a`), tool).toBe(tool);
+      expect(routeFromPath(`${toolPath(tool)}/?side=local`), tool).toEqual({ kind: "tool", tool });
+      expect(isToolPath(`${toolPath(tool)}?side=local`), tool).toBe(true);
+    }
   });
 
   it("unknown /tools/* paths are their own route so the app falls back to workspace", () => {
@@ -65,6 +73,15 @@ describe("Tool view pathname routes", () => {
     expect(toolUrl("databases")).toBe("/tools/databases");
     expect(toolUrl("filesystem", { side: "wsl:Ubuntu", path: "/home/u/a.ts" })).toBe("/tools/filesystem?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa.ts");
     expect(toolUrl("filesystem", { side: undefined, path: "" })).toBe("/tools/filesystem");
+  });
+
+  it("parses the Side and path query parameters of a Tool view URL, ignoring empty or unknown keys", () => {
+    expect(parseToolQuery("")).toEqual({});
+    expect(parseToolQuery("?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa%20b.ts")).toEqual({ side: "wsl:Ubuntu", path: "/home/u/a b.ts" });
+    expect(parseToolQuery("?path=%2Fx%2Fa.ts&side=local")).toEqual({ side: "local", path: "/x/a.ts" });
+    expect(parseToolQuery("?side=&path=&x=1")).toEqual({});
+    const url = toolUrl("filesystem", { side: "local", path: "/home/u/a b.ts" });
+    expect(parseToolQuery(url.slice(url.indexOf("?")))).toEqual({ side: "local", path: "/home/u/a b.ts" });
   });
 });
 
@@ -125,6 +142,23 @@ describe("Tool view history source", () => {
     });
     expect(loadLastWorkspaceUrl()).toBeUndefined();
     expect(() => saveLastWorkspaceUrl("/#a")).not.toThrow();
+  });
+});
+
+describe("legacy machine page and standalone file hashes", () => {
+  it("recognizes the removed Filesystem / HOME Terminal / file:@<side> hashes for cleanup", () => {
+    for (const hash of [
+      "#filesystem%3A%40local",
+      "#filesystem:@local",
+      "#home-terminal%3A%40wsl%253AUbuntu",
+      "#" + encodeURIComponent("file:@local:/home/u/a.ts"),
+      "#file:@wsl%3AUbuntu:/x/a b.ts",
+    ]) {
+      expect(isLegacyMachineHash(hash), hash).toBe(true);
+    }
+    for (const hash of ["", "#", "#new", "#databases", "#open-file=%2Fx", "#file%3A0f8e7d6c-1234-4abc-8def-0123456789ab%3A%2Fp%2Fa.ts", "#files", "#file:@", "#filesystem:@", "#home-terminal:"]) {
+      expect(isLegacyMachineHash(hash), hash).toBe(false);
+    }
   });
 });
 

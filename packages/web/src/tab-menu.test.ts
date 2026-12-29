@@ -81,29 +81,21 @@ it("a legacy pane tab menu has no move-to-panel or split items; it keeps close a
   expect(flat.find((e) => e.id === "goToSession")!.testId).toBe("tab-menu-goToSession");
 });
 
-it("only Session tabs get Split right / down; pane, Git graph, file and standalone page menus never do", () => {
-  for (const pane of [{ label: "Git graph" }, { label: "File", item: "file" as const }, { label: "File", item: "file" as const, standalone: true }]) {
+it("only Session tabs get Split right / down; legacy pane and Git graph menus never do", () => {
+  for (const pane of [{ label: "Git graph" }, { label: "Plan" }]) {
     const ids = tabMenuSections({ ...all, pane, split: { can: true } }).flat().map((e) => e.id);
     for (const gone of ["splitRight", "splitDown", "splitNote", "moveSide", "moveBottom"]) expect(ids, pane.label).not.toContain(gone);
   }
   expect(tabMenuSections({ ...all, session: false, split: { can: true } }).flat().map((e) => e.id)).not.toContain("splitRight");
 });
 
-it("GH-399 a file tab keeps Copy path (and Go to session when owned), with no Move to Files, Reveal in Files, dock or split entries", () => {
-  const owned = tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } });
-  expect(owned.map((s) => s.map((x) => x.id))).toEqual([
+it("legacy pane tabs have no file-specific, dock or split entries", () => {
+  const legacy = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
+  expect(legacy.map((s) => s.map((x) => x.id))).toEqual([
     ["moveLeft", "moveRight"],
     ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
-    ["copyPath"],
     ["goToSession"],
   ]);
-  const standalone = tabMenuSections({ ...all, pane: { label: "File", item: "file", standalone: true }, split: { can: true } });
-  expect(standalone.map((s) => s.map((x) => x.id))).toEqual([
-    ["moveLeft", "moveRight"],
-    ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
-    ["copyPath"],
-  ]);
-  const flat = owned.flat();
-  expect(flat.find((e) => e.id === "copyPath")!.label).toBe("Copy path");
-  for (const gone of ["moveToFiles", "moveToArtifacts", "copyRel", "revealInFiles", "moveSide", "moveBottom", "splitRight", "splitDown", "pin"]) expect(flat.map((e) => e.id)).not.toContain(gone);
+  const flat = legacy.flat();
+  for (const gone of ["copyPath", "moveToFiles", "moveToArtifacts", "copyRel", "revealInFiles", "moveSide", "moveBottom", "splitRight", "splitDown", "pin"]) expect(flat.map((e) => e.id)).not.toContain(gone);
 });

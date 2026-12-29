@@ -15,6 +15,6 @@ export type MachineFsPanelProps = {
   sideLabel?: string;
   /** Choosing another Side opens or focuses that Side's own page (ADR 0015, ticket 07). */
   onSelectSide?: (side: string) => void;
-  /** "Open in tab": a standalone `file:@<side>:<path>` tab; `readOnly` is true outside the Side's roots. */
-  onOpenTab?: (path: string, readOnly: boolean) => void;
+  /** A file to locate and open in the in-page editor once the Side loads (`agent-deck open <file>`, path dialog). */
+  openPath?: string;
 };

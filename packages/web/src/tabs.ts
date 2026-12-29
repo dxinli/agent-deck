@@ -1,7 +1,7 @@
 // Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { isFixedPaneRef, isLegacyDatabasesRef, isStandalone, legacyItemOwner, ownerOf, parseRef } from "./pane-ref.ts";
+import { isFixedPaneRef, isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner, ownerOf, parseRef } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -49,15 +49,15 @@ export function moveTab(tabs: string[], from: string, to: string) {
  * True when every tab's session is resolved, so auto-close may run (GH-196): needs the first session list (`listLoaded`)
  * and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a
  * dropped connection; there is no timeout, so such a tab would otherwise wait forever; it settles like a known one). The
- * new-session tab and standalone refs have no session and are always settled.
+ * new-session tab and removed standalone refs have no session and are always settled.
  */
 export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: string) => boolean, failed: ReadonlySet<string> = new Set()) {
-  return listLoaded && tabs.every((id) => id === NEW_TAB || isLegacyDatabasesRef(id) || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
+  return listLoaded && tabs.every((id) => id === NEW_TAB || isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
 }
 
-/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes and removed item tabs never open as tabs. */
+/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes / removed standalone and item tabs never open as tabs. */
 export function insertPaneTab(tabs: string[], ref: string) {
-  if (isFixedPaneRef(ref) || isLegacyDatabasesRef(ref) || legacyItemOwner(ref) || tabs.includes(ref)) return tabs;
+  if (isFixedPaneRef(ref) || isLegacyDatabasesRef(ref) || isLegacyMachineRef(ref) || legacyItemOwner(ref) || tabs.includes(ref)) return tabs;
   const at = tabs.indexOf(ownerOf(ref));
   if (at < 0) return [...tabs, ref];
   const next = [...tabs];
@@ -71,9 +71,9 @@ export function replaceTab(tabs: string[], old: string, id: string) {
   return tabs.includes(id) ? tabs.filter((t) => t !== old) : tabs.map((t, i) => (i === at ? id : t));
 }
 
-/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart; removed Session file / artifact refs are always stale. */
+/** Session tabs the daemon does not list, e.g. never prompted before a daemon restart; removed standalone and item refs are always stale. */
 export const staleTabs = (tabs: string[], known: Set<string>) =>
-  tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && (isLegacyDatabasesRef(id) || legacyItemOwner(id) !== undefined || !known.has(ownerOf(id))));
+  tabs.filter((id) => id !== NEW_TAB && (isLegacyDatabasesRef(id) || isLegacyMachineRef(id) || legacyItemOwner(id) !== undefined || !known.has(ownerOf(id))));
 
 /** Project avatar color (OpenCode project-avatar-v2 palette). */
 export const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"] as const;
@@ -111,16 +111,16 @@ const safeDecode = (s: string) => {
     return "";
   }
 };
-/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Legacy fixed panel pane and removed Session file / artifact hashes fall back to their owner Session. */
+/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Removed standalone/machine hashes open nothing; legacy pane and item hashes fall back to their owner Session. */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   const raw = safeDecode(hash.slice(1));
-  if (isLegacyDatabasesRef(raw)) return undefined;
+  if (isLegacyDatabasesRef(raw) || isLegacyMachineRef(raw)) return undefined;
   const legacy = legacyItemOwner(raw);
   if (legacy) return legacy;
   const ref = parseRef(raw);
   if (ref && isFixedPaneRef(raw)) return ref.owner || undefined;
-  return ref && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
+  return ref ? raw : SESSION_HASH.exec(hash)?.[1];
 };
 /** `#open-file=<path>` / `#open-folder=<path>` (`agent-deck open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
@@ -145,7 +145,7 @@ export function loadTabs(): string[] {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
     // Old main-area Pane tabs (built-in or addon pane) and removed Session file / artifact tabs are dropped: fixed panes live in
     // their panels and Session files open in the Files pane.
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t) && !isLegacyDatabasesRef(t) && !legacyItemOwner(t)))] : [];
+    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t) && !isLegacyDatabasesRef(t) && !isLegacyMachineRef(t) && !legacyItemOwner(t)))] : [];
   } catch {
     return [];
   }
@@ -159,33 +159,9 @@ export function saveTabs(tabs: string[]) {
   }
 }
 
-const STANDALONE_ACTIVE_KEY = "agent-deck.standalone-active";
+const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.standalone-active"];
 
-/** The active standalone page of this browser (never in the URL hash); undefined for a session, Focus or none. */
-export function loadStandaloneActive(): string | undefined {
-  try {
-    const v = localStorage.getItem(STANDALONE_ACTIVE_KEY);
-    if (v && isStandalone(v)) return v;
-    // Old / removed standalone refs (e.g. the Databases page) are dropped cleanly instead of showing a blank page.
-    if (v) localStorage.removeItem(STANDALONE_ACTIVE_KEY);
-    return undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function saveStandaloneActive(id: string | undefined) {
-  try {
-    if (id && isStandalone(id)) localStorage.setItem(STANDALONE_ACTIVE_KEY, id);
-    else localStorage.removeItem(STANDALONE_ACTIVE_KEY);
-  } catch {
-    // Storage blocked: the standalone page stays active for this page only.
-  }
-}
-
-const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree"];
-
-/** Drops the stored settings of removed tab features (pin, grouping, compact, collapsed); blocked storage is ignored. */
+/** Drops the stored settings of removed tab features (pin, grouping, compact, collapsed) and the removed standalone-active page state; blocked storage is ignored. */
 export function clearLegacyTabKeys() {
   for (const key of LEGACY_KEYS) {
     try {
@@ -193,11 +169,5 @@ export function clearLegacyTabKeys() {
     } catch {
       // Storage blocked: nothing to clean.
     }
-  }
-  // Databases is no longer a standalone tab: drop an old stored active ref even when the URL carries another hash.
-  try {
-    if (isLegacyDatabasesRef(localStorage.getItem(STANDALONE_ACTIVE_KEY) ?? undefined)) localStorage.removeItem(STANDALONE_ACTIVE_KEY);
-  } catch {
-    // Storage blocked: nothing to clean.
   }
 }

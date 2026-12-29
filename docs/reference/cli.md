@@ -58,7 +58,7 @@ Lifecycle 命令本身不创建 token、不做 Side 管理、浏览器打开或�
 
 ```text
 agent-deck status                           # daemon 是否在跑、版本、端口、会话计数
-agent-deck open [sessionId|path] [--print]  # 打开应用/某个会话/文件/把目录加成 Project；--print 打印链接
+agent-deck open [sessionId|path] [--print]  # 打开应用/某个会话/在 Filesystem Tool view 定位文件/把目录加成 Project；--print 打印链接
 agent-deck sessions [--project <dir>] [--state <state>]
 agent-deck projects
 agent-deck addon dev <path>                 # 本地 addon 开发模式

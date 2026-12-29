@@ -1,5 +1,5 @@
 // Reopen closed tab: the last closed session tabs with their place in the strip, kept per browser.
-import { isLegacyDatabasesRef, legacyItemOwner } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyItemOwner } from "./pane-ref.ts";
 const KEY = "agent-deck.closed-tabs";
 export const MAX_CLOSED = 10;
 
@@ -8,9 +8,9 @@ export type ClosedTab = { id: string; at: number };
 export function loadClosed(): ClosedTab[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    // Removed Session file / artifact tabs and the removed Databases tab are never reopened; old records drop silently.
+    // Removed Session file / artifact tabs, standalone machine pages/files and the removed Databases tab are never reopened; old records drop silently.
     return Array.isArray(v)
-      ? v.filter((t): t is ClosedTab => !!t && typeof t.id === "string" && Number.isInteger(t.at) && !isLegacyDatabasesRef(t.id) && !legacyItemOwner(t.id)).slice(-MAX_CLOSED)
+      ? v.filter((t): t is ClosedTab => !!t && typeof t.id === "string" && Number.isInteger(t.at) && !isLegacyDatabasesRef(t.id) && !isLegacyMachineRef(t.id) && !legacyItemOwner(t.id)).slice(-MAX_CLOSED)
       : [];
   } catch {
     return [];

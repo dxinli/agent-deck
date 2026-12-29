@@ -1,5 +1,6 @@
 // Top-level Tool view routes (ADR-0040): the app renders a whole-page Tool view for `/tools/<tool>`, else the workspace.
 // Plain TypeScript: pathname parsing, history source records and the last workspace URL fallback; no DOM except guarded localStorage.
+import { isLegacyMachineRef } from "./pane-ref.ts";
 export const TOOL_VIEWS = ["filesystem", "home-terminal", "databases"] as const;
 export type ToolView = (typeof TOOL_VIEWS)[number];
 
@@ -21,8 +22,18 @@ export function toolUrl(tool: ToolView, query?: Record<string, string | undefine
   return q ? `${base}?${q}` : base;
 }
 
+/** The Side and path query parameters of a Tool view URL (`?side=...&path=...`); absent or empty keys drop. */
+export type ToolQuery = { side?: string; path?: string };
+
+export function parseToolQuery(search: string): ToolQuery {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const side = params.get("side")?.trim();
+  const path = params.get("path");
+  return { ...(side ? { side } : {}), ...(path ? { path } : {}) };
+}
+
 const normPath = (pathname: string): string => {
-  const p = pathname.trim();
+  const p = pathname.trim().split(/[?#]/, 1)[0] || "/";
   const trimmed = p.length > 1 ? p.replace(/\/+$/, "") : p;
   return trimmed || "/";
 };
@@ -106,6 +117,16 @@ export function isLegacyDatabasesHash(hash: string): boolean {
   if (!hash || !hash.startsWith("#")) return false;
   try {
     return decodeURIComponent(hash.slice(1)) === "databases";
+  } catch {
+    return false;
+  }
+}
+
+/** The removed Filesystem / HOME Terminal pages and standalone `file:@<side>:<path>` tab hashes. */
+export function isLegacyMachineHash(hash: string): boolean {
+  if (!hash || !hash.startsWith("#")) return false;
+  try {
+    return isLegacyMachineRef(decodeURIComponent(hash.slice(1)));
   } catch {
     return false;
   }

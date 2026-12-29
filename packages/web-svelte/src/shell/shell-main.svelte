@@ -1,10 +1,8 @@
 <script lang="ts">
   // The `main` snippet (App.tsx 4497-4537): the session tabs, the pane tab bodies, the split hint and the split drop overlay.
-  import { isFixedPaneRef, isPaneRef } from "@web/pane-ref.ts";
   import { REFUSAL_TEXT } from "@web/split.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
-  import ShellPaneTabBody from "./shell-pane-tab-body.svelte";
   import ShellSessionTabs from "./shell-session-tabs.svelte";
 
   const app = useApp();
@@ -13,9 +11,6 @@
 </script>
 
 <ShellSessionTabs />
-{#each app.ws.tabs.filter((id) => isPaneRef(id) && !isFixedPaneRef(id)) as ref (ref)}
-  <ShellPaneTabBody {ref} />
-{/each}
 {#if app.split.splitCramped}
   <div class="order-first flex shrink-0 items-center gap-2 border-b px-3 py-1 text-muted-foreground text-xs" data-testid="split-hint" role="status">
     <span class="min-w-0 truncate">{t("app.main.splitHidden")}</span>
