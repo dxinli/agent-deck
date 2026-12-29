@@ -82,6 +82,10 @@ describe("tabs storage", () => {
   beforeEach(() => {
     store.clear();
     globalThis.localStorage = {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
@@ -103,14 +107,17 @@ describe("tabs storage", () => {
     expect(store.has("agent-deck.standalone-active")).toBe(false);
   });
 
-  it("old pin, grouping, compact and collapsed keys do not affect the stored tab order", () => {
+  it("old pin, grouping, compact and collapsed keys do not affect the stored tab order and are cleaned", () => {
     store.set("agent-deck.pinned-tabs", JSON.stringify(["a"]));
     store.set("agent-deck.tabGrouping", "worktree");
     store.set("agent-deck.tabCompact", "1");
     store.set("agent-deck.tab-groups-collapsed", JSON.stringify(["/a"]));
     store.set("agent-deck.tab-groups-collapsed.worktree", JSON.stringify(["/a/wt"]));
+    store.set("agent-deck.tab-groups-collapsed.project", JSON.stringify(["/a/other"]));
     saveTabs(["b", NEW_TAB, "a"]);
     expect(loadTabs()).toEqual(["b", NEW_TAB, "a"]);
+    clearLegacyTabKeys();
+    expect([...store.keys()].filter((k) => k.startsWith("agent-deck.tab-groups-collapsed"))).toEqual([]);
   });
 
   it("keeps the stored order across projects and new tabs append at the end", () => {

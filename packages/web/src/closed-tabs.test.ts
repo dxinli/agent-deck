@@ -40,7 +40,8 @@ it("GH-359 restoreMany puts entries back at their indexes in ascending order, sk
   expect(restoreMany([], ["a"], [{ id: "z", at: 40 }], () => true).tabs).toEqual(["a", "z"]);
 });
 
-it("drops removed Databases and standalone file / machine page records from the stored closed stack", () => {
+it("drops removed Databases, Pane, item and standalone records from the stored closed stack", () => {
+  const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
   const map = new Map<string, string>([
     [
       "agent-deck.closed-tabs",
@@ -51,7 +52,12 @@ it("drops removed Databases and standalone file / machine page records from the 
         { id: "filesystem:@local", at: 3 },
         { id: "home-terminal:@local", at: 4 },
         { id: "file:@local:/x/a.ts", at: 5 },
-        { id: "c", at: 6 },
+        { id: `plan:${U}`, at: 6 },
+        { id: `files:${U}`, at: 7 },
+        { id: `addon:example:stats:${U}`, at: 8 },
+        { id: `file:${U}:/x/a.ts`, at: 9 },
+        { id: `artifact:${U}:p1`, at: 10 },
+        { id: "c", at: 11 },
       ]),
     ],
   ]);
@@ -61,7 +67,7 @@ it("drops removed Databases and standalone file / machine page records from the 
     removeItem: () => {},
   });
   try {
-    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }, { id: "c", at: 6 }]);
+    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }, { id: "c", at: 11 }]);
   } finally {
     vi.unstubAllGlobals();
   }

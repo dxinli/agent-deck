@@ -120,7 +120,7 @@ describe("fixed panels", () => {
     expect(tabs).toEqual(["changes", "files", "graph", "plan", "tickets", "artifacts"]);
   });
 
-  it("honors an existing stored panel choice from the old toggle keys", async () => {
+  it("honors an existing stored panel choice from the old toggle keys and migrates the old Side panel key", async () => {
     page.unmount();
     localStorage.setItem("agent-deck.sidePanelHidden", "0");
     localStorage.setItem("agent-deck.terminalOpen", "1");
@@ -128,7 +128,18 @@ describe("fixed panels", () => {
     replies["terminal.attach"] = { buffer: "" };
     await mount();
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem("agent-deck.sidePanelHidden")).toBeNull();
+    expect(localStorage.getItem("agent-deck.sidePanelOpen")).toBe("1");
     await vi.waitFor(() => expect(bottomPanel()).not.toBeNull());
+  });
+
+  it("migrates an old hidden Side panel key to the collapsed default and removes it", async () => {
+    page.unmount();
+    localStorage.setItem("agent-deck.sidePanelHidden", "1");
+    await mount();
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(localStorage.getItem("agent-deck.sidePanelHidden")).toBeNull();
+    expect(localStorage.getItem("agent-deck.sidePanelOpen")).toBeNull();
   });
 
   it("the Bottom panel opens from the terminal entry, maximizes / restores, hides, and remembers being open", async () => {

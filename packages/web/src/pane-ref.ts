@@ -17,6 +17,8 @@ const LEGACY_FILE_REF = /^file:([0-9a-f-]{36}):([\s\S]+)$/;
 const LEGACY_ARTIFACT_REF = /^artifact:([0-9a-f-]{36}):([\s\S]+)$/;
 // Removed standalone machine pages and file tabs (ADR-0040): `filesystem:@<side>`, `home-terminal:@<side>` and `file:@<side>:<path>`.
 const LEGACY_MACHINE_REF = /^(?:file:@[^:]+:[\s\S]+|(?:filesystem|home-terminal):@[^\s]+)$/;
+// Removed main-area fixed pane / addon pane tabs: `plan:<uuid>`, `files:<uuid>`, `addon:<name>:<view>:<uuid>`, ...
+const LEGACY_PANE_REF = /^(?:plan|tickets|files|graph|terminal|artifacts|addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*):([0-9a-f-]{36})$/;
 /** The removed standalone Databases tab id (ADR-0040): cleaned from old tab / active storage, never a tab again. */
 export const LEGACY_DATABASES_REF = "databases";
 export const isLegacyDatabasesRef = (id: string | undefined): boolean => id === LEGACY_DATABASES_REF;
@@ -26,6 +28,13 @@ export const isLegacyMachineRef = (id: string | undefined): boolean => typeof id
 /** The owner Session of a removed Session file or artifact tab id, else undefined. */
 export function legacyItemOwner(id: string | undefined): string | undefined {
   const m = id === undefined ? null : (LEGACY_FILE_REF.exec(id) ?? LEGACY_ARTIFACT_REF.exec(id));
+  return m ? m[1] : undefined;
+}
+
+/** The owner Session of any removed main-area pane / addon / Session file / artifact tab id, else undefined. */
+export function legacyTabOwner(id: string | undefined): string | undefined {
+  if (id === undefined) return undefined;
+  const m = LEGACY_FILE_REF.exec(id) ?? LEGACY_ARTIFACT_REF.exec(id) ?? LEGACY_PANE_REF.exec(id);
   return m ? m[1] : undefined;
 }
 

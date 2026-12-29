@@ -160,10 +160,20 @@ export function saveTabs(tabs: string[]) {
 }
 
 const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.standalone-active"];
+const LEGACY_PREFIXES = ["agent-deck.tab-groups-collapsed"];
 
 /** Drops the stored settings of removed tab features (pin, grouping, compact, collapsed) and the removed standalone-active page state; blocked storage is ignored. */
 export function clearLegacyTabKeys() {
-  for (const key of LEGACY_KEYS) {
+  const keys = new Set(LEGACY_KEYS);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && LEGACY_PREFIXES.some((p) => key.startsWith(p))) keys.add(key);
+    }
+  } catch {
+    // Storage blocked: only the known keys below are tried.
+  }
+  for (const key of keys) {
     try {
       localStorage.removeItem(key);
     } catch {
