@@ -1,7 +1,7 @@
 // Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
+import { isFixedPaneRef, isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -55,9 +55,9 @@ export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: strin
   return listLoaded && tabs.every((id) => id === NEW_TAB || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
 }
 
-/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open. */
+/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open, and fixed panel panes never open as tabs. */
 export function insertPaneTab(tabs: string[], ref: string) {
-  if (tabs.includes(ref)) return tabs;
+  if (isFixedPaneRef(ref) || tabs.includes(ref)) return tabs;
   const at = tabs.indexOf(ownerOf(ref));
   if (at < 0) return [...tabs, ref];
   const next = [...tabs];
@@ -110,11 +110,13 @@ const safeDecode = (s: string) => {
     return "";
   }
 };
-/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). */
+/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). Legacy fixed panel pane hashes fall back to their owner Session. */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   const raw = safeDecode(hash.slice(1));
-  return parseRef(raw) && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
+  const ref = parseRef(raw);
+  if (ref && isFixedPaneRef(raw)) return ref.owner || undefined;
+  return ref && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
 };
 /** `#open-file=<path>` / `#open-folder=<path>` (`agent-deck open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
@@ -137,7 +139,8 @@ const KEY = "agent-deck.tabs";
 export function loadTabs(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
+    // Old main-area Pane tabs (built-in or addon pane) are dropped: those panes live in their fixed panels now.
+    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isFixedPaneRef(t)))] : [];
   } catch {
     return [];
   }

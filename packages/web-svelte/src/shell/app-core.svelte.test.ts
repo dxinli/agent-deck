@@ -81,6 +81,13 @@ describe("connect and open", () => {
     expect(location.hash).toBe(`#${ID}`);
   });
 
+  it("an old main-area Pane hash opens its owner Session and renders no pane body", async () => {
+    await mountPage(`#files:${ID}`);
+    expect(tabIds(page.el)).toEqual([ID]);
+    expect(q('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
+    expect(q('[data-pane-tab-body^="files:"]')).toBeNull();
+  });
+
   it("Unauthorized: the pairing form replaces the main area and the tabs", async () => {
     await mountPage();
     setStatus("unauthorized");

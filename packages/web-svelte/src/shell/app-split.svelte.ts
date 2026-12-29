@@ -47,7 +47,7 @@ export function createSplit(app: App): SplitSlice {
   // A tab dragged onto the session area (GH-356): an edge splits there, the middle of a split shows the tab in it.
   const drop = splitDrop({
     enabled: () => app.ws.lg && splitContent(app.ws.store.get().active),
-    dragged: () => (app.docks.drag ? { pane: app.docks.drag } : app.docks.stripDrag && "docked" in app.docks.stripDrag ? app.docks.stripDrag : undefined),
+    dragged: () => (app.docks.stripDrag && "docked" in app.docks.stripDrag ? app.docks.stripDrag : undefined),
     refuse: (d, tg) => ("tab" in d ? dropRefusal(app.ws.store.get().split, splitOn, stripOf(app.ws.store.get()), app.ws.store.get().active, d.tab, tg.zone, tg.over) : app.docks.mainRefusal(d, tg.zone, tg.over)),
     onDrop: (d, tg) => {
       if (!("tab" in d)) return app.docks.runMain(mainDrop(d, tg.zone, app.docks.dropCtx, tg.over));
@@ -116,11 +116,10 @@ export function createSplit(app: App): SplitSlice {
   function joinSplits() {
     app.ws.store.dispatch({ type: "joinSplits" });
   }
-  /** After a split action: a pane tab's body, else the session's prompt box. */
+  /** After a split action: a file/standalone body, else the session's prompt box. */
   function focusSplitContent(tab: string) {
     const kind = isPaneRef(tab) ? kindOf(tab) : undefined;
-    if (kind === "terminal") app.term.focusTerminal(tab);
-    else if (kind === "file") app.paneTab.fileFocus = { ref: tab, seq: (app.paneTab.fileFocus?.seq ?? 0) + 1 };
+    if (kind === "file") app.paneTab.fileFocus = { ref: tab, seq: (app.paneTab.fileFocus?.seq ?? 0) + 1 };
     else if (kind) raf(() => void document.querySelector<HTMLElement>(`[data-pane-tab-body="${CSS.escape(tab)}"]`)?.focus());
     else app.ws.focusShownPrompt(tab);
   }

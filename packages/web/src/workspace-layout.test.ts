@@ -54,10 +54,28 @@ it("move reorders tabs freely in manual order", () => {
   expect(r.state.tabs).toEqual([B, C, A]);
 });
 
-it("openPane puts a pane tab next to its owner, else at the end, without project grouping", () => {
-  const ref = `plan:${A}`;
-  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref }).state.tabs).toEqual([B, A, ref, C]);
-  expect(run(ws({ tabs: [B] }), { type: "openPane", ref }).state.tabs).toEqual([B, ref]);
+it("openPane opens a file tab next to its owner, else at the end, and never opens a fixed panel pane as a tab", () => {
+  const file = `file:${A}:/p/a.ts`;
+  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref: file }).state.tabs).toEqual([B, A, file, C]);
+  expect(run(ws({ tabs: [B] }), { type: "openPane", ref: file }).state.tabs).toEqual([B, file]);
+  for (const ref of [`plan:${A}`, `files:${A}`, `graph:${A}`, `terminal:${A}`, `tickets:${A}`, `artifacts:${A}`, `addon:example:stats:${A}`]) {
+    const r = run(ws({ tabs: [B, A] }), { type: "openPane", ref });
+    expect(r.state.tabs, ref).toEqual([B, A]);
+    expect(r.state.active, ref).toBeUndefined();
+    expect(r.effects, ref).toEqual([]);
+  }
+});
+
+it("old pane-main hashes and opens degrade to the owner Session; stored fixed pane tabs are dropped on load", () => {
+  const fromHash = loadWorkspace(`#files:${A}`, true);
+  expect(fromHash.active).toBe(A);
+  expect(fromHash.tabs).toEqual([A]);
+  expect(loadWorkspace(`#plan:${A}`, true)).toMatchObject({ active: A, tabs: [A] });
+  expect(loadWorkspace(`#addon:example:stats:${A}`, true)).toMatchObject({ active: A, tabs: [A] });
+  const opened = run(ws({ tabs: [A] }), { type: "open", id: `files:${A}` });
+  expect(opened.state.active).toBe(A);
+  expect(opened.state.tabs).toEqual([A]);
+  expect(opened.effects.some((e) => e.type === "show" && e.id === `files:${A}`)).toBe(false);
 });
 
 it.each([
@@ -224,14 +242,16 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     expect(dropped.state.active).toBe(HT);
   });
 
-  it("removes old pin / grouping / compact / collapsed keys on load without touching tabs", () => {
+  it("removes old pin / grouping / compact / collapsed and layout keys on load; drops old pane tabs", () => {
     const store = new Map<string, string>([
-      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A])],
+      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A, `files:${A}`, `plan:${B}`, `addon:example:stats:${A}`])],
       ["agent-deck.pinned-tabs", JSON.stringify([A])],
       ["agent-deck.tabGrouping", "worktree"],
       ["agent-deck.tabCompact", "1"],
       ["agent-deck.tab-groups-collapsed", JSON.stringify(["/a"])],
       ["agent-deck.tab-groups-collapsed.worktree", JSON.stringify(["/a/wt"])],
+      ["agent-deck.layout", JSON.stringify({ side: "left", areas: { side: [], bottom: [], main: ["files", "terminal"] } })],
+      ["agent-deck.terminalDock", "side"],
     ]);
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -243,8 +263,8 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
       expect(s.tabs).toEqual([B, NEW_TAB, A]);
       expect(s.active).toBeUndefined();
       expect(Object.hasOwn(s, "pinned")).toBe(false);
-      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree"]) expect(store.has(k), k).toBe(false);
-      expect(store.get("agent-deck.tabs")).toBe(JSON.stringify([B, NEW_TAB, A]));
+      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.layout", "agent-deck.terminalDock"]) expect(store.has(k), k).toBe(false);
+      expect(JSON.parse(store.get("agent-deck.tabs")!)).toContain(`files:${A}`);
     } finally {
       vi.unstubAllGlobals();
     }

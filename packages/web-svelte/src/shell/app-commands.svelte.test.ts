@@ -50,6 +50,23 @@ describe("commands", () => {
     expect(document.querySelector('[data-testid="palette"]')!.textContent).not.toContain("Close tab group");
   });
 
+  it("the command palette has no reset-layout, flip-side or pane-move commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    for (const gone of ["layout.reset", "panel.flip", "files.move.side", "files.move.bottom", "files.move.main", "terminal.move.side", "terminal.move.bottom", "terminal.move.main"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    for (const gone of ["Reset layout", "Move side panel to", "Move files to", "Move terminal to"]) expect(text).not.toContain(gone);
+  });
+
+  it("showing a fixed panel pane from the keyboard opens its panel even when collapsed", async () => {
+    const toggle = () => document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!;
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
+  });
+
   it("the quick open button opens quick open", async () => {
     document.querySelector<HTMLElement>('[data-testid="quick-open-button"]')!.click();
     await settle();

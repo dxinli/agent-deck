@@ -1,8 +1,5 @@
 <script lang="ts">
-  // The terminal panels (App.tsx 3908-3973, 4805-4807): the dock's (one) and each terminal tab's, built the same way, each portaled into its host.
-  // GH-397: one position for the dock terminal and the tab it moved into (`hosts.terminal`), so a move never remounts it.
-  import { areaOf } from "@web/layout.ts";
-  import { ownerOf } from "@web/pane-ref.ts";
+  // The terminal panel (App.tsx 3908-3973, 4805-4807): Shell Terminal is fixed in the Bottom panel (narrow: the session pane).
   import { useApp } from "./app-context.ts";
   import { sticky } from "./runes.svelte.ts";
   import TerminalSection from "./shell-terminal-section.svelte";
@@ -25,57 +22,24 @@
       if (tm.termWanted.has(cwd)) tm.termWanted = new Set([...tm.termWanted].filter((c) => c !== cwd));
       tm.hasShells = { ...tm.hasShells, [cwd]: false };
       if (!app.ws.lg) return pn.setPane("session");
-      // The last terminal closed: the area hides, or shows its other pane.
-      const a = tm.termDock;
-      const rest = pn.areaPanes(a).filter((p) => p !== "terminal");
-      if (rest.length) pn.setPane(rest[0]!);
-      else pn.openArea(a, false);
+      // The last terminal closed: the bottom panel hides.
+      pn.openArea("bottom", false);
     },
     // Add to chat (GH-710): into the shown session's prompt box, like the file editor's.
     onSend: () => pn.setPane("session"),
     newTick: tm.terminalTick,
     shown: pn.shows("terminal"),
     focusReq: tm.termFocusReq,
-    quiet: tm.moving || tm.termMoveShow,
+    quiet: false,
   });
-  const tabProps = (ref: string): TermProps => {
-    const carry = ref === tm.carryRef;
-    return {
-      shown: ref === app.ws.activeId && (app.ws.lg || pn.pane === "session"),
-      quiet: tm.termLoud !== ref,
-      login: carry ? tm.loginAsk : undefined,
-      onLoginStarted: () => (tm.loginAsk = undefined),
-      run: ref === app.ws.activeId ? tm.runAsk : undefined,
-      onRunStarted: () => (tm.runAsk = undefined),
-      ensure: tm.termSpawn === ref,
-      onEnsured: () => (tm.termSpawn = undefined),
-      newTick: carry ? tm.terminalTick : (tm.termReq[ref]?.add ?? 0),
-      focusReq: carry ? tm.termFocusReq : (tm.termReq[ref]?.focus ?? 0),
-      onEmpty: () => void app.ws.close(ref),
-      onSend: () => app.ws.open(ownerOf(ref)),
-    };
-  };
-  // The one instance of the dock host: the carried tab's terminal (home = main), else the dock's.
   const primary = $derived.by(() => {
-    if (tm.termHome === "main") {
-      const ref = tm.carryRef;
-      const cwd = ref ? app.ws.cwdOfOwner(ownerOf(ref)) : undefined;
-      return ref && cwd ? { cwd, p: tabProps(ref), dock: "main" } : undefined;
-    }
     const tgt = pn.panelTarget;
-    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? areaOf(pn.layout, "terminal") : "side") } : undefined;
+    return tm.termMounted && tgt ? { cwd: tgt.cwd, p: dockProps(tgt.cwd), dock: String(app.ws.lg ? "bottom" : "side") } : undefined;
   });
   const lastPrimary = sticky(() => primary);
-  const others = $derived(tm.termTabs.filter((r) => r !== tm.carryRef));
 </script>
 
 {#if primary && client}
   <!-- The props are read while the block leaves, after `primary` went undefined: they read the last one. -->
   <TerminalSection host={pn.hosts.terminal} {client} status={app.conn.status} connectionEpoch={app.conn.connectionEpoch} cwd={lastPrimary.current!.cwd} p={lastPrimary.current!.p} dock={lastPrimary.current!.dock} />
 {/if}
-{#each others as r (r)}
-  {@const cwd = app.ws.cwdOfOwner(ownerOf(r))}
-  {#if cwd && client}
-    <TerminalSection host={app.term.hostOf(r)} {client} status={app.conn.status} connectionEpoch={app.conn.connectionEpoch} {cwd} p={tabProps(r)} dock="main" />
-  {/if}
-{/each}

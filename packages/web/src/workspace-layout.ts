@@ -3,8 +3,8 @@
 // App dispatches intents and performs the effects; the URL hash and the React state are adapters on top.
 import { type ClosedTab, loadClosed, popClosed, pushClosed, restoreClosed, restoreMany, saveClosed } from "./closed-tabs.ts";
 import { type Docked, dock, dockedIn, loadDocked, neighbourAfterDock, saveDocked, stripTabs, subscribeDocked, undock } from "./docked-sessions.ts";
-import type { DockArea } from "./layout.ts";
-import { isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
+import { clearLegacyLayoutKeys, type DockArea } from "./layout.ts";
+import { isFixedPaneRef, isPaneRef, isStandalone, ownerOf } from "./pane-ref.ts";
 import { type Split, type SplitDir, followSplit, isSession, loadSplit, nextAfterClose, placeIn, saveSplit, splitTo, switchRuns } from "./split.ts";
 import { NEW_TAB, clearLegacyTabKeys, closeMany, closeTab, insertPaneTab, loadStandaloneActive, loadTabs, moveTab, openTab, replaceTab, runFromHash, runHash, saveStandaloneActive, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
@@ -169,6 +169,7 @@ function focusSplit(d: Draft, id: string, fromUrl: boolean) {
 
 /** Opens or focuses a tab; `undefined` shows no tab. `tabs0`: the tabs before the step, which decide whether the tab is new. */
 function open(d: Draft, id: string | undefined, fromUrl = false) {
+  if (id && isFixedPaneRef(id)) id = ownerOf(id);
   if (id && d.s.wide && d.s.docked[id]) return selectDocked(d, id);
   const sp = d.s.split;
   if (id && sp && splitOn(d) && id !== d.s.active && sp.ids.includes(id)) return focusSplit(d, id, fromUrl);
@@ -226,6 +227,8 @@ function apply(d: Draft, i: WorkspaceIntent) {
       s.run = i.run;
       return;
     case "openPane":
+      // Built-in and addon panes live in their fixed panels: never open one as a main-area tab.
+      if (isFixedPaneRef(i.ref)) return;
       setTabs(d, insertPaneTab(s.tabs, i.ref));
       return open(d, i.ref);
     case "created":
@@ -452,6 +455,7 @@ export const persistToStorage: Persist = (prev, next) => {
 /** Initial state: the stored slices and the URL hash (`#<session>/agent/<run>`). */
 export function loadWorkspace(hash: string, wide: boolean): WorkspaceState {
   clearLegacyTabKeys();
+  clearLegacyLayoutKeys();
   const fromHash = tabFromHash(hash);
   const active = fromHash ?? (hash ? undefined : loadStandaloneActive());
   const stored = loadTabs();

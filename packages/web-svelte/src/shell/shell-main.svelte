@@ -1,6 +1,6 @@
 <script lang="ts">
   // The `main` snippet (App.tsx 4497-4537): the session tabs, the pane tab bodies, the split hint and the split drop overlay.
-  import { isPaneRef } from "@web/pane-ref.ts";
+  import { isFixedPaneRef, isPaneRef } from "@web/pane-ref.ts";
   import { REFUSAL_TEXT } from "@web/split.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
@@ -13,7 +13,7 @@
 </script>
 
 <ShellSessionTabs />
-{#each app.ws.tabs.filter(isPaneRef) as ref (ref)}
+{#each app.ws.tabs.filter((id) => isPaneRef(id) && !isFixedPaneRef(id)) as ref (ref)}
   <ShellPaneTabBody {ref} />
 {/each}
 {#if app.split.splitCramped}

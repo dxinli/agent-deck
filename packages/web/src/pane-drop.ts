@@ -1,31 +1,24 @@
-// What a drag of a pane or session tab does on each drop target (GH-402). Pure: every result maps to an existing menu command, App only executes it.
-import { type DockArea, type Layout, type PaneId, areaOf, canMain, isPaneId } from "./layout.ts";
+// What a drag of a session tab or a docked session tab does on each drop target (GH-402). Panes have fixed panels and cannot be dragged.
+import { type DockArea } from "./layout.ts";
 import { kindOf } from "./pane-ref.ts";
-import { type DropZone, type SplitDir, type SplitRefusal, isSession } from "./split.ts";
+import { type DropZone, type SplitDir, isSession } from "./split.ts";
 
-/** A dock tab (`pane`), a strip tab (`tab`: pane ref, file, artifact, session) or a docked session tab (`docked`). */
-export type Drag = { pane: PaneId } | { tab: string } | { docked: string };
-/** `docked`: session id → its dock area. `canOpen`: the pane has a tab to show once it is in the main area (an owner session, a plan...); default true. */
-export type DropCtx = { layout: Layout; docked: Readonly<Record<string, DockArea>>; canOpen?: (p: PaneId) => boolean };
+/** A strip tab (`tab`: file, artifact or session) or a docked session tab (`docked`). */
+export type Drag = { tab: string } | { docked: string };
+/** `docked`: session id → its dock area. */
+export type DropCtx = { docked: Readonly<Record<string, DockArea>> };
 
-export type DockDrop = { do: "movePane"; p: PaneId; before?: PaneId } | { do: "toFiles"; ref: string } | { do: "toArtifacts"; ref: string } | { do: "dock"; id: string };
+export type DockDrop = { do: "toFiles"; ref: string } | { do: "toArtifacts"; ref: string } | { do: "dock"; id: string };
 export type MainDrop =
-  | { do: "move"; p: PaneId; /** Index of the split the tab shows in. */ over?: number }
-  | { do: "moveSplit"; p: PaneId; dir: SplitDir; before: boolean }
   | { do: "undock"; id: string; over?: number }
-  | { do: "undockSplit"; id: string; dir: SplitDir; before: boolean }
-  | { refused: SplitRefusal };
+  | { do: "undockSplit"; id: string; dir: SplitDir; before: boolean };
 
-const isPane = (k: string | undefined): k is PaneId => isPaneId(k);
-
-/** Drop on a dock area, its drop strip or one of its pane tabs (`before`); undefined: refused. */
-export function dockDrop(d: Drag, area: DockArea, ctx: DropCtx, before?: PaneId): DockDrop | undefined {
-  if ("pane" in d) return { do: "movePane", p: d.pane, before };
+/** Drop on a dock area, its drop strip or one of its pane tabs; undefined: refused. Panes never move between panels. */
+export function dockDrop(d: Drag, area: DockArea, ctx: DropCtx): DockDrop | undefined {
   if ("docked" in d) return ctx.docked[d.docked] === area ? undefined : { do: "dock", id: d.docked };
   const k = kindOf(d.tab);
-  if (k === "file") return areaOf(ctx.layout, "files") === area ? { do: "toFiles", ref: d.tab } : undefined;
-  if (k === "artifact") return areaOf(ctx.layout, "artifacts") === area ? { do: "toArtifacts", ref: d.tab } : undefined;
-  if (isPane(k)) return { do: "movePane", p: k, before };
+  if (k === "file") return area === "side" ? { do: "toFiles", ref: d.tab } : undefined;
+  if (k === "artifact") return area === "side" ? { do: "toArtifacts", ref: d.tab } : undefined;
   return isSession(d.tab) && !ctx.docked[d.tab] ? { do: "dock", id: d.tab } : undefined;
 }
 
@@ -36,9 +29,5 @@ export function mainDrop(d: Drag, zone: DropZone | "strip", ctx: DropCtx, over =
   const dir: SplitDir = zone === "left" || zone === "right" ? "row" : "col";
   const before = zone === "left" || zone === "top";
   const at = zone === "center" && over >= 0 ? { over } : {};
-  if ("docked" in d) return edge ? { do: "undockSplit", id: d.docked, dir, before } : { do: "undock", id: d.docked, ...at };
-  if (!canMain(d.pane)) return { refused: "changes" };
-  if (!edge) return { do: "move", p: d.pane, ...(d.pane === "graph" ? {} : at) };
-  if (d.pane === "graph") return { refused: "whole" };
-  return ctx.canOpen && !ctx.canOpen(d.pane) ? { do: "move", p: d.pane } : { do: "moveSplit", p: d.pane, dir, before };
+  return edge ? { do: "undockSplit", id: d.docked, dir, before } : { do: "undock", id: d.docked, ...at };
 }

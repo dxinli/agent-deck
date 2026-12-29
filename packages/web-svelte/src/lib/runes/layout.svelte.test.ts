@@ -1,11 +1,12 @@
 // @module-tag user-visible
-// The runes of layout.svelte.ts (React: useLayout and useMinWidth of layout-react.ts); the layout logic itself is tested in packages/web/src/layout.test.ts.
+// The runes of layout.svelte.ts (React: useMinWidth of layout-react.ts); the fixed pane layout is tested in packages/web/src/layout.test.ts.
 import { flushSync } from "svelte";
-import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_LAYOUT, areaOf, loadLayout, movePane, resetLayout, saveLayout } from "@web/layout.ts";
-import { layout, minWidth } from "./layout.svelte.ts";
+import { afterEach, expect, it } from "vitest";
+import { minWidth } from "./layout.svelte.ts";
 
-afterEach(() => (vi.restoreAllMocks(), resetLayout(), localStorage.clear()));
+afterEach(() => {
+  localStorage.clear();
+});
 
 /** Runs `read` in an effect, as a component's template would, and collects what it returns on every run. */
 function observe<T>(read: () => T) {
@@ -16,20 +17,6 @@ function observe<T>(read: () => T) {
   flushSync();
   return { seen, stop };
 }
-
-it("layout re-renders on save and on another tab's storage event", () => {
-  const l = layout();
-  const { seen, stop } = observe(() => `${areaOf(l.current, "terminal")} ${l.current.side}`);
-  expect(seen.at(-1)).toBe("bottom right");
-  saveLayout(movePane(loadLayout(), "terminal", "side"));
-  flushSync();
-  expect(seen.at(-1)).toBe("side right");
-  localStorage.setItem("agent-deck.layout", JSON.stringify({ ...DEFAULT_LAYOUT, side: "left" }));
-  window.dispatchEvent(new StorageEvent("storage", { key: "agent-deck.layout" }));
-  flushSync();
-  expect(seen.at(-1)).toBe("bottom left");
-  stop();
-});
 
 it("minWidth follows matchMedia change events", () => {
   let wide = true;

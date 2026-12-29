@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The drop strip of an empty or hidden dock while a pane tab or session tab is dragged (App.tsx 4012-4016, 4805-4807).
+  // The drop strip of an empty or hidden dock while a strip or docked session tab is dragged (App.tsx 4012-4016, 4805-4807).
   import type { DockArea } from "@web/layout.ts";
   import DropStrip from "@/chrome/dock-area-drop-strip.svelte";
   import { useApp } from "./app-context.ts";
@@ -11,5 +11,5 @@
 </script>
 
 {#if shown}
-  <DropStrip {area} over={d.dropAt?.area === area} onOver={() => (d.dropAt = { area })} onLeave={() => (d.dropAt = undefined)} onDrop={d.dropPane(area)} accepts={d.takes(area)} onDropTab={() => d.dropTab(area)} />
+  <DropStrip {area} over={d.dropAt?.area === area} onOver={() => (d.dropAt = { area })} onLeave={() => (d.dropAt = undefined)} accepts={d.takes(area)} onDropTab={() => d.dropTab(area)} />
 {/if}

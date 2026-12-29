@@ -4,7 +4,6 @@
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
-  import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
@@ -80,6 +79,6 @@
     testId="panel-toggle"
     command="panel.toggle"
   >
-    {#if pn.layout.side === "left"}<PanelLeftIcon />{:else}<PanelRightIcon />{/if}
+    <PanelRightIcon />
   </IconButton>
 {/if}

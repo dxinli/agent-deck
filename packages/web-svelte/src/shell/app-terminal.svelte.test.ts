@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// The terminal dock of the whole shell with a fake daemon (port of packages/web/src/app.test.tsx 681-720, reduced). Not run by the slice author.
+// The fixed terminal bottom panel of the whole shell with a fake daemon.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
@@ -57,6 +57,10 @@ afterEach(() => {
 });
 
 const q = (id: string) => page.el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const openSide = async () => {
+  if (q("panel-toggle")!.getAttribute("aria-expanded") !== "true") q("panel-toggle")!.click();
+  await settle();
+};
 
 describe("terminal dock", () => {
   it("a reconnect that keeps the status at connected still re-reads the folder's shells", { tags: ["regression"] }, async () => {
@@ -69,6 +73,7 @@ describe("terminal dock", () => {
   });
 
   it("the side panel terminal text entry opens the bottom terminal and hides it again, pressed while shown", async () => {
+    await openSide();
     expect(q("terminal-toggle")).toBeNull();
     expect(q("terminal-toggle-titlebar")).toBeNull();
     const b = () => q("terminal-tab")!;
@@ -84,29 +89,30 @@ describe("terminal dock", () => {
     expect(q("terminal-panel")).toBeNull();
   });
 
-  it("a terminal that lives in the side panel is a real tab, with no duplicate terminal text entry", async () => {
+  it("ignores old layout settings that put the terminal in the side panel: it stays in the bottom panel", async () => {
     page.unmount();
     page = undefined as never;
     const layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "tickets", "artifacts", "terminal"], bottom: [], main: [] } };
     localStorage.setItem("agent-deck.layout", JSON.stringify(layout));
     page = renderApp();
     await settle();
-    expect(q("terminal-tab")).toBeNull();
-    const tab = q("pane-terminal")!;
+    await openSide();
+    expect(q("side-panel")!.querySelector('[data-testid="pane-terminal"]')).toBeNull();
+    const tab = q("terminal-tab")!;
     expect(tab).not.toBeNull();
     tab.click();
     await settle();
-    expect(q("terminal-panel")?.dataset.dock).toBe("side");
-    // The terminal tab has nothing to refresh: the side refresh button is disabled with its reason.
-    const r = q("dock-refresh-side")!;
+    expect(q("terminal-panel")?.dataset.dock).toBe("bottom");
+    const r = q("dock-refresh-bottom")!;
     expect(r.getAttribute("aria-disabled")).toBe("true");
     expect(r.getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
   });
 
-  it("the side refresh button refreshes the active Files pane; the terminal's is disabled with a reason", async () => {
+  it("the side refresh button refreshes the active Files pane; the bottom refresh is disabled with the terminal reason", async () => {
     replies["fs.list"] = { entries: [] };
     await import("@/files/files-panel.svelte");
     await settle();
+    await openSide();
     const fsLists = () => sent.filter((m) => m.type === "fs.list" && m.path === "/p/demo").length;
     await vi.waitFor(() => expect(q("file-tree")).not.toBeNull());
     const before = fsLists();

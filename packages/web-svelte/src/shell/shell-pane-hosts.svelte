@@ -3,7 +3,7 @@
   // The top element of each content moves into its host (`portal`); Changes and Graph have no wrapper of their own, so they get a `contents` one (DOM deviation, design 4).
   import { addonViewOf, enabledAddons } from "@web/addons.ts";
   import { gapReason } from "@web/cli-capabilities.ts";
-  import { areaOf, paneLabel, type PaneId } from "@web/layout.ts";
+
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
   import { NEW_TAB } from "@web/tabs.ts";
@@ -22,15 +22,13 @@
   // GH-54: commit message generation is Claude-only; gate it by the shown Session's capability flags.
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
-  const paneLabelOf = (p: PaneId) => paneLabel(p);
   const onSend = () => pn.setPane("session");
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
 </script>
 
 {#if tgt && client}
   <!-- Files -->
-  {#if areaOf(pn.layout, "files") !== "main"}
-    <div class={pn.shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.files)}>
+  <div class={pn.shows("files") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.files)}>
       {#await import("@/files/files-panel.svelte")}
         <PaneFallback />
       {:then m}
@@ -69,8 +67,7 @@
           sync={false}
         />
       {/await}
-    </div>
-  {/if}
+  </div>
 
   <!-- Changes: keyed by the session (React `key`); the new-session tab has its own panel. -->
   <div class="contents" {@attach portal(() => pn.hosts.changes)}>
@@ -136,7 +133,7 @@
 
   <!-- Graph -->
   <div class="contents" {@attach portal(() => pn.hosts.graph)}>
-    {#if pn.isGit && areaOf(pn.layout, "graph") !== "main" && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
+    {#if pn.isGit && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
       {#await import("@/git/git-graph-panel-graph-pane.svelte")}
         <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
       {:then m}
@@ -147,45 +144,39 @@
   </div>
 
   <!-- Spec -->
-  {#if areaOf(pn.layout, "plan") !== "main"}
-    <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
+  <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
       {#await import("@/work/spec-panel.svelte")}
         <PaneFallback />
       {:then m}
         {@const SpecPanel = m.default}
         <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} refresh={pn.refreshSeq("plan")} />
       {/await}
-    </div>
-  {/if}
+  </div>
 
   <!-- Tickets -->
-  {#if areaOf(pn.layout, "tickets") !== "main"}
-    <div class={pn.shows("tickets") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.tickets)}>
+  <div class={pn.shows("tickets") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.tickets)}>
       {#await import("@/work/tickets-panel.svelte")}
         <PaneFallback />
       {:then m}
         {@const TicketsPanel = m.default}
         <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} refresh={pn.refreshSeq("tickets")} />
       {/await}
-    </div>
-  {/if}
+  </div>
 
   <!-- Artifacts -->
-  {#if areaOf(pn.layout, "artifacts") !== "main"}
-    <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
+  <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
       {#await import("@/work/artifacts-panel.svelte")}
         <PaneFallback />
       {:then m}
         {@const ArtifactsPanel = m.default}
         <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} refresh={pn.refreshSeq("artifacts")} />
       {/await}
-    </div>
-  {/if}
+  </div>
 
   <!-- Addon panes -->
   {#each pn.addonPanes as id (id)}
     {@const v = addonViewOf(enabledAddons(app.addons.addons.addons), id)}
-    {#if v && sid && areaOf(pn.layout, id) !== "main"}
+    {#if v && sid}
       <div class={pn.shows(id) ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts[id])}>
         {#key `${id}:${sid}`}
           <AddonFrame addon={v.addon} entry={v.view.entry} role="pane" view={v.view.id} sessionId={sid} />

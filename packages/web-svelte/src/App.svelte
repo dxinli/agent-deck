@@ -8,7 +8,6 @@
   import { CARD, SIDEBAR_DEFAULT_WIDTH } from "@web/app-layout.ts";
   import Menu from "@lucide/svelte/icons/menu";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
-  import { layout, minWidth } from "@/lib/runes/layout.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import ConnectionBadge from "./shell/connection-badge.svelte";
   import PanelResizer from "./shell/panel-resizer.svelte";
@@ -166,15 +165,11 @@
     toasts,
   }: Props = $props();
 
-  const lay = layout();
-  const lg = minWidth(() => 1024);
-  const side = $derived(lay.current.side);
-  const left = $derived(side === "left" && lg.current);
 </script>
 
 {#snippet resizer()}
   {#if panelHost && sideShown}
-    <PanelResizer width={panelWidth} onResize={onPanelWidth} {side} />
+    <PanelResizer width={panelWidth} onResize={onPanelWidth} />
   {/if}
 {/snippet}
 
@@ -250,11 +245,6 @@
             {:else if loadingMain}
               <div class="h-7 shrink-0 lg:hidden" aria-hidden="true"></div>
             {/if}
-            {#if left}
-              {@render sideDropStrip?.()}
-              {@render sideCol()}
-              {@render resizer()}
-            {/if}
             <!-- Every visited session tab stays mounted (hidden), so it keeps its scroll position and draft prompt. -->
             <div
               bind:this={areaEl}
@@ -276,11 +266,9 @@
                 <div class="m-auto text-muted-foreground">{t("app.main.openOrCreate")}</div>
               </div>
             {/if}
-            {#if !left}
-              {@render resizer()}
-              {@render sideCol()}
-              {@render sideDropStrip?.()}
-            {/if}
+            {@render resizer()}
+            {@render sideCol()}
+            {@render sideDropStrip?.()}
           {/if}
         </main>
         {#if connection !== "unauthorized" && panelTarget && bottomShown}

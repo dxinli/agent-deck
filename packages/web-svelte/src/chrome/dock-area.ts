@@ -1,18 +1,9 @@
 // Pure exports of dock-area.tsx for the Svelte side: drag helpers, area drop listeners and the stable pane hosts.
 import type { Attachment } from "svelte/attachments";
-import { PANE_IDS, isPaneId, type PaneId } from "@web/layout.ts";
-import { PANE_DRAG_TYPE } from "@web/dock-drag.ts";
+import { PANE_IDS, type PaneId } from "@web/layout.ts";
 
-export { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@web/dock-drag.ts";
+export { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
 export type { DockedCommand, DockedSession, DragEv, DropAt } from "./dock-area.types.ts";
-
-/** Only drags that carry a pane (a session tab's drag has another type). */
-export const isPaneDrag = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes(PANE_DRAG_TYPE);
-/** The pane a drop carries, when it is one. */
-export const droppedPane = (e: { dataTransfer: DataTransfer | null }): PaneId | undefined => {
-  const p = e.dataTransfer?.getData(PANE_DRAG_TYPE);
-  return isPaneId(p) ? p : undefined;
-};
 
 export type DropHandlers = {
   over: (e: DragEvent) => void;

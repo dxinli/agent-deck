@@ -3,7 +3,7 @@
 import { act } from "@/lib/test-root.svelte.ts";
 import { flushSync } from "svelte";
 import { afterEach, expect, it, vi } from "vitest";
-import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@/chrome/dock-area.ts";
+import { DOCKED_DRAG_TYPE } from "@/chrome/dock-area.ts";
 import type { Drag } from "@web/pane-drop.ts";
 import { splitDrop } from "@/lib/runes/split-drop.svelte.ts";
 
@@ -36,27 +36,26 @@ const ev = (type: string, dt: Record<string, string>) => {
   return e;
 };
 
-it("GH-402 a dock tab drag over the area shows the overlay with the refusal; dragend clears it", () => {
-  const refuse = vi.fn((d: Drag) => ("pane" in d && d.pane === "changes" ? ("changes" as const) : undefined));
-  const { area, state } = mount({ enabled: () => true, onDrop: vi.fn(), refuse, dragged: () => ({ pane: "changes" }) });
-  act(() => void area.dispatchEvent(ev("dragover", { [PANE_DRAG_TYPE]: "" })));
-  expect(state()?.refused).toBe("changes");
+it("GH-402 a docked session drag over the area shows the overlay with the refusal; dragend clears it", () => {
+  const refuse = vi.fn((d: Drag) => ("docked" in d && d.docked === "s1" ? ("session" as const) : undefined));
+  const { area, state } = mount({ enabled: () => true, onDrop: vi.fn(), refuse, dragged: () => ({ docked: "s1" }) });
+  act(() => void area.dispatchEvent(ev("dragover", { [DOCKED_DRAG_TYPE]: "" })));
+  expect(state()?.refused).toBe("session");
   act(() => void window.dispatchEvent(new Event("dragend")));
   expect(state()).toBeUndefined();
 });
 
-it("GH-402 drop passes the dock or docked drag to onDrop unless refused", () => {
+it("GH-402 drop passes the docked drag to onDrop unless refused", () => {
   const onDrop = vi.fn();
   const { area } = mount({ enabled: () => true, onDrop, refuse: () => undefined });
-  act(() => void area.dispatchEvent(ev("drop", { [PANE_DRAG_TYPE]: "plan" })));
   act(() => void area.dispatchEvent(ev("drop", { [DOCKED_DRAG_TYPE]: "s1" })));
-  expect(onDrop.mock.calls.map((c) => c[0])).toEqual([{ pane: "plan" }, { docked: "s1" }]);
+  expect(onDrop.mock.calls.map((c) => c[0])).toEqual([{ docked: "s1" }]);
 });
 
 it("GH-402 a disabled area ignores the drag", () => {
   const onDrop = vi.fn();
   const { area } = mount({ enabled: () => false, onDrop });
-  act(() => void area.dispatchEvent(ev("drop", { [PANE_DRAG_TYPE]: "plan" })));
+  act(() => void area.dispatchEvent(ev("drop", { [DOCKED_DRAG_TYPE]: "s1" })));
   expect(onDrop).not.toHaveBeenCalled();
 });
 

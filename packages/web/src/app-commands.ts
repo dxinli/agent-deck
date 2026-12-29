@@ -1,7 +1,7 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
 import type { SessionListItem } from "@agent-deck/protocol";
 import { grp, type PaletteItem } from "./palette-types.ts";
-import { type Area, type DockArea } from "./layout.ts";
+import { type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
@@ -56,16 +56,12 @@ export type CommandContext = {
   toggleSidePanel: () => void;
   toggleFileTree: () => void;
   toggleTerminal: () => void;
-  /** Shows the pane (files, changes, git graph, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
+  /** Shows the fixed-panel pane (files, changes, git graph, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
   showPane: (pane: "files" | "changes" | "graph" | "plan" | "tickets" | "artifacts") => void;
   /** Reveals the Changes tab's commit box and focuses its message (`push`: opens the push dialog of HEAD's branch there). */
   commitBox: (what: "commit" | "push") => void;
-  /** Adds a terminal to the terminal panel (opens the panel or the terminal tab first). */
+  /** Adds a terminal to the terminal panel (opens the panel first). */
   newTerminal: () => void;
-  resetLayout: () => void;
-  /** Moves the side panel to the other side of the session view. */
-  flipSide: () => void;
-  side: "left" | "right";
   /** Reopens the tab closed last that still exists; false when there is none. */
   reopenTab: () => void;
   canReopen: boolean;
@@ -73,9 +69,6 @@ export type CommandContext = {
   openShortcuts: () => void;
   /** GH-399: the file the Files editor shows becomes a main-area tab. Absent unless a Files editor shows a file inside the owner's folder. */
   openFileTab?: () => void;
-  /** Where the Files, Git graph, terminal, Spec, Tickets and Artifacts panes live, and the move to another home; absent: no move rows. Changes never moves. */
-  homes?: Partial<Record<"files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", Area>>;
-  moveKind?: (p: "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", to: Area) => void;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
@@ -197,13 +190,10 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.revealFile && cmd("file.reveal", t("app.cmd.fileReveal"), c.revealFile),
     c.sendSelection && cmd("changes.sendSelection", t("app.cmd.changesSendSelection"), c.sendSelection),
     c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
-    ...(c.moveKind && c.homes ? (["files", "graph", "terminal", "plan", "tickets", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),
     c.toggleComputerAwake && cmd("computerAwake.toggle", t("app.cmd.computerAwakeToggle"), c.toggleComputerAwake),
     c.panels && cmd("terminal.new", t("app.cmd.terminalNew"), c.newTerminal),
-    cmd("layout.reset", t("app.cmd.layoutReset"), c.resetLayout),
-    c.panels && cmd("panel.flip", t(c.side === "left" ? "app.cmd.flipRight" : "app.cmd.flipLeft"), c.flipSide),
     // The extension's command menu section "Customize".
     // GH-54: Claude config dialogs are hidden for a CLI whose support table lacks them, with the reason in the row's description.
     c.openMcp && (c.configDialogsGap ? { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: c.configDialogsGap, disabled: true, run: c.openMcp } : { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp }),

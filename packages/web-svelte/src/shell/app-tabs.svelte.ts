@@ -15,7 +15,6 @@ import { NEW_TAB, keysFinal as tabKeysFinal, closeTargets, projectName } from "@
 import { loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, type Seen } from "@web/unread.ts";
 import { reopenable, stripOf } from "@web/workspace-layout.ts";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { PaneId } from "@web/layout.ts";
 import type { App, TabsSlice } from "./app-types.ts";
 import { stable, watch } from "./runes.svelte.ts";
 
@@ -329,9 +328,9 @@ export function createTabs(app: App): TabsSlice {
     } else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
     else if (c === "moveSide" || c === "moveBottom") {
-      // Standalone pages and item tabs live in the main area only (ADR 0015): no dock home.
-      if (isStandalone(id) || isItem(id)) return;
-      isPaneRef(id) ? app.docks.move(kindOf(id) as PaneId, c === "moveSide" ? "side" : "bottom") : app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
+      // Only Session tabs can be docked; item tabs and standalone pages live in the main area only.
+      if (isPaneRef(id) || isStandalone(id) || isItem(id)) return;
+      app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
     } else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
     else if (c === "revealInFiles") app.paneTab.revealInFiles(id);
     else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));

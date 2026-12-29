@@ -5,7 +5,6 @@ import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
 import { isImeKey } from "@web/ime.ts";
-import { flipSide, areaOf, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
@@ -183,7 +182,6 @@ export function createCmds(app: App): CmdsSlice {
     const paneRef = ws.paneRef;
     const activeId = ws.activeId;
     const lay = ws.lay;
-    const layout = pn.layout;
     const strip = ws.strip;
     const splitShown = split.splitShown;
     const sp = ws.split;
@@ -248,12 +246,10 @@ export function createCmds(app: App): CmdsSlice {
       },
       toggleTerminal: () => term.toggleTerminal(),
       showPane: (p) => {
-        if (areaOf(layout, p) === "main") return pn.reveal(p);
         if (pn.inSight(p)) return ws.focusShownPrompt();
         pn.reveal(p);
       },
       newTerminal: () => {
-        if (term.termHome === "main") return term.showTerminal(true);
         if (pn.inSight("terminal")) return void (term.terminalTick += 1);
         term.askTerminal();
         if (pn.shows("terminal")) term.termFocusReq += 1;
@@ -269,16 +265,11 @@ export function createCmds(app: App): CmdsSlice {
       rebase: gitAsk("graph", { kind: "branch", action: "rebase" }),
       annotate: activeFilesPath ? () => askPanel({ kind: "annotate", path: activeFilesPath }) : undefined,
       revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) && !openExternal.isRemote(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
-      resetLayout: () => docks.resetPanes(),
-      flipSide: () => saveLayout(flipSide(layout)),
-      side: layout.side,
       canReopen: !!tb.reopen,
       reopenTab: () => tb.reopenClosed(),
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      homes: { files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome, plan: areaOf(layout, "plan"), tickets: areaOf(layout, "tickets"), artifacts: areaOf(layout, "artifacts") },
-      moveKind: (p, to) => void docks.move(p, to),
       focusPrompt: (id?: string) => {
         const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;
         if (s) split.focusSplit(s);

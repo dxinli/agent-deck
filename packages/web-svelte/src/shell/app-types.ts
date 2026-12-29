@@ -10,7 +10,7 @@ import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cle
 import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
-import type { Area, DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
+import type { DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
 import type { parseRef } from "@web/pane-ref.ts";
 import type { Drag, DropCtx, MainDrop } from "@web/pane-drop.ts";
 import type { Split, SplitDir, SplitRefusal, DropZone } from "@web/split.ts";
@@ -170,7 +170,7 @@ export interface PanelsSlice {
   readonly panelView: SessionView | undefined; readonly panelCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
-  reloadRepos(): void; readonly graphCwd: string | undefined; resetPaneTabs(): void;
+  reloadRepos(): void; readonly graphCwd: string | undefined;
   /** The unified refresh: bumps the pane's signal; its panel re-reads like its old refresh button. */
   refresh(p: PaneId): void; refreshSeq(p: PaneId): number;
   /** Undefined when the pane supports refresh; else why the refresh button is disabled. */
@@ -193,12 +193,10 @@ export interface PaneTabSlice {
   fileFocus: { ref: string; seq: number } | undefined;
   showFiles(owner?: string): void; openFileTab(path: string, owner?: string): void; openByPath(path: string): Promise<void>;
   focusFileTab(path: string, side?: string): void; revealInFiles(ref: string, dir?: string): void; moveToFiles(ref: string): void;
-  showKind(p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid?: string): void;
   openFilesystem(side: string): string; openHomeTerminal(side: string): string; openMachineFileTab(side: string, path: string): Promise<string>;
   openDatabases(projectCwd?: string): string;
   readonly databasesTarget: { cwd: string; seq: number } | undefined;
   focusTabOf(ref: string): void; openPaneTab(ref: string, focus?: boolean): string;
-  mainTab(p: PaneId): string | undefined;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
   folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;
 }
@@ -206,26 +204,22 @@ export interface PaneTabSlice {
 export interface TermSlice {
   terminalTick: number; termFocusReq: number; loginAsk: CliName | undefined; runAsk: { command: string; n: number } | undefined;
   hasShells: Record<string, boolean>; termWanted: ReadonlySet<string>; spawnFor: string | undefined; readonly termAvail: boolean;
-  readonly termHome: Area; readonly termDock: DockArea; readonly termMounted: boolean; readonly termTabs: string[]; readonly carryRef: string | undefined;
-  termCarry: string | undefined; termSpawn: string | undefined; readonly termSeen: ReadonlySet<string>; readonly termLoud: string | undefined;
-  readonly termReq: Record<string, { add: number; focus: number }>; moving: boolean; readonly termMoveShow: boolean;
-  hostOf(ref: string): HTMLDivElement; wantTerminal(cwd: string): void; askTerminal(): void;
-  focusTerminal(ref: string): void; loudTerminal(ref: string, o?: { spawn?: boolean; add?: boolean }): void; showTerminal(add?: boolean): void;
+  readonly termMounted: boolean;
+  wantTerminal(cwd: string): void; askTerminal(): void;
   openLogin(cli?: CliName): void; runInTerminal(command: string): void; toggleTerminal(): void; newTerminal(): void;
 }
 
 export interface DocksSlice {
-  drag: PaneId | undefined; dropAt: DropAt | undefined; stripDrag: Drag | undefined; stripOver: boolean;
+  dropAt: DropAt | undefined; stripDrag: Drag | undefined; stripOver: boolean;
   sideEl: HTMLElement | null; bottomEl: HTMLElement | null;
-  move(p: PaneId, to: Area, before?: PaneId, focus?: boolean): string | undefined; leaveMain(p: PaneId): void; resetPanes(): void;
   dockSession(id: string, area: DockArea): void; undockSession(id: string): void;
   dockedHere(a: DockArea): string[]; dockSelOf(a: DockArea): string | undefined; readonly dockedVisible: string[];
   dockedProps(a: DockArea): { sessions: DockedSession[]; activeSession: string | undefined; onSelectSession: (id: string) => void; onSessionCommand: (id: string, c: DockedCommand) => void };
   dockCtl(id: string): { viewer: OpenViewer; link: (path: string, line?: number) => void; quote: (q: string) => void }; forgetCtl(id: string): void;
   readonly dropCtx: DropCtx; readonly dragged: Drag | undefined; dragging(a: DockArea): boolean; takes(a: DockArea): (e: { dataTransfer: DataTransfer | null }) => boolean;
-  dropTab(a: DockArea, before?: PaneId): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean | "before"; onDropTab: (e: unknown, before?: PaneId) => void; onDragDocked: (id?: string) => void };
+  dropTab(a: DockArea): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean; onDropTab: (e: unknown) => void; onDragDocked: (id?: string) => void };
   runMain(r: MainDrop | undefined): void; mainRefusal(d: Drag, zone: DropZone, over: number): SplitRefusal | undefined; stripDropOf(): MainDrop | undefined;
-  dropCls(a: DockArea): string; dropPane(a: DockArea): (p: PaneId) => void;
+  dropCls(a: DockArea): string;
 }
 
 export interface SplitSlice {

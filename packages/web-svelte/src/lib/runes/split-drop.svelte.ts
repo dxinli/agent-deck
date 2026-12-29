@@ -1,6 +1,6 @@
 // Replaces useSplitDrop (split-drop-react.ts). `attach` is a Svelte attachment: `<div {@attach drop.attach}>`.
 import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
-import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@web/dock-drag.ts";
+import { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
 import type { Drag } from "@web/pane-drop.ts";
 import type { SplitRefusal } from "@web/split.ts";
 import { dragOf, dropTarget, idOf, type DropState } from "@web/split-drop.ts";
@@ -9,7 +9,7 @@ import { dragOf, dropTarget, idOf, type DropState } from "@web/split-drop.ts";
 export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined; dragged?: () => Drag | undefined }) {
   let state = $state.raw<DropState>();
   const attach = (n: HTMLElement) => {
-    const isDrag = (e: DragEvent) => !!e.dataTransfer && [TAB_DRAG_TYPE, PANE_DRAG_TYPE, DOCKED_DRAG_TYPE].some((t) => e.dataTransfer!.types.includes(t)) && on.enabled();
+    const isDrag = (e: DragEvent) => !!e.dataTransfer && [TAB_DRAG_TYPE, DOCKED_DRAG_TYPE].some((t) => e.dataTransfer!.types.includes(t)) && on.enabled();
     const clear = () => (state = undefined);
     const over = (e: DragEvent) => {
       if (!isDrag(e)) return;

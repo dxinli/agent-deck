@@ -3,9 +3,8 @@ import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
-import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { editorKey, isItem, isStandalone, kindOf, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
+import { editorKey, isFixedPaneRef, isStandalone, kindOf, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
@@ -60,12 +59,13 @@ export function createWs(app: App): WsSlice {
   const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
-  const mainShown = $derived(!!shown || !!paneRef);
+  const mainShown = $derived(!!shown || (!!paneRef && !isFixedPaneRef(activeId)));
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
   const existsTab = (id: string) => {
     if (id === NEW_TAB) return true;
+    if (isFixedPaneRef(id)) return false;
     if (isStandalone(id)) {
       // A standalone page or file tab belongs to one Side: it closes only when that Side leaves the configuration (an
       // unavailable, restarting or not-yet-listed Side keeps its tab). The list must be known first.
@@ -73,7 +73,7 @@ export function createWs(app: App): WsSlice {
       if (side === undefined || app.conn.sides === undefined) return true;
       return side === LOCAL_SIDE || app.conn.sides.some((s) => s.id === side);
     }
-    return app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main");
+    return app.conn.list.some((s) => s.id === ownerOf(id));
   };
 
   /** The Side of a tab: standalone refs carry theirs; a Session file tab takes its owner Session's Side. */

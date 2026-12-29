@@ -50,6 +50,12 @@ export function sideOfRef(id: string): string | undefined {
   const r = parseRef(id);
   return r && isStandaloneOwner(r.owner) ? decodeStandaloneOwner(r.owner) : undefined;
 }
+const FIXED_PANE_KINDS: ReadonlySet<string> = new Set(["plan", "tickets", "files", "graph", "terminal", "artifacts"]);
+/** A legacy main-area Pane tab ref (built-in pane or addon pane): those panes now have fixed panels and never live in the tab strip. */
+export const isFixedPaneRef = (id: string | undefined): boolean => {
+  const k = kindOf(id ?? "");
+  return k !== undefined && (FIXED_PANE_KINDS.has(k) || isAddonPane(k));
+};
 /** An item: a tab of its own that has no kind home in a dock (a file, an artifact). */
 export const isItem = (id: string | undefined): boolean => kindOf(id ?? "") === "file" || kindOf(id ?? "") === "artifact";
 export const isPaneRef = (id: unknown): id is string => typeof id === "string" && parseRef(id) !== undefined;

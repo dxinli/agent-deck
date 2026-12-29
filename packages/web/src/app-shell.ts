@@ -8,6 +8,9 @@ import { emptySession } from "./store.ts";
 import { NEW_TAB, tabFromHash } from "./tabs.ts";
 
 export const TERMINAL_KEY = "agent-deck.terminalOpen";
+/** Per-browser Side panel show/hide choice ("1" = open; absent = collapsed by default). */
+export const SIDE_PANEL_OPEN_KEY = "agent-deck.sidePanelOpen";
+/** Old Side panel hidden flag ("1" = hidden): read only to honor an explicit old choice. */
 export const PANEL_HIDDEN_KEY = "agent-deck.sidePanelHidden";
 export const FILE_TREE_HIDDEN_KEY = "agent-deck.fileTreeHidden";
 export const TERMINAL_HEIGHT_KEY = "agent-deck.terminalHeight";
@@ -50,6 +53,25 @@ export const loadNumber = (key: string, fallback: number) => {
     return Number(localStorage.getItem(key)) || fallback;
   } catch {
     return fallback;
+  }
+};
+/** The Side panel's stored show/hide choice; no stored choice starts collapsed. An old stored hidden flag (or explicit "0") is honored. */
+export const loadSidePanelOpen = () => {
+  try {
+    const open = localStorage.getItem(SIDE_PANEL_OPEN_KEY);
+    if (open !== null) return open === "1";
+    return localStorage.getItem(PANEL_HIDDEN_KEY) === "0";
+  } catch {
+    return false;
+  }
+};
+export const saveSidePanelOpen = (open: boolean) => {
+  try {
+    if (open) localStorage.setItem(SIDE_PANEL_OPEN_KEY, "1");
+    else localStorage.removeItem(SIDE_PANEL_OPEN_KEY);
+    localStorage.removeItem(PANEL_HIDDEN_KEY);
+  } catch {
+    // Storage blocked: the choice lasts until the page reloads.
   }
 };
 /** `r` without the entry of `id`. */

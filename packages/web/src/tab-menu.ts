@@ -16,7 +16,7 @@ export function tabMenuSections(s: { session: boolean; first: boolean; last: boo
   if (!s.session) return sections;
   if (s.pane) {
     const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can), ...(s.split.whole ? [entry("splitNote", t("app.tabMenu.splitNote"), true)] : [])]] : [];
-    // A standalone page (ADR 0015) has no dock home; a standalone file only copies its path.
+    // A standalone page (ADR 0015) has no dock home; a standalone file only copies its path. Panes have fixed panels and never move.
     const paneSection: TabMenuEntry[] =
       s.pane.item === "artifact"
         ? [entry("moveToArtifacts", t("app.tabMenu.moveToArtifacts"))]
@@ -24,9 +24,7 @@ export function tabMenuSections(s: { session: boolean; first: boolean; last: boo
           ? s.pane.standalone
             ? [entry("copyPath", t("app.tabMenu.copyPath"))]
             : [entry("moveToFiles", t("app.tabMenu.moveToFiles")), entry("copyPath", t("app.tabMenu.copyPath")), entry("copyRel", t("app.tabMenu.copyRel")), entry("revealInFiles", t("app.tabMenu.revealInFiles"))]
-          : s.pane.standalone
-            ? []
-            : [entry("moveSide", t("app.tabMenu.movePaneSide", { pane: s.pane.label })), entry("moveBottom", t("app.tabMenu.movePaneBottom", { pane: s.pane.label }))];
+          : [];
     const external = s.pane.item === "file" && s.external?.length ? [s.external.map((x) => entry(x.id, x.label, x.disabled, x.title))] : [];
     const goToSession = s.pane.standalone ? [] : [[entry("goToSession", t("app.tabMenu.goToSession"))]];
     return [...sections, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession, ...split];

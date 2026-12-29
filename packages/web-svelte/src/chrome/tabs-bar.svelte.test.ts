@@ -174,26 +174,6 @@ describe("strip", () => {
     expect(q('[data-testid="tab-home"]').getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("the refresh button refreshes the active pane tab, is absent without one, and explains an addon pane's disabled state", () => {
-    const onRefresh = vi.fn();
-    const first = render();
-    expect(first.q('[data-testid="tab-refresh"]')).toBeNull();
-    unmount(app!);
-    const { props, q } = render({ refresh: { pane: "files", onClick: onRefresh } });
-    const b = () => q('[data-testid="tab-refresh"]');
-    expect(b().getAttribute("aria-label")).toBe("Refresh");
-    expect(b().getAttribute("aria-disabled")).toBeNull();
-    b().click();
-    expect(onRefresh).toHaveBeenCalledWith("files");
-    onRefresh.mockClear();
-    props.refresh = { pane: "addon:example:stats", block: "addon", onClick: onRefresh };
-    flushSync();
-    expect(b().getAttribute("aria-disabled")).toBe("true");
-    expect(b().getAttribute("aria-label")).toBe("Refresh — This addon does not support refresh");
-    b().click();
-    expect(onRefresh).not.toHaveBeenCalled();
-  });
-
   it("arrow keys, Home and End move focus and selection; only the active tab is in the Tab order", () => {
     const { props, btn } = render();
     expect(["a", "b", "c", "d", NEW_TAB].map((id) => btn(id).tabIndex)).toEqual([-1, -1, 0, -1, -1]);

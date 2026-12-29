@@ -1,5 +1,5 @@
 // Layout and resizer math of the app shell (App.tsx): React-free, so the Svelte shell uses the same numbers.
-import { type DockSide, type PaneId } from "./layout.ts";
+import { type PaneId } from "./layout.ts";
 import { ratioFor, SPLIT_MIN_H, SPLIT_MIN_W, type SplitDir } from "./split.ts";
 
 /** A pane or panel surface: rounded card with border and raised shadow. */
@@ -17,10 +17,10 @@ export const paneCommand = (p: PaneTabKey): string | undefined => (PANE_COMMANDS
 
 /** Side panel width: 280 px up to the window minus 480 px for the session. */
 export const clampPanelWidth = (w: number, viewport: number) => Math.round(Math.max(280, Math.min(w, viewport - 480)));
-/** Arrow key step of the side panel resizer (the panel grows away from its window edge). */
-export const panelKeyDelta = (side: DockSide, key: string): number | undefined => (side === "left" ? { ArrowLeft: -RESIZE_STEP, ArrowRight: RESIZE_STEP } : { ArrowLeft: RESIZE_STEP, ArrowRight: -RESIZE_STEP })[key];
-/** Panel width at a pointer x: right: the panel ends at the window edge; left: it starts at its own left edge. */
-export const panelWidthAt = (side: DockSide, clientX: number, o: { viewport: number; panelLeft: number }) => clampPanelWidth(side === "left" ? clientX - o.panelLeft : o.viewport - clientX, o.viewport);
+/** Arrow key step of the right side panel resizer (the panel grows away from the window edge). */
+export const panelKeyDelta = (key: string): number | undefined => ({ ArrowLeft: RESIZE_STEP, ArrowRight: -RESIZE_STEP })[key];
+/** Right side panel width at a pointer x: the panel ends at the window edge. */
+export const panelWidthAt = (clientX: number, o: { viewport: number }) => clampPanelWidth(o.viewport - clientX, o.viewport);
 
 export const SIDEBAR_DEFAULT_WIDTH = 288;
 /** Sessions sidebar width: 200 px to 560 px, at most half the window. */

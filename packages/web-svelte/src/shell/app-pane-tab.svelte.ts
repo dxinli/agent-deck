@@ -1,11 +1,9 @@
-// Pane tab slice: Files / Git graph / Plan / Artifacts / file / artifact / terminal / addon tabs in the main area, open by path, `agent-deck open` hashes
+// Pane tab slice: file / artifact / standalone / machine page tabs in the main area, open by path, `agent-deck open` hashes
 // (App.tsx 776-779, 2202-2223, 3085-3175, 3176-3236, 3588 (goToRequest 3387-3398), 3976-3982).
 import type { FsOutsideResult } from "@agent-deck/protocol";
-import { enabledAddons, paneIdsOf } from "@web/addons.ts";
-import { areaOf, isAddonPane, loadLayout, paneLabel, type PaneId } from "@web/layout.ts";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { dirName, inDir } from "@web/paths.ts";
-import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
+import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isFixedPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { LOCAL_SIDE } from "@agent-deck/protocol";
@@ -26,19 +24,16 @@ export function createPaneTab(app: App): PaneTabSlice {
     return cwd ? app.conn.sideOf.sideOf(cwd) : undefined;
   };
 
-  // A pane tab whose kind has no main-area home (another browser tab moved it, or an older stored value) closes silently,
-  // and so does a later tab of an identity that is open already (two stored Files tabs of one folder: another browser tab, an Undo race).
-  const addonPanesAll = $derived(paneIdsOf(enabledAddons(app.addons.addons.addons), false));
+  // A legacy main-area Pane tab (built-in or addon pane) closes silently, and so does a later tab of an identity that is open already
+  // (two stored Files tabs of one folder: another browser tab, an Undo race).
   watch(
-    () => [app.panels.layout, app.ws.tabs, app.conn.list, app.addons.addonsReady, addonPanesAll],
+    () => [app.ws.tabs, app.conn.list],
     () => {
       const seen = new Set<string>();
       const stray = app.ws.tabs.filter((tab) => {
+        if (isFixedPaneRef(tab)) return true;
         const k = kindOf(tab);
         if (!k) return false;
-        if (!isItem(tab) && !isStandalone(tab) && areaOf(loadLayout(), k as PaneId) !== "main") return true;
-        // An addon pane tab whose addon or view is gone or off closes silently (once the list is known).
-        if (app.addons.addonsReady && isAddonPane(k) && !(addonPanesAll as string[]).includes(k)) return true;
         const id = identityOf(tab, app.ws.cwdOfOwner, sideOfSession);
         if (seen.has(id)) return true;
         seen.add(id);
@@ -56,8 +51,8 @@ export function createPaneTab(app: App): PaneTabSlice {
     },
   );
 
-  /** Files in the main area: its tab (of `owner`'s folder); in a dock: the dock. */
-  const showFiles = (owner = app.panels.paneOwner) => (areaOf(loadLayout(), "files") === "main" ? showKind("files", owner) : app.panels.reveal("files"));
+  /** Files stays in its fixed side panel. */
+  const showFiles = (_owner?: string) => app.panels.reveal("files");
   /** Open in tab (GH-399): `path` (inside the owner's folder) as a main-area tab right of the owner's tab, one tab per file. The file leaves Files with its draft, cursor and undo history. */
   const openFileTab = (path: string, owner = app.panels.paneOwner) => {
     const cwd = owner ? app.ws.cwdOfOwner(owner) : undefined;
@@ -158,11 +153,6 @@ export function createPaneTab(app: App): PaneTabSlice {
     app.tabs.closeGroup([ref], true);
     revealInFiles(ref, undefined);
   };
-  /** Opens or focuses the Files / Git graph tab of the folder of `sid` (default: the shown session, else the one shown last). */
-  const showKind = (p: "files" | "graph" | "plan" | "tickets" | "artifacts", sid = app.panels.paneOwner) => {
-    if (!sid) return app.ui.setToast(t("app.main.openSessionToShow", { pane: paneLabel(p) }));
-    openPaneTab(paneTabFor(app.ws.store.get().tabs, p, sid, app.ws.cwdOfOwner, undefined, undefined, sideOfSession));
-  };
   /** The whole-machine Filesystem page of a Side: one tab per Side (it stays while the Side is unavailable). */
   const openFilesystem = (side: string) => openPaneTab(filesystemRef(side));
   /** The HOME Terminal page of a Side: one tab per Side (its first active open creates the HOME shell). */
@@ -199,14 +189,6 @@ export function createPaneTab(app: App): PaneTabSlice {
     if (focus) focusTabOf(ref);
     return ref;
   };
-  /** GH-402: the tab `p` shows as in the main area once moved there, when it can open now (an owner shows, the plan exists); the conditions of `move`. */
-  const mainTab = (p: PaneId): string | undefined => {
-    const owned = app.panels.paneOwner;
-    if (p === "files" || p === "graph" || p === "terminal" || p === "plan" || p === "tickets" || p === "artifacts") return owned && (p !== "graph" || app.panels.isGit) ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner, undefined, undefined, sideOfSession) : undefined;
-    if (isAddonPane(p)) return owned ? paneTabFor(app.ws.store.get().tabs, p, owned, app.ws.cwdOfOwner, undefined, undefined, sideOfSession) : undefined;
-    return undefined;
-  };
-
   return {
     get fileFocus() {
       return fileFocus;
@@ -223,14 +205,12 @@ export function createPaneTab(app: App): PaneTabSlice {
     focusFileTab,
     revealInFiles,
     moveToFiles,
-    showKind,
     openFilesystem,
     openHomeTerminal,
     openDatabases,
     openMachineFileTab,
     focusTabOf,
     openPaneTab,
-    mainTab,
     get pathDialog() {
       return pathDialog;
     },

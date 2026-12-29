@@ -66,30 +66,27 @@ it("GH-356 the split section is last, disabled without a second session, and abs
   expect(tabMenuSections({ ...all, session: false, split: { can: true } })).toHaveLength(2);
 });
 
-it("GH-395 a pane tab menu has move, close, Move Plan to side/bottom panel, Go to session and split items that follow split.can, no copy/reveal or pin", () => {
+it("a legacy pane tab menu has no move-to-panel items; it keeps close, Go to session and split items that follow split.can", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
   expect(sections.map((x) => x.map((e) => e.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Move Plan to side panel", "Move Plan to bottom panel"],
     ["Go to session"],
     ["Split right", "Split down"],
   ]);
   const flat = sections.flat();
-  expect(flat.map((e) => e.id)).not.toContain("copyId");
-  expect(flat.map((e) => e.id)).not.toContain("reveal");
+  for (const gone of ["moveSide", "moveBottom", "copyId", "reveal"]) expect(flat.map((e) => e.id)).not.toContain(gone);
   expect(flat.filter((e) => e.disabled)).toEqual([]);
   const off = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: false } }).flat();
   expect(off.filter((e) => e.disabled).map((e) => e.id)).toEqual(["splitRight", "splitDown"]);
-  expect(flat.find((e) => e.id === "moveSide")!.testId).toBe("tab-menu-moveSide");
   expect(flat.find((e) => e.id === "goToSession")!.testId).toBe("tab-menu-goToSession");
 });
 
-it("GH-396 a Git graph tab menu says Move Git graph to side / bottom panel and has Split right, Split down and the reason disabled", () => {
+it("a Git graph pane menu keeps Split right, Split down and the disabled reason, with no move-to-panel rows", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "Git graph" }, split: { can: false, whole: true } });
   const flat = sections.flat();
-  expect(flat.map((e) => e.label)).toContain("Move Git graph to side panel");
-  expect(flat.map((e) => e.label)).toContain("Move Git graph to bottom panel");
+  expect(flat.map((e) => e.id)).not.toContain("moveSide");
+  expect(flat.map((e) => e.id)).not.toContain("moveBottom");
   expect(sections.at(-1)!.map((e) => e.id)).toEqual(["splitRight", "splitDown", "splitNote"]);
   expect(sections.at(-1)!.every((e) => e.disabled)).toBe(true);
   const note = flat.find((e) => e.id === "splitNote")!;
