@@ -35,7 +35,7 @@
 
 - **顶部 tab 条**只放 **Session tab** 与 **New session tab**，平铺（无分组、折叠、compact、pin），可手动拖拽排序；每个 Session tab 保留项目色 / 图标和 tooltip（project / worktree / cwd / Side）。
 - **Main area** 在任何宽度都只渲染 **Session**（TUI mode / Transcript mode）；**Split view** 只允许两个 Session 左右或上下分屏。文件、Artifact 和 Tool view 不进入 Main area。
-- **Side panel** 固定右侧，只放固定 pane：Changes、Files、Git graph、Spec、Tickets、Artifacts 与启用的 addon pane；**Bottom panel** 固定底部，只放 Shell Terminal。两块面板默认收起，并记住每个浏览器上次开关；pane 不能互移、翻转或 reset layout。Session 文件编辑留在 Files pane，Artifact 预览留在 Artifacts pane 的模态对话框。
+- **Side panel** 固定右侧，只放固定 pane：Changes、Files、Git graph、Spec、Tickets、Artifacts 与启用的 addon pane；**Bottom panel** 固定底部，只放 Shell Terminal。两块面板默认收起，并记住每个浏览器上次开关；pane 不能互移、翻转或 reset layout。Session 文件编辑留在 Files tab，Artifact 预览留在 Artifacts pane 的模态对话框。
 - **Pane sheet**：`lg` 以下隐藏 Side / Bottom panel，会话头部的 Panes 按钮打开整屏 Pane sheet，展示与桌面相同的 pane（含 addon phone 规则）；关闭 / Back / Escape 回到会话，Main area 保持 Session。
 - **Tool view**：Filesystem（`/tools/filesystem`）、HOME Terminal（`/tools/home-terminal`）、Databases（`/tools/databases`）是独立整页路由，不是 tab 或 pane。打开时整个工作台树卸载（会话继续在 tmux / Daemon 运行），Back / Close 或浏览器历史返回后恢复先前 Session 并回放终端快照；同一时刻只显示一个 **Side**（页面内 Side 选择器切换），各 Side 的 HOME Terminal shell 与编辑器标签保留。Tool view 头部只有 Back / Close、标题和 Side 选择器；默认在当前浏览器标签页打开。
 - **持久化与旧状态**：`agent-deck.tabs` 只存 Session / New session，`agent-deck.split` 只存 Session；旧 Pane / item / standalone / Databases 记录与设置被过滤或清理，旧 hash 降级到 owner Session 或 workspace（详见 `docs/reference/settings.md`）。

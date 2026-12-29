@@ -1,6 +1,6 @@
 // Shared editor tab state: the Files tab, the file dialog and the Filesystem Tool view render against one store, so open tabs,
 // unsaved drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
-// #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
+// GH-366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type FsWriteResult, type MachineReadResult } from "@agent-deck/protocol";
