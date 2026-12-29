@@ -299,6 +299,16 @@ export function createDaemon(opts: {
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     return !!allowed(dir);
   };
+  /** `<project>/.claude/worktrees/<name>`: the missing worktree path and its open Project (the longest Project prefix), else undefined. */
+  const missingWorktreeOf = (cwd: string, openProjects: readonly string[]) => {
+    for (const project of [...openProjects].sort((a, b) => b.length - a.length)) {
+      const rel = relative(join(project, ".claude", "worktrees"), cwd);
+      const parts = rel.split(/[\\/]/);
+      if (parts.length !== 1 || !parts[0] || parts[0] === "." || parts[0] === ".." || isAbsolute(rel)) continue;
+      return { project, path: cwd };
+    }
+    return undefined;
+  };
   /** The undo records of applied `fs.replace` calls, shared by every connection. */
   const replaceUndo = createReplaceUndo();
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
@@ -659,18 +669,30 @@ export function createDaemon(opts: {
     }
     const holders = new Map<string, CliHolder>();
     for (const a of clis) for (const [id, h] of a.liveHolders()) if (!holders.has(id)) holders.set(id, h);
+    const removedAtOrAbove = (cwd: string) => {
+      for (let dir = cwd; ; ) {
+        if (projects.isRemoved(dir)) return true;
+        const up = dirname(dir);
+        if (up === dir) return false;
+        dir = up;
+      }
+    };
     const allowedCwd = new Map<string, string | undefined>();
     const canon = (cwd: string) => (allowedCwd.has(cwd) ? allowedCwd.get(cwd) : (allowedCwd.set(cwd, allowed(cwd)), allowedCwd.get(cwd)));
     for (const t of await transcripts()) {
       if (!t.cwd) continue;
-      const cwd = canon(t.cwd);
-      if (!cwd || ownedByTui.has(t.sessionId) || dismissed.has(t.sessionId) || rows.has(t.sessionId)) continue;
+      const existingCwd = canon(t.cwd);
+      // A transcript whose cwd was deleted stays listed inside the roots (a cleaned-up worktree), so the sidebar can
+      // show it under its Missing worktree row; outside the roots, or under a removed Project, it stays hidden.
+      if (!existingCwd && (!missingInRoots(t.cwd) || removedAtOrAbove(trim(t.cwd)))) continue;
+      if (ownedByTui.has(t.sessionId) || dismissed.has(t.sessionId) || rows.has(t.sessionId)) continue;
       const holder = holders.get(t.sessionId);
       const state = !holder ? "exited" : holder.status === "busy" ? "running" : holder.status === "waiting" ? "needs_input" : "idle";
       const a = adapterFor(t.cli);
+      const cwd = existingCwd ?? trim(t.cwd);
       rows.set(t.sessionId, {
         id: t.sessionId,
-        cwd: sessionCwd(t.cwd),
+        cwd: existingCwd ? sessionCwd(t.cwd) : cwd,
         state,
         cli: a.id,
         capabilities: a.capabilities,
@@ -685,17 +707,19 @@ export function createDaemon(opts: {
     if (!projects.seeded)
       try {
         const saved = new Set(tuiRows.map((r) => r.id));
-        projects.seed(listed.filter((s) => saved.has(s.id)));
+        projects.seed(listed.filter((s) => saved.has(s.id) && !!allowed(s.cwd)));
       } catch (err) {
         console.error("saving projects failed:", err);
       }
-    const open = projects.list(listed).filter((cwd) => allowed(cwd) || missingInRoots(cwd));
-    const existing = open.filter((cwd) => allowed(cwd));
+    // Only existing added projects stay in `projects`. Missing cwds are attributed below: under an open Project's
+    // `.claude/worktrees/<name>` they become a Missing worktree row of that Project, otherwise an independent fallback group.
+    const existing = projects.list(listed).filter((cwd) => !!allowed(cwd));
+    const open = [...existing];
     const worktrees: Record<string, Worktree[]> = {};
     await Promise.all(
       existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
-        if (l) worktrees[cwd] = l;
+        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingInRoots(w.path) ? { path: w.path, main: false, missing: true } : w));
       }),
     );
     const origins: Record<string, string> = {};
@@ -705,35 +729,36 @@ export function createDaemon(opts: {
         if (key) origins[cwd] = key;
       }),
     );
+    const worktreeRows = new Set(Object.values(worktrees).flatMap((l) => l.map((w) => w.path)));
+    const missingCwds = new Map<string, { cwd: string; lastActivity: number }>();
+    for (const s of listed) {
+      const cwd = trim(s.cwd);
+      if (!missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
+      const hit = missingCwds.get(cwd);
+      if (hit) hit.lastActivity = Math.max(hit.lastActivity, s.lastActivity);
+      else missingCwds.set(cwd, { cwd, lastActivity: s.lastActivity });
+    }
+    const fallback = new Map<string, { cwd: string; lastActivity: number }>();
+    for (const { cwd } of [...missingCwds.values()].sort((a, b) => b.lastActivity - a.lastActivity)) {
+      if (worktreeRows.has(cwd)) continue;
+      const wt = missingWorktreeOf(cwd, existing);
+      if (wt) (worktrees[wt.project] ??= []).push({ path: wt.path, main: false, missing: true });
+      else fallback.set(cwd, { cwd, lastActivity: missingCwds.get(cwd)!.lastActivity });
+    }
     worktreePaths = new Set(Object.values(worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path)));
     const shown = new Set([...open, ...worktreePaths]);
-    const removedAtOrAbove = (cwd: string) => {
-      for (let dir = cwd; ; ) {
-        if (projects.isRemoved(dir)) return true;
-        const up = dirname(dir);
-        if (up === dir) return false;
-        dir = up;
-      }
-    };
-    // A TUI Session must not vanish because its cwd was deleted (for example a cleaned-up worktree): keep its group
-    // visible as a display-only project until the user removes it or an ancestor project. Never resurrect an explicitly
-    // removed project.
-    const fallback = new Map<string, { cwd: string; lastActivity: number }>();
-    for (const r of tuiRows) {
-      const cwd = trim(r.cwd);
-      if (shown.has(cwd) || !missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
-      const hit = fallback.get(cwd);
-      if (hit) hit.lastActivity = Math.max(hit.lastActivity, r.lastActivity);
-      else fallback.set(cwd, { cwd, lastActivity: r.lastActivity });
-    }
+    // A Session must not vanish because its cwd was deleted outside any Project's worktree convention: keep its group
+    // visible as a display-only fallback project until the user removes it or an ancestor Project. Never resurrect an
+    // explicitly removed project.
     for (const { cwd } of [...fallback.values()].sort((a, b) => b.lastActivity - a.lastActivity)) {
+      if (shown.has(cwd)) continue;
       open.push(cwd);
       shown.add(cwd);
     }
     const topIds = new Set(listed.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
     return {
       projects: open,
-      recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd)),
+      recentProjects: projects.recent(listed).filter((r) => !shown.has(r.cwd) && !missingInRoots(r.cwd)),
       worktrees,
       origins,
       cliCapabilities: Object.fromEntries(clis.map((a) => [a.id, a.capabilities])),

@@ -798,7 +798,8 @@ export type ArtifactListResult = { artifacts: ScratchArtifact[] };
 
 /**
  * `projects`: added project cwds (project.open, a created session, a deep link), newest activity first, plus display-only
- * entries for TUI Sessions whose cwd disappeared inside the roots (unless that project or an ancestor was removed).
+ * fallback entries for Missing-cwd Sessions whose cwd disappeared inside the roots outside any open Project's
+ * `.claude/worktrees/<name>` convention (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
  */
@@ -840,8 +841,9 @@ export type ListResult = {
 /**
  * A git worktree of a project's repository, identified by its directory (canonical path). `main`: the repository's own checkout.
  * `branch`: the short hash on a detached HEAD. `outsideRoots`: listed, but no session can start there. `locked`: `git worktree lock`; never removable. `detached`: HEAD is detached (`branch` is then a short hash, not a branch).
+ * `missing`: a Missing worktree — the directory of `<project>/.claude/worktrees/<name>` was deleted, but Missing-cwd Sessions still belong to it; `main` is false and there is no `branch`.
  */
-export type Worktree = { path: string; branch?: string; main: boolean; outsideRoots?: boolean; locked?: true; detached?: true; /** A removal is running (`worktree.remove` holds its mark). */ removing?: true };
+export type Worktree = { path: string; branch?: string; main: boolean; missing?: true; outsideRoots?: boolean; locked?: true; detached?: true; /** A removal is running (`worktree.remove` holds its mark). */ removing?: true };
 export type WorktreeCreateResult = { path: string; branch: string };
 /** One branch name of `worktree.branches`: `local` (refs/heads), `remote` (full ref, `origin` preferred), `worktree`: the path it is checked out in. */
 export type BranchRow = { name: string; local: boolean; remote?: string; worktree?: string };

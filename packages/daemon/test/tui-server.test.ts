@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import type { ServerMessage, SessionListItem } from "@agent-deck/protocol";
+import type { ServerMessage, SessionListItem, Worktree } from "@agent-deck/protocol";
 import { CLI_CAPABILITY_KEYS, TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL } from "@agent-deck/protocol";
 import { createCodexAdapter } from "../src/cli/codex.ts";
 import { createPiAdapter } from "../src/cli/pi.ts";
@@ -249,6 +249,215 @@ describe("TUI frames over a real socket (fake manager)", () => {
 });
 
 describe("a TUI Session whose cwd disappeared", () => {
+  type ListedResult = {
+    sessions: SessionListItem[];
+    projects: string[];
+    recentProjects: { cwd: string; sessionCount: number; lastActivity: number }[];
+    worktrees?: Record<string, Worktree[]>;
+  };
+  const missingRow = (id: string, cwd: string, extra: Partial<TuiSessionRow> = {}) =>
+    ({
+      id,
+      cwd,
+      state: "running",
+      terminalId: `tui:${id}`,
+      title: id,
+      lastActivity: 100,
+      transcript: true,
+      cli: "codex",
+      cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      capabilities: {},
+      ...extra,
+    }) as unknown as TuiSessionRow;
+  /** A real daemon on a temp root with only the given TUI rows (transcript scans use empty temp dirs). */
+  async function bootMissing(o: { root: string; rows: TuiSessionRow[]; projects: ReturnType<typeof createProjects>; codexAdapter?: ReturnType<typeof createCodexAdapter>; codexHome?: string }) {
+    const tui = {
+      list: () => o.rows,
+      conversationIds: () => new Set(o.rows.map((r) => r.cliSessionId)),
+      dismissedConversationIds: () => new Set<string>(),
+      hook: () => "ok",
+      sessionCwd: (id: string) => o.rows.find((r) => r.id === id)?.cwd,
+      start: async () => {},
+      ready: Promise.resolve(),
+      detachAll: () => {},
+      close: () => {},
+      closeProcess: () => {},
+    } as unknown as TuiManager;
+    const daemon = createDaemon({
+      webRoot,
+      roots: [o.root],
+      token: "tui-server-test-token-abcdefghij",
+      projects: o.projects,
+      tui,
+      projectsDir: join(o.root, ".empty-claude-projects"),
+      claudeDir: join(o.root, ".empty-claude-dir"),
+      ...(o.codexAdapter && { codexAdapter: o.codexAdapter }),
+      ...(o.codexHome && { codexHome: o.codexHome }),
+    });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    const dport = (daemon.address() as AddressInfo).port;
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${dport}` });
+      w.on("open", () => resolve(w));
+      w.on("error", reject);
+    });
+    const listed = async (): Promise<ListedResult> => {
+      const out = await ask(ws, { type: "session.list" });
+      return (out.find((m) => m.type === "reply") as { result: ListedResult }).result;
+    };
+    const close = async () => {
+      ws.close();
+      await daemon.close();
+    };
+    return { daemon, ws, listed, close };
+  }
+
+  it("hangs a missing worktree under its open Project instead of listing it as a project", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const wt = join(root, ".claude", "worktrees", "gone-wt");
+    mkdirSync(wt, { recursive: true });
+    const row = missingRow("missing-wt-session", wt, { title: "Worktree session" });
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      rmSync(wt, { recursive: true, force: true });
+      const result = await d.listed();
+      expect(result.projects).toContain(root);
+      expect(result.projects).not.toContain(wt);
+      const rows = result.worktrees?.[root] ?? [];
+      expect(rows).toContainEqual({ path: wt, main: false, missing: true });
+      expect(rows.find((r) => r.path === wt)).not.toHaveProperty("branch");
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: wt, title: "Worktree session" });
+      expect(result.recentProjects.some((p) => p.cwd === wt)).toBe(false);
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes missing worktree rows with their original Project and restores them when it is opened again", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const wt = join(root, ".claude", "worktrees", "gone-wt");
+    mkdirSync(wt, { recursive: true });
+    const row = missingRow("missing-wt-session", wt, { title: "Worktree session" });
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      rmSync(wt, { recursive: true, force: true });
+      await ask(d.ws, { type: "project.remove", cwd: root });
+      let result = await d.listed();
+      expect(result.projects).not.toContain(root);
+      expect(result.worktrees?.[root] ?? []).toHaveLength(0);
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(false);
+      await ask(d.ws, { type: "project.open", cwd: root });
+      result = await d.listed();
+      expect(result.projects).toContain(root);
+      expect(result.worktrees?.[root]).toContainEqual({ path: wt, main: false, missing: true });
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(true);
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("attributes a nested Project's missing worktree to the longest open Project prefix", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const sub = join(root, "sub");
+    const wt = join(sub, ".claude", "worktrees", "gone-wt");
+    mkdirSync(wt, { recursive: true });
+    const row = missingRow("missing-sub-wt", wt);
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    projects.open(sub);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      rmSync(wt, { recursive: true, force: true });
+      const result = await d.listed();
+      expect(result.projects).not.toContain(wt);
+      expect(result.projects).toEqual(expect.arrayContaining([root, sub]));
+      expect(result.worktrees?.[sub]).toContainEqual({ path: wt, main: false, missing: true });
+      expect(result.worktrees?.[root]?.some((w) => w.path === wt)).not.toBe(true);
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(true);
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a missing worktree attributed across daemon restarts and never seeds it as a Project", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const wt = join(root, ".claude", "worktrees", "gone-wt");
+    mkdirSync(wt, { recursive: true });
+    const row = missingRow("restart-missing-wt", wt);
+    const projects = createProjects();
+    projects.open(root); // unseeded: the first list runs the one-time upgrade seed
+    const first = await bootMissing({ root, rows: [row], projects });
+    let result: ListedResult;
+    try {
+      rmSync(wt, { recursive: true, force: true });
+      result = await first.listed();
+      expect(result.projects).not.toContain(wt);
+      expect(result.worktrees?.[root]).toContainEqual({ path: wt, main: false, missing: true });
+      expect(projects.has(wt)).toBe(false);
+    } finally {
+      await first.close();
+    }
+    const second = await bootMissing({ root, rows: [{ ...row, state: "exited" } as TuiSessionRow], projects });
+    try {
+      result = await second.listed();
+      expect(result.projects).not.toContain(wt);
+      expect(result.worktrees?.[root]).toContainEqual({ path: wt, main: false, missing: true });
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: wt, state: "exited" });
+    } finally {
+      await second.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lists an External terminal conversation whose deleted cwd is a missing worktree; a held row stays read-only", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-ext-")));
+    const wt = join(root, ".claude", "worktrees", "gone-ext");
+    mkdirSync(wt, { recursive: true });
+    const codexHome = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-codex-")));
+    const day = join(codexHome, "sessions", "2026", "12", "18");
+    mkdirSync(day, { recursive: true });
+    const id = "eeeeeeee-1111-2222-3333-444444444444";
+    writeFileSync(
+      join(day, `rollout-2026-12-18T00-00-00-${id}.jsonl`),
+      [
+        JSON.stringify({ timestamp: "2026-12-18T11:00:00.000Z", ordinal: 0, type: "session_meta", payload: { id, session_id: id, cwd: wt, source: "cli", thread_source: "user" } }),
+        JSON.stringify({ timestamp: "2026-12-18T11:00:01.000Z", ordinal: 1, type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", id: "item_u1", content: [{ type: "text", text: "gone worktree prompt" }] } } }),
+      ].join("\n") + "\n",
+    );
+    let held = false;
+    const codexAdapter = createCodexAdapter({ codexHome, liveHolders: () => new Map(held ? [[id, { sdk: false }]] : []) });
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [], projects, codexAdapter, codexHome });
+    try {
+      rmSync(wt, { recursive: true, force: true });
+      const result = await d.listed();
+      expect(result.projects).not.toContain(wt);
+      expect(result.worktrees?.[root]).toContainEqual({ path: wt, main: false, missing: true });
+      expect(result.sessions.find((s) => s.id === id)).toMatchObject({ id, cwd: wt, external: true, cli: "codex", title: "gone worktree prompt", state: "exited" });
+      expect(result.recentProjects.some((p) => p.cwd === wt)).toBe(false);
+      // Held by an external CLI: listed, but live/idle (the UI keeps it read-only, as for any held external row).
+      held = true;
+      const heldResult = await d.listed();
+      expect(heldResult.sessions.find((s) => s.id === id)).toMatchObject({ id, cwd: wt, external: true, state: "idle" });
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+  });
+
   it("stays listed with its project until the project is explicitly removed", { tags: ["regression"] }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
     const goneCwd = join(root, "gone-worktree");

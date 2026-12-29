@@ -273,6 +273,8 @@ describe("start() reconcile", () => {
     s.transcript(ROOT, CLAUDE);
     s.seed([
       meta({ createdAt: 1, state: "exited", exitCode: 1, exitedAt: 1 }),
+      // A deleted worktree's cwd is pruned by the same exitedAt rule (no special case for Missing-cwd Sessions).
+      meta({ sessionId: "22222222-3333-4444-5555-666666666666", cliSessionId: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", cwd: join(ROOT, ".claude", "worktrees", "gone"), createdAt: 1, state: "exited", exitCode: 1, exitedAt: 1 }),
       meta({ sessionId: OTHER, createdAt: 1, state: "running" }),
     ]);
     await s.manager.start();
