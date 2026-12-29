@@ -247,11 +247,13 @@ export type CliTranscriptStamp = ReadonlyMap<string, string>;
 export type CliTranscriptAdapter = {
   /** The adapter can locate transcripts (its transcript root is configured). */
   readonly available: boolean;
-  /** The canonical transcript file path for a conversation in cwd; undefined when no file can be named. */
+  /** The transcript file path for a conversation: the canonical path in cwd when present, else the transcript found by
+   *  conversation id in another directory (Resume in another cwd); undefined when no file can be named. */
   file(cwd: string, cliSessionId: string): string | undefined;
-  /** True when `file` is this conversation's transcript path in cwd (a hook-reported path worth trusting). */
+  /** True when `file` is this conversation's transcript path: in cwd, or — when cwd has none — the by-id transcript in
+   *  another directory (a hook-reported path worth trusting). */
   ownsPath(file: string, cwd: string, cliSessionId: string): boolean;
-  /** Whether the conversation has a transcript file in cwd. */
+  /** Whether the conversation has a transcript file in cwd or, failing that, under another directory by conversation id. */
   exists(cwd: string, cliSessionId: string): boolean;
   /** Transcript-reality probe for resume/restart/drift; undefined when no transcript root is configured. */
   readonly probe: CliTranscriptProbe | undefined;
@@ -267,7 +269,8 @@ export type CliTranscriptAdapter = {
   patch(last: { stamp: CliTranscriptStamp; result: CliTranscriptInfo[] }, stamp: CliTranscriptStamp): Promise<CliTranscriptInfo[] | undefined>;
   /** Locate a transcript by conversation id (cwd first, else any folder). */
   find(cliSessionId: string, cwd?: string): Promise<{ file: string; cwd?: string } | undefined>;
-  /** The resume target both restart and handoff resolve from transcript reality. */
+  /** The resume target both restart and handoff resolve from transcript reality: the newest transcript in cwd within
+   *  the creation floor, else the stored id when its file exists in cwd or, failing that, in another directory by id. */
   resumeTarget(o: CliResumeTargetOptions): Promise<CliResumeTarget>;
 };
 
