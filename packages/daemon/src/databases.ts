@@ -1,15 +1,14 @@
 // Databases discovery (ADR-0035): Hub-local Machine host services, Docker containers and Project configs.
-// The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file, clock) is injected
-// once on createDaemon; real implementations are the defaults.
+// The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file) is injected once on
+// createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { connect, createServer, type Socket } from "node:net";
 import type {
-  DatabaseConnectionDescriptor,
   DatabaseKind,
   DatabaseScanState,
   DatabaseSource,
-  DatabasesListResult,
+  DataSourceDescriptor,
   DockerScanState,
   MachinePlatform,
 } from "@agent-deck/protocol";
@@ -36,7 +35,6 @@ export type DatabasesEnvironment = {
   tailscaleTcp: (port: number, targetPort: number) => TailscaleTcpWatcher;
   relay: (port: number, target: () => Promise<{ host: string; port: number } | undefined>) => Promise<LoopbackRelay>;
   endpointFile: string;
-  clock: () => number;
   /** Whether Tailscale TCP endpoints are enabled (`--tailscale` or Launcher saved Tailscale). */
   tailscaleEnabled: boolean;
   /** The Hub's tailnet hostname, used in Data endpoint addresses and DSNs. */
@@ -287,7 +285,7 @@ function descriptionName(source: DatabaseSource): string | undefined {
   return source.service ?? source.name;
 }
 
-export function databaseDescriptor(source: DatabaseSource, detail: SourceDetail): Omit<DatabaseConnectionDescriptor, "endpoint"> {
+export function databaseDescriptor(source: DatabaseSource, detail: SourceDetail): Omit<DataSourceDescriptor, "endpoint"> {
   return {
     sourceKey: source.key,
     kind: source.kind,
@@ -464,12 +462,6 @@ async function scanDockerDetailed(env: Pick<DatabasesEnvironment, "dockerExec" |
   return { sources: kinds, docker: warnings.length ? { status: "ok", warnings } : { status: "ok" } };
 }
 
-/** Discover running Docker containers; any Docker failure is isolated from host-service results. */
-export async function scanDocker(env: Pick<DatabasesEnvironment, "dockerExec" | "probe">): Promise<{ sources: DatabaseSource[]; docker: DockerScanState }> {
-  const detailed = await scanDockerDetailed(env);
-  return { sources: detailed.sources.map((item) => item.source), docker: detailed.docker };
-}
-
 type SourceDetail = DatabaseSourceDetail;
 
 function dedupe(sources: DatabaseSource[]): DatabaseSource[] {
@@ -566,11 +558,6 @@ async function scanMachineDetailed(env: Pick<DatabasesEnvironment, "hostProbe" |
   return { state: { status: "ok", platform: result.platform, sources, docker: docker.docker }, sources, docker: docker.sources };
 }
 
-/** Scan the Hub's Machine host listeners and Docker containers once. Unsupported hosts report their platform; failures are readable. */
-export async function scanMachine(env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">): Promise<DatabaseScanState> {
-  return (await scanMachineDetailed(env)).state;
-}
-
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -611,16 +598,6 @@ export async function scanDatabases(
   return { machine: machineState, projects: projects.state, sources: [...machineSources, ...projects.state.sources], details, docker: machine.docker, projectCwds };
 }
 
-/** The `databases.list` reply: Machine scan plus the Projects config scan of allowed Project cwds. */
-export async function listDatabases(
-  env: Pick<DatabasesEnvironment, "hostProbe" | "probe" | "dockerExec">,
-  projectCwds: string[] = [],
-  readText = defaultReadText,
-): Promise<DatabasesListResult> {
-  const snapshot = await scanDatabases(env, projectCwds, readText);
-  return { machine: snapshot.machine, projects: snapshot.projects };
-}
-
 export function resolveDatabasesEnvironment(dataDir: string, partial?: Partial<DatabasesEnvironment>): DatabasesEnvironment {
   const tailscaleTcp =
     partial?.tailscaleTcp ??
@@ -635,7 +612,6 @@ export function resolveDatabasesEnvironment(dataDir: string, partial?: Partial<D
     tailscaleTcp,
     relay: partial?.relay ?? defaultRelay,
     endpointFile: partial?.endpointFile ?? `${dataDir}/data-endpoints.json`,
-    clock: partial?.clock ?? (() => Date.now()),
     tailscaleEnabled: partial?.tailscaleEnabled ?? false,
     ...(partial?.tailscaleHostname ? { tailscaleHostname: partial.tailscaleHostname } : {}),
     ...(partial?.tailscaleCli ? { tailscaleCli: partial.tailscaleCli } : {}),

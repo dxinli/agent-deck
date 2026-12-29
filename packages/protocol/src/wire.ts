@@ -137,7 +137,7 @@ export type DatabasesListResult = {
 };
 
 /** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
-export type DatabaseConnectionDescriptor = {
+export type DataSourceDescriptor = {
   sourceKey: string;
   kind: DatabaseSourceKind;
   engine?: string;
@@ -151,11 +151,11 @@ export type DatabaseConnectionDescriptor = {
   endpoint: { port: number; host: string; address: string };
 };
 
-export type DatabaseConnectionResult = { descriptor: DatabaseConnectionDescriptor };
+export type DataSourceDescriptorResult = { descriptor: DataSourceDescriptor };
 
 export type DatabaseForgetResult = { sourceKey: string; retiredPort?: number };
 
-export type DatabaseConnectionErrorCode =
+export type DataEndpointErrorCode =
   | "unknown_source"
   | "source_unreachable"
   | "tailscale_disabled"

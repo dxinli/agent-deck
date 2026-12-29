@@ -56,7 +56,7 @@ export type MediaEntry = { src: { kind: "file"; path: string; root?: string } | 
 export type DaemonContext = {
   /** This daemon's machine facts (platform, HOME, canonical roots; ADR 0015). */
   machine: MachineInfo;
-  /** Databases external environment (ADR-0035): host probe, protocol probe, Docker, Tailscale, relay, endpoint file, clock. */
+  /** Databases external environment (ADR-0035): host probe, protocol probe, Docker, Tailscale, relay, endpoint file. */
   databases: DatabasesEnvironment;
   /** Databases Data endpoint lifecycle (ADR-0035): allocation, relays and Tailscale TCP watchers. */
   databaseEndpoints: DatabasesEndpointManager;

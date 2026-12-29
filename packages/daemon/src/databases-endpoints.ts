@@ -2,12 +2,12 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
-  DatabaseConnectionDescriptor,
-  DatabaseConnectionErrorCode,
   DatabaseEndpointState,
   DatabaseForgetResult,
   DatabaseSource,
   DatabasesListResult,
+  DataEndpointErrorCode,
+  DataSourceDescriptor,
 } from "@agent-deck/protocol";
 import { formatAddress } from "./databases-detect.ts";
 import type { DatabasesEnvironment, LoopbackRelay, TailscaleTcpWatcher } from "./databases.ts";
@@ -24,8 +24,8 @@ export type DataEndpointStore = {
 };
 
 export class EndpointStoreError extends Error {
-  readonly code: DatabaseConnectionErrorCode;
-  constructor(code: DatabaseConnectionErrorCode, message: string) {
+  readonly code: DataEndpointErrorCode;
+  constructor(code: DataEndpointErrorCode, message: string) {
     super(message);
     this.code = code;
   }
@@ -106,7 +106,7 @@ export type EndpointRuntime = {
 export type TargetResolver = (sourceKey: string) => Promise<{ host: string; port: number } | undefined>;
 
 export type DatabasesEndpointManager = {
-  connection(sourceKey: string, source: DatabaseSource | undefined, descriptor: Omit<DatabaseConnectionDescriptor, "endpoint">, includePassword: boolean): Promise<{ descriptor: DatabaseConnectionDescriptor }>;
+  connection(sourceKey: string, source: DatabaseSource | undefined, descriptor: Omit<DataSourceDescriptor, "endpoint">, includePassword: boolean): Promise<{ descriptor: DataSourceDescriptor }>;
   forget(sourceKey: string, knownSource: boolean): Promise<DatabaseForgetResult>;
   listResult(result: Pick<DatabasesListResult, "machine" | "projects">, sources: DatabaseSource[]): Promise<DatabasesListResult>;
   rebuildSaved(): Promise<void>;
