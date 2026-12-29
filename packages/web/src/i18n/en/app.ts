@@ -91,7 +91,7 @@ export default {
   "app.palette.placeholder": "Search commands and sessions",
   "app.palette.searchingMessages": "Searching messages…",
   "app.palette.noResults": "No results",
-  "app.palette.openInTab": "already open",
+  "app.palette.alreadyOpen": "already open",
   "app.palette.current": "current",
   // find-in-files.tsx
   "app.find.title": "Find in files",

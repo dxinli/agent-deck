@@ -93,7 +93,7 @@ export default {
   "app.palette.placeholder": "Tìm lệnh và phiên",
   "app.palette.searchingMessages": "Đang tìm tin nhắn…",
   "app.palette.noResults": "Không có kết quả",
-  "app.palette.openInTab": "đang mở",
+  "app.palette.alreadyOpen": "đang mở",
   "app.palette.current": "hiện tại",
   // find-in-files.tsx
   "app.find.title": "Tìm trong tệp",
