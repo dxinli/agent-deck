@@ -317,8 +317,6 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     return all[0];
   };
 
-  const fileInCwd = (cwd: string, id: string): PiSession | undefined => sessionsOfId(id).find((s) => sameDir(s.cwd, cwd));
-
   const modelWindows = (): Map<string, number> => {
     const files = [join(agentDir, "models.json"), join(agentDir, "models-store.json")];
     const key = files
@@ -644,7 +642,8 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     hooks,
     transcript: {
       available: true,
-      file: (cwd, cliSessionId) => fileInCwd(cwd, cliSessionId)?.file,
+      // Same-cwd transcript first; when the record's cwd has none (a moved cwd), the transcript found by id wins.
+      file: (cwd, cliSessionId) => locate(cliSessionId, cwd)?.file,
       ownsPath: (file, cwd, cliSessionId) => {
         try {
           const got = resolve(file);
@@ -652,12 +651,15 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
           if (!got.endsWith(`_${cliSessionId}.jsonl`)) return false;
           if (!existsSync(got)) return true;
           const header = headerOf(got);
-          return !!header && header.id === cliSessionId && sameDir(header.cwd, cwd);
+          if (!header || header.id !== cliSessionId) return false;
+          if (sameDir(header.cwd, cwd)) return true;
+          const selected = locate(cliSessionId, cwd);
+          return !!selected && resolve(selected.file) === got;
         } catch {
           return false;
         }
       },
-      exists: (cwd, cliSessionId) => !!fileInCwd(cwd, cliSessionId),
+      exists: (cwd, cliSessionId) => !!locate(cliSessionId, cwd),
       probe,
       reader,
       info: async (cliSessionId, opts) => {
@@ -682,7 +684,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
           if (rt.held && (await rt.held(c.id))) continue;
           return { cliSessionId: c.id, resumed: true, reason: "newest" };
         }
-        if (rt.stored && fileInCwd(rt.cwd, rt.stored)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
+        if (rt.stored && locate(rt.stored, rt.cwd)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
         return { cliSessionId: newId(), resumed: false, reason: rt.stored ? "no-file" : "fresh" };
       },
     },

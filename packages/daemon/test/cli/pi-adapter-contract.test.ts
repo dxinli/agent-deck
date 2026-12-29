@@ -88,12 +88,13 @@ const setup = (o: PiSetupOptions = {}): PiFixture => {
   });
   const newSessionCommand = (pred: (cmd: string) => boolean) => tmuxCalls.some((c) => c.includes("new-session") && pred(c[c.length - 1] ?? ""));
   let seq = 0;
-  const writeTranscript = (cliSessionId: string, firstPrompt: string) => {
+  const writeTranscript = (cliSessionId: string, firstPrompt: string, opts?: { cwd?: string }) => {
     seq++;
-    const file = join(agentDir, "sessions", `--${cwd.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-0${seq}Z_${cliSessionId}.jsonl`);
+    const at = opts?.cwd ?? cwd;
+    const file = join(agentDir, "sessions", `--${at.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-0${seq}Z_${cliSessionId}.jsonl`);
     mkdirSync(dirname(file), { recursive: true });
     const lines = [
-      { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+      { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd: at },
       { type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" },
       { type: "thinking_level_change", id: "t1", parentId: "m1", timestamp: "2026-12-22T00:00:00.002Z", thinkingLevel: "off" },
       { type: "message", id: "u1", parentId: "t1", timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: firstPrompt }], timestamp: 1 } },

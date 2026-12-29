@@ -63,14 +63,15 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
     stateDir,
     broadcasts,
     tmuxCalls,
-    writeTranscript: (cliSessionId, firstPrompt) => {
-      const file = transcriptFile(projectsDir, cwd, cliSessionId);
+    writeTranscript: (cliSessionId, firstPrompt, opts) => {
+      const at = opts?.cwd ?? cwd;
+      const file = transcriptFile(projectsDir, at, cliSessionId);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(
         file,
         [
-          JSON.stringify({ type: "user", uuid: "u1", parentUuid: null, sessionId: cliSessionId, cwd, message: { role: "user", content: firstPrompt } }),
-          JSON.stringify({ type: "assistant", uuid: "a1", parentUuid: "u1", sessionId: cliSessionId, cwd, message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] } }),
+          JSON.stringify({ type: "user", uuid: "u1", parentUuid: null, sessionId: cliSessionId, cwd: at, message: { role: "user", content: firstPrompt } }),
+          JSON.stringify({ type: "assistant", uuid: "a1", parentUuid: "u1", sessionId: cliSessionId, cwd: at, message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] } }),
         ].join("\n") + "\n",
         { mode: 0o600 },
       );

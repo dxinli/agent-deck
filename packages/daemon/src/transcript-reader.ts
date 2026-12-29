@@ -1,7 +1,7 @@
 // Read-only Claude Transcript reader (ADR-0011, SESSION-KINDS §7): scans ~/.claude/projects for session metadata
 // (head/tail only), builds main and subagent message chains by parentUuid, and lists subagent runs. It never writes,
 // renames or deletes a transcript.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -309,6 +309,33 @@ export async function findTranscriptFile(projectsDir: string, sessionId: string,
     try {
       const st = await stat(t.file);
       if (!best || st.mtimeMs > best.mtimeMs) best = { file: t.file, mtimeMs: st.mtimeMs };
+    } catch {}
+  }
+  return best && { file: best.file };
+}
+
+/** Synchronous counterpart of `findTranscriptFile` for the adapter's synchronous `file`/`ownsPath`/`exists` seam:
+ *  `cwd`'s folder when given and present, else any folder (newest wins). Read-only. */
+export function findTranscriptFileSync(projectsDir: string, sessionId: string, cwd?: string): { file: string; cwd?: string } | undefined {
+  if (!UUID.test(sessionId)) return undefined;
+  if (cwd) {
+    const f = transcriptFile(projectsDir, cwd, sessionId);
+    if (existsSync(f)) return { file: f, cwd };
+  }
+  let dirs;
+  try {
+    dirs = readdirSync(projectsDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .sort((a, b) => (a.name < b.name ? -1 : 1));
+  } catch {
+    return undefined;
+  }
+  let best: { file: string; mtimeMs: number } | undefined;
+  for (const dir of dirs) {
+    const file = join(projectsDir, dir.name, `${sessionId}.jsonl`);
+    try {
+      const st = statSync(file);
+      if (!best || st.mtimeMs > best.mtimeMs) best = { file, mtimeMs: st.mtimeMs };
     } catch {}
   }
   return best && { file: best.file };

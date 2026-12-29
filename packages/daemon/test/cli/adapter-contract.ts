@@ -30,8 +30,9 @@ export type CliContractFixture = {
   broadcasts: ServerMessage[];
   /** Every tmux argv the fake runner saw (new-session, pipe-pane, kill-session, ...). */
   tmuxCalls: string[][];
-  /** Writes a read-only transcript fixture for a conversation and returns its file and derived title. */
-  writeTranscript(cliSessionId: string, firstPrompt: string): Promise<{ file: string; title: string }> | { file: string; title: string };
+  /** Writes a read-only transcript fixture for a conversation and returns its file and derived title. `opts.cwd`
+   *  writes it under another working directory (the transcript's own recorded cwd differs from the record's). */
+  writeTranscript(cliSessionId: string, firstPrompt: string, opts?: { cwd?: string }): Promise<{ file: string; title: string }> | { file: string; title: string };
   /** Marks the conversation as held by a live CLI process (active-holder detection). */
   hold(cliSessionId: string, status?: "busy" | "waiting" | "idle"): Promise<void> | void;
   /** Builds the adapter's native hook payload for a semantic event. */
@@ -197,6 +198,32 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       expect(listed.some((t) => t.sessionId === cliId)).toBe(true);
       const found = await f.adapter.transcript.find(cliId, f.cwd);
       expect(found?.file).toBe(file);
+    });
+
+    it("locates a transcript written under another cwd by cliSessionId, while the record's own cwd wins when both exist", async () => {
+      const f = make();
+      const cliId = f.adapter.newSessionId();
+      const oldCwd = join(f.stateDir, "previous-cwd");
+      const { file: elsewhere, title } = await f.writeTranscript(cliId, "Cross-directory transcript", { cwd: oldCwd });
+
+      // The record's cwd has no file for this conversation: every cwd-scoped lookup falls back to the transcript by id.
+      expect(f.adapter.transcript.file(f.cwd, cliId)).toBe(elsewhere);
+      expect(f.adapter.transcript.exists(f.cwd, cliId)).toBe(true);
+      expect(f.adapter.transcript.ownsPath(elsewhere, f.cwd, cliId)).toBe(true);
+      expect(await f.adapter.transcript.info(cliId, { cwd: f.cwd })).toMatchObject({ sessionId: cliId, summary: title, filePath: elsewhere });
+      expect(await f.adapter.transcript.resumeTarget({ cwd: f.cwd, stored: cliId, fresh: false, createdAt: 0 })).toEqual({
+        cliSessionId: cliId,
+        resumed: true,
+        reason: "stored",
+      });
+
+      // A transcript in the record's own cwd still takes priority over the other directory's copy.
+      const { file: here } = await f.writeTranscript(cliId, "Same-directory transcript");
+      expect(f.adapter.transcript.file(f.cwd, cliId)).toBe(here);
+      expect(f.adapter.transcript.ownsPath(here, f.cwd, cliId)).toBe(true);
+      expect(f.adapter.transcript.ownsPath(elsewhere, f.cwd, cliId)).toBe(false);
+      expect(await f.adapter.transcript.info(cliId, { cwd: f.cwd })).toMatchObject({ sessionId: cliId, summary: "Same-directory transcript", filePath: here });
+      expect(await f.adapter.transcript.resumeTarget({ cwd: f.cwd, stored: cliId, fresh: false, createdAt: 0 })).toMatchObject({ cliSessionId: cliId, resumed: true });
     });
 
     it("resumes an exited session with the adapter's resume launch command", async () => {
