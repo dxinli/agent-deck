@@ -31,6 +31,18 @@ let page: ReturnType<typeof renderApp>;
 type Req = { type: string; [k: string]: unknown };
 const asks = () => (sent as (Req | undefined)[]).filter((m): m is Req => !!m);
 const rowEl = (id: string) => document.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${id}"]`);
+const showMissing = async () => {
+  document.querySelector<HTMLElement>('[data-testid="sidebar-search-toggle"]')!.click();
+  await settle(0);
+  const input = document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
+  input.value = "@status=missing ";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  await settle(0);
+};
+const picker = () => document.querySelector<HTMLElement>('[data-testid="directory-picker"]');
+const pickerInput = () => document.querySelector<HTMLInputElement>('[data-testid="directory-picker-input"]')!;
+const pickerOption = (path: string) => document.querySelector<HTMLElement>(`[data-testid="directory-picker-option"][data-path="${path}"]`);
 const menuOpen = async (title: string) => {
   const trigger = document.querySelector<HTMLElement>(`[data-testid="session-menu"][aria-label="Actions for ${title}"]`)!;
   trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
@@ -219,18 +231,6 @@ describe("Resume a Missing-cwd TUI Session into a chosen directory", () => {
   const WT = "/p/demo/.claude/worktrees/feat";
   const GONE = "/p/demo/.claude/worktrees/gone";
   const missingRow = () => ({ ...row, cwd: GONE, state: "exited" as const });
-  const showMissing = async () => {
-    document.querySelector<HTMLElement>('[data-testid="sidebar-search-toggle"]')!.click();
-    await settle(0);
-    const input = document.querySelector<HTMLInputElement>('[data-testid="session-search"]')!;
-    input.value = "@status=missing ";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    flushSync();
-    await settle(0);
-  };
-  const picker = () => document.querySelector<HTMLElement>('[data-testid="directory-picker"]');
-  const pickerInput = () => document.querySelector<HTMLInputElement>('[data-testid="directory-picker-input"]')!;
-  const pickerOption = (path: string) => document.querySelector<HTMLElement>(`[data-testid="directory-picker-option"][data-path="${path}"]`);
   const setupMissing = () => {
     Object.assign(replies, {
       "session.list": {
@@ -341,6 +341,131 @@ describe("Resume a Missing-cwd TUI Session into a chosen directory", () => {
     await settle(0);
     expect(picker()).toBeNull();
     expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+  });
+});
+
+describe("Resume a Missing-cwd External terminal conversation into a chosen directory", () => {
+  const P = "/p/demo";
+  const WT = "/p/demo/.claude/worktrees/feat";
+  const GONE = "/p/demo/.claude/worktrees/gone-ext";
+  const EXTERNAL = "66666666-6666-4666-8666-666666666666";
+  const CREATED = "77777777-7777-4777-8777-777777777777";
+  const externalMissing = (state: "exited" | "idle" = "exited") =>
+    base(EXTERNAL, "Gone external", { cwd: GONE, external: true, cli: "codex", cliSessionId: EXTERNAL, state, transcript: true, terminalId: undefined, missing: true });
+  const setupMissingExternal = (state: "exited" | "idle" = "exited") => {
+    Object.assign(replies, {
+      "session.list": {
+        sessions: [externalMissing(state)],
+        projects: [P],
+        worktrees: { [P]: [{ path: P, main: true, branch: "main" }, { path: WT, main: false, branch: "feat/x" }, { path: GONE, main: false, missing: true }] },
+      },
+      "tui.create": { session: base(CREATED, "Gone external", { cli: "codex", state: "running" }) },
+    });
+  };
+
+  it("clicking Resume opens the picker prefilled with the original Project root and adopts the conversation with tui.create into the chosen worktree", async () => {
+    setupMissingExternal();
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(EXTERNAL)!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerInput().value).toBe(P);
+    expect(pickerOption(P)).toBeTruthy();
+    expect(pickerOption(WT)).toBeTruthy();
+    expect(pickerOption(GONE)).toBeNull();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    pickerOption(WT)!.click();
+    flushSync();
+    expect(pickerInput().value).toBe(WT);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: WT, name: "Gone external", cli: "codex", resumeSessionId: EXTERNAL }),
+    ]);
+    expect(asks().some((m) => m.type === "tui.restart")).toBe(false);
+    expect(picker()).toBeNull();
+    expect(location.hash).toBe(`#${CREATED}`);
+    expect(tabIds(document)).toContain(CREATED);
+  });
+
+  it("the menu Resume opens the same picker; confirming its prefilled Project root sends tui.create with cwd", async () => {
+    setupMissingExternal();
+    page = renderApp();
+    await settle();
+    await showMissing();
+    await menuOpen("Gone external");
+    document.querySelector<HTMLElement>('[data-testid="action-restart"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerInput().value).toBe(P);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: P, name: "Gone external", cli: "codex", resumeSessionId: EXTERNAL }),
+    ]);
+  });
+
+  it("Cancel closes the picker without adopting", async () => {
+    setupMissingExternal();
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(EXTERNAL)!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-cancel"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeNull();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+  });
+
+  it("a held (live) external Missing-cwd row stays read-only: clicking opens the transcript, no picker and no tui.create", async () => {
+    setupMissingExternal("idle");
+    page = renderApp();
+    await settle();
+    await showMissing();
+    rowEl(EXTERNAL)!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(picker()).toBeNull();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    expect(location.hash).toBe(`#${EXTERNAL}`);
+    expect(tabIds(document)).toContain(EXTERNAL);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-external-notice"]')).toBeTruthy(), { timeout: 3000 });
+  });
+
+  it("the transcript Resume bar of an exited external Missing-cwd row opens the same picker", async () => {
+    setupMissingExternal();
+    location.hash = `#${EXTERNAL}`;
+    page = renderApp();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tui-continue"]')).toBeTruthy(), { timeout: 3000 });
+    expect(picker()).toBeNull();
+    expect(asks().some((m) => m.type === "tui.create")).toBe(false);
+    document.querySelector<HTMLElement>('[data-testid="tui-continue"]')!.click();
+    flushSync();
+    await settle(0);
+    expect(picker()).toBeTruthy();
+    expect(pickerInput().value).toBe(P);
+    document.querySelector<HTMLElement>('[data-testid="directory-picker-confirm"]')!.click();
+    flushSync();
+    await settle();
+    await settle();
+    expect(asks().filter((m) => m.type === "tui.create")).toEqual([
+      expect.objectContaining({ type: "tui.create", cwd: P, name: "Gone external", cli: "codex", resumeSessionId: EXTERNAL }),
+    ]);
   });
 });
 
@@ -497,6 +622,7 @@ describe("External terminal conversation rows", () => {
   it.each([
     ["session_running", "That conversation is running in a terminal or another CLI; exit it first, then resume it in a TUI session."],
     ["no_transcript", "No transcript of that conversation in this folder."],
+    ["cwd_not_allowed", "The chosen folder no longer exists or is outside the allowed roots."],
     ["busy", "Another action on this session is in progress; try again."],
   ])("exited: failure (%s) shows the mapped error, refreshes the list and opens no tab", async (code, message) => {
     const ext = externalRow("exited");

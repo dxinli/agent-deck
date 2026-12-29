@@ -434,6 +434,43 @@ describe("missing worktrees and Missing-cwd Sessions", () => {
     expect(onOpen).toHaveBeenCalledWith("gone");
   });
 
+  it("lists an External conversation under its Missing worktree row; an exited row keeps Resume and Delete", async () => {
+    const extId = "ext-gone";
+    const ext = item(extId, GONE, "External gone", 2, "exited", { external: true, cliSessionId: extId, terminalId: undefined });
+    const { q, rows, search, click, onOpen } = render({ ...base, list: [item("live", P, "Live session", 1, "idle"), ext] });
+    expect(document.querySelector(`[data-path="${GONE}"]`)).toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("@status=missing ");
+    expect(document.querySelector(`[data-path="${GONE}"]`)).not.toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual([extId]);
+    expect(document.querySelector(`[data-session-id="${extId}"] [data-testid="session-external-badge"]`)).not.toBeNull();
+    click(rows()[0]!);
+    expect(onOpen).toHaveBeenCalledWith(extId);
+    q(`[data-testid="session-menu"][aria-label="Actions for External gone"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    flushSync();
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    expect(menuItem("action-restart")).toBeTruthy();
+    expect(menuItem("action-delete")).toBeTruthy();
+  });
+
+  it("a held External conversation under a Missing worktree row stays read-only: no Resume or Delete", async () => {
+    const extId = "ext-held";
+    const ext = item(extId, GONE, "External held", 2, "idle", { external: true, cliSessionId: extId, terminalId: undefined });
+    const { q, search } = render({ ...base, list: [item("live", P, "Live session", 1, "idle"), ext] });
+    search("@status=missing ");
+    expect(document.querySelector(`[data-session-id="${extId}"]`)).not.toBeNull();
+    q(`[data-testid="session-menu"][aria-label="Actions for External held"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    flushSync();
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeNull();
+    expect(menuItem("action-copy-id")).toBeTruthy();
+  });
+
   it("marks a Missing worktree row as missing and offers no New session or Delete worktree actions", () => {
     const { search, onNew, onRemoveWorktree } = render(base);
     search("@status=missing ");
