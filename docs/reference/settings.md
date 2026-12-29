@@ -20,13 +20,13 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
 | `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`history`、`jira` |
-| `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 只用 Hub 探测到的 VS Code / Cursor 经 Remote-SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032 |
+| `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 用 Hub 探测到的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032、ADR-0038 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
 
 ## Open in app
 
-- `Settings › Files & Git › Open in app`：Hub 本地的自定义编辑器命令与菜单名（`editor` 段）；只有 Host-local browser 能修改，Remote browser 只读。Host-local browser 的 Reveal、默认应用、自定义命令和探测到的编辑器由 Daemon 在它所在机器（以及 WSL Side 宿主 Windows）执行；SSH Side 只允许 Hub 机器的 VS Code / Cursor 经 Remote-SSH 打开。
-- `Settings › Files & Git › Open in app on this device`：只对 Remote browser 显示，保存该浏览器机器的 SSH Host alias（`localStorage` 的 `agent-deck.openInSshHost`）。Remote browser 只显示 VS Code / Cursor，点击后在本机用 `vscode://vscode-remote/ssh-remote+<alias>/<folder>` / `cursor://...` 打开；Android 浏览器不显示 Open in app。Remote browser 的 `fs.openExternal` / `machine.openExternal` 请求一律被服务端以 `not_local` 拒绝，不会在 Hub 或 Side 机器启动应用。详见 ADR-0032。
+- `Settings › Files & Git › Open in app`：Hub 本地的自定义编辑器命令与菜单名（`editor` 段）；只有 Host-local browser 能修改，Remote browser 只读。Host-local browser 的 Reveal、默认应用、自定义命令和探测到的编辑器由 Daemon 在它所在机器（以及 WSL Side 宿主 Windows）执行；SSH Side 只允许 Hub 机器的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开。
+- `Settings › Files & Git › Open in app on this device`：只对 Remote browser 显示，保存该浏览器机器的 SSH Host alias（`localStorage` 的 `agent-deck.openInSshHost`）。Remote browser 只显示 VS Code / Cursor / OpenIDEA，点击后在本机用 `vscode://vscode-remote/ssh-remote+<alias>/<folder>` / `cursor://...` / `openidea://open?ssh=<alias>&project=<folder>` 打开（Winc 没有远程 URI，不显示）；Android 浏览器不显示 Open in app。Remote browser 的 `fs.openExternal` / `machine.openExternal` 请求一律被服务端以 `not_local` 拒绝，不会在 Hub 或 Side 机器启动应用。详见 ADR-0032。
 
 ## 已删除的段
 
@@ -36,5 +36,5 @@ TUI-only 化之后删掉的段留在 `packages/daemon/src/settings.ts` 的 `REMO
 
 - `localStorage`：`agent-deck.token`、`agent-deck.layout`、`agent-deck.tabs`、`agent-deck.theme`、`agent-deck.colorTheme`、`agent-deck.locale`、`agent-deck.side`、`agent-deck.drafts`、`agent-deck.editorDrafts`、`agent-deck.keybindings`、`agent-deck.guide` 等（每个浏览器各自一份）。
 - `IndexedDB`：`agent-deck-cache`（View cache）。
-- Remote browser 的 Open in app：`agent-deck.openInSshHost` 保存本设备 SSH config 里的 Host alias（`Settings › Files & Git › Open in app on this device`），只用于本机 VS Code / Cursor 的 Remote-SSH；不写 Daemon settings。
+- Remote browser 的 Open in app：`agent-deck.openInSshHost` 保存本设备 SSH config 里的 Host alias（`Settings › Files & Git › Open in app on this device`），只用于本机 VS Code / Cursor / OpenIDEA 的 Remote-SSH；不写 Daemon settings。
 - Databases 页的 Open in DBX / Copy DSN 在浏览器所在设备直接跳 `dbx://` 或写剪贴板，不写 Daemon settings，也不持久化数据库密码。

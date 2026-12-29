@@ -39,6 +39,8 @@ const editors = new Map<EditorId, Launcher>([
   ["code", { cli: "/bin/code" }],
   ["cursor", { cli: "/bin/cursor" }],
   ["idea", { cli: "/bin/idea" }],
+  ["openidea", { cli: "/bin/openidea" }],
+  ["winc", { cli: "/bin/winc" }],
 ]);
 const sides = createSides({ targets: [{ id: "ssh:box", label: "SSH: box" }], spawn: () => sideProcess(), save: () => {} });
 const hub = createDaemon({ webRoot, token, roots: [dir("hub-root-")], projects: createProjects(), sides, hostnames: ["box.tail1234.ts.net"], openExternal: { run: hubRun, editors: () => editors } });
@@ -65,7 +67,7 @@ const folder = join(root, "sub");
 const outsideFile = join(outside, "o.txt");
 
 describe("fs.openExternal on an SSH Side (Remote-SSH on the Hub machine)", () => {
-  it("VS Code / Cursor open the remote path with --remote ssh-remote+<alias>; the Side validates the path", async () => {
+  it("VS Code / Cursor / OpenIDEA / Winc open the remote path through SSH; the Side validates the path", async () => {
     const c = await client();
     expect(await c.request({ type: "side.start", side: "ssh:box" })).toMatchObject({ type: "reply" });
     await c.request({ type: "session.list" });
@@ -75,6 +77,10 @@ describe("fs.openExternal on an SSH Side (Remote-SSH on the Hub machine)", () =>
     expect(hubRun.mock.calls[0]![0]).toEqual({ cmd: "/bin/code", args: ["--remote", "ssh-remote+box", root, file] });
     expect(await c.request({ type: "fs.openExternal", path: folder, cwd: root, with: "cursor" })).toMatchObject({ type: "reply", result: {} });
     expect(hubRun.mock.calls[1]![0]).toEqual({ cmd: "/bin/cursor", args: ["--remote", "ssh-remote+box", folder] });
+    expect(await c.request({ type: "fs.openExternal", path: file, cwd: root, with: "openidea" })).toMatchObject({ type: "reply", result: {} });
+    expect(hubRun.mock.calls[2]![0]).toEqual({ cmd: "/bin/openidea", args: [`ssh://box${root}`] });
+    expect(await c.request({ type: "fs.openExternal", path: file, cwd: root, with: "winc" })).toMatchObject({ type: "reply", result: {} });
+    expect(hubRun.mock.calls[3]![0]).toEqual({ cmd: "/bin/winc", args: [`ssh://box${root}`, `ssh://box${file}`] });
     c.ws.close();
   });
 

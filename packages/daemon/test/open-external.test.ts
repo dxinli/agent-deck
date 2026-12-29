@@ -26,6 +26,8 @@ describe("openCommand", () => {
     {
       expect(openCommand("linux", "code", "/p/a.ts", "/p", false, cli)).toEqual({ cmd: "/bin/code", args: ["/p", "/p/a.ts"] });
       expect(openCommand("linux", "code", "/p/d", "/p", true, cli)).toEqual({ cmd: "/bin/code", args: ["/p/d"] });
+      expect(openCommand("linux", "openidea", "/p/a.ts", "/p", false, { cli: "/bin/openidea" })).toEqual({ cmd: "/bin/openidea", args: ["/p", "/p/a.ts"] });
+      expect(openCommand("linux", "winc", "/p/d", "/p", true, { cli: "/bin/winc" })).toEqual({ cmd: "/bin/winc", args: ["/p/d"] });
       expect(openCommand("darwin", "cursor", "/p/a.ts", "/p", false, { app: "/Applications/Cursor.app" })).toEqual({ cmd: "open", args: ["-a", "/Applications/Cursor.app", "/p", "/p/a.ts"] });
       expect(() => openCommand("linux", "idea", "/p/a.ts", "/p", false)).toThrow(/not installed/);
     }
@@ -58,12 +60,48 @@ describe("remoteCommand (SSH Side)", () => {
     expect(() => remoteCommand("linux", "code", "box", "/p/a.ts", "/p", false)).toThrow(/not installed/);
     expect(() => remoteCommand("win32", "code", "box", "C:\\p\\%PATH%.ts", "C:\\p", false, { cli: "C:\\bin\\code.cmd" })).toThrow(/%/);
   });
+  it("OpenIDEA and Winc: ssh://<alias>/<folder|path> with percent-encoded paths; OpenIDEA opens a file's project root, Winc opens the file beside its root", () => {
+    {
+      expect(remoteCommand("linux", "openidea", "box", "/p/d", "/p", true, { cli: "/bin/openidea" })).toEqual({ cmd: "/bin/openidea", args: ["ssh://box/p/d"] });
+      expect(remoteCommand("linux", "openidea", "box", "/p/a.ts", "/p", false, { cli: "/bin/openidea" })).toEqual({ cmd: "/bin/openidea", args: ["ssh://box/p"] });
+      expect(remoteCommand("linux", "openidea", "me@host:2222", "/srv/my app", "/srv/my app", true, { cli: "/bin/openidea" })).toEqual({
+        cmd: "/bin/openidea",
+        args: ["ssh://me%40host%3A2222/srv/my%20app"],
+      });
+      expect(remoteCommand("darwin", "openidea", "box", "/p/d", "/p", true, { app: "/Applications/OpenIDEA.app" })).toEqual({
+        cmd: "open",
+        args: ["-a", "/Applications/OpenIDEA.app", "--args", "ssh://box/p/d"],
+      });
+      expect(remoteCommand("linux", "winc", "box", "/p/d", "/p", true, { cli: "/bin/winc" })).toEqual({ cmd: "/bin/winc", args: ["ssh://box/p/d"] });
+      expect(remoteCommand("linux", "winc", "box", "/p/a.ts", "/p", false, { cli: "/bin/winc" })).toEqual({ cmd: "/bin/winc", args: ["ssh://box/p", "ssh://box/p/a.ts"] });
+      expect(remoteCommand("linux", "winc", "me@host:2222", "/srv/my app", "/srv/my app", true, { cli: "/bin/winc" })).toEqual({
+        cmd: "/bin/winc",
+        args: ["ssh://me@host:2222/srv/my%20app"],
+      });
+      expect(remoteCommand("win32", "openidea", "box", "/p/d", "/p", true, { cli: "C:\\bin\\openidea.cmd" })).toEqual({
+        cmd: "cmd.exe",
+        args: ["/d", "/s", "/c", '""C:\\bin\\openidea.cmd" "ssh://box/p/d""'],
+        verbatim: true,
+      });
+    }
+    expect(() => remoteCommand("linux", "winc", "box", "/p/a.ts", "/p", false)).toThrow(/not installed/);
+  });
   it("macOS detects the CLI inside the app bundle over open -a, so remote flags reach a running window", () => {
     const app = "/Applications/Visual Studio Code.app";
     const m = detectEditors({ platform: "darwin", env: { PATH: "/usr/bin" }, exists: (p) => p === app || p === `${app}/Contents/Resources/app/bin/code`, home: "/h" });
     expect(m.get("code")).toEqual({ cli: `${app}/Contents/Resources/app/bin/code` });
     const plain = detectEditors({ platform: "darwin", env: { PATH: "/usr/bin" }, exists: (p) => p === app, home: "/h" });
     expect(plain.get("code")).toEqual({ app });
+    const idea = "/Applications/OpenIDEA.app";
+    const winc = "/Applications/winc.app";
+    const others = detectEditors({
+      platform: "darwin",
+      env: { PATH: "/usr/bin" },
+      exists: (p) => [idea, `${idea}/Contents/Resources/bin/openidea`, winc, `${winc}/Contents/MacOS/winc`].includes(p),
+      home: "/h",
+    });
+    expect(others.get("openidea")).toEqual({ cli: `${idea}/Contents/Resources/bin/openidea` });
+    expect(others.get("winc")).toEqual({ cli: `${winc}/Contents/MacOS/winc` });
   });
 });
 
@@ -71,8 +109,8 @@ describe("detectEditors", () => {
   const has = (...f: string[]) => (p: string) => f.includes(p);
   it("detectEditors: finds the CLI on PATH; Windows PATHEXT; macOS app bundle when the CLI is not on PATH; none", () => {
     {
-      const m = detectEditors({ platform: "linux", env: { PATH: "/x:/usr/bin" }, exists: has("/usr/bin/code"), home: "/h" });
-      expect([...m]).toEqual([["code", { cli: "/usr/bin/code" }]]);
+      const m = detectEditors({ platform: "linux", env: { PATH: "/x:/usr/bin" }, exists: has("/usr/bin/code", "/usr/bin/openidea", "/usr/bin/winc"), home: "/h" });
+      expect([...m]).toEqual([["code", { cli: "/usr/bin/code" }], ["openidea", { cli: "/usr/bin/openidea" }], ["winc", { cli: "/usr/bin/winc" }]]);
     }
     {
       const m = detectEditors({ platform: "win32", env: { PATH: "C:\\bin", PATHEXT: ".EXE;.CMD" }, exists: has("C:\\bin\\cursor.cmd"), home: "C:\\h" });

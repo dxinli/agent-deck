@@ -1887,7 +1887,7 @@ export function createRouter(opts: {
           if (id === null) return send(sideConflict(msg.reqId));
         }
         // Opening an app on a Side (WSL interop or the Hub's Remote-SSH editor) is a daemon-machine action: only a Host-local
-        // browser may ask for it (ADR 0032). Remote browsers open VS Code / Cursor on their own device.
+        // browser may ask for it (ADR 0032). Remote browsers open their own URI-capable editor on their device.
         if ((msg.type === "fs.openExternal" || msg.type === "machine.openExternal") && opts.machineTrust !== true)
           return send({ type: "error", reqId: msg.reqId, code: "not_local", message: "Open in app is only available from a browser on the daemon machine" });
         if (msg.type === "machine.copy" && msg.toSide !== undefined && msg.toSide !== id)

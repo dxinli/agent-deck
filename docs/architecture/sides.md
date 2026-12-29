@@ -48,12 +48,12 @@
 - **Host-local browser（浏览器在 Hub 本机经 loopback 连接）**：Daemon 在它所在的机器上打开全部应用。
   - **本机**：Hub 机器打开外部应用（Reveal、默认应用、自定义命令、探测到的编辑器）。
   - **WSL Side**：Side 里的 Daemon 在那台机器上打开（与 Windows 共桌面），`fs.openExternal` / `machine.openExternal` 转发过去。
-  - **SSH Side**：Side 只校验路径（文件树按 roots，Filesystem tab 按 machine policy），由 Hub 机器的 VS Code / Cursor 通过 Remote-SSH（`--remote ssh-remote+<alias>`）打开；`<alias>` 是 ssh config 的 Host。只支持 VS Code 与 Cursor，不提供 Reveal、默认应用、自定义编辑器或 IntelliJ IDEA。`AGENT_DECK_SSH_CONFIG` 自定义配置时，用户需让编辑器读同一份 config（`remote.SSH.configFile`）。
+  - **SSH Side**：Side 只校验路径（文件树按 roots，Filesystem tab 按 machine policy），由 Hub 机器的编辑器经 SSH 远程打开；`<alias>` 是 ssh config 的 Host。VS Code / Cursor 用 `--remote ssh-remote+<alias>`，OpenIDEA 用 `ssh://<alias>/<folder>`（文件打开项目根），Winc 用 `ssh://<alias>/<path>`（文件带项目根）。不提供 Reveal、默认应用、自定义编辑器或 IntelliJ IDEA。`AGENT_DECK_SSH_CONFIG` 自定义配置时，用户需让编辑器读同一份 config（VS Code / Cursor 的 `remote.SSH.configFile`）。
   - **Docker Side**：不支持外部打开（`side_unsupported`）。
-- **Remote browser（外部桌面浏览器、Android 浏览器等）**：不显示 Reveal、默认应用、自定义命令；只显示 VS Code / Cursor，由浏览器所在设备通过 URI scheme 打开 `vscode://vscode-remote/ssh-remote+<alias>/<folder>` / `cursor://...`（不向 Daemon 发 openExternal）。Hub 路径的 alias 来自该浏览器本地的 `Settings › Files & Git › Open in app on this device`（localStorage `agent-deck.openInSshHost`）；SSH Side 路径使用 Side 的 `ssh:<alias>`。Android 全部隐藏。
+- **Remote browser（外部桌面浏览器、Android 浏览器等）**：不显示 Reveal、默认应用、自定义命令；只显示有远程 URI 的 VS Code / Cursor / OpenIDEA，由浏览器所在设备通过 URI scheme 打开 `vscode://vscode-remote/ssh-remote+<alias>/<folder>` / `cursor://...` / `openidea://open?ssh=<alias>&project=<folder>`（不向 Daemon 发 openExternal）。Winc 没有远程 URI，不显示。Hub 路径的 alias 来自该浏览器本地的 `Settings › Files & Git › Open in app on this device`（localStorage `agent-deck.openInSshHost`）；SSH Side 路径使用 Side 的 `ssh:<alias>`。Android 全部隐藏。
 - **服务端门禁**：`fs.openExternal`、`machine.openExternal` 及 router 转发到 Side / SSH remoteApp 只在 Host-local trust 下允许；Remote browser 一律 `not_local`。WSL 的宿主 Windows 互操作只对 Host-local browser 开放。
 
-决策见 ADR-0032（修订 ADR-0025、ADR-0031）。
+决策见 ADR-0032、ADR-0038（修订 ADR-0025、ADR-0031）。
 
 ## Databases 与多机
 
