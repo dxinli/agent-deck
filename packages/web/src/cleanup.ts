@@ -44,7 +44,7 @@ export function cleanupCandidates(scope: CleanupScope, list: SessionListItem[], 
   const wts: WorktreeCandidate[] = [];
   for (const [main, rows] of repos) {
     for (const w of rows) {
-      if (w.main) continue;
+      if (w.main || w.missing) continue;
       const own = list.filter((s) => s.cwd === w.path);
       wts.push({
         key: `wt:${w.path}`,

@@ -18,7 +18,7 @@ export function createSend(app: App): SendSlice {
   const setError = (m: string | undefined) => (app.conn.error = m);
 
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));
-  const startable = $derived([...app.conn.projects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path))]);
+  const startable = $derived([...app.conn.projects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots && !w.missing).map((w) => w.path))]);
   const draftProject = $derived(draftCwd && startable.includes(draftCwd) ? draftCwd : app.conn.projects[0]);
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
 

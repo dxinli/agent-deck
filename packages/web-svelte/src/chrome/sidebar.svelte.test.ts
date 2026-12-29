@@ -381,6 +381,67 @@ describe("worktrees", () => {
   });
 });
 
+describe("missing worktrees and Missing-cwd Sessions", () => {
+  const P = "/home/u/web";
+  const GONE = "/home/u/web/.claude/worktrees/gone";
+  const worktrees: Record<string, Worktree[]> = {
+    [P]: [
+      { path: P, branch: "main", main: true },
+      { path: GONE, main: false, missing: true },
+    ],
+  };
+  const base: Over = {
+    projects: [P],
+    worktrees,
+    list: [item("live", P, "Live session", 1, "idle"), item("gone", GONE, "Gone session", 2)],
+  };
+
+  it("hides Missing worktree rows and their sessions by default; the missing status filter shows them", () => {
+    const { rows, search } = render(base);
+    expect(document.querySelector(`[data-path="${GONE}"]`)).toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("Gone");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual([]);
+    search("@status=missing ");
+    expect(document.querySelector(`[data-path="${GONE}"]`)).not.toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
+  });
+
+  it("classic layout hides Missing-cwd Sessions by default and shows them under the original Project with the filter", () => {
+    saveSidebarView({ ...loadSidebarView(), layout: "classic" });
+    const { groups, rows, search } = render(base);
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
+    expect(document.querySelector('[data-session-id="gone"] [data-testid="session-branch"]')?.textContent).toBe("gone");
+  });
+
+  it("marks a Missing worktree row as missing and offers no New session or Delete worktree actions", () => {
+    const { search, onNew, onRemoveWorktree } = render(base);
+    search("@status=missing ");
+    const row = document.querySelector<HTMLElement>(`[data-path="${GONE}"]`)!;
+    expect(row.dataset.missing).toBe("true");
+    expect(row.querySelector('[data-testid="worktree-missing"]')?.textContent).toContain("Missing");
+    const toggle = row.querySelector<HTMLElement>('[data-testid="worktree-toggle"]')!;
+    expect(toggle.getAttribute("aria-label")).toContain("Missing worktree");
+    expect(toggle.className).toContain("opacity-60");
+    expect(row.querySelector('[data-testid="worktree-new-session"]')).toBeNull();
+    expect(row.querySelector('[data-testid="worktree-remove"]')).toBeNull();
+    toggle.click();
+    flushSync();
+    expect(onNew).not.toHaveBeenCalled();
+    row.firstElementChild!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    expect(document.querySelector('[data-testid="worktree-context-menu"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-new-session"]')).toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-remove"]')).toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-cleanup"]')).toBeNull();
+    expect(onRemoveWorktree).not.toHaveBeenCalled();
+  });
+});
+
 describe("session limit", () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => item(`s${i}`, "/home/u/web", `Job ${i}`, i + 10, "idle"));
   const more = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="load-more"]')];

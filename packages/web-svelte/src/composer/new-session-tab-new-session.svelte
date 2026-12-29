@@ -60,7 +60,7 @@
     chosenCli = undefined;
   });
 
-  const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots).sort(byRow));
+  const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots && !w.missing).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
   // The Select value while a new worktree is pending (never an item: the menu lists existing worktrees only).
   const NEW_WT = "\0worktree";

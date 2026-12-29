@@ -7,6 +7,7 @@
   import ChevronsDownUpIcon from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+  import FolderXIcon from "@lucide/svelte/icons/folder-x";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import HouseIcon from "@lucide/svelte/icons/house";
   import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
@@ -413,7 +414,7 @@
     const member = !!g.repo && r.main;
     return groupEntries({
       ...menuBase(prefix),
-      newSession: r.outsideRoots || isBusy(r) ? undefined : () => onNew(r.path),
+      newSession: r.missing || r.outsideRoots || isBusy(r) ? undefined : () => onNew(r.path),
       copyPath: onCopy && (() => (count("copyPath"), onCopy(r.path, "path"))),
       newWorktree: member && onNewWorktree && canWorktree(project) ? (quick) => onNewWorktree(project, quick) : undefined,
       cleanUp: member && onCleanUp ? () => onCleanUp({ kind: "project", cwd: project }) : undefined,
@@ -423,7 +424,7 @@
       databases: member && onDatabases && localProject(project) ? () => onDatabases(project) : undefined,
       tail: member
         ? { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => onRemove(project) }
-        : onRemoveWorktree && !isBusy(r) && removableWorktree(worktrees?.[project] ?? [], r)
+        : onRemoveWorktree && !isBusy(r) && !r.missing && removableWorktree(worktrees?.[project] ?? [], r)
           ? { id: `${prefix}remove`, label: t("sidebar.menu.deleteWorktree"), onSelect: () => onRemoveWorktree(project, r.path) }
           : undefined,
     });
@@ -723,7 +724,7 @@
           {#if open}
             {#each g.worktrees as r (r.path)}
               {@const rowOpen = isOpen(rowKey(r.path))}
-              {@const kind = t(r.main ? "sidebar.kindMain" : "sidebar.kindWorktreeCap")}
+              {@const kind = t(r.main ? "sidebar.kindMain" : r.missing ? "sidebar.kindMissingWorktree" : "sidebar.kindWorktreeCap")}
               {@const branch = r.branch ?? lastSegment(r.path)}
               <!-- The project the row belongs to; in a merged group with several Sides the row has its Side icon; the Side title and the kind are in the accessible name and the tooltip. -->
               {@const project = r.project ?? g.cwd}
@@ -737,16 +738,16 @@
               {@const rowText = `${isNarrow.current ? shortBranch : branch}${clone}`}
               {@const busy = isBusy(r)}
               <!-- A linked worktree with no session at all is one line: no chevron, a click starts a session there. -->
-              {@const compact = !r.main && !r.outsideRoots && !r.sessions.length && !baseGroup(g.cwd)?.worktrees.find((x) => x.path === r.path)?.sessions.length}
+              {@const compact = !r.main && !r.missing && !r.outsideRoots && !r.sessions.length && !baseGroup(g.cwd)?.worktrees.find((x) => x.path === r.path)?.sessions.length}
               {#snippet worktreeTip()}
                 <span>{`${rowSide ? `${rowSide.label} · ` : ""}${kind}`}</span>
                 <span class="font-medium">{`${branch}${clone}`}</span>
-                <span class="opacity-70">{r.outsideRoots ? t("sidebar.outsideRootsTitle", { path: r.path }) : r.path}</span>
+                <span class="opacity-70">{r.missing ? t("sidebar.missingWorktreeTitle", { path: r.path }) : r.outsideRoots ? t("sidebar.outsideRootsTitle", { path: r.path }) : r.path}</span>
               {/snippet}
               {#snippet worktreeToggle({ props }: { props: Attrs })}
                 <button
                   {...props}
-                  class={cn("flex h-7 w-full items-center gap-2 rounded-md pl-6 text-left text-sm outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none max-md:h-11 max-md:pr-26 pointer-coarse:pr-26", r.outsideRoots ? "pr-8" : "pr-1.5", "text-muted-foreground")}
+                  class={cn("flex h-7 w-full items-center gap-2 rounded-md pl-6 text-left text-sm outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none max-md:h-11 max-md:pr-26 pointer-coarse:pr-26", r.outsideRoots ? "pr-8" : "pr-1.5", "text-muted-foreground", r.missing && "opacity-60")}
                   aria-expanded={compact ? undefined : rowOpen}
                   onclick={() => (compact ? onNew(r.path) : toggle(rowKey(r.path)))}
                   aria-label={`${label}${r.outsideRoots ? ` ${t("sidebar.outsideRoots")}` : ""}${busy ? `, ${t("sidebar.removing")}` : ""}`}
@@ -758,25 +759,36 @@
                     <LoaderCircleIcon class="size-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   {:else if r.main}
                     <HouseIcon class="size-4 shrink-0 text-foreground" aria-hidden="true" data-testid="main-mark" />
+                  {:else if r.missing}
+                    <FolderXIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
                   {:else}
                     <GitBranchIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
                   {/if}
                   {#if rowSide}<SideIcon cwd={project} />{/if}
                   <span class={cn("min-w-0 truncate", r.main ? "font-medium text-foreground" : compact ? "font-normal" : "font-medium")}>{rowText}</span>
+                  {#if r.missing}
+                    <span class="shrink-0 text-faint text-xs" data-testid="worktree-missing">{t("sidebar.missing")}</span>
+                  {/if}
                   {#if busy}
                     <span class="shrink-0 text-xs" data-testid="worktree-removing">{t("sidebar.removing")}</span>
                   {/if}
                   {#if !compact}<ChevronRightIcon class={cn("ml-auto size-4 shrink-0 text-faint transition-transform motion-reduce:transition-none", rowOpen && "rotate-90")} aria-hidden="true" />{/if}
                 </button>
               {/snippet}
-              <div data-testid="worktree-row" data-path={r.path}>
+              <div data-testid="worktree-row" data-path={r.path} data-missing={r.missing ? "true" : undefined}>
                 <!-- OpenCode WorkspaceHeader: house or branch icon, <branch>, chevron; New session on hover. -->
                 <RowContextMenu testId="worktree-context-menu" entries={rowMenu(g, r, label, "worktree-context-")}>
                   {#snippet children({ props })}
                     <div {...props} class={cn("group/worktree relative", busy && "*:pointer-events-none opacity-50")} data-removing={busy || undefined} aria-busy={busy || undefined}>
                       <Tip trigger={worktreeToggle} tip={worktreeTip} />
-                      <!-- Touch has no tooltip: outside the roots a lock takes New session's place (same slot as the touch actions). -->
-                      {#if r.outsideRoots}
+                      <!-- Touch has no tooltip: outside the roots a lock and on a Missing worktree a folder-x take New session's place (same slot as the touch actions). -->
+                      {#if r.missing}
+                        <span class="pointer-events-none absolute inset-y-0 right-0.5 flex items-center" aria-hidden="true">
+                          <span class="grid size-6 place-items-center max-md:size-11 pointer-coarse:size-11">
+                            <FolderXIcon class="size-4 text-faint" aria-hidden="true" />
+                          </span>
+                        </span>
+                      {:else if r.outsideRoots}
                         <span class="pointer-events-none absolute inset-y-0 right-0.5 flex items-center" aria-hidden="true">
                           <span class="grid size-6 place-items-center max-md:size-11 pointer-coarse:size-11">
                             <LockIcon class="size-4 text-faint" data-testid="worktree-outside" />
