@@ -24,7 +24,7 @@
   import { ringLocate } from "@web/locate.ts";
   import { count, offer, scrolledFar } from "@web/recommendations.ts";
   import { addTag, parseSessionQuery, type FilterTag, type ParsedQuery } from "@web/session-filters.ts";
-  import { attentionOnly, byDay, classicGroup, collapseKeys, groupByCwd, groupKey, limitSessions, loadCollapsed, loadSidebarView, MORE, needsAttention, removableWorktree, revealKeys, rowKey, saveCollapsed, saveSidebarView, SHOWN, sortGroups, timeAgo, VIEW_EVENT, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
+  import { attentionOnly, byDay, classicGroup, collapseKeys, groupByCwd, groupKey, limitSessions, loadCollapsed, loadSidebarView, MORE, needsAttention, removableWorktree, revealKeys, rowKey, saveCollapsed, saveSidebarView, SHOWN, sortGroups, timeAgo, usableWorktree, VIEW_EVENT, type FilterContext, type MergeContext, type SessionGroup, type SidebarView, type WorktreeRow } from "@web/sessions.ts";
   import { groupEntries, groupSessions } from "@web/sidebar-menus.ts";
   import { projectName } from "@web/tabs.ts";
   import SideIcon from "@/components/app/sides-side-icon.svelte";
@@ -414,7 +414,7 @@
     const member = !!g.repo && r.main;
     return groupEntries({
       ...menuBase(prefix),
-      newSession: r.missing || r.outsideRoots || isBusy(r) ? undefined : () => onNew(r.path),
+      newSession: !usableWorktree(r) || isBusy(r) ? undefined : () => onNew(r.path),
       copyPath: onCopy && (() => (count("copyPath"), onCopy(r.path, "path"))),
       newWorktree: member && onNewWorktree && canWorktree(project) ? (quick) => onNewWorktree(project, quick) : undefined,
       cleanUp: member && onCleanUp ? () => onCleanUp({ kind: "project", cwd: project }) : undefined,
@@ -424,7 +424,7 @@
       databases: member && onDatabases && localProject(project) ? () => onDatabases(project) : undefined,
       tail: member
         ? { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => onRemove(project) }
-        : onRemoveWorktree && !isBusy(r) && !r.missing && removableWorktree(worktrees?.[project] ?? [], r)
+        : onRemoveWorktree && !isBusy(r) && removableWorktree(worktrees?.[project] ?? [], r)
           ? { id: `${prefix}remove`, label: t("sidebar.menu.deleteWorktree"), onSelect: () => onRemoveWorktree(project, r.path) }
           : undefined,
     });
@@ -738,7 +738,7 @@
               {@const rowText = `${isNarrow.current ? shortBranch : branch}${clone}`}
               {@const busy = isBusy(r)}
               <!-- A linked worktree with no session at all is one line: no chevron, a click starts a session there. -->
-              {@const compact = !r.main && !r.missing && !r.outsideRoots && !r.sessions.length && !baseGroup(g.cwd)?.worktrees.find((x) => x.path === r.path)?.sessions.length}
+              {@const compact = !r.main && usableWorktree(r) && !r.sessions.length && !baseGroup(g.cwd)?.worktrees.find((x) => x.path === r.path)?.sessions.length}
               {#snippet worktreeTip()}
                 <span>{`${rowSide ? `${rowSide.label} · ` : ""}${kind}`}</span>
                 <span class="font-medium">{`${branch}${clone}`}</span>

@@ -1,6 +1,6 @@
 // Pure logic of the Clean up dialog (GH-377): worktree candidates, safety text, selection, filters, sequential run.
 import type { SessionListItem, SessionState, Worktree, WorktreeBlock, WorktreeRemoveResult, WorktreeStatusResult } from "@agent-deck/protocol";
-import { externalWorktree, repoOf } from "./sessions.ts";
+import { cleanupWorktree, externalWorktree, repoOf } from "./sessions.ts";
 import { t } from "./i18n.ts";
 
 const DAY = 86_400_000;
@@ -44,7 +44,7 @@ export function cleanupCandidates(scope: CleanupScope, list: SessionListItem[], 
   const wts: WorktreeCandidate[] = [];
   for (const [main, rows] of repos) {
     for (const w of rows) {
-      if (w.main || w.missing) continue;
+      if (!cleanupWorktree(w)) continue;
       const own = list.filter((s) => s.cwd === w.path);
       wts.push({
         key: `wt:${w.path}`,

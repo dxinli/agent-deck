@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
+import { TOKEN_PROTOCOL_PREFIX, WS_PROTOCOL, isRemoteEditor, parseWorktreePath, type ArtifactPreviewResult, type ClientMessage, type CliName, type FsOpenExternalTargetResult, type HtmlPreviewResult, type MachineInfo, type MachineOpenExternalTargetResult, type ListResult, type MediaReadResult, type ServerMessage, type SessionListItem, type Settings, type Worktree, editorLabel, type EditorId } from "@agent-deck/protocol";
 import { ARTIFACT_ASSET_HEADERS, ARTIFACT_PREVIEW_MAX, artifactHeaders, assetKey, assetRequestAllowed, assetType, scratchpadBases, scratchpadOf, sideArtifactUrl } from "./artifact-preview.ts";
 import { configDir } from "./token.ts";
 import { createLocalHistory } from "./local-history.ts";
@@ -299,16 +299,15 @@ export function createDaemon(opts: {
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     return !!allowed(dir);
   };
-  /** `<project>/.claude/worktrees/<name>`: the missing worktree path and its open Project (the longest Project prefix), else undefined. */
-  const missingWorktreeOf = (cwd: string, openProjects: readonly string[]) => {
-    for (const project of [...openProjects].sort((a, b) => b.length - a.length)) {
-      const rel = relative(join(project, ".claude", "worktrees"), cwd);
-      const parts = rel.split(/[\\/]/);
-      if (parts.length !== 1 || !parts[0] || parts[0] === "." || parts[0] === ".." || isAbsolute(rel)) continue;
-      return { project, path: cwd };
-    }
-    return undefined;
+  /** `<project>/.claude/worktrees/<name>`: the open Project (the longest Project prefix) that owns missing worktree path `cwd`, else undefined. */
+  const missingWorktreeOf = (cwd: string, openProjects: readonly string[]): string | undefined => {
+    const parsed = parseWorktreePath(cwd);
+    if (!parsed) return undefined;
+    const root = resolve(parsed.project);
+    return [...openProjects].sort((a, b) => b.length - a.length).find((project) => resolve(project) === root);
   };
+  /** One Missing worktree row of an open Project: `main: false`, no branch. */
+  const missingWorktreeRow = (path: string): Worktree => ({ path, main: false, missing: true });
   /** The undo records of applied `fs.replace` calls, shared by every connection. */
   const replaceUndo = createReplaceUndo();
   /** Local history (local-history.ts): `before()` is the one entry point for every write that replaces file content. */
@@ -719,7 +718,7 @@ export function createDaemon(opts: {
     await Promise.all(
       existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
-        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingInRoots(w.path) ? { path: w.path, main: false, missing: true } : w));
+        if (l) worktrees[cwd] = l.map((w) => (!w.main && missingInRoots(w.path) ? missingWorktreeRow(w.path) : w));
       }),
     );
     const origins: Record<string, string> = {};
@@ -741,8 +740,8 @@ export function createDaemon(opts: {
     const fallback = new Map<string, { cwd: string; lastActivity: number }>();
     for (const { cwd } of [...missingCwds.values()].sort((a, b) => b.lastActivity - a.lastActivity)) {
       if (worktreeRows.has(cwd)) continue;
-      const wt = missingWorktreeOf(cwd, existing);
-      if (wt) (worktrees[wt.project] ??= []).push({ path: wt.path, main: false, missing: true });
+      const project = missingWorktreeOf(cwd, existing);
+      if (project) (worktrees[project] ??= []).push(missingWorktreeRow(cwd));
       else fallback.set(cwd, { cwd, lastActivity: missingCwds.get(cwd)!.lastActivity });
     }
     worktreePaths = new Set(Object.values(worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path)));

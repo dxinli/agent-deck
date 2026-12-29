@@ -1,11 +1,18 @@
 // Directory choices for resuming a Missing-cwd Session: opened Projects and their existing worktrees.
-import type { Worktree } from "@agent-deck/protocol";
+import { parseWorktreePath, type Worktree } from "@agent-deck/protocol";
 import { baseName } from "./paths.ts";
 import { projectCwd, usableProjects, usableWorktree } from "./sessions.ts";
 
-/** One directory offered by the resume directory picker. */
-export type ResumeDirectoryOption = {
+/** One directory offered by the shared directory picker (path, optional label and kind). */
+export type DirectoryPickerOption = {
   path: string;
+  /** Short display name (Project folder name or worktree branch); the path is shown below when it differs. */
+  label?: string;
+  kind?: "project" | "worktree";
+};
+
+/** One directory offered by the resume directory picker. */
+export type ResumeDirectoryOption = DirectoryPickerOption & {
   /** Project folder name for a Project root; branch (or folder name) for a worktree. */
   label: string;
   kind: "project" | "worktree";
@@ -40,8 +47,8 @@ export function originalProjectRoot(cwd: string, worktrees: Record<string, Workt
   for (const [project, rows] of Object.entries(worktrees)) {
     if (rows.some((w) => w.missing && projectCwd(w.path) === p)) return projectCwd(project);
   }
-  const m = /^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(p);
-  return m?.[1] ? projectCwd(m[1]) : undefined;
+  const parsed = parseWorktreePath(p);
+  return parsed ? projectCwd(parsed.project) : undefined;
 }
 
 /** The prefill for the resume directory picker: the original Project root (or the cwd itself) when it is a candidate. */

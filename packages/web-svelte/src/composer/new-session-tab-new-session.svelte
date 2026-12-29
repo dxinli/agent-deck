@@ -5,7 +5,7 @@
   import { branchFolder, branchNameError, normalizeBranchName } from "@agent-deck/protocol";
   import { lastSegment } from "@web/app-shell.ts";
   import { isImeKey } from "@web/ime.ts";
-  import { byRow, projectOf, worktreeName } from "@web/sessions.ts";
+  import { byRow, projectOf, usableWorktree, worktreeName } from "@web/sessions.ts";
   import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -60,7 +60,7 @@
     chosenCli = undefined;
   });
 
-  const runIn = $derived(((project && worktrees[project]) || []).filter((w) => !w.outsideRoots && !w.missing).sort(byRow));
+  const runIn = $derived(((project && worktrees[project]) || []).filter(usableWorktree).sort(byRow));
   const here = $derived(runIn.find((w) => w.path === cwd));
   // The Select value while a new worktree is pending (never an item: the menu lists existing worktrees only).
   const NEW_WT = "\0worktree";

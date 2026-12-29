@@ -389,6 +389,27 @@ describe("a TUI Session whose cwd disappeared", () => {
     }
   });
 
+  it("keeps a missing cwd outside the exact .claude/worktrees/<name> convention as its own fallback group", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const nestedGone = join(root, ".claude", "worktrees", "extra", "gone");
+    mkdirSync(nestedGone, { recursive: true });
+    const row = missingRow("missing-extra-segment", nestedGone);
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const d = await bootMissing({ root, rows: [row], projects });
+    try {
+      rmSync(nestedGone, { recursive: true, force: true });
+      const result = await d.listed();
+      expect(result.projects).toContain(nestedGone);
+      expect(result.worktrees?.[root]?.some((w) => w.path === nestedGone)).not.toBe(true);
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: nestedGone, missing: true });
+    } finally {
+      await d.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a missing worktree attributed across daemon restarts and never seeds it as a Project", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
     const wt = join(root, ".claude", "worktrees", "gone-wt");

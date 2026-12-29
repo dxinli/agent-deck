@@ -34,6 +34,9 @@ export const projectOf = (cwd: string, worktrees: Record<string, Worktree[]> = {
 /** A worktree row usable as a working directory: existing (not a Missing worktree) and inside the allowlisted roots. */
 export const usableWorktree = (w: Pick<Worktree, "missing" | "outsideRoots">) => !w.missing && !w.outsideRoots;
 
+/** A worktree row offered to Clean up: not main and not a Missing worktree (blocked rows such as outsideRoots stay listed). */
+export const cleanupWorktree = (w: Pick<Worktree, "main" | "missing">) => !w.main && !w.missing;
+
 /** Opened Projects usable as working directories: display-only fallback Projects of Missing-cwd Sessions are excluded. */
 export function usableProjects(projects: readonly string[], sessions: readonly Pick<SessionListItem, "cwd" | "missing">[] = []): string[] {
   const missing = new Set(sessions.filter((s) => s.missing).map((s) => projectCwd(s.cwd)));
@@ -45,7 +48,7 @@ export function usableProjects(projects: readonly string[], sessions: readonly P
  * daemon (status `blocked: "symlink"`).
  */
 export function removableWorktree(list: Worktree[], w: Worktree) {
-  return !!list.find((x) => x.main) && !w.main && !w.missing && !w.outsideRoots && !w.locked;
+  return !!list.find((x) => x.main) && !w.main && usableWorktree(w) && !w.locked;
 }
 
 /** A linked worktree that is not directly in `<main>/.claude/worktrees` (made by hand or by another tool). */

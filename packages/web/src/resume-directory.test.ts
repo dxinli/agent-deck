@@ -23,10 +23,16 @@ describe("resume directory choices", () => {
     ]);
   });
 
-  it("derives the original Project root from the Missing worktree row or the .claude/worktrees path", () => {
-    expect(originalProjectRoot(GONE, worktrees)).toBe(P);
-    expect(originalProjectRoot("/home/u/api/.claude/worktrees/gone")).toBe("/home/u/api");
-    expect(originalProjectRoot("/home/u/elsewhere")).toBeUndefined();
+  it.each([
+    [GONE, P],
+    ["/home/u/api/.claude/worktrees/gone", "/home/u/api"],
+    ["/home/u/api/.claude/worktrees/gone/", "/home/u/api"],
+    ["/home/u/api/.claude/worktrees/a/gone", undefined],
+    ["/home/u/api/.claude/worktrees/..", undefined],
+    ["C:\\work\\api\\.claude\\worktrees\\gone", "C:\\work\\api"],
+    ["/home/u/elsewhere", undefined],
+  ])("derives the original Project root from the Missing worktree row or the .claude/worktrees path (%s)", (cwd, expected) => {
+    expect(originalProjectRoot(cwd, worktrees)).toBe(expected);
   });
 
   it("prefills the original Project root when it is a candidate", () => {
