@@ -51,6 +51,8 @@ export function groupEntries(o: {
   rename?: () => void;
   /** "Project settings…" (GH-894): the Project settings dialog of this project. A list (merged group): one item per Side project, "Project settings · <Side>…". */
   projectSettings?: (() => void) | { label: string; icon?: MenuIcon; onSelect: () => void }[];
+  /** "Databases": the Databases page focused on this Project's compose configs. A list (merged group): one item per Side project. */
+  databases?: (() => void) | { label: string; icon?: MenuIcon; onSelect: () => void }[];
   /** The open-in-app section of the project / worktree folder (open-external-menu.ts): "Open in <app>". */
   apps?: { id: string; label: string; title?: string; disabled?: boolean; onSelect: () => void }[];
   /** First lines of the menu, not items: the Sides and paths a merged row or group stands for. */
@@ -79,6 +81,10 @@ export function groupEntries(o: {
   if (o.projectSettings) {
     const own = typeof o.projectSettings === "function" ? [{ label: t("sidebar.menu.projectSettings"), onSelect: o.projectSettings, icon: undefined }] : o.projectSettings;
     own.forEach((x, i) => e.push(...(i === 0 && !o.copyPath && !o.rename ? [{ kind: "sep" as const }] : []), { kind: "item", id: `${p}project-settings${own.length > 1 ? `-${i}` : ""}`, label: x.label, icon: x.icon, onSelect: x.onSelect }));
+  }
+  if (o.databases) {
+    const own = typeof o.databases === "function" ? [{ label: t("sidebar.menu.databases"), onSelect: o.databases, icon: undefined }] : o.databases;
+    own.forEach((x, i) => e.push({ kind: "item", id: `${p}databases${own.length > 1 ? `-${i}` : ""}`, label: x.label, icon: x.icon, onSelect: x.onSelect }));
   }
   e.push({ kind: "sep" }, { kind: "check", id: `${p}needs-attention`, label: t("sidebar.menu.needsAttention"), checked: o.needsAttention, onChange: o.setNeedsAttention });
   if (o.cleanUp) e.push({ kind: "sep" }, { kind: "item", id: `${p}cleanup`, label: t("sidebar.menu.cleanUp"), onSelect: o.cleanUp });

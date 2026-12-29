@@ -150,6 +150,7 @@ export default {
   "label.machineTitle": "Tên và biểu tượng của {name}",
   "sidebar.menu.rename": "Đổi tên và biểu tượng…",
   "sidebar.menu.projectSettings": "Cài đặt dự án…",
+  "sidebar.menu.databases": "Cơ sở dữ liệu",
   "settings.sides.edit": "Đổi tên và biểu tượng của {name}",
   "settings.sides.local": "Máy này",
   "sidebar.menu.copyPath": "Sao chép đường dẫn",

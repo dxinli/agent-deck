@@ -87,6 +87,8 @@
     /** Opens the Project settings dialog of a project. */
     /** `side`: the Side title of the project, in a merged group, for the dialog title. */
     onProjectSettings?: (cwd: string, side?: string) => void;
+    /** Opens the Databases page focused on this Project. */
+    onDatabases?: (cwd: string) => void;
     onOpenProject: () => void;
     /** Session whose row shows the title editor. */
     renaming?: string;
@@ -103,7 +105,7 @@
     onCopy?: (text: string, what: string) => void;
   }
 
-  let { list, projects, worktrees, origins, sideOrder, state: stateOf, titleLoading, resuming, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onCopy }: Props = $props();
+  let { list, projects, worktrees, origins, sideOrder, state: stateOf, titleLoading, resuming, unread, activeId, onOpen, onNew, onRemove, onNewWorktree, onRemoveWorktree, onWarmWorktree, removing, onCleanUp, onEditProject, onProjectSettings, onDatabases, onOpenProject, renaming, renamingFromMenu, onAction, onRenamed, search, reveal: revealSeq, onCopy }: Props = $props();
 
   const emptyId = $props.id();
   const loc = locale();
@@ -347,6 +349,16 @@
           return { cwd, title: sideOf(cwd)?.label ?? lastSegment(cwd) };
         })
       : [];
+  /** v1 Databases discovers Hub-local Projects only: a Side's project has no Databases block to jump to. */
+  const localProject = (cwd: string) => (sideInfo(cwd)?.id ?? LOCAL_SIDE) === LOCAL_SIDE;
+  const localMerged = (g: SessionGroup) => mergedProjects(g).filter((m) => localProject(m.cwd));
+  const databasesMenu = (g: SessionGroup) => {
+    if (!onDatabases) return undefined;
+    if (!g.repo) return localProject(g.cwd) ? () => onDatabases(g.cwd) : undefined;
+    const local = localMerged(g);
+    if (local.length > 1) return local.map((m) => ({ label: `${t("sidebar.menu.databases")} · ${m.title}`, icon: sideIcon(m.cwd), onSelect: () => onDatabases(m.cwd) }));
+    return local.length === 1 ? () => onDatabases(local[0]!.cwd) : undefined;
+  };
   /** A Side's state in words for the Sides tooltip. */
   const sideStateText = (cwd: string) => {
     const st = sideInfo(cwd)?.state ?? "ready";
@@ -388,6 +400,7 @@
         (mergedProjects(g).length > 1
           ? mergedProjects(g).map((m) => ({ label: t("sidebar.projectSettingsSide", { side: m.title }), icon: sideIcon(m.cwd), onSelect: () => onProjectSettings(m.cwd, m.title) }))
           : () => onProjectSettings(g.cwd, g.repo ? sideOf(g.cwd)?.label : undefined)),
+      databases: databasesMenu(g),
       cleanUp: onCleanUp && (() => onCleanUp(g.repo ? { kind: "repository", cwds: g.members, name: pname(g.cwd) } : { kind: "project", cwd: g.cwd })),
       apps: appsOf(g.cwd),
       info: sidesOf(g).map((x) => ({ icon: sideIcon(x.cwd), label: x.title })),
@@ -407,6 +420,7 @@
       apps: appsOf(r.path),
       info: g.repo && g.sides!.length > 1 ? [{ icon: sideIcon(project), label: [sideOf(project)?.label, r.path].filter(Boolean).join(" · ") }] : undefined,
       projectSettings: member && onProjectSettings ? () => onProjectSettings(project, sideOf(project)?.label) : undefined,
+      databases: member && onDatabases && localProject(project) ? () => onDatabases(project) : undefined,
       tail: member
         ? { id: `${prefix}remove`, label: t("sidebar.menu.removeFromList"), onSelect: () => onRemove(project) }
         : onRemoveWorktree && !isBusy(r) && removableWorktree(worktrees?.[project] ?? [], r)

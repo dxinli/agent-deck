@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { canOpenSide, externalEntries, externalHow, isAndroidBrowser, isExternalId, loadRemoteSshHost, remoteEditorUri, remoteOpenFolder, remoteOpenHost, saveRemoteSshHost, type StorageLike } from "./open-external-menu.ts";
+import { canOpenSide, externalEntries, externalHow, isAndroidBrowser, isExternalId, loadRemoteSshHost, REMOTE_EDITORS, remoteEditorUri, remoteOpenFolder, remoteOpenHost, saveRemoteSshHost, type StorageLike } from "./open-external-menu.ts";
 import { treeMenuSections } from "./file-tree-menu.ts";
 
 const editors = [{ id: "code" as const, label: "VS Code" }, { id: "idea" as const, label: "IntelliJ IDEA" }];
@@ -25,15 +25,24 @@ describe("externalEntries (GH-612)", () => {
     expect(isExternalId(e[1]!.id) && externalHow(e[1]!.id)).toBe("code");
     expect(isExternalId("copyPath")).toBe(false);
   });
-  it("SSH Side: only VS Code and Cursor, no reveal/default/custom; the title says Remote-SSH", () => {
-    const all = [...editors, { id: "cursor" as const, label: "Cursor" }, { id: "idea" as const, label: "IntelliJ IDEA" }, { id: "custom" as const, label: "My Editor" }];
+  it("SSH Side: only editors that open remote paths, no reveal/default/custom; the title says SSH", () => {
+    const all = [
+      ...editors,
+      { id: "cursor" as const, label: "Cursor" },
+      { id: "idea" as const, label: "IntelliJ IDEA" },
+      { id: "openidea" as const, label: "OpenIDEA" },
+      { id: "winc" as const, label: "Winc" },
+      { id: "custom" as const, label: "My Editor" },
+    ];
     const e = externalEntries({ isDir: false, editors: all, remote: true, platform: "mac" });
     expect(e.map((x) => [x.id, x.label, x.testId])).toEqual([
       ["ext:code", "Open in VS Code", "ext-menu-code"],
       ["ext:cursor", "Open in Cursor", "ext-menu-cursor"],
+      ["ext:openidea", "Open in OpenIDEA", "ext-menu-openidea"],
+      ["ext:winc", "Open in Winc", "ext-menu-winc"],
     ]);
-    expect(e.every((x) => /Remote-SSH/.test(x.title ?? ""))).toBe(true);
-    expect(externalEntries({ isDir: true, editors: all, remote: true, platform: "mac" }).map((x) => x.id)).toEqual(["ext:code", "ext:cursor"]);
+    expect(e.every((x) => /via SSH/.test(x.title ?? ""))).toBe(true);
+    expect(externalEntries({ isDir: true, editors: all, remote: true, platform: "mac" }).map((x) => x.id)).toEqual(["ext:code", "ext:cursor", "ext:openidea", "ext:winc"]);
     expect(externalEntries({ isDir: false, editors: all, remote: true, disabled: true }).every((x) => x.disabled)).toBe(true);
     expect(externalEntries({ isDir: false, editors: [{ id: "idea", label: "IntelliJ IDEA" }, { id: "custom", label: "X" }], remote: true })).toEqual([]);
   });
@@ -63,9 +72,12 @@ describe("Remote browser Open in app (ADR 0032)", () => {
     expect(isAndroidBrowser("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")).toBe(false);
   });
 
-  it("builds Remote-SSH URIs for VS Code and Cursor", () => {
+  it("builds remote SSH URIs for VS Code, Cursor and OpenIDEA; Winc is not a Remote browser editor", () => {
     expect(remoteEditorUri("code", "devbox", "/home/me/code/project")).toBe("vscode://vscode-remote/ssh-remote+devbox/home/me/code/project");
     expect(remoteEditorUri("cursor", "me@host", "/srv/my project")).toBe("cursor://vscode-remote/ssh-remote+me%40host/srv/my%20project");
+    expect(remoteEditorUri("openidea", "devbox", "/home/me/code/project")).toBe("openidea://open?ssh=devbox&project=%2Fhome%2Fme%2Fcode%2Fproject");
+    expect(remoteEditorUri("openidea", "me@host", "/srv/my project")).toBe("openidea://open?ssh=me%40host&project=%2Fsrv%2Fmy%20project");
+    expect(REMOTE_EDITORS.map((x) => x.id)).toEqual(["code", "cursor", "openidea"]);
   });
 
   it("files open their project root or parent folder; SSH Sides use their own alias, others the Hub host", () => {

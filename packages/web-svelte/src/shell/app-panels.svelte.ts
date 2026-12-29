@@ -2,7 +2,7 @@
 import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/protocol";
-import { isRemoteEditor, LOCAL_SIDE } from "@agent-deck/protocol";
+import { isRemoteUriEditor, LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
@@ -201,8 +201,8 @@ export function createPanels(app: App): PanelsSlice {
     return a !== "main" && (a === "side" ? sideShown : bottomShown) && activeOf(a as DockArea) === p && !app.docks.dockSelOf(a as DockArea);
   };
   const inSight = (p: PaneId) => (areaOf(layoutNow, p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && areaOf(layoutNow, p) === "side"));
-  /** The active main-area tab is a machine page (Filesystem or HOME Terminal): no session, no dock, no sidebar. */
-  const machinePageActive = $derived(kindOf(app.ws.activeId ?? "") === "filesystem" || kindOf(app.ws.activeId ?? "") === "home-terminal");
+  /** The active main-area tab is a machine page (Filesystem, HOME Terminal or Databases): no session, no dock, no sidebar. */
+  const machinePageActive = $derived(["filesystem", "home-terminal", "databases"].includes(kindOf(app.ws.activeId ?? "") ?? ""));
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
@@ -303,10 +303,10 @@ export function createPanels(app: App): PanelsSlice {
   const openExternal = $derived.by<OpenExternal | undefined>(() => {
     // Android cannot launch a desktop editor (ADR 0032): no Open in app entries at all.
     if (isAndroidBrowser()) return undefined;
-    // A Remote browser opens its own VS Code / Cursor via Remote-SSH; the daemon machine never starts an app for it.
+    // A Remote browser opens its own URI-capable editor (VS Code / Cursor / OpenIDEA) via Remote-SSH; the daemon machine never starts an app for it.
     if (!onDaemonMachine()) {
       const open = (path: string, how: ExternalHow, side: string, isDir: boolean | undefined, root: string | undefined) => {
-        if (!isRemoteEditor(how)) {
+        if (!isRemoteUriEditor(how)) {
           app.ui.setToast(t("files.menu.openRemoteUnsupported"));
           return;
         }
@@ -315,7 +315,7 @@ export function createPanels(app: App): PanelsSlice {
           app.ui.setToast(t("files.menu.openRemoteNoHost"));
           return;
         }
-        // VS Code remote URIs open a folder (and its terminal): files open their project root or parent folder.
+        // Remote URIs open a folder (and its terminal): files open their project root or parent folder.
         launchClientUri(remoteEditorUri(how, alias, remoteOpenFolder(path, isDir, root)));
       };
       return {

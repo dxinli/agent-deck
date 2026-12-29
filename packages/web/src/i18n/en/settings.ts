@@ -304,7 +304,7 @@ export default {
   "settings.remoteOpen.title": "Open in app on this device",
   "settings.remoteOpen.host": "SSH host",
   "settings.remoteOpen.hostPlaceholder": "e.g. my-host",
-  "settings.remoteOpen.hostHint": "Host from this device's SSH config, used by VS Code / Cursor via Remote-SSH. Files on an SSH Side use that Side's SSH alias.",
+  "settings.remoteOpen.hostHint": "Host from this device's SSH config, used by VS Code / Cursor / OpenIDEA via Remote-SSH. Files on an SSH Side use that Side's SSH alias.",
   "jira.urlHint": "Cloud: https://<site>.atlassian.net. Data Center or Server: the https address of your Jira. Changing the host clears the token.",
   "jira.email": "Email",
   "jira.emailHint": "Your Atlassian account email (Jira Cloud only).",

@@ -86,12 +86,17 @@
 
 ## CI
 
-`.github/workflows/tests.yml`（GitHub Actions，Node 22，npm cache，无 secrets）：
+`.github/workflows/tests.yml`（GitHub Actions，Node 22，无 secrets）把检查拆成并行 job：
+
+- `typecheck`：`npm run typecheck`。
+- `test` matrix：按 Vitest project 和 shard 拆分：`node` 2 shards、`web` 1、`web-svelte` 3 shards。每个 job 用 `--project` + `--shard` 只跑自己那份；PR 带 `--changed origin/<base>`（和 `test:branch` 同样的选择，diff 里有 `forceRerunTriggers` 文件——包括 workflow 文件本身——就各自跑全量），`release-*` 分支、`v*` 标签和手动触发跑全量。
+- 缓存：`actions/setup-node` 按 `package-lock.json` 缓存 npm 下载（`npm ci --prefer-offline --no-audit --no-fund`）；`vitest.config.ts` 开启 `fsModuleCache`，CI 用 `actions/cache` 缓存 `node_modules/.vitest-cache`（按文件内容、配置和 lockfile 寻址，跨运行复用编译后的测试模块）。
+- 每个测试 job 的 worker 数仍用 `vitest.config.ts` 默认值（4-vCPU runner 上 2 个；见 `tests.yml` 注释，满核会让事件循环卡顿并触发 15s 超时）。
 
 | 触发 | 跑什么 |
 |---|---|
-| Pull request | `npm run typecheck`，然后 `vitest run --changed origin/<base>`（和 `test:branch` 同样的选择；diff 里有 `forceRerunTriggers` 文件——包括 workflow 文件本身——就全量） |
-| 推 `release-*` 分支、`v*` 标签、手动 | `npm run typecheck`，然后 `npm test`（全量） |
+| Pull request | `typecheck` + 各 project/shard 的受影响测试 |
+| 推 `release-*` 分支、`v*` 标签、手动 | `typecheck` + 各 project/shard 的全量测试 |
 
 没有夜间全量。E2E（`npm run e2e`）不进 CI。
 

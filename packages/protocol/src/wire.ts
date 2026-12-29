@@ -82,6 +82,86 @@ export type MachineListResult = { path: string | null; entries: MachineEntry[]; 
 /** `writable`: the page editor may save this path (`wholeMachine`, or inside the Side's roots). */
 export type MachineReadResult = FsReadResult & { writable: boolean; readOnly?: true };
 
+/** The database / message service engines discovered by the Databases page. */
+export const DATABASE_KINDS = ["postgres", "mysql", "redis", "mongodb", "rabbitmq"] as const;
+export type DatabaseKind = (typeof DATABASE_KINDS)[number];
+/** A source's engine: one of the supported DatabaseKinds, or `other` for an explicitly unsupported engine. */
+export type DatabaseSourceKind = DatabaseKind | "other";
+/** One discovered Data source. Never carries credentials. */
+export type DatabaseSource = {
+  /** Stable identity key, e.g. `host:postgres:5432`. */
+  key: string;
+  kind: DatabaseSourceKind;
+  /** The engine name when `kind` is `other`, e.g. `kafka`. */
+  engine?: string;
+  status: "reachable" | "unreachable" | "unsupported" | "missing_credentials" | "not_running";
+  host: string;
+  port: number;
+  /** `host:port` for display and connections. */
+  address: string;
+  name?: string;
+  /** Whether a password was found in a known environment variable; the value is never returned. */
+  hasPassword?: boolean;
+  /** The known environment variable that holds the password or password-file reference; never its value. */
+  credentialSource?: string;
+  /** Why a source is not reachable, when the reason is actionable. */
+  reason?: "no_published_port";
+  /** Project config grouping (Projects section only): Project cwd, compose file path relative to it, and service name. */
+  projectCwd?: string;
+  composeRel?: string;
+  service?: string;
+};
+/** Docker discovery state for the Machine section; a Docker failure leaves host-service results intact. */
+export type DockerScanState =
+  | { status: "ok"; warnings?: string[] }
+  | { status: "not_installed" | "not_running" | "permission" | "error"; error: string };
+export type DatabaseScanState =
+  | { status: "ok"; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "unsupported"; platform: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState }
+  | { status: "error"; error: string; platform?: MachinePlatform; sources: DatabaseSource[]; docker?: DockerScanState };
+/** Allocation of one Data endpoint; `port` is fixed for the lifetime of the mapping. */
+export type DatabaseEndpointState =
+  | { status: "unallocated" }
+  | { status: "allocated"; port: number; host: string; address: string; active?: boolean; error?: string }
+  | { status: "unavailable"; reason: "tailscale_disabled" | "unreachable" | "unsupported" | "port_exhausted" | "error"; message: string };
+
+/** One Data source's stable endpoint information in `databases.list` (never a password). */
+export type DatabaseSourceEndpoint = { sourceKey: string; state: DatabaseEndpointState };
+
+/** Machine/Projects scan state plus the endpoint assignments visible on this Hub. */
+export type DatabasesListResult = {
+  machine: DatabaseScanState;
+  projects: DatabaseScanState;
+  endpoints?: DatabaseSourceEndpoint[];
+  tailscale?: { enabled: boolean; hostname?: string };
+};
+
+/** Structured connection descriptor for `databases.connection`; passwords only when explicitly requested. */
+export type DataSourceDescriptor = {
+  sourceKey: string;
+  kind: DatabaseSourceKind;
+  engine?: string;
+  name?: string;
+  host: string;
+  port: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  vhost?: string;
+  endpoint: { port: number; host: string; address: string };
+};
+
+export type DataSourceDescriptorResult = { descriptor: DataSourceDescriptor };
+
+export type DatabaseForgetResult = { sourceKey: string; retiredPort?: number };
+
+export type DataEndpointErrorCode =
+  | "unknown_source"
+  | "source_unreachable"
+  | "tailscale_disabled"
+  | "endpoint_allocation_failed"
+  | "port_range_exhausted";
+
 /**
  * Every client message carries a `reqId`; the daemon answers with a `reply` or an `error` with the same `reqId`.
  * `side`: the side (SideInfo.id) that handles it, on a daemon with sides; without it the daemon routes by session, terminal or path.
@@ -186,7 +266,7 @@ export type ClientMessage = { reqId: string; side?: string } & (
    * `covered` (GH-158): the sessions this page shows in-app notification cards for (in-app on, page focused and visible); no push or desktop notification for them either. Absent otherwise; an empty array is a page with in-app on and no listed session.
    */
   | { type: "push.focus"; sessionId?: string; covered?: string[] }
-  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Only a Host-local browser may ask; the app starts on the daemon machine. A WSL Side opens the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code or Cursor through Remote-SSH (`--remote ssh-remote+<alias>`; no reveal, default app, custom editor or other editors). A Docker Side: `side_unsupported`. A Remote browser is refused with `not_local`; it opens its own VS Code / Cursor via the `vscode://` / `cursor://` URI scheme. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `not_local`, `editor_missing`, `open_failed`. */
+  /** Opens a file or folder (absolute, inside the roots; `cwd` is the session folder, also inside) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Only a Host-local browser may ask; the app starts on the daemon machine. A WSL Side opens the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code, Cursor, OpenIDEA or Winc through Remote-SSH (`--remote ssh-remote+<alias>`, `ssh://<alias>/<folder>`, or the editor's SSH CLI; no reveal, default app, custom editor or IntelliJ IDEA). A Docker Side: `side_unsupported`. A Remote browser is refused with `not_local`; it opens its own VS Code, Cursor or OpenIDEA via the `vscode://` / `cursor://` / `openidea://` URI scheme. Reply `{}`. Other errors: `bad_request`, `cwd_not_allowed`, `path_not_allowed`, `not_found`, `not_local`, `editor_missing`, `open_failed`. */
   | { type: "fs.openExternal"; path: string; cwd: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `fs.openExternal`'s target to its canonical path, session root and folder kind after the Side's roots check (for an SSH Side, whose editor runs on the Hub machine). Reply FsOpenExternalTargetResult; errors as `fs.openExternal` (without `open_failed`). */
   | { type: "fs.openExternalTarget"; path: string; cwd: string }
@@ -268,10 +348,16 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "machine.writeChunk"; path: string; offset: number; data: string; mode?: number }
   | { type: "machine.delete"; path: string; dryRun?: boolean }
   | { type: "machine.duplicate"; path: string }
-  /** Opens a file or folder in the Filesystem tab (machine policy: whole machine for a Host-local browser, else the Side's roots) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Only a Host-local browser may ask (`not_local` for a Remote browser, which opens its own VS Code / Cursor). Local and WSL Sides open the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code or Cursor through Remote-SSH (`code`/`cursor` only); Docker: `side_unsupported`. Reply `{}`; errors as `fs.openExternal`. */
+  /** Opens a file or folder in the Filesystem tab (machine policy: whole machine for a Host-local browser, else the Side's roots) in the OS file manager (`reveal`), the default app (`default`, files only) or a detected editor. Only a Host-local browser may ask (`not_local` for a Remote browser, which opens its own VS Code, Cursor or OpenIDEA). Local and WSL Sides open the app there; an SSH Side validates the path there and opens it in the Hub machine's VS Code, Cursor, OpenIDEA or Winc through Remote-SSH (`code`/`cursor`/`openidea`/`winc`); Docker: `side_unsupported`. Reply `{}`; errors as `fs.openExternal`. */
   | { type: "machine.openExternal"; path: string; with: "reveal" | "default" | EditorId | "custom" }
   /** Hub to Side only: resolves `machine.openExternal`'s target under the connection's machine policy. Reply MachineOpenExternalTargetResult; errors as `machine.read`. */
   | { type: "machine.openExternalTarget"; path: string }
+  /** Lists Hub-local Data sources for the Databases page (Machine and Projects). Never returns passwords. */
+  | { type: "databases.list" }
+  /** Describes how to connect to one Data source; allocates a Data endpoint on demand. Never returns a password unless explicitly requested. */
+  | { type: "databases.connection"; sourceKey: string; includePassword?: boolean }
+  /** Removes a Data endpoint mapping and permanently retires its port; never touches the underlying service or Project files. */
+  | { type: "databases.forget"; sourceKey: string }
   /** Bounded search inside an explicitly selected directory (never `/`, never across nested mount points or links). */
   | { type: "machine.search"; cwd: string; query: string }
   | { type: "machine.grep"; cwd: string; query: string; regex?: boolean; globs?: string; includeIgnored?: boolean }
@@ -711,7 +797,8 @@ export type ScratchArtifact = { path: string; title: string; feature: string; mt
 export type ArtifactListResult = { artifacts: ScratchArtifact[] };
 
 /**
- * `projects`: added project cwds only (project.open, a created session, a deep link), newest activity first.
+ * `projects`: added project cwds (project.open, a created session, a deep link), newest activity first, plus display-only
+ * entries for TUI Sessions whose cwd disappeared inside the roots (unless that project or an ancestor was removed).
  * `sessions`: only sessions of those projects and of their worktrees inside the roots.
  * `recentProjects`: cwds with sessions that are not added, newest activity first: suggestions for the Open project dialog.
  */
@@ -1237,10 +1324,13 @@ export type SettingsPatch = { [S in keyof Settings]?: Partial<Settings[S]> };
 export type ClaudeAccountInfo = { id: string; name: string };
 export type CodexAccountInfo = { id: string; name: string };
 /** An editor the hub can open a path in. */
-export type EditorId = "code" | "cursor" | "idea";
-/** The editors whose CLI opens a remote path over SSH (Remote-SSH): the only ones an SSH Side offers. */
-export type RemoteEditorId = "code" | "cursor";
-export const isRemoteEditor = (w: unknown): w is RemoteEditorId => w === "code" || w === "cursor";
+export type EditorId = "code" | "cursor" | "idea" | "openidea" | "winc";
+/** The editors whose CLI opens a remote path over SSH: the ones an SSH Side offers. */
+export type RemoteEditorId = "code" | "cursor" | "openidea" | "winc";
+export const isRemoteEditor = (w: unknown): w is RemoteEditorId => w === "code" || w === "cursor" || w === "openidea" || w === "winc";
+/** The editors a Remote browser can open through a URI scheme: Winc has no remote URI. */
+export type RemoteUriEditorId = "code" | "cursor" | "openidea";
+export const isRemoteUriEditor = (w: unknown): w is RemoteUriEditorId => w === "code" || w === "cursor" || w === "openidea";
 export type SettingsResult = { settings: Settings; daemon?: { host: string; version?: string; desktopForcedOff?: true; /** The daemon's own environment has CLAUDE_CODE_OAUTH_TOKEN: the Default Claude account is that token. */ claudeEnvToken?: true; /** This daemon can hold a sleep inhibitor (`supported`) and the last failure (`error`, kept until the setting is turned off); absent from a side or an older daemon. */ keepAwake?: { supported: boolean; error?: string }; /** The OS launcher shortcut exists; absent: this daemon cannot make one (side, older daemon, other OS). */ shortcut?: { installed: boolean }; /** Editors found on the hub (fs.openExternal `with`); absent from a side or an older daemon. */ editors?: { id: EditorId | "custom"; label: string }[] }; /** A Jira token is saved for the global Jira URL (the token itself is write-only). */ jiraToken?: boolean; /** The daemon takes `settings.project` (a per-Project overrides patch); absent from an older daemon, which only takes the whole map. */ projectPatch?: true; /** The Jira origins (scheme + host + port; not secret) that have a saved token: the global URL's and the Project overrides'. Absent from an older daemon, which has no Jira per Project. */ jiraTokens?: string[]; /** The saved Claude token accounts, without tokens. */ claudeAccounts?: ClaudeAccountInfo[]; /** The saved Codex API key accounts, without keys. */ codexAccounts?: CodexAccountInfo[]; /** An old-format token was cleared by a security update and none is saved since (GH-487). */ jiraTokenReset?: true };
 /** Spans of the daemon the monitor times (code constants; never a user value). */
 /** First-send marks a browser reports (`perf.client`), ms since send pressed; a closed list. */

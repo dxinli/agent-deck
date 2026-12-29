@@ -666,8 +666,10 @@ export function createCodexAdapter(o: CodexAdapterOptions = {}): CliAdapter {
         const id = m[1]!;
         if (id === opts.current || opts.claimed(id)) continue;
         // Subagent threads create their own lock (and a child rollout right after); never adopt one as this session's
-        // conversation.
-        if (metaOfThread(id, files)?.child) continue;
+        // conversation. When a rollout already exists for the thread, its cwd must match too: a lock only names the
+        // writer, not the folder, so without this a same-machine launch in another cwd could be mistaken for ours.
+        const meta = metaOfThread(id, files);
+        if (meta && (meta.child || !sameDir(meta.cwd, opts.cwd))) continue;
         try {
           const st = statSync(join(locksDir, name));
           if (st.mtimeMs < opts.since - 60_000) continue;

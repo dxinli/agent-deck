@@ -62,6 +62,8 @@ import { serveAppIcon } from "./app-icon.ts";
 import { serveStatic } from "./static.ts";
 import { machineFacts } from "./machine-facts.ts";
 import { createTranscriptStampCache, type Scanned } from "./session-scan.ts";
+import { resolveDatabasesEnvironment, resolveSourceTarget, type DatabasesEnvironment } from "./databases.ts";
+import { createDatabasesEndpointManager, isVisibleProjectSource } from "./databases-endpoints.ts";
 
 /**
  * What the connection handler and the keep-alive pinger use of a socket. Both a `ws` WebSocket and a side's SideSocket (sides.ts)
@@ -235,6 +237,8 @@ export function createDaemon(opts: {
   perf?: PerfMonitor;
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
+  /** Databases external environment seam (ADR-0036); real implementations are the defaults. */
+  databases?: Partial<DatabasesEnvironment>;
 }) {
   const hostnames = new Set([...LOCAL_HOSTNAMES, ...(opts.hostnames ?? [])]);
   const logEpoch = randomUUID();
@@ -247,6 +251,7 @@ export function createDaemon(opts: {
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
   // Obsolete two-kind era files are removed at startup (ADR-0011): stale state must not linger.
   const dataDir = opts.privateDir ?? configDir();
+  const databases = resolveDatabasesEnvironment(dataDir, opts.databases);
   for (const legacy of ["transcript-kinds.json", "sessions.json"]) {
     try {
       rmSync(join(dataDir, legacy), { force: true });
@@ -275,6 +280,17 @@ export function createDaemon(opts: {
     const p = typeof path === "string" && isAbsolute(path) && !refused(path) ? real(path) : undefined;
     return p && inRoots(p) ? p : undefined;
   };
+  const allowedProjectCwds = () =>
+    projects
+      .list([])
+      .map((cwd) => allowed(cwd))
+      .filter((cwd): cwd is string => !!cwd);
+  const databaseEndpoints = createDatabasesEndpointManager(databases, {
+    tailscaleEnabled: databases.tailscaleEnabled,
+    ...(databases.tailscaleHostname ? { tailscaleHostname: databases.tailscaleHostname } : {}),
+    resolveTarget: (sourceKey) => resolveSourceTarget(databases, allowedProjectCwds(), sourceKey),
+    visibleSource: (sourceKey) => isVisibleProjectSource(sourceKey, allowedProjectCwds()),
+  });
   const sessionCwd = (cwd: string) => (process.platform === "win32" && allowed(cwd)) || cwd;
   const outsideGrants = createOutsideGrants({ real, refused, allowed });
   const missingInRoots = (path: unknown) => {
@@ -673,23 +689,47 @@ export function createDaemon(opts: {
       } catch (err) {
         console.error("saving projects failed:", err);
       }
-    const open = projects.list(listed).filter((cwd) => allowed(cwd));
+    const open = projects.list(listed).filter((cwd) => allowed(cwd) || missingInRoots(cwd));
+    const existing = open.filter((cwd) => allowed(cwd));
     const worktrees: Record<string, Worktree[]> = {};
     await Promise.all(
-      open.map(async (cwd) => {
+      existing.map(async (cwd) => {
         const l = await projectWorktrees(cwd);
         if (l) worktrees[cwd] = l;
       }),
     );
     const origins: Record<string, string> = {};
     await Promise.all(
-      open.map(async (cwd) => {
+      existing.map(async (cwd) => {
         const key = await originOf(cwd);
         if (key) origins[cwd] = key;
       }),
     );
     worktreePaths = new Set(Object.values(worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path)));
     const shown = new Set([...open, ...worktreePaths]);
+    const removedAtOrAbove = (cwd: string) => {
+      for (let dir = cwd; ; ) {
+        if (projects.isRemoved(dir)) return true;
+        const up = dirname(dir);
+        if (up === dir) return false;
+        dir = up;
+      }
+    };
+    // A TUI Session must not vanish because its cwd was deleted (for example a cleaned-up worktree): keep its group
+    // visible as a display-only project until the user removes it or an ancestor project. Never resurrect an explicitly
+    // removed project.
+    const fallback = new Map<string, { cwd: string; lastActivity: number }>();
+    for (const r of tuiRows) {
+      const cwd = trim(r.cwd);
+      if (shown.has(cwd) || !missingInRoots(cwd) || removedAtOrAbove(cwd)) continue;
+      const hit = fallback.get(cwd);
+      if (hit) hit.lastActivity = Math.max(hit.lastActivity, r.lastActivity);
+      else fallback.set(cwd, { cwd, lastActivity: r.lastActivity });
+    }
+    for (const { cwd } of [...fallback.values()].sort((a, b) => b.lastActivity - a.lastActivity)) {
+      open.push(cwd);
+      shown.add(cwd);
+    }
     const topIds = new Set(listed.filter((s) => shown.has(trim(s.cwd))).map((s) => s.id));
     return {
       projects: open,
@@ -1197,6 +1237,8 @@ export function createDaemon(opts: {
   /** What the areas (area-*.ts) reach of this daemon. */
   const ctx: DaemonContext = {
     machine,
+    databases,
+    databaseEndpoints,
     allowed,
     outsideGrants,
     inside,
@@ -1317,7 +1359,7 @@ export function createDaemon(opts: {
         end();
       }
     };
-    /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): the Side validates the target, the Hub machine's VS Code or Cursor opens it through Remote-SSH. */
+    /** fs.openExternal / machine.openExternal of an SSH Side for a Host-local browser (ADR 0032): the Side validates the target, the Hub machine's editor (VS Code, Cursor, OpenIDEA, Winc) opens it through SSH. */
     const sideRemoteApp = async (id: string, msg: Extract<ClientMessage, { type: "fs.openExternal" | "machine.openExternal" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
       const fail = (code: string, message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code, message });
       if (machineTrust !== true) return fail("not_local", "Open in app is only available from a browser on the daemon machine");
@@ -1434,7 +1476,10 @@ export function createDaemon(opts: {
       .catch((e) => console.error("uploads: sweep failed:", e));
   const firstSweep = sweepMs > 0 ? setTimeout(() => void sweepUploads(), opts.uploadSweepFirstMs ?? 60_000).unref() : undefined;
   const sweeper = sweepMs > 0 ? setInterval(() => void sweepUploads(), sweepMs).unref() : undefined;
-  http.on("close", () => (clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
+  let endpointStop: Promise<void> | undefined;
+  const stopEndpoints = () => (endpointStop ??= databaseEndpoints.stopAll());
+  void databaseEndpoints.rebuildSaved().catch((e: unknown) => console.error("databases: rebuilding Data endpoints failed:", e));
+  http.on("close", () => (void stopEndpoints().catch(() => {}), clearInterval(sleepTimer), addons?.close(), opts.keepAwake?.close(), clearTimeout(firstSweep), clearInterval(sweeper), perfMon.close(), tui.close()));
   return Object.assign(http, {
     accept,
     transcriptCaches: () => [],
@@ -1445,6 +1490,7 @@ export function createDaemon(opts: {
     busy: () => tui.list().some((s) => !s.external && ["running", "needs_input"].includes(s.state)),
     /** Graceful stop (attach Grace period, daemon.stop/restart): closes every terminal and the TUI manager (saves the registry; never kill-session). */
     stopAll: async () => {
+      await stopEndpoints().catch((e) => console.error("databases: stopping Data endpoints failed:", e));
       await terminals.closeIn(() => true);
       tui.close();
     },

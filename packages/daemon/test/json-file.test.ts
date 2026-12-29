@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,5 +31,14 @@ describe("json-file", () => {
     store.change((d) => (d.a = 1));
     writeFileSync(file, "{}");
     expect(store.get()).toEqual({});
+  });
+
+  it("creates a missing parent directory on save", { tags: ["regression"] }, () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "json-file-")), "agent-deck");
+    const file = join(dir, "s.json");
+    const store = createJsonFile(file, (raw) => (raw ?? {}) as Record<string, number>, "test");
+    store.change((d) => (d.a = 1));
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ a: 1 });
+    expect(readdirSync(dir)).toEqual(["s.json"]);
   });
 });

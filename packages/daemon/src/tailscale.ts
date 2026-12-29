@@ -144,3 +144,47 @@ export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpa
     },
   };
 }
+
+/** Spawns `tailscale serve --tcp=<port> tcp://127.0.0.1:<targetPort>` as a foreground watcher (ADR-0036 data endpoint). */
+export function startTcpServe(o: { cli: string; port: number; targetPort: number; spawn: typeof nodeSpawn; log: (line: string) => void; platform: NodeJS.Platform; stopTimeoutMs?: number }): { stop: () => Promise<void> } {
+  const child = o.spawn(process.execPath, ["-e", SERVE_WATCHER, o.cli, "serve", `--tcp=${o.port}`, `tcp://127.0.0.1:${o.targetPort}`], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
+  let stopped = false;
+  const lastErr: string[] = [];
+  const exited = new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    child.on("exit", finish);
+    child.on("error", finish);
+  });
+  createInterface({ input: child.stdout! }).on("line", (l) => o.log(`tailscale serve: ${l}`));
+  createInterface({ input: child.stderr! }).on("line", (l) => {
+    lastErr.push(l);
+    if (lastErr.length > 5) lastErr.shift();
+    o.log(`tailscale serve: ${l}`);
+  });
+  child.on("error", (e) => o.log(`tailscale serve failed to start: ${e.message}`));
+  child.on("exit", (code) => {
+    if (stopped) return;
+    const err = lastErr.join("\n");
+    o.log(`tailscale serve exited (code ${code}).${err ? `\n${err}` : ""}`);
+  });
+  let stopping: Promise<void> | undefined;
+  return {
+    stop: () => {
+      if (stopping) return stopping;
+      stopped = true;
+      stopping = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, o.stopTimeoutMs ?? SERVE_STOP_TIMEOUT_MS);
+        void exited.then(() => (clearTimeout(timer), resolve()));
+        try {
+          child.stdin?.end();
+        } catch {}
+      });
+      return stopping;
+    },
+  };
+}

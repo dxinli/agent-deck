@@ -1,7 +1,9 @@
 # ADR-0032：Open in app 按浏览器所在设备分流，Remote browser 不触发 Daemon 宿主应用
 
-- 状态：accepted（2026-12-25）
+- 状态：accepted（2026-12-25）；由 ADR-0038 修订（Remote browser 增加 OpenIDEA，Winc 无远程 URI 不提供）
 - 关联：修订 ADR-0025（任何已配对浏览器都可请求由 Daemon 打开外部应用）与 ADR-0031（SSH Side 在 Hub 机器用 Remote-SSH 打开）
+
+> 补充（ADR-0037）：Remote browser 可以使用 Databases 页并在浏览器所在设备跳 `dbx://` 客户端 URI；本 ADR 对 `fs.openExternal` / `machine.openExternal` 的 `not_local` 门禁不变，Remote browser 仍不能让 Hub/Side 启动 DBX 或任意应用。
 
 ## 背景
 

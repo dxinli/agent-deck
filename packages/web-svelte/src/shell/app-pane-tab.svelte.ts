@@ -5,7 +5,7 @@ import { enabledAddons, paneIdsOf } from "@web/addons.ts";
 import { areaOf, isAddonPane, loadLayout, paneLabel, type PaneId } from "@web/layout.ts";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { dirName, inDir } from "@web/paths.ts";
-import { editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
+import { DATABASES_REF, editorKey, filesystemRef, homeTerminalRef, identityOf, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabFor, pathOf, sideOfRef, standaloneOwner } from "@web/pane-ref.ts";
 import { isSession } from "@web/split.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { LOCAL_SIDE } from "@agent-deck/protocol";
@@ -16,6 +16,9 @@ import { raf, sticky, watch } from "./runes.svelte.ts";
 export function createPaneTab(app: App): PaneTabSlice {
   // GH-399 file tabs: the tab whose editor takes the focus (`seq` tells a repeat apart).
   let fileFocus = $state.raw<{ ref: string; seq: number }>();
+  // The Project the Databases page should scroll to (Project menu jump), with a sequence so a repeat jump re-runs.
+  let databasesTarget = $state.raw<{ cwd: string; seq: number }>();
+  let databasesTargetSeq = 0;
   const bumpFocus = (ref: string) => (fileFocus = { ref, seq: (fileFocus?.seq ?? 0) + 1 });
   /** The Side of a Session file tab's owner: the Side of the Session's folder. */
   const sideOfSession = (owner: string) => {
@@ -164,6 +167,11 @@ export function createPaneTab(app: App): PaneTabSlice {
   const openFilesystem = (side: string) => openPaneTab(filesystemRef(side));
   /** The HOME Terminal page of a Side: one tab per Side (its first active open creates the HOME shell). */
   const openHomeTerminal = (side: string) => openPaneTab(homeTerminalRef(side));
+  /** The Databases page: one tab per browser, independent of any Session. `projectCwd`: scroll to that Project's block. */
+  const openDatabases = (projectCwd?: string) => {
+    databasesTarget = projectCwd ? { cwd: projectCwd, seq: ++databasesTargetSeq } : undefined;
+    return openPaneTab(DATABASES_REF);
+  };
   /**
    * "Open in tab" for a machine file (ADR 0015): a standalone `file:@<side>:<path>` tab sharing the Side + path Editor
    * state. The machine tab must be in the store before the tab body mounts, or it would fall back to the GH-1112 `fs` flow.
@@ -206,6 +214,9 @@ export function createPaneTab(app: App): PaneTabSlice {
     set fileFocus(v) {
       fileFocus = v;
     },
+    get databasesTarget() {
+      return databasesTarget;
+    },
     showFiles,
     openFileTab,
     openByPath,
@@ -215,6 +226,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     showKind,
     openFilesystem,
     openHomeTerminal,
+    openDatabases,
     openMachineFileTab,
     focusTabOf,
     openPaneTab,

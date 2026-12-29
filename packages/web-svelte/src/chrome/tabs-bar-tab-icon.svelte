@@ -1,6 +1,7 @@
 <script lang="ts">
   import AppWindowIcon from "@lucide/svelte/icons/app-window";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import DatabaseIcon from "@lucide/svelte/icons/database";
   import FolderIcon from "@lucide/svelte/icons/folder";
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import GitGraphIcon from "@lucide/svelte/icons/git-graph";
@@ -37,6 +38,8 @@
   <FolderTreeIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "home-terminal"}
   <SquareTerminalIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
+{:else if kind === "databases"}
+  <DatabaseIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "graph"}
   <GitGraphIcon class="size-4 shrink-0 text-faint" aria-hidden="true" />
 {:else if kind === "terminal"}

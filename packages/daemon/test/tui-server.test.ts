@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { type AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -245,6 +245,78 @@ describe("TUI frames over a real socket (fake manager)", () => {
     await ask(ws, { type: "terminal.close", terminalId: "tui:tui-session-1" });
     expect(f.calls).toContain("detach:tui-session-1");
     ws.close();
+  });
+});
+
+describe("a TUI Session whose cwd disappeared", () => {
+  it("stays listed with its project until the project is explicitly removed", { tags: ["regression"] }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tui-missing-root-")));
+    const goneCwd = join(root, "gone-worktree");
+    mkdirSync(goneCwd);
+    const row = {
+      id: "missing-session",
+      cwd: goneCwd,
+      state: "running",
+      terminalId: "tui:missing-session",
+      title: "数据库管理",
+      lastActivity: 100,
+      transcript: true,
+      cli: "codex",
+      cliSessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      capabilities: {},
+    } as unknown as TuiSessionRow;
+    const tui = {
+      list: () => [row],
+      conversationIds: () => new Set([row.cliSessionId]),
+      dismissedConversationIds: () => new Set<string>(),
+      hook: () => "ok",
+      sessionCwd: () => goneCwd,
+      start: async () => {},
+      ready: Promise.resolve(),
+      close: () => {},
+      closeProcess: () => {},
+    } as unknown as TuiManager;
+    const projects = createProjects();
+    projects.seed([]);
+    projects.open(root);
+    const daemon = createDaemon({ webRoot, roots: [root], token: "tui-server-test-token-abcdefghij", projects, tui });
+    await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+    const dport = (daemon.address() as AddressInfo).port;
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const w = new WebSocket(`ws://127.0.0.1:${dport}/ws`, [WS_PROTOCOL, `${TOKEN_PROTOCOL_PREFIX}tui-server-test-token-abcdefghij`], { origin: `http://127.0.0.1:${dport}` });
+      w.on("open", () => resolve(w));
+      w.on("error", reject);
+    });
+    const listed = async () => {
+      const out = await ask(ws, { type: "session.list" });
+      return (out.find((m) => m.type === "reply") as { result: { sessions: SessionListItem[]; projects: string[]; recentProjects: { cwd: string }[] } }).result;
+    };
+    try {
+      rmSync(goneCwd, { recursive: true, force: true });
+      let result = await listed();
+      expect(result.projects).toContain(goneCwd);
+      expect(result.sessions.find((s) => s.id === row.id)).toMatchObject({ id: row.id, cwd: goneCwd, title: "数据库管理" });
+      expect(result.recentProjects.some((p) => p.cwd === goneCwd)).toBe(false);
+
+      await ask(ws, { type: "project.remove", cwd: root });
+      result = await listed();
+      expect(result.projects).not.toContain(goneCwd);
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(false);
+
+      await ask(ws, { type: "project.open", cwd: root });
+      result = await listed();
+      expect(result.projects).toContain(goneCwd);
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(true);
+
+      await ask(ws, { type: "project.remove", cwd: goneCwd });
+      result = await listed();
+      expect(result.projects).not.toContain(goneCwd);
+      expect(result.sessions.some((s) => s.id === row.id)).toBe(false);
+    } finally {
+      ws.close();
+      await daemon.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

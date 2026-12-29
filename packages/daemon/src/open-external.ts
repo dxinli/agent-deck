@@ -24,6 +24,8 @@ export const EDITORS: Record<EditorId, { label: string; cli: string; apps: strin
   code: { label: "VS Code", cli: "code", apps: ["Visual Studio Code.app"], bundleCli: "Contents/Resources/app/bin/code" },
   cursor: { label: "Cursor", cli: "cursor", apps: ["Cursor.app"], bundleCli: "Contents/Resources/app/bin/cursor" },
   idea: { label: "IntelliJ IDEA", cli: "idea", apps: ["IntelliJ IDEA.app", "IntelliJ IDEA Ultimate.app", "IntelliJ IDEA CE.app"] },
+  openidea: { label: "OpenIDEA", cli: "openidea", apps: ["OpenIDEA.app"], bundleCli: "Contents/Resources/bin/openidea" },
+  winc: { label: "Winc", cli: "winc", apps: ["Winc.app", "winc.app"], bundleCli: "Contents/MacOS/winc" },
 };
 export const isOpenWith = (w: unknown): w is OpenWith => w === "reveal" || w === "default" || w === "custom" || (typeof w === "string" && Object.hasOwn(EDITORS, w));
 
@@ -110,16 +112,33 @@ function cliCommand(platform: NodeJS.Platform, cli: string, args: string[], path
   return { cmd: cli, args };
 }
 
+/** A path in an `ssh://` URL: each segment percent-encoded, leading slash kept. */
+const sshUrlPath = (path: string) => (path.startsWith("/") ? path : `/${path}`).split("/").map(encodeURIComponent).join("/");
+
 /**
- * Opens a path on an SSH Side in the Hub machine's local VS Code / Cursor window through Remote-SSH (Host-local browser only, ADR 0032):
- * `--remote ssh-remote+<alias>` and the same targets as a local open (a folder alone, a file beside its root). `alias` is the ssh config Host of the Side.
+ * Opens a path on an SSH Side in the Hub machine's local editor through SSH (Host-local browser only, ADR 0032):
+ * VS Code / Cursor use `--remote ssh-remote+<alias>` and the same targets as a local open (a folder alone, a file beside its root);
+ * OpenIDEA uses `ssh://<alias>/<folder>` (folders only, so a file opens its project root); Winc uses
+ * `ssh://<alias>/<path>` (a file beside its root). `alias` is the ssh config Host of the Side.
  */
 export function remoteCommand(platform: NodeJS.Platform, editor: RemoteEditorId, alias: string, path: string, root: string, isDir: boolean, launcher?: Launcher): OpenCommand {
   if (!launcher) throw new Error(`${EDITORS[editor].label} is not installed`);
+  const launch = (args: string[], check: string[]): OpenCommand => {
+    if ("app" in launcher) return { cmd: "open", args: ["-a", launcher.app, "--args", ...args] };
+    return cliCommand(platform, launcher.cli, args, check);
+  };
+  if (editor === "openidea") {
+    const args = [`ssh://${encodeURIComponent(alias)}${sshUrlPath(isDir ? path : root)}`];
+    return launch(args, args);
+  }
+  if (editor === "winc") {
+    const at = (p: string) => `ssh://${alias}${sshUrlPath(p)}`;
+    const args = isDir ? [at(path)] : [at(root), at(path)];
+    return launch(args, args);
+  }
   const targets = isDir ? [path] : [root, path];
   const args = ["--remote", `ssh-remote+${alias}`, ...targets];
-  if ("app" in launcher) return { cmd: "open", args: ["-a", launcher.app, "--args", ...args] };
-  return cliCommand(platform, launcher.cli, args, targets);
+  return launch(args, targets);
 }
 
 /** Starts the configured app for a canonical target: reveal, default app, built-in editor or the custom editor command. */
