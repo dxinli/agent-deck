@@ -6,7 +6,9 @@ import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
 import { press, renderApp, replies, resetFakeDaemon, resize, screen, sent, settle, tabIds } from "./app-test-utils.svelte.ts";
 
-vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
+vi.mock("@xterm/xterm", async () => (await import("./app-shell-test-mocks.ts")).xtermModule());
+vi.mock("@xterm/addon-fit", async () => (await import("./app-shell-test-mocks.ts")).fitAddonModule());
+vi.mock("@web/client.ts", async (orig) => (await import("./app-shell-test-mocks.ts")).clientModule(await orig<typeof import("@web/client.ts")>()));
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const item = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });

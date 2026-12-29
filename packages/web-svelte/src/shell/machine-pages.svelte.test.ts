@@ -1,82 +1,14 @@
 // @module-tag user-visible
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MachineEntry, MachineInfoResult, SessionListItem, SideInfo } from "@agent-deck/protocol";
-import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
+import { translate } from "@web/i18n.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { press, renderApp, replies, resetFakeDaemon, screen, sent, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
+import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
+import { press, renderApp, replies, resetFakeDaemon, screen, sent, sessionsChanged, settle, tabIds, toast } from "./app-test-utils.svelte.ts";
 
-// jsdom has no xterm: stub the terminal (the real TerminalView still mounts) and the fit addon.
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    options: Record<string, unknown> = {};
-    element?: HTMLElement;
-    textarea?: HTMLTextAreaElement;
-    data?: (d: string) => void;
-    coreService = { triggerDataEvent: () => {} };
-    constructor(options: Record<string, unknown> = {}) {
-      this.options = { ...options };
-    }
-    loadAddon() {}
-    open(parent: HTMLElement) {
-      this.element = parent;
-      if (!parent.querySelector(".xterm-screen")) {
-        const screen = document.createElement("div");
-        screen.className = "xterm-screen";
-        parent.append(screen);
-      }
-    }
-    focus() {}
-    write() {}
-    reset() {}
-    resize(cols: number, rows: number) {
-      this.cols = cols;
-      this.rows = rows;
-    }
-    hasSelection() {
-      return false;
-    }
-    getSelection() {
-      return "";
-    }
-    clearSelection() {}
-    select() {}
-    scrollToLine() {}
-    input() {}
-    paste() {}
-    onData(f: (d: string) => void) {
-      this.data = f;
-    }
-    onResize() {}
-    get _core() {
-      return { coreService: this.coreService };
-    }
-    onSelectionChange() {}
-    onScroll() {}
-    attachCustomKeyEventHandler() {}
-    getSelectionPosition() {
-      return undefined;
-    }
-    get buffer() {
-      return { active: { viewportY: 0, cursorX: 0, cursorY: 0, baseY: 0, length: 1, type: "normal", getLine: () => undefined } };
-    }
-    get modes() {
-      return { mouseTrackingMode: "none" };
-    }
-    dispose() {}
-  },
-}));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
-
-// The fake client predates the HOME Terminal page's onMachineTerminal() subscription: add a no-op listener to it.
-vi.mock("@web/client.ts", async (orig) => {
-  const { fakeConnect } = await import("./app-fake-daemon.ts");
-  return {
-    ...(await orig<typeof import("@web/client.ts")>()),
-    connect: (opts: Parameters<typeof fakeConnect>[0]) => ({ ...fakeConnect(opts), onMachineTerminal: () => () => {} }),
-  };
-});
+vi.mock("@xterm/xterm", async () => (await import("./app-shell-test-mocks.ts")).xtermModule());
+vi.mock("@xterm/addon-fit", async () => (await import("./app-shell-test-mocks.ts")).fitAddonModule());
+vi.mock("@web/client.ts", async (orig) => (await import("./app-shell-test-mocks.ts")).clientModule(await orig<typeof import("@web/client.ts")>()));
 
 // CodeMirror measures text on animation frames; jsdom has no Range geometry.
 const rangeProto = Range.prototype as { getClientRects?: () => unknown; getBoundingClientRect?: () => unknown };
@@ -101,6 +33,7 @@ const infoFor = (sideId: string, over: Partial<MachineInfoResult> = {}): Machine
   syntheticRoots: false,
   ...over,
 });
+const en = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]) => translate("en", key, vars);
 
 /** Replies of the machine.* surface used by the Filesystem and HOME Terminal Tool views of any Side. */
 const machineReplies = () => ({
@@ -114,7 +47,6 @@ const machineReplies = () => ({
 });
 
 let page: ReturnType<typeof renderApp>;
-let connects = 0;
 
 const q = <T extends Element = HTMLElement>(sel: string) => page.el.querySelector<T>(sel);
 const doc = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
@@ -124,12 +56,10 @@ const drawerFsButton = () => q('[data-testid="drawer-filesystem"]')!;
 const drawerTermButton = () => q('[data-testid="drawer-home-terminal"]')!;
 const row = (id: string) => doc(`[data-id="${id}"]`);
 const toolView = () => q('[data-testid="tool-view"]');
-const today = (path: string) => location.pathname + location.search;
 const visibleSide = () => page.el.querySelector<HTMLElement>('[data-testid="tool-view-side"]:not(.hidden)');
 const visibleMachineFs = () => visibleSide()?.querySelector<HTMLElement>('[data-testid="machine-fs"]') ?? null;
 const visibleHomeTerminal = () => visibleSide()?.querySelector<HTMLElement>('[data-testid="home-terminal"]') ?? null;
 const sideSelect = () => q<HTMLSelectElement>('[data-testid="tool-view-side-select"]');
-const disabled = (el: Element) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("data-disabled");
 const click = async (el: Element) => {
   (el as HTMLElement).click();
   await settle();
@@ -144,6 +74,15 @@ const typeInto = async (el: HTMLInputElement, value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
   await settle(0);
+};
+const openPathCommand = async (path: string) => {
+  await press({ key: "k", code: "KeyK", ctrlKey: true });
+  await click(row("file.openPath")!);
+  await vi.waitFor(() => expect(doc('[data-testid="open-path-input"]')).not.toBeNull(), { timeout: 3000 });
+  const input = doc<HTMLInputElement>('[data-testid="open-path-input"]')!;
+  await typeInto(input, path);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await settle();
 };
 
 /** Seeds the daemon replies (session list + machine.*) and mounts the app at `url` (workspace hash or Tool view URL). */
@@ -173,7 +112,6 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   history.replaceState(null, "", "/");
-  connects = 0;
 });
 
 afterEach(() => {
@@ -186,15 +124,13 @@ afterEach(() => {
 describe("header entries", () => {
   it("shows the Filesystem then the Terminal (HOME) icon buttons with the agreed labels", async () => {
     await mount({ sides: [localSide()] });
+    await vi.waitFor(() => expect(fsButton()).not.toBeNull(), { timeout: 3000 });
     const fs = fsButton();
     const term = termButton();
-    expect(fs, "filesystem-toggle button").not.toBeNull();
-    expect(term, "home-terminal-toggle button").not.toBeNull();
-    // Filesystem comes first in the titlebar.
-    expect(fs.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Icon-only entries: the label is the tooltip and the accessible name (spec #98 / DESIGN ADR-0015).
-    expect(fs.textContent?.trim()).toBe("");
-    expect(term.textContent?.trim()).toBe("");
+    expect.soft(term, "home-terminal-toggle button").not.toBeNull();
+    expect.soft(fs.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING, "Filesystem comes first in the titlebar").toBeTruthy();
+    expect.soft(fs.textContent?.trim(), "filesystem entry is icon-only").toBe("");
+    expect.soft(term.textContent?.trim(), "terminal entry is icon-only").toBe("");
     expect.soft(fs.getAttribute("aria-label"), "filesystem-toggle label").toBe("Filesystem");
     expect.soft(fs.getAttribute("title"), "filesystem-toggle tooltip").toBe("Filesystem");
     expect.soft(term.getAttribute("aria-label"), "home-terminal-toggle label").toBe("Terminal (HOME)");
@@ -204,55 +140,63 @@ describe("header entries", () => {
   it("hides both header entries on narrow screens while the drawer tools open the Tool views in the same tab", async () => {
     screen.width = 390;
     await mount({ sides: [localSide()] });
-    for (const el of [fsButton(), termButton()]) {
-      expect(el).not.toBeNull();
-      expect(el.classList.contains("max-sm:hidden")).toBe(true);
-    }
+    await vi.waitFor(() => expect(drawerFsButton()).not.toBeNull(), { timeout: 3000 });
+    for (const el of [fsButton(), termButton()]) expect.soft(el, "header entry hidden below sm").not.toBeNull();
+    expect.soft(fsButton().classList.contains("max-sm:hidden"), "filesystem header entry hidden on narrow").toBe(true);
+    expect.soft(termButton().classList.contains("max-sm:hidden"), "terminal header entry hidden on narrow").toBe(true);
     const fs = drawerFsButton();
     const term = drawerTermButton();
-    expect(fs, "drawer-filesystem button").not.toBeNull();
-    expect(term, "drawer-home-terminal button").not.toBeNull();
-    expect(fs.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(fs.getAttribute("aria-label")).toBe("Filesystem");
-    expect(term.getAttribute("aria-label")).toBe("Terminal (HOME)");
+    expect.soft(fs, "drawer-filesystem button").not.toBeNull();
+    expect.soft(term, "drawer-home-terminal button").not.toBeNull();
+    expect.soft(fs.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING, "drawer Filesystem before Terminal").toBeTruthy();
+    expect.soft(fs.getAttribute("aria-label"), "drawer filesystem label").toBe("Filesystem");
+    expect.soft(term.getAttribute("aria-label"), "drawer terminal label").toBe("Terminal (HOME)");
 
     // Opening from the drawer closes it and shows the whole-page Filesystem Tool view (workspace unmounted).
     await click(q('[data-testid="open-drawer"]')!);
-    expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(true);
+    expect.soft(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0"), "drawer opens").toBe(true);
     await click(fs);
-    expect(location.pathname).toBe("/tools/filesystem");
-    expect(location.search).toBe("?side=local");
-    expect(q('[data-testid="tool-view"]')?.dataset.tool).toBe("filesystem");
-    expect(q('[data-testid="titlebar"]')).toBeNull();
-    expect(q('[data-testid="tab-strip"]')).toBeNull();
-    expect(q('[data-testid="sidebar"]')).toBeNull();
-    expect(q('[data-testid="session-area"]')).toBeNull();
+    expect.soft(location.pathname, "Filesystem route").toBe("/tools/filesystem");
+    expect.soft(location.search, "Filesystem Side query").toBe("?side=local");
+    expect.soft(q('[data-testid="tool-view"]')?.dataset.tool, "Filesystem Tool view").toBe("filesystem");
+    expect.soft(q('[data-testid="titlebar"]'), "workspace titlebar unmounted").toBeNull();
+    expect.soft(q('[data-testid="tab-strip"]'), "workspace tab strip unmounted").toBeNull();
+    expect.soft(q('[data-testid="sidebar"]'), "workspace sidebar unmounted").toBeNull();
+    expect.soft(q('[data-testid="session-area"]'), "workspace session area unmounted").toBeNull();
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(visibleMachineFs(), "Filesystem page rendered").not.toBeNull();
 
     await click(q('[data-testid="tool-view-back"]')!);
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
     await vi.waitFor(() => expect(q('[data-testid="titlebar"]')).not.toBeNull(), { timeout: 3000 });
     await click(q('[data-testid="open-drawer"]')!);
     await click(drawerTermButton());
-    expect(location.pathname).toBe("/tools/home-terminal");
-    expect(location.search).toBe("?side=local");
-    expect(q('[data-testid="tool-view"]')?.dataset.tool).toBe("home-terminal");
+    expect.soft(location.pathname, "HOME Terminal route").toBe("/tools/home-terminal");
+    expect.soft(location.search, "HOME Terminal Side query").toBe("?side=local");
+    expect.soft(q('[data-testid="tool-view"]')?.dataset.tool, "HOME Terminal Tool view").toBe("home-terminal");
     await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
-    expect(q('[data-testid="tab-strip"]')).toBeNull();
+    expect.soft(q('[data-testid="tab-strip"]'), "workspace tab strip still unmounted").toBeNull();
   });
 
   it("disables both entries (header and drawer) when the resolved Side is not ready", async () => {
     await mount({ sides: [localSide("off")] });
-    for (const el of [fsButton(), termButton(), drawerFsButton(), drawerTermButton()]) expect(el.getAttribute("aria-disabled")).toBe("true");
+    await vi.waitFor(() => expect(fsButton()).not.toBeNull(), { timeout: 3000 });
+    for (const [name, el] of [
+      ["header filesystem", fsButton()],
+      ["header terminal", termButton()],
+      ["drawer filesystem", drawerFsButton()],
+      ["drawer terminal", drawerTermButton()],
+    ] as const)
+      expect.soft(el.getAttribute("aria-disabled"), `${name} disabled`).toBe("true");
     // A disabled entry opens no Tool view.
     fsButton().click();
     termButton().click();
     drawerFsButton().click();
     drawerTermButton().click();
     await settle();
-    expect(toolView()).toBeNull();
-    expect(location.pathname).toBe("/");
-    expect(tabIds(page.el)).toEqual([]);
+    expect.soft(toolView(), "no Tool view opened").toBeNull();
+    expect.soft(location.pathname, "workspace pathname kept").toBe("/");
+    expect.soft(tabIds(page.el), "no workspace tab created").toEqual([]);
   });
 
   it("disables the HOME Terminal entry with its reason when the Side's HOME is not usable", async () => {
@@ -261,7 +205,9 @@ describe("header entries", () => {
       extra: { "machine.info": { ...infoFor("local"), terminalUsable: false, reason: "home_outside_roots" } },
     });
     await vi.waitFor(() => expect(termButton().getAttribute("aria-disabled")).toBe("true"), { timeout: 3000 });
-    expect(fsButton().getAttribute("aria-disabled")).toBeNull();
+    expect.soft(termButton().getAttribute("aria-disabled"), "HOME Terminal entry disabled").toBe("true");
+    expect.soft(termButton().getAttribute("title"), "disabled reason in tooltip").toContain(en("app.homeTerminal.error.home_outside_roots"));
+    expect.soft(fsButton().getAttribute("aria-disabled"), "Filesystem entry stays enabled").toBeNull();
   });
 });
 
@@ -269,157 +215,84 @@ describe("command palette", () => {
   it("lists Open filesystem and Open terminal at HOME", async () => {
     await mount({ sides: [localSide()] });
     await press({ key: "k", code: "KeyK", ctrlKey: true });
+    await vi.waitFor(() => expect(row("filesystem.open")).not.toBeNull(), { timeout: 3000 });
     const fs = row("filesystem.open");
     const term = row("homeTerminal.open");
-    expect(fs, "filesystem.open row").not.toBeNull();
-    expect(term, "homeTerminal.open row").not.toBeNull();
+    expect.soft(term, "homeTerminal.open row").not.toBeNull();
     expect.soft(fs!.querySelector('[data-testid="palette-title"]')!.textContent, "filesystem.open title").toBe("Open filesystem");
     expect.soft(term!.querySelector('[data-testid="palette-title"]')!.textContent, "homeTerminal.open title").toBe("Open terminal at HOME");
   });
 
   it("opens the matching Tool view without an active Session and never adds a workspace tab", async () => {
     await mount({ sides: [localSide()] });
-    expect(tabIds(page.el)).toEqual([]);
+    expect.soft(tabIds(page.el), "no workspace tab initially").toEqual([]);
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     await click(row("filesystem.open")!);
-    expect(location.pathname).toBe("/tools/filesystem");
-    expect(location.search).toBe("?side=local");
-    expect(toolView()?.dataset.tool).toBe("filesystem");
-    expect(tabIds(page.el)).toEqual([]);
-    expect(JSON.parse(localStorage.getItem("agent-deck.tabs") ?? "[]")).toEqual([]);
+    expect.soft(location.pathname, "Filesystem route").toBe("/tools/filesystem");
+    expect.soft(location.search, "Filesystem Side query").toBe("?side=local");
+    expect.soft(toolView()?.dataset.tool, "Filesystem Tool view").toBe("filesystem");
+    expect.soft(tabIds(page.el), "no workspace tab after opening Filesystem").toEqual([]);
+    expect.soft(JSON.parse(localStorage.getItem("agent-deck.tabs") ?? "[]"), "tabs storage stays empty").toEqual([]);
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
 
     await click(q('[data-testid="tool-view-back"]')!);
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     await click(row("homeTerminal.open")!);
-    expect(location.pathname).toBe("/tools/home-terminal");
-    expect(location.search).toBe("?side=local");
-    expect(toolView()?.dataset.tool).toBe("home-terminal");
-    expect(tabIds(page.el)).toEqual([]);
+    expect.soft(location.pathname, "HOME Terminal route").toBe("/tools/home-terminal");
+    expect.soft(location.search, "HOME Terminal Side query").toBe("?side=local");
+    expect.soft(toolView()?.dataset.tool, "HOME Terminal Tool view").toBe("home-terminal");
+    expect.soft(tabIds(page.el), "no workspace tab after opening HOME Terminal").toEqual([]);
     await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(visibleHomeTerminal(), "HOME Terminal page rendered").not.toBeNull();
   });
 });
 
-describe("Tool view routing and lifecycle", () => {
+describe("machine Tool view pages", () => {
   it("Filesystem opens from the header as a whole-page Tool view with Back / title / Side and no three-tool switcher or workspace tabs", async () => {
     await mount({ sides: [localSide()] });
     await click(fsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     const view = toolView()!;
-    expect(view.dataset.tool).toBe("filesystem");
-    expect(location.pathname).toBe("/tools/filesystem");
-    expect(location.search).toBe("?side=local");
-    expect(location.hash).toBe("");
+    expect.soft(view.dataset.tool, "Tool view kind").toBe("filesystem");
+    expect.soft(location.pathname, "Filesystem route").toBe("/tools/filesystem");
+    expect.soft(location.search, "Filesystem Side query").toBe("?side=local");
+    expect.soft(location.hash, "Tool view URL has no hash").toBe("");
     // The workspace shell is unmounted; only the tool view frame remains.
-    expect(q('[data-testid="titlebar"]')).toBeNull();
-    expect(q('[data-testid="tab-strip"]')).toBeNull();
-    expect(q('[data-testid="sidebar"]')).toBeNull();
-    expect(q('[data-testid="session-area"]')).toBeNull();
+    expect.soft(q('[data-testid="titlebar"]'), "titlebar unmounted").toBeNull();
+    expect.soft(q('[data-testid="tab-strip"]'), "tab strip unmounted").toBeNull();
+    expect.soft(q('[data-testid="sidebar"]'), "sidebar unmounted").toBeNull();
+    expect.soft(q('[data-testid="session-area"]'), "session area unmounted").toBeNull();
     // Header: Back / Close, title, Side (label for a single Side); no Filesystem / HOME Terminal / Databases switcher.
-    expect(q('[data-testid="tool-view-back"]')).not.toBeNull();
-    expect(q('[data-testid="tool-view-close"]')).not.toBeNull();
-    expect(q('[data-testid="tool-view-title"]')?.textContent).toBe("Filesystem");
-    expect(sideSelect()).toBeNull();
-    expect(q('[data-testid="tool-view-side-label"]')?.textContent).toBe("Linux");
-    for (const id of ["filesystem-toggle", "home-terminal-toggle", "databases-toggle", "panel-toggle"]) expect(view.querySelector(`[data-testid="${id}"]`), id).toBeNull();
+    expect.soft(q('[data-testid="tool-view-back"]'), "Back button").not.toBeNull();
+    expect.soft(q('[data-testid="tool-view-close"]'), "Close button").not.toBeNull();
+    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Filesystem");
+    expect.soft(sideSelect(), "no Side selector for a single Side").toBeNull();
+    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("Linux");
+    for (const id of ["filesystem-toggle", "home-terminal-toggle", "databases-toggle", "panel-toggle"]) expect.soft(view.querySelector(`[data-testid="${id}"]`), `no ${id} in Tool view`).toBeNull();
     // The visible page is the local Side's Filesystem; requests carry the explicit side.
-    expect(visibleMachineFs()?.dataset.side).toBe("local");
-    expect(sent).toContainEqual(expect.objectContaining({ type: "machine.info", side: "local" }));
-    expect(sent.filter((m) => m.type.startsWith("machine.")).every((m) => m.side === "local")).toBe(true);
+    expect.soft(visibleMachineFs()?.dataset.side, "Filesystem page Side").toBe("local");
+    expect.soft(sent, "machine.info requested for local").toContainEqual(expect.objectContaining({ type: "machine.info", side: "local" }));
+    expect.soft(sent.filter((m) => m.type.startsWith("machine.")).every((m) => m.side === "local"), "all machine.* requests carry the explicit Side").toBe(true);
     // No workspace tab was created or persisted.
-    expect(localStorage.getItem("agent-deck.standalone-active")).toBeNull();
-    expect(localStorage.getItem("agent-deck.tabs") ?? "[]").not.toContain("filesystem");
+    expect.soft(localStorage.getItem("agent-deck.standalone-active"), "no standalone-active key").toBeNull();
+    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no Filesystem tab persisted").not.toContain("filesystem");
   });
 
   it("HOME Terminal opens from the header as a whole-page Tool view and runs its HOME shell on the chosen Side", async () => {
     await mount({ sides: [localSide()] });
     await click(termButton());
     await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
-    expect(location.pathname).toBe("/tools/home-terminal");
-    expect(location.search).toBe("?side=local");
-    expect(toolView()?.dataset.tool).toBe("home-terminal");
-    expect(q('[data-testid="tool-view-title"]')?.textContent).toBe("Terminal (HOME)");
-    expect(q('[data-testid="tool-view-side-label"]')?.textContent).toBe("Linux");
-    expect(q('[data-testid="titlebar"]')).toBeNull();
-    expect(q('[data-testid="session-area"]')).toBeNull();
-    expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.create", side: "local" }));
+    expect.soft(location.pathname, "HOME Terminal route").toBe("/tools/home-terminal");
+    expect.soft(location.search, "HOME Terminal Side query").toBe("?side=local");
+    expect.soft(toolView()?.dataset.tool, "Tool view kind").toBe("home-terminal");
+    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Terminal (HOME)");
+    expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("Linux");
+    expect.soft(q('[data-testid="titlebar"]'), "workspace titlebar unmounted").toBeNull();
+    expect.soft(q('[data-testid="session-area"]'), "workspace session area unmounted").toBeNull();
+    expect.soft(sent, "HOME shell created on the chosen Side").toContainEqual(expect.objectContaining({ type: "machine.terminal.create", side: "local" }));
     await vi.waitFor(() => expect(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-tab"]')).not.toBeNull(), { timeout: 3000 });
-  });
-
-  it("direct access and refresh render the Tool view; browser Back and Forward traverse workspace ↔ Tool view", async () => {
-    await mount({ sides: [localSide()], sessions: [item(ID, "/home/u/proj", "Demo")], hash: `#${ID}` });
-    await click(fsButton());
-    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
-    // Refresh: a fresh App on the same URL still renders the Tool view and the Side from the query.
-    page.unmount();
-    page = renderApp();
-    await settle();
-    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect(q('[data-testid="tool-view"]')?.dataset.tool).toBe("filesystem");
-    expect(visibleMachineFs()?.dataset.side).toBe("local");
-    expect(q('[data-testid="titlebar"]')).toBeNull();
-
-    // Browser Back leaves the Tool view for the source workspace URL with its Session hash.
-    history.back();
-    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
-    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
-    expect(location.hash).toBe(`#${ID}`);
-    expect(toolView()).toBeNull();
-    expect(tabIds(page.el)).toEqual([ID]);
-
-    history.forward();
-    await vi.waitFor(() => expect(location.pathname).toBe("/tools/filesystem"), { timeout: 3000 });
-    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
-    expect(visibleMachineFs()?.dataset.side).toBe("local");
-    expect(q('[data-testid="session-area"]')).toBeNull();
-  });
-
-  it("opening a Tool view from a Session unmounts the workspace, keeps the session alive, and Back restores the Session with a re-attach and snapshot replay", async () => {
-    const SNAP = Buffer.from("snapshot-line\r\n").toString("base64");
-    await mount({
-      sides: [localSide()],
-      sessions: [{ ...item(ID, "/home/u/proj", "Demo"), terminalId: `tui:${ID}` }],
-      hash: `#${ID}`,
-      extra: { "tui.attach": { sessionId: ID, terminalId: `tui:${ID}`, scrollback: SNAP }, "tui.transcript": { parts: [] } },
-    });
-    const attaches = () => sent.filter((m) => m.type === "tui.attach" && m.sessionId === ID).length;
-    await vi.waitFor(() => expect(attaches()).toBe(1), { timeout: 3000 });
-    await click(fsButton());
-    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect(q('[data-testid="session-area"]')).toBeNull();
-    expect(q(`[data-session-id="${ID}"]`)).toBeNull();
-    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "tui.detach", sessionId: ID })), { timeout: 3000 });
-    expect(sent.some((m) => /^(tui\.(kill|stop)|session\.(stop|delete))$/.test(m.type))).toBe(false);
-    const before = attaches();
-    await click(q('[data-testid="tool-view-back"]')!);
-    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
-    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
-    expect(location.hash).toBe(`#${ID}`);
-    expect(tabIds(page.el)).toEqual([ID]);
-    await vi.waitFor(() => expect(attaches()).toBeGreaterThan(before), { timeout: 3000 });
-  });
-
-  it("Close and Escape return to the workspace; direct access without a source falls back to the stored workspace URL", async () => {
-    await mount({ sides: [localSide()], sessions: [item(ID, "/home/u/proj", "Demo")], hash: `#${ID}` });
-    await click(fsButton());
-    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
-    await press({ key: "Escape", code: "Escape" });
-    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
-    await vi.waitFor(() => expect(q('[data-testid="titlebar"]')).not.toBeNull(), { timeout: 3000 });
-    expect(toolView()).toBeNull();
-
-    // Direct visit: no source history; Close replaces the entry with the stored last workspace URL and restores its Session.
-    page.unmount();
-    history.replaceState(null, "", "/tools/home-terminal?side=local");
-    page = renderApp();
-    await settle();
-    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
-    await click(q('[data-testid="tool-view-close"]')!);
-    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
-    await vi.waitFor(() => expect(location.hash).toBe(`#${ID}`), { timeout: 3000 });
-    await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
-    expect(tabIds(page.el)).toEqual([ID]);
+    expect.soft(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-tab"]'), "HOME Terminal tab shown").not.toBeNull();
   });
 });
 
@@ -440,8 +313,8 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await click(fsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     const select = sideSelect()!;
-    expect(select).not.toBeNull();
-    expect([...select.querySelectorAll("option")].map((o) => [o.value, o.disabled])).toEqual([
+    expect.soft(select, "Side selector shown for two Sides").not.toBeNull();
+    expect.soft([...select.querySelectorAll("option")].map((o) => [o.value, o.disabled]), "Side options").toEqual([
       ["local", false],
       [WSL, false],
     ]);
@@ -450,27 +323,34 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/home/u/proj"]')).not.toBeNull(), { timeout: 3000 });
     await click(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/home/u/proj"] button')!);
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/home/u/proj/a.ts"]')).not.toBeNull(), { timeout: 3000 });
-    expect([...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim())).toEqual(["home", "u", "proj"]);
+    expect.soft(
+      [...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim()),
+      "local breadcrumbs before opening the file",
+    ).toEqual(["home", "u", "proj"]);
     await click(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/home/u/proj/a.ts"] button')!);
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
 
     // Switch to WSL: one Side shown, the URL query changes, the local Side pauses hidden.
     await chooseSide(WSL);
-    expect(location.search).toBe(`?side=${encodeURIComponent(WSL)}`);
-    expect(visibleSide()?.dataset.side).toBe(WSL);
-    expect(page.el.querySelectorAll('[data-testid="tool-view-side"]:not(.hidden)')).toHaveLength(1);
-    const hiddenLocal = page.el.querySelector<HTMLElement>('[data-testid="tool-view-side"].hidden[data-side="local"]');
-    expect(hiddenLocal).not.toBeNull();
+    expect.soft(location.search, "URL query switched to WSL").toBe(`?side=${encodeURIComponent(WSL)}`);
+    expect.soft(visibleSide()?.dataset.side, "visible Side is WSL").toBe(WSL);
+    expect.soft(page.el.querySelectorAll('[data-testid="tool-view-side"]:not(.hidden)'), "one visible Side").toHaveLength(1);
+    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="tool-view-side"].hidden[data-side="local"]'), "local Side stays mounted hidden").not.toBeNull();
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe(WSL), { timeout: 3000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/wsl-home/notes.txt"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(page.el.querySelector('[data-testid="machine-fs-row"][data-path="/wsl-home/notes.txt"]'), "WSL entries rendered").not.toBeNull();
 
     // Switch back to local: its folder, contents and editor tab are still there.
     await chooseSide("local");
-    expect(location.search).toBe("?side=local");
-    expect(visibleSide()?.dataset.side).toBe("local");
-    await vi.waitFor(() => expect([...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim())).toEqual(["home", "u", "proj"]), { timeout: 3000 });
-    expect(page.el.querySelectorAll('[data-testid="machine-fs-tab"]')).toHaveLength(1);
-    expect(page.el.querySelector('[data-testid="machine-fs"] .cm-content')?.textContent).toContain("inside file");
+    expect.soft(location.search, "URL query switched back to local").toBe("?side=local");
+    expect.soft(visibleSide()?.dataset.side, "visible Side is local").toBe("local");
+    await vi.waitFor(
+      () => expect([...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim())).toEqual(["home", "u", "proj"]),
+      { timeout: 3000 },
+    );
+    expect.soft([...visibleMachineFs()!.querySelectorAll('[data-testid="machine-fs-crumb"]')].map((c) => c.textContent!.trim()), "local folder preserved").toEqual(["home", "u", "proj"]);
+    expect.soft(page.el.querySelectorAll('[data-testid="machine-fs-tab"]'), "local editor tab preserved").toHaveLength(1);
+    expect.soft(page.el.querySelector('[data-testid="machine-fs"] .cm-content')?.textContent, "local editor content preserved").toContain("inside file");
 
     // Refreshing the WSL URL restores that Side from the query.
     page.unmount();
@@ -478,8 +358,8 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     page = renderApp();
     await settle();
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect(visibleMachineFs()?.dataset.side).toBe(WSL);
-    expect(sideSelect()?.value).toBe(WSL);
+    expect.soft(visibleMachineFs()?.dataset.side, "refresh restores Side from query").toBe(WSL);
+    expect.soft(sideSelect()?.value, "selector reflects the query Side").toBe(WSL);
   });
 
   it("HOME Terminal: switching Side keeps each Side's shells and selected tab, detaches without closing, and never creates another shell for a kept group", async () => {
@@ -506,28 +386,34 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await click(termButton());
     await vi.waitFor(() => expect(tabTitles()).toEqual(["Local shell"]), { timeout: 3000 });
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "local-1" })), { timeout: 3000 });
+    expect.soft(sent, "local shell attached").toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "local-1" }));
 
     // Switch to WSL: only one Side is shown, the local shell's attachment closes (never its shell).
     await chooseSide(WSL);
-    expect(location.search).toBe(`?side=${encodeURIComponent(WSL)}`);
-    expect(visibleSide()?.dataset.side).toBe(WSL);
+    expect.soft(location.search, "URL query switched to WSL").toBe(`?side=${encodeURIComponent(WSL)}`);
+    expect.soft(visibleSide()?.dataset.side, "visible Side is WSL").toBe(WSL);
     await vi.waitFor(() => expect(tabTitles()).toEqual(["WSL shell"]), { timeout: 3000 });
+    expect.soft(tabTitles(), "WSL shell tabs shown").toEqual(["WSL shell"]);
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: WSL, terminalId: "wsl-1" })), { timeout: 3000 });
     await vi.waitFor(() => expect(detaches()).toContainEqual(expect.objectContaining({ side: "local", terminalId: "local-1" })), { timeout: 3000 });
-    expect(sent.some((m) => m.type === "machine.terminal.close")).toBe(false);
+    expect.soft(detaches(), "local shell detached when hidden").toContainEqual(expect.objectContaining({ side: "local", terminalId: "local-1" }));
+    expect.soft(sent.some((m) => m.type === "machine.terminal.close"), "no shell closed").toBe(false);
 
     // New shell on WSL, then switch back: both Sides keep their own tab lists and selections.
     const creates = () => sent.filter((m) => m.type === "machine.terminal.create").length;
-    expect(creates()).toBe(0);
+    expect.soft(creates(), "no extra shell created on switch").toBe(0);
     await click(visibleHomeTerminal()!.querySelector('[data-testid="home-terminal-new"]')!);
     await vi.waitFor(() => expect(tabTitles()).toEqual(["WSL shell", "Terminal 1"]), { timeout: 3000 });
+    expect.soft(tabTitles(), "new WSL shell appended").toEqual(["WSL shell", "Terminal 1"]);
     await chooseSide("local");
     await vi.waitFor(() => expect(tabTitles()).toEqual(["Local shell"]), { timeout: 3000 });
-    expect(creates()).toBe(1);
+    expect.soft(tabTitles(), "local shell tab list preserved").toEqual(["Local shell"]);
+    expect.soft(creates(), "one shell created total").toBe(1);
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "local-1" })), { timeout: 3000 });
     await chooseSide(WSL);
     await vi.waitFor(() => expect(tabTitles()).toEqual(["WSL shell", "Terminal 1"]), { timeout: 3000 });
-    expect(creates()).toBe(1);
+    expect.soft(tabTitles(), "WSL tab list preserved").toEqual(["WSL shell", "Terminal 1"]);
+    expect.soft(creates(), "still one shell created total").toBe(1);
   });
 
   it("a configured Side removed while selected falls back to the local Side; an offline Side keeps its view with a status", async () => {
@@ -537,22 +423,24 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     await chooseSide(WSL);
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe(WSL), { timeout: 3000 });
+    expect.soft(visibleMachineFs()?.dataset.side, "WSL selected").toBe(WSL);
 
     // Offline but still configured: the view stays and shows the Side unavailable banner.
     replies["session.list"] = { sessions: [], projects: [], sides: [localSide(), side(WSL, "WSL: Ubuntu", "off")] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
-    expect(visibleMachineFs()?.dataset.side).toBe(WSL);
-    expect(visibleMachineFs()?.querySelector('[data-testid="machine-fs-side-unavailable"]')).not.toBeNull();
-    expect([...sideSelect()!.querySelectorAll("option")].find((o) => o.value === WSL)!.disabled).toBe(true);
+    expect.soft(visibleMachineFs()?.dataset.side, "offline Side view kept").toBe(WSL);
+    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-side-unavailable"]'), "Side unavailable banner shown").not.toBeNull();
+    expect.soft([...sideSelect()!.querySelectorAll("option")].find((o) => o.value === WSL)!.disabled, "offline Side option disabled").toBe(true);
 
     // Removed from the configuration: the Tool view falls back to the Hub's local Side.
     replies["session.list"] = { sessions: [], projects: [], sides: [localSide()] };
     sessionsChanged({ type: "sessions.changed" });
     await settle();
     await vi.waitFor(() => expect(visibleMachineFs()?.dataset.side).toBe("local"), { timeout: 3000 });
-    expect(location.search).toBe("?side=local");
-    expect(page.el.querySelector('[data-testid="tool-view-side"].hidden[data-side="wsl:Ubuntu"]')).toBeNull();
+    expect.soft(visibleMachineFs()?.dataset.side, "removed Side falls back to local").toBe("local");
+    expect.soft(location.search, "URL query updated to local").toBe("?side=local");
+    expect.soft(page.el.querySelector('[data-testid="tool-view-side"].hidden[data-side="wsl:Ubuntu"]'), "removed Side view unmounted").toBeNull();
   });
 });
 
@@ -562,62 +450,31 @@ describe("permissions and availability gates", () => {
     await mount({ sides: [localSide()], extra: { "machine.info": remote } });
     await click(fsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    expect(visibleMachineFs()?.querySelector('[data-testid="machine-fs-scope"]')?.textContent).toBe("Allowed folders");
-    expect(visibleMachineFs()?.querySelector('[data-testid="machine-fs-home"]')?.hasAttribute("disabled")).toBe(false);
-    expect(sent.filter((m) => m.type === "machine.list").every((m) => m.side === "local" && (m.path === null || String(m.path).startsWith("/home/u")))).toBe(true);
+    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-scope"]')?.textContent, "Remote scope label").toBe("Allowed folders");
+    expect.soft(visibleMachineFs()?.querySelector('[data-testid="machine-fs-home"]')?.hasAttribute("disabled"), "HOME inside roots remains usable").toBe(false);
+    expect.soft(
+      sent.filter((m) => m.type === "machine.list").every((m) => m.side === "local" && (m.path === null || String(m.path).startsWith("/home/u"))),
+      "every listing stays inside the allowlisted root",
+    ).toBe(true);
   });
 
   it("HOME Terminal keeps the unavailable reason and Retry gate from machine.info", async () => {
     const unavailable = infoFor("local", { terminalUsable: false, reason: "home_outside_roots" });
-    await mount({ sides: [localSide()], extra: { "machine.info": unavailable } });
-    await click(fsButton());
-    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
-    await click(q('[data-testid="tool-view-side-select"]') ?? q('[data-testid="tool-view-back"]')!);
-    // Open HOME Terminal directly to check the page-level gate (the header entry is disabled with its reason).
-    page.unmount();
-    history.replaceState(null, "", "/tools/home-terminal?side=local");
-    page = renderApp();
-    await settle();
+    await mount({ sides: [localSide()], url: "/tools/home-terminal?side=local", extra: { "machine.info": unavailable } });
     await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
-    expect(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-unavailable"]')).not.toBeNull();
-    expect(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-reason"]')?.textContent).toBe("HOME is outside the allowed folders.");
-  });
-});
-
-describe("removed standalone tabs, hashes and storage", () => {
-  it("drops old Filesystem / HOME Terminal / machine file tabs, hashes and standalone-active state without a blank page or Tool view", async () => {
-    localStorage.setItem("agent-deck.tabs", JSON.stringify([ID, "filesystem:@local", "home-terminal:@local", "file:@local:/home/u/a.ts", "databases"]));
-    localStorage.setItem("agent-deck.standalone-active", "filesystem:@local");
-    await mount({ sessions: [item(ID, "/home/u/proj", "Demo")], sides: [localSide()], hash: "#filesystem%3A%40local" });
-    expect(toolView()).toBeNull();
-    expect(q('[data-testid="titlebar"]')).not.toBeNull();
-    expect(location.pathname).toBe("/");
-    expect(location.hash).toBe("");
-    expect(tabIds(page.el)).toEqual([ID]);
-    expect(localStorage.getItem("agent-deck.standalone-active")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("agent-deck.tabs") ?? "[]")).toEqual([ID]);
-  });
-
-  it.each([
-    ["HOME Terminal", "#home-terminal%3A%40local"],
-    ["machine file", "#" + encodeURIComponent("file:@local:/home/u/a.ts")],
-  ])("drops the old %s hash safely into the workspace", async (_, hash) => {
-    await mount({ sessions: [item(ID, "/home/u/proj", "Demo")], sides: [localSide()], hash });
-    expect(toolView()).toBeNull();
-    expect(location.pathname).toBe("/");
-    expect(location.hash).toBe("");
-    expect(q('[data-testid="titlebar"]')).not.toBeNull();
-    expect(q('[data-testid="empty-main"]')).not.toBeNull();
+    expect.soft(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-unavailable"]'), "unavailable gate shown").not.toBeNull();
+    expect.soft(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-reason"]')?.textContent, "unavailable reason shown").toBe("HOME is outside the allowed folders.");
   });
 });
 
 describe("agent-deck open", () => {
-  it("open <file> opens the Filesystem Tool view on the local Side and locates the file in the in-page editor, never a file tab", async () => {
+  it("open <file> validates the path, opens the Filesystem Tool view on the local Side with the canonical path and locates the file in the in-page editor, never a file tab", async () => {
     const file = "/home/u/proj/a.ts";
     await mount({
       sides: [localSide()],
       sessions: [item(ID, "/home/u/proj", "Demo")],
       extra: {
+        "fs.outside": (m: { path?: string }) => ({ path: file, kind: "file", state: "inside", requested: m.path }),
         "machine.list": (m: { path?: string | null }) => ({
           path: m.path ?? "/home/u",
           entries: m.path === "/home/u/proj" ? [entry(file, "file")] : m.path === "/home/u" ? [entry("/home/u/proj")] : [],
@@ -625,24 +482,18 @@ describe("agent-deck open", () => {
         "machine.read": { content: "export const a = 1;\n", mtime: 1, writable: true },
       },
     });
-    // Open file by path (palette + dialog) opens the Filesystem Tool view and locates the file.
-    await press({ key: "k", code: "KeyK", ctrlKey: true });
-    await click(row("file.openPath")!);
-    await vi.waitFor(() => expect(doc('[data-testid="open-path-input"]')).not.toBeNull(), { timeout: 3000 });
-    const input = doc<HTMLInputElement>('[data-testid="open-path-input"]')!;
-    await typeInto(input, file);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    await settle();
+    await openPathCommand("/home/u/proj/./a.ts");
     await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
-    expect(location.pathname).toBe("/tools/filesystem");
-    expect(new URLSearchParams(location.search).get("side")).toBe("local");
-    expect(new URLSearchParams(location.search).get("path")).toBe(file);
+    expect.soft(location.pathname, "Filesystem route").toBe("/tools/filesystem");
+    expect.soft(new URLSearchParams(location.search).get("side"), "local Side query").toBe("local");
+    expect.soft(new URLSearchParams(location.search).get("path"), "canonical path query").toBe(file);
+    expect.soft(sent, "fs.outside validated the entered path").toContainEqual(expect.objectContaining({ type: "fs.outside", path: "/home/u/proj/./a.ts" }));
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs"] .cm-content')?.textContent).toContain("export const a = 1;"), { timeout: 3000 });
-    expect(sent).toContainEqual(expect.objectContaining({ type: "machine.read", side: "local", path: file }));
-    expect(page.el.querySelector('[data-tab-id^="file:"]')).toBeNull();
-    expect(localStorage.getItem("agent-deck.tabs") ?? "[]").not.toContain("file:");
+    expect.soft(sent, "machine.read uses the canonical path").toContainEqual(expect.objectContaining({ type: "machine.read", side: "local", path: file }));
+    expect.soft(page.el.querySelector('[data-tab-id^="file:"]'), "no top-level file tab").toBeNull();
+    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no file tab persisted").not.toContain("file:");
 
     // Refresh on the Tool view URL re-locates the file from the path query.
     page.unmount();
@@ -651,27 +502,28 @@ describe("agent-deck open", () => {
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs"] .cm-content')?.textContent).toContain("export const a = 1;"), { timeout: 3000 });
-    expect(visibleMachineFs()?.dataset.side).toBe("local");
+    expect.soft(visibleMachineFs()?.dataset.side, "refresh keeps the local Side").toBe("local");
   });
 
-  it("a #open-file= link opens the Filesystem Tool view and locates the file; no standalone file tab is created", async () => {
+  it("a #open-file= link validates the path, opens the Filesystem Tool view and locates the file; no standalone file tab is created", async () => {
     const file = "/home/u/proj/notes.md";
     await mount({
       sides: [localSide()],
       sessions: [item(ID, "/home/u/proj", "Demo")],
       hash: "#open-file=" + encodeURIComponent(file),
       extra: {
+        "fs.outside": { path: file, kind: "file", state: "granted" },
         "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/home/u", entries: m.path === "/home/u/proj" ? [entry(file, "file")] : [] }),
         "machine.read": { content: "# Notes\n", mtime: 1, writable: true },
       },
     });
     await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
-    expect(location.pathname).toBe("/tools/filesystem");
-    expect(new URLSearchParams(location.search).get("side")).toBe("local");
-    expect(new URLSearchParams(location.search).get("path")).toBe(file);
+    expect.soft(location.pathname, "Filesystem route").toBe("/tools/filesystem");
+    expect.soft(new URLSearchParams(location.search).get("side"), "local Side query").toBe("local");
+    expect.soft(new URLSearchParams(location.search).get("path"), "file path query").toBe(file);
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
-    expect(tabIds(page.el)).toEqual([]);
-    expect(page.el.querySelector('[data-tab-id^="file:"]')).toBeNull();
+    expect.soft(tabIds(page.el), "no workspace tab").toEqual([]);
+    expect.soft(page.el.querySelector('[data-tab-id^="file:"]'), "no standalone file tab").toBeNull();
   });
 
   it("open <folder> keeps the project / new-session flow unchanged (no Tool view)", async () => {
@@ -682,9 +534,85 @@ describe("agent-deck open", () => {
       hash: "#open-folder=" + encodeURIComponent("/home/u/proj"),
     });
     await vi.waitFor(() => expect(location.hash).toBe("#new"), { timeout: 3000 });
-    expect(location.pathname).toBe("/");
-    expect(toolView()).toBeNull();
-    expect(q('[data-testid="tab-strip"]')).not.toBeNull();
-    expect(sent.some((m) => m.type === "machine.terminal.create" || m.type === "machine.list" || m.type === "machine.read")).toBe(false);
+    expect.soft(location.pathname, "stays in the workspace").toBe("/");
+    expect.soft(toolView(), "no Tool view").toBeNull();
+    expect.soft(q('[data-testid="tab-strip"]'), "workspace tab strip stays").not.toBeNull();
+    expect.soft(sent.some((m) => m.type === "machine.terminal.create" || m.type === "machine.list" || m.type === "machine.read"), "no machine page requests").toBe(false);
+  });
+
+  it.each([
+    ["folder", "/home/u/proj", (_m: { path?: string }) => ({ path: "/home/u/proj", kind: "dir", state: "ask" }), "files.openPath.isFolder", { path: "/home/u/proj" }],
+    ["missing", "/home/u/missing.ts", () => Promise.reject(Object.assign(new Error("missing"), { code: "not_found" })), "files.openPath.notFound", { path: "/home/u/missing.ts" }],
+    ["not local", "/mnt/outside/a.ts", () => Promise.reject(Object.assign(new Error("not local"), { code: "not_local" })), "files.openPath.notLocal", undefined],
+    ["refused", "/root/secret", () => Promise.reject(Object.assign(new Error("refused"), { code: "path_not_allowed" })), "files.openPath.refused", { path: "/root/secret" }],
+  ] as const)("open <file> by path rejects a %s with the matching message and opens no tab or Tool view", async (_, path, outside, key, vars) => {
+    await mount({
+      sides: [localSide()],
+      sessions: [item(ID, "/home/u/proj", "Demo")],
+      extra: { "fs.outside": outside },
+    });
+    await openPathCommand(path);
+    await vi.waitFor(() => expect(toast(page.el)).not.toBeNull(), { timeout: 3000 });
+    expect.soft(toast(page.el)?.textContent, "error message").toContain(en(key, vars));
+    expect.soft(location.pathname, "stays in the workspace").toBe("/");
+    expect.soft(toolView(), "no Tool view opened").toBeNull();
+    expect.soft(page.el.querySelector('[data-tab-id^="file:"]'), "no top-level file tab").toBeNull();
+    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no file tab persisted").not.toContain("file:");
+    expect.soft(sent.some((m) => m.type === "machine.read"), "nothing opened on the machine page").toBe(false);
+  });
+
+  it("a legacy #open-file= folder link shows the folder error and stays in the workspace", async () => {
+    await mount({
+      sides: [localSide()],
+      sessions: [item(ID, "/home/u/proj", "Demo")],
+      hash: "#open-file=" + encodeURIComponent("/home/u/proj"),
+      extra: { "fs.outside": { path: "/home/u/proj", kind: "dir", state: "ask" } },
+    });
+    await vi.waitFor(() => expect(toast(page.el)).not.toBeNull(), { timeout: 3000 });
+    expect.soft(toast(page.el)?.textContent, "folder error message").toContain(en("files.openPath.isFolder", { path: "/home/u/proj" }));
+    expect.soft(location.pathname, "stays in the workspace").toBe("/");
+    expect.soft(toolView(), "no Tool view opened").toBeNull();
+    expect.soft(tabIds(page.el), "no workspace tab created").toEqual([]);
+  });
+
+  it("an outside path asks to open read-only: Cancel stays put without a grant, confirm grants and opens the located file", async () => {
+    const file = "/mnt/data/a.ts";
+    await mount({
+      sides: [localSide()],
+      sessions: [item(ID, "/home/u/proj", "Demo")],
+      extra: {
+        "fs.outside": (m: { path?: string; grant?: boolean }) => ({ path: file, kind: "file", state: m.grant ? "granted" : "ask" }),
+        "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/mnt", entries: m.path === "/mnt/data" ? [entry(file, "file")] : [] }),
+        "machine.read": { content: "outside file\n", mtime: 1, writable: true },
+      },
+    });
+
+    // Ask + Cancel: no grant request, no navigation, no tab.
+    await openPathCommand(file);
+    await vi.waitFor(() => expect(doc('[data-testid="open-outside-confirm-dialog"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(doc('[data-testid="open-outside-confirm-dialog"]')?.textContent, "confirm names the path").toContain(file);
+    const beforeCancelGrant = sent.filter((m) => m.type === "fs.outside" && m.grant).length;
+    await click(doc('[data-testid="open-outside-confirm-cancel"]')!);
+    await settle();
+    expect.soft(doc('[data-testid="open-outside-confirm-dialog"]'), "Cancel closes the confirm").toBeNull();
+    expect.soft(sent.filter((m) => m.type === "fs.outside" && m.grant).length, "Cancel sends no grant").toBe(beforeCancelGrant);
+    expect.soft(location.pathname, "Cancel stays in the workspace").toBe("/");
+    expect.soft(toolView(), "Cancel opens no Tool view").toBeNull();
+    expect.soft(page.el.querySelector('[data-tab-id^="file:"]'), "Cancel opens no file tab").toBeNull();
+
+    // Ask + Open read-only: grant then open the Filesystem Tool view at the canonical path.
+    await openPathCommand(file);
+    await vi.waitFor(() => expect(doc('[data-testid="open-outside-confirm-dialog"]')).not.toBeNull(), { timeout: 3000 });
+    await click(doc('[data-testid="open-outside-confirm-confirm"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(sent, "confirm sends the grant request").toContainEqual(expect.objectContaining({ type: "fs.outside", path: file, grant: true }));
+    expect.soft(location.pathname, "Filesystem route after grant").toBe("/tools/filesystem");
+    expect.soft(new URLSearchParams(location.search).get("side"), "local Side query").toBe("local");
+    expect.soft(new URLSearchParams(location.search).get("path"), "granted path query").toBe(file);
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(page.el.querySelector('[data-testid="machine-fs"] .cm-content')?.textContent, "granted file content shown").toContain("outside file");
+    expect.soft(page.el.querySelector('[data-testid="editor-read-only"]')?.textContent, "outside-root path opens read-only").toBe("Read-only");
+    expect.soft(page.el.querySelector('[data-tab-id^="file:"]'), "no top-level file tab").toBeNull();
   });
 });

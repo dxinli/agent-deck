@@ -35,7 +35,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-const en = (key: Parameters<typeof translate>[1]) => translate("en", key);
+const en = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]) => translate("en", key, vars);
 
 /** Fake machine facts for one Side (ADR 0015). */
 const machineInfo = (over: Partial<MachineInfoResult> = {}): MachineInfoResult => ({
@@ -584,6 +584,26 @@ it("6a. openPath locates and opens the file in the in-page editor (agent-deck op
   expect(crumbTexts()).toEqual(["home", "tester", "proj"]);
   expect(q("machine-fs-open-tab")).toBeNull();
   expect(q("machine-fs-editor-open-tab")).toBeNull();
+});
+
+it.each([
+  ["folder", "/home/tester/proj", "files.openPath.isFolder"],
+  ["missing", "/home/tester/nope.ts", "files.openPath.notFound"],
+] as const)("6b. openPath for a %s shows an error, creates no editor tab and stays put", async (_, target, key) => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/proj"), fileEntry("/home/tester/a.ts")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true, openPath: target });
+  await settle();
+  await vi.waitFor(() => expect(q("machine-fs-action-error")).not.toBeNull(), { timeout: 3000 });
+  expect.soft(q("machine-fs-action-error")!.textContent, "error message").toBe(en(key, { path: target }));
+  expect.soft(crumbTexts(), "stays at the starting folder").toEqual(["home", "tester"]);
+  expect.soft(document.querySelectorAll("[data-testid=machine-fs-tab]"), "no editor tab").toHaveLength(0);
+  expect.soft(calls.some((m) => m.type === "machine.read" && m.path === target), "target was never read").toBe(false);
 });
 
 it("7. Mutations: New file/folder → machine.create, Rename → machine.rename, Delete → dry-run then confirm", async () => {

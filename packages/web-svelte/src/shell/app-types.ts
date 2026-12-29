@@ -29,6 +29,7 @@ import type { CardItem } from "@/chrome/notifications.types.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { ToolQuery, ToolView } from "@web/tool-routes.ts";
+import type { Readable } from "@web/open-path.ts";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
@@ -198,11 +199,11 @@ export interface RouteSlice {
 
 export interface PaneTabSlice {
   openByPath(path: string): Promise<void>;
-  openFilesystem(side: string): string; openHomeTerminal(side: string): string;
-  openDatabases(projectCwd?: string): string;
+  openFilesystem(side: string): void; openHomeTerminal(side: string): void;
+  openDatabases(projectCwd?: string): void;
   readonly databasesTarget: { cwd: string; seq: number } | undefined;
-  pathDialog: { value: string; error?: string } | undefined;
-  folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void;
+  pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
+  folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;
 }
 
 export interface TermSlice {

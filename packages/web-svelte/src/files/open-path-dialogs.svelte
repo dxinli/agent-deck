@@ -1,6 +1,6 @@
 <script lang="ts">
   import { focusOnMount } from "@/lib/focus-on-mount";
-  // Open file by path (GH-1112): the path dialog and the "add as a project?" of `agent-deck open <folder>`.
+  // Open file by path (GH-1112): the path dialog, the confirm for a file outside the allowed folders, and the "add as a project?" of `agent-deck open <folder>`.
   // Lazy (OnFirstOpen in App): none of it is needed at load.
   import { baseName } from "@web/paths.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
@@ -11,13 +11,16 @@
     pathDialog: PathDialogState | undefined;
     onPathChange: (v: PathDialogState | undefined) => void;
     onSubmitPath: () => void;
+    outsideOpen: boolean;
+    outsidePath: string;
+    onOutside: (ok: boolean) => void;
     folderOpen: boolean;
     folderPath: string;
     onFolderYes: () => void;
     onFolderNo: () => void;
   }
 
-  let { pathDialog, onPathChange, onSubmitPath, folderOpen, folderPath, onFolderYes, onFolderNo }: Props = $props();
+  let { pathDialog, onPathChange, onSubmitPath, outsideOpen, outsidePath, onOutside, folderOpen, folderPath, onFolderYes, onFolderNo }: Props = $props();
 </script>
 
 <ConfirmDialog
@@ -45,6 +48,15 @@
     {/if}
   </label>
 </ConfirmDialog>
+<ConfirmDialog
+  open={outsideOpen}
+  title={t("files.openPath.outsideTitle")}
+  description={t("files.openPath.outsideBody", { path: outsidePath })}
+  confirm={t("files.openPath.openReadOnly")}
+  onConfirm={() => onOutside(true)}
+  onCancel={() => onOutside(false)}
+  testId="open-outside-confirm"
+/>
 <ConfirmDialog
   open={folderOpen}
   title={t("files.openPath.addProjectTitle", { folder: baseName(folderPath) })}

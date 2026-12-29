@@ -49,6 +49,7 @@ export function fakeConnect(opts: Opts) {
     search: async () => ({}),
     onFsChanged: () => () => {},
     onTerminal: () => () => {},
+    onMachineTerminal: () => () => {},
     close() {},
   };
 }

@@ -289,8 +289,9 @@
     void refreshState({ keepLocation: true });
   };
 
-  // `agent-deck open <file>` / the path dialog locate a file in the shared Side + path editor state: open its editor tab
-  // and browse to its folder. A denied/outside path keeps its error/read-only tab instead of being rewritten elsewhere.
+  // `agent-deck open <file>` / the path dialog locate a file in the shared Side + path editor state: validate the
+  // target through the Side-aware listing first (folders, missing and refused paths stay put with an error), then open
+  // its editor tab and browse to its folder.
   let locatedFor: string | undefined;
   $effect(() => {
     const p = openPath;
@@ -306,10 +307,36 @@
     untrack(() => {
       void (async () => {
         const target = normalizeMachinePath(p);
-        if (!target) return;
-        await openFile(target);
+        if (!target) {
+          actionError = t("files.openPath.refused", { path: p });
+          return;
+        }
         const dir = dirName(target) || "/";
-        if (dir !== target) await go(dir);
+        if (target === "/" || nowInfo.roots.some((r) => normalizeMachinePath(r) === target)) {
+          actionError = t("files.openPath.isFolder", { path: target });
+          return;
+        }
+        try {
+          const listing = await client.request<MachineListResult>({ type: "machine.list", side, path: dir });
+          const entry = listing.entries.find((e) => e.path === target);
+          if (!entry) {
+            actionError = t("files.openPath.notFound", { path: target });
+            return;
+          }
+          if (entry.kind === "dir") {
+            actionError = t("files.openPath.isFolder", { path: target });
+            return;
+          }
+          if (entry.kind === "special" || entry.outside || entry.loop) {
+            actionError = t("files.openPath.refused", { path: target });
+            return;
+          }
+          await openFile(target);
+          if (dir !== target) await go(dir);
+        } catch (e) {
+          const err = e as RequestError;
+          actionError = err.code === "path_not_allowed" ? t("files.openPath.refused", { path: target }) : errorText({ info: errorInfo(e), message: err.message });
+        }
       })();
     });
   });
