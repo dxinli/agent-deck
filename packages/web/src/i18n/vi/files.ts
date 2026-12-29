@@ -356,7 +356,6 @@ export default {
   "files.graph.stashPopped": "Đã pop {target}",
   "files.graph.stashDropped": "Đã drop {target}",
   "files.graph.stashStopped": "{verb} {target} dừng do xung đột: xem tab Changes",
-  "files.graph.refresh": "Làm mới",
   "files.graph.output": "Kết quả",
   "files.graph.notGit": "Không phải kho Git",
   "files.graph.noMatch": "Không có commit khớp.",

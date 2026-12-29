@@ -146,7 +146,7 @@
     bumpAll();
     onReload?.();
   });
-  // Reload button and a finished git operation: the changed files are read again too (a file change alone reads that file only).
+  // The unified refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {
     bump();
     reloadAll += 1;
@@ -286,7 +286,7 @@
       if (!gitMode || hidden) return;
       let live = true;
       const seq = ++diffSeq;
-      // Only a read that a change caused is fresh (Reload button, changed file, a new tool result): it never joins a daemon read that started before the change. A turn end drops the daemon's shares itself.
+      // Only a read that a change caused is fresh (the unified refresh, changed file, a new tool result): it never joins a daemon read that started before the change. A turn end drops the daemon's shares itself.
       const token = `${reload}\n${key}`;
       const freshRead = diffToken !== undefined && token !== diffToken;
       diffToken = token;

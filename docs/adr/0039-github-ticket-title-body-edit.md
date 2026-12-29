@@ -1,4 +1,4 @@
-# ADR-0036：允许从 Tickets 面板编辑 GitHub issue 的标题和正文
+# ADR-0039：允许从 Tickets 面板编辑 GitHub issue 的标题和正文
 
 - 状态：accepted（2026-12-29）
 - 关联：放宽 [ADR-0016](0016-skills-own-spec-tickets-artifacts.md) 第 5 条中“不自动编辑 issue 正文”的限制；沿用 [ADR-0035](0035-github-spec-issue-signature.md) 对 Spec issue 只读的约束；[CONTEXT.md](../../CONTEXT.md)、`docs/agents/issue-tracker.md`

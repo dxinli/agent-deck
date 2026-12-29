@@ -1,7 +1,7 @@
 <script lang="ts">
   // Tickets pane: the Project's issue tracker when available, else `.scratch/<feature>/issues/*.md`; skills own ticket
   // content (docs/adr/0016-skills-own-spec-tickets-artifacts.md), except a GitHub issue's title and body, which the user
-  // edits here (docs/adr/0036-github-ticket-title-body-edit.md).
+  // edits here (docs/adr/0039-github-ticket-title-body-edit.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch` files and GitHub issue titles/bodies).
   import type { EditorView } from "@codemirror/view";
   import type {

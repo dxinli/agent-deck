@@ -354,7 +354,6 @@ export default {
   "files.graph.stashPopped": "Popped {target}",
   "files.graph.stashDropped": "Dropped {target}",
   "files.graph.stashStopped": "{verb} {target} stopped on conflicts: see the Changes tab",
-  "files.graph.refresh": "Refresh",
   "files.graph.output": "Output",
   "files.graph.notGit": "Not a git repository",
   "files.graph.noMatch": "No commits match.",

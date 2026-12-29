@@ -1,9 +1,8 @@
 <script lang="ts">
   // Compare with Local (Graph tab): the work tree (tracked and untracked files) against `base` (a commit, or the first parent of one),
-  // as a file list; a file opens its diff (base side from git.fileAt, work tree side from fs.read). Read again on Refresh and on every graph reload.
+  // as a file list; a file opens its diff (base side from git.fileAt, work tree side from fs.read). Read again on every graph reload (the unified Refresh).
   import ArchiveIcon from "@lucide/svelte/icons/archive";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import type { FsReadResult, GitDiff, GitDiffResult, GitFileChange } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { repoRoot } from "@web/diff-mode.ts";
@@ -22,11 +21,9 @@
 
   const { hash, base, before } = $derived(compare);
   let loaded = $state.raw<{ diff?: GitDiff; error?: string }>({});
-  let again = $state(0);
   let file = $state.raw<GitFileChange>();
   $effect(() => {
     void reload;
-    void again;
     const b = base;
     let live = true;
     client.request<GitDiffResult>({ type: "git.diff", cwd, ...ex, base: "commit", ref: b }).then(
@@ -47,7 +44,7 @@
 </script>
 
 {#if file && diff}
-  <FileView {file} load={() => loadFile(file!, diff)} loadKey={`${base}:${again}:${reload}`} back={t("files.graph.commit")} {dark} {narrow} onBack={() => (file = undefined)} />
+  <FileView {file} load={() => loadFile(file!, diff)} loadKey={`${base}:${reload}`} back={t("files.graph.commit")} {dark} {narrow} onBack={() => (file = undefined)} />
 {:else}
   <div class="flex flex-col gap-2 p-3 text-sm" data-testid="git-compare">
     <div class="flex items-center gap-2">
@@ -57,9 +54,6 @@
       <span class="min-w-0 flex-1 truncate font-medium" {title} data-testid="compare-title">
         {title}
       </span>
-      <Button size="icon-sm" variant="ghost" class="max-md:size-11" onclick={() => (again += 1)} aria-label={t("files.graph.refresh")} title={t("files.graph.refresh")} data-testid="compare-refresh">
-        <RotateCwIcon />
-      </Button>
     </div>
     {#if error}
       <p role="alert" class="whitespace-pre-wrap text-destructive [overflow-wrap:anywhere]" data-testid="compare-error">

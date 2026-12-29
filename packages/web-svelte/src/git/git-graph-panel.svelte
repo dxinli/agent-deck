@@ -109,7 +109,7 @@
       return () => void (live = false);
     });
   });
-  // Set by the Refresh button: that read skips the daemon's caches.
+  // Set by the unified refresh (and remote operations): that read skips the daemon's caches.
   let freshNext = false;
   let gen = 0;
   // A remote operation (Fetch, Push, Pull) of this repository: one at a time; its result line shows under the filter row until the next one or Dismiss. Kept per repository path, not in this panel.

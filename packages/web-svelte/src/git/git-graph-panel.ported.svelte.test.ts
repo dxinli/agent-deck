@@ -1659,7 +1659,7 @@ it("Compare Before with Local asks git.diff with the first parent and titles bot
   expect(el.textContent).toContain("No differences");
 });
 
-it("a compare error shows as an alert; Refresh asks again; selecting another commit ends the compare", async () => {
+it("a compare error shows as an alert; the unified refresh asks again; selecting another commit ends the compare", async () => {
   const c = fake(history(3));
   diffReply = async () => {
     throw Object.assign(new Error("Invalid base"), { code: "bad_request" });
@@ -1670,8 +1670,9 @@ it("a compare error shows as an alert; Refresh asks again; selecting another com
   await flush();
   expect(el.querySelector("[data-testid=compare-error]")!.textContent).toBe("Invalid base");
   expect(el.querySelector("[data-testid=compare-error]")!.getAttribute("role")).toBe("alert");
+  expect(el.querySelector("[data-testid=compare-refresh]")).toBeNull();
   diffReply = async () => ({ diff: { prefix: "", files: [...COMPARE_FILES] } });
-  byId("compare-refresh").click(); await settle();
+  refreshNow += 1; await settle();
   await flush();
   expect(reqs(c, "git.diff")).toHaveLength(2);
   expect(el.querySelector("[data-testid=compare-error]")).toBeNull();
