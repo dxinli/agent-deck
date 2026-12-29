@@ -10,7 +10,7 @@ import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
-import { isPaneRef, isStandalone, sideOfRef } from "@web/pane-ref.ts";
+import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
 import { defaultCliOf } from "@web/project-settings.ts";
@@ -19,7 +19,7 @@ import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settin
 import { matchesKey } from "@web/shortcuts.ts";
 import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
 import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
-import { isSession, nextSplit } from "@web/split.ts";
+import { nextSplit } from "@web/split.ts";
 import { NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
@@ -28,7 +28,7 @@ import { changesFocus } from "@/lib/runes/changes-focus.svelte";
 import { editorStore } from "@/lib/runes/editor-store.svelte";
 import { locale, t } from "@/lib/runes/i18n.svelte";
 import { keymap } from "@/lib/runes/keymap.svelte";
-import type { App, CmdsSlice, Owner } from "./app-types.ts";
+import type { App, CmdsSlice } from "./app-types.ts";
 
 export function createCmds(app: App): CmdsSlice {
   let palette = $state.raw<{ start?: string }>();
@@ -36,7 +36,6 @@ export function createCmds(app: App): CmdsSlice {
   let prefixOn = $state.raw(false);
   let quickOpen = $state.raw(false);
   let quickOpenQuery = $state.raw("");
-  let quickOpenOwner = $state.raw<Owner>();
   let quickOpener: Element | null = null;
   let findOpen = $state.raw(false);
   let findQuery = $state.raw<string>();
@@ -97,7 +96,6 @@ export function createCmds(app: App): CmdsSlice {
   function hideQuickOpen(restoreFocus: boolean) {
     quickOpen = false;
     quickOpenQuery = "";
-    quickOpenOwner = undefined;
     if (restoreFocus && quickOpener instanceof HTMLElement) quickOpener.focus();
   }
 
@@ -145,7 +143,6 @@ export function createCmds(app: App): CmdsSlice {
   const gitProject = $derived(project() ? projectOf(project()!, app.conn.worktrees) : undefined);
   const canWorktree = $derived(!!gitProject && !!app.conn.worktrees[gitProject]?.some((w) => w.main && !w.outsideRoots));
 
-  const ownerOnScreen = $derived(!app.ws.paneRef || (app.split.splitShown && app.ws.split!.ids.includes(app.ws.currentId!)));
   const filesTab = $derived(ed.current.tabs[ed.current.activePath ?? ""]);
   const activeFilesPath = $derived.by(() => {
     const pn = app.panels;
@@ -176,10 +173,9 @@ export function createCmds(app: App): CmdsSlice {
   const commands = $derived.by(() => {
     void specOf("palette.open");
     void loc.locale;
-    const { ui, conn, ws, send, tabs: tb, panels: pn, term, docks, split, actions, paneTab, alerts } = app;
+    const { ui, conn, ws, send, tabs: tb, panels: pn, term, split, actions, paneTab, alerts } = app;
     const shown = ws.shown;
     const draftShown = send.draftShown;
-    const paneRef = ws.paneRef;
     const activeId = ws.activeId;
     const lay = ws.lay;
     const strip = ws.strip;
@@ -204,7 +200,6 @@ export function createCmds(app: App): CmdsSlice {
       openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
       openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
       openDatabases: () => void app.paneTab.openDatabases(),
-      dockSession: lg && shown && !paneRef && !draftShown ? (a) => docks.dockSession(shown.id, a) : undefined,
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,
       splitNext: splitShown
@@ -271,11 +266,7 @@ export function createCmds(app: App): CmdsSlice {
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
       openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      focusPrompt: (id?: string) => {
-        const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;
-        if (s) split.focusSplit(s);
-        ws.focusShownPrompt(id ?? s);
-      },
+      focusPrompt: (id?: string) => ws.focusShownPrompt(id),
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,
       openSettings: () => (settingsOpen = true),
@@ -371,12 +362,6 @@ export function createCmds(app: App): CmdsSlice {
     },
     set quickOpenQuery(v) {
       quickOpenQuery = v;
-    },
-    get quickOpenOwner() {
-      return quickOpenOwner;
-    },
-    set quickOpenOwner(v) {
-      quickOpenOwner = v;
     },
     get canQuickOpen() {
       return canQuickOpen;

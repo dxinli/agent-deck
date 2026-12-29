@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem, SideInfo } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
+import { TAB_DRAG_TYPE } from "@web/tab-status.ts";
 import { press, renderApp, replies, resetFakeDaemon, screen, sessionsChanged, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 // jsdom has no xterm: stub the terminal (the real TerminalView still mounts) and the fit addon.
@@ -305,36 +306,63 @@ describe("an active machine page", () => {
 });
 
 describe("split rules", () => {
-  it("splits a standalone Filesystem page with a Session tab", async () => {
-    await mount({ sessions: [item(ID, "/home/u/proj", "Demo")], sides: [localSide()], hash: `#${ID}` });
-    await click(fsButton());
-    expect(tabIds(page.el)).toEqual([ID, "filesystem:@local"]);
-    // With the Filesystem page active, the Session tab can still be split right (the split keeps the Session).
-    await openTabMenu(ID);
-    const splitRight = doc('[data-testid="tab-menu-splitRight"]');
-    expect(splitRight, "Split right item").not.toBeNull();
-    expect(disabled(splitRight!)).toBe(false);
-    splitRight!.click();
-    await settle();
-    expect(page.el.querySelectorAll('[data-testid="split"]').length).toBe(2);
-    expect(q('[data-testid="session-area"]')!.getAttribute("data-split")).toBe("row");
-  });
-
-  it("rejects a split of two standalone pages", async () => {
+  it("standalone machine page tabs have no Split items and a Session tab cannot split with one", async () => {
     await mount({ sessions: [item(ID, "/home/u/proj", "Demo")], sides: [localSide()], hash: `#${ID}` });
     await click(fsButton());
     await click(termButton());
     expect(tabIds(page.el)).toEqual([ID, "filesystem:@local", "home-terminal:@local"]);
-    // Make the Filesystem page active, then ask for a split of the other standalone page.
-    await click(tab("filesystem:@local")!);
-    await openTabMenu("home-terminal:@local");
+    for (const id of ["filesystem:@local", "home-terminal:@local"]) {
+      await openTabMenu(id);
+      expect(doc('[data-testid="tab-menu-splitRight"]'), id).toBeNull();
+      expect(doc('[data-testid="tab-menu-splitDown"]'), id).toBeNull();
+      await press({ key: "Escape", code: "Escape" });
+    }
+    // The Session tab keeps its Split entries, disabled while there is no second Session; clicking does nothing.
+    await openTabMenu(ID);
     const splitRight = doc('[data-testid="tab-menu-splitRight"]');
     expect(splitRight, "Split right item").not.toBeNull();
     expect(disabled(splitRight!)).toBe(true);
+    expect(disabled(doc('[data-testid="tab-menu-splitDown"]')!)).toBe(true);
     splitRight!.click();
     await settle();
     expect(page.el.querySelectorAll('[data-testid="split"]').length).toBe(0);
     expect(q('[data-testid="session-area"]')!.getAttribute("data-split")).toBeNull();
+  });
+
+  it("dragging a standalone page tab over the Session area shows no split drop target", async () => {
+    await mount({ sessions: [item(ID, "/home/u/proj", "Demo")], sides: [localSide()], hash: `#${ID}` });
+    await click(fsButton());
+    expect(tabIds(page.el)).toEqual([ID, "filesystem:@local"]);
+    // Back on the Session tab (wide screen): the split area accepts Session drags only.
+    await click(tab(ID)!);
+    expect(location.hash).toBe(`#${ID}`);
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      types: [] as string[],
+      setData: (k: string, v: string) => (data.set(k, v), dataTransfer.types.includes(k) || dataTransfer.types.push(k)),
+      getData: (k: string) => data.get(k) ?? "",
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    const fire = (el: Element, type: string) => {
+      const e = new Event(type, { bubbles: true, cancelable: true }) as Event & { dataTransfer: typeof dataTransfer; clientX: number; clientY: number };
+      e.dataTransfer = dataTransfer;
+      e.clientX = 5;
+      e.clientY = 5;
+      el.dispatchEvent(e);
+      return e;
+    };
+    dataTransfer.setData(TAB_DRAG_TYPE, "filesystem:@local");
+    fire(q(`[data-tab-id="filesystem:@local"]`)!, "dragstart");
+    const over = fire(q('[data-testid="session-area"]')!, "dragover");
+    await settle();
+    expect(over.defaultPrevented).toBe(false);
+    expect(doc('[data-testid="split-drop"]')).toBeNull();
+    fire(q('[data-testid="session-area"]')!, "drop");
+    window.dispatchEvent(new Event("dragend"));
+    await settle();
+    expect(page.el.querySelectorAll('[data-testid="split"]').length).toBe(0);
+    expect(location.hash).toBe(`#${ID}`);
   });
 });
 

@@ -12,8 +12,8 @@ import type { TabCommand } from "@web/tab-menu.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
 import type { DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
 import type { parseRef } from "@web/pane-ref.ts";
-import type { Drag, DropCtx, MainDrop } from "@web/pane-drop.ts";
-import type { Split, SplitDir, SplitRefusal, DropZone } from "@web/split.ts";
+import type { Drag } from "@web/pane-drop.ts";
+import type { Split, SplitDir } from "@web/split.ts";
 import type { DropState } from "@web/split-drop.ts";
 import type { OpenViewer, ViewerState } from "@web/viewer.ts";
 import type { OpenExternal } from "@web/open-external-menu.ts";
@@ -29,7 +29,7 @@ import type { Card } from "@web/notify.ts";
 import type { Phase } from "@web/lifecycle.ts";
 import type { sideLookup } from "@web/side-info.ts";
 import type { CardItem } from "@/chrome/notifications.types.ts";
-import type { DockedCommand, DockedSession, DropAt } from "@/chrome/dock-area.ts";
+import type { DropAt } from "@/chrome/dock-area.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { Pane } from "./pane-tabs.svelte";
@@ -37,7 +37,6 @@ import type { Pane } from "./pane-tabs.svelte";
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
 export type PanelTarget = { key: string; cwd: string; sessionId?: string };
-export type Owner = { id: string; cwd: string };
 export type ToastAction = { label: string; onClick: () => void };
 export type ToastState = { key: number; message: string; action?: ToastAction };
 export type ToastInput = string | { message: string; action: ToastAction } | undefined;
@@ -99,8 +98,7 @@ export interface ConnSlice {
 export interface WsSlice {
   readonly store: WorkspaceStore; readonly lay: WorkspaceState; readonly lg: boolean;
   readonly tabs: string[]; readonly activeId: string | undefined;
-  readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly docked: WorkspaceState["docked"]; readonly dockSel: WorkspaceState["dockSel"];
-  readonly dockRun: WorkspaceState["dockRun"]; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
+  readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
   readonly strip: string[]; readonly openTabIds: ReadonlySet<string>;
   readonly paneRef: ReturnType<typeof parseRef>; readonly currentId: string | undefined; readonly phase: Phase; readonly justFinished: boolean;
   readonly active: SessionInfo | undefined; readonly view: SessionView | undefined; readonly shown: SessionInfo | undefined;
@@ -182,9 +180,9 @@ export interface PanelsSlice {
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
-  viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null; owner?: Owner } | undefined;
-  popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner): void;
-  openFileLink(path: string, line?: number, owner?: Owner): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;
+  viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null } | undefined;
+  popFile(path?: string, line?: number, opener?: HTMLElement | null): void;
+  openFileLink(path: string, line?: number): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;
   openCommit(repo: GitRepo, hash: string): void;
   toggleFileTree(): void;
   readonly openExternal: OpenExternal | undefined;
@@ -211,15 +209,10 @@ export interface TermSlice {
 }
 
 export interface DocksSlice {
-  dropAt: DropAt | undefined; stripDrag: Drag | undefined; stripOver: boolean;
+  dropAt: DropAt | undefined; stripDrag: Drag | undefined;
   sideEl: HTMLElement | null; bottomEl: HTMLElement | null;
-  dockSession(id: string, area: DockArea): void; undockSession(id: string): void;
-  dockedHere(a: DockArea): string[]; dockSelOf(a: DockArea): string | undefined; readonly dockedVisible: string[];
-  dockedProps(a: DockArea): { sessions: DockedSession[]; activeSession: string | undefined; onSelectSession: (id: string) => void; onSessionCommand: (id: string, c: DockedCommand) => void };
-  dockCtl(id: string): { viewer: OpenViewer; link: (path: string, line?: number) => void; quote: (q: string) => void }; forgetCtl(id: string): void;
-  readonly dropCtx: DropCtx; readonly dragged: Drag | undefined; dragging(a: DockArea): boolean; takes(a: DockArea): (e: { dataTransfer: DataTransfer | null }) => boolean;
-  dropTab(a: DockArea): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean; onDropTab: (e: unknown) => void; onDragDocked: (id?: string) => void };
-  runMain(r: MainDrop | undefined): void; mainRefusal(d: Drag, zone: DropZone, over: number): SplitRefusal | undefined; stripDropOf(): MainDrop | undefined;
+  dragging(a: DockArea): boolean; takes(a: DockArea): (e: { dataTransfer: DataTransfer | null }) => boolean;
+  dropTab(a: DockArea): void; tabDrop(a: DockArea): { accepts: (e: { dataTransfer: DataTransfer | null }) => boolean; onDropTab: (e: unknown) => void };
   dropCls(a: DockArea): string;
 }
 
@@ -247,7 +240,7 @@ export interface AlertsSlice {
 export interface CmdsSlice {
   readonly commands: ReturnType<typeof import("@web/app-commands.ts").appCommands>;
   palette: { start?: string } | undefined; paletteOpener: Element | null; readonly prefixOn: boolean;
-  quickOpen: boolean; quickOpenQuery: string; quickOpenOwner: Owner | undefined; readonly canQuickOpen: boolean; showQuickOpen(): void; hideQuickOpen(restoreFocus: boolean): void;
+  quickOpen: boolean; quickOpenQuery: string; readonly canQuickOpen: boolean; showQuickOpen(): void; hideQuickOpen(restoreFocus: boolean): void;
   findOpen: boolean; readonly findQuery: string | undefined; readonly findReplace: boolean; showFind(withReplace?: boolean): void; hideFind(restoreFocus: boolean): void;
   grep(cwd: string): (q: import("@/files/find-in-files.types.ts").FindQuery) => Promise<import("@agent-deck/protocol").FsGrepResult>; replaceFiles(cwd: string): (r: import("@/files/find-in-files.types.ts").FindReplace) => Promise<import("@agent-deck/protocol").FsReplaceResult>; undoReplace(cwd: string): (id: string, unsaved: string[]) => Promise<import("@agent-deck/protocol").FsReplaceResult>;
   shortcutsOpen: boolean; shortcutsEdit: string | undefined; closeShortcuts(): void;

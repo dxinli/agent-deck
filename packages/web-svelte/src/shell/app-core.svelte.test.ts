@@ -108,6 +108,15 @@ describe("connect and open", () => {
     expect.soft(attaches(), "session still attached after widening").toBe(before);
   });
 
+  it("a session in the old docked-sessions map stays a normal main-area tab and the key is cleared", async () => {
+    localStorage.setItem("agent-deck.dockedSessions", JSON.stringify({ [ID]: "side" }));
+    await mountPage();
+    expect(tabIds(page.el)).toEqual([ID]);
+    expect(localStorage.getItem("agent-deck.dockedSessions")).toBeNull();
+    expect(q(`[data-session-id="${ID}"]`)!.style.display).not.toBe("none");
+    expect(q('[data-testid="side-panel"] [data-docked-session]')).toBeNull();
+  });
+
   it("Unauthorized: the pairing form replaces the main area and the tabs", async () => {
     await mountPage();
     setStatus("unauthorized");

@@ -143,11 +143,6 @@ export function paneTabFor(tabs: readonly string[], kind: PaneKind, owner: strin
   const id = identityOf(ref, cwdOf, sideOfSession);
   return tabs.find((t) => kindOf(t) === kind && identityOf(t, cwdOf, sideOfSession) === id) ?? ref;
 }
-/** Split view (R7): every pane kind but Git graph, which needs the whole area. */
-export const splittable = (id: string): boolean => {
-  const k = kindOf(id);
-  return k !== undefined && k !== "graph";
-};
 /** "Plan · <title>", "Files · <project>", "Filesystem · <side>", "Terminal · <side>". */
 export const kindLabel = (kind: PaneKind): string => (isAddonPane(kind) ? paneLabel(kind) : KIND_LABEL[kind]);
 export const paneTabTitle = (kind: PaneKind, ownerTitle: string): string => (kind === "databases" ? kindLabel(kind) : `${kindLabel(kind)} · ${ownerTitle}`);

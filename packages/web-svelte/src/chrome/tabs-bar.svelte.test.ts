@@ -229,16 +229,6 @@ describe("strip", () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
-  it("the strip takes a dock pane drag when `drop` accepts it, and is outlined while active", () => {
-    const onDrop = vi.fn();
-    const drop = { active: true, over: false, accept: () => true, onOver: vi.fn(), onLeave: vi.fn(), onDrop };
-    const { q } = render({ drop });
-    const area = q('[data-testid="tab-strip-area"]');
-    const e = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["x"], getData: () => "" } });
-    area.dispatchEvent(e);
-    expect(onDrop).toHaveBeenCalled();
-    expect(area.className).toContain("outline-dashed");
-  });
 });
 
 describe("tab context menu", () => {

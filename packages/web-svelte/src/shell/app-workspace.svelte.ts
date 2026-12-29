@@ -8,7 +8,7 @@ import { editorKey, isFixedPaneRef, isStandalone, kindOf, ownerOf, parseRef, sid
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
-import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
+import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace } from "@web/workspace-layout.ts";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, WsSlice } from "./app-types.ts";
@@ -36,14 +36,12 @@ export function createWs(app: App): WsSlice {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
   });
-  $effect(() => store.watchDocked());
-
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
 
   const tabs = $derived(lay.tabs);
   const activeId = $derived(lay.active);
-  const strip = $derived(stripOf(lay));
+  const strip = $derived(lay.tabs);
   const openTabIds = $derived(new Set(tabs));
   const paneRef = $derived(parseRef(activeId));
   const currentId = $derived(paneRef ? paneRef.owner : activeId);
@@ -96,7 +94,6 @@ export function createWs(app: App): WsSlice {
   function performLayout(e: WorkspaceEffect) {
     if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
     else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
-    else if (e.type === "revealDock") (e.area === "side" && (app.panels.bottomMax = false), app.panels.openArea(e.area));
     else if (e.type === "sessionGone") app.conn.error = t("app.main.sessionGone");
   }
 
@@ -140,7 +137,6 @@ export function createWs(app: App): WsSlice {
   }
 
   function close(id: string): boolean | void {
-    app.docks.forgetCtl(id);
     if (kindOf(id) === "file") {
       if (!app.tabs.askDirtyFiles([id]).length) return false;
       const key = editorKeyOfTab(id);
@@ -205,15 +201,6 @@ export function createWs(app: App): WsSlice {
     },
     get split() {
       return lay.split;
-    },
-    get docked() {
-      return lay.docked;
-    },
-    get dockSel() {
-      return lay.dockSel;
-    },
-    get dockRun() {
-      return lay.dockRun;
     },
     get tabKeys() {
       return lay.tabKeys;

@@ -58,6 +58,14 @@ describe("commands", () => {
     for (const gone of ["Reset layout", "Move side panel to", "Move files to", "Move terminal to"]) expect(text).not.toContain(gone);
   });
 
+  it("the command palette has no sessions-dock commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    for (const gone of ["session.dock.side", "session.dock.bottom"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    for (const gone of ["Move session to side panel", "Move session to bottom panel"]) expect(text).not.toContain(gone);
+  });
+
   it("showing a fixed panel pane from the keyboard opens its panel even when collapsed", async () => {
     const toggle = () => document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!;
     expect(toggle().getAttribute("aria-expanded")).toBe("false");

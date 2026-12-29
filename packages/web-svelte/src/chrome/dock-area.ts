@@ -2,8 +2,7 @@
 import type { Attachment } from "svelte/attachments";
 import { PANE_IDS, type PaneId } from "@web/layout.ts";
 
-export { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
-export type { DockedCommand, DockedSession, DragEv, DropAt } from "./dock-area.types.ts";
+export type { DragEv, DropAt } from "./dock-area.types.ts";
 
 export type DropHandlers = {
   over: (e: DragEvent) => void;

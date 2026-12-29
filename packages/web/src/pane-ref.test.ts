@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
-import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef, splittable } from "./pane-ref.ts";
+import { artifactRef, editorKey, editorKeyParts, filesystemRef, homeTerminalRef, isStandalone, partIdOf, fileRef, standaloneOwner, identityOf, isItem, isPaneRef, kindOf, pathOf, ownerOf, paneTabFor, paneTabTitle, parseRef, refOf, sideOfRef } from "./pane-ref.ts";
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
@@ -15,10 +15,6 @@ describe("pane refs", () => {
     expect(parseRef(`graph:${U}`)).toEqual({ kind: "graph", owner: U });
     expect(kindOf(`plan:${U}`)).toBe("plan");
     expect(kindOf(U)).toBeUndefined();
-  });
-  it("GH-398 splittable is true for plan, files and terminal refs and false for Git graph, sessions and junk", () => {
-    for (const k of ["plan", "files", "terminal"]) expect(splittable(`${k}:${U}`)).toBe(true);
-    for (const x of [`graph:${U}`, U, "new", ""]) expect(splittable(x)).toBe(false);
   });
   it("terminal refs parse and are one per folder", () => {
     const V = U.replace("0f8e", "1f8e");
@@ -112,8 +108,7 @@ describe("GH-399 file refs", () => {
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("local"), () => undefined)).toBe(filesystemRef("local"));
     expect(paneTabFor([filesystemRef("local")], "filesystem", standaloneOwner("wsl:Ubuntu"), () => undefined)).toBe(filesystemRef("wsl:Ubuntu"));
   });
-  it("file tabs are splittable items with the label File", () => {
-    expect(splittable(`file:${U}:/p/a.ts`)).toBe(true);
+  it("file tabs are items with the label File", () => {
     expect(isItem(`file:${U}:/p/a.ts`)).toBe(true);
     expect(isItem(`files:${U}`)).toBe(false);
     expect(isItem(U)).toBe(false);
@@ -133,10 +128,9 @@ describe("GH-400 artifact refs", () => {
     expect(partIdOf(`plan:${U}`)).toBeUndefined();
     expect(ownerOf(`artifact:${U}:toolu_01X`)).toBe(U);
   });
-  it("an artifact is a splittable item labeled Artifact; its identity is the ref", () => {
+  it("an artifact is an item labeled Artifact; its identity is the ref", () => {
     const ref = `artifact:${U}:toolu_01X`;
     expect(isItem(ref)).toBe(true);
-    expect(splittable(ref)).toBe(true);
     expect(identityOf(ref, () => "/p")).toBe(ref);
   });
   it("paneTabFor finds the open artifact tab of the same owner and part", () => {
@@ -147,11 +141,10 @@ describe("GH-400 artifact refs", () => {
 });
 
 describe("GH-176 artifacts kind", () => {
-  it("parseRef/refOf round-trip artifacts:<uuid>; it is a kind, not an item, and splittable", () => {
+  it("parseRef/refOf round-trip artifacts:<uuid>; it is a kind, not an item", () => {
     expect(parseRef(`artifacts:${U}`)).toEqual({ kind: "artifacts", owner: U });
     expect(refOf({ kind: "artifacts", owner: U })).toBe(`artifacts:${U}`);
     expect(isItem(`artifacts:${U}`)).toBe(false);
-    expect(splittable(`artifacts:${U}`)).toBe(true);
     expect(parseRef(`artifacts:${U}x`)).toBeUndefined();
     expect(paneTabTitle("artifacts", "Fix")).toBe("Artifacts · Fix");
   });
@@ -168,10 +161,9 @@ describe("addon pane refs (GH-516)", () => {
     expect(parseRef(`addon:Example:stats:${U}`)).toBeUndefined();
     expect(parseRef(`s:${U}`)).toBeUndefined();
   });
-  it("identityOf of an addon ref is the ref (one per view per owner session); it is splittable", () => {
+  it("identityOf of an addon ref is the ref (one per view per owner session)", () => {
     expect(identityOf(ref, () => "/p")).toBe(ref);
     expect(paneTabFor([ref], "addon:example:stats", U, () => "/p")).toBe(ref);
-    expect(splittable(ref)).toBe(true);
   });
 });
 

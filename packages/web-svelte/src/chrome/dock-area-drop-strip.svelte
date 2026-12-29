@@ -8,7 +8,7 @@
     over: boolean;
     onOver: () => void;
     onLeave: () => void;
-    /** GH-402: other drags the strip takes (a strip tab, a docked session tab) and what dropping one does. */
+    /** GH-402: other drags the strip takes (a legacy strip tab) and what dropping one does. */
     accepts?: (e: DragEv) => boolean;
     onDropTab?: (e: DragEv) => void;
   }

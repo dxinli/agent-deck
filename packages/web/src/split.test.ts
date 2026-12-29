@@ -8,10 +8,48 @@ const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 const sp = (o: Partial<Split> = {}): Split => ({ dir: "row", ids: ["a", "b"], at: 1, ratio: 0.5, ...o });
 afterEach(() => (saveSplit(undefined), vi.restoreAllMocks()));
 
+it("isSession is false for the new-session tab, pane/file/artifact/standalone refs and junk", () => {
+  for (const id of [
+    NEW_TAB,
+    `plan:${U}`,
+    `files:${U}`,
+    `graph:${U}`,
+    `terminal:${U}`,
+    `artifacts:${U}`,
+    `addon:example:stats:${U}`,
+    `file:${U}:/p/a.ts`,
+    `artifact:${U}:p1`,
+    "file:@local:/x/a.ts",
+    "filesystem:@local",
+    "home-terminal:@local",
+    "databases",
+    "",
+    undefined,
+    3,
+  ]) expect(isSession(id), String(id)).toBe(false);
+  expect(isSession("a")).toBe(true);
+  expect(isSession(U)).toBe(true);
+});
+
 it("parseSplit reads invalid input as no split and clamps the rest", () => {
   for (const raw of [null, "nope", "{}", "[]", '{"ids":["a"]}', '{"ids":["a","a"]}', '{"ids":[1,2]}', '{"ids":["new","focus"]}']) expect(parseSplit(raw)).toBeUndefined();
   expect(parseSplit('{"ids":["a","b","c"],"dir":"zig","at":9,"ratio":5}')).toEqual({ dir: "row", ids: ["a", "b"], at: 1, ratio: 0.85 });
   expect(parseSplit('{"ids":["a","b"],"dir":"col","at":0,"ratio":0,"runs":{"a":"r1","z":"r2","b":3}}')).toEqual({ dir: "col", ids: ["a", "b"], at: 0, ratio: 0.15, runs: { a: "r1" } });
+});
+
+it("parseSplit keeps only two Sessions: pane, file, artifact and standalone refs read as no split", () => {
+  for (const raw of [
+    { ids: ["a", `plan:${U}`] },
+    { ids: [`terminal:${U}`, "a"] },
+    { ids: ["a", `files:${U}`] },
+    { ids: [`plan:${U}`, `terminal:${U}`] },
+    { ids: ["a", `graph:${U}`] },
+    { ids: ["a", `file:${U}:/p/a.ts`] },
+    { ids: ["a", `artifact:${U}:p1`] },
+    { ids: ["a", "file:@local:/x/a.ts"] },
+    { ids: ["a", "filesystem:@local"] },
+  ]) expect(parseSplit(JSON.stringify(raw)), JSON.stringify(raw)).toBeUndefined();
+  expect(parseSplit(JSON.stringify({ ids: ["a", "b"] }))?.ids).toEqual(["a", "b"]);
 });
 
 it("followSplit: the active tab is in the active split; the same object when unchanged", () => {
@@ -23,12 +61,23 @@ it("followSplit: the active tab is in the active split; the same object when unc
   expect(followSplit(undefined, "a", ["a"])).toBeUndefined();
 });
 
-it("followSplit: a closed tab ends the split; the New session tab and Focus page suspend it", () => {
+it("followSplit: a closed tab ends the split; the New session tab and a non-session active tab suspend it", () => {
   expect(followSplit(sp(), "b", ["b", "c"])).toBeUndefined();
   expect(followSplit(sp(), "a", ["a"])).toBeUndefined();
   const s = sp();
-  for (const id of [NEW_TAB, undefined]) expect(followSplit(s, id, ["a", "b", NEW_TAB])).toBe(s);
+  for (const id of [NEW_TAB, undefined, `plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"]) {
+    expect(followSplit(s, id, ["a", "b", id ?? NEW_TAB, `plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"])).toBe(s);
+  }
   expect(followSplit(s, "c", ["a", "c"])).toEqual({ ...s, ids: ["a", "c"] });
+});
+
+it("followSplit drops a legacy split holding a non-session tab and never lets one into a split", () => {
+  const tabs = ["a", "b", `plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"];
+  for (const id of [`plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"]) {
+    expect(followSplit(sp({ ids: ["a", id] }), "a", tabs), id).toBeUndefined();
+  }
+  // A third legacy entry is dropped, leaving the two sessions.
+  expect(followSplit(sp({ ids: ["a", "b", `graph:${U}`] }), "a", [...tabs, `graph:${U}`])).toEqual(sp({ at: 0 }));
 });
 
 it("followSplit drops runs of tabs that left", () => {
@@ -48,6 +97,19 @@ it("splitTo: no other session, or a tab that is not open, is undefined; New sess
   expect(splitTo(undefined, ["a", "b"], "a", "z", "row")).toBeUndefined();
   expect(splitTo(undefined, ["a", "b"], NEW_TAB, "a", "row")?.split.ids).toEqual(["b", "a"]);
   expect(splitTo(sp({ ratio: 0.3 }), ["a", "b", "c"], "b", "b", "col")).toMatchObject({ split: { dir: "col", ids: ["a", "b"], ratio: 0.3 } });
+});
+
+it("splitTo: only Sessions split; pane, file, artifact and standalone tabs are refused and skipped as partners", () => {
+  const others = [`plan:${U}`, `files:${U}`, `terminal:${U}`, `graph:${U}`, `addon:example:stats:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local", "home-terminal:@local", "databases"];
+  for (const t of others) {
+    expect(splitTo(undefined, ["a", t], "a", t, "row"), `target ${t}`).toBeUndefined();
+    expect(splitTo(undefined, ["a", t], "a", "a", "row"), `partner ${t}`).toBeUndefined();
+  }
+  // A session's partner is the next session in the strip, skipping non-session tabs.
+  expect(splitTo(undefined, ["a", `plan:${U}`, "b"], "a", "a", "row", true)?.split.ids).toEqual(["a", "b"]);
+  expect(splitTo(undefined, ["a", "file:@local:/x/a.ts", "b"], "a", "a", "row", true)?.split.ids).toEqual(["a", "b"]);
+  // A non-session active tab does not prevent a session tab from finding its session partner.
+  expect(splitTo(undefined, ["a", `plan:${U}`, "b"], `plan:${U}`, "b", "row")?.split.ids).toEqual(["a", "b"]);
 });
 
 it("placeIn shows a tab in a split; a tab shown in the other split swaps", () => {
@@ -100,57 +162,28 @@ it("switchRuns takes the target's view out and keeps the previous active tab's",
   expect(switchRuns(undefined, "a", undefined, "b")).toEqual({ runs: undefined, run: undefined });
 });
 
-it("GH-398 parseSplit keeps a session plus a session or a Plan/Files/Terminal ref; two panes, a Git graph ref and junk read as no split", () => {
-  const ids = (x: string[]) => parseSplit(JSON.stringify({ ids: x }))?.ids;
-  expect(ids(["a", `plan:${U}`])).toEqual(["a", `plan:${U}`]);
-  expect(ids([`terminal:${U}`, "a"])).toEqual([`terminal:${U}`, "a"]);
-  expect(ids(["a", `files:${U}`])).toEqual(["a", `files:${U}`]);
-  expect(ids([`plan:${U}`, `terminal:${U}`])).toBeUndefined();
-  expect(ids(["a", `graph:${U}`])).toBeUndefined();
-  expect(ids(["a", "b"])).toEqual(["a", "b"]);
+it("dropRefusal allows only Sessions: a non-session target or one without a partner is refused; a plain centre drop outside a split is allowed", () => {
+  const tabs = ["a", "b", `plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"];
+  expect(dropRefusal(undefined, false, tabs, "a", "b", "right", -1)).toBeUndefined();
+  expect(dropRefusal(undefined, false, ["a"], "a", "a", "right", -1)).toBe("session");
+  expect(dropRefusal(sp(), true, tabs, "a", "b", "center", 0)).toBeUndefined();
+  for (const t of [`plan:${U}`, `file:${U}:/p/a.ts`, `artifact:${U}:p1`, "file:@local:/x/a.ts", "filesystem:@local"]) {
+    expect(dropRefusal(undefined, false, tabs, "a", t, "right", -1), t).toBe("session");
+    expect(dropRefusal(sp(), true, tabs, "a", t, "center", 0), t).toBe("session");
+    expect(dropRefusal(undefined, false, tabs, "a", t, "center", -1), t).toBeUndefined();
+  }
+  expect(REFUSAL_TEXT.session).toBe("A split needs a session");
 });
 
-it("GH-398 followSplit puts an activated pane in the active split, never over the only session", () => {
-  const plan = `plan:${U}`;
-  const term = `terminal:${U}`;
-  const tabs = ["a", "b", plan, term];
-  expect(followSplit(sp({ ids: ["a", plan], at: 1 }), term, tabs)).toMatchObject({ ids: ["a", term], at: 1 });
-  expect(followSplit(sp(), plan, tabs)).toMatchObject({ ids: ["a", plan], at: 1 });
-  expect(followSplit(sp({ ids: ["a", plan], at: 0 }), term, tabs)).toMatchObject({ ids: ["a", term], at: 1 });
-  const s = sp();
-  expect(followSplit(s, `graph:${U}`, [...tabs, `graph:${U}`])).toBe(s);
-  expect(followSplit(s, "b", [...tabs, `graph:${U}`])?.ids).toEqual(s.ids);
-  expect(isSession(`files:${U}`)).toBe(false);
-  expect(isSession(plan)).toBe(false);
-  expect(followSplit(sp({ ids: ["a", plan] }), `plan:${"1".repeat(8)}-1234-4abc-8def-0123456789ab`, ["b", plan, `plan:${"1".repeat(8)}-1234-4abc-8def-0123456789ab`])).toBeUndefined();
-});
-
-it("GH-398 splitTo pairs a pane with a session: the active session, else the split's, else its owner, else the nearest session", () => {
-  const plan = `plan:${U}`;
-  expect(splitTo(undefined, ["a", plan], "a", plan, "row")?.split.ids).toEqual(["a", plan]);
-  expect(splitTo(undefined, [U, "x", plan], plan, plan, "row")?.split.ids).toEqual([U, plan]);
-  expect(splitTo(undefined, ["x", plan], plan, plan, "row")?.split.ids).toEqual(["x", plan]);
-  expect(splitTo(undefined, [plan, `files:${U}`], plan, `files:${U}`, "row")).toBeUndefined();
-  expect(splitTo(undefined, ["a", `graph:${U}`], "a", `graph:${U}`, "row")).toBeUndefined();
-  expect(splitTo(undefined, ["a", plan], "a", "a", "row")?.split.ids).toEqual([plan, "a"]);
-});
-
-it("GH-398 dropRefusal: Git graph is refused at an edge and over a split; a drop leaving no session is refused; a plain centre drop is allowed", () => {
-  const plan = `plan:${U}`;
-  const graph = `graph:${U}`;
-  const files = `files:${U}`;
-  const tabs = ["a", plan, files, graph];
-  expect(dropRefusal(undefined, false, tabs, "a", graph, "right", -1)).toBe("whole");
-  const s = sp({ ids: ["a", plan] });
-  expect(dropRefusal(s, true, tabs, plan, files, "center", 0)).toBe("session");
-  expect(dropRefusal(s, true, tabs, plan, files, "center", 1)).toBeUndefined();
-  expect(dropRefusal(undefined, false, tabs, "a", files, "center", -1)).toBeUndefined();
-  expect(REFUSAL_TEXT.whole).toBe("Git graph needs the whole area");
-});
-
-it("a split holding a standalone file tab is shown; a pane tab of an unlisted session is not (GH-1112)", () => {
+it("splitShowable is true only when both splits are listed, ready Sessions; a standalone page or unlisted session is refused", () => {
   const U = "0f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e";
-  const o = { listed: (id: string) => id === U, ready: () => true };
-  expect(splitShowable([U, "file:@local:/x/a.ts"], o)).toBe(true);
-  expect(splitShowable([U, "file:1f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e:/x/a.ts"], o)).toBe(false);
+  const V = "1f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e";
+  const o = { listed: (id: string) => id === U || id === V, ready: () => true };
+  expect(splitShowable([U, V], o)).toBe(true);
+  expect(splitShowable([U], o)).toBe(false);
+  expect(splitShowable([U, "file:@local:/x/a.ts"], o)).toBe(false);
+  expect(splitShowable([U, `file:${U}:/x/a.ts`], o)).toBe(false);
+  expect(splitShowable([U, "filesystem:@local"], o)).toBe(false);
+  expect(splitShowable([U, "3f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e"], o)).toBe(false);
+  expect(splitShowable([U, V], { listed: o.listed, ready: (id: string) => id === U })).toBe(false);
 });

@@ -90,6 +90,8 @@ describe("flat Session tabs", () => {
     const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((i) => i.textContent);
     expect(labels).not.toContain("Pin tab");
     expect(labels).not.toContain("Unpin tab");
+    expect(labels).not.toContain("Move to side panel");
+    expect(labels).not.toContain("Move to bottom panel");
   });
 
   it("appends a newly opened Session tab at the end and keeps manual drag reorder", async () => {

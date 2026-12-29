@@ -1,14 +1,11 @@
 <script lang="ts">
-  // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Strip drags and drops handle docked sessions.
+  // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188).
   import { canSplit } from "@web/workspace-layout.ts";
-  import { DOCKED_DRAG_TYPE } from "@web/dock-drag.ts";
   import TabsBar from "@/chrome/tabs-bar.svelte";
   import { useApp } from "./app-context.ts";
 
   const app = useApp();
   const split = $derived(app.ws.split);
-  const stripDrop = $derived(app.docks.stripDropOf());
-  const stripActive = $derived(!!stripDrop);
   const splitShown = $derived(
     split && app.split.splitShown ? { id: split.ids[1 - split.at]!, dir: split.dir, n: 2 - split.at } : split && app.split.splitCramped ? { id: split.ids[1 - split.at]!, dir: split.dir, n: 2 - split.at, hidden: true } : undefined,
   );
@@ -36,19 +33,4 @@
   home={app.ui.sidebar}
   onHome={() => (app.ui.sidebar = !app.ui.sidebar)}
   onDragTab={app.ws.lg ? (id) => (app.docks.stripDrag = id ? { tab: id } : undefined) : undefined}
-  drop={app.ws.lg
-    ? {
-        active: stripActive,
-        over: app.docks.stripOver,
-        accept: (e) => !!e.dataTransfer?.types.includes(DOCKED_DRAG_TYPE) && stripActive,
-        onOver: () => (app.docks.stripOver = true),
-        onLeave: () => (app.docks.stripOver = false),
-        onDrop: () => {
-          const r = app.docks.stripDropOf();
-          app.docks.stripDrag = undefined;
-          app.docks.stripOver = false;
-          app.docks.runMain(r);
-        },
-      }
-    : undefined}
 />

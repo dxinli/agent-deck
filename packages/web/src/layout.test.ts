@@ -83,9 +83,11 @@ it("saving and loading pane tabs survives a reload and ignores old misplaced ent
 it("old layout keys are removed safely and blocked storage does not throw", () => {
   localStorage.setItem("agent-deck.layout", JSON.stringify({ side: "left", areas: { side: ["files"], bottom: [], main: ["terminal", "plan"] } }));
   localStorage.setItem("agent-deck.terminalDock", "side");
+  localStorage.setItem("agent-deck.dockedSessions", JSON.stringify({ s1: "side" }));
   clearLegacyLayoutKeys();
   expect(localStorage.getItem("agent-deck.layout")).toBeNull();
   expect(localStorage.getItem("agent-deck.terminalDock")).toBeNull();
+  expect(localStorage.getItem("agent-deck.dockedSessions")).toBeNull();
 
   const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
     throw new Error("blocked");

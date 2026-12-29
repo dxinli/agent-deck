@@ -25,13 +25,11 @@
   import TabIcon from "./tabs-bar-tab-icon.svelte";
   import Tab from "./tabs-bar-tab.svelte";
   import { createTriggerSwipe } from "./tabs-bar-trigger-swipe";
-  import { GHOST, QUIET_PRESSED, TAB_DRAG_TYPE, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
+  import { GHOST, QUIET_PRESSED, justSwiped, rowStatusText, srStatus, status, type TabInfo } from "./tabs-bar";
 
   interface Props {
     /** GH-402: a strip tab starts (id) or ends (undefined) a drag; App shows what the tab can be dropped on. */
     onDragTab?: (id?: string) => void;
-    /** GH-402: the whole strip takes drags that are no strip tab (a dock pane tab, a docked session tab): `active` outlines it while one that fits is dragged, `over` fills it. Native listeners (as `useAreaDrop`). */
-    drop?: { active: boolean; over: boolean; accept: (e: { dataTransfer: DataTransfer | null }) => boolean; onOver: () => void; onLeave: () => void; onDrop: (e: globalThis.DragEvent) => void };
     tabs: string[];
     activeId?: string;
     info: (id: string) => TabInfo;
@@ -48,7 +46,7 @@
     onCleanup?: (rule: CleanupRule) => void;
     /** A closed tab can be reopened. */
     canReopen?: boolean;
-    /** Split view (GH-356): the tab menu offers Split right / down per tab (disabled while `canSplit(id)` is false); absent (narrow screen): no split items. */
+    /** Split view (GH-356): the tab menu offers Split right / down on Session tabs (disabled while `canSplit(id)` is false); absent (narrow screen): no split items. */
     canSplit?: (id: string) => boolean;
     /** The tab shown in the split that is not active: marked with the split's icon. */
     splitShown?: { id: string; dir: "row" | "col"; /** Its split, 1 = left or top. */ n: number; /** The split is not drawn for lack of room. */ hidden?: boolean };
@@ -66,42 +64,15 @@
   }
 
 
-  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onTabCommand, cleanupMenu, onCleanup, canReopen, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, onDragTab, drop }: Props = $props();
+  let { tabs: given, activeId, info, onSelect, onClose, onSwipeClose, onMove, onTabCommand, cleanupMenu, onCleanup, canReopen, canSplit, splitShown, onNew, home, onHome, renaming, renamingFromMenu, onAction, onRenamed, onDragTab }: Props = $props();
 
   // The states only the session header showed: error and closed, noted in the switcher below md where the header row is gone.
   const stateNote = (x: TabInfo) => (x.state === "exited" ? t("tui.state.exited") : "");
   const tabs = $derived(given);
 
   let strip = $state<HTMLDivElement | null>(null);
-  let wrap = $state<HTMLDivElement | null>(null);
   let switcher = $state<HTMLDivElement | null>(null);
   let newButton = $state<HTMLButtonElement | null>(null);
-  $effect(() => {
-    const n = wrap;
-    if (!n) return;
-    // A strip tab's drag is the tabs' own (reorder); everything else asks `accept`.
-    const mine = (e: globalThis.DragEvent) => !!drop && !e.dataTransfer?.types.includes(TAB_DRAG_TYPE) && drop.accept(e);
-    const over = (e: globalThis.DragEvent) => {
-      if (!mine(e)) return;
-      e.preventDefault();
-      e.dataTransfer!.dropEffect = "move";
-      if (!drop!.over) drop!.onOver();
-    };
-    const leave = (e: globalThis.DragEvent) => drop && !n.contains(e.relatedTarget as Node | null) && drop.onLeave();
-    const drp = (e: globalThis.DragEvent) => {
-      if (!mine(e)) return;
-      e.preventDefault();
-      drop!.onDrop(e);
-    };
-    n.addEventListener("dragover", over);
-    n.addEventListener("dragleave", leave);
-    n.addEventListener("drop", drp);
-    return () => {
-      n.removeEventListener("dragover", over);
-      n.removeEventListener("dragleave", leave);
-      n.removeEventListener("drop", drp);
-    };
-  });
   // Tab to focus once the parent applied a keyboard close or move; none left → the New session button.
   let refocus: { id?: string } | undefined;
   $effect(() => {
@@ -207,12 +178,7 @@
 </script>
 
 <!-- Below md: 44px hit areas, 8px apart (touch-target-size, touch-spacing). -->
-<div
-  bind:this={wrap}
-  class={cn("flex min-w-0 flex-1 items-center gap-1.5 max-md:gap-2", drop?.active && "rounded-md -outline-offset-2", drop?.active && (drop.over ? "bg-primary/5 outline-2 outline-primary" : "outline-1 outline-primary/40 outline-dashed"))}
-  data-testid="tab-strip-area"
-  data-drop-target={drop?.active && drop.over ? "" : undefined}
->
+<div class="flex min-w-0 flex-1 items-center gap-1.5 max-md:gap-2" data-testid="tab-strip-area">
   {#if onHome}
     <IconButton class={`w-9! max-md:hidden ${QUIET_PRESSED}`} label={t("app.tabs.toggleSidebar")} onClick={onHome} pressed={home} testId="tab-home" command="sidebar.toggle">
       <PanelLeftIcon />

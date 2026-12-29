@@ -3,7 +3,7 @@ import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
 import { isDirty } from "@web/files.ts";
 import { baseName, dirName, relPath } from "@web/paths.ts";
-import { PER_CWD, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
+import { PER_CWD, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
 import { externalHow, isExternalId } from "@web/open-external-menu.ts";
 import { count, offer } from "@web/recommendations.ts";
 import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
@@ -13,7 +13,7 @@ import type { TabCommand } from "@web/tab-menu.ts";
 import { loadUsed, pruneUsed, saveUsed, seedUsed, stampUsed } from "@web/tab-used.ts";
 import { NEW_TAB, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
 import { loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, type Seen } from "@web/unread.ts";
-import { reopenable, stripOf } from "@web/workspace-layout.ts";
+import { reopenable } from "@web/workspace-layout.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, TabsSlice } from "./app-types.ts";
 import { stable, watch } from "./runes.svelte.ts";
@@ -253,7 +253,7 @@ export function createTabs(app: App): TabsSlice {
     const shownAt = (id: string) => ((shownActivity[id] ?? shown[id]) === undefined ? undefined : Math.max(shownActivity[id] ?? 0, shown[id] ?? 0));
     const editors = app.panels.editors;
     const visible = new Set(app.split.visibleIds);
-    return stripOf(app.ws.store.get()).map((id): TabFacts => {
+    return app.ws.store.get().tabs.map((id): TabFacts => {
       if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(NEW_TAB_DRAFT), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
       if (isPaneRef(id)) {
         const owner = app.conn.list.find((s) => s.id === ownerOf(id));
@@ -317,7 +317,7 @@ export function createTabs(app: App): TabsSlice {
     const kind = c === "closeOthers" ? "others" : c === "closeRight" ? "right" : c === "closeAll" ? "all" : undefined;
     if (kind) {
       const lay = app.ws.store.get();
-      const targets = closeTargets(stripOf(lay), id, kind);
+      const targets = closeTargets(lay.tabs, id, kind);
       const activeGone = !!lay.active && targets.includes(lay.active);
       closeSeveral(targets);
       if (kind === "others" && activeGone) app.ws.open(id);
@@ -327,11 +327,7 @@ export function createTabs(app: App): TabsSlice {
       app.ui.copyText(kindOf(id) === "file" ? dirName(pathOf(id) ?? "") : app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
     } else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
-    else if (c === "moveSide" || c === "moveBottom") {
-      // Only Session tabs can be docked; item tabs and standalone pages live in the main area only.
-      if (isPaneRef(id) || isStandalone(id) || isItem(id)) return;
-      app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
-    } else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
+    else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
     else if (c === "revealInFiles") app.paneTab.revealInFiles(id);
     else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));
     else if (c === "copyRel") {
