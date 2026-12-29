@@ -6,9 +6,11 @@ import { endsWithPath } from "../support/css.ts";
 import { runDir } from "../support/paths.ts";
 
 const tab = (page: Page, name: string): Locator => page.locator('[data-testid="tab"][data-tab-id^="file:"]').filter({ hasText: name });
-const strip = (page: Page, name: string): Locator => tab(page, name).locator('[role="tab"]');
 const body = (page: Page, name: string): Locator => page.locator(`[data-pane-tab-body^="file:"]${endsWithPath("data-pane-tab-body", name)}`);
 const row = (page: Page, rel: string): Locator => page.locator(`[data-testid="tree-entry"]${endsWithPath("data-path", rel)}`).first();
+const files = (page: Page): Locator => page.getByTestId("files-panel");
+const filesTabs = (page: Page): Locator => files(page).getByTestId("editor-tab");
+const topStripIds = (page: Page) => page.locator('[data-testid="tab-strip"] [data-testid="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-tab-id") ?? ""));
 
 Given("the scratch project has the file {string} with the text {string}", async ({ project }, rel: string, text: string) => {
   const file = join(project.path, rel);
@@ -16,46 +18,55 @@ Given("the scratch project has the file {string} with the text {string}", async 
   writeFileSync(file, text);
 });
 
-When("I choose {string} in the tree menu of {string}", async ({ page }, label: string, rel: string) => {
-  await row(page, rel).click({ button: "right" });
-  await page.getByRole("menuitem", { name: label, exact: true }).click();
+When("I open the tree file {string}", async ({ page }, rel: string) => {
+  await row(page, rel).click();
 });
 
-When("I type {string} at the start of the file tab {string}", async ({ page }, text: string, name: string) => {
-  const editor = body(page, name).locator(".cm-content");
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+Home");
-  await page.keyboard.type(text);
-});
-
-When("I Quick open {string} with Alt+Enter", async ({ page }, rel: string) => {
+When("I Quick open {string}", async ({ page }, rel: string) => {
   await page.keyboard.press("ControlOrMeta+p");
   const input = page.getByTestId("quick-open-input");
   await expect(input).toBeVisible();
   await input.fill(rel);
   await expect(page.locator(`[role="option"][data-path="${rel}"]`)).toBeVisible({ timeout: 30_000 });
   await page.locator(`[role="option"][data-path="${rel}"]`).hover();
-  await input.press("Alt+Enter");
+  await input.press("Enter");
   await expect(page.getByTestId("quick-open")).toHaveCount(0);
 });
 
-When("I close the file tab {string} and {word} the question", async ({ page }, name: string, answer: string) => {
+When("I type {string} at the start of the Files editor {string}", async ({ page }, text: string, _name: string) => {
+  const editor = files(page).locator(".cm-content");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type(text);
+});
+
+When("I close the Files editor tab {string} and {word} the question", async ({ page }, name: string, answer: string) => {
   page.once("dialog", (d) => (answer === "accept" ? d.accept() : d.dismiss()));
-  await tab(page, name).getByTestId("tab-close").click({ force: true });
+  await filesTabs(page).filter({ hasText: name }).locator("button").last().click();
 });
 
-Then("the file tab {string} opens right of its session tab with the editor focused", async ({ page }, name: string) => {
-  await expect(tab(page, name)).toHaveCount(1);
-  await expect(strip(page, name)).toHaveAttribute("aria-selected", "true");
-  const ids = await page.locator('[data-testid="tab-strip"] [data-testid="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-tab-id") ?? ""));
-  const at = ids.findIndex((i) => i.startsWith("file:") && (i.endsWith(`/${name}`) || i.endsWith(`\\${name}`)));
-  expect(at).toBeGreaterThan(0);
-  expect(ids[at - 1]).toBe(ids[at]!.split(":")[1]);
-  await expect(body(page, name).locator(".cm-content")).toBeFocused();
+Then("the Files editor shows the file {string} with the text {string}", async ({ page }, rel: string, text: string) => {
+  const name = rel.split("/").at(-1)!;
+  await expect(filesTabs(page).filter({ hasText: name })).toHaveCount(1, { timeout: 30_000 });
+  await expect(files(page).locator(".cm-content")).toContainText(text, { timeout: 30_000 });
 });
 
-Then("the Files editor tabs do not list {string}", async ({ page }, name: string) => {
-  await expect(page.getByTestId("files-panel").getByTestId("editor-tab").filter({ hasText: name })).toHaveCount(0);
+Then("there is one Files editor tab {string}", async ({ page }, name: string) => {
+  await expect(filesTabs(page)).toHaveCount(1);
+  await expect(filesTabs(page).filter({ hasText: name })).toHaveCount(1);
+});
+
+Then("there is no top-level file tab", async ({ page }) => {
+  const ids = await topStripIds(page);
+  expect(ids.filter((id) => id.startsWith("file:") || id.startsWith("artifact:"))).toEqual([]);
+});
+
+Then("the Files editor tab {string} is dirty", async ({ page }, name: string) => {
+  await expect(filesTabs(page).filter({ hasText: name })).toContainText("●");
+});
+
+Then("there are no Files editor tabs", async ({ page }) => {
+  await expect(filesTabs(page)).toHaveCount(0);
 });
 
 Then("the file tab {string} shows the text {string}", async ({ page }, name: string, text: string) => {
@@ -64,14 +75,6 @@ Then("the file tab {string} shows the text {string}", async ({ page }, name: str
 
 Then("there is one file tab {string}", async ({ page }, name: string) => {
   await expect(tab(page, name)).toHaveCount(1);
-});
-
-Then("there is no file tab {string}", async ({ page }, name: string) => {
-  await expect(tab(page, name)).toHaveCount(0);
-});
-
-Then("the tab switcher lists the file row {string}", async ({ page }, name: string) => {
-  await expect(page.getByRole("option").filter({ hasText: name })).toHaveCount(1);
 });
 
 Given("the run has the file {string} with the text {string}", async ({}, rel: string, text: string) => {
@@ -96,7 +99,7 @@ When("I open the file by path {string}", async ({ page }, rel: string) => {
 
 Then("the file tab {string} has no session tab and no session actions", async ({ page }, name: string) => {
   await expect(tab(page, name)).toHaveCount(1);
-  const ids = await page.locator('[data-testid="tab-strip"] [data-testid="tab"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-tab-id") ?? ""));
+  const ids = await topStripIds(page);
   expect(ids.filter((i) => !i.startsWith("file:"))).toEqual([]);
   const editor = body(page, name).locator(".cm-content");
   await editor.click();

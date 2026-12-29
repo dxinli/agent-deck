@@ -5,8 +5,10 @@ import { endsWithPath } from "../support/css.ts";
 const side = (page: Page) => page.getByTestId("side-panel");
 const entry = (page: Page, rel: string): Locator => page.locator(`[data-testid="tree-entry"]${endsWithPath("data-path", rel)}`).first();
 
-/** Desktop: a tab of the side panel. Phone: the Panes tab list. */
+/** Desktop: a tab of the side panel (opened first when collapsed). Phone: the Panes tab list. */
 async function openPane(page: Page, name: RegExp): Promise<void> {
+  const toggle = page.getByTestId("panel-toggle");
+  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   const desktopTab = side(page).getByRole("tab", { name });
   const phoneTab = page.getByRole("tablist", { name: "Panes" }).getByRole("tab", { name });
   // After a reload the panel renders late: wait for either before choosing.
