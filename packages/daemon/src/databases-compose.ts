@@ -1,4 +1,4 @@
-// Compose file parsing and variable interpolation for Project discovery (ADR-0035).
+// Compose file parsing and variable interpolation for Project discovery (ADR-0036).
 // A small YAML subset (mappings, sequences, flow collections, quoted scalars, comments) keeps discovery
 // self-contained: no compose execution and never the daemon's shell environment.
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";

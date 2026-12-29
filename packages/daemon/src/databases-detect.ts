@@ -1,4 +1,4 @@
-// Shared database / message-service detection heuristics for Machine and Project discovery (ADR-0035).
+// Shared database / message-service detection heuristics for Machine and Project discovery (ADR-0036).
 import type { DatabaseKind, DatabaseSource } from "@agent-deck/protocol";
 
 /** Connection details read from known env variables: never persisted and only returned when explicitly requested. */

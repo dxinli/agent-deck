@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Databases page (ADR-0035): one standalone main-area page per browser. Machine and Projects sections are fixed;
+  // Databases page (ADR-0036): one standalone main-area page per browser. Machine and Projects sections are fixed;
   // opening/activating the page or pressing Refresh runs one bounded scan. No background watcher.
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -146,7 +146,7 @@
     return result.descriptor;
   };
 
-  // Custom URI handoff happens on the browser's device, never on the daemon (ADR-0036).
+  // Custom URI handoff happens on the browser's device, never on the daemon (ADR-0037).
   const launchClientUri = (uri: string) => {
     if (typeof window === "undefined") return;
     window.location.assign(uri);

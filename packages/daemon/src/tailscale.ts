@@ -145,7 +145,7 @@ export function startServe(o: { cli: string; port: number; spawn: typeof nodeSpa
   };
 }
 
-/** Spawns `tailscale serve --tcp=<port> tcp://127.0.0.1:<targetPort>` as a foreground watcher (ADR-0035 data endpoint). */
+/** Spawns `tailscale serve --tcp=<port> tcp://127.0.0.1:<targetPort>` as a foreground watcher (ADR-0036 data endpoint). */
 export function startTcpServe(o: { cli: string; port: number; targetPort: number; spawn: typeof nodeSpawn; log: (line: string) => void; platform: NodeJS.Platform; stopTimeoutMs?: number }): { stop: () => Promise<void> } {
   const child = o.spawn(process.execPath, ["-e", SERVE_WATCHER, o.cli, "serve", `--tcp=${o.port}`, `tcp://127.0.0.1:${o.targetPort}`], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
   let stopped = false;

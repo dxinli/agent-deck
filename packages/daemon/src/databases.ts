@@ -1,4 +1,4 @@
-// Databases discovery (ADR-0035): Hub-local Machine host services, Docker containers and Project configs.
+// Databases discovery (ADR-0036): Hub-local Machine host services, Docker containers and Project configs.
 // The external environment (host probe, protocol probe, Docker, Tailscale watcher, relay, endpoint file) is injected once on
 // createDaemon; real implementations are the defaults.
 import { spawn } from "node:child_process";
@@ -27,7 +27,7 @@ export type DatabaseProbe = (host: string, port: number, opts: DatabaseProbeOpti
 export type TailscaleTcpWatcher = { stop(): Promise<void> };
 export type LoopbackRelay = { close(): Promise<void> };
 
-/** The single external-environment seam of the Databases feature (ADR-0035). Every member is optional; real defaults apply. */
+/** The single external-environment seam of the Databases feature (ADR-0036). Every member is optional; real defaults apply. */
 export type DatabasesEnvironment = {
   hostProbe: () => Promise<HostProbeResult>;
   probe: DatabaseProbe;

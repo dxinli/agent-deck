@@ -1,4 +1,4 @@
-// Projects discovery (ADR-0035): bounded recursive compose scan of Hub-local added Projects,
+// Projects discovery (ADR-0036): bounded recursive compose scan of Hub-local added Projects,
 // env interpolation from the compose directory's `.env`, declared `env_file`s and the Project root `.env`,
 // and identity merging with running Docker compose services. Never executes compose or reads process.env.
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";

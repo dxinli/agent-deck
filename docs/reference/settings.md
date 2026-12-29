@@ -2,7 +2,7 @@
 
 Daemon 的设置存在 `<configDir>/settings.json`，所有浏览器共享。部分段（`SETTINGS_SCOPE`）会同步给被附着启动的 **Side**；Claude/Codex 账户、launcher、editor 是 Hub 本地。
 
-Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存 `<configDir>/data-endpoints.json`（0600，不同步到 Side）；数据库凭据不落盘，归客户端 DBX。详见 `docs/architecture/databases.md`、ADR-0035、ADR-0036。
+Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存 `<configDir>/data-endpoints.json`（0600，不同步到 Side）；数据库凭据不落盘，归客户端 DBX。详见 `docs/architecture/databases.md`、ADR-0036、ADR-0037。
 
 ## 段
 

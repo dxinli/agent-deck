@@ -237,7 +237,7 @@ export function createDaemon(opts: {
   perf?: PerfMonitor;
   shortcut?: { installed(): boolean; set(on: boolean): Promise<boolean> };
   update?: Omit<Parameters<typeof createUpdater>[0], "busy" | "broadcast">;
-  /** Databases external environment seam (ADR-0035); real implementations are the defaults. */
+  /** Databases external environment seam (ADR-0036); real implementations are the defaults. */
   databases?: Partial<DatabasesEnvironment>;
 }) {
   const hostnames = new Set([...LOCAL_HOSTNAMES, ...(opts.hostnames ?? [])]);

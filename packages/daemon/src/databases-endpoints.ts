@@ -1,4 +1,4 @@
-// Data endpoint store and lifecycle (ADR-0035): stable loopback ports, relay targets and per-endpoint Tailscale watchers.
+// Data endpoint store and lifecycle (ADR-0036): stable loopback ports, relay targets and per-endpoint Tailscale watchers.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type {

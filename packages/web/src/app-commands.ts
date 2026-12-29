@@ -53,7 +53,7 @@ export type CommandContext = {
   openFilesystem?: () => void;
   /** Opens the HOME Terminal page of that Side (ADR 0015); absent while it is not ready. */
   openHomeTerminal?: () => void;
-  /** Opens or focuses the browser's single Databases page (ADR-0035). */
+  /** Opens or focuses the browser's single Databases page (ADR-0036). */
   openDatabases?: () => void;
   /** Opens Find in files (Ctrl+Shift+F), prefilled from the selection. */
   findInFiles: () => void;

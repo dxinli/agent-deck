@@ -1,4 +1,4 @@
-// Pure DSN and DBX deep-link construction for the Databases handoff (ADR-0035/ADR-0036).
+// Pure DSN and DBX deep-link construction for the Databases handoff (ADR-0036/ADR-0037).
 // Passwords are included only when explicitly supplied.
 import type { DatabaseSourceKind } from "./wire.ts";
 

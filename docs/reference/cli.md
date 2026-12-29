@@ -13,7 +13,7 @@ agent-deck [options]
 | `--port <n>` | `PORT` | 监听端口（默认 4280） |
 | `--roots <paths>` | `AGENT_DECK_ROOTS` | 允许的目录（用 PATH 的分隔符分隔；默认 home） |
 | `--hostname <name>` | `AGENT_DECK_HOSTNAME` | 已有 HTTPS 反代（如 tailscale serve）的域名 |
-| `--tailscale` | `AGENT_DECK_TAILSCALE=1` | 用 `tailscale serve --https=443` 提供 HTTPS 并打印链接；Databases 按需另开 TCP Data endpoint（ADR-0035） |
+| `--tailscale` | `AGENT_DECK_TAILSCALE=1` | 用 `tailscale serve --https=443` 提供 HTTPS 并打印链接；Databases 按需另开 TCP Data endpoint（ADR-0036） |
 | `--lan` | `AGENT_DECK_LAN=1` | 同时监听 `0.0.0.0`（明文 HTTP；token 在网上可读；禁用 push / 安装应用） |
 | `--no-update-check` | `AGENT_DECK_UPDATE_CHECK=0` | 不查 GitHub Releases 更新清单 |
 | `--no-os-notify` | `AGENT_DECK_OS_NOTIFY=0` | 没有浏览器订阅 push 时不发桌面通知 |

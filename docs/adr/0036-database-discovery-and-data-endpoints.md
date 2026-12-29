@@ -1,7 +1,7 @@
-# ADR-0035：Databases 发现与 Data endpoint
+# ADR-0036：Databases 发现与 Data endpoint
 
 - 状态：accepted（2026-12-28）
-- 关联：修订 [ADR-0020](0020-tailscale-remote-access.md)（`--tailscale` 从只 serve 443 HTTPS 扩展到按需 TCP Data endpoint）；关联 [ADR-0032](0032-open-in-app-browser-side.md)、[ADR-0036](0036-open-in-dbx-client-handoff.md)
+- 关联：修订 [ADR-0020](0020-tailscale-remote-access.md)（`--tailscale` 从只 serve 443 HTTPS 扩展到按需 TCP Data endpoint）；关联 [ADR-0032](0032-open-in-app-browser-side.md)、[ADR-0037](0037-open-in-dbx-client-handoff.md)
 
 ## 背景
 

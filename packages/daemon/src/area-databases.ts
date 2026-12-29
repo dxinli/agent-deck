@@ -1,4 +1,4 @@
-// Area: Databases discovery and Data endpoints (ADR-0035). All three `databases.*` messages are Hub-local.
+// Area: Databases discovery and Data endpoints (ADR-0036). All three `databases.*` messages are Hub-local.
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Respond } from "./dispatch.ts";
 import { databaseDescriptor, scanDatabases } from "./databases.ts";

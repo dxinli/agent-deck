@@ -1,7 +1,7 @@
-# ADR-0036：Open in DBX 由客户端发起，Remote browser 可使用 Databases
+# ADR-0037：Open in DBX 由客户端发起，Remote browser 可使用 Databases
 
 - 状态：accepted（2026-12-28）
-- 关联：修订 [ADR-0032](0032-open-in-app-browser-side.md) 的信任边界（Remote browser 可用 Databases 与客户端 URI，但仍禁止在 Hub/Side 启动应用）；前置 [ADR-0035](0035-database-discovery-and-data-endpoints.md)
+- 关联：修订 [ADR-0032](0032-open-in-app-browser-side.md) 的信任边界（Remote browser 可用 Databases 与客户端 URI，但仍禁止在 Hub/Side 启动应用）；前置 [ADR-0036](0036-database-discovery-and-data-endpoints.md)
 
 ## 背景
 
@@ -11,7 +11,7 @@ ADR-0032 规定只有 Host-local browser 能让 Daemon 在 Hub 机器启动应�
 
 ## 决定
 
-- **永远由浏览器所在设备跳 `dbx://`，Daemon 不启动 DBX。** Host-local browser 也可以跳本机 DBX；客户端 DBX 经 Tailscale 连 Data endpoint（ADR-0035）。v1 只面向桌面 DBX；Android/移动端不做配套，不新增移动端流程。
+- **永远由浏览器所在设备跳 `dbx://`，Daemon 不启动 DBX。** Host-local browser 也可以跳本机 DBX；客户端 DBX 经 Tailscale 连 Data endpoint（ADR-0036）。v1 只面向桌面 DBX；Android/移动端不做配套，不新增移动端流程。
 - **默认 Open in DBX 只传元数据**（kind、host、port、user、database、vhost、name 等），不传密码；不加 `one_time`，连接保存与凭据归 DBX。读到密码时另给显式的 **Open in DBX with password**，只有用户点击才把密码放进当次深链；agent-deck 不落盘。Copy DSN 默认不带密码，另设 **Copy DSN with password**。
 - **深链构造集中在单一 adapter**：Daemon 返回结构化 descriptor，浏览器用 `packages/protocol` 的纯函数生成 DSN 和 `dbx://connection/new?...`。精确 query 参数以 DBX 0.6.85 的 smoke test 为准；打不开时提示并保留 Copy DSN 兜底。`one_time` 不默认使用。
 - **信任边界**：已认证的 Remote browser 可以列出 Hub 本机 Data source、按需分配 Data endpoint、触发客户端 DBX 打开；Project 配置只对当前浏览器允许的 roots 内的 Project 可见；密码只在显式动作中经已认证 WebSocket 下发。`fs.openExternal` / `machine.openExternal` 的 ADR-0032 门禁不变：Remote browser 仍不能让 Hub/Side 启动 DBX 或任意应用。
