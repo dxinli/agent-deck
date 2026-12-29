@@ -204,6 +204,7 @@
         onShowGraph={() => pn.reveal("graph")}
         onOpenCommit={pn.openCommit}
         visible={here && (app.ws.lg || pn.pane === "session")}
+        refresh={pn.refreshSeq("files")}
       />
     {/await}
   {:else if kind === "plan"}
@@ -211,28 +212,28 @@
       <PaneFallback />
     {:then m}
       {@const SpecPanel = m.default}
-      <SpecPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} />
+      <SpecPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} refresh={pn.refreshSeq("plan")} />
     {/await}
   {:else if kind === "tickets"}
     {#await import("@/work/tickets-panel.svelte")}
       <PaneFallback />
     {:then m}
       {@const TicketsPanel = m.default}
-      <TicketsPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} />
+      <TicketsPanel {client} {cwd} visible={here && (app.ws.lg || pn.pane === "session")} refresh={pn.refreshSeq("tickets")} />
     {/await}
   {:else if kind === "artifacts"}
     {#await import("@/work/artifacts-panel.svelte")}
       <PaneFallback />
     {:then m}
       {@const ArtifactsPanel = m.default}
-      <ArtifactsPanel {client} {cwd} view={app.ws.viewOf(owner)} visible={here && (app.ws.lg || pn.pane === "session")} />
+      <ArtifactsPanel {client} {cwd} view={app.ws.viewOf(owner)} visible={here && (app.ws.lg || pn.pane === "session")} refresh={pn.refreshSeq("artifacts")} />
     {/await}
   {:else if kind === "graph"}
     {#await import("@/git/graph-tab.svelte")}
       <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
     {:then m}
       {@const GraphTab = m.default}
-      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} {connected} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} />
+      <GraphTab {client} {cwd} hidden={!here || (!app.ws.lg && pn.pane !== "session")} {connected} openFiles={pn.openFiles} seq={app.conn.reposSeq} repoKey={repoProjectKey(cwd, app.conn.worktrees, app.conn.listLoaded)} refresh={pn.refreshSeq("graph")} />
     {/await}
   {/if}
 </div>

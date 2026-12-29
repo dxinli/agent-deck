@@ -47,4 +47,14 @@ describe("docked session", () => {
     expect(panel.querySelector(`[data-docked-session="${B}"]`)).toBeTruthy();
     expect(page.el.querySelector(`[data-testid="tab-strip"] [data-tab-id="${B}"]`)).toBeFalsy();
   });
+
+  it("a docked session in the side panel takes the area's content: the refresh button is disabled with the session reason", async () => {
+    page.el.querySelector(`[data-tab-id="${B}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }));
+    await settle();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move to side panel")!.click();
+    await settle();
+    const r = page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-side"]')!;
+    expect(r.getAttribute("aria-disabled")).toBe("true");
+    expect(r.getAttribute("aria-label")).toBe("Refresh — Sessions have nothing to refresh");
+  });
 });

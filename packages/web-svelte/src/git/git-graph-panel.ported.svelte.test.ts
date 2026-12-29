@@ -135,12 +135,13 @@ function fake(all: GitCommit[], files: GitCommitDetail["files"] = [], page = 200
 }
 // A getter prop: a later mount of the same client only changes `hidden` (a parent passes props one by one), the other props stay untouched.
 let hiddenNow = $state(false);
+let refreshNow = $state(0);
 let mountedClient: unknown;
 const mount = async (c: ReturnType<typeof fake>, hidden = false) => {
   hiddenNow = hidden;
   if (mountedClient !== c) {
     mountedClient = c;
-    root.render(GraphPanel, { client: c, cwd: "/p", get hidden() { return hiddenNow; } });
+    root.render(GraphPanel, { client: c, cwd: "/p", get hidden() { return hiddenNow; }, get refresh() { return refreshNow; } });
   }
   await settle();
   await flush();
@@ -417,7 +418,8 @@ it("the HEAD label comes from the first page's head: it follows a checkout on Re
   document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settle();
   c.sent.length = 0;
   statusBranch = "1a2b3c4";
-  el.querySelector<HTMLElement>("button[aria-label=Refresh]")!.click(); await settle();
+  expect(el.querySelector("button[aria-label=Refresh]")).toBeNull();
+  refreshNow += 1; await settle();
   await flush();
   expect(c.sent.some((m) => m.type === "git.status")).toBe(false);
   expect(c.sent.filter((m) => m.type === "git.log")).toEqual([expect.objectContaining({ skip: 0, fresh: true })]);
@@ -978,7 +980,7 @@ it("a click on empty list space then Shift+F10 opens the selected row's commit m
 it("exact: every git request carries exact: true, and Refresh calls onRefresh", async () => {
   const c = fake(withRefs(), FILES);
   const onRefresh = vi.fn();
-  root.render(GraphPanel, { client: c, cwd: "/p/api", exact: true, onRefresh: onRefresh }); await settle();
+  root.render(GraphPanel, { client: c, cwd: "/p/api", exact: true, onRefresh: onRefresh, get refresh() { return refreshNow; } }); await settle();
   await flush();
   await select(0);
   fileBtn(2).click(); await settle();
@@ -987,7 +989,8 @@ it("exact: every git request carries exact: true, and Refresh calls onRefresh", 
   await closeMenu();
   byId("graph-fetch").click(); await settle();
   await flush();
-  el.querySelector<HTMLElement>("button[aria-label=Refresh]")!.click(); await settle();
+  expect(el.querySelector("button[aria-label=Refresh]")).toBeNull();
+  refreshNow += 1; await settle();
   await flush();
   const types = new Set(c.sent.map((m) => m.type));
   for (const t of ["git.log", "git.commit", "git.fileAt", "git.fetch", "git.branch"]) expect(types.has(t)).toBe(true);

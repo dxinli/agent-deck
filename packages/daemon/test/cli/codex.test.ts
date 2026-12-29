@@ -270,6 +270,21 @@ describe("Codex rollouts, titles and holders", () => {
     expect(existsSync(missing)).toBe(false);
   });
 
+  it("reads FLOCK inodes from a lock table whose device numbers contain hex letters", { tags: ["regression"] }, () => {
+    const home = temp("codex-home-");
+    const cwd = temp("codex-cwd-");
+    writeRollout(home, ID, cwd);
+    const locksDir = join(home, "thread-writer-locks");
+    mkdirSync(locksDir, { recursive: true });
+    const lock = join(locksDir, `${ID}.lock`);
+    writeFileSync(lock, "");
+    const ino = statSync(lock).ino;
+    const table = join(home, "proc-locks");
+    writeFileSync(table, `1: FLOCK  ADVISORY  WRITE 4321 00:1a:${ino} 0 EOF\n2: POSIX  ADVISORY  WRITE 4322 00:1a:${ino + 1} 0 EOF\n`);
+    const adapter = createCodexAdapter({ codexHome: home, procLocksPath: table });
+    expect(adapter.liveHolders().get(ID)).toEqual({ sdk: false });
+  });
+
   it("discovers a new conversation first from the lock file, then from its rollout, and follows a /clear to the new id", async () => {
     const home = temp("codex-home-");
     const cwd = temp("codex-cwd-");

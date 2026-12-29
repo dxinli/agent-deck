@@ -10,7 +10,7 @@
   import GraphPanel from "./git-graph-panel.svelte";
   import RepoSelector from "./repo-selector.svelte";
 
-  let { client, cwd, hidden = false, repos, onRefresh }: { client: Client; cwd: string; hidden?: boolean; repos?: RepoList | null; onRefresh?: () => void } = $props();
+  let { client, cwd, hidden = false, repos, onRefresh, refresh = 0 }: { client: Client; cwd: string; hidden?: boolean; repos?: RepoList | null; onRefresh?: () => void; refresh?: number } = $props();
 
   const sel = selectedRepo(() => repos ?? undefined, () => cwd);
   const list = $derived(repos?.list ?? undefined);
@@ -22,7 +22,7 @@
   <p class={cn("m-auto text-muted-foreground text-sm", hidden && "hidden")}>{t("files.graph.loadingGraph")}</p>
 {:else}
   {#key at}
-    <GraphPanel {client} cwd={at} exact={!!sel.target} {hidden} {onRefresh} repoName={shown && sel.repo ? repoLabel(sel.repo) : undefined} {toolbar} repos={list} onShowRepo={list ? sel.choose : undefined} />
+    <GraphPanel {client} cwd={at} exact={!!sel.target} {hidden} {onRefresh} {refresh} repoName={shown && sel.repo ? repoLabel(sel.repo) : undefined} {toolbar} repos={list} onShowRepo={list ? sel.choose : undefined} />
   {/key}
 {/if}
 

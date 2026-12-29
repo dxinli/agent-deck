@@ -1,22 +1,40 @@
 // Issue-tracker detection and the GitHub provider (docs/agents/issue-tracker.md).
 // Nothing here hardcodes a repository: `origin` of the Project's checkout is resolved at runtime.
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
 import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;
 
-export type GhResult = { ok: boolean; stdout: string; stderr: string; code?: number };
-export type GhRunner = (args: string[], opts: { cwd: string }) => Promise<GhResult>;
+export type GhResult = { ok: boolean; stdout: string; stderr: string; code?: number; stdinFailed?: boolean };
+export type GhRunner = (args: string[], opts: { cwd: string; stdin?: string }) => Promise<GhResult>;
 
 /** Runs the real `gh` CLI. Never called by tests: tests inject a fake runner. */
-export const runGh: GhRunner = (args, { cwd }) =>
+export const runGh: GhRunner = (args, { cwd, stdin }) =>
   new Promise((resolve) => {
-    execFile("gh", args, { cwd, timeout: 20_000, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
-      resolve({ ok: !err, stdout: String(stdout ?? ""), stderr: String(stderr ?? err?.message ?? ""), ...(err && typeof err.code === "number" ? { code: err.code } : {}) });
+    let stdinFailed = false;
+    const child = execFile("gh", args, { cwd, timeout: 20_000, maxBuffer: 8 << 20, encoding: "utf8" }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        stdout: String(stdout ?? ""),
+        stderr: String(stderr ?? err?.message ?? ""),
+        ...(err && typeof err.code === "number" ? { code: err.code } : {}),
+        ...(stdinFailed ? { stdinFailed: true } : {}),
+      });
     });
+    if (stdin === undefined) return;
+    if (!child.stdin) {
+      stdinFailed = true;
+      return;
+    }
+    // A child that exits before reading stdin makes the pipe emit EPIPE; without a listener that kills the daemon.
+    child.stdin.on("error", () => {
+      stdinFailed = true;
+    });
+    child.stdin.end(stdin);
   });
 
 /** `docs/agents/issue-tracker.md`: GitHub when it names `gh issue`, local `.scratch` when it names the local format, else none. */
@@ -314,6 +332,48 @@ export async function closeGithubTicket(cwd: string, id: string, repo: string | 
   if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number" };
   const r = await gh(["issue", "close", id, ...repoArgs(repo)], { cwd });
   return r.ok ? { ok: true } : { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
+}
+
+const stdinUnavailable = (r: GhResult) => r.stdinFailed === true || /\bEPIPE\b/i.test(r.stderr);
+
+async function withTempBodyFile<T>(body: string, run: (path: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), "agent-deck-gh-body-"));
+  try {
+    const file = join(dir, "body.md");
+    writeFileSync(file, body, "utf8");
+    return await run(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Edits only the title and body: one `gh issue edit` with the body on stdin, touching no labels, assignees or state; retries with a temp file when stdin fails. */
+export async function editGithubTicket(
+  cwd: string,
+  id: string,
+  title: string,
+  body: string,
+  repo: string | undefined,
+  gh: GhRunner = runGh,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!/^\d+$/.test(id)) return { ok: false, reason: "not a GitHub issue number" };
+  const args = ["issue", "edit", id, "--title", title];
+  const run = (bodyArgs: string[], opts: { stdin?: string } = {}) => gh([...args, ...bodyArgs, ...repoArgs(repo)], { cwd, ...opts });
+  let first: GhResult | undefined;
+  try {
+    first = await run(["--body-file", "-"], { stdin: body });
+  } catch {
+    // Writing stdin failed (for example EPIPE): retry with a temporary body file below.
+  }
+  if (first?.ok) return { ok: true };
+  if (first && !stdinUnavailable(first)) return { ok: false, reason: (first.stderr || "gh failed").trim().slice(0, 400) };
+  let retry: GhResult;
+  try {
+    retry = await withTempBodyFile(body, (file) => run(["--body-file", file]));
+  } catch (e) {
+    return { ok: false, reason: (e instanceof Error ? e.message : "gh failed").trim().slice(0, 400) };
+  }
+  return retry.ok ? { ok: true } : { ok: false, reason: (retry.stderr || "gh failed").trim().slice(0, 400) };
 }
 
 /** Sets a canonical triage label, removing the other canonical triage roles. */

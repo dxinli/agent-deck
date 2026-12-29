@@ -8,7 +8,7 @@ import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
-import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
+import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, isRefreshablePane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
 import { isStandalone, kindOf, narrowPaneFor, refOf } from "@web/pane-ref.ts";
@@ -160,6 +160,17 @@ export function createPanels(app: App): PanelsSlice {
     () => void (panelCwd && reposNow !== undefined && reposNow !== null && (gitChecked = panelCwd)),
   );
   const reloadRepos = () => void reposFresh++;
+  // The unified refresh entry: a counter per pane; the panel reads its own (a prop) and re-reads like its old button.
+  let refreshCounts = $state.raw<Partial<Record<PaneId, number>>>({});
+  const refresh = (p: PaneId) => void (refreshCounts = { ...refreshCounts, [p]: (refreshCounts[p] ?? 0) + 1 });
+  const refreshSeq = (p: PaneId) => refreshCounts[p] ?? 0;
+  const refreshBlock = (p: Pane | undefined): RefreshBlock | undefined => {
+    if (p === undefined) return "none";
+    if (p === "session") return "session";
+    if (p === "terminal") return "terminal";
+    if (isAddonPane(p)) return "addon";
+    return isRefreshablePane(p) ? undefined : "none";
+  };
   const fallback = $derived(reposNow === null);
   watch(
     () => [panelCwd, app.conn.status, knownGit, fallback],
@@ -445,6 +456,9 @@ export function createPanels(app: App): PanelsSlice {
       return gitChecked;
     },
     reloadRepos,
+    refresh,
+    refreshSeq,
+    refreshBlock,
     get graphCwd() {
       return graphCwd;
     },

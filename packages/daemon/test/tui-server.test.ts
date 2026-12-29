@@ -273,6 +273,7 @@ describe("a TUI Session whose cwd disappeared", () => {
       sessionCwd: () => goneCwd,
       start: async () => {},
       ready: Promise.resolve(),
+      detachAll: () => {},
       close: () => {},
       closeProcess: () => {},
     } as unknown as TuiManager;

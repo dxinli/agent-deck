@@ -10,6 +10,7 @@ import {
   classifyGithubTicket,
   closeGithubTicket,
   detectTracker,
+  editGithubTicket,
   listGithubSpecs,
   listGithubTickets,
   originRepo,
@@ -142,6 +143,8 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
       const root = scratchRootOf(cwd);
       const detail = root ? scratchTicketDetail(root, msg.id) : undefined;
       if (!root || !detail || !detail.path) return r.fail("not_found", `no such ticket: ${msg.id}`);
+      // `.scratch` tickets edit through `fs.write`; this action only edits GitHub issue titles and bodies.
+      if (action.kind === "edit") return r.fail("unsupported_action", "edit writes through fs.write for .scratch tickets");
       let next: string | undefined;
       if (action.kind === "claim") next = setTicketStatus(detail.body, "claimed");
       else if (action.kind === "close") next = setTicketStatus(detail.body, "resolved");
@@ -166,17 +169,27 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (target.kind === "failed") return r.fail("gh_failed", target.reason);
     if (target.kind !== "ticket") return r.fail("not_found", `no such ticket: ${msg.id}`);
     if (action.kind === "check") return r.fail("unsupported_action", "acceptance checkboxes are only editable in .scratch tickets");
-    const res =
-      action.kind === "claim"
-        ? await claimGithubTicket(cwd, msg.id, repo, ghRunner)
-        : action.kind === "close"
-          ? await closeGithubTicket(cwd, msg.id, repo, ghRunner)
-          : action.kind === "status"
-            ? str(action.status, 64)
-              ? await setGithubTicketStatus(cwd, msg.id, action.status, repo, ghRunner)
-              : { ok: false as const, reason: "status must be a string of at most 64 characters" }
-            : { ok: false as const, reason: "unknown ticket action" };
-    if (!res.ok) return r.fail("gh_failed", res.reason);
+    if (action.kind === "edit") {
+      const rawTitle = typeof action.title === "string" ? action.title : "";
+      const title = rawTitle.trim();
+      const body = typeof action.body === "string" ? action.body : undefined;
+      if (!title || rawTitle.length > 256 || rawTitle.includes("\0")) return r.fail("bad_request", "title must be a non-empty string of at most 256 characters");
+      if (body === undefined || body.includes("\0")) return r.fail("bad_request", "body must be a string without NUL characters");
+      const res = await editGithubTicket(cwd, msg.id, title, body, repo, ghRunner);
+      if (!res.ok) return r.fail("gh_failed", res.reason);
+    } else {
+      const res =
+        action.kind === "claim"
+          ? await claimGithubTicket(cwd, msg.id, repo, ghRunner)
+          : action.kind === "close"
+            ? await closeGithubTicket(cwd, msg.id, repo, ghRunner)
+            : action.kind === "status"
+              ? str(action.status, 64)
+                ? await setGithubTicketStatus(cwd, msg.id, action.status, repo, ghRunner)
+                : { ok: false as const, reason: "status must be a string of at most 64 characters" }
+              : { ok: false as const, reason: "unknown ticket action" };
+      if (!res.ok) return r.fail("gh_failed", res.reason);
+    }
     const ticket = await readGithubTicket(cwd, msg.id, ghRunner);
     if (!ticket) return r.fail("not_found", `no such ticket: ${msg.id}`);
     return r.reply({ ticket });

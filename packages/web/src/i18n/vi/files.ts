@@ -175,7 +175,6 @@ export default {
   "files.panel.tree": "Cây tệp",
   "files.panel.collapseAll": "Thu gọn mọi thư mục",
   "files.panel.reveal": "Chỉ tệp đang mở trong cây",
-  "files.panel.reloadTree": "Tải lại cây tệp",
   "files.panel.resizeTree": "Đổi cỡ cây tệp",
   "files.panel.editorTabs": "Tab trình soạn thảo",
   "files.panel.previewTab": "{name}, xem trước",

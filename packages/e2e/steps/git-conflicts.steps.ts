@@ -28,7 +28,8 @@ When("I pick the branch menu item {string} and confirm its dialog", async ({ pag
 });
 
 When("I reload the Changes tab from disk", async ({ page }) => {
-  await page.getByTestId("changes-panel").getByRole("button", { name: "Reload from disk" }).first().click();
+  // The unified refresh sits in the side panel's header and acts on the active Changes tab.
+  await page.getByTestId("dock-refresh-side").click();
 });
 
 Then("the conflict banner says {string} and lists {string}", async ({ page }, title: string, file: string) => {
