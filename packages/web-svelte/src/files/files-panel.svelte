@@ -31,6 +31,7 @@
   import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
   import ListResizer from "@/git/changes-panel-list-resizer.svelte";
   import { OpenExternalContext } from "@/lib/context";
+  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { containerWidth } from "@/lib/runes/container-width.svelte";
   import { editorStore, editorSync } from "@/lib/runes/editor-store.svelte";
   import { locale as localeRune, t } from "@/lib/runes/i18n.svelte";
@@ -119,14 +120,8 @@
   const loading = $derived(snap.current.loading);
   let treeKey = $state(0);
   // The unified refresh (a header button): the initial value is skipped so mounting does not list twice.
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      treeKey += 1;
-    });
+  onRefreshSignal(() => refresh, () => {
+    treeKey += 1;
   });
   let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();

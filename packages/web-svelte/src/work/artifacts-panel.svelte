@@ -4,7 +4,6 @@
   // A single full-width list; clicking a row opens the shared detail dialog (sandboxed HTML preview, edit + save for `.scratch`,
   // read-only for Session artifacts).
   import type { EditorView } from "@codemirror/view";
-  import { untrack } from "svelte";
   import type { ArtifactListResult, FsReadResult, FsWriteResult, HtmlPreviewResult, ScratchArtifact } from "@agent-deck/protocol";
   import { sessionArtifacts, type ArtifactRow } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
@@ -14,7 +13,7 @@
   import type { Client } from "@/files/files-panel.types.ts";
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
-  import { watch } from "@/shell/runes.svelte.ts";
+  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
@@ -148,8 +147,9 @@
         const sel = selection;
         if (sel?.kind !== "scratch" || sel.path !== path || seq !== readSeq) return;
         if (r.content === disk && r.mtime === baseMtime) return;
+        const wasDirty = dirty;
         disk = r.content;
-        if (!dirty) {
+        if (!wasDirty) {
           draft = r.content;
           baseMtime = r.mtime;
         }
@@ -161,18 +161,19 @@
   async function save(overwrite = false) {
     const artifact = activeScratch;
     if (!artifact || saving) return;
+    const sent = draft;
     saving = true;
     saveError = "";
     try {
       const r = await client.request<FsWriteResult>({
         type: "fs.write",
         path: artifact.path,
-        content: draft,
+        content: sent,
         ...(overwrite ? {} : { baseMtime }),
       });
       // The dialog closed or switched to another row while the write was in flight: nothing to update here.
       if (activeScratchPath !== artifact.path) return;
-      disk = draft;
+      disk = sent;
       baseMtime = r.mtime;
       conflict = false;
       saveError = "";
@@ -240,16 +241,10 @@
   );
 
   // The unified refresh: re-lists and re-reads the open artifact, keeping a dirty edit draft.
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      bump();
-      const sel = selection;
-      if (sel?.kind === "scratch") refreshScratch(sel.path);
-    });
+  onRefreshSignal(() => refresh, () => {
+    bump();
+    const sel = selection;
+    if (sel?.kind === "scratch") refreshScratch(sel.path);
   });
 
   watch(

@@ -43,6 +43,9 @@ export const PANE_LABEL: Record<BuiltinPaneId, string> = {
     return t("app.layout.pane.artifacts");
   },
 };
+/** Built-in panes with a refresh action: every built-in pane except the terminal. */
+export const REFRESHABLE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
+export const isRefreshablePane = (p: string): boolean => REFRESHABLE_PANES.includes(p as BuiltinPaneId);
 export const isAddonPane = (p: string): p is AddonPaneId => /^addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p);
 export const isPaneId = (v: unknown): v is PaneId => PANE_IDS.includes(v as BuiltinPaneId) || (typeof v === "string" && isAddonPane(v));
 // The titles of the enabled addons' pane views, set by App on each render (a module value: DockHeader and the strip read labels without props).

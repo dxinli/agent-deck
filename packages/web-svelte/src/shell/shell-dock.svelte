@@ -23,7 +23,7 @@
   // The terminal toggle lives on the side panel's tab strip as a text tab unless the terminal itself is a side panel tab.
   const terminalEntry = $derived(
     area === "side" && areaOf(pn.layout, "terminal") !== "side"
-      ? { label: paneTabText("terminal"), pressed: pn.inSight("terminal"), command: "terminal.toggle", testId: "terminal-tab", onClick: () => app.term.toggleTerminal() }
+      ? { label: paneTabText("terminal"), pressed: pn.inSight("terminal"), command: "terminal.toggle", onClick: () => app.term.toggleTerminal() }
       : undefined,
   );
 </script>

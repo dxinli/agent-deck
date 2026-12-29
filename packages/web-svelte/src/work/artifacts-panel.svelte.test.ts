@@ -509,7 +509,7 @@ it("auto-refresh does not overwrite an unsaved draft; Preview follows the new di
   expect(q("artifact-conflict")).not.toBeNull();
 });
 
-it("refreshes the open preview when the file changes on disk while clean", async () => {
+it("refreshes the open preview when the file changes on disk while clean", { tags: ["regression"] }, async () => {
   const c = fake();
   await openFirst(c);
   expect(c.calls.filter((m) => m.type === "fs.htmlPreview")).toHaveLength(1);
@@ -522,6 +522,21 @@ it("refreshes the open preview when the file changes on disk while clean", async
 
   expect(c.calls.filter((m) => m.type === "fs.htmlPreview").at(-1)).toMatchObject({ path: scratchPages[0]!.path, cwd: "/p" });
   expect(q<HTMLIFrameElement>("artifact-preview")!.getAttribute("src")).toBe("/preview/inside?v=60");
+
+  // The clean dialog follows the new disk version: not dirty, editor refreshed, baseMtime updated.
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("EXTERNAL");
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  await settle();
+  expect(q("artifact-conflict")).toBeNull();
+  expect(c.calls.filter((m) => m.type === "fs.write").at(-1)).toMatchObject({ baseMtime: 60 });
 });
 
 it("closes the dialog when the open scratch page disappears after refresh", async () => {
@@ -573,4 +588,43 @@ it("the unified refresh signal re-lists and re-reads the open artifact, keeping 
   q("work-mode-preview")!.click();
   await settle();
   expect(q<HTMLIFrameElement>("artifact-preview")!.getAttribute("src")).toBe("/preview/inside?v=50");
+});
+
+
+it("keeps edits made during an in-flight save as dirty while Preview shows the saved content", { tags: ["regression"] }, async () => {
+  const c = fake();
+  const original = c.client.request;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  (c.client as unknown as { request: typeof original }).request = vi.fn(async (m: Req) => {
+    if (m.type === "fs.write") {
+      const r = await original(m as never);
+      await gate;
+      return r;
+    }
+    return original(m as never);
+  }) as never;
+  await openFirst(c);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "SENT " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MORE " } }));
+  await settle();
+  release();
+  await settle();
+  await settle();
+  await settle();
+
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q("work-unsaved-notice")).not.toBeNull();
+  expect(c.disk(scratchPages[0]!.path)).toContain("SENT");
+  expect(c.disk(scratchPages[0]!.path)).not.toContain("MORE");
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("MORE");
 });

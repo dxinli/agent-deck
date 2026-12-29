@@ -170,9 +170,10 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     if (target.kind !== "ticket") return r.fail("not_found", `no such ticket: ${msg.id}`);
     if (action.kind === "check") return r.fail("unsupported_action", "acceptance checkboxes are only editable in .scratch tickets");
     if (action.kind === "edit") {
-      const title = typeof action.title === "string" ? action.title.trim() : "";
+      const rawTitle = typeof action.title === "string" ? action.title : "";
+      const title = rawTitle.trim();
       const body = typeof action.body === "string" ? action.body : undefined;
-      if (!title || title.length > 256 || title.includes("\0")) return r.fail("bad_request", "title must be a non-empty string of at most 256 characters");
+      if (!title || rawTitle.length > 256 || rawTitle.includes("\0")) return r.fail("bad_request", "title must be a non-empty string of at most 256 characters");
       if (body === undefined || body.includes("\0")) return r.fail("bad_request", "body must be a string without NUL characters");
       const res = await editGithubTicket(cwd, msg.id, title, body, repo, ghRunner);
       if (!res.ok) return r.fail("gh_failed", res.reason);

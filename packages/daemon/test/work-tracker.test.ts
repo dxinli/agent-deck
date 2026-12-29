@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -184,9 +184,12 @@ describe("work-tracker GitHub provider", () => {
     expect(inputs).toEqual([body]);
   });
 
-  it("reports a failed gh issue edit and rejects a non-numeric id without calling gh", async () => {
+  it("reports a failed gh issue edit", async () => {
     const gh = fakeGh(() => ({ ok: false, stdout: "", stderr: "permission denied\n" }));
     expect(await editGithubTicket("/tmp", "7", "New title", "", "acme/widgets", gh)).toEqual({ ok: false, reason: "permission denied" });
+  });
+
+  it("rejects a non-numeric id without calling gh", async () => {
     const never: GhRunner = async () => {
       throw new Error("gh must not be called for a non-numeric id");
     };
@@ -194,6 +197,30 @@ describe("work-tracker GitHub provider", () => {
       ok: false,
       reason: "not a GitHub issue number",
     });
+  });
+
+  it("falls back to a temporary body file and removes it when stdin is unavailable", async () => {
+    const body = "## What to build\n\nLine one\n- [ ] Item\n";
+    const calls: string[][] = [];
+    const inputs: (string | undefined)[] = [];
+    let tempPath: string | undefined;
+    let contents: string | undefined;
+    const gh: GhRunner = async (args, opts) => {
+      calls.push(args);
+      inputs.push(opts.stdin);
+      if (opts.stdin !== undefined) throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+      const i = args.indexOf("--body-file");
+      tempPath = args[i + 1];
+      contents = tempPath ? readFileSync(tempPath, "utf8") : undefined;
+      return { ok: true, stdout: "", stderr: "", code: 0 };
+    };
+    expect(await editGithubTicket("/tmp", "7", "New title", body, "acme/widgets", gh)).toEqual({ ok: true });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toEqual(["issue", "edit", "7", "--title", "New title", "--body-file", "-", "--repo", "acme/widgets"]);
+    expect(calls[1]).toEqual(["issue", "edit", "7", "--title", "New title", "--body-file", tempPath, "--repo", "acme/widgets"]);
+    expect(inputs).toEqual([body, undefined]);
+    expect(contents).toBe(body);
+    expect(existsSync(tempPath!)).toBe(false);
   });
 });
 

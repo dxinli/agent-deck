@@ -593,23 +593,43 @@ describe("area-work", () => {
     expect(views).toBe(2);
   });
 
-  it("rejects an empty or whitespace-only GitHub Ticket title with bad_request and emits no writes", async () => {
+  const editRejectSetup = () => {
     const writes: string[][] = [];
-    const { cwd, call } = setup(async (args) => {
+    const s = setup(async (args) => {
       if (args[0] === "issue" && args[1] !== "view") writes.push(args);
       if (args[0] === "issue" && args[1] === "view" && args[2] === "7") {
         return { ok: true, stdout: JSON.stringify({ number: 7, title: "Ticket", body: "", state: "OPEN", labels: [], assignees: [] }), stderr: "" };
       }
       return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
     });
-    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
-    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
-    for (const title of ["", "   ", "\t\n"]) {
-      expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title, body: "Body" } })).toMatchObject({
-        ok: false,
-        code: "bad_request",
-      });
-    }
+    mkdirSync(join(s.cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(s.cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+    return { ...s, writes };
+  };
+
+  it.each(["", "   ", "\t\n"])("rejects an empty or whitespace-only GitHub Ticket title %j with bad_request and emits no writes", async (title) => {
+    const { cwd, call, writes } = editRejectSetup();
+    expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title, body: "Body" } })).toMatchObject({
+      ok: false,
+      code: "bad_request",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ["257 characters", "a".repeat(257)],
+    ["surrounding whitespace pushing raw length past 256", ` ${"a".repeat(256)} `],
+  ])("rejects a GitHub Ticket title that is too long (%s) with bad_request and emits no writes", { tags: ["regression"] }, async (_name, title) => {
+    const { cwd, call, writes } = editRejectSetup();
+    expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title, body: "Body" } })).toMatchObject({
+      ok: false,
+      code: "bad_request",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("rejects a GitHub Ticket edit without a body with bad_request and emits no writes", async () => {
+    const { cwd, call, writes } = editRejectSetup();
     expect(await call("tickets.update", { cwd, id: "7", action: { kind: "edit", title: "Title" } })).toMatchObject({
       ok: false,
       code: "bad_request",
@@ -647,14 +667,16 @@ describe("area-work", () => {
     expect(readFileSync(file, "utf8")).toContain("# 01: Form");
   });
 
-  it("returns tracker_unavailable for a GitHub Ticket edit without a recognized tracker or origin", async () => {
+  it("returns tracker_unavailable for a GitHub Ticket edit without a recognized tracker", async () => {
     const noTracker = setup(async () => {
       throw new Error("GitHub must not be called without a tracker");
     });
     expect(
       await noTracker.call("tickets.update", { cwd: noTracker.cwd, id: "7", action: { kind: "edit", title: "New title", body: "New body" } }),
     ).toMatchObject({ ok: false, code: "tracker_unavailable" });
+  });
 
+  it("returns tracker_unavailable for a GitHub Ticket edit without an origin remote", async () => {
     const noOrigin = setup(
       async () => ({ ok: true, stdout: "{}", stderr: "" }),
       async () => undefined,

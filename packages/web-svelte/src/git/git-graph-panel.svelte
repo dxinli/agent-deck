@@ -18,6 +18,7 @@
   import { pathKey } from "@web/file-tree-model.ts";
   import { joinPath } from "@web/paths.ts";
   import { untrack, type Snippet } from "svelte";
+  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { Button } from "@/components/ui/button";
   import { graphFocus } from "@/lib/runes/graph-focus.svelte";
   import { remoteOp } from "@/lib/runes/git-remote-ops.svelte";
@@ -264,15 +265,7 @@
     onRefresh?.();
   };
   // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      reloadGraph();
-    });
-  });
+  onRefreshSignal(() => refresh, () => reloadGraph());
 </script>
 
 <div class={cn("@container min-h-0 flex-1 flex-col", hidden ? "hidden" : "flex")} data-testid="graph-panel" data-part="graph-panel">

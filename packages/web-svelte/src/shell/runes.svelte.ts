@@ -10,6 +10,19 @@ export function watch(deps: () => unknown, fn: () => void | (() => void)) {
   });
 }
 
+/** Runs `fn` whenever the unified refresh counter changes, skipping the initial value so mounting does not read twice. */
+export function onRefreshSignal(refresh: () => number, fn: () => void) {
+  let last = untrack(refresh);
+  $effect(() => {
+    const r = refresh();
+    untrack(() => {
+      if (last === r) return;
+      last = r;
+      fn();
+    });
+  });
+}
+
 /** The last defined value of `get`, kept while it is undefined (a render-phase `if (x) last.current = x`). */
 export function sticky<T>(get: () => T | undefined): { readonly current: T | undefined } {
   let last: T | undefined;

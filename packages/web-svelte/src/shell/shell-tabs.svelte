@@ -1,6 +1,6 @@
 <script lang="ts">
   // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Strip drags and drops: the docks.
-  import { isAddonPane, type PaneId } from "@web/layout.ts";
+  import { isAddonPane, isRefreshablePane, type PaneId } from "@web/layout.ts";
   import { kindOf } from "@web/pane-ref.ts";
   import { otherGroupTargets } from "@web/tabs.ts";
   import { canSplit } from "@web/workspace-layout.ts";
@@ -14,11 +14,10 @@
   const stripActive = $derived(!!stripDrop && !("refused" in stripDrop));
   // Main-area standalone pane tabs share the unified refresh: only the refreshable pane kinds (and addon panes, disabled with the reason) get the button.
   // Below lg the narrow pane switcher carries the unified refresh, so the tabs bar would otherwise duplicate it.
-  const REFRESHABLE: readonly string[] = ["files", "graph", "plan", "tickets", "artifacts"];
   const refreshKind = $derived.by(() => {
     if (!app.ws.lg) return undefined;
     const k = app.ws.activeId ? kindOf(app.ws.activeId) : undefined;
-    return k && (REFRESHABLE.includes(k) || isAddonPane(k)) ? (k as PaneId) : undefined;
+    return k && (isRefreshablePane(k) || isAddonPane(k)) ? (k as PaneId) : undefined;
   });
   const refresh = $derived(refreshKind ? { pane: refreshKind, block: app.panels.refreshBlock(refreshKind), onClick: (p: PaneId) => app.panels.refresh(p) } : undefined);
   const splitShown = $derived(

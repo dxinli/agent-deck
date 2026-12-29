@@ -584,7 +584,7 @@ it("the unified refresh signal re-lists and re-reads the open detail, keeping a 
   expect(previewText()).toContain("EXTERNAL");
 });
 
-it("the unified refresh signal updates a clean open spec from disk", async () => {
+it("the unified refresh signal updates a clean open spec from disk", { tags: ["regression"] }, async () => {
   const c = fake();
   const m = await mount(c.client);
   all("spec-row")[0]!.click();
@@ -594,4 +594,97 @@ it("the unified refresh signal updates a clean open spec from disk", async () =>
   await m.refresh();
   await settle();
   expect(previewText()).toContain("EXTERNAL");
+
+  // The clean dialog follows the new disk version: not dirty, editor refreshed, baseMtime updated.
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("EXTERNAL");
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  expect(q("spec-conflict")).toBeNull();
+  expect(c.calls.filter((m) => m.type === "fs.write").at(-1)).toMatchObject({ baseMtime: 50 });
+});
+
+it("ignores an in-flight save when the dialog closed or switched rows before the write finished", { tags: ["regression"] }, async () => {
+  const c = fake();
+  const original = c.client.request;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  (c.client as unknown as { request: typeof original }).request = vi.fn(async (m: Req) => {
+    if (m.type === "fs.write") {
+      const r = await original(m as never);
+      await gate;
+      return r;
+    }
+    return original(m as never);
+  }) as never;
+  await mount(c.client);
+  all("spec-row")[0]!.click();
+  await settle();
+  await settle();
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MINE " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+
+  q("work-dialog-close")!.click();
+  await settle();
+  q("work-discard")!.click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  all("spec-row")[1]!.click();
+  await settle();
+  await settle();
+  release();
+  await settle();
+  await settle();
+  expect(previewText()).toContain("Beta spec");
+  expect(previewText()).not.toContain("MINE");
+});
+
+it("keeps edits made during an in-flight save as dirty while Preview shows the saved content", { tags: ["regression"] }, async () => {
+  const c = fake();
+  const original = c.client.request;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  (c.client as unknown as { request: typeof original }).request = vi.fn(async (m: Req) => {
+    if (m.type === "fs.write") {
+      const r = await original(m as never);
+      await gate;
+      return r;
+    }
+    return original(m as never);
+  }) as never;
+  await mount(c.client);
+  all("spec-row")[0]!.click();
+  await settle();
+  await settle();
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "SENT " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MORE " } }));
+  await settle();
+  release();
+  await settle();
+  await settle();
+
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q("work-unsaved-notice")).not.toBeNull();
+  expect(previewText()).toContain("SENT");
+  expect(previewText()).not.toContain("MORE");
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("MORE");
 });

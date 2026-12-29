@@ -4,7 +4,6 @@
   // edits here (docs/adr/0036-github-ticket-title-body-edit.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch` files and GitHub issue titles/bodies).
   import type { EditorView } from "@codemirror/view";
-  import { untrack } from "svelte";
   import type {
     FsReadResult,
     FsWriteResult,
@@ -21,7 +20,7 @@
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import { watch } from "@/shell/runes.svelte.ts";
+  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
@@ -128,10 +127,6 @@
     readSeq += 1;
   }
 
-  function closeDialog() {
-    resetDialog();
-  }
-
   function openTicket(id: string, el: HTMLElement | null) {
     activeId = id;
     opener = el;
@@ -212,8 +207,9 @@
         if (activeId !== id || seq !== readSeq) return;
         detail = ticket;
         if (file.content === disk && file.mtime === baseMtime) return;
+        const wasDirty = dirty;
         disk = file.content;
-        if (!dirty) {
+        if (!wasDirty) {
           draft = file.content;
           baseMtime = file.mtime;
         }
@@ -236,9 +232,10 @@
         if (activeId !== id || seq !== readSeq) return;
         detail = r.ticket;
         if (r.ticket.body === disk && r.ticket.title === diskTitle) return;
+        const wasDirty = dirty;
         disk = r.ticket.body;
         diskTitle = r.ticket.title;
-        if (!dirty) {
+        if (!wasDirty) {
           draft = r.ticket.body;
           titleDraft = r.ticket.title;
         }
@@ -247,15 +244,9 @@
     );
   }
 
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      bump();
-      refreshOpen();
-    });
+  onRefreshSignal(() => refresh, () => {
+    bump();
+    refreshOpen();
   });
 
   // Re-reads the parsed detail only (after a save), leaving the draft/disk state as saved.
@@ -276,17 +267,18 @@
     if (!current || saving) return;
     if (current.source === "github") return saveGithub(current);
     if (current.source !== "scratch" || !current.path) return;
+    const sent = draft;
     saving = true;
     saveError = "";
     try {
       const r = await client.request<FsWriteResult>({
         type: "fs.write",
         path: current.path,
-        content: draft,
+        content: sent,
         ...(overwrite ? {} : { baseMtime }),
       });
       if (activeId !== current.id) return;
-      disk = draft;
+      disk = sent;
       baseMtime = r.mtime;
       conflict = false;
       saveError = "";
@@ -456,7 +448,7 @@
     canSave={dirty && !conflict && !saving && !titleMissing}
     {saving}
     onSave={() => void save()}
-    onClose={closeDialog}
+    onClose={resetDialog}
   >
     {#snippet headerActions()}
       {#if detail}

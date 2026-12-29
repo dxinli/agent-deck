@@ -18,6 +18,7 @@
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
+  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
   import { isLargeStats } from "@web/diff-stats.ts";
@@ -141,15 +142,9 @@
   let reload = $state(0);
   const bump = () => (reload += 1);
   // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      bumpAll();
-      onReload?.();
-    });
+  onRefreshSignal(() => refresh, () => {
+    bumpAll();
+    onReload?.();
   });
   // Reload button and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {

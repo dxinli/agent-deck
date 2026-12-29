@@ -3,7 +3,6 @@
   // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, edit + save for `.scratch`).
   import type { EditorView } from "@codemirror/view";
-  import { untrack } from "svelte";
   import type { FsWriteResult, SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
@@ -12,7 +11,7 @@
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import { watch } from "@/shell/runes.svelte.ts";
+  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { trackerText, workErrorText } from "./work-display.ts";
 
@@ -93,10 +92,6 @@
     readSeq += 1;
   }
 
-  function closeDialog() {
-    resetDialog();
-  }
-
   function openSpec(key: string, el: HTMLElement | null) {
     const spec = specs?.find((s) => specView(s, cwd).key === key);
     if (!spec) return;
@@ -137,10 +132,11 @@
         if (activeKey !== view.key || seq !== readSeq) return;
         const mtime = r.source === "scratch" ? r.mtime : undefined;
         if (r.markdown === disk && mtime === baseMtime) return;
+        const wasDirty = dirty;
         disk = r.markdown;
-        if (!dirty) {
+        if (!wasDirty) {
           draft = r.markdown;
-          baseMtime = r.source === "scratch" ? r.mtime : undefined;
+          baseMtime = mtime;
         } else {
           // The draft stays and keeps the mtime it was based on, so the next save reports the conflict.
         }
@@ -152,21 +148,25 @@
   async function save(overwrite = false) {
     const spec = activeSpec;
     if (!spec || spec.source !== "scratch" || saving) return;
+    const key = specView(spec, cwd).key;
+    const sent = draft;
     saving = true;
     saveError = "";
     try {
       const r = await client.request<FsWriteResult>({
         type: "fs.write",
         path: spec.path,
-        content: draft,
+        content: sent,
         ...(overwrite ? {} : { baseMtime }),
       });
-      disk = draft;
+      if (activeKey !== key) return;
+      disk = sent;
       baseMtime = r.mtime;
       conflict = false;
       saveError = "";
       bump();
     } catch (e) {
+      if (activeKey !== key) return;
       const err = e as RequestError;
       if (err.code === "conflict") conflict = true;
       else saveError = workErrorText(err, "app.work.spec.saveFailed");
@@ -229,16 +229,10 @@
   );
 
   // The unified refresh: re-lists and re-reads the open detail, keeping a dirty edit draft.
-  let lastRefresh = untrack(() => refresh);
-  $effect(() => {
-    const r = refresh;
-    untrack(() => {
-      if (lastRefresh === r) return;
-      lastRefresh = r;
-      bump();
-      const spec = activeSpec;
-      if (spec) refreshDisk(spec);
-    });
+  onRefreshSignal(() => refresh, () => {
+    bump();
+    const spec = activeSpec;
+    if (spec) refreshDisk(spec);
   });
 
   watch(
@@ -301,7 +295,7 @@
     canSave={dirty && !conflict && !saving}
     {saving}
     onSave={() => void save()}
-    onClose={closeDialog}
+    onClose={resetDialog}
   >
     {#snippet banner()}
       {#if conflict}

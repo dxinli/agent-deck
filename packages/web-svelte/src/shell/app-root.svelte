@@ -3,7 +3,8 @@
   // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
   import { untrack } from "svelte";
   import type { FsReadResult } from "@agent-deck/protocol";
-import { avatarColors, NEW_TAB } from "@web/tabs.ts";
+  import type { PaneId } from "@web/layout.ts";
+  import { avatarColors, NEW_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import Backdrop from "@/components/app/backdrop.svelte";
@@ -61,6 +62,8 @@ import { avatarColors, NEW_TAB } from "@web/tabs.ts";
   VisualizeReadContext.set((path) => Promise.resolve().then(() => app.conn.request<FsReadResult>({ type: "fs.read", path })).then((r) => r.content));
   SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
   SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
+
+  const narrowRefreshBlock = $derived(app.panels.refreshBlock(app.panels.narrowValue));
 
   // The connection and everything hanging off it; the teardown closes it.
   $effect(() => untrack(() => app.conn.start()));
@@ -121,11 +124,11 @@ import { avatarColors, NEW_TAB } from "@web/tabs.ts";
     pane={app.panels.narrowValue}
     onPane={app.panels.switchPane}
     changes={app.panels.changeCount}
-    refreshDisabled={!!app.panels.refreshBlock(app.panels.narrowValue)}
-    refreshReason={app.panels.refreshBlock(app.panels.narrowValue)}
+    refreshDisabled={!!narrowRefreshBlock}
+    refreshReason={narrowRefreshBlock}
     onRefresh={() => {
-      const p = app.panels.narrowValue;
-      if (p !== "session" && !app.panels.refreshBlock(p)) app.panels.refresh(p);
+      // A falsy block means a refreshable pane: refreshBlock reports "session" for sessions.
+      if (!narrowRefreshBlock) app.panels.refresh(app.panels.narrowValue as PaneId);
     }}
     loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}

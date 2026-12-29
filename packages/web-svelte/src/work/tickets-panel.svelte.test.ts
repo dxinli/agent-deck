@@ -723,7 +723,7 @@ it("the unified refresh signal re-lists and re-reads a scratch ticket, keeping a
   expect(previewText()).toContain("EXTERNAL");
 });
 
-it("the unified refresh signal updates a clean GitHub issue and keeps a dirty GitHub draft", async () => {
+it("the unified refresh signal updates a clean GitHub issue and keeps a dirty GitHub draft", { tags: ["regression"] }, async () => {
   const c = fake();
   const m = await mount(c.client);
   await openRow(0);
@@ -733,10 +733,14 @@ it("the unified refresh signal updates a clean GitHub issue and keeps a dirty Gi
   await m.refresh();
   await settle();
   expect(previewText()).toContain("NEW GitHub body");
+  expect(q("work-unsaved-notice")).toBeNull();
   // Dirty: the edit draft (title and body) is kept.
   q("work-mode-edit")!.click();
   await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
   const title = q<HTMLInputElement>("ticket-title-input")!;
+  expect(title.value).toBe("Fix login flow");
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("NEW GitHub body");
   title.value = "Draft title";
   title.dispatchEvent(new Event("input", { bubbles: true }));
   const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
@@ -751,4 +755,105 @@ it("the unified refresh signal updates a clean GitHub issue and keeps a dirty Gi
   q("work-mode-preview")!.click();
   await settle();
   expect(previewText()).toContain("EXTERNAL GitHub body");
+});
+
+
+it("a clean refresh updates the scratch ticket dialog from disk and refreshes baseMtime", { tags: ["regression"] }, async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  const m = await mount(c.client);
+  await openRow(0);
+  c.setDisk(scratchDetail.path!, "EXTERNAL", 50);
+  await m.refresh();
+  await settle();
+  await settle();
+  expect(previewText()).toContain("EXTERNAL");
+
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("EXTERNAL");
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  expect(q("ticket-conflict")).toBeNull();
+  expect(c.calls.filter((m) => m.type === "fs.write").at(-1)).toMatchObject({ baseMtime: 50 });
+});
+
+it("a local scratch ticket action leaves the dialog clean and refreshes the editor and baseMtime", { tags: ["regression"] }, async () => {
+  const detail: TicketDetail = {
+    ...scratchDetail,
+    body: "Form body\n\n- [ ] Tests pass",
+    acceptance: [{ index: 0, text: "Tests pass", checked: false }],
+  };
+  const list: TicketsListResult = { tickets: [summaryOf(detail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [detail.id]: detail } });
+  await mount(c.client);
+  await openRow(0);
+
+  const item = q<HTMLInputElement>("ticket-acceptance-item")!;
+  item.checked = true;
+  item.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+  await settle();
+  await settle();
+
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q("work-unsaved-notice")).toBeNull();
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("work-save")!.hasAttribute("disabled")).toBe(true);
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("- [x] Tests pass");
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "NEW " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await settle();
+  expect(q("ticket-conflict")).toBeNull();
+  expect(c.calls.filter((m) => m.type === "fs.write").at(-1)).toMatchObject({ baseMtime: 101 });
+});
+
+it("keeps edits made during an in-flight scratch save as dirty while Preview shows the saved content", { tags: ["regression"] }, async () => {
+  const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
+  const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
+  const original = c.client.request;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  (c.client as unknown as { request: typeof original }).request = vi.fn(async (m: Req) => {
+    if (m.type === "fs.write") {
+      const r = await original(m as never);
+      await gate;
+      return r;
+    }
+    return original(m as never);
+  }) as never;
+  await mount(c.client);
+  await openRow(0);
+  q("work-mode-edit")!.click();
+  await settle();
+  const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "SENT " } }));
+  await settle();
+  q("work-save")!.click();
+  await settle();
+  await act(async () => cm.dispatch({ changes: { from: 0, insert: "MORE " } }));
+  await settle();
+  release();
+  await settle();
+  await settle();
+  await settle();
+
+  q("work-mode-preview")!.click();
+  await settle();
+  expect(q("work-unsaved-notice")).not.toBeNull();
+  expect(previewText()).toContain("SENT");
+  expect(previewText()).not.toContain("MORE");
+  q("work-mode-edit")!.click();
+  await settle();
+  expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("MORE");
 });

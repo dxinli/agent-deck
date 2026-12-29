@@ -44,7 +44,7 @@
     onSelectSession?: (id: string) => void;
     onSessionCommand?: (id: string, c: DockedCommand) => void;
     /** The terminal is not a tab of this area: a `terminal` text entry at the end of the tab strip, pressed while the terminal shows. */
-    terminalEntry?: { label: string; pressed: boolean; command?: string; testId?: string; onClick: () => void };
+    terminalEntry?: { label: string; pressed: boolean; command?: string; onClick: () => void };
   }
 
   let { area, panes, active, changes, side, onSelect, onMove, onFlipSide, onReset, extra, drag, dropAt, onDrag, onDropAt, accepts, onDropTab, onDragDocked, sessions, activeSession, onSelectSession, onSessionCommand, terminalEntry }: Props = $props();
@@ -209,7 +209,7 @@
       class="pointer-coarse:h-11 shrink-0"
       aria-pressed={terminalEntry.pressed}
       onclick={terminalEntry.onClick}
-      data-testid={terminalEntry.testId ?? "terminal-tab"}
+      data-testid="terminal-tab"
       data-command={terminalEntry.command}
     >
       {terminalEntry.label}
