@@ -16,6 +16,7 @@
     type DatabasesListResult,
   } from "@agent-deck/protocol";
   import { baseName } from "@web/paths.ts";
+  import { onDaemonMachine } from "@web/open-external-menu.ts";
   import { projectName } from "@web/tabs.ts";
   import type { Key } from "@web/i18n.ts";
   import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
@@ -132,6 +133,11 @@
     return (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile === true;
   };
   const mobileBrowser = isMobileBrowser();
+  const remoteBrowser = !onDaemonMachine();
+  const browserContext = $derived(mobileBrowser ? "mobile" : remoteBrowser ? "remote" : "host-local");
+  const browserContextKey = $derived(
+    browserContext === "mobile" ? "app.databases.context.mobile" : browserContext === "remote" ? "app.databases.context.remote" : "app.databases.context.hostLocal",
+  );
 
   const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DatabaseConnectionDescriptor> => {
     const result = await client.request<DatabaseConnectionResult>(
@@ -501,17 +507,19 @@
     </IconButton>
   </header>
 
+  <p class="mb-3 text-muted-foreground text-xs" data-testid="databases-context" data-browser-context={browserContext}>{t(browserContextKey)}</p>
+
   {#if tailscale?.enabled === false}
     <p class="mb-3 text-muted-foreground text-xs" data-testid="databases-tailscale-off">{t("app.databases.endpoint.tailscaleOff")}</p>
   {/if}
 
   {#if phase === "error" && loadError && !machine}
-    <p class="text-destructive text-sm" role="status" data-testid="databases-error">{t("app.databases.loadError", { message: loadError })}</p>
+    <p class="text-destructive text-sm" role="status" data-testid="databases-load-error">{t("app.databases.loadError", { message: loadError })}</p>
   {:else if phase === "loading" && !machine}
     <p class="text-muted-foreground text-sm" role="status" data-testid="databases-loading">{t("app.databases.loading")}</p>
   {:else if phase === "ready" || machine}
     {#if phase === "error" && loadError}
-      <p class="mb-3 text-destructive text-sm" role="status" data-testid="databases-error">{t("app.databases.loadError", { message: loadError })}</p>
+      <p class="mb-3 text-destructive text-sm" role="status" data-testid="databases-load-error">{t("app.databases.loadError", { message: loadError })}</p>
     {/if}
     <div class="flex flex-col gap-6">
       <section class="flex flex-col gap-2" data-testid="databases-machine">
