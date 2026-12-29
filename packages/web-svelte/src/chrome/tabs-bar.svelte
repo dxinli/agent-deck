@@ -46,7 +46,7 @@
     onCleanup?: (rule: CleanupRule) => void;
     /** A closed tab can be reopened. */
     canReopen?: boolean;
-    /** Split view (GH-356): the tab menu offers Split right / down per tab (disabled while `canSplit(id)` is false); absent (narrow screen): no split items. */
+    /** Split view (GH-356): the tab menu offers Split right / down on Session tabs (disabled while `canSplit(id)` is false); absent (narrow screen): no split items. */
     canSplit?: (id: string) => boolean;
     /** The tab shown in the split that is not active: marked with the split's icon. */
     splitShown?: { id: string; dir: "row" | "col"; /** Its split, 1 = left or top. */ n: number; /** The split is not drawn for lack of room. */ hidden?: boolean };

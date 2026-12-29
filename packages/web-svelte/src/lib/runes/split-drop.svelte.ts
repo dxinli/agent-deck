@@ -4,30 +4,33 @@ import type { Drag } from "@web/pane-drop.ts";
 import type { SplitRefusal } from "@web/split.ts";
 import { dragOf, dropTarget, idOf, type DropState } from "@web/split-drop.ts";
 
-/** `enabled`: a tab drop makes sense now (wide, a session shows). The callbacks are read at each event. */
-export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined }) {
+/** `enabled`: a tab drop makes sense now (wide, a session shows). `accept`: the drag takes part in a split (only Sessions do). The callbacks are read at each event. */
+export function splitDrop(on: { enabled: () => boolean; onDrop: (d: Drag, t: DropState) => void; refuse?: (d: Drag, t: DropState) => SplitRefusal | undefined; accept?: (d: Drag) => boolean }) {
   let state = $state.raw<DropState>();
   const attach = (n: HTMLElement) => {
-    const isDrag = (e: DragEvent) => !!e.dataTransfer && e.dataTransfer.types.includes(TAB_DRAG_TYPE) && on.enabled();
+    const dragged = (e: DragEvent, read: boolean): Drag | undefined => {
+      if (!e.dataTransfer || !on.enabled() || !e.dataTransfer.types.includes(TAB_DRAG_TYPE)) return undefined;
+      const d = dragOf(e, read);
+      if (!d || !idOf(d) || (on.accept && !on.accept(d))) return undefined;
+      return d;
+    };
     const clear = () => (state = undefined);
     const over = (e: DragEvent) => {
-      if (!isDrag(e)) return;
+      const d = dragged(e, false);
+      if (!d) return;
       e.preventDefault();
-      // dragover cannot read the data: the strip tab sets `draggedTab`.
-      const d = dragOf(e, false);
       const t0 = dropTarget(n, e.clientX, e.clientY);
-      const t = { ...t0, refused: d && idOf(d) ? on.refuse?.(d, t0) : undefined };
+      const t = { ...t0, refused: on.refuse?.(d, t0) };
       e.dataTransfer!.dropEffect = t.refused ? "none" : "move";
       const s = state;
       if (!(s && s.zone === t.zone && s.over === t.over && s.refused === t.refused && s.box.width === t.box.width && s.box.height === t.box.height && s.box.left === t.box.left && s.box.top === t.box.top)) state = t;
     };
     const leave = (e: DragEvent) => !(e.relatedTarget instanceof Node && n.contains(e.relatedTarget)) && clear();
     const drop = (e: DragEvent) => {
-      if (!isDrag(e)) return;
-      const d = dragOf(e, true);
+      const d = dragged(e, true);
+      if (!d) return;
       e.preventDefault();
       clear();
-      if (!d || !idOf(d)) return;
       const target = dropTarget(n, e.clientX, e.clientY);
       if (!on.refuse?.(d, target)) on.onDrop(d, target);
     };

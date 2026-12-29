@@ -60,6 +60,17 @@ it("a disabled area ignores the drag", () => {
   expect(onDrop).not.toHaveBeenCalled();
 });
 
+it("a drag the area does not accept (a non-session tab) shows no split-drop target and is not dropped", () => {
+  const onDrop = vi.fn();
+  const { area, state } = mount({ enabled: () => true, accept: (d) => d.tab === "a", onDrop, refuse: () => undefined });
+  act(() => void area.dispatchEvent(ev("dragover", { [TAB_DRAG_TYPE]: "file:@local:/x/a.ts" })));
+  expect(state()).toBeUndefined();
+  act(() => void area.dispatchEvent(ev("drop", { [TAB_DRAG_TYPE]: "file:@local:/x/a.ts" })));
+  expect(onDrop).not.toHaveBeenCalled();
+  act(() => void area.dispatchEvent(ev("drop", { [TAB_DRAG_TYPE]: "a" })));
+  expect(onDrop.mock.calls.map((c) => c[0])).toEqual([{ tab: "a" }]);
+});
+
 it("GH-555 a file tree row drag (application/x-agent-deck-entry) is neither shown nor dropped by the split area", () => {
   const onDrop = vi.fn();
   const { area, state } = mount({ enabled: () => true, onDrop, refuse: () => undefined });
