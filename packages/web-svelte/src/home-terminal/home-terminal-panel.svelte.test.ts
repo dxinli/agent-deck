@@ -7,6 +7,14 @@ import type { Client } from "./home-terminal.types.ts";
 import HomeTerminalPanel from "./home-terminal-panel.svelte";
 
 // jsdom has no xterm: stub the terminal (the real TerminalView still mounts and drives attach/detach) and the fit addon.
+type FakeTerm = {
+  data?: (d: string) => void;
+  coreService: { triggerDataEvent(data: string, wasUserInput?: boolean): void };
+};
+const xterm = vi.hoisted(() => ({
+  all: [] as FakeTerm[],
+  onWrite: undefined as ((t: FakeTerm, d: string) => void) | undefined,
+}));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
@@ -14,8 +22,12 @@ vi.mock("@xterm/xterm", () => ({
     options: Record<string, unknown> = {};
     element?: HTMLElement;
     textarea?: HTMLTextAreaElement;
+    state: FakeTerm;
     constructor(options: Record<string, unknown> = {}) {
       this.options = { ...options };
+      this.state = { coreService: { triggerDataEvent: () => {} } };
+      this.state.coreService = { triggerDataEvent: (data) => this.state.data?.(data) };
+      xterm.all.push(this.state);
     }
     loadAddon() {}
     open(parent: HTMLElement) {
@@ -27,7 +39,10 @@ vi.mock("@xterm/xterm", () => ({
       }
     }
     focus() {}
-    write() {}
+    write(d: string | Uint8Array, cb?: () => void) {
+      xterm.onWrite?.(this.state, String(d));
+      cb?.();
+    }
     reset() {}
     resize(cols: number, rows: number) {
       this.cols = cols;
@@ -44,8 +59,11 @@ vi.mock("@xterm/xterm", () => ({
     scrollToLine() {}
     input() {}
     paste() {}
-    onData() {}
+    onData(f: (d: string) => void) { this.state.data = f; }
     onResize() {}
+    get _core() {
+      return { coreService: this.state.coreService };
+    }
     onSelectionChange() {}
     onScroll() {}
     attachCustomKeyEventHandler() {}
@@ -88,16 +106,18 @@ type SideSeed = {
   home: string;
   /** The Side's shared `home` Shell Terminal group before the page opens. */
   terminals?: TerminalInfo[];
+  /** The scrollback replayed on machine.terminal.attach (default empty). */
+  buffer?: string;
   /** Set: machine.info answers terminalUsable:false with this reason. */
   reason?: MachineInfoResult["reason"];
 };
 
 /** Minimal fake daemon behind the client: per-Side HOME Terminal groups + machine.info policy. No terminal.* exists. */
 function fakeDaemon(seeds: Record<string, SideSeed>) {
-  type Group = { home: string; terminals: TerminalInfo[]; reason?: MachineInfoResult["reason"]; created: number };
+  type Group = { home: string; terminals: TerminalInfo[]; buffer: string; reason?: MachineInfoResult["reason"]; created: number };
   const groups = new Map<string, Group>();
   for (const [side, seed] of Object.entries(seeds)) {
-    groups.set(side, { home: seed.home, terminals: [...(seed.terminals ?? [])], reason: seed.reason, created: 0 });
+    groups.set(side, { home: seed.home, terminals: [...(seed.terminals ?? [])], buffer: seed.buffer ?? "", reason: seed.reason, created: 0 });
   }
   const requests: Request[] = [];
   const failOnce = new Map<string, string>();
@@ -138,8 +158,7 @@ function fakeDaemon(seeds: Record<string, SideSeed>) {
       return { terminal };
     }
     if (m.type === "machine.terminal.attach") {
-      group(m.side);
-      return { buffer: "", cols: 80, rows: 24 };
+      return { buffer: group(m.side).buffer, cols: 80, rows: 24 };
     }
     if (m.type === "machine.terminal.close") {
       const g = group(m.side);
@@ -175,6 +194,8 @@ let view: ReturnType<typeof render> | undefined;
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  xterm.all = [];
+  xterm.onWrite = undefined;
 });
 
 const tabs = () => [...document.querySelectorAll<HTMLElement>('[data-testid="home-terminal-tab"]')];
@@ -280,6 +301,30 @@ it("deactivating and unmounting detach the shell but never close it", async () =
   view = undefined;
   expect(count(daemon, "machine.terminal.detach")).toBe(2);
   expect(count(daemon, "machine.terminal.close")).toBe(0);
+});
+
+it("re-entering the page replays scrollback without answering old terminal queries into the shell; live replies still go out", { tags: ["regression"] }, async () => {
+  const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Terminal 1" }], buffer: "old\x1b[6n" } });
+  const cpr = "\x1b[1;1R";
+  // What xterm does while parsing the replayed output's DSR query: send an automatic answer.
+  xterm.onWrite = (t) => t.coreService.triggerDataEvent(cpr, false);
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
+  await settle();
+  expect(daemon.requests.filter((m) => m.type === "machine.terminal.input")).toEqual([]);
+
+  // Switching to a session unmounts the page's terminal and coming back replays the whole buffer again.
+  view.props.active = false;
+  await settle();
+  view.props.active = true;
+  await settle();
+  expect(count(daemon, "machine.terminal.attach")).toBe(2);
+  expect(daemon.requests.filter((m) => m.type === "machine.terminal.input")).toEqual([]);
+
+  // A live query after the replay is answered as before.
+  xterm.onWrite = (t, d) => d === "live" && t.coreService.triggerDataEvent(cpr, false);
+  daemon.emit({ type: "machine.terminal.output", terminalId: "a-t1", data: "live" });
+  await settle();
+  expect(daemon.requests).toContainEqual(expect.objectContaining({ type: "machine.terminal.input", terminalId: "a-t1", data: cpr }));
 });
 
 it("explicitly closing a shell in the page calls machine.terminal.close and does not detach that shell", async () => {

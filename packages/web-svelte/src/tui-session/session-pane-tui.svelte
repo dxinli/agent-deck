@@ -324,6 +324,7 @@
         focusTick={0}
         {reattachTick}
         focusedOnly={true}
+        mirrorOutput={true}
         attach={attach}
         subscribeOutput={subscribeOutput}
         subscribeGeometry={subscribeGeometry}

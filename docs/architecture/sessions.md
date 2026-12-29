@@ -24,7 +24,7 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 - 一个 TUI Session = 一个 tmux 会话（一个窗口），里面是真实的 CLI 进程（`claude` / `codex` / `pi`）。
 - 输入/尺寸：Daemon 持有一个 **Attach PTY**（`tmux attach` 客户端）。键盘输入只经这个 PTY 写入；**只有 Attach PTY 的尺寸生效**，多客户端时以最新一次 Resize 为准；Daemon 不直接 `resize-window`。
 - 输出：`pipe-pane` 把 pane 输出写进 `<configDir>/tui/<id>.fifo`；Daemon 读 FIFO，填有界 **RingBuffer**，推给浏览器（xterm.js）。
-- 重连/回放：新浏览器连接时先发 `capture-pane` 快照（tmux 的 scrollback），再按 RingBuffer 补 Replay。
+- 重连/回放：新浏览器连接时先发 `capture-pane` 快照（tmux 的 scrollback），再按 RingBuffer 补 Replay。回放是历史输出：xterm 不回应其中旧的终端查询、不应用旧的 OSC 52 剪贴板内容；TUI pane 的输出只是 tmux 的镜像，浏览器 xterm 的自动回复与焦点报告不写回 Attach PTY（tmux 已经回应 pane 的查询），否则会变成 pane 输入里的乱码。
 - 有界：RingBuffer、输出帧、输入队列都有上限；慢客户端丢分块，靠 Replay 恢复；裁剪不切断转义序列/代理对。
 - 退出：Daemon 退出时关闭自己的 Attach PTY，**tmux 会话全部保留**（C3）。tmux 惰性启动。
 - 图片粘贴/拖放：浏览器上传到该 Session 自己的 `uploads/` 后走 `tui.imagePaste`，由 CLI 适配器校验并写入 Attach PTY：Claude 以 bracketed paste（`CSI 200~`…`CSI 201~`）发送路径，Claude Code 的粘贴处理读入图片并替换为 `[Image #N]`、复制到自己的 `images/`（`tui.image` 从那里取预览）；Codex 发送 shell-quoted 路径，由 Codex 替换为 `[Image #N]`；Pi 直接写入由 `.pi-images.json` 映射的 `[Image #N]`。终端对 `[Image #N]` 提供悬停缩略图与点击灯箱。

@@ -12,7 +12,7 @@ import { terminalTheme } from "@web/themes.ts";
 import { resetSoftwareWebglProbe } from "@web/webgl.ts";
 
 // xterm draws on a canvas jsdom lacks; the stub records what the panel does with it.
-const xterm = vi.hoisted(() => ({ all: [] as FakeTerm[] }));
+const xterm = vi.hoisted(() => ({ all: [] as FakeTerm[], onWrite: undefined as ((t: FakeTerm, d: string) => void) | undefined }));
 type FakeTerm = {
   written: string[];
   resets: number;
@@ -38,6 +38,7 @@ type FakeTerm = {
   fits: number;
   /** Renderer addons passed to loadAddon. */
   loadedAddons?: unknown[];
+  coreService: { triggerDataEvent(data: string, wasUserInput?: boolean): void };
 };
 const webgl = vi.hoisted(() => ({ instances: [] as { loss?: () => void; disposed: number; dispose(): void }[], failConstruct: false, failLoad: false }));
 vi.mock("@xterm/addon-webgl", () => ({
@@ -62,11 +63,12 @@ vi.mock("@xterm/addon-webgl", () => ({
 Object.defineProperty(globalThis, "WebGL2RenderingContext", { value: class {}, configurable: true });
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], fits: 0 };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], fits: 0, coreService: { triggerDataEvent: () => {} } };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
       const t = this.t;
+      t.coreService = { triggerDataEvent: (data) => t.data?.(data) };
       this.options = new Proxy(options, { set: (o, k, v) => (k === "fontFamily" && t.fontSets.push(v), Reflect.set(o, k, v)) });
       xterm.all.push(this.t);
     }
@@ -92,8 +94,10 @@ vi.mock("@xterm/xterm", () => ({
       // xterm 6: focus() before open() does nothing (no textarea yet).
       if (this.t.parent) this.t.focused++;
     }
-    write(d: string) {
-      this.t.written.push(d);
+    write(d: string | Uint8Array, cb?: () => void) {
+      this.t.written.push(String(d));
+      xterm.onWrite?.(this.t, String(d));
+      cb?.();
     }
     reset() {
       this.t.resets++;
@@ -104,6 +108,9 @@ vi.mock("@xterm/xterm", () => ({
     }
     get modes() {
       return { mouseTrackingMode: this.t.mouse };
+    }
+    get _core() {
+      return { coreService: this.t.coreService };
     }
     getSelectionPosition() {
       return this.t.selection ? { start: { x: 0, y: 0 }, end: this.t.selEnd ?? { x: 5, y: 3 } } : undefined;
@@ -154,6 +161,7 @@ const root = createRoot(el);
 afterEach(async () => {
   root.render(null); await settle();
   xterm.all = [];
+  xterm.onWrite = undefined;
   fitted.n = 0;
   webgl.instances = [];
   webgl.failConstruct = false;
@@ -345,6 +353,24 @@ it("a new socket that opens while status is still connected re-reads the list an
   expect(count("terminal.attach")).toBe(attaches + 1);
   expect(xterm.all).toHaveLength(1);
   expect(xterm.all[0]!.written).toEqual(["old+new"]);
+});
+
+it("drops xterm's answers to terminal queries in replayed scrollback but still sends live ones (switching back never types stale replies)", { tags: ["regression"] }, async () => {
+  const client = fakeClient([{ id: "t1", title: "Terminal 1" }]);
+  client.buffers.t1 = "old\x1b[6n";
+  const cpr = "\x1b[1;1R";
+  // What xterm does while parsing output with a DSR query: answer through its data event, not as user input.
+  xterm.onWrite = (t) => t.coreService.triggerDataEvent(cpr, false);
+  await render(client);
+  await flush();
+  await settle();
+  expect(client.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+
+  // A live query after the replay is answered as before: the shell's xterm is its real terminal.
+  xterm.onWrite = (t, d) => d === "live" && t.coreService.triggerDataEvent(cpr, false);
+  await client.emit({ type: "terminal.output", terminalId: "t1", data: "live" });
+  await settle();
+  expect(client.sent()).toContainEqual({ type: "terminal.input", terminalId: "t1", data: cpr });
 });
 
 it("copies the selection with Ctrl+C (Ctrl+C without a selection goes to the shell) and leaves Ctrl+V to the browser's paste", async () => {

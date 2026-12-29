@@ -10,7 +10,7 @@ import SessionPaneTui from "./session-pane-tui.svelte";
 // reset then replay the base64 snapshot, live frames decoded, input through terminal.input with the tui: id,
 // resize only while active, detach on unmount.
 
-const xterm = vi.hoisted(() => ({ all: [] as FakeTerm[] }));
+const xterm = vi.hoisted(() => ({ all: [] as FakeTerm[], onWrite: undefined as ((t: FakeTerm, d: string) => void) | undefined }));
 type FakeTerm = {
   written: string[];
   resets: number;
@@ -51,14 +51,16 @@ type FakeTerm = {
   refreshed: number;
   resized: { cols: number; rows: number }[];
   ops: string[];
+  coreService: { triggerDataEvent(data: string, wasUserInput?: boolean): void };
 };
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map(), paused: false, resumed: 0, refreshed: 0, resized: [], ops: [] };
+    t: FakeTerm = { written: [], resets: 0, cols: 80, rows: 24, selection: "", viewportY: 0, mouse: "none", pasted: [], disposed: false, focused: 0, fontSets: [], cursorX: 2, cursorY: 1, baseY: 0, lines: 24, selectCalls: [], selLength: 0, cleared: 0, scrolled: [], osc: new Map(), csi: new Map(), paused: false, resumed: 0, refreshed: 0, resized: [], ops: [], coreService: { triggerDataEvent: () => {} } };
     options: { fontFamily?: string };
     constructor(options: { fontFamily?: string } = {}) {
       this.t.options = options;
       const t = this.t;
+      t.coreService = { triggerDataEvent: (data) => t.data?.(data) };
       this.options = new Proxy(options, { set: (o, k, v) => (k === "fontFamily" && t.fontSets.push(v), Reflect.set(o, k, v)) });
       xterm.all.push(this.t);
     }
@@ -92,7 +94,7 @@ vi.mock("@xterm/xterm", () => ({
       this.t.textarea?.focus();
       if (!this.t.textarea || document.activeElement === this.t.textarea) this.t.focused++;
     }
-    write(d: string) { this.t.ops.push("write"); this.t.written.push(d); }
+    write(d: string | Uint8Array, cb?: () => void) { this.t.ops.push("write"); this.t.written.push(d as unknown as string); xterm.onWrite?.(this.t, String(d)); cb?.(); }
     reset() { this.t.resets++; this.t.ops.push("reset"); this.t.written = []; }
     get buffer() {
       const lines = this.t.lines;
@@ -125,6 +127,7 @@ vi.mock("@xterm/xterm", () => ({
     get _core() {
       const t = this.t;
       return {
+        coreService: t.coreService,
         _renderService: {
           get _isPaused() { return t.paused; },
           _handleIntersectionChange(e: { isIntersecting?: boolean }) {
@@ -211,6 +214,7 @@ afterEach(async () => {
   await act(() => root.render(null));
   await settle();
   xterm.all = [];
+  xterm.onWrite = undefined;
   window.matchMedia = baseMatchMedia;
 });
 
@@ -650,6 +654,42 @@ it("Ctrl+C copies the xterm selection instead of interrupting the TUI; without o
   expect(writeText).not.toHaveBeenCalled();
   expect(key("v")).toBe(false);
   expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+});
+
+it("never sends xterm's own terminal replies or focus reports into the TUI; only user input goes to tmux", { tags: ["regression"] }, async () => {
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  const t = xterm.all[0]!;
+  // Output carrying a terminal query makes xterm answer automatically; in a tmux pane that answer would be typed in.
+  xterm.onWrite = (ft, d) => ft.coreService.triggerDataEvent("\x1b[1;1R", false);
+  c.emit({ type: "terminal.output", terminalId: "tui:tui-s1", data: Buffer.from("query\x1b[6n").toString("base64") } as never);
+  await settle();
+  xterm.onWrite = undefined;
+  // Focus reporting is automatic data too (tmux owns the pane's focus events).
+  t.coreService.triggerDataEvent("\x1b[I", false);
+  t.coreService.triggerDataEvent("\x1b[O", false);
+  await settle();
+  expect(c.sent().filter((m) => m.type === "terminal.input")).toEqual([]);
+
+  // Real user input (keys, paste, mouse reports all arrive as wasUserInput = true) still reaches the TUI.
+  t.coreService.triggerDataEvent("x", true);
+  await settle();
+  expect(c.sent()).toContainEqual(expect.objectContaining({ type: "terminal.input", terminalId: "tui:tui-s1", data: "x" }));
+});
+
+it("does not apply OSC 52 clipboard copies from replayed scrollback; live copies still reach the clipboard", { tags: ["regression"] }, async () => {
+  const writeText = vi.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  // The snapshot carries an old OSC 52; applying it on replay would overwrite the clipboard with stale content.
+  xterm.onWrite = (t) => t.osc.get(52)!(`;${Buffer.from("stale").toString("base64")}`);
+  const c = fakeClient();
+  await render(c);
+  await flush();
+  expect(writeText).not.toHaveBeenCalled();
+  xterm.onWrite = undefined;
+  xterm.all[0]!.osc.get(52)!(`;${Buffer.from("live").toString("base64")}`);
+  expect(writeText).toHaveBeenCalledWith("live");
 });
 
 it("OSC 52 copies UTF-8 text to the browser clipboard (the Claude TUI's mouse selection)", async () => {

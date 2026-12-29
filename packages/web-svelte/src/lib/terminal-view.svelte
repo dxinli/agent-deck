@@ -54,6 +54,10 @@
     /** Bumped on every socket open: attach again even when `status` is still "connected" (a reconnect that never flipped it). */
     connectionEpoch?: number;
     focusedOnly?: boolean;
+    /** The output mirrors a pane another terminal emulator owns (a TUI Session's tmux pane): xterm must not send its
+     *  own terminal replies (DA/DSR/color/window queries, focus reports) back as input, because tmux already answers the
+     *  pane and the browser's replies would land in the pane as stray keystrokes; only user input goes to the PTY. */
+    mirrorOutput?: boolean;
     onSend?: (text: string) => void;
     /** `cols`/`rows`: the grid the snapshot and live frames are laid out for (a TUI attach result). The view resizes its
      *  xterm to that grid before writing the snapshot, so a snapshot of a wider/taller pane is never clipped. */
@@ -83,13 +87,13 @@
      *  viewable image URL (undefined: no preview); absent: plain text. */
     imageSrc?: (n: number, occurrence?: number) => Promise<string | undefined>;
   }
-  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
+  let { status, title, cwd, active, visible, enabled = true, focusShell, focusTick, reattachTick, connectionEpoch, focusedOnly = false, mirrorOutput = false, onSend, viewKey, attach, subscribeOutput, subscribeGeometry, replay, input, resize, detach, controller = $bindable(undefined), explicitKeyboard = false, ctrlLatched = false, onCtrlConsumed, shiftEnterNewline = false, imageSrc }: Props = $props();
   // A pane that is on screen but not focused still renders its terminal; it just never drives input/size (C4).
   const shown = $derived(visible ?? active);
 
   let box = $state.raw<HTMLDivElement>();
   let wrap = $state.raw<HTMLDivElement>();
-  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void }>();
+  let term = $state.raw<{ t: Terminal; show: () => void; setGrid: (cols: number, rows: number) => void; replay: (data: string | Uint8Array | undefined) => void }>();
   const isDark = dark();
   const theme = colorTheme();
   // Selection (GH-710): `selSeq` restarts the floating menu's delay on every change, `hasSel` mirrors xterm's, `tick` makes the menu read its anchor again after a scroll.
@@ -408,6 +412,41 @@
       let wasHidden = true;
       // Adopting the daemon's pane geometry (snapshot or another view's resize) must not echo a terminal.resize back.
       let syncingGeometry = false;
+      // A snapshot/scrollback replay is historical output: xterm must not answer the terminal queries or apply the OSC 52
+      // clipboard copies captured in it (they would be written into the live PTY / clipboard as stale side effects).
+      let replaying = false;
+      let replaySeq = 0;
+      // xterm's automatic replies (queries, focus reports, window reports) are `wasUserInput = false`; keys, paste and
+      // mouse reports are true. In a mirrored pane those auto replies are wrong input (tmux already answers its pane);
+      // during a replay they are stale (a shell's xterm is the real terminal only for the live output that follows).
+      type TriggerData = { triggerDataEvent(data: string, wasUserInput?: boolean): void };
+      const coreService = (tm as unknown as { _core?: { coreService?: TriggerData } })._core?.coreService;
+      const originalTriggerDataEvent = coreService?.triggerDataEvent;
+      if (coreService && originalTriggerDataEvent) {
+        coreService.triggerDataEvent = (data, wasUserInput) => {
+          if (wasUserInput !== true && (mirrorOutput || replaying)) return;
+          originalTriggerDataEvent.call(coreService, data, wasUserInput);
+        };
+      }
+      const replaySnapshot = (data: string | Uint8Array | undefined) => {
+        const seq = ++replaySeq;
+        replaying = true;
+        tm.reset();
+        if (!data) {
+          if (seq === replaySeq) replaying = false;
+          return;
+        }
+        const done = () => {
+          if (!disposed && seq === replaySeq) replaying = false;
+        };
+        try {
+          // The callback runs right after xterm parses this chunk, before any live frame queued behind it.
+          tm.write(data, done);
+        } catch (err) {
+          done();
+          throw err;
+        }
+      };
       const applyGeometry = (cols: number, rows: number) => {
         if (disposed || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1 || cols > 1000 || rows > 1000) return;
         if (tm.cols === cols && tm.rows === rows) return;
@@ -488,7 +527,7 @@
       document.addEventListener("visibilitychange", onVisibilityChange);
       window.addEventListener("pageshow", onPageShow);
       const offGeometry = subscribeGeometry?.((cols, rows) => applyGeometry(cols, rows));
-      term = { t: tm, show, setGrid: applyGeometry };
+      term = { t: tm, show, setGrid: applyGeometry, replay: replaySnapshot };
       // The key bar's selection/keyboard access, live for this xterm (a reconnect replaces the terminal and this with it).
       controller = {
         hasSelection: () => tm.hasSelection(),
@@ -539,6 +578,7 @@
       // The app's mouse tracking stays on: wheel and clicks reach the TUI (its own scrolling and selection); holding
       // Shift while dragging keeps xterm's text selection (Ctrl+C copies it).
       const osc52 = tm.parser?.registerOscHandler(52, (data: string) => {
+        if (replaying) return true;
         const payload = data.includes(";") ? data.slice(data.indexOf(";") + 1) : data;
         if (!payload || payload === "?") return true;
         try {
@@ -778,6 +818,9 @@
       ro.observe(el);
       return () => {
         disposed = true;
+        replaySeq++;
+        replaying = false;
+        if (coreService && originalTriggerDataEvent) coreService.triggerDataEvent = originalTriggerDataEvent;
         ro.disconnect();
         clearTimeout(dragMouseTimer);
         touchHost.removeEventListener("touchstart", onTouchStart);
@@ -834,8 +877,7 @@
           // or a wider/taller pane (or a hidden tab still at the default 80x24) is clipped. Only then fit the view to
           // its box: if that differs, the resize makes the pane repaint; if it matches, the snapshot is already whole.
           if (cols !== undefined && rows !== undefined) v.setGrid(cols, rows);
-          v.t.reset();
-          if (scrollback) v.t.write(replay(scrollback));
+          v.replay(scrollback ? replay(scrollback) : undefined);
           v.show();
           // The daemon's size may be another browser's: send this view's.
           // A focusedOnly pane (the TUI) sends its size only while active: the focused tab is the single size source (C4).
