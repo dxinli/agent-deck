@@ -919,6 +919,26 @@ describe("External Codex conversations and Continue in TUI (GH-55)", () => {
     expect(s.newSessionCmds().at(-1)).toContain(EXT);
   });
 
+  it("adopts an external Codex conversation whose original cwd disappeared into the chosen directory", async () => {
+    const s = setup();
+    const gone = join(s.cwd, ".claude", "worktrees", "gone-wt");
+    externalRollout(s.codexHome, "00-07-00", EXT, gone, "deleted worktree prompt");
+    const created = await s.manager.create({ cwd: s.cwd, name: "Adopted gone", cli: "codex", resumeSessionId: EXT });
+    expect(created).not.toHaveProperty("code");
+    const session = createdSession(created);
+    expect(session).toMatchObject({ cli: "codex", cliSessionId: EXT, cwd: s.cwd, state: "idle" });
+    const launch = s.newSessionCmds().at(-1)!;
+    expect(launch).toContain("cd ");
+    expect(launch).toContain(s.cwd);
+    expect(launch).toContain(" resume -C ");
+    expect(launch).toContain(EXT);
+    expect(launch).not.toContain(gone);
+    const start = s.tmuxCalls.find((c) => c.includes("new-session"))!;
+    expect(start[start.indexOf("-c") + 1]).toBe(s.cwd);
+    expect(s.registryRows().find((r) => r.sessionId === session.id)).toMatchObject({ cli: "codex", cliSessionId: EXT, cwd: s.cwd });
+    expect(await s.manager.transcript(session.id)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text", text: "deleted worktree prompt" })]) });
+  });
+
   it("refuses adoption while a live CLI holds the conversation, and adopts once only a stale lock file remains", async () => {
     if (!flockAvailable) return;
     const s = setup();

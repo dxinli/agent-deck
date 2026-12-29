@@ -263,6 +263,20 @@ export function runCliAdapterContract(scenario: CliContractScenario): void {
       expect(f.launchedResume(externalId)).toBe(true);
     });
 
+    it("adopts a free external conversation whose transcript is under another, deleted cwd", async () => {
+      const f = make();
+      if (!f.adapter.capabilities.continueInTui.supported) return;
+      const externalId = f.adapter.newSessionId();
+      const deletedCwd = join(f.stateDir, "deleted-worktree");
+      const { title } = await f.writeTranscript(externalId, "Adopt from another cwd", { cwd: deletedCwd });
+      const adopted = await f.manager.create({ cwd: f.cwd, name: title, resumeSessionId: externalId });
+      expect(adopted).not.toHaveProperty("code");
+      const session = (adopted as { session: { id: string; cli?: string; cliSessionId?: string; cwd: string; state: string; title?: string } }).session;
+      expect(session).toMatchObject({ cli: f.adapter.id, cliSessionId: externalId, cwd: f.cwd, state: "idle", title });
+      expect(f.launchedResume(externalId)).toBe(true);
+      expect(await f.manager.transcript(session.id)).toMatchObject({ parts: expect.arrayContaining([expect.objectContaining({ type: "user_text" })]) });
+    });
+
     it("enforces conversation ownership and active-holder detection", async () => {
       const f = make();
       const created = await f.manager.create({ cwd: f.cwd, name: "owned" });
