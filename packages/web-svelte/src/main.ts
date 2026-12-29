@@ -28,7 +28,7 @@ applyTheme(loadPref())();
 // Pasting the pairing URL into an already open tab only changes the fragment; reload to reconnect with the token.
 addEventListener("hashchange", () => location.hash.includes("token=") && location.reload());
 
-// An installed app window that `agent-deck open` focuses gets the launch URL here (manifest launch_handler); its fragment goes through the hashchange handlers.
+// An installed app window that `agent-deck open` focuses gets the launch URL here (manifest launch_handler): its fragment goes through the hashchange handlers, a Tool view path through history + popstate.
 consumeLaunches();
 
 reloadOnStalePage();

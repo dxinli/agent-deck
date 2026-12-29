@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LAST_WORKSPACE_KEY,
-  TOOL_VIEWS,
   fallbackWorkspaceUrl,
   isLegacyDatabasesHash,
   isLegacyMachineHash,
@@ -14,7 +13,6 @@ import {
   saveLastWorkspaceUrl,
   toolFromPath,
   toolHistoryState,
-  toolPath,
   toolSourceOf,
   toolUrl,
   unknownToolFallbackUrl,
@@ -36,28 +34,23 @@ const store = () => {
 
 describe("Tool view pathname routes", () => {
   it("maps the three Tool view paths and their trailing slash; everything else is workspace", () => {
-    expect(TOOL_VIEWS).toEqual(["filesystem", "home-terminal", "databases"]);
-    expect(toolPath("filesystem")).toBe("/tools/filesystem");
-    expect(toolPath("home-terminal")).toBe("/tools/home-terminal");
-    expect(toolPath("databases")).toBe("/tools/databases");
-    for (const tool of TOOL_VIEWS) {
-      expect(toolFromPath(toolPath(tool)), tool).toBe(tool);
-      expect(toolFromPath(`${toolPath(tool)}/`), tool).toBe(tool);
-      expect(routeFromPath(toolPath(tool))).toEqual({ kind: "tool", tool });
+    for (const [tool, path] of [
+      ["filesystem", "/tools/filesystem"],
+      ["home-terminal", "/tools/home-terminal"],
+      ["databases", "/tools/databases"],
+    ] as const) {
+      expect(toolFromPath(path), path).toBe(tool);
+      expect(toolFromPath(`${path}/`), `${path}/`).toBe(tool);
+      expect(routeFromPath(path)).toEqual({ kind: "tool", tool });
+      // A full Tool view URL with query/hash also resolves to its route.
+      expect(toolFromPath(`${path}?side=local&path=%2Fx#a`), tool).toBe(tool);
+      expect(routeFromPath(`${path}/?side=local`), tool).toEqual({ kind: "tool", tool });
+      expect(isToolPath(`${path}?side=local`), tool).toBe(true);
     }
-    expect(routeFromPath("/")).toEqual({ kind: "workspace" });
-    expect(routeFromPath("/index.html")).toEqual({ kind: "workspace" });
-    expect(routeFromPath("/visualize")).toEqual({ kind: "workspace" });
-    expect(routeFromPath("/addon")).toEqual({ kind: "workspace" });
-    expect(routeFromPath("/artifact")).toEqual({ kind: "workspace" });
-    expect(toolFromPath("/")).toBeUndefined();
-    expect(isToolPath("/")).toBe(false);
-    expect(isToolPath("/visualize")).toBe(false);
-    // A full Tool view URL with query/hash also resolves to its route.
-    for (const tool of TOOL_VIEWS) {
-      expect(toolFromPath(`${toolPath(tool)}?side=local&path=%2Fx#a`), tool).toBe(tool);
-      expect(routeFromPath(`${toolPath(tool)}/?side=local`), tool).toEqual({ kind: "tool", tool });
-      expect(isToolPath(`${toolPath(tool)}?side=local`), tool).toBe(true);
+    for (const path of ["/", "/index.html", "/visualize", "/addon", "/artifact"]) {
+      expect(routeFromPath(path), path).toEqual({ kind: "workspace" });
+      expect(toolFromPath(path), path).toBeUndefined();
+      expect(isToolPath(path), path).toBe(false);
     }
   });
 

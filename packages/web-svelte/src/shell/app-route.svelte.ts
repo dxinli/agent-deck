@@ -24,12 +24,14 @@ import type { App, RouteSlice } from "./app-types.ts";
 import { pre } from "./app-pre.svelte.ts";
 
 export function createRoute(app: App): RouteSlice {
+  /** Replace an unknown `/tools/*` path with the workspace fallback (stored last workspace URL or explicit Session hash). */
+  const fallbackUnknownTool = () => history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
   // Normalize an unknown `/tools/*` path (or a legacy Databases hash) before rendering; the workspace URL is the fallback.
   const initial = ((): { tool: ToolView | undefined; normalized: boolean } => {
     const route = routeFromPath(location.pathname);
     if (route.kind === "tool") return { tool: route.tool, normalized: false };
     if (route.kind === "unknown-tool") {
-      history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
+      fallbackUnknownTool();
       return { tool: undefined, normalized: true };
     }
     if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
@@ -118,7 +120,7 @@ export function createRoute(app: App): RouteSlice {
         return;
       }
       if (route.kind === "unknown-tool") {
-        history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
+        fallbackUnknownTool();
         tool = undefined;
         query = {};
         rememberWorkspace();

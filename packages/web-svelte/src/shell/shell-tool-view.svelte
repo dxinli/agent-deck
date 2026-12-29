@@ -67,18 +67,6 @@
     focused = true;
     queueMicrotask(() => backEl?.focus());
   });
-  $effect(() => {
-    if (!tool) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      // A modal inside the tool page (e.g. the Databases Forget confirmation) closes first with its own Escape handling.
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      app.route.close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
 </script>
 
 {#if tool}

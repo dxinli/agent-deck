@@ -12,7 +12,7 @@ export const TOOL_PATHS: Record<ToolView, string> = {
 
 export const toolPath = (tool: ToolView): string => TOOL_PATHS[tool];
 
-/** A Tool view URL, with optional query parameters for pages that carry a Side / path (ticket #162). */
+/** A Tool view URL, with optional query parameters for pages that carry a Side / path. */
 export function toolUrl(tool: ToolView, query?: Record<string, string | undefined>): string {
   const base = toolPath(tool);
   if (!query) return base;
@@ -112,22 +112,23 @@ export function unknownToolFallbackUrl(location: { search: string; hash: string 
   return location.hash ? `/${location.search}${location.hash}` : fallbackWorkspaceUrl(stored);
 }
 
+/** The decoded fragment of a hash (`#foo` -> `foo`); undefined for no hash or malformed percent-encoding. */
+function decodeHash(hash: string): string | undefined {
+  if (!hash || !hash.startsWith("#")) return undefined;
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The removed standalone Databases tab hash (`#databases`), cleaned when old links load in the workspace. */
 export function isLegacyDatabasesHash(hash: string): boolean {
-  if (!hash || !hash.startsWith("#")) return false;
-  try {
-    return decodeURIComponent(hash.slice(1)) === "databases";
-  } catch {
-    return false;
-  }
+  return decodeHash(hash) === "databases";
 }
 
 /** The removed Filesystem / HOME Terminal pages and standalone `file:@<side>:<path>` tab hashes. */
 export function isLegacyMachineHash(hash: string): boolean {
-  if (!hash || !hash.startsWith("#")) return false;
-  try {
-    return isLegacyMachineRef(decodeURIComponent(hash.slice(1)));
-  } catch {
-    return false;
-  }
+  const decoded = decodeHash(hash);
+  return decoded !== undefined && isLegacyMachineRef(decoded);
 }

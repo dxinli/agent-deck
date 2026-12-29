@@ -97,7 +97,7 @@
   {/await}
 {/snippet}
 
-{#if app.route.tool}
+{#if app.route.tool && app.conn.status !== "unauthorized"}
   <ShellToolView />
 {:else}
 <TooltipProvider>

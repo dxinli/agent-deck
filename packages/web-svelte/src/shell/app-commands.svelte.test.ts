@@ -106,6 +106,31 @@ describe("commands", () => {
     expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session visible again").toBe(false);
   });
 
+  it("narrow: panel.toggle opens and closes the Pane sheet on the current or remembered pane instead of forcing Files", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="pane-sheet-close"]')!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="pane-sheet"]')).toBeNull();
+
+    await press({ key: "r", code: "KeyR", ctrlKey: true, shiftKey: true });
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]');
+    expect.soft(sheet, "panel.toggle opens the Pane sheet").not.toBeNull();
+    expect.soft(sheet?.querySelector('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "remembered Changes pane selected").toBe("true");
+    expect.soft(sheet?.querySelector('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files not forced").not.toBe("true");
+
+    await press({ key: "r", code: "KeyR", ctrlKey: true, shiftKey: true });
+    await settle();
+    expect.soft(document.querySelector('[data-testid="pane-sheet"]'), "panel.toggle closes the open Pane sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session visible again").toBe(false);
+  });
+
   it("the quick open button opens quick open", async () => {
     document.querySelector<HTMLElement>('[data-testid="quick-open-button"]')!.click();
     await settle();

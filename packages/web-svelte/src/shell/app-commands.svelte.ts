@@ -195,9 +195,9 @@ export function createCmds(app: App): CmdsSlice {
       openIds: ws.tabs,
       activeId,
       panels: pn.panelHost,
-      openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
-      openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
-      openDatabases: () => void app.paneTab.openDatabases(),
+      openFilesystem: machineOk ? () => app.paneTab.openFilesystem(machineSide) : undefined,
+      openHomeTerminal: homeOk ? () => app.paneTab.openHomeTerminal(machineSide) : undefined,
+      openDatabases: () => app.paneTab.openDatabases(),
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,
       splitNext: splitShown
@@ -236,7 +236,7 @@ export function createCmds(app: App): CmdsSlice {
         pn.bottomMax = false;
         if (lg) pn.panel = !pn.panel;
         else if (pn.sheetShown) pn.closeSheet();
-        else pn.reveal("files");
+        else pn.openSheet();
       },
       toggleTerminal: () => term.toggleTerminal(),
       showPane: (p) => {
