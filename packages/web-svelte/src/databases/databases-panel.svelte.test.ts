@@ -326,10 +326,8 @@ describe("Databases page", () => {
     });
 
     it("opens DBX from the browser with the allocated endpoint host and port, without sending password", async () => {
-      const clicked: string[] = [];
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-        clicked.push(this.href);
-      });
+      const navigated: string[] = [];
+      vi.stubGlobal("location", { ...window.location, assign: (url: string) => void navigated.push(url) });
       try {
         await mount({
           "databases.list": endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }),
@@ -355,13 +353,13 @@ describe("Databases page", () => {
         expect(q('[data-testid="databases-context"]')!.textContent).toContain("Host-local browser");
         await vi.waitFor(() => expect(q('[data-testid="open-in-dbx"]')).not.toBeNull(), { timeout: 3000 });
         await click(q('[data-testid="open-in-dbx"]')!);
-        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
-        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
-        expect(clicked[0]).not.toContain("password=");
-        expect(clicked[0]).not.toContain("one_time");
+        await vi.waitFor(() => expect(navigated).toHaveLength(1), { timeout: 3000 });
+        expect(navigated[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
+        expect(navigated[0]).not.toContain("password=");
+        expect(navigated[0]).not.toContain("one_time");
         expect(sent.some((m) => m.type === "fs.openExternal" || m.type === "machine.openExternal")).toBe(false);
       } finally {
-        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
       }
     });
 
@@ -369,10 +367,8 @@ describe("Databases page", () => {
       browserContext.hostLocal = false;
       const writeText = vi.fn(async () => {});
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-      const clicked: string[] = [];
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-        clicked.push(this.href);
-      });
+      const navigated: string[] = [];
+      vi.stubGlobal("location", { ...window.location, assign: (url: string) => void navigated.push(url) });
       try {
         await mount({
           "databases.list": endpointList({ status: "allocated", port: 15432, host: "hub.example.ts.net", address: "hub.example.ts.net:15432", active: true }),
@@ -400,19 +396,17 @@ describe("Databases page", () => {
         await click(q('[data-testid="databases-copy-dsn"]')!);
         await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432/shop"), { timeout: 3000 });
         await click(q('[data-testid="open-in-dbx"]')!);
-        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
-        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
+        await vi.waitFor(() => expect(navigated).toHaveLength(1), { timeout: 3000 });
+        expect(navigated[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
         expect(sent.some((m) => m.type === "fs.openExternal" || m.type === "machine.openExternal")).toBe(false);
       } finally {
-        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
       }
     });
 
     it("allocates on the first Open in DBX and keeps Copy DSN as the fallback when DBX cannot be confirmed", async () => {
-      const clicked: string[] = [];
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-        clicked.push(this.href);
-      });
+      const navigated: string[] = [];
+      vi.stubGlobal("location", { ...window.location, assign: (url: string) => void navigated.push(url) });
       let allocated = false;
       try {
         await mount({
@@ -442,22 +436,20 @@ describe("Databases page", () => {
         expect(q('[data-testid="databases-endpoint-status"]')?.textContent).toBe("Not allocated yet");
         expect(q('[data-testid="databases-endpoint-hint"]')?.textContent).toContain("stable endpoint");
         await click(q('[data-testid="open-in-dbx"]')!);
-        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
-        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15433&user=alice");
+        await vi.waitFor(() => expect(navigated).toHaveLength(1), { timeout: 3000 });
+        expect(navigated[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15433&user=alice");
         expect(q('[data-testid="databases-dbx-notice"]')?.textContent).toContain("Copy DSN");
         expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
       } finally {
-        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
       }
     });
 
     it("shows password variants only for a discovered password and fetches it only on explicit action", async () => {
       const writeText = vi.fn(async () => {});
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-      const clicked: string[] = [];
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-        clicked.push(this.href);
-      });
+      const navigated: string[] = [];
+      vi.stubGlobal("location", { ...window.location, assign: (url: string) => void navigated.push(url) });
       const requests: { sourceKey?: string; includePassword?: boolean }[] = [];
       const sourceWithPassword = {
         ...source,
@@ -500,9 +492,9 @@ describe("Databases page", () => {
         expect(q('[data-testid="databases-copy-dsn-password"]')).toBeNull();
         passwordDiscovered = true;
         await click(q('[data-testid="open-in-dbx"]')!);
-        await vi.waitFor(() => expect(clicked).toHaveLength(1), { timeout: 3000 });
-        expect(clicked[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
-        expect(clicked[0]).not.toContain("s3cr");
+        await vi.waitFor(() => expect(navigated).toHaveLength(1), { timeout: 3000 });
+        expect(navigated[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=app-pg");
+        expect(navigated[0]).not.toContain("s3cr");
         expect(requests.every((m) => m.includePassword === undefined)).toBe(true);
         expect(page.el.textContent).not.toContain("s3cr@t");
         expect(page.el.textContent).not.toContain("s3cr%40t");
@@ -511,20 +503,24 @@ describe("Databases page", () => {
         expect(q('[data-testid="databases-copy-dsn-password"]')).not.toBeNull();
 
         await click(q('[data-testid="open-in-dbx-password"]')!);
-        await vi.waitFor(() => expect(clicked).toHaveLength(2), { timeout: 3000 });
+        await vi.waitFor(() => expect(navigated).toHaveLength(2), { timeout: 3000 });
         expect(requests.at(-1)).toMatchObject({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
-        expect(clicked[1]).toBe(
+        expect(navigated[1]).toBe(
           "dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&password=s3cr%40t%3A%20pass%2F%2B%26&database=shop&name=app-pg",
         );
-        expect(clicked[1]).not.toContain("one_time");
+        expect(navigated[1]).not.toContain("one_time");
         expect(page.el.textContent).not.toContain("s3cr@t");
         expect(page.el.textContent).not.toContain("s3cr%40t");
+        expect(JSON.stringify(document.documentElement.outerHTML)).not.toContain("s3cr");
+        for (const node of document.querySelectorAll("*")) {
+          for (const attr of [...node.attributes]) expect(attr.value, `${node.tagName} ${attr.name}`).not.toContain("s3cr");
+        }
 
         await click(q('[data-testid="databases-copy-dsn-password"]')!);
         await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice:s3cr%40t%3A%20pass%2F%2B%26@hub.example.ts.net:15432/shop"), { timeout: 3000 });
         expect(page.el.textContent).not.toContain("s3cr");
       } finally {
-        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
       }
     });
 
@@ -563,8 +559,11 @@ describe("Databases page", () => {
     });
 
     it("shows a clear failure and keeps Copy DSN available when the deep link cannot be launched", async () => {
-      const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
-        throw new Error("custom protocol blocked");
+      vi.stubGlobal("location", {
+        ...window.location,
+        assign: () => {
+          throw new Error("custom protocol blocked");
+        },
       });
       try {
         await mount({
@@ -588,7 +587,7 @@ describe("Databases page", () => {
         expect(q('[data-testid="databases-action-error"]')?.textContent).toContain("Copy DSN");
         expect(q<HTMLButtonElement>('[data-testid="databases-copy-dsn"]')!.disabled).toBe(false);
       } finally {
-        anchorClick.mockRestore();
+        vi.unstubAllGlobals();
       }
     });
 

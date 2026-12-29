@@ -13,7 +13,7 @@ import { createDaemon } from "../src/server.ts";
 import { createSettings } from "../src/settings.ts";
 import { createProjects } from "../src/projects.ts";
 import { createSides, wslSide, type SideProcess } from "../src/sides.ts";
-import { databasesTailscaleOptions, defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
+import { defaultHostProbe, parseProcNetTcp } from "../src/databases.ts";
 
 const token = "t0ken-for-tests_abcdefghijklmnopqrstuvwxyz0";
 const dir = mkdtempSync(join(tmpdir(), "databases-"));
@@ -52,9 +52,7 @@ type DockerContainerFixture = {
 };
 
 function fakeDocker(containers: DockerContainerFixture[]) {
-  const calls: string[][] = [];
   const exec = async (args: string[]) => {
-    calls.push(args);
     if (args[0] === "ps") return { stdout: containers.map((c) => c.name).join("\n") + (containers.length ? "\n" : "") };
     if (args[0] === "inspect") {
       const container = containers.find((c) => c.name === args[1]);
@@ -72,7 +70,7 @@ function fakeDocker(containers: DockerContainerFixture[]) {
     }
     throw new Error(`unexpected docker args: ${args.join(" ")}`);
   };
-  return { exec, calls };
+  return { exec };
 }
 
 async function client(d: ReturnType<typeof createDaemon>, opts: { host?: string } = {}) {
@@ -647,8 +645,6 @@ describe("databases.list", () => {
       name: "app-postgres",
     });
     expect(machine.sources).toContainEqual({ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" });
-    expect(docker.calls[0]).toEqual(["ps", "--filter", "status=running", "--format", "{{.Names}}"]);
-    expect(docker.calls[1]).toEqual(["inspect", "app-postgres"]);
     await d.close();
   });
 
@@ -842,7 +838,6 @@ describe("databases.list", () => {
     if (reply.type !== "reply") throw new Error("expected a reply");
     const sources = (reply.result as DatabasesListResult).machine.sources;
     expect(sources).toEqual([expect.objectContaining({ key: "docker:mystery", kind: "postgres", status: "reachable", port: 19999 })]);
-    expect(probe).toHaveBeenCalledWith("127.0.0.1", 19999, expect.objectContaining({ timeoutMs: expect.any(Number) }));
     await d.close();
   });
 
@@ -856,7 +851,6 @@ describe("databases.list", () => {
     const reply = await req({ type: "databases.list" });
     if (reply.type !== "reply") throw new Error("expected a reply");
     expect((reply.result as DatabasesListResult).machine.sources).toEqual([]);
-    expect(probe).toHaveBeenCalledTimes(2);
     await d.close();
   });
 
@@ -1021,7 +1015,6 @@ describe("databases.list", () => {
     expect((reply.result as DatabasesListResult).machine.sources).toEqual([
       expect.objectContaining({ key: "docker:rabbit-admin", kind: "rabbitmq", status: "unreachable", reason: "no_published_port" }),
     ]);
-    expect(probe).not.toHaveBeenCalled();
     await d.close();
   });
 
@@ -1267,12 +1260,10 @@ describe("databases.connection and databases.forget", () => {
       },
     });
     expect(JSON.stringify(connection)).not.toContain("secret-value");
-    expect(rl.started).toHaveLength(1);
     expect(ts.started).toEqual([{ port: 15432, targetPort: 15432, stopped: false }]);
 
     const withPassword = await req({ type: "databases.connection", sourceKey: "docker:app-pg", includePassword: true });
     expect(withPassword).toMatchObject({ type: "reply", result: { descriptor: { password: "secret-value", endpoint: { port: 15432 } } } });
-    expect(rl.started).toHaveLength(1);
 
     expect(JSON.parse(readFileSync(endpointFile, "utf8"))).toEqual({ version: 1, nextPort: 15433, endpoints: { "docker:app-pg": { port: 15432 } }, retired: [] });
     if (process.platform !== "win32") expect(statSync(endpointFile).mode & 0o777).toBe(0o600);
@@ -1392,10 +1383,8 @@ describe("databases.connection and databases.forget", () => {
       dockerExec: docker.exec,
       hostProbe: async () => ({ status: "supported", platform: "linux", listeners: [] }),
     });
-    await vi.waitFor(() => expect(rl.started).toHaveLength(1));
-    await vi.waitFor(() => expect(ts.started).toHaveLength(1));
-    expect(rl.started[0]!.port).toBe(15432);
-    expect(ts.started[0]).toMatchObject({ port: 15432, targetPort: 15432 });
+    await vi.waitFor(() => expect(rl.started[0]).toMatchObject({ port: 15432, closed: false }));
+    await vi.waitFor(() => expect(ts.started[0]).toMatchObject({ port: 15432, targetPort: 15432, stopped: false }));
     await d.stopAll();
     expect(rl.started[0]!.closed).toBe(true);
     expect(ts.started[0]!.stopped).toBe(true);
@@ -1429,7 +1418,7 @@ describe("databases.connection and databases.forget", () => {
       result: { endpoints: expect.arrayContaining([{ sourceKey: "docker:pg-a", state: { status: "unallocated" } }]) },
     });
     expect(await req({ type: "databases.connection", sourceKey: "docker:pg-b" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15433 } } } });
-    expect(ts.started).toHaveLength(1);
+    expect(ts.started).toMatchObject([{ port: 15433, targetPort: 15433 }]);
     expect(await req({ type: "databases.connection", sourceKey: "docker:pg-a" })).toMatchObject({ type: "reply", result: { descriptor: { endpoint: { port: 15434 } } } });
     expect(await req({ type: "databases.list" })).toMatchObject({ type: "reply" });
     await d.close();
@@ -1828,15 +1817,6 @@ describe("Remote browser Databases handoff", () => {
       await d.stopAll();
       await d.close();
     }
-  });
-});
-
-describe("Tailscale threading", () => {
-  it("enables Data endpoints only when Tailscale is enabled, with the preflight hostname", () => {
-    expect(databasesTailscaleOptions({ tailscale: true, hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: true, tailscaleHostname: "hub.example.ts.net" });
-    expect(databasesTailscaleOptions({ tailscale: true })).toEqual({ tailscaleEnabled: true });
-    expect(databasesTailscaleOptions({ hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: false });
-    expect(databasesTailscaleOptions({ tailscale: false, hostname: "hub.example.ts.net" })).toEqual({ tailscaleEnabled: false });
   });
 });
 

@@ -7,13 +7,13 @@
   import {
     databaseDsn,
     dbxConnectionLink,
-    type DatabaseConnectionResult,
-    type DatabaseConnectionDescriptor,
     type DatabaseEndpointState,
     type DatabaseScanState,
     type DatabaseSource,
     type DatabaseSourceKind,
     type DatabasesListResult,
+    type DataSourceDescriptor,
+    type DataSourceDescriptorResult,
   } from "@agent-deck/protocol";
   import { baseName } from "@web/paths.ts";
   import { onDaemonMachine } from "@web/open-external-menu.ts";
@@ -139,8 +139,8 @@
     browserContext === "mobile" ? "app.databases.context.mobile" : browserContext === "remote" ? "app.databases.context.remote" : "app.databases.context.hostLocal",
   );
 
-  const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DatabaseConnectionDescriptor> => {
-    const result = await client.request<DatabaseConnectionResult>(
+  const connectionDescriptor = async (sourceKey: string, includePassword: boolean): Promise<DataSourceDescriptor> => {
+    const result = await client.request<DataSourceDescriptorResult>(
       includePassword ? { type: "databases.connection", sourceKey, includePassword: true } : { type: "databases.connection", sourceKey },
     );
     return result.descriptor;
@@ -148,17 +148,8 @@
 
   // Custom URI handoff happens on the browser's device, never on the daemon (ADR-0036).
   const launchClientUri = (uri: string) => {
-    if (typeof document === "undefined") return;
-    const anchor = document.createElement("a");
-    anchor.href = uri;
-    anchor.rel = "noreferrer";
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    try {
-      anchor.click();
-    } finally {
-      anchor.remove();
-    }
+    if (typeof window === "undefined") return;
+    window.location.assign(uri);
   };
 
   const dbxErrorMessage = (error: unknown): string => {
