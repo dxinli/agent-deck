@@ -61,6 +61,12 @@ it("registry: ids are unique, no default is browser-reserved, no two defaults co
   }
 });
 
+it("removed tab grouping and pin commands are not in the shortcut registry", () => {
+  const ids = SHORTCUTS.map((s) => s.id);
+  expect(ids).not.toContain("tab.closeGroup");
+  expect(ids).not.toContain("tab.pin");
+});
+
 it("Go to notifications is Ctrl/Cmd+Alt+N: a modifier, not Escape, no clash (GH-158)", () => {
   const spec = KEYS["notifications.focus"]!;
   expect(spec).toBe("mod+alt+n");

@@ -3,37 +3,32 @@
 import { expect, it, vi } from "vitest";
 import { openContextMenuFromKey, tabMenuSections } from "./tab-menu.ts";
 
-const all = { session: true, pinned: false as boolean | undefined, first: false, last: false, canOthers: true, canRight: true, canAll: true, canReopen: true, hasCwd: true };
+const all = { session: true, first: false, last: false, canOthers: true, canRight: true, canAll: true, canReopen: true, hasCwd: true };
 
-it("GH-359 session tab sections: move, close block, pin, copy and reveal in order with labels", () => {
+it("GH-359 session tab sections: move, close block, copy and reveal in order with labels; no pin items", () => {
   expect(tabMenuSections(all).map((s) => s.map((x) => x.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Pin tab"],
     ["Copy cwd path", "Reveal in sidebar"],
   ]);
-  expect(tabMenuSections({ ...all, pinned: true })[2]!.map((x) => x.label)).toEqual(["Unpin tab"]);
   expect(tabMenuSections(all)[1]![1]!.testId).toBe("tab-menu-closeOthers");
+  expect(tabMenuSections(all).flat().map((x) => x.id)).not.toContain("pin");
+  expect(tabMenuSections({ ...all, pane: { label: "Plan" } }).flat().map((x) => x.id)).not.toContain("pin");
 });
 
-it("GH-401 a session tab with dock offers Move to side / bottom panel after the pin; without dock none; pane and file tabs are unchanged", () => {
+it("GH-401 a session tab with dock offers Move to side / bottom panel after the close block; without dock none; pane and file tabs are unchanged", () => {
   const docked = tabMenuSections({ ...all, dock: true });
   expect(docked.map((s) => s.map((x) => x.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Pin tab"],
     ["Move to side panel", "Move to bottom panel"],
     ["Copy cwd path", "Reveal in sidebar"],
   ]);
-  expect(docked[3]!.map((x) => x.id)).toEqual(["moveSide", "moveBottom"]);
+  expect(docked[2]!.map((x) => x.id)).toEqual(["moveSide", "moveBottom"]);
   expect(tabMenuSections(all).flat().map((x) => x.id)).not.toContain("moveSide");
   expect(tabMenuSections({ ...all, session: false, dock: true })).toHaveLength(2);
   const pane = { ...all, pane: { label: "Plan" } };
   expect(tabMenuSections({ ...pane, dock: true })).toEqual(tabMenuSections(pane));
-});
-
-it("GH-359 pinning is not offered without the pinned flag", () => {
-  expect(tabMenuSections({ ...all, pinned: undefined }).flat().map((x) => x.id)).not.toContain("pin");
 });
 
 it("GH-359 the New session tab has the move and close sections only", () => {
@@ -41,7 +36,7 @@ it("GH-359 the New session tab has the move and close sections only", () => {
 });
 
 it("GH-359 disabled flags follow the can* and position flags", () => {
-  const off = tabMenuSections({ session: true, pinned: false, first: true, last: true, canOthers: false, canRight: false, canAll: false, canReopen: false, hasCwd: false });
+  const off = tabMenuSections({ session: true, first: true, last: true, canOthers: false, canRight: false, canAll: false, canReopen: false, hasCwd: false });
   expect(off.flat().filter((x) => x.disabled).map((x) => x.id)).toEqual(["moveLeft", "moveRight", "closeOthers", "closeRight", "closeAll", "reopen", "copyCwd"]);
   expect(tabMenuSections(all).flat().some((x) => x.disabled)).toBe(false);
 });
@@ -71,12 +66,11 @@ it("GH-356 the split section is last, disabled without a second session, and abs
   expect(tabMenuSections({ ...all, session: false, split: { can: true } })).toHaveLength(2);
 });
 
-it("GH-395 a pane tab menu has move, close, pin, Move Plan to side/bottom panel, Go to session and split items that follow split.can, no copy/reveal", () => {
+it("GH-395 a pane tab menu has move, close, Move Plan to side/bottom panel, Go to session and split items that follow split.can, no copy/reveal or pin", () => {
   const sections = tabMenuSections({ ...all, pane: { label: "Plan" }, split: { can: true } });
   expect(sections.map((x) => x.map((e) => e.label))).toEqual([
     ["Move left", "Move right"],
     ["Close tab", "Close others", "Close to the right", "Close all", "Reopen closed tab"],
-    ["Pin tab"],
     ["Move Plan to side panel", "Move Plan to bottom panel"],
     ["Go to session"],
     ["Split right", "Split down"],
@@ -104,7 +98,7 @@ it("GH-396 a Git graph tab menu says Move Git graph to side / bottom panel and h
 });
 
 it("GH-399 an item tab: no move to a dock, Move to Files, copy paths and Reveal in Files, then Go to session and split", () => {
-  const sections = tabMenuSections({ ...all, pinned: undefined, pane: { label: "File", item: "file" }, split: { can: true } });
+  const sections = tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } });
   expect(sections.map((s) => s.map((x) => x.id))).toEqual([
     ["moveLeft", "moveRight"],
     ["close", "closeOthers", "closeRight", "closeAll", "reopen"],
@@ -115,13 +109,13 @@ it("GH-399 an item tab: no move to a dock, Move to Files, copy paths and Reveal 
   const flat = sections.flat();
   expect(flat.find((e) => e.id === "moveToFiles")!.label).toBe("Move to Files");
   expect(flat.map((e) => e.id)).not.toContain("moveSide");
-  expect(tabMenuSections({ ...all, pane: { label: "File", item: "file" }, split: { can: true } })[2]!.map((e) => e.id)).toEqual(["pin"]);
+  expect(flat.map((e) => e.id)).not.toContain("pin");
 });
 
 it("GH-400 an artifact tab: no dock moves, no file entries; Go to session and split stay; GH-176 one Move to Artifacts row", () => {
-  const sections = tabMenuSections({ ...all, pinned: undefined, pane: { label: "Artifact", item: "artifact" }, split: { can: true } });
+  const sections = tabMenuSections({ ...all, pane: { label: "Artifact", item: "artifact" }, split: { can: true } });
   const ids = sections.flat().map((e) => e.id);
-  for (const gone of ["moveSide", "moveBottom", "moveToFiles", "copyPath", "copyRel", "revealInFiles"]) expect(ids).not.toContain(gone);
+  for (const gone of ["moveSide", "moveBottom", "moveToFiles", "copyPath", "copyRel", "revealInFiles", "pin"]) expect(ids).not.toContain(gone);
   expect(ids).toEqual(expect.arrayContaining(["goToSession", "splitRight", "splitDown", "close"]));
   expect(sections.flat().filter((e) => e.id === "moveToArtifacts")).toEqual([expect.objectContaining({ label: "Move to Artifacts", testId: "tab-menu-moveToArtifacts" })]);
 });

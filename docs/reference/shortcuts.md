@@ -22,7 +22,6 @@
 | `alt+9`（macOS `ctrl+9`） | 跳到最后一个标签 |
 | `mod+alt+arrowleft` / `arrowright` | 上一个 / 下一个标签 |
 | `mod+alt+w` | 关闭标签 |
-| `mod+alt+shift+w` | 关闭标签组 |
 | `alt+shift+t`（macOS `ctrl+shift+t`） | 重新打开关闭的标签 |
 
 ## 面板

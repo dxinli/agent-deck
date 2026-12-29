@@ -34,7 +34,7 @@ function mount() {
   root = createRoot(el);
   const onSelect = vi.fn();
   const bar = (tabs: string[], activeId: string) =>
-    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id: string) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
+    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id: string) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
   const trigger = () => el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!;
   // The bits-ui Select opens on the left button's pointerdown.
   const openList = async () => {
@@ -140,7 +140,7 @@ it.each([
   const el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
-  root!.render(TabsBar, { tabs: ["a", "pane"], activeId: "a", info: info, onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }); await settle();
+  root!.render(TabsBar, { tabs: ["a", "pane"], activeId: "a", info: info, onSelect: () => {}, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }); await settle();
   el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); await settle();
   await wait(60);
   const row = rows().find((r) => r.textContent?.includes(title))!;

@@ -11,17 +11,16 @@ const D = "dddddddd-dddd-dddd-dddd-dddddddddddd";
 
 const host = (live: string[] = []): WorkspaceHost => {
   let n = 0;
-  return { splitFits: () => true, groupOf: () => "", exists: () => true, live: (o) => live.includes(o), grouped: () => true, newKey: () => `k${++n}`, perform: vi.fn() };
+  return { splitFits: () => true, exists: () => true, live: (o) => live.includes(o), newKey: () => `k${++n}`, perform: vi.fn() };
 };
-const ws = (p: Partial<WorkspaceState> = {}): WorkspaceState => ({ tabs: [], pinned: [], active: undefined, run: undefined, split: undefined, docked: {}, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: [], wide: true, ...p });
+const ws = (p: Partial<WorkspaceState> = {}): WorkspaceState => ({ tabs: [], active: undefined, run: undefined, split: undefined, docked: {}, dockSel: {}, dockRun: {}, tabKeys: {}, heirOf: {}, closed: [], wide: true, ...p });
 const run = (s: WorkspaceState, i: WorkspaceIntent, h = host()) => step(s, i, h);
 const has = (effects: WorkspaceEffect[], e: WorkspaceEffect) => expect(effects).toContainEqual(e);
 
-it("/clear on a pinned tab in the active split keeps its pin, place, split slot and key", () => {
+it("/clear in the active split keeps its place, split slot and key", () => {
   const split = { dir: "row" as const, ids: [A, B], at: 0, ratio: 0.5 };
-  const r = run(ws({ tabs: [A, B, C], pinned: [A], active: A, split }), { type: "heir", from: A, to: D });
+  const r = run(ws({ tabs: [A, B, C], active: A, split }), { type: "heir", from: A, to: D });
   expect(r.state.tabs).toEqual([D, B, C]);
-  expect(r.state.pinned).toEqual([D]);
   expect(r.state.split).toMatchObject({ ids: [D, B], at: 0 });
   expect(r.state.active).toBe(D);
   expect(r.state.tabKeys).toEqual({ [D]: A, [A]: "k1" });
@@ -30,17 +29,35 @@ it("/clear on a pinned tab in the active split keeps its pin, place, split slot 
   has(r.effects, { type: "show", id: D, explicit: true });
 });
 
-it("/clear on a docked, pinned tab keeps it docked and selected while the split and the active tab stay", () => {
+it("/clear on a docked tab keeps it docked and selected while the split and the active tab stay", () => {
   const split = { dir: "row" as const, ids: [B, C], at: 0, ratio: 0.5 };
-  const r = run(ws({ tabs: [A, B, C], pinned: [A], active: B, split, docked: { [A]: "side" }, dockSel: { side: A }, dockRun: { [A]: "run1" } }), { type: "heir", from: A, to: D });
+  const r = run(ws({ tabs: [A, B, C], active: B, split, docked: { [A]: "side" }, dockSel: { side: A }, dockRun: { [A]: "run1" } }), { type: "heir", from: A, to: D });
   expect(r.state.docked).toEqual({ [D]: "side" });
   expect(r.state.dockSel).toEqual({ side: D });
   expect(r.state.dockRun).toEqual({ [D]: "run1" });
-  expect(r.state.pinned).toEqual([D]);
   expect(r.state.tabs).toEqual([D, B, C]);
   expect(r.state.split).toMatchObject({ ids: [B, C] });
   expect(r.state.active).toBe(B);
   expect(r.effects.some((e) => e.type === "url")).toBe(false);
+});
+
+it("opening a session appends its tab at the end and keeps the stored manual order", () => {
+  const r = run(ws({ tabs: [B, A], active: A }), { type: "open", id: C });
+  expect(r.state.tabs).toEqual([B, A, C]);
+  expect(r.state.active).toBe(C);
+  has(r.effects, { type: "url", hash: `#${C}` });
+  has(r.effects, { type: "show", id: C, explicit: true });
+});
+
+it("move reorders tabs freely in manual order", () => {
+  const r = run(ws({ tabs: [A, B, C] }), { type: "move", from: A, to: C });
+  expect(r.state.tabs).toEqual([B, C, A]);
+});
+
+it("openPane puts a pane tab next to its owner, else at the end, without project grouping", () => {
+  const ref = `plan:${A}`;
+  expect(run(ws({ tabs: [B, A, C] }), { type: "openPane", ref }).state.tabs).toEqual([B, A, ref, C]);
+  expect(run(ws({ tabs: [B] }), { type: "openPane", ref }).state.tabs).toEqual([B, ref]);
 });
 
 it.each([
@@ -55,7 +72,7 @@ it.each([
   expect(back.effects).toEqual([{ type: "show", id: B }]);
 });
 
-it("Close group closes the group's tabs onto the stack in strip order and activates the first tab after it", () => {
+it("closing many tabs puts them on the stack in strip order and activates the first tab after them", () => {
   const closed = run(ws({ tabs: [A, B, C, D], active: B, docked: { [D]: "bottom" } }), { type: "closeMany", ids: [A, B] }, host([A]));
   expect(closed.state).toMatchObject({ tabs: [C, D], active: C, closed: [{ id: A, at: 0 }, { id: B, at: 1 }], docked: { [D]: "bottom" } });
   expect(closed.effects.filter((e) => e.type === "background" || e.type === "drop")).toEqual([{ type: "background", id: A }, { type: "drop", id: B }]);
@@ -72,7 +89,7 @@ it("Close group closes the group's tabs onto the stack in strip order and activa
   has(back.effects, { type: "url", hash: `#${B}` });
 });
 
-it("Close group of every strip tab with a docked session left shows the New session tab", () => {
+it("closing every strip tab with a docked session left shows the New session tab", () => {
   const r = run(ws({ tabs: [A, B, C], active: A, docked: { [C]: "side" } }), { type: "closeMany", ids: [A, B] });
   expect(r.state.active).toBe(NEW_TAB);
   expect(r.state.tabs).toEqual([C, NEW_TAB]);
@@ -205,6 +222,49 @@ describe("standalone pages and file tabs (ADR 0015)", () => {
     const dropped = run(ws({ tabs: [A, FS, HT], active: HT }), { type: "dropOwners", owners: [A] });
     expect(dropped.state.tabs).toEqual([FS, HT]);
     expect(dropped.state.active).toBe(HT);
+  });
+
+  it("removes old pin / grouping / compact / collapsed keys on load without touching tabs", () => {
+    const store = new Map<string, string>([
+      ["agent-deck.tabs", JSON.stringify([B, NEW_TAB, A])],
+      ["agent-deck.pinned-tabs", JSON.stringify([A])],
+      ["agent-deck.tabGrouping", "worktree"],
+      ["agent-deck.tabCompact", "1"],
+      ["agent-deck.tab-groups-collapsed", JSON.stringify(["/a"])],
+      ["agent-deck.tab-groups-collapsed.worktree", JSON.stringify(["/a/wt"])],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      const s = loadWorkspace("", true);
+      expect(s.tabs).toEqual([B, NEW_TAB, A]);
+      expect(s.active).toBeUndefined();
+      expect(Object.hasOwn(s, "pinned")).toBe(false);
+      for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree"]) expect(store.has(k), k).toBe(false);
+      expect(store.get("agent-deck.tabs")).toBe(JSON.stringify([B, NEW_TAB, A]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("old storage cleanup tolerates blocked storage", () => {
+    const store = new Map<string, string>([["agent-deck.tabs", JSON.stringify([A])]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: () => {},
+      removeItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    try {
+      expect(() => loadWorkspace("", true)).not.toThrow();
+      expect(loadWorkspace("", true).tabs).toEqual([A]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("persists and restores the single Databases page like another standalone page", () => {

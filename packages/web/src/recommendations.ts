@@ -3,11 +3,10 @@ import { DIFF_MODES, type DiffMode } from "./diff-mode.ts";
 import { t } from "./i18n.ts";
 import type { AutoClose } from "./tab-cleanup.ts";
 
-export type RuleId = "jira" | "compactTabs" | "cleanupTabs" | "autoClose" | "diffMode" | "searchSessions" | "artifactsPane" | "contextBreakdown" | "quickCompact" | "runInTerminal" | "push" | "keepAwake" | "middleClick" | "phoneSwipe"
+export type RuleId = "jira" | "cleanupTabs" | "autoClose" | "diffMode" | "searchSessions" | "artifactsPane" | "contextBreakdown" | "quickCompact" | "runInTerminal" | "push" | "keepAwake" | "middleClick" | "phoneSwipe"
   | "commitInChanges" | "sendSelection" | "findInFiles" | "localHistory" | "defaultMode" | "switchAccount" | "openInFileManager" | "expandChip" | "filePaste";
 type Facts = {
   jira: { ready: boolean };
-  compactTabs: { compact: boolean; overflow: boolean; projects: number };
   cleanupTabs: { count: number };
   autoClose: { autoClose: AutoClose; n: number };
   diffMode: { mode: DiffMode; def: DiffMode; streak: number };
@@ -47,7 +46,6 @@ export type Rule<K extends RuleId> = {
 
 export const RULES: { [K in RuleId]: Rule<K> } = {
   jira: { id: "jira", trigger: "create-worktree-dialog: settings loaded", surface: "inline", button: "none", when: (f) => !f.ready, text: () => t("rec.jira") },
-  compactTabs: { id: "compactTabs", trigger: "App: a tab opens", surface: "toast", button: "turnOn", when: (f) => !f.compact && f.overflow && f.projects >= 3, text: () => t("rec.compactTabs") },
   cleanupTabs: { id: "cleanupTabs", trigger: "App: a tab opens", surface: "toast", button: "showMe", when: (f) => f.count >= 15, text: (f) => t("rec.cleanupTabs", { count: f.count }) },
   autoClose: { id: "autoClose", trigger: "App: a cleanup closed tabs", surface: "toast", button: "turnOn", stack: true, when: (f) => f.autoClose === "off" && f.n >= 2, text: () => t("rec.autoClose") },
   diffMode: { id: "diffMode", trigger: "changes-panel: diff mode picked", surface: "toast", button: "turnOn", when: (f) => f.mode !== f.def && f.streak >= 3, text: (f) => t("rec.diffMode", { mode: DIFF_MODES.find((m) => m.value === f.mode)?.label ?? f.mode }) },

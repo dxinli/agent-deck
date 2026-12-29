@@ -50,6 +50,89 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+describe("flat Session tabs", () => {
+  const row = (id: string, cwd: string, title: string): SessionListItem => ({ ...item(id, title), cwd });
+  const remount = async (rows: SessionListItem[], tabs: string[], opts: { hash?: string; extra?: Record<string, unknown>; legacy?: Record<string, string> } = {}) => {
+    page.unmount();
+    localStorage.clear();
+    Object.assign(replies, {
+      "session.list": { sessions: rows, projects: [...new Set(rows.map((s) => s.cwd))], ...(opts.extra ?? {}) },
+      "session.subscribe": (m: { sessionId: string }) => ({ logEpoch: "e1", session: rows.find((s) => s.id === m.sessionId) }),
+    });
+    localStorage.setItem("agent-deck.tabs", JSON.stringify(tabs));
+    for (const [k, v] of Object.entries(opts.legacy ?? {})) localStorage.setItem(k, v);
+    location.hash = opts.hash ?? `#${tabs[0]}`;
+    page = renderApp();
+    await settle();
+  };
+
+  it("shows Session tabs flat in stored order across projects, has no group chips or pin menu, and clears legacy keys", async () => {
+    const rows = [row(ID, "/p/alpha", "Demo"), row(S2, "/p/beta", "Second"), row(S3, "/p/alpha", "Third")];
+    await remount(rows, [S3, ID, S2], {
+      hash: `#${S2}`,
+      legacy: {
+        "agent-deck.pinned-tabs": JSON.stringify([ID]),
+        "agent-deck.tabGrouping": "worktree",
+        "agent-deck.tabCompact": "1",
+        "agent-deck.tab-groups-collapsed": JSON.stringify(["/p/alpha"]),
+        "agent-deck.tab-groups-collapsed.worktree": JSON.stringify(["/p/alpha"]),
+      },
+    });
+    expect(tabIds(page.el)).toEqual([S3, ID, S2]);
+    expect(page.el.querySelector('[data-testid="tab-group-chip"]')).toBeNull();
+    for (const k of ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree"]) expect(localStorage.getItem(k), k).toBeNull();
+    const tab = page.el.querySelector<HTMLElement>(`[data-tab-id="${ID}"]`)!;
+    expect(tab.title).toContain("Demo");
+    expect(tab.title).toContain("alpha");
+    expect(tab.title).toContain("/p/alpha");
+    tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }));
+    await settle();
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((i) => i.textContent);
+    expect(labels).not.toContain("Pin tab");
+    expect(labels).not.toContain("Unpin tab");
+  });
+
+  it("appends a newly opened Session tab at the end and keeps manual drag reorder", async () => {
+    const rows = [row(ID, "/p/alpha", "Demo"), row(S2, "/p/beta", "Second"), row(S3, "/p/gamma", "Third")];
+    await remount(rows, [S2, S3], { hash: `#${S2}` });
+    expect(tabIds(page.el)).toEqual([S2, S3]);
+    page.el.querySelector<HTMLElement>(`[data-testid="sidebar"] [data-session-id="${ID}"]`)!.click();
+    await settle();
+    expect(tabIds(page.el)).toEqual([S2, S3, ID]);
+    const tab = (id: string) => page.el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+    const data = new Map<string, string>();
+    const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types: [] as string[] };
+    const fire = (el: HTMLElement, type: string) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }));
+    fire(tab(S3), "dragstart");
+    fire(tab(S2), "drop");
+    await settle();
+    expect(tabIds(page.el)).toEqual([S3, S2, ID]);
+    expect(JSON.parse(localStorage.getItem("agent-deck.tabs")!)).toEqual([S3, S2, ID]);
+  });
+
+  it("a merged project across Sides keeps the Side badge and Side name on Session tabs (GH-1051)", async () => {
+    const rows = [row(ID, "/r/acme", "Local one"), row(S2, "/srv/acme-code", "Remote one")];
+    await remount(rows, [ID, S2], {
+      hash: `#${ID}`,
+      extra: {
+        origins: { "/r/acme": "github.com/o/acme", "/srv/acme-code": "github.com/o/acme" },
+        cwdSides: { "/srv/acme-code": "ssh:box" },
+        sides: [
+          { id: "local", label: "Local", state: "ready" },
+          { id: "ssh:box", label: "Remote box", state: "ready" },
+        ],
+      },
+    });
+    const tab = (id: string) => page.el.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+    expect(tab(ID).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Local");
+    expect(tab(ID).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, Local");
+    expect(tab(S2).querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("SSH");
+    expect(tab(S2).querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Remote one, Remote box");
+    expect(tab(ID).title).toContain("acme");
+    expect(tab(ID).title).toContain("/r/acme");
+  });
+});
+
 describe("tab menu commands", () => {
   it("Close others closes the other tabs without a dialog, toasts 'Closed 2 tabs'; Undo puts them back in place", async () => {
     expect(tabIds(page.el)).toEqual([ID, S2, S3]);

@@ -2,7 +2,6 @@
   // The `tabs` snippet: the tabs bar in the titlebar (App.tsx 4119-4188). Strip drags and drops: the docks.
   import { isAddonPane, isRefreshablePane, type PaneId } from "@web/layout.ts";
   import { kindOf } from "@web/pane-ref.ts";
-  import { otherGroupTargets } from "@web/tabs.ts";
   import { canSplit } from "@web/workspace-layout.ts";
   import { DOCKED_DRAG_TYPE, PANE_DRAG_TYPE } from "@web/dock-drag.ts";
   import TabsBar from "@/chrome/tabs-bar.svelte";
@@ -36,18 +35,11 @@
   onSelect={(id, click) => (click && kindOf(id) === "terminal" ? app.term.loudTerminal(id, { spawn: false }) : app.ws.open(id))}
   onClose={(id) => void app.ws.close(id)}
   onSwipeClose={(id) => app.tabs.closeFromList(id)}
-  grouping={app.tabs.grouping}
-  compact={app.tabs.compact && app.tabs.grouping !== "none"}
   onMove={(from, to) => void app.ws.store.dispatch({ type: "move", from, to })}
-  onMoveGroup={(cwd, by) => void app.ws.store.dispatch({ type: "moveGroup", key: cwd, by })}
-  onMoveGroupTo={(from, to) => void app.ws.store.dispatch({ type: "moveGroupTo", from, to })}
-  onCloseGroup={(key, ids) => app.tabs.requestCloseGroup(key, ids)}
-  onCloseOtherGroups={(key) => app.tabs.closeSeveral(otherGroupTargets(app.ws.strip, app.ws.pinnedSet, (id) => app.tabs.groupOfTab(id), key))}
   onTabCommand={(id, c) => app.tabs.tabCommand(id, c)}
-  cleanupMenu={(scope) => app.tabs.cleanupInfo(scope)}
-  onCleanup={(rule, scope) => app.tabs.cleanUp(rule, scope)}
+  cleanupMenu={() => app.tabs.cleanupInfo()}
+  onCleanup={(rule) => app.tabs.cleanUp(rule)}
   canReopen={!!app.tabs.reopen}
-  pinned={app.ws.pinnedSet}
   canSplit={app.ws.lg ? (id) => canSplit(app.ws.lay, id, "row") : undefined}
   {splitShown}
   {refresh}

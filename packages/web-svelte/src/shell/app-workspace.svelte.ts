@@ -20,13 +20,11 @@ export function createWs(app: App): WsSlice {
   const store = createWorkspaceLayout(
     {
       splitFits: (s) => app.split.fits(s),
-      groupOf: (id) => app.tabs.groupOfTab(id),
       exists: (id) => existsTab(id),
       live: (o) => {
         const state = app.conn.list.find((x) => x.id === o)?.state;
         return !!state && state !== "exited";
       },
-      grouped: () => app.tabs.keysFinal,
       newKey: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
       perform: (e) => performLayout(e),
     },
@@ -45,8 +43,6 @@ export function createWs(app: App): WsSlice {
   let refocus: string | undefined;
 
   const tabs = $derived(lay.tabs);
-  const pinned = $derived(lay.pinned);
-  const pinnedSet = $derived(new Set(pinned));
   const activeId = $derived(lay.active);
   const strip = $derived(stripOf(lay));
   const openTabIds = $derived(new Set(tabs));
@@ -200,12 +196,6 @@ export function createWs(app: App): WsSlice {
     },
     get tabs() {
       return tabs;
-    },
-    get pinned() {
-      return pinned;
-    },
-    get pinnedSet() {
-      return pinnedSet;
     },
     get activeId() {
       return activeId;

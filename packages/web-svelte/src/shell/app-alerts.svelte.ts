@@ -3,7 +3,6 @@ import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon
 import { cardText, describeCard, IN_APP_EVENT, loadInApp, type Card } from "@web/notify.ts";
 import { disablePush, enablePush, pushSupported } from "@web/push.ts";
 import { draggedTab } from "@web/tab-status.ts";
-import { tabGroup } from "@web/tab-grouping.ts";
 import { onDaemonMachine } from "@web/open-external-menu.ts";
 import { ownerOf } from "@web/pane-ref.ts";
 import { offer, promptBusy, setRecommendationHost, subscribeRecommendations } from "@web/recommendations.ts";
@@ -152,15 +151,7 @@ export function createAlerts(app: App): AlertsSlice {
   });
   const tabOpened = () => {
     const tabs = app.ws.store.get().tabs.filter((x) => x !== NEW_TAB);
-    const el = document.querySelector<HTMLElement>('[data-testid="tab-strip"]');
-    const projects = new Set(
-      tabs.flatMap((x) => {
-        const c = app.ws.sessionOf(ownerOf(x))?.cwd;
-        return c ? [tabGroup(c, "project", app.conn.worktrees, app.tabs.tabMerge).key] : [];
-      }),
-    ).size;
-    offer("compactTabs", { compact: app.tabs.compact, overflow: !!el && el.scrollWidth > el.clientWidth, projects }, () => ((app.tabs.compact = true), app.tabs.grouping === "none" && (app.tabs.grouping = "project")))
-      || offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })));
+    offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })));
   };
   $effect(() => {
     const onVis = () => {

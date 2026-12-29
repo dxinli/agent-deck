@@ -24,14 +24,11 @@ export function closeMany(tabs: string[], ids: string[], active?: string) {
   return { tabs: rest, active: tabs.slice(at + 1).find((t) => !gone.has(t)) ?? tabs.slice(0, at).reverse().find((t) => !gone.has(t)) };
 }
 
-/** Bulk close targets (tab menu: Close others / to the right / all) in strip order; pinned tabs never. */
-export function closeTargets(tabs: string[], pinned: ReadonlySet<string>, id: string, kind: "others" | "right" | "all") {
+/** Bulk close targets (tab menu: Close others / to the right / all) in strip order. */
+export function closeTargets(tabs: string[], id: string, kind: "others" | "right" | "all") {
   const from = kind === "right" ? tabs.slice(tabs.indexOf(id) + 1) : tabs;
-  return from.filter((t) => !pinned.has(t) && (kind !== "others" || t !== id));
+  return from.filter((t) => kind !== "others" || t !== id);
 }
-
-/** Tabs of every group but `key` (chip menu: Close other groups), pinned ones excluded. */
-export const otherGroupTargets = (tabs: string[], pinned: ReadonlySet<string>, cwdOf: CwdOf, key: string) => tabs.filter((t) => (cwdOf(t) ?? "") !== key && !pinned.has(t));
 
 /** The tab one step from `active` in `order` (by +1 or -1); none past either end (no wrap) or when `active` is not in the order. */
 export const stepNoWrap = (order: string[], active: string | undefined, by: 1 | -1) => {
@@ -48,75 +45,20 @@ export function moveTab(tabs: string[], from: string, to: string) {
   return rest;
 }
 
-/** Project groups: tabs of one project (cwd) contiguous, groups in first-seen order, tab order kept inside a group. The new-session tab and tabs of unknown projects share the group "". */
-export type CwdOf = (id: string) => string | undefined;
-export function groupTabs(tabs: string[], cwdOf: CwdOf) {
-  const groups = new Map<string, string[]>();
-  for (const id of tabs) {
-    const k = cwdOf(id) ?? "";
-    groups.set(k, [...(groups.get(k) ?? []), id]);
-  }
-  return groups;
-}
-
 /**
- * True when every tab's group key is final, so the strip may draw group chips and the stored list may be regrouped (GH-196).
- * Needs the first session list (`listLoaded`) and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a dropped connection; there is no timeout, and such a tab would otherwise hide every chip until it is closed; such a tab keeps the group "" like the new-session tab). The new-session tab has no session and is always final.
+ * True when every tab's session is resolved, so auto-close may run (GH-196): needs the first session list (`listLoaded`)
+ * and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a
+ * dropped connection; there is no timeout, so such a tab would otherwise wait forever; it settles like a known one). The
+ * new-session tab and standalone refs have no session and are always settled.
  */
 export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: string) => boolean, failed: ReadonlySet<string> = new Set()) {
   return listLoaded && tabs.every((id) => id === NEW_TAB || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
 }
 
-/** Drag/keyboard reorder inside a group: a tab does not leave its project, and (with `pinned`) a pinned tab does not cross the unpinned ones. */
-export const moveTabIn = (tabs: string[], cwdOf: CwdOf, from: string, to: string, pinned?: ReadonlySet<string>) =>
-  (cwdOf(from) ?? "") === (cwdOf(to) ?? "") && !(pinned && pinned.has(from) !== pinned.has(to)) ? moveTab(tabs, from, to) : tabs;
-
-/** Pinned tabs first inside each group (GH-359), both parts in their own order. */
-export const pinOrder = (tabs: string[], pinned: ReadonlySet<string>, cwdOf: CwdOf) =>
-  [...groupTabs(tabs, cwdOf).values()].flatMap((ids) => [...ids.filter((t) => pinned.has(t)), ...ids.filter((t) => !pinned.has(t))]);
-
-/** Pin or unpin `id`: it goes to the end of its group's pinned block when pinned, right after the block when unpinned. */
-export function setPinned(tabs: string[], pinned: string[], id: string, on: boolean, cwdOf: CwdOf) {
-  const next = on ? [...pinned.filter((t) => t !== id), id] : pinned.filter((t) => t !== id);
-  if (!tabs.includes(id)) return { tabs, pinned: next };
-  const others = new Set(pinned.filter((t) => t !== id));
-  const key = cwdOf(id) ?? "";
-  const rest = tabs.filter((t) => t !== id);
-  const group = rest.map((t, i) => [t, i] as const).filter(([t]) => (cwdOf(t) ?? "") === key);
-  const lastPinned = group.filter(([t]) => others.has(t)).at(-1)?.[1];
-  const at = lastPinned !== undefined ? lastPinned + 1 : (group[0]?.[1] ?? tabs.indexOf(id));
-  rest.splice(at, 0, id);
-  return { tabs: pinOrder(rest, new Set(next), cwdOf), pinned: next };
-}
-
-/** Moves a whole group one place left (-1) or right (1). */
-export function moveGroup(tabs: string[], cwdOf: CwdOf, cwd: string, by: -1 | 1) {
-  const groups = [...groupTabs(tabs, cwdOf)];
-  const at = groups.findIndex(([k]) => k === cwd);
-  const to = at + by;
-  if (at < 0 || to < 0 || to >= groups.length) return groups.flatMap(([, ids]) => ids);
-  [groups[at], groups[to]] = [groups[to]!, groups[at]!];
-  return groups.flatMap(([, ids]) => ids);
-}
-
-/** Chip drag: the group `from` takes the slot of the group `to`. */
-export function moveGroupTo(tabs: string[], cwdOf: CwdOf, from: string, to: string) {
-  const groups = [...groupTabs(tabs, cwdOf)];
-  const f = groups.findIndex(([k]) => k === from);
-  const t = groups.findIndex(([k]) => k === to);
-  if (f < 0 || t < 0) return groups.flatMap(([, ids]) => ids);
-  groups.splice(t, 0, ...groups.splice(f, 1));
-  return groups.flatMap(([, ids]) => ids);
-}
-
-/** Opens a pane tab right of its owner's tab; without one, after the last tab of the owner's group (`cwdOf(ref)` is the owner's group); else at the end. Unchanged when open. */
-export function insertPaneTab(tabs: string[], ref: string, cwdOf: CwdOf) {
+/** Opens a pane tab right of its owner's tab; without one at the end. Unchanged when open. */
+export function insertPaneTab(tabs: string[], ref: string) {
   if (tabs.includes(ref)) return tabs;
-  let at = tabs.indexOf(ownerOf(ref));
-  if (at < 0) {
-    const key = cwdOf(ref);
-    if (key !== undefined) tabs.forEach((t, i) => (cwdOf(t) ?? "") === key && (at = i));
-  }
+  const at = tabs.indexOf(ownerOf(ref));
   if (at < 0) return [...tabs, ref];
   const next = [...tabs];
   next.splice(at + 1, 0, ref);
@@ -230,42 +172,15 @@ export function saveStandaloneActive(id: string | undefined) {
   }
 }
 
-const PINNED_KEY = "agent-deck.pinned-tabs";
+const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree"];
 
-/** Pinned session tabs (GH-359), per browser. */
-export function loadPinned(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "[]");
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
-  } catch {
-    return [];
-  }
-}
-
-export function savePinned(ids: string[]) {
-  try {
-    localStorage.setItem(PINNED_KEY, JSON.stringify(ids));
-  } catch {
-    // Storage blocked: the tabs stay pinned for this page.
-  }
-}
-
-const collapsedKey = (mode: "project" | "worktree") => (mode === "project" ? "agent-deck.tab-groups-collapsed" : "agent-deck.tab-groups-collapsed.worktree");
-
-/** Group keys whose tab group is collapsed, per browser and grouping mode. Until by worktree has its own set, it starts from the old one (it held raw cwds before the setting existed). */
-export function loadCollapsed(mode: "project" | "worktree" = "project"): Set<string> {
-  try {
-    const v: unknown = JSON.parse((localStorage.getItem(collapsedKey(mode)) ?? (mode === "worktree" ? localStorage.getItem(collapsedKey("project")) : null)) ?? "[]");
-    return new Set(Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function saveCollapsed(cwds: Set<string>, mode: "project" | "worktree" = "project") {
-  try {
-    localStorage.setItem(collapsedKey(mode), JSON.stringify([...cwds]));
-  } catch {
-    // Storage blocked: the groups still collapse for this page.
+/** Drops the stored settings of removed tab features (pin, grouping, compact, collapsed); blocked storage is ignored. */
+export function clearLegacyTabKeys() {
+  for (const key of LEGACY_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage blocked: nothing to clean.
+    }
   }
 }

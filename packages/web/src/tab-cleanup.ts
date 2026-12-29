@@ -24,8 +24,8 @@ export const RULE_LABEL: Record<CleanupRule, string> = {
 };
 export const UNUSED_MS = { unused1h: 3_600_000, unused1d: 86_400_000, unused7d: 604_800_000 } as const;
 
-export type KeepReason = "active" | "pinned" | "loading" | "unknown" | "running" | "needs_input" | "unread" | "draft";
-const REASON_ORDER: KeepReason[] = ["pinned", "loading", "unknown", "running", "needs_input", "unread", "draft"]; // "active" never shown
+export type KeepReason = "active" | "loading" | "unknown" | "running" | "needs_input" | "unread" | "draft";
+const REASON_ORDER: KeepReason[] = ["loading", "unknown", "running", "needs_input", "unread", "draft"]; // "active" never shown
 const reasonWord = (r: KeepReason) => t(`app.cleanup.reason.${r}`);
 
 export type TabFacts = {
@@ -49,11 +49,10 @@ export type TabFacts = {
   lastUsed?: number;
 };
 /** `shown`: tabs on screen besides the active one (the other split, GH-356): kept like the active tab. */
-export type CleanupContext = { activeId?: string; shown?: ReadonlySet<string>; pinned: ReadonlySet<string>; listLoaded: boolean; now: number };
+export type CleanupContext = { activeId?: string; shown?: ReadonlySet<string>; listLoaded: boolean; now: number };
 
 export function keepReason(f: TabFacts, c: CleanupContext): KeepReason | undefined {
   if (f.id === c.activeId || c.shown?.has(f.id)) return "active";
-  if (c.pinned.has(f.id)) return "pinned";
   if (f.loading) return "loading";
   if (f.unknown) return "unknown";
   if (f.state === "running" || f.busy) return "running";
@@ -75,16 +74,16 @@ export function matchesRule(rule: CleanupRule, f: TabFacts, c: CleanupContext): 
   }
 }
 
-/** Tab ids to close in strip order: rule matches and no keep reason. `scope`: only these ids (Clean up group). */
-export function cleanupTargets(rule: CleanupRule, facts: TabFacts[], c: CleanupContext, scope?: ReadonlySet<string>): string[] {
-  return facts.filter((f) => (!scope || scope.has(f.id)) && matchesRule(rule, f, c) && !keepReason(f, c)).map((f) => f.id);
+/** Tab ids to close in strip order: rule matches and no keep reason. */
+export function cleanupTargets(rule: CleanupRule, facts: TabFacts[], c: CleanupContext): string[] {
+  return facts.filter((f) => matchesRule(rule, f, c) && !keepReason(f, c)).map((f) => f.id);
 }
 
 export type CleanupMenu = { items: { rule: CleanupRule; label: string; count: number }[]; kept: { count: number; text: string } };
-/** Counts per rule (all CLEANUP_RULES, also 0) and the kept line for `scope` (default all). kept = tabs in scope with a keep reason other than "active"; text "" when 0. */
-export function cleanupMenu(facts: TabFacts[], c: CleanupContext, scope?: ReadonlySet<string>): CleanupMenu {
-  const items = CLEANUP_RULES.map((rule) => ({ rule, label: RULE_LABEL[rule], count: cleanupTargets(rule, facts, c, scope).length }));
-  const reasons = facts.filter((f) => !scope || scope.has(f.id)).map((f) => keepReason(f, c));
+/** Counts per rule (all CLEANUP_RULES, also 0) and the kept line. kept = tabs with a keep reason other than "active"; text "" when 0. */
+export function cleanupMenu(facts: TabFacts[], c: CleanupContext): CleanupMenu {
+  const items = CLEANUP_RULES.map((rule) => ({ rule, label: RULE_LABEL[rule], count: cleanupTargets(rule, facts, c).length }));
+  const reasons = facts.map((f) => keepReason(f, c));
   const kept = reasons.filter((r): r is KeepReason => !!r && r !== "active");
   const words = REASON_ORDER.filter((r) => kept.includes(r)).map(reasonWord);
   return { items, kept: { count: kept.length, text: kept.length ? t("app.cleanup.kept", { count: kept.length, words: words.join("/") }) : "" } };

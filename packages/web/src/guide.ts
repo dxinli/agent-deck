@@ -1,5 +1,5 @@
 // Guided tour state: the first-use decision, the per-browser state and the pure rules the tour follows.
-// Per browser (localStorage), like tab grouping and keybindings; nothing reaches the daemon.
+// Per browser (localStorage), like keybindings and per-browser layout choices; nothing reaches the daemon.
 
 export type ChapterState = "pending" | "done" | "skipped" | "offered";
 export type ChapterId = "basics" | "session";

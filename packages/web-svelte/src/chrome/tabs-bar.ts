@@ -1,13 +1,9 @@
 // Pure constants and helpers of tabs-bar.tsx for the Svelte port (React keeps its own copies there).
 import { STATUS_LABEL, type TabInfo, type TabStatus } from "@web/tab-status.ts";
 
-export { CHIP_HOVER_DELAY_MS, CHIP_POPUP, STATUS_LABEL, TAB_DRAG_TYPE, draggedTab, setDraggedTab, status } from "@web/tab-status.ts";
+export { STATUS_LABEL, TAB_DRAG_TYPE, draggedTab, setDraggedTab, status } from "@web/tab-status.ts";
 export type { TabInfo, TabStatus } from "@web/tab-status.ts";
 export { ITEM, POPUP } from "@web/session-action.ts";
-
-/** No tab is pinned. */
-export const NO_PINS: ReadonlySet<string> = new Set();
-export const GROUP_DRAG_TYPE = "application/x-agent-deck-tab-group";
 
 export { ICON_BUTTON } from "@web/icon-button.ts";
 
@@ -20,7 +16,7 @@ export const GHOST = `h-7! cursor-pointer gap-1.5 rounded-md border-0 bg-transpa
 export const ROW = "min-h-7 cursor-pointer gap-2 rounded-sm py-1 pr-8 pl-3 font-normal pointer-coarse:min-h-11 data-[selected]:font-medium";
 
 /** The accessible name parts a Side badge replaces the icon for: the Side (the badge itself is no text for a tab's name). */
-export const sideNote = (t: TabInfo, side?: string) => (t.groupSides && !t.kind ? [side].filter(Boolean) : []);
+export const sideNote = (t: TabInfo, side?: string) => (t.multiSide && !t.kind ? [side].filter(Boolean) : []);
 
 /** The status text a menu row shows: none for a status its icon already shows (running: spinner, needs input: alert); a state note wins. */
 export const rowStatusText = (s: TabStatus, note: string) => note || (s === "running" || s === "needs_input" ? "" : STATUS_LABEL[s]);

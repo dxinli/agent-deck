@@ -20,7 +20,6 @@
   import { overridesOf } from "@web/project-settings.ts";
   import { loadGroup, storeGroup, takeLandOnGroup } from "@web/settings-group.ts";
   import type { AutoClose } from "@web/tab-cleanup.ts";
-  import type { TabGrouping } from "@web/tab-grouping.ts";
   import Banner from "@/components/app/config-dialog-banner.svelte";
   import ConfigDialog from "@/components/app/config-dialog.svelte";
   import Switch from "@/components/app/switch.svelte";
@@ -59,10 +58,6 @@
     changed?: number;
     request: <T>(msg: Request) => Promise<T>;
     onClose: () => void;
-    tabGrouping?: TabGrouping;
-    onTabGrouping?: (g: TabGrouping) => void;
-    tabCompact?: boolean;
-    onTabCompact?: (on: boolean) => void;
     tabAutoClose?: AutoClose;
     onTabAutoClose?: (v: AutoClose) => void;
     onShortcuts?: () => void;
@@ -83,7 +78,7 @@
     /** Per-CLI capability tables (GH-54): gate the Claude-only sections by the default CLI; absent = all supported. */
     cliCapabilities?: Partial<Record<CliName, CliCapabilities>>;
   };
-  let { open, changed = 0, request, onClose, tabGrouping, onTabGrouping, tabCompact = false, onTabCompact, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onCodexLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
+  let { open, changed = 0, request, onClose, tabAutoClose = "off", onTabAutoClose, onShortcuts, onAddons, onLogin, onCodexLogin, onRestartGuide, onProjectSettings, push, sides, update, onCheckUpdate, project, cliCapabilities }: Props = $props();
 
   let settings = $state.raw<Settings>();
   let error = $state<string>();
@@ -393,7 +388,7 @@
         <RecommendationsSection />
       {:else if selected.id === "layout"}
         <SidebarSection />
-        {#if onTabGrouping}<TabsSection grouping={tabGrouping ?? "project"} onGrouping={onTabGrouping} compact={tabCompact} onCompact={onTabCompact} autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />{/if}
+        <TabsSection autoClose={tabAutoClose} onAutoClose={onTabAutoClose} />
         <ChangesSection />
       {:else if selected.id === "sessions"}
         {@render loading()}

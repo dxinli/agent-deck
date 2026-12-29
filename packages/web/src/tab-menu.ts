@@ -2,13 +2,13 @@
 import { t } from "./i18n.ts";
 import type { ExternalEntry, ExternalId } from "./open-external-menu.ts";
 
-export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "pin" | "unpin" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "moveToFiles" | "moveToArtifacts" | "copyPath" | "copyRel" | "revealInFiles" | ExternalId;
+export type TabCommand = "closeOthers" | "closeRight" | "closeAll" | "reopen" | "copyCwd" | "reveal" | "splitRight" | "splitDown" | "moveSide" | "moveBottom" | "goToSession" | "moveToFiles" | "moveToArtifacts" | "copyPath" | "copyRel" | "revealInFiles" | ExternalId;
 export type TabMenuEntry = { id: "moveLeft" | "moveRight" | "close" | "splitNote" | TabCommand; label: string; title?: string; disabled?: boolean; testId: string };
 
 const entry = (id: TabMenuEntry["id"], label: string, disabled = false, title?: string): TabMenuEntry => ({ id, label, disabled, testId: `tab-menu-${id}`, ...(title && { title }) });
 
-/** Sections of the tab context menu, a separator between sections: move, close, pin, copy and reveal, then split. The New session tab (`session` false) has the first two only. */
-export function tabMenuSections(s: { session: boolean; /** Absent: pinning is not offered. */ pinned?: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): move to a dock, go to its session; no copy or reveal. */ pane?: { label: string; /** An item tab, no dock: a file (GH-399: Move to Files, copy paths, Reveal in Files) or an artifact (GH-400: none of those). */ item?: "file" | "artifact"; /** GH-1112: a file tab opened by path: no session to go to, no Files to move to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. */ split?: { can: boolean; /** Git graph: the reason line follows the disabled items. */ whole?: boolean }; /** GH-612: open-in-app section of a file tab (open-external-menu.ts). */ external?: ExternalEntry[] }): TabMenuEntry[][] {
+/** Sections of the tab context menu, a separator between sections: move, close, copy and reveal, then split. The New session tab (`session` false) has the first two only. */
+export function tabMenuSections(s: { session: boolean; first: boolean; last: boolean; canOthers: boolean; canRight: boolean; canAll: boolean; canReopen: boolean; hasCwd: boolean; /** GH-401: wide screens: a session tab can move to the side or bottom panel. */ dock?: boolean; /** A pane tab (GH-395): move to a dock, go to its session; no copy or reveal. */ pane?: { label: string; /** An item tab, no dock: a file (GH-399: Move to Files, copy paths, Reveal in Files) or an artifact (GH-400: none of those). */ item?: "file" | "artifact"; /** GH-1112: a file tab opened by path: no session to go to, no Files to move to. */ standalone?: boolean }; /** Split view (GH-356): absent on narrow screens, where there is no split. */ split?: { can: boolean; /** Git graph: the reason line follows the disabled items. */ whole?: boolean }; /** GH-612: open-in-app section of a file tab (open-external-menu.ts). */ external?: ExternalEntry[] }): TabMenuEntry[][] {
   const sections = [
     [entry("moveLeft", t("app.tabMenu.moveLeft"), s.first), entry("moveRight", t("app.tabMenu.moveRight"), s.last)],
     [entry("close", t("app.tabMenu.close")), entry("closeOthers", t("app.tabMenu.closeOthers"), !s.canOthers), entry("closeRight", t("app.tabMenu.closeRight"), !s.canRight), entry("closeAll", t("app.tabMenu.closeAll"), !s.canAll), entry("reopen", t("app.tabMenu.reopen"), !s.canReopen)],
@@ -16,7 +16,6 @@ export function tabMenuSections(s: { session: boolean; /** Absent: pinning is no
   if (!s.session) return sections;
   if (s.pane) {
     const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can), ...(s.split.whole ? [entry("splitNote", t("app.tabMenu.splitNote"), true)] : [])]] : [];
-    const pin = s.pinned === undefined ? [] : [[s.pinned ? entry("unpin", t("app.tabMenu.unpin")) : entry("pin", t("app.tabMenu.pin"))]];
     // A standalone page (ADR 0015) has no dock home; a standalone file only copies its path.
     const paneSection: TabMenuEntry[] =
       s.pane.item === "artifact"
@@ -30,12 +29,11 @@ export function tabMenuSections(s: { session: boolean; /** Absent: pinning is no
             : [entry("moveSide", t("app.tabMenu.movePaneSide", { pane: s.pane.label })), entry("moveBottom", t("app.tabMenu.movePaneBottom", { pane: s.pane.label }))];
     const external = s.pane.item === "file" && s.external?.length ? [s.external.map((x) => entry(x.id, x.label, x.disabled, x.title))] : [];
     const goToSession = s.pane.standalone ? [] : [[entry("goToSession", t("app.tabMenu.goToSession"))]];
-    return [...sections, ...pin, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession, ...split];
+    return [...sections, ...(paneSection.length ? [paneSection] : []), ...external, ...goToSession, ...split];
   }
-  const pin = s.pinned === undefined ? [] : [[s.pinned ? entry("unpin", t("app.tabMenu.unpin")) : entry("pin", t("app.tabMenu.pin"))]];
   const split = s.split ? [[entry("splitRight", t("app.tabMenu.splitRight"), !s.split.can), entry("splitDown", t("app.tabMenu.splitDown"), !s.split.can)]] : [];
   const dock = s.dock ? [[entry("moveSide", t("app.tabMenu.moveSide")), entry("moveBottom", t("app.tabMenu.moveBottom"))]] : [];
-  return [...sections, ...pin, ...dock, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
+  return [...sections, ...dock, [entry("copyCwd", t("app.tabMenu.copyCwd"), !s.hasCwd), entry("reveal", t("app.tabMenu.reveal"))], ...split];
 }
 
 /** The first item of the newest open menu that is not disabled. */

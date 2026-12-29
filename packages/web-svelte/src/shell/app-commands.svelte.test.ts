@@ -41,6 +41,15 @@ describe("commands", () => {
     expect(document.querySelector('[data-testid="palette"]')).not.toBeNull();
   });
 
+  it("the command palette has no tab grouping or pin commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const gone of ["tab.pin", "tab.closeGroup"]) expect(ids).not.toContain(gone);
+    expect(document.querySelector('[data-testid="palette"]')!.textContent).not.toContain("Pin tab");
+    expect(document.querySelector('[data-testid="palette"]')!.textContent).not.toContain("Close tab group");
+  });
+
   it("the quick open button opens quick open", async () => {
     document.querySelector<HTMLElement>('[data-testid="quick-open-button"]')!.click();
     await settle();

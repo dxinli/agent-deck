@@ -25,21 +25,15 @@ export type CommandContext = {
   cleanUp?: () => void;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
-  /** Closes the active tab's group (asks first for 2 or more tabs); none while the active tab is in no named group. */
-  closeGroup?: () => void;
   /** Close other tabs / tabs to the right / all tabs (GH-359) relative to the active tab; none while nothing would close. */
   closeOthers?: () => void;
   closeRight?: () => void;
   closeAll?: () => void;
   /** Shows the current session in the side or bottom panel (GH-401); absent on narrow screens and without a session. */
   dockSession?: (area: DockArea) => void;
-  /** Pins or unpins the active session tab (GH-359); none on the New session tab. */
-  togglePin?: () => void;
   /** Clean up tabs (GH-378): counts per rule for the whole strip; absent: no cleanup commands. */
   tabCleanup?: CleanupMenu;
   cleanUpTabs?: (rule: CleanupRule) => void;
-  /** The active tab is pinned: the command reads "Unpin tab". */
-  pinned?: boolean;
   /** Split view (GH-356): each is absent while it does not apply (narrow screen, fewer than two sessions, no split). */
   splitRight?: () => void;
   splitDown?: () => void;
@@ -152,7 +146,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),
     c.tabs.length > 1 && cmd("tab.prev", t("app.cmd.tabPrev"), () => go(step(-1))),
     at >= 0 && cmd("tab.close", t("app.cmd.tabClose"), () => c.closeTab(c.activeId!)),
-    c.closeGroup && cmd("tab.closeGroup", t("app.cmd.tabCloseGroup"), c.closeGroup),
     c.closeOthers && cmd("tab.closeOthers", t("app.cmd.tabCloseOthers"), c.closeOthers),
     c.closeRight && cmd("tab.closeRight", t("app.cmd.tabCloseRight"), c.closeRight),
     c.closeAll && cmd("tab.closeAll", t("app.cmd.tabCloseAll"), c.closeAll),
@@ -165,7 +158,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         c.tabCleanup.items.map((i) => ({ id: `cleanup:${i.rule}`, groupId: "cleanup", group: c.tabCleanup!.kept.text || t("app.cmd.rules"), title: i.label, meta: t("app.cmd.tabCount", { count: i.count }), disabled: i.count === 0, run: () => c.cleanUpTabs!(i.rule) })),
       ),
     ...(c.tabCleanup && c.cleanUpTabs ? c.tabCleanup.items.map((i) => cmd(`tab.cleanup.${i.rule}`, i.label, () => c.cleanUpTabs!(i.rule), true)) : []),
-    c.togglePin && cmd("tab.pin", t(c.pinned ? "app.cmd.unpin" : "app.cmd.pin"), c.togglePin),
     c.dockSession && cmd("session.dock.side", t("app.cmd.sessionDockSide"), () => c.dockSession!("side")),
     c.dockSession && cmd("session.dock.bottom", t("app.cmd.sessionDockBottom"), () => c.dockSession!("bottom")),
     c.splitRight && cmd("split.right", t("app.cmd.splitRight"), c.splitRight),

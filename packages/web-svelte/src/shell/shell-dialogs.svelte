@@ -1,12 +1,11 @@
 <script lang="ts">
-  // The `dialogs` snippet (App.tsx 4213-4305): delete, Clean up, project settings, label, close group, then `shell-confirm-dialogs`.
+  // The `dialogs` snippet (App.tsx 4213-4305): delete, Clean up, project settings, label, then `shell-confirm-dialogs`.
   import { baseName } from "@web/paths.ts";
   import { projectLabel, saveLabel } from "@web/labels.ts";
   import { sideOfCwd } from "@web/project-settings.ts";
   import { summaryText } from "@web/cleanup.ts";
   import { projectName } from "@web/tabs.ts";
   import DeleteDialog from "@/components/app/session-actions-delete-dialog.svelte";
-  import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
   import LabelDialog from "@/chrome/label-dialog.svelte";
@@ -16,15 +15,9 @@
 
   const app = useApp();
   const act = app.actions;
-  const last = $derived(app.tabs.lastClosingGroup);
-  const dirty = $derived(app.tabs.dirtyFileCount(last.ids));
   const deletingRow = $derived(act.deleting ? app.conn.list.find((s) => s.id === act.deleting) : undefined);
   const deletingTitle = $derived(act.deleting && (deletingRow?.title ?? t("app.palette.untitled")));
   const ps = $derived(act.projectSettings);
-  const finalFocus = () =>
-    document.querySelector<HTMLElement>(`[data-group-chip="${CSS.escape(last.ids[0] ? app.tabs.groupOfTab(last.ids[0]) : "")}"]`) ??
-    document.querySelector<HTMLElement>('[data-testid="tab-strip"] [role="tab"][tabindex="0"]') ??
-    document.querySelector<HTMLElement>('[data-testid="tab-new"]');
 </script>
 
 <DeleteDialog title={deletingTitle} tui onConfirm={() => act.deleteSession(act.deleting!)} onCancel={() => (act.deleting = undefined)} />
@@ -72,19 +65,5 @@
   label={act.labeling ? projectLabel(act.labeling) : undefined}
   onSave={(l) => saveLabel(act.cleanupRequest, "projects", act.labeling!, l)}
   onClose={() => (act.labeling = undefined)}
-/>
-<ConfirmDialog
-  open={app.tabs.closingGroup !== undefined}
-  title={t("app.main.closeGroupTitle", { count: last.ids.length, name: last.name })}
-  description={`${t("app.main.closeGroupBody")}${dirty ? ` ${t("app.main.closeGroupDirty", { count: dirty })}` : ""}`}
-  confirm={t("app.main.closeGroup")}
-  onConfirm={() => {
-    const g = app.tabs.closingGroup!;
-    app.tabs.closingGroup = undefined;
-    app.tabs.closeGroup(g.ids, true);
-  }}
-  onCancel={() => (app.tabs.closingGroup = undefined)}
-  {finalFocus}
-  testId="close-group"
 />
 <ShellConfirmDialogs />

@@ -6,7 +6,6 @@ import type { createWorkspaceLayout, WorkspaceState } from "@web/workspace-layou
 import type { SessionView } from "@web/store.ts";
 import type { SettingsView } from "@web/settings-projection.ts";
 import type { MergeContext } from "@web/sessions.ts";
-import type { TabGrouping } from "@web/tab-grouping.ts";
 import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cleanup.ts";
 import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
@@ -99,7 +98,7 @@ export interface ConnSlice {
 
 export interface WsSlice {
   readonly store: WorkspaceStore; readonly lay: WorkspaceState; readonly lg: boolean;
-  readonly tabs: string[]; readonly pinned: string[]; readonly pinnedSet: ReadonlySet<string>; readonly activeId: string | undefined;
+  readonly tabs: string[]; readonly activeId: string | undefined;
   readonly run: WorkspaceState["run"]; readonly split: Split | undefined; readonly docked: WorkspaceState["docked"]; readonly dockSel: WorkspaceState["dockSel"];
   readonly dockRun: WorkspaceState["dockRun"]; readonly tabKeys: Record<string, string>; readonly heirOf: Record<string, string>; readonly closedTabs: WorkspaceState["closed"];
   readonly strip: string[]; readonly openTabIds: ReadonlySet<string>;
@@ -128,18 +127,16 @@ export interface SendSlice {
 }
 
 export interface TabsSlice {
-  grouping: TabGrouping; compact: boolean; autoClose: AutoClose;
+  autoClose: AutoClose;
   readonly mergeOn: boolean; readonly tabMerge: MergeContext | undefined; readonly keysFinal: boolean;
   readonly seen: Record<string, Seen>; readonly unread: ReadonlySet<string>; readonly used: Record<string, number>;
   revealSeq: number;
-  groupOfTab(id: string): string; tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
+  tabInfo(id: string): TabInfo; paneTitle(ref: string): string; tabLabel(id: string): string;
   closeFromList(id: string): void; closeGroup(ids: string[], asked?: boolean): { id: string; at: number }[];
   closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void): void;
-  requestCloseGroup(key: string, ids: string[]): void;
-  closingGroup: { ids: string[]; name: string } | undefined; readonly lastClosingGroup: { ids: string[]; name: string };
   dirtyFileCount(ids: string[]): number; askDirtyFiles(ids: string[]): string[];
-  tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule, scope?: string[]): void; cleanupInfo(scope?: string[]): ReturnType<typeof cleanupMenu>;
-  tabCommand(id: string, c: TabCommand): void; togglePin(id: string): void; revealTab(id: string): void;
+  tabFacts(): TabFacts[]; cleanUp(rule: CleanupRule): void; cleanupInfo(): ReturnType<typeof cleanupMenu>;
+  tabCommand(id: string, c: TabCommand): void; revealTab(id: string): void;
   reopenClosed(): void; readonly reopen: ReturnType<typeof import("@web/workspace-layout.ts").reopenable>;
 }
 

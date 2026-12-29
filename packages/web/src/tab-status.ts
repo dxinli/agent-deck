@@ -1,7 +1,5 @@
-// Pure tab status, drag state and chip constants (no React); tabs-bar.tsx re-exports them.
+// Pure tab status and drag state (no React); tabs-bar.ts re-exports them.
 import type { CliName, SessionState } from "@agent-deck/protocol";
-import { cn } from "cn";
-import { POPUP } from "./session-action.ts";
 import { t as tt } from "./i18n.ts";
 import type { PaneKind } from "./pane-ref.ts";
 import { NEW_TAB } from "./tabs.ts";
@@ -9,12 +7,10 @@ import { NEW_TAB } from "./tabs.ts";
 export type TabInfo = {
   title: string;
   cwd?: string;
-  /** Group key (tab-grouping.ts tabGroup): "" = no group; falls back to `cwd` when unset. */
-  group?: string;
-  /** Chip text of the tab's group, its branch in worktree grouping, and the cwd whose avatar color the chip takes. */
-  groupLabel?: string; groupSub?: string; groupColor?: string;
-  /** The group is a merged project that spans several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
-  groupSides?: boolean;
+  /** Project name for the tooltip. */
+  project?: string;
+  /** The tab's project is merged across several Sides (GH-1051): its tabs show their Side badge in place of the icon. */
+  multiSide?: boolean;
   /** A terminal CLI outside agent-deck runs this TUI conversation: read-only, no lifecycle actions. */
   external?: true;
   /** The CLI that runs this session (data only; the tab marker derives its display label from it). */
@@ -54,7 +50,6 @@ export const STATUS_LABEL: Record<TabStatus, string> = {
   idle: "",
 };
 
-
 export const TAB_DRAG_TYPE = "application/x-agent-deck-tab";
 let dragged: string | undefined;
 /** Sets the dragged strip tab (undefined ends the drag). */
@@ -63,9 +58,3 @@ export const setDraggedTab = (id: string | undefined) => void (dragged = id);
 export const draggedTab = () => dragged;
 // A drop ends every drag; dragend does not fire on a source that was unmounted meanwhile.
 if (typeof window !== "undefined") window.addEventListener("drop", () => (dragged = undefined), true);
-
-// Hover time before a compact chip opens its menu: none. Base UI's `delay` on a menu trigger is a rest time (the pointer must stop moving that long), so any value above 0 shows up as waiting; with 0 the menu opens on mouseenter. Mouse only (touch opens by tap); a drag fires no mouseenter, and the drag start closes the menu.
-export const CHIP_HOVER_DELAY_MS = 0;
-// The menu popup without its opening fade and scale (POPUP animates in over 100 ms, which read as a delay on top of the hover); closing keeps the fade.
-export const CHIP_POPUP = cn(POPUP, "max-w-80 data-starting-style:scale-100 data-starting-style:opacity-100");
-
