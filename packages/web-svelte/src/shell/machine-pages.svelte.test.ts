@@ -58,6 +58,29 @@ const toolView = () => q('[data-testid="tool-view"]');
 const visibleSide = () => page.el.querySelector<HTMLElement>('[data-testid="tool-view-side"]:not(.hidden)');
 const visibleMachineFs = () => visibleSide()?.querySelector<HTMLElement>('[data-testid="machine-fs"]') ?? null;
 const sideSelect = () => q<HTMLSelectElement>('[data-testid="tool-view-side-select"]');
+const terminalToggle = () => q<HTMLButtonElement>('[data-testid="tool-view-terminal-toggle"]');
+const terminalDock = () => q<HTMLElement>('[data-testid="tool-view-terminal-dock"]');
+const visibleTerminalDock = () => {
+  const dock = terminalDock();
+  return dock && !dock.classList.contains("hidden") ? dock : null;
+};
+const visibleTerminalSide = () => page.el.querySelector<HTMLElement>('[data-testid="tool-view-terminal-side"]:not(.hidden)');
+const homeTerminal = () => terminalDock()?.querySelector<HTMLElement>('[data-testid="home-terminal"]') ?? null;
+const visibleHomeTerminal = () => (visibleTerminalDock() ? visibleTerminalSide()?.querySelector<HTMLElement>('[data-testid="home-terminal"]') ?? null : null);
+const terminalTabs = () => [...(visibleHomeTerminal()?.querySelectorAll<HTMLElement>('[data-testid="home-terminal-tab"]') ?? [])].map((t) => t.textContent);
+/** Fake HOME Terminal groups per Side: list returns them; create appends a new shell to that Side's group. */
+const terminalFixtures = (terminals: Record<string, { id: string; title: string }[]>) => {
+  let created = 0;
+  return {
+    "machine.terminal.list": (m: { side?: string }) => ({ terminals: (terminals[m.side ?? "local"] ?? []).map((t) => ({ ...t })) }),
+    "machine.terminal.create": (m: { side?: string }) => {
+      created += 1;
+      const terminal = { id: `${m.side ?? "local"}-new-${created}`, title: `Terminal ${created}` };
+      (terminals[m.side ?? "local"] ??= []).push(terminal);
+      return { terminal };
+    },
+  };
+};
 const click = async (el: Element) => {
   (el as HTMLElement).click();
   await settle();
@@ -192,6 +215,13 @@ describe("header and drawer entries", () => {
     await click(toolsButton());
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "Tool view opened").toBe("/tools");
+    // The reason stays inside the Terminal region: the dock opens and shows the existing unavailable state.
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-unavailable"]') ?? null).not.toBeNull(), { timeout: 3000 });
+    expect.soft(visibleHomeTerminal()?.querySelector('[data-testid="home-terminal-reason"]')?.textContent, "HOME Terminal reason shown in the dock").toBe(
+      en("app.homeTerminal.error.home_outside_roots"),
+    );
+    expect.soft(sent.some((m) => m.type === "machine.terminal.create"), "no shell created when HOME is unusable").toBe(false);
   });
 
   it("opens on the shown Session's Side by default (machineSide) and carries it in the query", async () => {
@@ -208,6 +238,11 @@ describe("header and drawer entries", () => {
     expect.soft(location.search, "Side from the shown Session").toBe(`?side=${encodeURIComponent(WSL)}`);
     expect.soft(sideSelect()?.value, "selector shows the Session Side").toBe(WSL);
     expect.soft(visibleMachineFs()?.dataset.side, "Filesystem on that Side").toBe(WSL);
+    // The Terminal dock follows the same page-level Side and default Side logic.
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.list", side: WSL })), { timeout: 3000 });
+    expect.soft(visibleTerminalSide()?.dataset.side, "Terminal on the Session Side").toBe(WSL);
+    expect.soft(sent.filter((m) => m.type.startsWith("machine.terminal.")).every((m) => m.side === WSL), "Terminal requests use the Session Side").toBe(true);
   });
 });
 
@@ -278,6 +313,179 @@ describe("unified Tool view page", () => {
     // No workspace tab was created or persisted.
     expect.soft(localStorage.getItem("agent-deck.standalone-active"), "no standalone-active key").toBeNull();
     expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no Filesystem tab persisted").not.toContain("filesystem");
+  });
+});
+
+describe("Terminal dock", () => {
+  it("is collapsed by default, titled Terminal, opens from the page header toggle and stays mounted and attached when collapsed", async () => {
+    await mount({
+      sides: [localSide()],
+      extra: terminalFixtures({ local: [{ id: "home-1", title: "HOME shell" }] }),
+    });
+    await click(toolsButton());
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    const toggle = terminalToggle()!;
+    expect.soft(toggle, "Terminal header toggle").not.toBeNull();
+    expect.soft(toggle.getAttribute("aria-label"), "Terminal toggle label").toBe("Terminal");
+    expect.soft(toggle.getAttribute("aria-expanded"), "Terminal dock collapsed by default").toBe("false");
+    expect.soft(terminalDock(), "Terminal dock not mounted before first open").toBeNull();
+    expect.soft(sent.some((m) => m.type.startsWith("machine.terminal.")), "no HOME Terminal requests while collapsed").toBe(false);
+
+    await click(toggle);
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal dock expanded by the toggle").toBe("true");
+    expect.soft(visibleHomeTerminal()!.querySelector('[data-testid="home-terminal-title"]')?.textContent, "dock title").toBe("Terminal");
+    expect.soft(q('[data-testid="home-terminal-side-select"]'), "no per-region Side selector").toBeNull();
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["HOME shell"]), { timeout: 3000 });
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "home-1" })), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type.startsWith("machine.terminal.")).every((m) => m.side === "local"), "HOME Terminal requests carry the page Side").toBe(true);
+    expect.soft(localStorage.getItem("agent-deck.toolTerminalOpen"), "open state remembered").toBe("1");
+
+    // Collapse: hidden but mounted and still attached (no detach, no re-create).
+    await click(terminalToggle()!);
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal dock collapsed again").toBe("false");
+    expect.soft(visibleTerminalDock(), "dock hidden").toBeNull();
+    expect.soft(terminalDock(), "dock stays mounted hidden").not.toBeNull();
+    expect.soft(homeTerminal(), "HOME Terminal panel stays mounted").not.toBeNull();
+    await settle();
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.detach"), "shell connection kept while collapsed").toEqual([]);
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.attach"), "still one attach").toHaveLength(1);
+    expect.soft(localStorage.getItem("agent-deck.toolTerminalOpen"), "collapsed state remembered").toBeNull();
+
+    // Re-expand: same attachment and shell, no extra create or attach.
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(visibleTerminalDock()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(terminalTabs(), "shell tab kept").toEqual(["HOME shell"]);
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.create"), "no extra shell").toHaveLength(0);
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.attach"), "no re-attach needed").toHaveLength(1);
+  });
+
+  it("remembers open state and height per browser, resizes like the workbench Bottom panel, and restores after leaving the Tool view", async () => {
+    localStorage.setItem("agent-deck.toolTerminalOpen", "1");
+    localStorage.setItem("agent-deck.toolTerminalHeight", "420");
+    localStorage.setItem("agent-deck.terminalHeight", "180");
+    await mount({ sides: [localSide()], extra: terminalFixtures({ local: [{ id: "home-1", title: "HOME shell" }] }) });
+    await click(toolsButton());
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    const dock = visibleTerminalDock()!;
+    const host = dock.parentElement!;
+    expect.soft(host.style.getPropertyValue("--terminal-h"), "remembered height applied").toBe("420px");
+    expect.soft(dock.className, "workbench bottom panel height classes").toContain("h-(--terminal-h)");
+    expect.soft(dock.className, "workbench bottom panel max height").toContain("max-h-[60vh]");
+    const resizer = q('[role="separator"][aria-orientation="horizontal"]')!;
+    expect.soft(resizer, "bottom panel resizer present").not.toBeNull();
+    expect.soft(resizer.getAttribute("aria-valuenow"), "resizer height").toBe("420");
+    resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    await settle();
+    expect.soft(localStorage.getItem("agent-deck.toolTerminalHeight"), "new height remembered").toBe("452");
+    expect.soft(q('[role="separator"][aria-orientation="horizontal"]')!.getAttribute("aria-valuenow"), "resizer updated").toBe("452");
+    expect.soft(localStorage.getItem("agent-deck.terminalOpen"), "workbench terminalOpen untouched").toBeNull();
+    expect.soft(localStorage.getItem("agent-deck.terminalHeight"), "workbench terminalHeight untouched").toBe("180");
+
+    // Leaving the Tool view unmounts the Terminal panel (detach only); returning restores the remembered layout.
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="titlebar"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(homeTerminal(), "Terminal unmounted on leaving the Tool view").toBeNull();
+    await vi.waitFor(() => expect(sent.filter((m) => m.type === "machine.terminal.detach").length).toBeGreaterThan(0), { timeout: 3000 });
+    expect.soft(sent.some((m) => m.type === "machine.terminal.close"), "shell never closed").toBe(false);
+
+    await click(toolsButton());
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "remembered open state restored").toBe("true");
+    expect.soft(visibleTerminalDock()!.parentElement!.style.getPropertyValue("--terminal-h"), "remembered height restored").toBe("452px");
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.create"), "existing shell reused").toHaveLength(0);
+  });
+
+  it("follows the page-level Side selector, shows only the current Side's Terminal and preserves each visited Side's shells", async () => {
+    const terminals: Record<string, { id: string; title: string }[]> = {
+      local: [{ id: "local-1", title: "Local shell" }],
+      [WSL]: [{ id: "wsl-1", title: "WSL shell" }],
+    };
+    await mount({
+      sides: [localSide(), side(WSL, "WSL: Ubuntu")],
+      extra: { "machine.info": (m: { side?: string }) => infoFor(m.side ?? "local"), ...terminalFixtures(terminals) },
+    });
+    const detaches = () => sent.filter((m) => m.type === "machine.terminal.detach");
+    await click(toolsButton());
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["Local shell"]), { timeout: 3000 });
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "local-1" })), { timeout: 3000 });
+
+    // Switch Side: only the current Side's Terminal is visible; the local panel stays mounted hidden and only detaches.
+    await chooseSide(WSL);
+    expect.soft(location.search, "URL Side updated").toBe(`?side=${encodeURIComponent(WSL)}`);
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["WSL shell"]), { timeout: 3000 });
+    expect.soft(page.el.querySelectorAll('[data-testid="tool-view-terminal-side"]:not(.hidden)'), "one visible Terminal Side").toHaveLength(1);
+    expect.soft(visibleTerminalSide()?.dataset.side, "current Terminal Side").toBe(WSL);
+    expect.soft(page.el.querySelector<HTMLElement>('[data-testid="tool-view-terminal-side"].hidden[data-side="local"]'), "local Terminal kept mounted hidden").not.toBeNull();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: WSL, terminalId: "wsl-1" })), { timeout: 3000 });
+    await vi.waitFor(() => expect(detaches()).toContainEqual(expect.objectContaining({ side: "local", terminalId: "local-1" })), { timeout: 3000 });
+    expect.soft(sent.some((m) => m.type === "machine.terminal.close"), "no shell closed").toBe(false);
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.create"), "no extra shell created on switch").toHaveLength(0);
+
+    // New shell on WSL, then switch back: both Sides keep their own tab lists.
+    await click(visibleHomeTerminal()!.querySelector('[data-testid="home-terminal-new"]')!);
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["WSL shell", "Terminal 1"]), { timeout: 3000 });
+    await chooseSide("local");
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["Local shell"]), { timeout: 3000 });
+    await vi.waitFor(() => expect(sent.filter((m) => m.type === "machine.terminal.attach" && m.side === "local")).toHaveLength(2), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.create"), "one shell created total").toHaveLength(1);
+    await chooseSide(WSL);
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["WSL shell", "Terminal 1"]), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type === "machine.terminal.create"), "still one shell created total").toHaveLength(1);
+  });
+
+  it("a legacy /tools/home-terminal?side= link redirects, expands the dock on that Side and consumes the trigger", async () => {
+    await mount({
+      sides: [localSide(), side(WSL, "WSL: Ubuntu")],
+      url: `/tools/home-terminal?side=${encodeURIComponent(WSL)}`,
+      extra: { "machine.info": (m: { side?: string }) => infoFor(m.side ?? "local"), ...terminalFixtures({ [WSL]: [{ id: "wsl-1", title: "WSL shell" }] }) },
+    });
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "Side query preserved").toBe(`?side=${encodeURIComponent(WSL)}`);
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal dock expanded").toBe("true");
+    expect.soft(visibleTerminalSide()?.dataset.side, "Terminal on the deep-linked Side").toBe(WSL);
+    expect.soft(toolView()?.dataset.triggerRegion, "terminal trigger consumed").toBeUndefined();
+    await vi.waitFor(() => expect(terminalTabs()).toEqual(["WSL shell"]), { timeout: 3000 });
+    expect.soft(sent.filter((m) => m.type.startsWith("machine.terminal.")).every((m) => m.side === WSL), "Terminal requests use the deep-linked Side").toBe(true);
+    expect.soft(sent.some((m) => m.type.startsWith("machine.terminal.") && m.side === "local"), "local Side Terminal never started").toBe(false);
+  });
+
+  it("on narrow screens opens Terminal as a full-screen panel from the header toggle and closing returns to Filesystem", async () => {
+    screen.width = 390;
+    await mount({
+      sides: [localSide()],
+      url: "/tools?side=local",
+      extra: terminalFixtures({ local: [{ id: "home-1", title: "HOME shell" }] }),
+    });
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(terminalToggle(), "header Terminal toggle on narrow").not.toBeNull();
+    expect.soft(terminalDock(), "Terminal not mounted while collapsed").toBeNull();
+    expect.soft(q('[data-testid="tool-view-filesystem"]')?.classList.contains("hidden"), "Filesystem shown on narrow").toBe(false);
+
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal panel expanded").toBe("true");
+    expect.soft(visibleTerminalDock()!.className, "full-screen panel fills the work area").toContain("flex-1");
+    expect.soft(q('[data-testid="tool-view-filesystem"]')?.classList.contains("hidden"), "Filesystem hidden behind the panel").toBe(true);
+    expect.soft(visibleTerminalSide()?.dataset.side, "current Side").toBe("local");
+
+    // Closing returns to Filesystem; the panel stays mounted hidden.
+    await click(terminalToggle()!);
+    await settle();
+    expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal panel closed").toBe("false");
+    expect.soft(q('[data-testid="tool-view-filesystem"]')?.classList.contains("hidden"), "Filesystem visible again").toBe(false);
+    expect.soft(visibleTerminalDock(), "Terminal hidden").toBeNull();
+    expect.soft(homeTerminal(), "Terminal kept mounted hidden").not.toBeNull();
+
+    // Escape also closes the full-screen panel, like the Pane sheet.
+    await click(terminalToggle()!);
+    await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect.soft(q('[data-testid="tool-view-filesystem"]')?.classList.contains("hidden"), "Escape returns to Filesystem").toBe(false);
   });
 });
 
