@@ -1,6 +1,6 @@
 // @module-tag user-visible
-// Whole-shell Tool view routing and lifecycle: pathname routes, workspace unmount/remount, TUI re-attach/replay,
-// history source / back / forward, direct URL fallback, PWA launch and legacy storage degradation.
+// Whole-shell Tool view routing and lifecycle: the unified `/tools` page, legacy redirects and region triggers,
+// workspace unmount/remount, TUI re-attach/replay, history source / back / forward, direct URL fallback, PWA launch and legacy storage degradation.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { clearDrafts } from "@web/drafts.ts";
@@ -21,7 +21,6 @@ rangeProto.getBoundingClientRect ??= () => new DOMRect();
 const ID = "11111111-2222-3333-4444-555555555555";
 const SNAP = Buffer.from("snapshot-line\r\n").toString("base64");
 const session = (): SessionListItem => ({ ...TEST_CLI_FIELDS, id: ID, cwd: "/p/demo", state: "idle", title: "Demo", lastActivity: 0, transcript: true, terminalId: `tui:${ID}` });
-const emptyDatabases = () => ({ machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } });
 
 let page: ReturnType<typeof renderApp>;
 const q = <T extends Element = HTMLElement>(sel: string) => page.el.querySelector<T>(sel);
@@ -31,6 +30,9 @@ const click = async (el: Element) => {
   (el as HTMLElement).click();
   await settle();
 };
+const toolView = () => q('[data-testid="tool-view"]');
+const triggerRegion = () => toolView()?.dataset.triggerRegion;
+const triggerProject = () => toolView()?.dataset.triggerProject;
 
 function seedReplies(extra: Record<string, unknown> = {}) {
   Object.assign(replies, {
@@ -42,7 +44,6 @@ function seedReplies(extra: Record<string, unknown> = {}) {
     "terminal.list": { terminals: [] },
     "tui.attach": { sessionId: ID, terminalId: `tui:${ID}`, scrollback: SNAP },
     "tui.transcript": { parts: [] },
-    "databases.list": emptyDatabases(),
     "machine.info": (m: { side?: string }) => ({ side: m.side ?? "local", platform: "linux", home: "/home/u", roots: ["/home/u"], wholeMachine: true, homeUsable: true, terminalUsable: true, syntheticRoots: false }),
     "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/home/u", entries: [] }),
     "machine.read": { content: "", mtime: 1, writable: true },
@@ -73,8 +74,8 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-describe("opening a Tool view from the workspace", () => {
-  it("renders Databases at /tools/databases, unmounts the workspace tree, keeps the session running and Back restores the Session with a re-attach and replay", async () => {
+describe("opening the unified Tool view from the workspace", () => {
+  it("opens /tools from the Tools entry, unmounts the workspace tree, keeps the session running and Back restores the Session with a re-attach and replay", async () => {
     seedReplies();
     await mountAt(`/#${ID}`);
     await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
@@ -82,13 +83,16 @@ describe("opening a Tool view from the workspace", () => {
     expect.soft(tabIds(page.el), "workspace Session tab").toEqual([ID]);
     const tabsBefore = localStorage.getItem("agent-deck.tabs") ?? "[]";
 
-    await click(doc('[data-testid="databases-toggle"]')!);
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
-    expect.soft(location.pathname, "Tool view pathname").toBe("/tools/databases");
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "Tool view pathname").toBe("/tools");
+    expect.soft(location.search, "Tool view Side query").toBe("?side=local");
     expect.soft(location.hash, "Tool view has no Session hash").toBe("");
-    expect.soft(q('[data-testid="tool-view"]')?.dataset.tool, "Tool view frame").toBe("databases");
-    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Databases");
+    expect.soft(toolView()?.dataset.tool, "Tool view frame").toBe("tools");
+    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Tools");
+    expect.soft(triggerRegion(), "no region trigger for a normal Tools open").toBeUndefined();
     expect.soft(q('[data-testid="tool-view-back"]'), "Back button present").not.toBeNull();
+    expect.soft(q('[data-testid="tool-view-close"]'), "Close button present").not.toBeNull();
     // The workspace tree is unmounted: no titlebar, tabs, sidebar, session area or terminal components.
     expect.soft(q('[data-testid="titlebar"]'), "titlebar unmounted").toBeNull();
     expect.soft(q('[data-testid="tab-strip"]'), "tab strip unmounted").toBeNull();
@@ -98,12 +102,10 @@ describe("opening a Tool view from the workspace", () => {
     expect.soft(q(`[data-session-id="${ID}"]`), "session row unmounted").toBeNull();
     // The tool page works on the same connection; no second App/connection is created.
     expect.soft(shellMockState.connects, "single App/connection").toBe(1);
-    expect.soft(sent, "databases.list requested on the same client").toContainEqual(expect.objectContaining({ type: "databases.list" }));
     // The session is only detached, never killed, and the Tool view is not persisted into workspace layout storage.
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "tui.detach", sessionId: ID })), { timeout: 3000 });
     expect.soft(sent.some((m) => /^(tui\.(kill|stop)|session\.(stop|delete))$/.test(m.type)), "session only detached, never killed").toBe(false);
     expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "layout storage unchanged").toBe(tabsBefore);
-    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no databases tab persisted").not.toContain("databases");
     expect.soft(localStorage.getItem("agent-deck.standalone-active"), "removed standalone-active key stays absent").toBeNull();
 
     // In-app Back returns to the source workspace URL including the Session hash and replays the terminal snapshot.
@@ -127,8 +129,8 @@ describe("opening a Tool view from the workspace", () => {
     seedReplies();
     await mountAt(`/#${ID}`);
     await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
-    await click(doc('[data-testid="databases-toggle"]')!);
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     await click(q('[data-testid="tool-view-close"]')!);
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
     await vi.waitFor(() => expect(q('[data-testid="session-area"]')).not.toBeNull(), { timeout: 3000 });
@@ -137,17 +139,19 @@ describe("opening a Tool view from the workspace", () => {
     expect.soft(tabIds(page.el), "Session tab kept").toEqual([ID]);
   });
 
-  it("PWA launch of a Tool view URL opens in the current window in place and Back returns to the launching Session", async () => {
+  it("PWA launch of a legacy Tool view URL opens the unified page in place, redirects to /tools and keeps the source Session for Back", async () => {
     seedReplies();
     await mountAt(`/#${ID}`);
     await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
     const launched = applyLaunch({ targetURL: `${location.origin}/tools/filesystem?side=local` }, location, "");
     expect.soft(launched, "launch applied in place").toBe(true);
     await settle();
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
-    expect.soft(location.pathname, "Tool view pathname").toBe("/tools/filesystem");
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonicalized Tool view pathname").toBe("/tools");
     expect.soft(location.search, "Tool view query").toBe("?side=local");
-    expect.soft(q('[data-testid="tool-view"]')?.dataset.tool, "Filesystem Tool view").toBe("filesystem");
+    expect.soft(toolView()?.dataset.tool, "unified Tool view").toBe("tools");
+    expect.soft(triggerRegion(), "Filesystem legacy trigger").toBe("filesystem");
+    expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region shown").not.toBeNull();
     expect.soft(q('[data-testid="session-area"]'), "workspace unmounted").toBeNull();
     expect.soft(shellMockState.connects, "no second App/connection").toBe(1);
 
@@ -158,21 +162,35 @@ describe("opening a Tool view from the workspace", () => {
     expect.soft(tabIds(page.el), "Session tab kept").toEqual([ID]);
     expect.soft(shellMockState.connects, "still one connection").toBe(1);
   });
+
+  it("PWA launch of the canonical /tools URL opens in the current window in place", async () => {
+    seedReplies();
+    await mountAt(`/#${ID}`);
+    await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
+    expect(applyLaunch({ targetURL: `${location.origin}/tools?path=${encodeURIComponent("/home/u/a.ts")}` }, location, "")).toBe(true);
+    await settle();
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical Tool view pathname").toBe("/tools");
+    expect.soft(new URLSearchParams(location.search).get("path"), "path query kept").toBe("/home/u/a.ts");
+    expect.soft(q('[data-testid="session-area"]'), "workspace unmounted").toBeNull();
+  });
 });
 
 describe("direct Tool view access", () => {
-  it("opens /tools/databases directly, survives a refresh, and falls back to the empty workspace without stored history", async () => {
+  it("opens /tools directly, survives a refresh, and falls back to the empty workspace without stored history", async () => {
     seedReplies();
-    await mountAt("/tools/databases");
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    await mountAt("/tools");
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "Tool view title").toBe("Tools");
     expect.soft(q('[data-testid="titlebar"]'), "no workspace titlebar").toBeNull();
-    expect.soft(sent, "databases.list requested").toContainEqual(expect.objectContaining({ type: "databases.list" }));
 
     // Refresh: a fresh App on the same URL still renders the Tool view.
     page.unmount();
     page = renderApp();
     await settle();
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
     expect.soft(q('[data-testid="titlebar"]'), "refresh keeps Tool view only").toBeNull();
     expect.soft(q('[data-testid="session-area"]'), "no session area").toBeNull();
 
@@ -191,16 +209,16 @@ describe("direct Tool view access", () => {
     seedReplies();
     await mountAt(`/#${ID}`);
     await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
-    await click(doc('[data-testid="databases-toggle"]')!);
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     // Simulate a later direct visit without a source history entry.
     page.unmount();
-    history.replaceState(null, "", "/tools/databases");
+    history.replaceState(null, "", "/tools");
     sent.length = 0;
     shellMockState.writes.length = 0;
     page = renderApp();
     await settle();
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
 
     await click(q('[data-testid="tool-view-close"]')!);
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
@@ -214,14 +232,11 @@ describe("direct Tool view access", () => {
     expect.soft(shellMockState.writes, "terminal snapshot replayed").toContain("snapshot-line\r\n");
   });
 
-  it.each([
-    ["databases", "/tools/databases", '[data-testid="databases"]'],
-    ["filesystem", "/tools/filesystem?side=local", '[data-testid="machine-fs"]'],
-  ] as const)("unauthorized direct %s Tool view shows the pairing form and returns to the Tool view once connected", async (_, url, panel) => {
+  it("unauthorized direct Tool view shows the pairing form and returns to the Tool view once connected", async () => {
     seedReplies();
-    await mountAt(url);
-    await vi.waitFor(() => expect(q(panel)).not.toBeNull(), { timeout: 3000 });
-    expect.soft(q('[data-testid="tool-view"]'), "Tool view rendered while connected").not.toBeNull();
+    await mountAt("/tools?side=local");
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(toolView(), "Tool view rendered while connected").not.toBeNull();
 
     setStatus("unauthorized");
     await settle(100);
@@ -232,10 +247,82 @@ describe("direct Tool view access", () => {
 
     setStatus("connected");
     await settle(100);
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
-    await vi.waitFor(() => expect(q(panel)).not.toBeNull(), { timeout: 3000 });
-    expect.soft(q('[data-testid="tool-view"]')?.dataset.tool, "Tool view returned").not.toBeNull();
-    expect.soft(location.pathname, "Tool view URL kept").toBe(url.split("?")[0]);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(toolView()?.dataset.tool, "Tool view returned").toBe("tools");
+    expect.soft(location.pathname, "Tool view URL kept").toBe("/tools");
+  });
+});
+
+describe("legacy Tool view paths redirect to /tools with region triggers", () => {
+  it.each([
+    ["/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts", "?side=local&path=%2Fhome%2Fu%2Fa.ts", "filesystem", undefined],
+    ["/tools/home-terminal?side=local", "?side=local", "terminal", undefined],
+    ["/tools/databases?project=%2Fp%2Fshop", "?project=%2Fp%2Fshop", "databases", "/p/shop"],
+  ] as const)("redirects %s to /tools (replace) and exposes the %s trigger", async (legacy, search, region, project) => {
+    seedReplies();
+    await mountAt(legacy);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "query preserved").toBe(search);
+    expect.soft(toolView()?.dataset.tool, "unified Tool view").toBe("tools");
+    expect.soft(triggerRegion(), "region trigger").toBe(region);
+    expect.soft(triggerProject(), "project target").toBe(project);
+    expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region always shown").not.toBeNull();
+    expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "page title").toBe("Tools");
+  });
+
+  it("legacy /tools/databases without a project still triggers the Databases region", async () => {
+    seedReplies();
+    await mountAt("/tools/databases?side=local");
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "Side preserved").toBe("?side=local");
+    expect.soft(triggerRegion(), "Databases trigger").toBe("databases");
+    expect.soft(triggerProject(), "no project target").toBeUndefined();
+  });
+
+  it("legacy /tools/filesystem redirects to /tools and locates the path in the Filesystem region", async () => {
+    const file = "/home/u/proj/a.ts";
+    seedReplies({
+      "machine.list": (m: { path?: string | null }) => {
+        const path = m.path ?? "/home/u";
+        return {
+          path,
+          entries:
+            path === "/home/u/proj"
+              ? [{ name: "a.ts", path: file, kind: "file", expandable: false }]
+              : path === "/home/u"
+                ? [{ name: "proj", path: "/home/u/proj", kind: "dir", expandable: true }]
+                : [],
+        };
+      },
+      "machine.read": { content: "legacy file\n", mtime: 1, writable: true },
+    });
+    await mountAt(`/tools/filesystem?side=local&path=${encodeURIComponent(file)}`);
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "query preserved").toBe(`?side=local&path=${encodeURIComponent(file)}`);
+    expect.soft(triggerRegion(), "Filesystem trigger").toBe("filesystem");
+    expect.soft(sent, "canonical path read").toContainEqual(expect.objectContaining({ type: "machine.read", side: "local", path: file }));
+    expect.soft(q('[data-testid="machine-fs"] .cm-content')?.textContent, "file content located").toContain("legacy file");
+  });
+
+  it("a redirected legacy URL still returns to the launching Session with Back", async () => {
+    seedReplies();
+    await mountAt(`/#${ID}`);
+    await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
+    applyLaunch({ targetURL: `${location.origin}/tools/home-terminal?side=local` }, location, "");
+    await settle();
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "Side preserved").toBe("?side=local");
+    expect.soft(triggerRegion(), "Terminal trigger").toBe("terminal");
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
+    await vi.waitFor(() => expect(location.hash).toBe(`#${ID}`), { timeout: 3000 });
+    expect.soft(toolView(), "Tool view closed").toBeNull();
+    expect.soft(tabIds(page.el), "Session tab kept").toEqual([ID]);
   });
 });
 
@@ -266,8 +353,8 @@ describe("browser Back and Forward", () => {
     seedReplies();
     await mountAt(`/#${ID}`);
     await vi.waitFor(() => expect(attachCount()).toBe(1), { timeout: 3000 });
-    await click(doc('[data-testid="databases-toggle"]')!);
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
+    await click(doc('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
 
     history.back();
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
@@ -278,12 +365,12 @@ describe("browser Back and Forward", () => {
     expect.soft(attachCount(), "Session re-attached after Back").toBeGreaterThan(1);
 
     history.forward();
-    await vi.waitFor(() => expect(location.pathname).toBe("/tools/databases"), { timeout: 3000 });
-    await vi.waitFor(() => expect(q('[data-testid="tool-view"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(location.pathname).toBe("/tools"), { timeout: 3000 });
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     expect.soft(q('[data-testid="titlebar"]'), "workspace unmounted on Forward").toBeNull();
     expect.soft(q('[data-testid="session-area"]'), "no session area on Forward").toBeNull();
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
-    expect.soft(q('[data-testid="databases"]'), "Databases page remounted").not.toBeNull();
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region remounted").not.toBeNull();
   });
 });
 
@@ -315,6 +402,6 @@ describe("legacy Tool view storage and hashes", () => {
     expect.soft(location.pathname, "fallback pathname").toBe("/");
     expect.soft(location.hash, "legacy hash cleared").toBe("");
     expect.soft(q('[data-testid="titlebar"]'), "workspace rendered").not.toBeNull();
-    expect.soft(q('[data-testid="empty-main"]'), "empty main shown").not.toBeNull();
+    expect.soft(q('[data-testid="empty-main"]'), "empty workspace fallback").not.toBeNull();
   });
 });

@@ -67,6 +67,15 @@ it("removed tab grouping and pin commands are not in the shortcut registry", () 
   expect(ids).not.toContain("tab.pin");
 });
 
+it("Tools is one bindable command (tools.open) with no default key, replacing the three old tool commands", () => {
+  const tools = SHORTCUTS.find((s) => s.id === "tools.open");
+  expect(tools?.title).toBe("Open tools");
+  expect(tools?.key).toBeUndefined();
+  expect(tools?.mac).toBeUndefined();
+  const ids = SHORTCUTS.map((s) => s.id);
+  for (const gone of ["filesystem.open", "homeTerminal.open", "databases.open"]) expect(ids).not.toContain(gone);
+});
+
 it("Go to notifications is Ctrl/Cmd+Alt+N: a modifier, not Escape, no clash (GH-158)", () => {
   const spec = KEYS["notifications.focus"]!;
   expect(spec).toBe("mod+alt+n");

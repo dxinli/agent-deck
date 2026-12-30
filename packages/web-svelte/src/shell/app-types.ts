@@ -28,7 +28,7 @@ import type { sideLookup } from "@web/side-info.ts";
 import type { CardItem } from "@/chrome/notifications.types.ts";
 import type { TabInfo } from "@/chrome/tabs-bar.ts";
 import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
-import type { ToolQuery, ToolView } from "@web/tool-routes.ts";
+import type { ToolOpen, ToolQuery, ToolTrigger, ToolView } from "@web/tool-routes.ts";
 import type { Readable } from "@web/open-path.ts";
 
 export type Client = ReturnType<typeof connect>;
@@ -192,19 +192,21 @@ export interface PanelsSlice {
 
 export interface RouteSlice {
   readonly tool: ToolView | undefined;
-  /** The Side and path query parameters of the current Tool view URL. */
+  /** The Side, path and project target query parameters of the current Tool view URL. */
   readonly query: ToolQuery;
-  open(tool: ToolView, path?: string): void;
-  replaceQuery(tool: ToolView, query?: Record<string, string | undefined>): void;
+  /** One-shot region trigger after a legacy redirect or deep link; region containers (#170/#171) read and clear it. */
+  readonly trigger: ToolTrigger | undefined;
+  open(next?: ToolOpen): void;
+  replaceQuery(next?: ToolQuery): void;
+  clearTrigger(): void;
   close(): void;
   rememberWorkspace(): void;
 }
 
 export interface PaneTabSlice {
   openByPath(path: string): Promise<void>;
-  openFilesystem(side: string): void; openHomeTerminal(side: string): void;
+  openTools(side?: string): void;
   openDatabases(projectCwd?: string): void;
-  readonly databasesTarget: { cwd: string; seq: number } | undefined;
   pathDialog: { value: string; error?: string } | undefined; outsideAsk: { path: string; done: (ok: boolean) => void } | undefined; readonly lastOutsideAsk: { path: string } | undefined;
   folderAsk: string | undefined; readonly lastFolderAsk: string | undefined; submitPath(): void; ensureFile(path: string): Promise<Readable>;
 }
