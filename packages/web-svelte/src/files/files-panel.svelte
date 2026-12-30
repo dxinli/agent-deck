@@ -202,6 +202,14 @@
   let drawerEl = $state<HTMLDivElement | null>(null);
   /** A breadcrumb folder opened the drawer: the tree reveals that folder, not the active file. */
   let folderReveal = false;
+  /** A folder reveal requested while the beside tree is off: runs once `showTree` turns it on. */
+  let pendingReveal: { path: string; isDir: boolean } | undefined;
+  $effect(() => {
+    if (!wide || !showTree || !pendingReveal) return;
+    const { path, isDir } = pendingReveal;
+    pendingReveal = undefined;
+    requestAnimationFrame(() => void tree?.reveal(path, true, isDir));
+  });
   // The first file to show (opened from anywhere) puts the drawer away: it is open on its own only while no file shows.
   $effect(() => {
     if (!empty) drawer = false;
@@ -221,8 +229,13 @@
     if (!wide) {
       folderReveal = true;
       drawer = true;
-    } else if (!showTree) onToggleTree();
-    requestAnimationFrame(() => void tree?.reveal(dir, true, isDir));
+      requestAnimationFrame(() => void tree?.reveal(dir, true, isDir));
+    } else if (!showTree) {
+      pendingReveal = { path: dir, isDir };
+      onToggleTree();
+    } else {
+      requestAnimationFrame(() => void tree?.reveal(dir, true, isDir));
+    }
   }
   // Reveal in Files (GH-399): the tree shows the file of a tab.
   // Keyed on the number alone: the same request handed in again as a new object does not reveal twice.
