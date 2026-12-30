@@ -140,6 +140,19 @@ it("lists the commits with their ref chips, selecting one shows its message, par
   expect(files[0]!.querySelector("[data-testid=change-stats]")!.textContent).toBe("+2-1");
 });
 
+it("the toolbar Refresh reloads git.log fresh and asks the repository list to reload", async () => {
+  const c = fake();
+  const onRefresh = vi.fn();
+  await mountPanel(c, { onRefresh });
+  expect(logs(c)).toHaveLength(1);
+  expect(logs(c)[0]).not.toHaveProperty("fresh");
+  await click(q("graph-refresh")!);
+  await settle();
+  expect(logs(c)).toHaveLength(2);
+  expect(logs(c)[1]).toMatchObject({ fresh: true });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
 it("a text filter asks git.log with the text and hides the graph column", async () => {
   const c = fake();
   await mountPanel(c);

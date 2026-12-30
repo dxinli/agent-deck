@@ -5,6 +5,7 @@
   // `repoName`: names the repository in remote result and running texts. `toolbar`: first in the filter row (the repository selector).
   // `repos`, `onShowRepo`: a submodule entry of a commit that the list holds offers "Show graph of <path>".
   import ArchiveIcon from "@lucide/svelte/icons/archive";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { GitCommit, GitCommitDetail, GitCommitResult, FsReadResult, GitFileChange, GitLogResult, GitRefsResult, GitRepo } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
@@ -18,7 +19,6 @@
   import { pathKey } from "@web/file-tree-model.ts";
   import { joinPath } from "@web/paths.ts";
   import { untrack, type Snippet } from "svelte";
-  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { Button } from "@/components/ui/button";
   import { graphFocus } from "@/lib/runes/graph-focus.svelte";
   import { remoteOp } from "@/lib/runes/git-remote-ops.svelte";
@@ -38,8 +38,8 @@
   import GitOpResult from "./git-op-result.svelte";
   import StashSection from "./git-stash.svelte";
 
-  type Props = { client: Client; cwd: string; hidden?: boolean; exact?: boolean; onRefresh?: () => void; refresh?: number; repoName?: string; toolbar?: Snippet; repos?: GitRepo[]; onShowRepo?: (rel: string) => void };
-  let { client, cwd, hidden = false, exact = false, onRefresh, refresh = 0, repoName, toolbar, repos, onShowRepo }: Props = $props();
+  type Props = { client: Client; cwd: string; hidden?: boolean; exact?: boolean; onRefresh?: () => void; repoName?: string; toolbar?: Snippet; repos?: GitRepo[]; onShowRepo?: (rel: string) => void };
+  let { client, cwd, hidden = false, exact = false, onRefresh, repoName, toolbar, repos, onShowRepo }: Props = $props();
 
   type Page = { commits: GitCommit[]; rows: GraphRow[]; state: GraphState };
   const NO_PAGE: Page = { commits: [], rows: [], state: emptyGraph() };
@@ -264,8 +264,6 @@
     reload += 1;
     onRefresh?.();
   };
-  // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
-  onRefreshSignal(() => refresh, () => reloadGraph());
 </script>
 
 <div class={cn("@container min-h-0 flex-1 flex-col", hidden ? "hidden" : "flex")} data-testid="graph-panel" data-part="graph-panel">
@@ -292,6 +290,9 @@
     </label>
     <input type="search" bind:value={author} placeholder={t("files.graph.author")} aria-label={t("files.graph.author")} class={cn(INPUT, "w-32 flex-none")} data-testid="graph-filter-author" />
     <FetchMenu {client} {cwd} {exact} {repoName} busy={!!op} {notGit} onRun={runRemote} {branches} {head} />
+    <Button size="icon-sm" variant="ghost" class="max-md:size-11" onclick={reloadGraph} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="graph-refresh">
+      <RefreshCwIcon />
+    </Button>
     <Button size="icon-sm" variant="ghost" class="max-md:size-11" aria-pressed={stashOpen} onclick={() => (stashOpen = !stashOpen)} title={t("files.graph.stashes")} aria-label={t("files.graph.stashes")} data-testid="graph-stashes">
       <ArchiveIcon />
     </Button>

@@ -4,6 +4,7 @@
   // A single full-width list; clicking a row opens the shared detail dialog (sandboxed HTML preview, edit + save for `.scratch`,
   // read-only for Session artifacts).
   import type { EditorView } from "@codemirror/view";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import type { ArtifactListResult, FsReadResult, FsWriteResult, HtmlPreviewResult, ScratchArtifact } from "@agent-deck/protocol";
   import { sessionArtifacts, type ArtifactRow } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
@@ -13,11 +14,11 @@
   import type { Client } from "@/files/files-panel.types.ts";
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
-  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
+  import { watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
-  let { client, cwd, view, visible = true, refresh = 0 }: { client: Client; cwd: string; view?: SessionView; visible?: boolean; refresh?: number } = $props();
+  let { client, cwd, view, visible = true }: { client: Client; cwd: string; view?: SessionView; visible?: boolean } = $props();
 
   type Selection = { kind: "scratch"; path: string } | { kind: "session"; partId: string };
 
@@ -240,12 +241,12 @@
     },
   );
 
-  // The unified refresh: re-lists and re-reads the open artifact, keeping a dirty edit draft.
-  onRefreshSignal(() => refresh, () => {
+  // The header Refresh: re-lists and re-reads the open artifact, keeping a dirty edit draft.
+  const refreshNow = () => {
     bump();
     const sel = selection;
     if (sel?.kind === "scratch") refreshScratch(sel.path);
-  });
+  };
 
   watch(
     () => [client, cwd],
@@ -262,6 +263,11 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="artifacts-panel">
+  <div class="flex shrink-0 items-center justify-end border-b px-2 py-1">
+    <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="artifacts-refresh">
+      <RefreshCwIcon />
+    </Button>
+  </div>
   <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.artifacts.title")}>
     <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
     {#if listError}

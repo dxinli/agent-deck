@@ -39,28 +39,11 @@ describe("DockHeader", () => {
     expect(fns.onSelect).toHaveBeenCalledWith("changes");
   });
 
-  it("shows the terminal text entry after the pane tabs when given, pressed while the terminal is in sight, and calls back", () => {
-    const onClick = vi.fn();
-    header("side", { panes: ["changes", "files", "graph", "artifacts"], active: "files", terminalEntry: { label: "terminal", pressed: false, command: "terminal.toggle", onClick } });
-    const entry = doc("terminal-tab");
-    expect(entry.textContent!.trim()).toBe("terminal");
-    expect(entry.getAttribute("aria-pressed")).toBe("false");
-    expect(entry.getAttribute("data-command")).toBe("terminal.toggle");
-    const tablist = document.querySelector('[role="tablist"]')!;
-    expect(entry.closest('[role="tablist"]')).toBeNull();
-    expect(tablist.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    entry.click();
-    expect(onClick).toHaveBeenCalledOnce();
-  });
-
-  it("the terminal text entry shows its pressed state", () => {
-    header("side", { terminalEntry: { label: "terminal", pressed: true, command: "terminal.toggle", onClick: vi.fn() } });
-    expect(doc("terminal-tab").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("has no terminal text entry by default", () => {
+  it("has no terminal text entry and no unified refresh button", () => {
     header("side");
     expect(doc("terminal-tab")).toBeNull();
+    expect(doc("dock-refresh-side")).toBeNull();
+    expect(doc("pane-tabs-refresh")).toBeNull();
   });
 
   it("has no pane-move / flip / reset menu, no draggable or drop-target pane tabs, and no pane context menu", async () => {

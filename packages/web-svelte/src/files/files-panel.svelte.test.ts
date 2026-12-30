@@ -29,6 +29,18 @@ it("watches the extra paths (the changes tab's files) with its editor tabs, on i
   expect(watches.at(-1)).toEqual({ type: "fs.watch", paths: ["/p/a.ts"] });
 });
 
+it("the header Refresh re-lists the file tree", async () => {
+  const request = vi.fn(async (m: { type: string }) => (m.type === "fs.list" ? { entries: [] } : {}));
+  const client = { request, onFsChanged: () => () => {} } as unknown as ReturnType<typeof connect>;
+  view = render(FilesPanel, { ...base, client });
+  await settle();
+  const lists = () => request.mock.calls.filter(([m]) => (m as { type: string }).type === "fs.list").length;
+  const before = lists();
+  document.querySelector<HTMLButtonElement>("[data-testid=files-refresh]")!.click();
+  await settle();
+  expect(lists()).toBeGreaterThan(before);
+});
+
 it("opening a binary, too large or not UTF-8 file gets a tab that shows its state, no raw error", async () => {
   const states: Record<string, [string, number]> = { "/p/a.bin": ["binary", 2048], "/p/big.log": ["too_large", 5 * 1024 ** 2], "/p/u16.txt": ["not_utf8", 10] };
   const request = vi.fn(async (m: { type: string; path?: string }) => {

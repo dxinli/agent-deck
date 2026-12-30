@@ -3,7 +3,6 @@
   // filtered by availability and addon phone rules); the body reuses the same pane hosts as the fixed desktop panels.
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import XIcon from "@lucide/svelte/icons/x";
-  import type { RefreshBlock } from "@web/layout.ts";
   import PaneSlot from "@/chrome/dock-area-pane-slot.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -15,7 +14,6 @@
   const sheetShown = $derived(pn.sheetShown);
   const panes = $derived(pn.sheetPanes);
   const sheetPane = $derived(pn.sheetPane);
-  const refreshBlock = $derived<RefreshBlock | undefined>(pn.refreshBlock(sheetPane));
 
   let el = $state<HTMLElement | null>(null);
   let focused = false;
@@ -59,15 +57,7 @@
       <IconButton label={t("app.main.backToSession")} onClick={() => pn.closeSheet()} testId="pane-sheet-back">
         <ArrowLeftIcon />
       </IconButton>
-      <PaneTabs
-        {panes}
-        value={sheetPane}
-        onChange={(p) => pn.selectPane(p)}
-        changes={pn.changeCount}
-        refreshDisabled={!!refreshBlock}
-        refreshReason={refreshBlock}
-        onRefresh={() => pn.refresh(sheetPane)}
-      />
+      <PaneTabs {panes} value={sheetPane} onChange={(p) => pn.selectPane(p)} changes={pn.changeCount} />
       <IconButton label={t("app.main.closePanes")} onClick={() => pn.closeSheet()} testId="pane-sheet-close">
         <XIcon />
       </IconButton>

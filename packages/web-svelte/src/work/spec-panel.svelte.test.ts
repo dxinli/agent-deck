@@ -103,15 +103,15 @@ const all = <T extends HTMLElement = HTMLElement>(id: string) => [...document.qu
 const dialog = () => q("work-detail-dialog")!;
 const previewText = () => q("spec-preview")!.textContent!;
 
-async function mount(client: Client, visible = true, refresh = 0) {
+async function mount(client: Client, visible = true) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (r = refresh) => act(() => root.render(SpecPanel, { client, cwd: "/p", visible, refresh: r }));
+  const render = () => act(() => root.render(SpecPanel, { client, cwd: "/p", visible }));
   await render();
   return {
-    refresh: async (n = 1) => {
-      await render(n);
+    refresh: async () => {
+      q<HTMLButtonElement>("spec-refresh")!.click();
       await settle();
     },
   };
@@ -124,7 +124,8 @@ it("is a single full-width list without a title row or detail pane", async () =>
   expect(all("spec-row").map((row) => row.dataset.specPath)).toEqual(scratchSpecs.map((s) => s.path));
   expect(q("spec-panel")!.querySelector("nav")!.className).not.toContain("w-44");
   expect(q("spec-panel")!.querySelector("[data-testid=spec-detail]")).toBeNull();
-  expect(q("spec-panel")!.querySelector("button[aria-label=Refresh]")).toBeNull();
+  expect(q("spec-panel")!.querySelector("button[aria-label=Refresh]")).not.toBeNull();
+  expect(q("spec-refresh")).not.toBeNull();
   expect(c.calls.some((m) => m.type === "spec.read")).toBe(false);
   // The tracker status line stays (ADR-0016 requires showing the fallback reason).
   expect(q("spec-tracker")!.textContent).toContain("GitHub: acme/widgets");
@@ -555,7 +556,7 @@ it("asks nothing while hidden", async () => {
   expect(c.calls).toEqual([]);
 });
 
-it("the unified refresh signal re-lists and re-reads the open detail, keeping a dirty draft", async () => {
+it("the header Refresh re-lists and re-reads the open detail, keeping a dirty draft", async () => {
   const c = fake();
   const m = await mount(c.client);
   all("spec-row")[0]!.click();
@@ -584,7 +585,7 @@ it("the unified refresh signal re-lists and re-reads the open detail, keeping a 
   expect(previewText()).toContain("EXTERNAL");
 });
 
-it("the unified refresh signal updates a clean open spec from disk", { tags: ["regression"] }, async () => {
+it("the header Refresh updates a clean open spec from disk", { tags: ["regression"] }, async () => {
   const c = fake();
   const m = await mount(c.client);
   all("spec-row")[0]!.click();

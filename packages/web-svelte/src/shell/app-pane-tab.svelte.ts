@@ -2,6 +2,7 @@
 // Session files live in the Files pane and machine files edit in the Filesystem region of the Tool view.
 import { LOCAL_SIDE, type FsOutsideResult } from "@agent-deck/protocol";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
+import { projectOf } from "@web/sessions.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PaneTabSlice } from "./app-types.ts";
@@ -70,8 +71,19 @@ export function createPaneTab(app: App): PaneTabSlice {
    * view starts on (e.g. the shown Session's Side), not part of the entry concept; omitting it uses the route fallback.
    */
   const openTools = (side?: string) => app.route.open(side ? { side } : {});
-  /** Databases deep link (sidebar button / Project menu): open `/tools` and trigger the Databases region, locating `projectCwd` when given. */
-  const openDatabases = (projectCwd?: string) => app.route.open(projectCwd ? { region: "databases", project: projectCwd } : { region: "databases" });
+  /** Project menu Databases jump: open the workbench Project Databases pane for the Project (switching to its Session or a new-session draft when needed), never `/tools`. */
+  const openDatabases = (projectCwd?: string) => {
+    const target = projectCwd ? projectOf(projectCwd, app.conn.worktrees) : undefined;
+    if (target) {
+      const current = app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined;
+      if (current !== target) {
+        const session = app.conn.list.find((s) => projectOf(s.cwd, app.conn.worktrees) === target);
+        if (session) app.ws.open(session.id);
+        else app.send.newSession(target);
+      }
+    }
+    if (target || app.panels.projectCwd) app.panels.reveal("databases");
+  };
   return {
     openByPath,
     openTools,

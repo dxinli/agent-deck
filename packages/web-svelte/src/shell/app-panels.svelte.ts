@@ -8,7 +8,7 @@ import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
 import { FILE_TREE_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, loadSidePanelOpen, saveFlag, saveSidePanelOpen } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
-import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, isRefreshablePane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
+import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
 import { defaultRepo } from "@web/repos.ts";
@@ -144,7 +144,7 @@ export function createPanels(app: App): PanelsSlice {
     },
   );
 
-  const draftHost = $derived(lgOf() && app.send.draftShown && !!app.send.draftProject);
+  const draftHost = $derived(app.send.draftShown && !!app.send.draftProject);
   const target = stable<PanelTarget | undefined>(() => {
     const h = app.ws.hosted;
     return h ? { key: h.id, cwd: h.cwd, sessionId: h.id } : draftHost ? { key: NEW_TAB, cwd: app.send.draftProject! } : undefined;
@@ -159,6 +159,8 @@ export function createPanels(app: App): PanelsSlice {
     return isSession(id) ? id : last && app.ws.sessionOf(last) ? last : undefined;
   });
   const panelCwd = $derived(panelTarget?.cwd);
+  /** The Project of the shown Session or new-session draft (a worktree path maps to its main Project): Project Databases shows only its sources. */
+  const currentProject = $derived(app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined);
   const changedPaths: string[] = [];
   let listedChanges = $state.raw<PanelsSlice["listedChanges"]>();
   const changeCount = $derived(listedChanges && listedChanges.id === panelTarget?.key ? listedChanges.n : 0);
@@ -183,16 +185,6 @@ export function createPanels(app: App): PanelsSlice {
     () => void (panelCwd && reposNow !== undefined && reposNow !== null && (gitChecked = panelCwd)),
   );
   const reloadRepos = () => void reposFresh++;
-  // The unified refresh entry: a counter per pane; the panel reads its own (a prop) and re-reads like its old button.
-  let refreshCounts = $state.raw<Partial<Record<PaneId, number>>>({});
-  const refresh = (p: PaneId) => void (refreshCounts = { ...refreshCounts, [p]: (refreshCounts[p] ?? 0) + 1 });
-  const refreshSeq = (p: PaneId) => refreshCounts[p] ?? 0;
-  const refreshBlock = (p: PaneId | undefined): RefreshBlock | undefined => {
-    if (p === undefined) return "none";
-    if (p === "terminal") return "terminal";
-    if (isAddonPane(p)) return "addon";
-    return isRefreshablePane(p) ? undefined : "none";
-  };
   const fallback = $derived(reposNow === null);
   watch(
     () => [panelCwd, app.conn.status, knownGit, fallback],
@@ -211,7 +203,7 @@ export function createPanels(app: App): PanelsSlice {
   );
   let graphCwd = $state<string>();
 
-  const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p !== "graph" || isGit);
+  const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p === "graph" ? isGit : p === "databases" ? !!currentProject : true);
   const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter(available);
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
   const sheetPanes = $derived<PaneId[]>([...PANE_IDS, ...addonPanes].filter(available));
@@ -255,6 +247,22 @@ export function createPanels(app: App): PanelsSlice {
   function selectPane(p: PanelPane) {
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
+  }
+  /** The side header's Database toggle: opens/switches to Project Databases, or collapses the bottom panel when it is already in sight (narrow: the Pane sheet). */
+  function toggleDatabases() {
+    if (!available("databases")) return;
+    if (!lgOf()) {
+      if (sheetShown && sheetPane === "databases") return closeSheet();
+      selectPane("databases");
+      openSheet();
+      return;
+    }
+    if (inSight("databases")) {
+      bottomOpen = false;
+      app.ws.focusShownPrompt();
+      return;
+    }
+    reveal("databases");
   }
   const showSession = () => {
     bottomMax = false;
@@ -438,6 +446,9 @@ export function createPanels(app: App): PanelsSlice {
     get panelCwd() {
       return panelCwd;
     },
+    get projectCwd() {
+      return currentProject;
+    },
     get changedPaths() {
       return changedPaths;
     },
@@ -466,9 +477,6 @@ export function createPanels(app: App): PanelsSlice {
       return gitChecked;
     },
     reloadRepos,
-    refresh,
-    refreshSeq,
-    refreshBlock,
     get graphCwd() {
       return graphCwd;
     },
@@ -486,6 +494,7 @@ export function createPanels(app: App): PanelsSlice {
     },
     shows,
     inSight,
+    toggleDatabases,
     openArea,
     showSession,
     editors,

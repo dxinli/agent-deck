@@ -3,7 +3,8 @@
   // skills own spec, ticket and artifact content (docs/adr/0016-skills-own-spec-tickets-artifacts.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, edit + save for `.scratch`).
   import type { EditorView } from "@codemirror/view";
-  import type { FsWriteResult, SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+import type { FsWriteResult, SpecListResult, SpecReadResult, SpecSummary, TrackerState } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
   import { inDir } from "@web/paths.ts";
   import { Button } from "@/components/ui/button";
@@ -11,11 +12,11 @@
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
+  import { watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { trackerText, workErrorText } from "./work-display.ts";
 
-  let { client, cwd, visible = true, refresh = 0 }: { client: Client; cwd: string; visible?: boolean; refresh?: number } = $props();
+  let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
   let specs = $state<SpecSummary[]>();
   let tracker = $state<TrackerState>();
@@ -228,12 +229,12 @@
     },
   );
 
-  // The unified refresh: re-lists and re-reads the open detail, keeping a dirty edit draft.
-  onRefreshSignal(() => refresh, () => {
+  // The header Refresh: re-lists and re-reads the open detail, keeping a dirty edit draft.
+  const refreshNow = () => {
     bump();
     const spec = activeSpec;
     if (spec) refreshDisk(spec);
-  });
+  };
 
   watch(
     () => [client, cwd],
@@ -250,6 +251,11 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="spec-panel">
+  <div class="flex shrink-0 items-center justify-end border-b px-2 py-1">
+    <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="spec-refresh">
+      <RefreshCwIcon />
+    </Button>
+  </div>
   {#if tracker}
     <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="spec-tracker">
       <span>{trackerText(tracker)}</span>
