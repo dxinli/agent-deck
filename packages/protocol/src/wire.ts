@@ -203,6 +203,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
+  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary and tracker state, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
+  | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -802,6 +804,25 @@ export type TicketUpdateAction =
 /** One local `.scratch` HTML page. The client previews it with `fs.htmlPreview`. */
 export type ScratchArtifact = { path: string; title: string; feature: string; mtime?: number };
 export type ArtifactListResult = { artifacts: ScratchArtifact[] };
+
+/** Status filter of the Work pane list: `open` hides closed items; `closed` and `all` fetch them. */
+export type WorkFilter = "open" | "closed" | "all";
+/** One Spec row of `work.list`, with its open/closed state. */
+export type WorkSpecSummary =
+  | { source: "scratch"; slug: string; title: string; path: string; mtime?: number; status: "open" | "closed" }
+  | { source: "github"; id: string; title: string; status: "open" | "closed" };
+/** One Ticket row of `work.list`, with its explicit parent Spec key (`github:<id>` or `scratch:<slug>`); absent when unlinked. */
+export type WorkTicketSummary = TicketSummary & { parentKey?: string };
+/** Reply to `work.list`: one aggregate, lightweight list (no bodies). */
+export type WorkListResult = {
+  specs: WorkSpecSummary[];
+  tickets: WorkTicketSummary[];
+  artifacts: ScratchArtifact[];
+  tracker: TrackerState;
+  source: TicketSource;
+  /** The GitHub tracker was unavailable and only local `.scratch` items were listed. */
+  fallback: boolean;
+};
 
 /**
  * `projects`: added project cwds (project.open, a created session, a deep link), newest activity first, plus display-only

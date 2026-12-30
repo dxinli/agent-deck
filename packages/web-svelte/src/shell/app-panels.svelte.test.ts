@@ -104,7 +104,7 @@ describe("fixed panels", () => {
     const area = page.el.querySelector<HTMLElement>('[data-testid="session-area"]')!;
     expect(area.compareDocumentPosition(sidePanel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "git", "plan", "tickets", "artifacts"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     expect(sidePanel().querySelector('[data-testid="pane-terminal"]')).toBeNull();
     // The side header right side holds only the Terminal and Database icon toggles with a thin divider.
     expect(sidePanel().querySelector('[data-testid="terminal-tab"]')).toBeNull();
@@ -125,12 +125,12 @@ describe("fixed panels", () => {
     await mount();
     await openSide();
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "git", "plan", "tickets", "artifacts"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     page.unmount();
     replies["git.repos"] = { repos: [] };
     await mount();
     await openSide();
-    expect([...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["files", "git", "plan", "tickets", "artifacts"]);
+    expect([...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["files", "git", "work"]);
   });
 
   it("honors an existing stored panel choice from the old toggle keys and migrates the old Side panel key", async () => {
@@ -325,7 +325,7 @@ describe("fixed panels", () => {
     await openSide();
     // Fixed ownership: files stays in the right side panel, terminal never becomes a side pane tab.
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "git", "plan", "tickets", "artifacts"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     expect(sidePanel().querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
@@ -416,6 +416,135 @@ describe("Project Databases bottom pane", () => {
     await vi.waitFor(() => expect(sheet().querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
     expect(sheet().querySelector('[data-testid="project-databases"]')).not.toBeNull();
     expect(sheet().textContent).not.toContain("Redis");
+  });
+});
+
+describe("Work pane", () => {
+  const workResult = (filter: string) => {
+    const openSpec = { source: "scratch" as const, slug: "login", title: "Login flow", path: "/p/demo/.scratch/login/spec.md", status: "open" as const };
+    const closedSpec = { source: "github" as const, id: "9", title: "Old spec", status: "closed" as const };
+    const ticket = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      title,
+      source: "scratch" as const,
+      status: "ready-for-agent",
+      labels: [],
+      blockers: [],
+      blocked: false,
+      claimed: false,
+      completed: false,
+      frontier: true,
+      feature: "login",
+      path: `/p/demo/.scratch/login/issues/${id.split("/")[1]}-x.md`,
+      ...extra,
+    });
+    const tickets = [
+      { ...ticket("login/01", "Add form"), parentKey: "scratch:login" },
+      { ...ticket("login/02", "Blocked work", { blockers: ["01"], blocked: true, frontier: false }), parentKey: "scratch:login" },
+      ticket("loose/01", "Loose ticket"),
+    ];
+    return {
+      specs: filter === "closed" ? [closedSpec] : [openSpec],
+      tickets: filter === "closed" ? [] : tickets,
+      artifacts: [{ path: "/p/demo/.scratch/login/report.html", title: "Login report", feature: "login" }],
+      tracker: { kind: "local" as const, available: true as const },
+      source: "scratch" as const,
+      fallback: false,
+    };
+  };
+  const workCalls = () => sent.filter((m) => m.type === "work.list");
+
+  it("replaces Spec/Tickets/Artifacts with one Work tab, shows the grouped list, remembers filter/view, refreshes fresh and does not refetch on tab switches", async () => {
+    page.unmount();
+    replies["work.list"] = (m: { filter?: string }) => workResult(m.filter ?? "open");
+    replies["spec.read"] = { source: "scratch", slug: "login", title: "Login flow", path: "/p/demo/.scratch/login/spec.md", markdown: "# Login flow\n", mtime: 10 };
+    replies["ticket.read"] = {};
+    replies["tickets.read"] = (m: { id: string }) => ({ ticket: { id: m.id, title: "Add form", source: "scratch", status: "ready-for-agent", labels: [], blockers: [], blocked: false, claimed: false, completed: false, frontier: true, feature: "login", path: "/p/demo/.scratch/login/issues/01-x.md", body: "# 01: Add form\n", acceptance: [] } });
+    replies["fs.read"] = { content: "# 01: Add form\n", mtime: 10 };
+    await mount();
+    await openSide();
+    expect(sidePanel().querySelector('[data-testid="pane-plan"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="pane-tickets"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="pane-artifacts"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="pane-work"]')).toBeTruthy();
+    // Work loads only when its pane is shown.
+    expect(workCalls()).toEqual([]);
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')).not.toBeNull(), { timeout: 5000 });
+    expect(workCalls()).toEqual([expect.objectContaining({ cwd: "/p/demo", filter: "open" })]);
+    expect(page.el.querySelector('[data-testid="work-panel"]')!.textContent).toContain("Login flow");
+    expect(page.el.querySelector('[data-testid="work-spec-progress"]')!.textContent).toBe("0/2");
+    expect(page.el.querySelector('[data-testid="work-unlinked-group"]')).not.toBeNull();
+    expect(page.el.querySelectorAll('[data-testid="ticket-row"]')).toHaveLength(2);
+
+    // Switching tabs does not re-request the list.
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')!.click();
+    await settle();
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
+    await settle();
+    expect(workCalls()).toHaveLength(1);
+
+    // Status filter requests the server-side closed result and is remembered per browser.
+    page.el.querySelector<HTMLElement>('[data-testid="work-filter-closed"]')!.click();
+    await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "closed")).toBe(true));
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')!.textContent).toContain("Old spec"));
+    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
+
+    // Artifacts is the second Work view and is remembered too.
+    page.el.querySelector<HTMLElement>('[data-testid="work-view-artifacts"]')!.click();
+    await settle();
+    expect(page.el.querySelector('[data-testid="scratch-artifact-row"]')!.textContent).toContain("Login report");
+    expect(localStorage.getItem("agent-deck.workView")).toBe("artifacts");
+
+    // Work's own Refresh forces fresh and refreshes the open detail.
+    page.el.querySelector<HTMLElement>('[data-testid="work-view-specs"]')!.click();
+    await settle();
+    page.el.querySelector<HTMLElement>('[data-testid="work-filter-open"]')!.click();
+    await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "open")).toBe(true));
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')?.getAttribute("data-spec-key")).toBe("scratch:login"));
+    page.el.querySelector<HTMLElement>('[data-testid="work-refresh"]')!.click();
+    await vi.waitFor(() => expect(workCalls().some((m) => m.fresh === true)).toBe(true));
+
+    // Spec row opens the existing WorkDetailDialog.
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')).not.toBeNull());
+    page.el.querySelector<HTMLElement>('[data-testid="spec-row"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-detail-dialog"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="spec-preview"]')).not.toBeNull());
+    await settle();
+
+    // The remembered filter/view survive a reload.
+    await remount();
+    await openSide();
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-panel"]')).not.toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-open"]')!.getAttribute("aria-pressed")).toBe("true"));
+    expect(page.el.querySelector('[data-testid="work-view-specs"]')!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("palette has pane.work and none of the removed Spec/Tickets/Artifacts pane commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    expect(ids).toContain("pane.work");
+    for (const gone of ["pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    expect(text).not.toContain("Show spec");
+    expect(text).not.toContain("Show tickets");
+    expect(text).not.toContain("Show artifacts");
+  });
+
+  it("narrow Pane sheet lists Work and renders the Work pane inside the sheet", async () => {
+    page.unmount();
+    screen.width = 390;
+    replies["work.list"] = (m: { filter?: string }) => workResult(m.filter ?? "open");
+    await mount();
+    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    await settle();
+    const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
+    expect([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toContain("work");
+    sheet().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
+    await vi.waitFor(() => expect(sheet().querySelector('[data-testid="work-panel"]')).not.toBeNull(), { timeout: 5000 });
+    expect(sheet().querySelector('[data-testid="work-refresh"]')).not.toBeNull();
+    expect(workCalls()).toHaveLength(1);
   });
 });
 
@@ -530,7 +659,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(sheet(), "Panes opens the Pane sheet").not.toBeNull();
     expect.soft(sheet()?.tagName, "sheet is a labelled section").toBe("SECTION");
     expect.soft(sheet()?.getAttribute("aria-label"), "sheet label").toBe("Panes");
-    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["files", "git", "plan", "tickets", "artifacts", "terminal", "databases"]);
+    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["files", "git", "work", "terminal", "databases"]);
     expect.soft(q('[data-testid="pane-session"]'), "no session tab in the sheet").toBeNull();
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files is the default selected pane").toBe("true");
     await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull());
@@ -575,9 +704,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(sheetTabs(), "Git is always present; addon phone views shown above the phone breakpoint").toEqual([
       "files",
       "git",
-      "plan",
-      "tickets",
-      "artifacts",
+      "work",
       "terminal",
       "databases",
       "addon:example:stats",
@@ -590,7 +717,7 @@ describe("narrow Pane sheet", () => {
     resize(390);
     await settle();
     expect.soft(sheet(), "sheet stays open after narrowing").not.toBeNull();
-    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["files", "git", "plan", "tickets", "artifacts", "terminal", "databases", "addon:example:stats"]);
+    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["files", "git", "work", "terminal", "databases", "addon:example:stats"]);
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
 
     resize(800);

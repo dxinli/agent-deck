@@ -134,3 +134,13 @@ it("keyLabels of an unbound command is empty, not a crash", () => {
   expect(keyLabels("mod+b", false)).toEqual(["Ctrl", "B"]);
 });
 
+
+it("Work pane is a bindable command without a default key; old spec/tickets/artifacts commands are gone", () => {
+  const work = SHORTCUTS.find((s) => s.id === "pane.work");
+  expect(work).toMatchObject({ id: "pane.work", title: "Show work", group: "Panels" });
+  expect(work?.key).toBeUndefined();
+  expect(work?.mac).toBeUndefined();
+  expect("pane.work" in KEYS).toBe(false);
+  const ids = SHORTCUTS.map((s) => s.id);
+  for (const gone of ["pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
+});

@@ -1,0 +1,475 @@
+<script lang="ts">
+  // Work pane: Spec + Ticket grouped list (local `.scratch` by feature slug, GitHub by explicit parent relations)
+  // and Artifacts as a second view. Lists come from the aggregate `work.list` request with a short daemon cache and
+  // stale-while-revalidate; details open in the shared WorkDetailDialog.
+  import BanIcon from "@lucide/svelte/icons/ban";
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import type { ArtifactListResult, ScratchArtifact, WorkFilter, WorkListResult, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
+  import { sessionArtifacts } from "@web/artifacts.ts";
+  import type { RequestError } from "@web/client.ts";
+  import type { SessionView } from "@web/store.ts";
+  import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
+  import { Button } from "@/components/ui/button";
+  import type { Client } from "@/files/files-panel.types.ts";
+  import { t } from "@/lib/runes/i18n.svelte";
+  import { watch } from "@/shell/runes.svelte.ts";
+  import WorkArtifactDialog, { type ArtifactSelection } from "./work-artifact-dialog.svelte";
+  import WorkSpecDialog from "./work-spec-dialog.svelte";
+  import WorkTicketDialog from "./work-ticket-dialog.svelte";
+  import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
+  import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
+
+  let { client, cwd, view, visible = true }: { client: Client; cwd: string; view?: SessionView; visible?: boolean } = $props();
+
+  let filter = $state<WorkFilter>(loadWorkFilter());
+  let viewMode = $state<WorkView>(loadWorkView());
+  let result = $state.raw<WorkListResult>();
+  let artifacts = $state.raw<ScratchArtifact[]>();
+  let listError = $state("");
+  let loading = $state(false);
+  let detailSeq = $state(0);
+  let loadedKey: string | undefined;
+  let revalidatedKey: string | undefined;
+  let reqSeq = 0;
+  let artSeq = 0;
+
+  let expanded = $state<Record<string, boolean>>({});
+  let activeSpecKey = $state<string>();
+  let specOpener = $state<HTMLElement | null>(null);
+  let activeTicketId = $state<string>();
+  let ticketOpener = $state<HTMLElement | null>(null);
+  let activeSelection = $state<ArtifactSelection>();
+  let artifactOpener = $state<HTMLElement | null>(null);
+
+  const keyNow = () => (cwd ? `${cwd}\0${filter}` : undefined);
+  const activeSpec = $derived(result?.specs.find((s) => workSpecKey(s) === activeSpecKey));
+  const activeTicket = $derived(result?.tickets.find((x) => x.id === activeTicketId));
+  const scratchPath = (sel: ArtifactSelection | undefined) => (sel?.kind === "scratch" ? sel.path : undefined);
+  const activeArtifact = $derived((() => {
+    const path = scratchPath(activeSelection);
+    return path ? artifacts?.find((a) => a.path === path) : undefined;
+  })());
+  const grouped = $derived.by(() => {
+    const r = result;
+    const groups: { key: string; spec: WorkSpecSummary; tickets: WorkTicketSummary[] }[] = [];
+    const unlinked: WorkTicketSummary[] = [];
+    if (r) {
+      const byKey = new Map<string, { key: string; spec: WorkSpecSummary; tickets: WorkTicketSummary[] }>();
+      for (const spec of r.specs) {
+        const key = workSpecKey(spec);
+        const g = { key, spec, tickets: [] as WorkTicketSummary[] };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      for (const ticket of r.tickets) {
+        const g = ticket.parentKey ? byKey.get(ticket.parentKey) : undefined;
+        if (g) g.tickets.push(ticket);
+        else unlinked.push(ticket);
+      }
+    }
+    return { groups, unlinked };
+  });
+  const artifactGroups = $derived.by(() => {
+    const map = new Map<string, ScratchArtifact[]>();
+    for (const a of artifacts ?? []) {
+      const feature = a.feature || "";
+      const rows = map.get(feature);
+      if (rows) rows.push(a);
+      else map.set(feature, [a]);
+    }
+    return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
+  });
+  const sessionRows = $derived(view ? sessionArtifacts(view) : []);
+
+  const expandedOf = (key: string, openByDefault: boolean) => (key in expanded ? expanded[key]! : openByDefault);
+  function toggleGroup(key: string, openByDefault: boolean) {
+    expanded = { ...expanded, [key]: !expandedOf(key, openByDefault) };
+  }
+
+  function pruneDialogs(r: WorkListResult) {
+    if (activeSpecKey && !r.specs.some((s) => workSpecKey(s) === activeSpecKey)) activeSpecKey = undefined;
+    if (activeTicketId && !r.tickets.some((x) => x.id === activeTicketId)) activeTicketId = undefined;
+    const sel = activeSelection;
+    if (sel?.kind === "scratch" && !r.artifacts.some((a) => a.path === sel.path)) activeSelection = undefined;
+  }
+
+  function requestList(c: Client, cwdAt: string, filterAt: WorkFilter, key: string, fresh: boolean) {
+    const seq = ++reqSeq;
+    listError = "";
+    const cached = cacheGet(c, key);
+    if (!cached && (!result || loadedKey !== key)) loading = true;
+    c.request<WorkListResult>({ type: "work.list", cwd: cwdAt, filter: filterAt, ...(fresh ? { fresh: true } : {}) }).then(
+      (r) => {
+        cacheSet(c, key, r);
+        if (seq !== reqSeq) return;
+        if (keyNow() !== key) return;
+        result = r;
+        artifacts = r.artifacts;
+        loading = false;
+        listError = "";
+        revalidatedKey = key;
+        pruneDialogs(r);
+      },
+      (e: Error) => {
+        if (seq !== reqSeq) return;
+        if (keyNow() !== key) return;
+        loading = false;
+        listError = workErrorText(e as RequestError, "app.work.list.listFailed");
+      },
+    );
+  }
+
+  watch(
+    () => [client, cwd, visible, filter],
+    () => {
+      const c = client;
+      const cwdAt = cwd;
+      if (!cwdAt || !visible) return;
+      const key = `${cwdAt}\0${filter}`;
+      if (loadedKey !== key) {
+        const prevCwd = loadedKey?.split("\0")[0];
+        loadedKey = key;
+        revalidatedKey = undefined;
+        reqSeq += 1;
+        const cached = c ? cacheGet(c, key) : undefined;
+        if (cached) {
+          result = cached;
+          artifacts = cached.artifacts;
+          loading = false;
+        } else {
+          result = undefined;
+          artifacts = undefined;
+          loading = true;
+        }
+        listError = "";
+        if (prevCwd && prevCwd !== cwdAt) {
+          expanded = {};
+          activeSpecKey = undefined;
+          activeTicketId = undefined;
+          activeSelection = undefined;
+        }
+      }
+      if (revalidatedKey !== key && c) requestList(c, cwdAt, filter, key, false);
+    },
+  );
+
+  async function refreshArtifacts() {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt) return;
+    const seq = ++artSeq;
+    try {
+      const r = await c.request<ArtifactListResult>({ type: "artifact.list", cwd: cwdAt });
+      if (seq !== artSeq || cwd !== cwdAt) return;
+      artifacts = r.artifacts;
+      listError = "";
+      const key = `${cwdAt}\0${filter}`;
+      if (result) {
+        const merged = { ...result, artifacts: r.artifacts };
+        result = merged;
+        if (cacheGet(c, key)) cacheSet(c, key, merged);
+      }
+      const sel = activeSelection;
+      if (sel?.kind === "scratch" && !r.artifacts.some((a) => a.path === sel.path)) activeSelection = undefined;
+    } catch (e) {
+      if (seq !== artSeq || cwd !== cwdAt) return;
+      listError = workErrorText(e as RequestError, "app.work.list.listFailed");
+    }
+  }
+
+  const refreshNow = () => {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt) return;
+    detailSeq += 1;
+    if (viewMode === "artifacts") return void refreshArtifacts();
+    const key = `${cwdAt}\0${filter}`;
+    requestList(c, cwdAt, filter, key, true);
+  };
+
+  watch(
+    () => [client, cwd],
+    () => {
+      const c = client;
+      const cwdAt = cwd;
+      if (!c || !cwdAt) return;
+      return c.onFsChanged((m) => {
+        if (!isScratchPath(cwdAt, m.path)) return;
+        cacheDropCwd(c, cwdAt);
+        revalidatedKey = undefined;
+        if (activeSpec?.source === "scratch" && activeSpec.path === m.path) detailSeq += 1;
+        if (activeTicket?.source === "scratch" && activeTicket.path === m.path) detailSeq += 1;
+        const sel = activeSelection;
+        if (sel?.kind === "scratch" && sel.path === m.path) detailSeq += 1;
+        if (visible && cwd === cwdAt) {
+          const key = `${cwdAt}\0${filter}`;
+          if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
+        }
+      });
+    },
+  );
+
+  const setFilter = (f: WorkFilter) => {
+    if (filter === f) return;
+    filter = f;
+    saveWorkFilter(f);
+  };
+  const setView = (v: WorkView) => {
+    if (viewMode === v) return;
+    viewMode = v;
+    saveWorkView(v);
+  };
+  const openSpec = (key: string, el: HTMLElement | null) => {
+    activeSpecKey = key;
+    specOpener = el;
+  };
+  const openTicket = (id: string, el: HTMLElement | null) => {
+    activeTicketId = id;
+    ticketOpener = el;
+  };
+  const openArtifact = (selection: ArtifactSelection, el: HTMLElement | null) => {
+    activeSelection = selection;
+    artifactOpener = el;
+  };
+  const closeSpec = () => {
+    activeSpecKey = undefined;
+    specOpener = null;
+  };
+  const closeTicket = () => {
+    activeTicketId = undefined;
+    ticketOpener = null;
+  };
+  const closeArtifact = () => {
+    activeSelection = undefined;
+    artifactOpener = null;
+  };
+  // Called by a dialog after a write: the daemon cache is already invalidated; revalidate the list.
+  const listChanged = () => {
+    const c = client;
+    const cwdAt = cwd;
+    if (!c || !cwdAt) return;
+    const key = `${cwdAt}\0${filter}`;
+    cacheDropCwd(c, cwdAt);
+    revalidatedKey = undefined;
+    requestList(c, cwdAt, filter, key, false);
+  };
+</script>
+
+<div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="work-panel">
+  <div class="flex shrink-0 flex-col gap-1 border-b px-2 py-1" data-testid="work-header">
+    <div class="flex items-center gap-1">
+      <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("app.work.view.label")}>
+        {#each [
+          ["specs", t("app.work.view.specs")],
+          ["artifacts", t("app.work.view.artifacts")],
+        ] as const as [v, label] (v)}
+          <button
+            type="button"
+            aria-pressed={viewMode === v}
+            class={`h-6 rounded px-2 text-xs ${viewMode === v ? "bg-card shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+            onclick={() => setView(v)}
+            data-testid={`work-view-${v}`}
+          >{label}</button>
+        {/each}
+      </div>
+      <span class="flex-1"></span>
+      <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="work-refresh">
+        <RefreshCwIcon />
+      </Button>
+    </div>
+    {#if viewMode === "specs"}
+      <div class="flex items-center gap-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-filter">
+        {#each [
+          ["open", t("app.work.filter.open")],
+          ["closed", t("app.work.filter.closed")],
+          ["all", t("app.work.filter.all")],
+        ] as const as [f, label] (f)}
+          <button
+            type="button"
+            aria-pressed={filter === f}
+            class={`h-5 rounded px-1.5 text-[11px] ${filter === f ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50"}`}
+            onclick={() => setFilter(f)}
+            data-testid={`work-filter-${f}`}
+          >{label}</button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  {#if result?.tracker}
+    <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-muted-foreground text-xs" data-testid="work-tracker">
+      <span>{trackerText(result.tracker)}</span>
+      {#if result.fallback}<span role="status">{t("app.work.fallback")}</span>{/if}
+    </div>
+  {/if}
+  {#if listError}
+    <p role="alert" class="shrink-0 border-b px-3 py-1.5 text-destructive text-xs" data-testid="work-list-error">{listError}</p>
+  {/if}
+
+  {#if viewMode === "specs"}
+    <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.title")} data-testid="work-spec-list">
+      {#if !result}
+        {#if loading}
+          <p aria-live="polite" class="p-2 text-muted-foreground text-xs" data-testid="work-loading">{t("app.work.list.loading")}</p>
+        {/if}
+      {:else if result.specs.length === 0 && result.tickets.length === 0}
+        <p class="p-2 text-muted-foreground text-xs" data-testid="work-empty">{t("app.work.list.empty")}</p>
+      {:else}
+        {#each grouped.groups as g (g.key)}
+          {@const openDefault = g.spec.status === "open"}
+          {@const isOpen = expandedOf(g.key, openDefault)}
+          {@const done = g.tickets.filter((x) => x.completed).length}
+          <div data-testid="work-spec-group" data-spec-key={g.key} data-spec-status={g.spec.status}>
+            <div class="flex items-center">
+              <button
+                type="button"
+                class="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/50"
+                aria-expanded={isOpen}
+                aria-label={isOpen ? t("app.work.spec.collapse") : t("app.work.spec.expand")}
+                onclick={() => toggleGroup(g.key, openDefault)}
+                data-testid="work-spec-toggle"
+              >
+                {#if isOpen}<ChevronDownIcon class="size-3.5" />{:else}<ChevronRightIcon class="size-3.5" />{/if}
+              </button>
+              <button
+                type="button"
+                class={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-muted/50 ${activeSpecKey === g.key ? "bg-muted" : ""}`}
+                aria-pressed={activeSpecKey === g.key}
+                onclick={(e) => openSpec(g.key, e.currentTarget)}
+                data-testid="spec-row"
+                data-spec-key={g.key}
+                data-spec-source={g.spec.source}
+                data-spec-path={g.spec.source === "scratch" ? g.spec.path : undefined}
+                data-spec-id={g.spec.source === "github" ? g.spec.id : undefined}
+              >
+                <span
+                  class={`size-2 shrink-0 rounded-full ${g.spec.status === "open" ? "bg-primary" : "bg-muted-foreground/50"}`}
+                  role="img"
+                  aria-label={g.spec.status === "open" ? t("app.work.status.open") : t("app.work.status.closed")}
+                  data-testid="work-spec-status-dot"
+                  data-status={g.spec.status}
+                ></span>
+                <span class="min-w-0 flex-1 truncate text-sm">{g.spec.title}</span>
+                {#if g.tickets.length > 0}
+                  <span class="shrink-0 text-muted-foreground text-xs" data-testid="work-spec-progress">{done}/{g.tickets.length}</span>
+                {/if}
+              </button>
+            </div>
+            {#if isOpen}
+              {#each g.tickets as ticket (ticket.id)}
+                {@render ticketRow(ticket)}
+              {/each}
+            {/if}
+          </div>
+        {/each}
+
+        {#if grouped.unlinked.length > 0}
+          {@const unlinkedOpen = expandedOf("__unlinked__", false)}
+          <div data-testid="work-unlinked-group">
+            <div class="mt-1 flex items-center">
+              <button
+                type="button"
+                class="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/50"
+                aria-expanded={unlinkedOpen}
+                aria-label={unlinkedOpen ? t("app.work.spec.collapse") : t("app.work.spec.expand")}
+                onclick={() => toggleGroup("__unlinked__", false)}
+                data-testid="work-unlinked-toggle"
+              >
+                {#if unlinkedOpen}<ChevronDownIcon class="size-3.5" />{:else}<ChevronRightIcon class="size-3.5" />{/if}
+              </button>
+              <span class="flex-1 px-1 py-1 font-medium text-muted-foreground text-xs">{t("app.work.unlinked")}</span>
+              <span class="shrink-0 text-muted-foreground text-xs">{grouped.unlinked.length}</span>
+            </div>
+            {#if unlinkedOpen}
+              {#each grouped.unlinked as ticket (ticket.id)}
+                {@render ticketRow(ticket)}
+              {/each}
+            {/if}
+          </div>
+        {/if}
+      {/if}
+    </nav>
+  {:else}
+    <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.artifacts.title")} data-testid="work-artifact-list">
+      <span class="px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.project")}</span>
+      {#if !artifacts}
+        {#if loading}<p aria-live="polite" class="p-2 text-muted-foreground text-xs" data-testid="work-loading">{t("app.work.artifacts.loading")}</p>{/if}
+      {:else if artifacts.length === 0}
+        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.empty")}</p>
+      {:else}
+        {#each artifactGroups as group (group.feature)}
+          {#if group.feature}
+            <span class="px-3 pt-1 text-muted-foreground text-xs" data-testid="work-artifact-feature">{group.feature}</span>
+          {/if}
+          {#each group.rows as artifact (artifact.path)}
+            <button
+              type="button"
+              class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${scratchPath(activeSelection) === artifact.path ? "bg-muted" : "hover:bg-muted/50"}`}
+              aria-pressed={scratchPath(activeSelection) === artifact.path}
+              onclick={(e) => openArtifact({ kind: "scratch", path: artifact.path }, e.currentTarget)}
+              title={artifact.path}
+              data-testid="scratch-artifact-row"
+              data-artifact-path={artifact.path}
+            >
+              <span class="max-w-full truncate text-sm">{artifact.title}</span>
+              <span class="max-w-full truncate text-muted-foreground text-xs">{artifact.feature}</span>
+            </button>
+          {/each}
+        {/each}
+      {/if}
+      <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
+      {#if !view}
+        <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
+      {:else if sessionRows.length === 0}
+        <p class="p-2 text-muted-foreground text-xs">{t("files.artifacts.empty")}</p>
+      {:else}
+        {#each sessionRows as row (row.partId)}
+          <button
+            type="button"
+            class={`flex flex-col items-start gap-0.5 rounded px-2 py-1 text-left ${activeSelection?.kind === "session" && activeSelection.partId === row.partId ? "bg-muted" : "hover:bg-muted/50"}`}
+            aria-pressed={activeSelection?.kind === "session" && activeSelection.partId === row.partId}
+            onclick={(e) => openArtifact({ kind: "session", partId: row.partId }, e.currentTarget)}
+            data-testid="session-artifact-row"
+            data-artifact-part={row.partId}
+          >
+            <span class="max-w-full truncate text-sm">{row.title || t("files.artifacts.untitled")}</span>
+            {#if row.fileName}<span class="max-w-full truncate text-muted-foreground text-xs">{row.fileName}</span>{/if}
+          </button>
+        {/each}
+      {/if}
+    </nav>
+  {/if}
+
+  <WorkSpecDialog {client} {cwd} spec={activeSpec} opener={specOpener} refreshSeq={detailSeq} onClose={closeSpec} onChanged={listChanged} />
+  <WorkTicketDialog {client} {cwd} ticket={activeTicket} opener={ticketOpener} refreshSeq={detailSeq} onClose={closeTicket} onChanged={listChanged} />
+  <WorkArtifactDialog {client} {cwd} {view} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
+</div>
+
+{#snippet ticketRow(ticket: WorkTicketSummary)}
+  {@const badge = ticketBadge(ticket)}
+  {@const blockers = ticket.blockers.length > 0 ? ticket.blockers.join(", ") : "?"}
+  <button
+    type="button"
+    class={`flex w-full min-w-0 items-center gap-1.5 rounded py-1 pr-2 pl-7 text-left hover:bg-muted/50 ${activeTicketId === ticket.id ? "bg-muted" : ""}`}
+    aria-pressed={activeTicketId === ticket.id}
+    onclick={(e) => openTicket(ticket.id, e.currentTarget)}
+    data-testid="ticket-row"
+    data-ticket-id={ticket.id}
+    data-ticket-path={ticket.path}
+    data-ticket-source={ticket.source}
+  >
+    <span class="shrink-0 text-muted-foreground text-xs">{ticket.source === "github" ? `#${ticket.id}` : ticket.id}</span>
+    <span class="min-w-0 flex-1 truncate text-sm">{ticket.title}</span>
+    <span class="shrink-0 rounded bg-secondary px-1 text-[11px] text-muted-foreground" data-testid="work-ticket-status" data-status={badge.key}>{badge.label}</span>
+    {#if ticket.blockers.length > 0 || ticket.blocked}
+      <span
+        class="shrink-0 text-muted-foreground"
+        data-testid="work-ticket-blocker"
+        title={t("app.work.tickets.blockers", { ids: blockers })}
+        aria-label={t("app.work.tickets.blockers", { ids: blockers })}
+      ><BanIcon class="size-3" /></span>
+    {/if}
+  </button>
+{/snippet}

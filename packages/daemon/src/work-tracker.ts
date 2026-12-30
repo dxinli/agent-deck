@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
+import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState, WorkFilter, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
 import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;
@@ -85,6 +85,8 @@ type GhIssue = {
   blockedBy?: GhBlockedBy;
   /** Older gh JSON: count of open blockers. */
   issue_dependencies_summary?: { blocked_by?: number; blocking?: number };
+  /** Current gh JSON: the parent issue when this issue is a sub-issue. */
+  parent?: { number?: number } | number | null;
   /** REST issue objects carry this for pull requests; they are not issues. */
   pull_request?: unknown;
 };
@@ -389,6 +391,117 @@ export async function setGithubTicketStatus(cwd: string, id: string, status: str
   args.push(...repoArgs(repo));
   const r = await gh(args, { cwd });
   return r.ok ? { ok: true } : { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
+}
+
+/** `Part of #N` near the top of a wayfinder / map child issue. */
+export function parsePartOf(body: string | null | undefined): string | undefined {
+  if (!body) return undefined;
+  const m = /^\s*Part of\s*:?\s*#(\d+)\b/im.exec(body);
+  return m?.[1];
+}
+
+const explicitParent = (i: GhIssue): string | undefined => {
+  const p = i.parent;
+  if (typeof p === "number" && Number.isInteger(p)) return String(p);
+  if (p && typeof p === "object" && typeof p.number === "number" && Number.isInteger(p.number)) return String(p.number);
+  return parsePartOf(i.body);
+};
+
+const isUnknownJsonField = (reason: string): boolean =>
+  /unknown\s+json|unknown\s+field|invalid\s+field|not a valid field|no such field|unsupported\s+field|invalid argument.*--json|--json.*invalid/i.test(reason);
+
+const WORK_FIELD_FALLBACKS = [
+  `${LIST_FIELDS},parent,blockedBy`,
+  `${LIST_FIELDS},parent,issue_dependencies_summary`,
+  `${LIST_FIELDS},parent`,
+  `${LIST_FIELDS},blockedBy`,
+  `${LIST_FIELDS},issue_dependencies_summary`,
+  LIST_FIELDS,
+];
+
+export type GithubWorkResult =
+  | { ok: true; specs: WorkSpecSummary[]; tickets: WorkTicketSummary[]; repo?: string }
+  | { ok: false; reason: string; repo?: string };
+
+/**
+ * One aggregate GitHub list for the Work pane: Spec issues (body template), Tickets, explicit parent links
+ * (sub-issue `parent` or `Part of #N`), native/body blockers, filtered by open/closed state.
+ * Normally one `gh issue list --json` call; older gh versions that reject newer fields fall back through
+ * the supported field sets, stopping immediately on non-field failures.
+ */
+export async function listGithubWork(
+  cwd: string,
+  filter: WorkFilter,
+  gh: GhRunner = runGh,
+  resolveOrigin: OriginResolver = originRepo,
+  resolvedRepo?: string,
+): Promise<GithubWorkResult> {
+  const repo = resolvedRepo ?? (await resolveOrigin(cwd));
+  if (!repo) return { ok: false, reason: "this Project has no origin remote" };
+  const state = filter === "open" ? "open" : filter === "closed" ? "closed" : "all";
+  let r: GhJsonResult<GhIssue[]> | undefined;
+  for (const fields of WORK_FIELD_FALLBACKS) {
+    const attempt = await ghJson<GhIssue[]>(gh, cwd, ["issue", "list", "--state", state, "--limit", "200", "--json", fields]);
+    if (attempt.ok) {
+      r = attempt;
+      break;
+    }
+    if (!isUnknownJsonField(attempt.reason)) {
+      r = attempt;
+      break;
+    }
+    r = attempt;
+  }
+  if (!r) return { ok: false, reason: "gh failed", repo };
+  if (!r.ok) return { ok: false, reason: r.reason, repo };
+  if (!Array.isArray(r.data)) return { ok: false, reason: "gh returned invalid JSON", repo };
+
+  const issues = r.data.filter((i) => i && typeof i === "object" && typeof i.number === "number" && typeof i.title === "string" && !i.pull_request);
+  const openIds = new Set(issues.filter((i) => !isClosedState(i.state)).map((i) => String(i.number)));
+  const specs: WorkSpecSummary[] = [];
+  const tickets: WorkTicketSummary[] = [];
+  const parents = new Map<string, string>();
+
+  for (const issue of issues) {
+    const closed = isClosedState(issue.state);
+    if (filter === "open" && closed) continue;
+    if (filter === "closed" && !closed) continue;
+    const status: "open" | "closed" = closed ? "closed" : "open";
+    if (isSpecIssueBody(issue.body)) {
+      specs.push({ source: "github", id: String(issue.number), title: issue.title, status });
+      continue;
+    }
+    const f = ticketFields(issue);
+    const blocked = f.native.length > 0 || f.bodyBlockers.some((b) => openIds.has(b));
+    tickets.push({
+      id: String(issue.number),
+      title: issue.title,
+      source: "github",
+      status: f.completed ? "closed" : f.assigned ? "claimed" : statusLabel(f.labels),
+      labels: f.labels,
+      blockers: f.blockers,
+      blocked,
+      claimed: f.assigned,
+      completed: f.completed,
+      frontier: !f.completed && !blocked && !f.assigned,
+    });
+    const parent = explicitParent(issue);
+    if (parent) parents.set(String(issue.number), parent);
+  }
+
+  const specIds = new Set(specs.map((s) => (s.source === "github" ? s.id : "")));
+  for (const ticket of tickets) {
+    const parent = parents.get(ticket.id);
+    if (parent && specIds.has(parent)) ticket.parentKey = `github:${parent}`;
+  }
+  specs.sort((a, b) => {
+    const as = a.source === "github" ? a.status : "open";
+    const bs = b.source === "github" ? b.status : "open";
+    if (as !== bs) return as === "open" ? -1 : 1;
+    return Number((b as Extract<WorkSpecSummary, { source: "github" }>).id) - Number((a as Extract<WorkSpecSummary, { source: "github" }>).id);
+  });
+  tickets.sort((a, b) => Number(a.id) - Number(b.id));
+  return { ok: true, specs, tickets, repo };
 }
 
 export const trackerState = (kind: "github" | "local" | "none", repo?: string, reason?: string): TrackerState =>

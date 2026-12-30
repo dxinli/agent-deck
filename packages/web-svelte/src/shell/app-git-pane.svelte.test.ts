@@ -100,7 +100,7 @@ describe("Git pane in the workbench shell", () => {
   it("Side panel has the single Git pane instead of Changes and Git graph; pane.git and mod+shift+g open it on Current changes, no old commands or mod+shift+h", async () => {
     await openSide();
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "git", "plan", "tickets", "artifacts"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     expect(page.el.querySelector('[data-testid="pane-changes"]')).toBeNull();
     expect(page.el.querySelector('[data-testid="pane-graph"]')).toBeNull();
     // mod+shift+g opens the Git pane and lands on Current changes.

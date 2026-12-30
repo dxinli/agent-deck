@@ -63,10 +63,11 @@ export function specTitle(markdown: string, slug: string): string {
 }
 
 type ScratchSpecSummary = Extract<SpecSummary, { source: "scratch" }>;
+export type ScratchSpecWithStatus = ScratchSpecSummary & { status: "open" | "closed" };
 
-/** Every Spec of a Project: `.scratch/<slug>/spec.md`, sorted by slug. */
-export function listSpecs(root: ScratchRoot): SpecSummary[] {
-  const out: ScratchSpecSummary[] = [];
+/** Every Spec of a Project with its open/closed state (`Status:` resolved/closed/done/completed is closed). */
+export function listSpecsWithStatus(root: ScratchRoot): ScratchSpecWithStatus[] {
+  const out: ScratchSpecWithStatus[] = [];
   let entries: string[];
   try {
     entries = readdirSync(root.dir);
@@ -78,12 +79,24 @@ export function listSpecs(root: ScratchRoot): SpecSummary[] {
     if (!file) continue;
     try {
       const text = readFileSync(file.path, "utf8");
-      out.push({ source: "scratch", slug, title: specTitle(text, slug), path: file.path, mtime: file.mtime });
+      out.push({
+        source: "scratch",
+        slug,
+        title: specTitle(text, slug),
+        path: file.path,
+        mtime: file.mtime,
+        status: completeStatus(parseTicketStatus(text)) ? "closed" : "open",
+      });
     } catch {
       // A spec that vanishes or cannot be read is skipped.
     }
   }
   return out.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/** Every Spec of a Project: `.scratch/<slug>/spec.md`, sorted by slug. */
+export function listSpecs(root: ScratchRoot): SpecSummary[] {
+  return listSpecsWithStatus(root);
 }
 
 export function readSpec(root: ScratchRoot, path: string): SpecReadResult | undefined {

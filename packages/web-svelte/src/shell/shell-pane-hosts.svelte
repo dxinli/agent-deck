@@ -104,33 +104,13 @@
     {/key}
   </div>
 
-  <!-- Spec -->
-  <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
-      {#await import("@/work/spec-panel.svelte")}
+  <!-- Work: Specs & Tickets grouped list plus the Artifacts view -->
+  <div class={pn.shows("work") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.work)}>
+      {#await import("@/work/work-panel.svelte")}
         <PaneFallback />
       {:then m}
-        {@const SpecPanel = m.default}
-        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} />
-      {/await}
-  </div>
-
-  <!-- Tickets -->
-  <div class={pn.shows("tickets") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.tickets)}>
-      {#await import("@/work/tickets-panel.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const TicketsPanel = m.default}
-        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} />
-      {/await}
-  </div>
-
-  <!-- Artifacts -->
-  <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
-      {#await import("@/work/artifacts-panel.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const ArtifactsPanel = m.default}
-        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} />
+        {@const WorkPanel = m.default}
+        <WorkPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
       {/await}
   </div>
 

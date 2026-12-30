@@ -15,7 +15,7 @@ afterEach(() => {
 type Props = Record<string, unknown>;
 const header = (area: DockArea, over: Props = {}) => {
   const onSelect = vi.fn();
-  const props = { area, panes: (area === "side" ? ["git", "files", "plan"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, onSelect, ...over };
+  const props = { area, panes: (area === "side" ? ["git", "files", "work"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, onSelect, ...over };
   app = mount(DockHeader, { target: document.body, props: props as never });
   flushSync();
   return { onSelect };
@@ -33,7 +33,7 @@ describe("DockHeader", () => {
     const fns = header("side");
     expect(document.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
     const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["git3", "files", "spec"]);
+    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["git3", "files", "work"]);
     expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     tabs[0]!.click();
     expect(fns.onSelect).toHaveBeenCalledWith("git");
@@ -55,7 +55,7 @@ describe("DockHeader", () => {
     Object.assign(drag, { dataTransfer: { types: ["application/x-agent-deck-tab"], dropEffect: "" } });
     tabEl("files").dispatchEvent(drag);
     expect(drag.defaultPrevented).toBe(false);
-    await openContext(tabEl("plan"));
+    await openContext(tabEl("work"));
     for (const id of ["pane-move", "pane-move-main", "pane-reset", "dock-move", "dock-move-main", "dock-side-flip", "dock-reset"]) expect(doc(id)).toBeNull();
   });
 });

@@ -49,8 +49,8 @@ export type CommandContext = {
   toggleSidePanel: () => void;
   toggleFileTree: () => void;
   toggleTerminal: () => void;
-  /** Shows the fixed-panel pane (files, git, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
-  showPane: (pane: "files" | "git" | "plan" | "tickets" | "artifacts") => void;
+  /** Shows the fixed-panel pane (files, git, work); where it already shows, focus goes back to the prompt. */
+  showPane: (pane: "files" | "git" | "work") => void;
   /** Reveals the Git pane's Current changes commit box and focuses its message (`push`: opens the push dialog of HEAD's branch there). */
   commitBox: (what: "commit" | "push") => void;
   /** Adds a terminal to the terminal panel (opens the panel first). */
@@ -159,9 +159,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.panels && cmd("filetree.toggle", t("app.cmd.filetreeToggle"), c.toggleFileTree),
     c.panels && cmd("pane.files", t("app.cmd.paneFiles"), () => c.showPane("files")),
     c.panels && cmd("pane.git", t("app.cmd.paneGit"), () => c.showPane("git")),
-    c.panels && cmd("pane.plan", t("app.cmd.paneSpec"), () => c.showPane("plan")),
-    c.panels && cmd("pane.tickets", t("app.cmd.paneTickets"), () => c.showPane("tickets")),
-    c.panels && cmd("pane.artifacts", t("app.cmd.paneArtifacts"), () => c.showPane("artifacts")),
+    c.panels && cmd("pane.work", t("app.cmd.paneWork"), () => c.showPane("work")),
     c.panels && c.isGit && cmd("git.commit", t("app.cmd.gitCommit"), () => c.commitBox("commit")),
     c.panels && c.isGit && cmd("git.push", t("app.cmd.gitPush"), () => c.commitBox("push")),
     // GH-722: no default key; each shows only while its callback is set (App sets them by their conditions).

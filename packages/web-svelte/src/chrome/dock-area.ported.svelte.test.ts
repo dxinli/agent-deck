@@ -16,7 +16,7 @@ afterEach(() => (act(() => root.unmount()), el.remove()));
 
 const h = (area: DockArea, over: Partial<ComponentProps<typeof DockHeader>> = {}) => {
   const onSelect = vi.fn();
-  const props = { area, panes: (area === "side" ? ["git", "files", "plan"] : ["terminal"]) as ComponentProps<typeof DockHeader>["panes"], active: (area === "side" ? "files" : "terminal") as ComponentProps<typeof DockHeader>["active"], changes: 3, onSelect, ...over };
+  const props = { area, panes: (area === "side" ? ["git", "files", "work"] : ["terminal"]) as ComponentProps<typeof DockHeader>["panes"], active: (area === "side" ? "files" : "terminal") as ComponentProps<typeof DockHeader>["active"], changes: 3, onSelect, ...over };
   return { fns: { onSelect }, render: () => act(async () => root.render(DockHeader, { ...props })) };
 };
 const doc = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
@@ -26,7 +26,7 @@ it("renders a labelled tablist with the active pane selected; click selects", as
   await render();
   expect(el.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
   const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
-  expect(tabs.map((t) => squash(t.textContent))).toEqual(["git3", "files", "spec"]);
+  expect(tabs.map((t) => squash(t.textContent))).toEqual(["git3", "files", "work"]);
   expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
   tabs[0]!.click(); await settle();
   expect(fns.onSelect).toHaveBeenCalledWith("git");
@@ -52,11 +52,11 @@ it("GH-512 a narrow side header puts the last panes into the more menu; the acti
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 60 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 200 });
   try {
-    const { fns, render } = h("side", { panes: ["files", "git", "plan", "tickets", "artifacts"], active: "artifacts" });
+    const { fns, render } = h("side", { panes: ["files", "git", "work", "terminal"], active: "work" });
     await render();
-    expect([...el.querySelectorAll<HTMLElement>('[role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["files", "artifacts"]);
+    expect([...el.querySelectorAll<HTMLElement>('[role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["files", "work"]);
     doc("pane-overflow").click(); await settle();
-    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"][data-testid^="pane-"]')].map((i) => i.dataset.testid)).toEqual(["pane-git", "pane-plan", "pane-tickets"]);
+    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"][data-testid^="pane-"]')].map((i) => i.dataset.testid)).toEqual(["pane-git", "pane-terminal"]);
     doc("pane-git").click(); await settle();
     expect(fns.onSelect).toHaveBeenCalledWith("git");
   } finally {
