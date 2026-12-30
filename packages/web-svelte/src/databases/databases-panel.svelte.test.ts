@@ -65,7 +65,7 @@ async function mount(extra: Record<string, unknown> = {}, opts: { active?: boole
 }
 
 /** Whole-shell mount for entry points and the Project menu deep link. */
-async function mountShell(extra: Record<string, unknown> = {}, opts: { width?: number } = {}) {
+async function mountShell(extra: Record<string, unknown> = {}, opts: { width?: number; url?: string } = {}) {
   if (opts.width) screen.width = opts.width;
   Object.assign(replies, {
     "session.list": { sessions: [], projects: [] },
@@ -77,10 +77,18 @@ async function mountShell(extra: Record<string, unknown> = {}, opts: { width?: n
     "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/home/u", entries: [] }),
     ...extra,
   });
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", opts.url ?? "/");
   page = renderApp();
   await settle();
 }
+
+const toolToggle = () => q('[data-testid="tool-view-databases-toggle"]');
+const dbPanel = () => q('[data-testid="tool-view-databases-panel"]');
+const dbPanelShown = () => {
+  const panel = dbPanel();
+  return !!panel && !panel.classList.contains("hidden");
+};
+const dbListCalls = () => sent.filter((m) => m.type === "databases.list");
 
 beforeEach(() => {
   resetFakeDaemon();
@@ -100,7 +108,7 @@ afterEach(() => {
 });
 
 describe("Databases entry points", () => {
-  it("the sidebar Databases button stays and opens /tools with the Databases trigger without adding a workspace tab", async () => {
+  it("the sidebar Databases button stays and opens /tools with the Databases panel expanded without adding a workspace tab", async () => {
     screen.width = 390;
     await mountShell();
     await click(q('[data-testid="open-drawer"]')!);
@@ -111,10 +119,13 @@ describe("Databases entry points", () => {
     expect(location.pathname, "unified Tool view route").toBe("/tools");
     expect(q('[data-testid="sidebar"]'), "workspace drawer left behind").toBeNull();
     expect(q('[data-testid="tool-view"]')?.dataset.tool, "unified Tool view").toBe("tools");
-    expect(q('[data-testid="tool-view"]')?.dataset.triggerRegion, "Databases trigger").toBe("databases");
     expect(q('[data-testid="tool-view-title"]')?.textContent, "page title").toBe("Tools");
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases panel expanded by the trigger").toBe(true);
+    expect.soft(toolToggle()?.getAttribute("aria-expanded"), "header toggle expanded").toBe("true");
+    expect.soft(sent.some((m) => m.type === "databases.list"), "scan triggered").toBe(true);
     expect(tabIds(page.el), "no workspace tab").toEqual([]);
-    expect(localStorage.getItem("agent-deck.tabs") ?? "[]").not.toContain("databases");
+    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no databases tab stored").not.toContain("databases");
   });
 
   it("replaces the old Open databases command with Open tools in the command palette", async () => {
@@ -135,20 +146,312 @@ describe("Databases entry points", () => {
     expect(q('[data-testid="sidebar-databases"]'), "sidebar Databases button stays").not.toBeNull();
   });
 
-  it("opens the unified Tool view from the Project menu Databases jump with the project target trigger", async () => {
-    await mountShell({ "session.list": { sessions: [], projects: ["/p/shop"] } });
-    page.el.querySelector<HTMLElement>('[data-cwd="/p/shop"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  it("opens the unified Tool view from the Project menu Databases jump, expands the panel, scans and focuses the Project block", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      await mountShell({
+        "session.list": { sessions: [], projects: ["/p/shop"] },
+        "databases.list": {
+          machine: { status: "ok", platform: "linux", sources: [] },
+          projects: {
+            status: "ok",
+            sources: [
+              {
+                key: "project:/p/shop:docker-compose.yml:db",
+                kind: "postgres",
+                status: "not_running",
+                host: "127.0.0.1",
+                port: 5432,
+                address: "127.0.0.1:5432",
+                projectCwd: "/p/shop",
+                composeRel: "docker-compose.yml",
+                service: "db",
+              },
+            ],
+          },
+        },
+      });
+      page.el.querySelector<HTMLElement>('[data-cwd="/p/shop"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await settle();
+      const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
+      expect(item, "group-menu-databases").not.toBeNull();
+      await click(item);
+      expect(location.pathname, "unified Tool view route").toBe("/tools");
+      expect(new URLSearchParams(location.search).get("project"), "project target query").toBe("/p/shop");
+      expect(q('[data-testid="tool-view"]')?.dataset.tool, "unified Tool view").toBe("tools");
+      expect(q('[data-testid="titlebar"]'), "workspace unmounted").toBeNull();
+      expect(q('[data-testid="sidebar"]'), "workspace sidebar unmounted").toBeNull();
+      await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
+      expect.soft(dbPanelShown(), "Databases panel expanded").toBe(true);
+      expect.soft(sent.filter((m) => m.type === "databases.list"), "deep link scans once").toHaveLength(1);
+      const project = q('[data-testid="databases-project"]')!;
+      expect.soft(project.dataset.projectCwd, "target Project block rendered").toBe("/p/shop");
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalled(), { timeout: 3000 });
+      expect.soft(document.activeElement, "target Project block focused").toBe(project);
+      expect.soft(project.classList.contains("ring-2"), "target Project highlighted").toBe(true);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+});
+
+describe("unified Tool view Databases right panel", () => {
+  const listWith = (machineSources: unknown[], projectsSources: unknown[] = []) => ({
+    machine: { status: "ok", platform: "linux", sources: machineSources },
+    projects: { status: "ok", sources: projectsSources },
+  });
+
+  it("is collapsed by default and scans only on first expansion, keeping results mounted while collapsed", async () => {
+    let calls = 0;
+    await mountShell(
+      {
+        "databases.list": () => {
+          calls += 1;
+          return listWith([
+            { key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" },
+          ]);
+        },
+      },
+      { url: "/tools?side=local" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases collapsed by default").toBe(false);
+    expect.soft(dbPanel(), "Databases not mounted before first expansion").toBeNull();
+    expect.soft(toolToggle()?.getAttribute("aria-expanded"), "toggle reports collapsed").toBe("false");
+    expect.soft(calls, "no scan on entering the Tool view or browsing Filesystem").toBe(0);
+
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases expanded from the header toggle").toBe(true);
+    expect.soft(toolToggle()?.getAttribute("aria-expanded"), "toggle reports expanded").toBe("true");
+    expect.soft(calls, "first expansion scans once").toBe(1);
+    expect.soft(q('[data-testid="databases-machine"]')?.textContent, "Machine section rendered").toContain("Machine");
+
+    await click(toolToggle()!);
+    expect.soft(dbPanelShown(), "collapsed again").toBe(false);
+    expect.soft(q('[data-testid="databases-source"]'), "scan results stay mounted while collapsed").not.toBeNull();
+    expect.soft(calls, "collapsing does not rescan").toBe(1);
+
+    await click(toolToggle()!);
+    expect.soft(dbPanelShown(), "expanded again").toBe(true);
+    expect.soft(q('[data-testid="databases-source"]'), "previous results kept").not.toBeNull();
+    expect.soft(calls, "reopening does not rescan").toBe(1);
+
+    await click(q('[data-testid="databases-refresh"]')!);
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+    expect.soft(calls, "Refresh rescans").toBe(2);
+  });
+
+  it("unmounts on leaving the Tool view and remembers the open state per browser", async () => {
+    let calls = 0;
+    await mountShell(
+      {
+        "databases.list": () => {
+          calls += 1;
+          return listWith([]);
+        },
+      },
+      { url: "/tools?side=local" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "open state stored separately").toBe("1");
+    expect.soft(localStorage.getItem("agent-deck.sidePanelOpen"), "workbench side panel storage untouched").toBeNull();
+
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="titlebar"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanel(), "Databases unmounted with the Tool view").toBeNull();
+    expect.soft(q('[data-testid="databases"]'), "no Databases panel left in the workspace").toBeNull();
+
+    // Re-entering the Tool view restores the remembered expanded state and scans afresh.
+    await click(q('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "remembered open state restored").toBe(true);
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+    expect.soft(calls, "fresh mount scans again").toBe(2);
+
+    // Collapsing persists the closed state; the next visit stays collapsed without scanning.
+    await click(toolToggle()!);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "closed state remembered").toBeNull();
+    await click(q('[data-testid="tool-view-back"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="titlebar"]')).not.toBeNull(), { timeout: 3000 });
+    await click(q('[data-testid="tools-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await settle(100);
+    expect.soft(dbPanelShown(), "collapsed on re-entry").toBe(false);
+    expect.soft(dbPanel(), "not mounted when remembered collapsed").toBeNull();
+    expect.soft(calls, "no scan when remembered collapsed").toBe(2);
+  });
+
+  it("resizes like the workbench Side panel and remembers the width separately", async () => {
+    await mountShell({}, { url: "/tools?side=local" });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    const resizer = q('[role="separator"][aria-orientation="vertical"]')!;
+    expect.soft(resizer, "side panel resizer present").not.toBeNull();
+    expect.soft(resizer.getAttribute("aria-valuenow"), "default width matches workbench").toBe("480");
+    const workbenchLayout = { terminalHeight: localStorage.getItem("agent-deck.terminalHeight"), sidePanelOpen: localStorage.getItem("agent-deck.sidePanelOpen") };
+    resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
     await settle();
-    const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
-    expect(item, "group-menu-databases").not.toBeNull();
-    await click(item);
-    expect(location.pathname, "unified Tool view route").toBe("/tools");
-    expect(new URLSearchParams(location.search).get("project"), "project target query").toBe("/p/shop");
-    expect(q('[data-testid="tool-view"]')?.dataset.tool, "unified Tool view").toBe("tools");
-    expect(q('[data-testid="tool-view"]')?.dataset.triggerRegion, "Databases trigger").toBe("databases");
-    expect(q('[data-testid="tool-view"]')?.dataset.triggerProject, "project target trigger").toBe("/p/shop");
-    expect(q('[data-testid="titlebar"]'), "workspace unmounted").toBeNull();
-    expect(q('[data-testid="sidebar"]'), "workspace sidebar unmounted").toBeNull();
+    expect.soft(resizer.getAttribute("aria-valuenow"), "ArrowLeft widens the right panel").toBe("512");
+    expect.soft(dbPanel()?.style.getPropertyValue("--db-panel-w"), "panel width applied").toBe("512px");
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesWidth"), "width stored in its own key").toBe("512");
+    expect.soft(localStorage.getItem("agent-deck.terminalHeight"), "workbench height untouched").toBe(workbenchLayout.terminalHeight);
+    expect.soft(localStorage.getItem("agent-deck.sidePanelOpen"), "workbench side panel untouched").toBe(workbenchLayout.sidePanelOpen);
+
+    page.unmount();
+    history.replaceState(null, "", "/tools?side=local");
+    page = renderApp();
+    await settle();
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[role="separator"][aria-orientation="vertical"]')?.getAttribute("aria-valuenow"), "remembered width restored").toBe("512");
+  });
+
+  it("opens as a full-screen sheet below lg and closing returns to Filesystem", async () => {
+    let calls = 0;
+    await mountShell(
+      {
+        "databases.list": () => {
+          calls += 1;
+          return listWith([{ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" }]);
+        },
+      },
+      { width: 800, url: "/tools?side=local" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    const fs = () => q('[data-testid="tool-view-filesystem"]')!;
+    expect.soft(fs().classList.contains("hidden"), "main area shows Filesystem below lg").toBe(false);
+    expect.soft(dbPanel(), "Databases not mounted yet").toBeNull();
+
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "full-screen Databases sheet shown").toBe(true);
+    expect.soft(fs().classList.contains("hidden"), "Filesystem hidden behind the sheet").toBe(true);
+    expect.soft(q('[data-testid="tool-view-databases-sheet-back"]'), "sheet back button").not.toBeNull();
+    expect.soft(q('[data-testid="tool-view-databases-sheet-close"]'), "sheet close button").not.toBeNull();
+    expect.soft(calls, "first expansion scans").toBe(1);
+
+    await click(q('[data-testid="tool-view-databases-sheet-back"]')!);
+    expect.soft(dbPanelShown(), "sheet closed").toBe(false);
+    expect.soft(fs().classList.contains("hidden"), "back to Filesystem").toBe(false);
+    expect.soft(q('[data-testid="databases-source"]'), "results stay mounted and hidden").not.toBeNull();
+    expect.soft(calls, "closing the sheet does not rescan").toBe(1);
+
+    await click(toolToggle()!);
+    expect.soft(dbPanelShown(), "reopened from the header toggle").toBe(true);
+    expect.soft(calls, "reopening does not rescan").toBe(1);
+    await click(q('[data-testid="tool-view-databases-sheet-close"]')!);
+    expect.soft(dbPanelShown(), "closed from the sheet close button").toBe(false);
+    expect.soft(fs().classList.contains("hidden"), "Filesystem visible again").toBe(false);
+  });
+
+  it("a /tools/databases deep link expands the panel on wide screens and opens the sheet below lg", async () => {
+    let calls = 0;
+    await mountShell(
+      {
+        "databases.list": () => {
+          calls += 1;
+          return listWith([]);
+        },
+      },
+      { url: "/tools/databases" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(dbPanelShown(), "deep link expands the panel").toBe(true);
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
+    expect.soft(q('[data-testid="databases-machine-empty"]'), "scan ran").not.toBeNull();
+
+    page.unmount();
+    calls = 0;
+    screen.width = 800;
+    history.replaceState(null, "", "/tools/databases");
+    page = renderApp();
+    await settle();
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname on narrow").toBe("/tools");
+    expect.soft(dbPanelShown(), "deep link opens the full-screen sheet below lg").toBe(true);
+    expect.soft(q('[data-testid="tool-view-filesystem"]')?.classList.contains("hidden"), "Filesystem hidden behind the deep-linked sheet").toBe(true);
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 3000 });
+  });
+
+  it("ignores the page-level Side selector and stays Hub-local", async () => {
+    let calls = 0;
+    const localSide = { id: "local", label: "Linux", state: "ready", machine: { platform: "linux", home: "/home/u", roots: ["/home/u"] } };
+    const wslSide = { id: "wsl:Ubuntu", label: "WSL: Ubuntu", state: "ready", machine: { platform: "linux", home: "/wsl-home", roots: ["/wsl-home"] } };
+    await mountShell(
+      {
+        "session.list": { sessions: [], projects: [], sides: [localSide, wslSide] },
+        "databases.list": () => {
+          calls += 1;
+          return listWith([{ key: "host:postgres:5432", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432" }]);
+        },
+      },
+      { url: "/tools?side=local" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbListCalls()[0], "Databases scans the Hub without a Side").not.toHaveProperty("side");
+    expect.soft(calls, "scanned once").toBe(1);
+
+    const select = q<HTMLSelectElement>('[data-testid="tool-view-side-select"]')!;
+    select.value = "wsl:Ubuntu";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    await vi.waitFor(() => expect(q('[data-testid="tool-view-side"][data-side="wsl:Ubuntu"]')?.classList.contains("hidden")).toBe(false), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases panel stays open across Side switches").toBe(true);
+    expect.soft(calls, "Side switch does not rescan Databases").toBe(1);
+    expect.soft(sent.filter((m) => m.type === "databases.list").every((m) => m.side === undefined), "all Databases requests stay Hub-local").toBe(true);
+    expect.soft(page.el.querySelectorAll('[data-testid="databases"]').length, "single Hub Databases panel, not per Side").toBe(1);
+    expect.soft(q('[data-testid="databases-source"]'), "results still visible").not.toBeNull();
+  });
+
+  it("repeated project deep links rescan and scroll to the Project block again", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    let calls = 0;
+    try {
+      await mountShell(
+        {
+          "databases.list": () => {
+            calls += 1;
+            return listWith(
+              [],
+              [
+                {
+                  key: "project:/p/shop:docker-compose.yml:db",
+                  kind: "postgres",
+                  status: "not_running",
+                  host: "127.0.0.1",
+                  port: 5432,
+                  address: "127.0.0.1:5432",
+                  projectCwd: "/p/shop",
+                  composeRel: "docker-compose.yml",
+                  service: "db",
+                },
+              ],
+            );
+          },
+        },
+        { url: "/tools?project=%2Fp%2Fshop" },
+      );
+      await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      expect.soft(calls, "first deep link scans once").toBe(1);
+
+      window.history.pushState(null, "", "/tools?project=%2Fp%2Fshop");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      expect.soft(dbPanelShown(), "panel remains expanded").toBe(true);
+      expect.soft(document.activeElement, "Project block focused again").toBe(q('[data-testid="databases-project"]'));
+    } finally {
+      scroll.mockRestore();
+    }
   });
 });
 

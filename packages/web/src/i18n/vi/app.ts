@@ -963,6 +963,8 @@ export default {
   "app.toolView.title": "Công cụ",
   "app.toolView.back": "Quay lại",
   "app.toolView.close": "Đóng",
+  "app.toolView.toggleDatabases": "Cơ sở dữ liệu",
+  "app.toolView.backToFilesystem": "Quay lại Filesystem",
   "app.databases.title": "Cơ sở dữ liệu",
   "app.databases.refresh": "Làm mới",
   "app.databases.loading": "Đang quét dịch vụ cơ sở dữ liệu…",

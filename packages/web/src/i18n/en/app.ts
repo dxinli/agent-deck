@@ -962,6 +962,8 @@ export default {
   "app.toolView.title": "Tools",
   "app.toolView.back": "Back",
   "app.toolView.close": "Close",
+  "app.toolView.toggleDatabases": "Databases",
+  "app.toolView.backToFilesystem": "Back to Filesystem",
   "app.databases.title": "Databases",
   "app.databases.refresh": "Refresh",
   "app.databases.loading": "Scanning for database services…",

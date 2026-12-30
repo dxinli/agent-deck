@@ -33,6 +33,10 @@ const click = async (el: Element) => {
 const toolView = () => q('[data-testid="tool-view"]');
 const triggerRegion = () => toolView()?.dataset.triggerRegion;
 const triggerProject = () => toolView()?.dataset.triggerProject;
+const dbPanelShown = () => {
+  const panel = q('[data-testid="tool-view-databases-panel"]');
+  return !!panel && !panel.classList.contains("hidden");
+};
 
 function seedReplies(extra: Record<string, unknown> = {}) {
   Object.assign(replies, {
@@ -48,6 +52,7 @@ function seedReplies(extra: Record<string, unknown> = {}) {
     "machine.list": (m: { path?: string | null }) => ({ path: m.path ?? "/home/u", entries: [] }),
     "machine.read": { content: "", mtime: 1, writable: true },
     "machine.terminal.list": { terminals: [] },
+    "databases.list": { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } },
     "machine.terminal.create": { terminal: { id: "home-1", title: "HOME" } },
     "machine.terminal.attach": { buffer: "", cols: 80, rows: 24 },
     ...extra,
@@ -277,7 +282,6 @@ describe("direct Tool view access", () => {
 describe("legacy Tool view paths redirect to /tools with region triggers", () => {
   it.each([
     ["/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts", "?side=local&path=%2Fhome%2Fu%2Fa.ts", "filesystem", undefined],
-    ["/tools/databases?project=%2Fp%2Fshop", "?project=%2Fp%2Fshop", "databases", "/p/shop"],
   ] as const)("redirects %s to /tools (replace) and exposes the %s trigger", async (legacy, search, region, project) => {
     seedReplies();
     await mountAt(legacy);
@@ -308,14 +312,54 @@ describe("legacy Tool view paths redirect to /tools with region triggers", () =>
     expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region always shown").not.toBeNull();
   });
 
-  it("legacy /tools/databases without a project still triggers the Databases region", async () => {
+  it("legacy /tools/databases without a project redirects to /tools and expands the Databases panel", async () => {
     seedReplies();
     await mountAt("/tools/databases?side=local");
     await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "canonical pathname").toBe("/tools");
     expect.soft(location.search, "Side preserved").toBe("?side=local");
-    expect.soft(triggerRegion(), "Databases trigger").toBe("databases");
-    expect.soft(triggerProject(), "no project target").toBeUndefined();
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases panel expanded").toBe(true);
+    expect.soft(triggerRegion(), "trigger consumed by the Databases region").toBeUndefined();
+    expect.soft(sent.some((m) => m.type === "databases.list"), "expanded panel scans").toBe(true);
+  });
+
+  it("legacy /tools/databases?project= redirects, scans and focuses the target Project block", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      seedReplies({
+        "databases.list": {
+          machine: { status: "ok", platform: "linux", sources: [] },
+          projects: {
+            status: "ok",
+            sources: [
+              {
+                key: "project:/p/shop:compose.yaml:db",
+                kind: "postgres",
+                status: "reachable",
+                host: "127.0.0.1",
+                port: 5432,
+                address: "127.0.0.1:5432",
+                projectCwd: "/p/shop",
+                composeRel: "compose.yaml",
+                service: "db",
+              },
+            ],
+          },
+        },
+      });
+      await mountAt("/tools/databases?project=%2Fp%2Fshop");
+      await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
+      expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+      expect.soft(location.search, "project query preserved").toBe("?project=%2Fp%2Fshop");
+      expect.soft(dbPanelShown(), "Databases panel expanded").toBe(true);
+      expect.soft(triggerRegion(), "trigger consumed by the Databases region").toBeUndefined();
+      expect.soft(triggerProject(), "project trigger consumed").toBeUndefined();
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalled(), { timeout: 3000 });
+      expect.soft(document.activeElement, "target Project block focused").toBe(q('[data-testid="databases-project"]'));
+    } finally {
+      scroll.mockRestore();
+    }
   });
 
   it("legacy /tools/filesystem redirects to /tools and locates the path in the Filesystem region", async () => {

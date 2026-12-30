@@ -18,6 +18,10 @@ export const TOOL_TERMINAL_OPEN_KEY = "agent-deck.toolTerminalOpen";
 /** Unified Tool view Terminal dock height in pixels, remembered per browser, separate from the workbench bottom panel. */
 export const TOOL_TERMINAL_HEIGHT_KEY = "agent-deck.toolTerminalHeight";
 export const SIDEBAR_WIDTH_KEY = "agent-deck.sidebarWidth";
+/** Per-browser Tool view Databases panel show/hide choice ("1" = open; absent = collapsed). */
+export const TOOL_DATABASES_OPEN_KEY = "agent-deck.toolDatabasesOpen";
+/** Per-browser Tool view Databases right panel width in pixels. */
+export const TOOL_DATABASES_WIDTH_KEY = "agent-deck.toolDatabasesWidth";
 
 /** The active tab lives in the URL hash, so a reload reopens it. */
 export const hashTab = () => tabFromHash(location.hash);
