@@ -97,12 +97,13 @@ describe("terminal dock", () => {
     expect(calls()).toBeGreaterThan(before);
   });
 
-  it("the side panel terminal text entry opens the bottom terminal and hides it again, pressed while shown", async () => {
+  it("the side panel Terminal icon opens the bottom terminal and hides it again, pressed while shown", async () => {
     await openSide();
     expect(q("terminal-toggle")).toBeNull();
     expect(q("terminal-toggle-titlebar")).toBeNull();
-    const b = () => q("terminal-tab")!;
-    expect(b().textContent!.trim()).toBe("terminal");
+    expect(q("terminal-tab")).toBeNull();
+    const b = () => q("side-terminal-toggle")!;
+    expect(b().getAttribute("aria-label")).toBe("Terminal");
     expect(b().getAttribute("aria-pressed")).toBe("false");
     b().click();
     await settle();
@@ -123,17 +124,16 @@ describe("terminal dock", () => {
     await settle();
     await openSide();
     expect(q("side-panel")!.querySelector('[data-testid="pane-terminal"]')).toBeNull();
-    const tab = q("terminal-tab")!;
+    const tab = q("side-terminal-toggle")!;
     expect(tab).not.toBeNull();
     tab.click();
     await settle();
     expect(q("terminal-panel")?.dataset.dock).toBe("bottom");
-    const r = q("dock-refresh-bottom")!;
-    expect(r.getAttribute("aria-disabled")).toBe("true");
-    expect(r.getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
+    expect(q("dock-refresh-bottom")).toBeNull();
+    expect(q("dock-refresh-side")).toBeNull();
   });
 
-  it("the side refresh button refreshes the active Files pane; the bottom refresh is disabled with the terminal reason", async () => {
+  it("the Files pane's own refresh works from the side panel; the bottom dock has no unified refresh", async () => {
     replies["fs.list"] = { entries: [] };
     await import("@/files/files-panel.svelte");
     await settle();
@@ -142,19 +142,17 @@ describe("terminal dock", () => {
     await vi.waitFor(() => expect(q("file-tree")).not.toBeNull());
     const before = fsLists();
     expect(before).toBeGreaterThan(0);
-    const r = q("dock-refresh-side")!;
-    expect(r.getAttribute("aria-disabled")).toBeNull();
+    expect(q("dock-refresh-side")).toBeNull();
+    const r = q("files-refresh")!;
     expect(r.getAttribute("aria-label")).toBe("Refresh");
     r.click();
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
 
-    q("terminal-tab")!.click();
+    q("side-terminal-toggle")!.click();
     await settle();
-    const bottom = q("dock-refresh-bottom")!;
-    expect(bottom.getAttribute("aria-disabled")).toBe("true");
-    expect(bottom.getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
-    expect(bottom.getAttribute("title")).toBe("Refresh — The terminal has nothing to refresh");
+    expect(q("dock-refresh-bottom")).toBeNull();
+    expect(q("pane-tabs-refresh")).toBeNull();
   });
 
   it("Settings › Accounts › Codex Log in opens the dedicated Codex login terminal (login: 'codex')", async () => {

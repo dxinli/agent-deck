@@ -1,27 +1,20 @@
-// Fixed pane layout: the Side panel is fixed on the right with the session panes, the Bottom panel is fixed at the bottom with Shell Terminal.
+// Fixed pane layout: the Side panel is fixed on the right with the session panes, the Bottom panel is fixed at the bottom with Shell Terminal and Project Databases.
 // Addon pane views append to the Side panel. The last selected pane per panel is remembered per browser (GH-381).
-import { type Key, t } from "./i18n.ts";
+import { t } from "./i18n.ts";
 
-export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts";
+export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "databases" | "plan" | "tickets" | "artifacts";
 /** `addon:<addon name>:<view id>` (GH-516): a pane view an addon declares. */
 export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
 export type DockArea = "side" | "bottom";
 export type Layout = { areas: Record<DockArea, PaneId[]> };
-/** Why the panel refresh has nothing to do on a pane: the terminal or an addon (no refresh capability). */
-export type RefreshBlock = "terminal" | "addon" | "none";
-/** The refresh button's accessible name and tooltip: the label, with the reason while it is disabled. */
-export function refreshLabel(block: RefreshBlock | undefined): string {
-  const label = t("app.dock.refresh");
-  return block ? `${label} — ${t(`app.dock.refreshDisabled.${block}` as Key)}` : label;
-}
 
 /** All built-in panes, e.g. for pane hosts and the Pane sheet. */
-export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"];
+export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "databases", "plan", "tickets", "artifacts"];
 /** The fixed Side panel panes, in tab order. */
 export const SIDE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
 /** The fixed Bottom panel panes. */
-export const BOTTOM_PANES: readonly BuiltinPaneId[] = ["terminal"];
+export const BOTTOM_PANES: readonly BuiltinPaneId[] = ["terminal", "databases"];
 export const PANE_LABEL: Record<BuiltinPaneId, string> = {
   get changes() {
     return t("app.layout.pane.changes");
@@ -35,6 +28,9 @@ export const PANE_LABEL: Record<BuiltinPaneId, string> = {
   get terminal() {
     return t("app.layout.pane.terminal");
   },
+  get databases() {
+    return t("app.layout.pane.databases");
+  },
   get plan() {
     return t("app.layout.pane.plan");
   },
@@ -45,9 +41,6 @@ export const PANE_LABEL: Record<BuiltinPaneId, string> = {
     return t("app.layout.pane.artifacts");
   },
 };
-/** Built-in panes with a refresh action: every built-in pane except the terminal. */
-export const REFRESHABLE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
-export const isRefreshablePane = (p: string): boolean => REFRESHABLE_PANES.includes(p as BuiltinPaneId);
 export const isAddonPane = (p: string): p is AddonPaneId => /^addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p);
 export const isPaneId = (v: unknown): v is PaneId => PANE_IDS.includes(v as BuiltinPaneId) || (typeof v === "string" && isAddonPane(v));
 // The titles of the enabled addons' pane views, set by App on each render (a module value: DockHeader and the strip read labels without props).
@@ -66,8 +59,8 @@ export const AREA_LABEL: Record<DockArea, string> = {
   },
 };
 export const DEFAULT_LAYOUT: Layout = { areas: { side: [...SIDE_PANES], bottom: [...BOTTOM_PANES] } };
-/** A pane's fixed panel: Shell Terminal is always in the bottom panel; every other pane (and addon pane) is in the side panel. */
-export const areaOf = (p: PaneId): DockArea => (p === "terminal" ? "bottom" : "side");
+/** A pane's fixed panel: Shell Terminal and Project Databases are always in the bottom panel; every other pane (and addon pane) is in the side panel. */
+export const areaOf = (p: PaneId): DockArea => (p === "terminal" || p === "databases" ? "bottom" : "side");
 
 /** `l` with the addon panes `ids` that no area holds yet appended to the side panel (in memory). */
 export function withPanes(l: Layout, ids: readonly AddonPaneId[]): Layout {

@@ -3,9 +3,10 @@
   // The pane contents render once in `shell-pane-hosts.svelte`; each host sits in the slot of its fixed panel.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronUpIcon from "@lucide/svelte/icons/chevron-up";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  import DatabaseIcon from "@lucide/svelte/icons/database";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import XIcon from "@lucide/svelte/icons/x";
-  import { paneTabText, refreshLabel, type DockArea, type RefreshBlock } from "@web/layout.ts";
+  import type { DockArea } from "@web/layout.ts";
   import DockHeader from "@/chrome/dock-area.svelte";
   import PaneSlot from "@/chrome/dock-area-pane-slot.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
@@ -17,23 +18,33 @@
   const pn = app.panels;
   const panes = $derived(pn.areaPanes(area));
   const active = $derived(pn.activeOf(area));
-  const refreshBlock = $derived<RefreshBlock | undefined>(pn.refreshBlock(active));
-  // The terminal toggle lives on the side panel's tab strip as a text tab (the terminal itself is fixed in the bottom panel).
-  const terminalEntry = $derived(area === "side" ? { label: paneTabText("terminal"), pressed: pn.inSight("terminal"), command: "terminal.toggle", onClick: () => app.term.toggleTerminal() } : undefined);
+  const databasesReady = $derived(!!pn.projectCwd);
+  const databasesLabel = $derived(databasesReady ? t("app.layout.pane.databases") : `${t("app.layout.pane.databases")} — ${t("app.dock.databasesDisabled")}`);
 </script>
 
-{#snippet refreshButton(testId: string)}
-  <IconButton label={refreshLabel(refreshBlock)} disabled={!!refreshBlock} onClick={() => active && pn.refresh(active)} {testId}>
-    <RotateCwIcon />
+{#snippet sideExtra()}
+  <IconButton
+    label={t("app.layout.pane.terminal")}
+    pressed={pn.inSight("terminal")}
+    onClick={() => app.term.toggleTerminal()}
+    testId="side-terminal-toggle"
+    command="terminal.toggle"
+  >
+    <TerminalIcon />
+  </IconButton>
+  <span class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" data-testid="side-toggle-divider"></span>
+  <IconButton
+    label={databasesLabel}
+    pressed={databasesReady && pn.inSight("databases")}
+    disabled={!databasesReady}
+    onClick={() => pn.toggleDatabases()}
+    testId="side-databases-toggle"
+  >
+    <DatabaseIcon />
   </IconButton>
 {/snippet}
 
-{#snippet sideExtra()}
-  {@render refreshButton("dock-refresh-side")}
-{/snippet}
-
 {#snippet bottomExtra()}
-  {@render refreshButton("dock-refresh-bottom")}
   <IconButton label={pn.bottomMax ? t("app.main.restorePanel") : t("app.main.maximizePanel")} pressed={pn.bottomMax} onClick={() => (pn.bottomMax = !pn.bottomMax)} testId="dock-maximize">
     {#if pn.bottomMax}<ChevronDownIcon />{:else}<ChevronUpIcon />{/if}
   </IconButton>
@@ -51,7 +62,6 @@
     changes={pn.changeCount}
     onSelect={pn.selectPane}
     extra={area === "side" ? sideExtra : bottomExtra}
-    {terminalEntry}
   />
   {#each panes as p (p)}
     <PaneSlot host={pn.hosts[p]} />

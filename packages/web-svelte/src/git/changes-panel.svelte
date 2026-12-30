@@ -14,11 +14,11 @@
   import ListIcon from "@lucide/svelte/icons/list";
   import ListTreeIcon from "@lucide/svelte/icons/list-tree";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
-  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
   import { isLargeStats } from "@web/diff-stats.ts";
@@ -103,8 +103,6 @@
     ignoreSubmodules?: boolean;
     /** Reload from disk also asks `git.repos` again. */
     onReload?: () => void;
-    /** The unified refresh signal: a new value re-reads the status and every diff. */
-    refresh?: number;
     /** Add to prompt and the selection menu (Add to chat, Quote): the text goes into the prompt box. Without it the panel offers neither. */
     onSend?: (text: string) => void;
     /** After a commit: files changed on disk's git state (the file tree marks). */
@@ -117,7 +115,7 @@
     generateGap?: string;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, refresh = 0, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
@@ -141,15 +139,15 @@
   let disk = $state.raw<Record<string, Disk>>({});
   let reload = $state(0);
   const bump = () => (reload += 1);
-  // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
-  onRefreshSignal(() => refresh, () => {
-    bumpAll();
-    onReload?.();
-  });
-  // The unified refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
+  // Refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {
     bump();
     reloadAll += 1;
+  };
+  /** The toolbar Refresh: re-reads the status, every diff and the repository list. */
+  const refreshNow = () => {
+    bumpAll();
+    onReload?.();
   };
   let selected = $state<string>();
   let chosen = $state(loadStyle());
@@ -961,6 +959,9 @@
                 {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
               </Button>
             {/if}
+            <Button size="icon-sm" variant="ghost" class="size-11" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
+              <RefreshCwIcon />
+            </Button>
             {#if onPopOut}
               <Button size="icon-sm" variant="ghost" class="size-11" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
                 <Maximize2Icon />
@@ -995,6 +996,9 @@
           </Button>
           <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
             <ArrowRightIcon />
+          </Button>
+          <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
+            <RefreshCwIcon />
           </Button>
           {#if onPopOut}
             <Button size="icon-sm" variant="ghost" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">

@@ -177,15 +177,15 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(client: Client, visible = true, refresh = 0) {
+async function mount(client: Client, visible = true) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (r = refresh) => act(() => root.render(TicketsPanel, { client, cwd: "/p", visible, refresh: r }));
+  const render = () => act(() => root.render(TicketsPanel, { client, cwd: "/p", visible }));
   await render();
   return {
-    refresh: async (n = 1) => {
-      await render(n);
+    refresh: async () => {
+      q<HTMLButtonElement>("tickets-refresh")!.click();
       await settle();
     },
   };
@@ -204,7 +204,8 @@ it("is a single full-width list without a title row, tracker bar or detail pane"
   expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["GH-12", "T-1"]);
   expect(q("tickets-tracker")).toBeNull();
   expect(q("ticket-detail")).toBeNull();
-  expect(q("tickets-panel")!.querySelector("button[aria-label=Refresh]")).toBeNull();
+  expect(q("tickets-panel")!.querySelector("button[aria-label=Refresh]")).not.toBeNull();
+  expect(q("tickets-refresh")).not.toBeNull();
   expect(q("tickets-panel")!.querySelector("nav")!.className).not.toContain("w-56");
   expect(all("ticket-row")[0]!.textContent).toContain("Fix login");
   expect(all("ticket-row")[0]!.textContent).toContain("Blocked by GH-1");
@@ -697,7 +698,7 @@ it.each([
   expect(all("ticket-row").map((row) => row.dataset.ticketId)).toEqual(["T-1"]);
 });
 
-it("the unified refresh signal re-lists and re-reads a scratch ticket, keeping a dirty draft", async () => {
+it("the header Refresh re-lists and re-reads a scratch ticket, keeping a dirty draft", async () => {
   const list: TicketsListResult = { tickets: [summaryOf(scratchDetail)], tracker: { kind: "local", available: true }, source: "scratch", fallback: false };
   const c = fake({ list, details: { [scratchDetail.id]: scratchDetail } });
   const m = await mount(c.client);
@@ -723,7 +724,7 @@ it("the unified refresh signal re-lists and re-reads a scratch ticket, keeping a
   expect(previewText()).toContain("EXTERNAL");
 });
 
-it("the unified refresh signal updates a clean GitHub issue and keeps a dirty GitHub draft", { tags: ["regression"] }, async () => {
+it("the header Refresh updates a clean GitHub issue and keeps a dirty GitHub draft", { tags: ["regression"] }, async () => {
   const c = fake();
   const m = await mount(c.client);
   await openRow(0);
@@ -747,7 +748,7 @@ it("the unified refresh signal updates a clean GitHub issue and keeps a dirty Gi
   await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
   await settle();
   c.setDetail("GH-12", { ...updated, title: "External title", body: "EXTERNAL GitHub body" });
-  await m.refresh(2);
+  await m.refresh();
   await settle();
   expect(q<HTMLInputElement>("ticket-title-input")!.value).toBe("Draft title");
   expect(q("code-editor")!.querySelector(".cm-content")!.textContent).toContain("DRAFT");

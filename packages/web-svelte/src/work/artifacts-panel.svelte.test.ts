@@ -130,15 +130,15 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mount(client: Client, view?: SessionView, visible = true, refresh = 0) {
+async function mount(client: Client, view?: SessionView, visible = true) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (r = refresh) => act(() => root.render(ArtifactsPanel, { client, cwd: "/p", view, visible, refresh: r }));
+  const render = () => act(() => root.render(ArtifactsPanel, { client, cwd: "/p", view, visible }));
   await render();
   return {
-    refresh: async (n = 1) => {
-      await render(n);
+    refresh: async () => {
+      q<HTMLButtonElement>("artifacts-refresh")!.click();
       await settle();
     },
   };
@@ -153,7 +153,8 @@ it("is a single full-width list with the project and session sections and no tit
   expect(all("session-artifact-row").map((row) => row.dataset.artifactPart)).toEqual(["a2", "a1"]);
   expect(panel.querySelector("nav")!.className).not.toContain("w-56");
   expect(panel.querySelector("[data-testid=artifact-detail]")).toBeNull();
-  expect(panel.querySelector("button[aria-label=Refresh]")).toBeNull();
+  expect(panel.querySelector("button[aria-label=Refresh]")).not.toBeNull();
+  expect(q("artifacts-refresh")).not.toBeNull();
   expect(panel.textContent).toContain("Project pages");
   expect(panel.textContent).toContain("Session artifacts");
   expect(all("scratch-artifact-row")[0]!.textContent).toContain("Alpha report");
@@ -563,7 +564,7 @@ it("returns focus to the row that opened the dialog on close", async () => {
   await vi.waitFor(() => expect(document.activeElement).toBe(row));
 });
 
-it("the unified refresh signal re-lists and re-reads the open artifact, keeping a dirty draft", async () => {
+it("the header Refresh re-lists and re-reads the open artifact, keeping a dirty draft", async () => {
   const c = fake();
   const m = await mount(c.client);
   all("scratch-artifact-row")[0]!.click();

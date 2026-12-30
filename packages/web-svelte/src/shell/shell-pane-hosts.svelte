@@ -61,7 +61,6 @@
           onShowGraph={() => pn.reveal("graph")}
           onOpenCommit={pn.openCommit}
           visible={pn.inSight("files")}
-          refresh={pn.refreshSeq("files")}
           sync={false}
         />
       {/await}
@@ -90,7 +89,6 @@
             repos={pn.repoList}
             ignoreSubmodules={app.conn.ignoreSubmodules}
             onReload={pn.reloadRepos}
-            refresh={pn.refreshSeq("changes")}
             onGitWrite={pn.editors.nudge}
             onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
             {onSend}
@@ -118,7 +116,6 @@
             repos={pn.repoList}
             ignoreSubmodules={app.conn.ignoreSubmodules}
             onReload={pn.reloadRepos}
-            refresh={pn.refreshSeq("changes")}
             onGitWrite={pn.editors.nudge}
             onResolve={() => app.send.newSession(tgt.cwd)}
             project={projectOf(tgt.cwd, app.conn.worktrees)}
@@ -136,7 +133,7 @@
         <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
       {:then m}
         {@const GraphPane = m.default}
-        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} refresh={pn.refreshSeq("graph")} />
+        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} />
       {/await}
     {/if}
   </div>
@@ -147,7 +144,7 @@
         <PaneFallback />
       {:then m}
         {@const SpecPanel = m.default}
-        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} refresh={pn.refreshSeq("plan")} />
+        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} />
       {/await}
   </div>
 
@@ -157,7 +154,7 @@
         <PaneFallback />
       {:then m}
         {@const TicketsPanel = m.default}
-        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} refresh={pn.refreshSeq("tickets")} />
+        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} />
       {/await}
   </div>
 
@@ -167,8 +164,18 @@
         <PaneFallback />
       {:then m}
         {@const ArtifactsPanel = m.default}
-        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} refresh={pn.refreshSeq("artifacts")} />
+        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} />
       {/await}
+  </div>
+
+  <!-- Project Databases -->
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+    {#await import("@/databases/project-databases-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const ProjectDatabasesPanel = m.default}
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+    {/await}
   </div>
 
   <!-- Addon panes -->

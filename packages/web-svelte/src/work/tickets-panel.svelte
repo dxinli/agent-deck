@@ -4,6 +4,7 @@
   // edits here (docs/adr/0039-github-ticket-title-body-edit.md).
   // A single full-width list; clicking a row opens the shared detail dialog (Markdown preview, ticket actions, edit + save for `.scratch` files and GitHub issue titles/bodies).
   import type { EditorView } from "@codemirror/view";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import type {
     FsReadResult,
     FsWriteResult,
@@ -20,11 +21,11 @@
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
-  import { onRefreshSignal, watch } from "@/shell/runes.svelte.ts";
+  import { watch } from "@/shell/runes.svelte.ts";
   import WorkDetailDialog from "./work-detail-dialog.svelte";
   import { workErrorText } from "./work-display.ts";
 
-  let { client, cwd, visible = true, refresh = 0 }: { client: Client; cwd: string; visible?: boolean; refresh?: number } = $props();
+  let { client, cwd, visible = true }: { client: Client; cwd: string; visible?: boolean } = $props();
 
   let list = $state<TicketsListResult>();
   let listError = $state("");
@@ -244,10 +245,10 @@
     );
   }
 
-  onRefreshSignal(() => refresh, () => {
+  const refreshNow = () => {
     bump();
     refreshOpen();
-  });
+  };
 
   // Re-reads the parsed detail only (after a save), leaving the draft/disk state as saved.
   function refreshDetail() {
@@ -393,6 +394,11 @@
 </script>
 
 <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="tickets-panel">
+  <div class="flex shrink-0 items-center justify-end border-b px-2 py-1">
+    <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="tickets-refresh">
+      <RefreshCwIcon />
+    </Button>
+  </div>
   <nav class="flex min-h-0 flex-1 flex-col overflow-auto p-1" aria-label={t("app.work.tickets.title")}>
     {#if listError}
       <p role="alert" class="p-2 text-destructive text-xs">{listError}</p>

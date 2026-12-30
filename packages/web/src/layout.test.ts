@@ -5,24 +5,25 @@ import { DEFAULT_LAYOUT, SIDE_PANES, BOTTOM_PANES, activePane, areaOf, withPanes
 
 afterEach(() => (vi.restoreAllMocks(), localStorage.clear()));
 
-it("the layout is fixed: side panel owns the session panes, bottom panel owns Shell Terminal", () => {
+it("the layout is fixed: side panel owns the session panes, bottom panel owns Shell Terminal and Project Databases", () => {
   expect(DEFAULT_LAYOUT).toEqual({
     areas: {
       side: ["changes", "files", "graph", "plan", "tickets", "artifacts"],
-      bottom: ["terminal"],
+      bottom: ["terminal", "databases"],
     },
   });
   expect(SIDE_PANES).toEqual(["changes", "files", "graph", "plan", "tickets", "artifacts"]);
-  expect(BOTTOM_PANES).toEqual(["terminal"]);
+  expect(BOTTOM_PANES).toEqual(["terminal", "databases"]);
   for (const p of SIDE_PANES) expect(areaOf(p)).toBe("side");
   expect(areaOf("terminal")).toBe("bottom");
+  expect(areaOf("databases")).toBe("bottom");
   expect(areaOf("addon:example:stats")).toBe("side");
 });
 
 it("withPanes appends enabled addon panes to the side panel only and never duplicates one", () => {
   const l = withPanes(DEFAULT_LAYOUT, ["addon:example:stats", "addon:example:chart"]);
   expect(l.areas.side.slice(-2)).toEqual(["addon:example:stats", "addon:example:chart"]);
-  expect(l.areas.bottom).toEqual(["terminal"]);
+  expect(l.areas.bottom).toEqual(["terminal", "databases"]);
   expect(withPanes(l, ["addon:example:stats"]).areas.side.filter((p) => p === "addon:example:stats")).toHaveLength(1);
   expect(withPanes(DEFAULT_LAYOUT, [])).toBe(DEFAULT_LAYOUT);
 });
@@ -42,13 +43,16 @@ it("parsePaneTabs: bad input reads as empty; unknown panes drop; misplaced panes
   for (const raw of [null, "{x", "[]"]) expect(parsePaneTabs(raw)).toEqual({});
   expect(parsePaneTabs('{"side":"zzz","bottom":"files","narrow":"session"}')).toEqual({ narrow: "session" });
   expect(parsePaneTabs('{"side":"terminal","bottom":"files"}')).toEqual({});
+  expect(parsePaneTabs('{"side":"databases"}')).toEqual({});
   expect(parsePaneTabs('{"side":"graph","bottom":"terminal","narrow":"files"}')).toEqual({ side: "graph", bottom: "terminal", narrow: "files" });
+  expect(parsePaneTabs('{"bottom":"databases","narrow":"databases"}')).toEqual({ bottom: "databases", narrow: "databases" });
   expect(parsePaneTabs('{"narrow":"bogus"}')).toEqual({});
 });
 
 it("withPane remembers a pane under its fixed area and as narrow; session only as narrow", () => {
   expect(withPane({}, "changes")).toEqual({ narrow: "changes", side: "changes" });
   expect(withPane({}, "terminal")).toEqual({ narrow: "terminal", bottom: "terminal" });
+  expect(withPane({}, "databases")).toEqual({ narrow: "databases", bottom: "databases" });
   expect(withPane({ narrow: "changes", side: "changes" }, "session")).toEqual({ narrow: "session", side: "changes" });
   expect(withPane({}, "addon:example:stats")).toEqual({ narrow: "addon:example:stats", side: "addon:example:stats" });
 });

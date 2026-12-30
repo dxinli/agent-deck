@@ -11,7 +11,7 @@ vi.mock("@xterm/addon-fit", async () => (await import("./app-shell-test-mocks.ts
 vi.mock("@web/client.ts", async (orig) => (await import("./app-shell-test-mocks.ts")).clientModule(await orig<typeof import("@web/client.ts")>()));
 
 const ID = "11111111-2222-3333-4444-555555555555";
-const item = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
+const item = (id: string, title: string, cwd = "/p/demo"): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd, state: "idle", title, lastActivity: 0, transcript: true });
 const ADDON = {
   name: "example",
   source: { kind: "local", path: "/x" },
@@ -63,6 +63,7 @@ beforeEach(async () => {
     "models.list": { models: [] },
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
+    "databases.list": { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } },
     "addons.list": { addons: [], picks: {} },
   });
   await mount();
@@ -105,8 +106,13 @@ describe("fixed panels", () => {
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
     expect(tabs).toEqual(["changes", "files", "plan", "tickets", "artifacts"]);
     expect(sidePanel().querySelector('[data-testid="pane-terminal"]')).toBeNull();
-    // The terminal is a text shortcut in the side header (it lives in the bottom panel).
-    expect(sidePanel().querySelector('[data-testid="terminal-tab"]')).toBeTruthy();
+    // The side header right side holds only the Terminal and Database icon toggles with a thin divider.
+    expect(sidePanel().querySelector('[data-testid="terminal-tab"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="side-terminal-toggle"]')?.getAttribute("aria-label")).toBe("Terminal");
+    expect(sidePanel().querySelector('[data-testid="side-databases-toggle"]')?.getAttribute("aria-label")).toBe("Database");
+    expect(sidePanel().querySelector('[data-testid="side-toggle-divider"]')).not.toBeNull();
+    expect(sidePanel().querySelector('[data-testid^="dock-refresh"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
     // No movable-pane menus / flip / reset controls exist.
     expect(sidePanel().querySelector('[data-testid="dock-menu-side"]')).toBeNull();
     expect(sidePanel().querySelector('[data-testid="dock-side-flip"]')).toBeNull();
@@ -144,11 +150,11 @@ describe("fixed panels", () => {
     expect(localStorage.getItem("agent-deck.sidePanelOpen")).toBeNull();
   });
 
-  it("the Bottom panel opens from the terminal entry, maximizes / restores, hides, and remembers being open", async () => {
+  it("the Terminal icon opens the Bottom panel, maximizes / restores, hides, and remembers being open and its height", async () => {
     replies["terminal.list"] = { terminals: [{ id: "t1", title: "Terminal 1" }] };
     replies["terminal.attach"] = { buffer: "" };
     await openSide();
-    const entry = () => sidePanel().querySelector<HTMLElement>('[data-testid="terminal-tab"]')!;
+    const entry = () => sidePanel().querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!;
     expect(entry().getAttribute("aria-pressed")).toBe("false");
     entry().click();
     await settle();
@@ -174,16 +180,89 @@ describe("fixed panels", () => {
     expect(bottomPanel()).toBeNull();
     await remount();
     expect(bottomPanel()).toBeNull();
+
+    localStorage.setItem("agent-deck.terminalHeight", "320");
+    page.unmount();
+    await mount();
+    await openSide();
+    sidePanel().querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!.click();
+    await settle();
+    expect(page.el.querySelector<HTMLElement>('[data-testid="work-area"]')!.style.getPropertyValue("--terminal-h")).toBe("320px");
   });
 
-  it("pane tabs switch, remember the last selected pane, and the side refresh button re-reads that pane", async () => {
+  it("the Terminal and Database icons open, switch and collapse the two bottom panes one at a time", async () => {
+    replies["terminal.list"] = { terminals: [{ id: "t1", title: "Terminal 1" }] };
+    replies["terminal.attach"] = { buffer: "" };
+    replies["databases.list"] = {
+      machine: { status: "ok", platform: "linux", sources: [{ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" }] },
+      projects: { status: "ok", sources: [{ key: "project:/p/demo:docker-compose.yml:db", kind: "postgres", status: "not_running", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432", projectCwd: "/p/demo", composeRel: "docker-compose.yml", service: "db" }] },
+    };
+    await openSide();
+    const term = () => sidePanel().querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!;
+    const db = () => sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!;
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "false"]);
+    term().click();
+    await settle();
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+    expect(page.el.querySelector('[data-testid="terminal-panel"]')?.getAttribute("data-dock")).toBe("bottom");
+
+    db().click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases"]')).not.toBeNull());
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "true"]);
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
+    expect(page.el.querySelector('[data-testid="project-databases"]')?.textContent).not.toContain("Redis");
+
+    term().click();
+    await settle();
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+    expect(page.el.querySelector('[data-testid="terminal-panel"]')?.getAttribute("data-dock")).toBe("bottom");
+
+    db().click();
+    await settle();
+    expect(db().getAttribute("aria-pressed")).toBe("true");
+    db().click();
+    await settle();
+    expect(bottomPanel()).toBeNull();
+    expect([term().getAttribute("aria-pressed"), db().getAttribute("aria-pressed")]).toEqual(["false", "false"]);
+
+    // The open state and the last bottom pane survive a reload.
+    term().click();
+    await settle();
+    db().click();
+    await settle();
+    await remount();
+    await openSide();
+    expect(sidePanel().querySelector('[data-testid="side-databases-toggle"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(page.el.querySelector('[data-testid="project-databases"]')).not.toBeNull();
+  });
+
+  it("the Database icon is disabled with a tooltip and no action when no project is open", async () => {
+    page.unmount();
+    Object.assign(replies, { "session.list": { sessions: [item(ID, "Demo")], projects: [] } });
+    await mount();
+    await openSide();
+    const db = () => sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!;
+    expect(db().getAttribute("aria-disabled")).toBeNull();
+    page.el.querySelector<HTMLElement>('[data-testid="tab-new"]')!.click();
+    await settle();
+    expect(db().getAttribute("aria-disabled")).toBe("true");
+    expect(db().getAttribute("aria-label")).toContain("No project is open");
+    expect(db().getAttribute("title")).toContain("No project is open");
+    db().click();
+    await settle();
+    expect(bottomPanel()).toBeNull();
+    expect(sent.some((m) => m.type === "databases.list")).toBe(false);
+  });
+
+  it("pane tabs switch, remember the last selected pane, and the Files pane's own refresh re-reads it", async () => {
     replies["fs.list"] = { entries: [] };
     await import("@/files/files-panel.svelte");
     await openSide();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
     const fsLists = () => sent.filter((m) => m.type === "fs.list" && m.path === "/p/demo").length;
     const before = fsLists();
-    page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-side"]')!.click();
+    expect(sidePanel().querySelector('[data-testid="dock-refresh-side"]')).toBeNull();
+    page.el.querySelector<HTMLElement>('[data-testid="files-refresh"]')!.click();
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
 
@@ -203,19 +282,6 @@ describe("fixed panels", () => {
     expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("bottom refresh is disabled with the terminal reason while the terminal shows; side refresh stays on its own pane", async () => {
-    replies["fs.list"] = { entries: [] };
-    replies["terminal.create"] = { terminal: { id: "t1", title: "Terminal 1" } };
-    await openSide();
-    page.el.querySelector<HTMLElement>('[data-testid="terminal-tab"]')!.click();
-    await settle();
-    const side = page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-side"]')!;
-    expect(side.getAttribute("aria-disabled")).toBeNull();
-    const bottom = page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-bottom"]')!;
-    expect(bottom.getAttribute("aria-disabled")).toBe("true");
-    expect(bottom.getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
-  });
-
   it("addon pane views appear as Side panel tabs when enabled and leave no entry or gap when there is no addon", async () => {
     page.unmount();
     replies["addons.list"] = { addons: [ADDON], picks: {} };
@@ -227,9 +293,8 @@ describe("fixed panels", () => {
     tab.click();
     await settle();
     expect(tab.getAttribute("aria-selected")).toBe("true");
-    const r = page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-side"]')!;
-    expect(r.getAttribute("aria-disabled")).toBe("true");
-    expect(r.getAttribute("aria-label")).toBe("Refresh — This addon does not support refresh");
+    expect(sidePanel().querySelector('[data-testid^="dock-refresh"]')).toBeNull();
+    expect(sidePanel().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
 
     page.unmount();
     replies["addons.list"] = { addons: [], picks: {} };
@@ -259,7 +324,7 @@ describe("fixed panels", () => {
     expect(sidePanel().querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("the narrow Pane sheet keeps the unified refresh entry (below lg)", async () => {
+  it("the narrow Pane sheet has no global refresh; the pane's own refresh works inside the sheet", async () => {
     page.unmount();
     screen.width = 390;
     replies["fs.list"] = { entries: [] };
@@ -267,15 +332,85 @@ describe("fixed panels", () => {
     await mount();
     page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
     await settle();
-    const b = () => page.el.querySelector<HTMLElement>('[data-testid="pane-tabs-refresh"]')!;
-    expect(b()).toBeTruthy();
-    expect(b().getAttribute("aria-disabled")).toBeNull();
+    expect(page.el.querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="file-tree"]')).not.toBeNull());
     const fsLists = () => sent.filter((m) => m.type === "fs.list" && m.path === "/p/demo").length;
     const before = fsLists();
-    b().click();
+    page.el.querySelector<HTMLElement>('[data-testid="file-tree"]')!.closest('[data-testid="pane-sheet"]')!
+      .querySelector<HTMLElement>('[data-testid="files-refresh"]')!.click();
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
+  });
+});
+
+const dbList = {
+  machine: { status: "ok", platform: "linux", sources: [{ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" }] },
+  projects: {
+    status: "ok",
+    sources: [
+      { key: "project:/p/demo:docker-compose.yml:db", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5432, address: "127.0.0.1:5432", projectCwd: "/p/demo", composeRel: "docker-compose.yml", service: "db" },
+      { key: "project:/p/other:compose.yaml:cache", kind: "postgres", status: "reachable", host: "127.0.0.1", port: 5433, address: "127.0.0.1:5433", projectCwd: "/p/other", composeRel: "compose.yaml", service: "cache" },
+    ],
+  },
+};
+
+describe("Project Databases bottom pane", () => {
+  const dbCalls = () => sent.filter((m) => m.type === "databases.list").length;
+
+  it("shows only the current Project's Project sources, follows the shown Session's Project, and does not rescan on collapse/reopen", async () => {
+    const B = "66666666-7777-8888-9999-000000000000";
+    page.unmount();
+    replies["session.list"] = { sessions: [item(ID, "Demo"), item(B, "Other", "/p/other")], projects: ["/p/demo", "/p/other"] };
+    replies["session.subscribe"] = (m: { sessionId: string }) => ({ logEpoch: "e1", session: m.sessionId === B ? item(B, "Other", "/p/other") : item(ID, "Demo") });
+    replies["databases.list"] = dbList;
+    await mount();
+    await openSide();
+    sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
+    expect(dbCalls()).toBe(1);
+    const paneText = () => page.el.querySelector('[data-testid="project-databases"]')!.textContent!;
+    expect(paneText()).toContain("127.0.0.1:5432");
+    expect(paneText()).not.toContain("127.0.0.1:5433");
+    expect(paneText()).not.toContain("Redis");
+
+    // Collapse and reopen the same Project: the previous results stay, no automatic rescan.
+    sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
+    await settle();
+    expect(bottomPanel()).toBeNull();
+    sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
+    await settle();
+    expect(dbCalls()).toBe(1);
+    expect(paneText()).toContain("127.0.0.1:5432");
+
+    // Own Refresh rescans.
+    page.el.querySelector<HTMLElement>('[data-testid="project-databases-refresh"]')!.click();
+    await vi.waitFor(() => expect(dbCalls()).toBe(2));
+
+    // Switching the shown Session to another Project scans the new Project once and hides the old one.
+    page.el.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${B}"]`)!.click();
+    await vi.waitFor(() => expect(dbCalls()).toBe(3));
+    await vi.waitFor(() => expect(paneText()).toContain("127.0.0.1:5433"));
+    expect(paneText()).not.toContain("127.0.0.1:5432");
+    await settle(120);
+    expect(dbCalls()).toBe(3);
+  });
+
+  it("narrow Pane sheet lists Project Databases and renders the current Project's sources inside the sheet", async () => {
+    page.unmount();
+    screen.width = 390;
+    replies["databases.list"] = dbList;
+    await mount();
+    page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    await settle();
+    const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
+    expect([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(
+      expect.arrayContaining(["terminal", "databases"]),
+    );
+    expect(sheet().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
+    sheet().querySelector<HTMLElement>('[data-testid="pane-databases"]')!.click();
+    await vi.waitFor(() => expect(sheet().querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
+    expect(sheet().querySelector('[data-testid="project-databases"]')).not.toBeNull();
+    expect(sheet().textContent).not.toContain("Redis");
   });
 });
 
@@ -390,7 +525,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(sheet(), "Panes opens the Pane sheet").not.toBeNull();
     expect.soft(sheet()?.tagName, "sheet is a labelled section").toBe("SECTION");
     expect.soft(sheet()?.getAttribute("aria-label"), "sheet label").toBe("Panes");
-    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"]);
+    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["changes", "files", "graph", "terminal", "databases", "plan", "tickets", "artifacts"]);
     expect.soft(q('[data-testid="pane-session"]'), "no session tab in the sheet").toBeNull();
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files is the default selected pane").toBe("true");
     await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull());
@@ -436,6 +571,7 @@ describe("narrow Pane sheet", () => {
       "changes",
       "files",
       "terminal",
+      "databases",
       "plan",
       "tickets",
       "artifacts",
@@ -449,7 +585,7 @@ describe("narrow Pane sheet", () => {
     resize(390);
     await settle();
     expect.soft(sheet(), "sheet stays open after narrowing").not.toBeNull();
-    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["changes", "files", "terminal", "plan", "tickets", "artifacts", "addon:example:stats"]);
+    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["changes", "files", "terminal", "databases", "plan", "tickets", "artifacts", "addon:example:stats"]);
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
 
     resize(800);
@@ -464,9 +600,30 @@ describe("narrow Pane sheet", () => {
     await mount();
     q('[data-testid="panes-button"]')!.click();
     await settle();
-    expect.soft(sheetTabs(), "Shell Terminal stays listed to start a shell").toContain("terminal");
+    expect.soft(sheetTabs(), "Shell Terminal and Project Databases stay listed").toEqual(expect.arrayContaining(["terminal", "databases"]));
     expect.soft(q('[data-testid="pane-terminal"]')?.getAttribute("aria-selected"), "unavailable terminal is not the shown pane").not.toBe("true");
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
+  });
+
+  it("narrow: the Project menu Databases jump opens the Pane sheet on Project Databases for that Project", async () => {
+    page.unmount();
+    screen.width = 390;
+    replies["databases.list"] = dbList;
+    await mount();
+    page.el.querySelector<HTMLElement>('[data-testid="open-drawer"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-cwd="/p/demo"] h3')).not.toBeNull(), { timeout: 3000 });
+    page.el.querySelector<HTMLElement>('[data-cwd="/p/demo"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
+    expect(item, "group-menu-databases").not.toBeNull();
+    item.click();
+    await settle();
+    expect(q('[data-testid="pane-sheet"]'), "Pane sheet opened").not.toBeNull();
+    expect(q('[data-testid="pane-databases"]')?.getAttribute("aria-selected"), "Project Databases selected").toBe("true");
+    await vi.waitFor(() => expect(q('[data-testid="project-databases-source"]')?.textContent).toContain("127.0.0.1:5432"), { timeout: 3000 });
+    expect(q('[data-testid="pane-sheet"]')!.contains(q('[data-testid="project-databases"]')), "pane rendered inside the sheet").toBe(true);
+    expect(q('[data-testid="project-databases"]')!.textContent).not.toContain("127.0.0.1:5433");
   });
 
   it("resizing between desktop and narrow keeps the session, selected pane and panel open state coherent without an orphan sheet", async () => {
@@ -478,7 +635,7 @@ describe("narrow Pane sheet", () => {
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
     await settle();
     expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "desktop Changes selected").toBe("true");
-    const terminalEntry = sidePanel().querySelector<HTMLElement>('[data-testid="terminal-tab"]')!;
+    const terminalEntry = sidePanel().querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!;
     terminalEntry.click();
     await settle();
     await vi.waitFor(() => expect(bottomPanel()).not.toBeNull());
