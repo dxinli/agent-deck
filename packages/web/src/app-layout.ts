@@ -9,7 +9,7 @@ export const CARD = "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl b
 export const RESIZE_STEP = 32;
 
 /** The app command a pane tab runs (the guided tour spotlights it); every built-in Side / sheet pane has one. */
-const PANE_COMMANDS: readonly PaneId[] = ["files", "changes", "graph", "plan", "tickets", "artifacts"];
+const PANE_COMMANDS: readonly PaneId[] = ["files", "git", "work"];
 export const paneCommand = (p: PaneId): string | undefined => (PANE_COMMANDS.includes(p) ? `pane.${p}` : undefined);
 
 /** Side panel width: 280 px up to the window minus 480 px for the session. */

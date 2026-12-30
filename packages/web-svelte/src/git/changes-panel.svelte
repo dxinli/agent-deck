@@ -14,11 +14,11 @@
   import ListIcon from "@lucide/svelte/icons/list";
   import ListTreeIcon from "@lucide/svelte/icons/list-tree";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import SearchIcon from "@lucide/svelte/icons/search";
   import type { FsMediaResult, FsReadResult, GitDiff, GitDiffResult, GitLogResult, GitOperation, GitOperationResult, GitStatusResult } from "@agent-deck/protocol";
   import { untrack, type Snippet } from "svelte";
-  import { onRefreshSignal } from "@/shell/runes.svelte.ts";
   import { fileStats, sessionChanges, type Stats } from "@web/changes.ts";
   import { setChangesSelected } from "@web/changes-focus.ts";
   import { isLargeStats } from "@web/diff-stats.ts";
@@ -103,8 +103,6 @@
     ignoreSubmodules?: boolean;
     /** Reload from disk also asks `git.repos` again. */
     onReload?: () => void;
-    /** The unified refresh signal: a new value re-reads the status and every diff. */
-    refresh?: number;
     /** Add to prompt and the selection menu (Add to chat, Quote): the text goes into the prompt box. Without it the panel offers neither. */
     onSend?: (text: string) => void;
     /** After a commit: files changed on disk's git state (the file tree marks). */
@@ -115,12 +113,22 @@
     project?: string;
     /** Why commit message generation is unavailable for the session's CLI (GH-54); undefined = available. */
     generateGap?: string;
+    /** Git pane embedding: the shared Git toolbar owns the repository selector and Refresh; the detail layout follows `stacked`. */
+    embedded?: boolean;
+    /** Forces the stacked (accordion) detail layout when the container is narrow; undefined: the viewport's narrow rule. */
+    stacked?: boolean;
+    /** Bumped by the Git pane's Refresh: re-reads status, every diff and sides. */
+    refreshSeq?: number;
+    /** Bumped by the palette Commit/Push command: switches to Uncommitted so the commit box can answer the ask. */
+    commitBoxSeq?: number;
   }
 
-  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, refresh = 0, onGitWrite, onResolve, project, onSend, generateGap }: Props = $props();
+  let { client, view, cwd, onOpen, onCopy, hidden, onCount, sessionId, initialChoice, onPopOut, reveal, emptyText, repos, ignoreSubmodules, onReload, onGitWrite, onResolve, project, onSend, generateGap, embedded, stacked, refreshSeq, commitBoxSeq }: Props = $props();
 
   const narrowNow = narrowRune();
   const narrow = $derived(narrowNow.current);
+  /** The stacked accordion layout: viewport narrow, or the Git pane's narrow detail container. */
+  const compact = $derived(embedded ? (stacked ?? narrow) : narrow);
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
 
@@ -141,19 +149,41 @@
   let disk = $state.raw<Record<string, Disk>>({});
   let reload = $state(0);
   const bump = () => (reload += 1);
-  // The unified refresh (a header button): the initial value is skipped so mounting does not read twice.
-  onRefreshSignal(() => refresh, () => {
-    bumpAll();
-    onReload?.();
-  });
-  // The unified refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
+  // Refresh and a finished git operation: the changed files are read again too (a file change alone reads that file only).
   const bumpAll = () => {
     bump();
     reloadAll += 1;
   };
+  /** The toolbar Refresh: re-reads the status, every diff and the repository list. */
+  const refreshNow = () => {
+    bumpAll();
+    onReload?.();
+  };
+  // The Git pane's Refresh: the shared toolbar owns it; re-read the status and every diff here.
+  let seenRefresh = untrack(() => refreshSeq ?? 0);
+  $effect(() => {
+    const seq = refreshSeq;
+    if (seq === undefined) return;
+    untrack(() => {
+      if (seq === seenRefresh) return;
+      seenRefresh = seq;
+      bumpAll();
+    });
+  });
+  // The palette Commit / Push command revealed the Git pane: show the commit box's Uncommitted mode.
+  let seenCommitBox = untrack(() => commitBoxSeq ?? 0);
+  $effect(() => {
+    const seq = commitBoxSeq;
+    if (seq === undefined) return;
+    untrack(() => {
+      if (seq === seenCommitBox) return;
+      seenCommitBox = seq;
+      if (git !== false) pick("uncommitted");
+    });
+  });
   let selected = $state<string>();
   let chosen = $state(loadStyle());
-  const style = $derived<DiffStyle>(narrow ? "unified" : chosen);
+  const style = $derived<DiffStyle>(!embedded && narrow ? "unified" : chosen);
   const choose = (s: DiffStyle) => {
     chosen = s;
     saveStyle(s);
@@ -483,11 +513,11 @@
   let listWidth = $state<number | undefined>(loadListWidth());
   $effect(() => saveListWidth(listWidth));
   // No filter in the narrow accordion (OpenCode has none there).
-  const q = $derived(narrow ? "" : filter.trim().toLowerCase());
+  const q = $derived(narrow && !embedded ? "" : filter.trim().toLowerCase());
   const matched = $derived(q ? rows.filter((r) => relPath(r.path, cwd).toLowerCase().includes(q)) : rows);
   const tree = $derived(fileTree(matched, cwd));
   let listView = $state(loadListView());
-  const flat = $derived(narrow || listView === "list");
+  const flat = $derived(compact || listView === "list");
   // The order on screen: the tree's, or by path in the list view and the narrow accordion (OpenCode's mobile review).
   const shown = $derived(
     flat
@@ -524,9 +554,9 @@
   let narrowRows = $state<ChangesRows>();
   const wideItems = $derived(listItems(tree, closed, flat ? shown : undefined));
   const scrollRow = (path: string) => {
-    const i = narrow ? shown.findIndex((r) => r.path === path) : wideItems.findIndex((it) => it.kind === "file" && it.row.path === path);
-    if (i >= 0) (narrow ? narrowRows : wideRows)?.scrollToIndex(i);
-    return i >= 0 && !!(narrow ? narrowRows : wideRows);
+    const i = compact ? shown.findIndex((r) => r.path === path) : wideItems.findIndex((it) => it.kind === "file" && it.row.path === path);
+    if (i >= 0) (compact ? narrowRows : wideRows)?.scrollToIndex(i);
+    return i >= 0 && !!(compact ? narrowRows : wideRows);
   };
   $effect(() => {
     // Re-runs while the revealed row is not in the list yet (the list and the open folders are read here).
@@ -558,7 +588,7 @@
   // Narrow: the open rows near the viewport only (Expand all on 3000 files must not read 3000 files).
   let narrowWindow = $state.raw<[number, number]>([0, -1]);
   const wanted = $derived(
-    narrow
+    compact
       ? shown
           .slice(narrowWindow[0], narrowWindow[1] + 1)
           .filter((r) => expanded[r.path])
@@ -633,7 +663,7 @@
   });
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (hidden || narrow || listEl?.checkVisibility?.() === false || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      if (hidden || compact || listEl?.checkVisibility?.() === false || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
       // The side panel's keys stop while the popup viewer (a modal dialog without this panel) shows.
       const modal = document.querySelector('[aria-modal="true"]');
       if (modal && !modal.contains(listEl)) return;
@@ -852,7 +882,7 @@
       offer("diffMode", { mode: v as DiffMode, def: loadDiffMode(), streak: streak(v) }, () => saveDiffMode(v as DiffMode));
     }}
   >
-    <SelectTrigger aria-label={t("files.changes.diffMode")} data-testid="diff-mode" class={cn("min-w-0", narrow ? "flex-1 data-[size=default]:h-11" : "w-40 shrink-0 data-[size=default]:h-7")}>
+    <SelectTrigger aria-label={t("files.changes.diffMode")} data-testid="diff-mode" class={cn("min-w-0", compact ? "flex-1 data-[size=default]:h-11" : "w-40 shrink-0 data-[size=default]:h-7")}>
       <SelectValue>
         {#snippet children(v)}{v ? t(MODE_KEY[v as DiffMode]) : ""}{/snippet}
       </SelectValue>
@@ -882,7 +912,7 @@
       aria-label={t("files.changes.compare")}
       title={gitDiff?.base ? t("files.changes.mergeBase", { sha: gitDiff.base.slice(0, 8) }) : undefined}
       data-testid="diff-branch"
-      class={cn("min-w-0", narrow ? "w-full data-[size=default]:h-11" : "w-44 shrink-0 data-[size=default]:h-7")}
+      class={cn("min-w-0", compact ? "w-full data-[size=default]:h-11" : "w-44 shrink-0 data-[size=default]:h-7")}
     >
       <SelectValue>
         {#snippet children(v)}{v ? short(v) : t("files.changes.pickBranch")}{/snippet}
@@ -910,6 +940,25 @@
         data-testid={`diff-scope-${s}`}
       >
         {s === "project" ? t("files.changes.project") : t("files.changes.all")}
+      </Button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet styleToggle()}
+  <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
+    {#each STYLES as s (s)}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-pressed={style === s}
+        aria-label={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
+        title={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
+        class={cn(style === s && "bg-card shadow-xs hover:bg-card")}
+        onclick={() => choose(s)}
+        data-testid={`diff-${s}`}
+      >
+        {#if s === "unified"}<Rows2Icon />{:else}<Columns2Icon />{/if}
       </Button>
     {/each}
   </div>
@@ -951,14 +1000,29 @@
 
 {#if shownOnce}
   <div bind:this={panelEl} class="flex min-h-0 flex-1 flex-col" {hidden} data-testid="changes-panel">
-    {#if narrow}
+    {#if compact}
       <div class="shrink-0 border-b">
-        <div class="flex h-14 items-center gap-2 px-3">
+        <div class="flex min-h-14 flex-wrap items-center gap-2 px-3 py-1">
           {@render modeSelect()}
-          <div class="flex items-center gap-2 max-md:gap-2" data-testid="changes-actions">
+          <div class="flex flex-wrap items-center gap-2 max-md:gap-2" data-testid="changes-actions">
             {#if rows.length > 0}
               <Button size="sm" variant="outline" class="h-11" onclick={() => (expanded = allExpanded ? {} : Object.fromEntries(shown.map((r) => [r.path, true])))} data-testid="expand-all">
                 {#if allExpanded}<ChevronsDownUpIcon />{:else}<ChevronsUpDownIcon />{/if} {allExpanded ? t("files.changes.collapseAll") : t("files.changes.expandAll")}
+              </Button>
+            {/if}
+            {#if embedded && shown.length > 0}
+              <span class="font-mono text-muted-foreground text-xs" data-testid="file-position">{index + 1}/{shown.length}</span>
+              <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(-1)} title={t("files.changes.prevTitle")} aria-label={t("files.changes.prev")}>
+                <ArrowLeftIcon />
+              </Button>
+              <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
+                <ArrowRightIcon />
+              </Button>
+            {/if}
+            {#if embedded}{@render styleToggle()}{/if}
+            {#if !embedded}
+              <Button size="icon-sm" variant="ghost" class="size-11" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
+                <RefreshCwIcon />
               </Button>
             {/if}
             {#if onPopOut}
@@ -968,8 +1032,21 @@
             {/if}
           </div>
         </div>
-        {#if selectorShown && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
+        {#if selectorShown && !embedded && repos?.list}<div class="flex min-h-11 items-center border-t px-3" data-testid="repo-row">{@render repoSelect()}</div>{/if}
         {#if effective === "branch"}<div class="flex min-h-11 items-center border-t px-3" data-testid="branch-row">{@render branchSelect()}</div>{/if}
+        {#if embedded}
+          <label class="relative flex items-center border-t px-3 py-1">
+            <SearchIcon class="pointer-events-none absolute left-5 size-4 text-faint" aria-hidden="true" />
+            <input
+              type="search"
+              bind:value={filter}
+              placeholder={t("files.filter")}
+              aria-label={t("files.filter")}
+              class="h-11 w-full rounded-md bg-secondary/60 pr-2 pl-8 text-sm outline-none placeholder:text-muted-foreground hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="changes-filter"
+            />
+          </label>
+        {/if}
         {#if rows.length > 0 || !gitMode}
           <div class="flex min-h-11 items-center gap-2 border-t px-3">
             {@render counts()}
@@ -981,7 +1058,7 @@
     {:else}
       <div class="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1">
         {@render modeSelect()}
-        {@render repoSelect()}
+        {#if !embedded}{@render repoSelect()}{/if}
         {#if effective === "branch"}{@render branchSelect()}{/if}
         {@render counts()}
         <div class="ml-auto flex items-center gap-1" data-testid="changes-actions">
@@ -996,27 +1073,17 @@
           <Button size="icon-sm" variant="ghost" disabled={!shown.length} onclick={() => cycle(1)} title={t("files.changes.nextTitle")} aria-label={t("files.changes.next")}>
             <ArrowRightIcon />
           </Button>
+          {#if !embedded}
+            <Button size="icon-sm" variant="ghost" onclick={refreshNow} title={t("app.dock.refresh")} aria-label={t("app.dock.refresh")} data-testid="changes-refresh">
+              <RefreshCwIcon />
+            </Button>
+          {/if}
           {#if onPopOut}
             <Button size="icon-sm" variant="ghost" onclick={onPopOut} title={t("files.changes.popup")} aria-label={t("files.changes.popupLong")} data-testid="changes-popout">
               <Maximize2Icon />
             </Button>
           {/if}
-          <div class="flex rounded-md bg-secondary p-0.5" role="group" aria-label={t("files.diffView")}>
-            {#each STYLES as s (s)}
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-pressed={style === s}
-                aria-label={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
-                title={s === "unified" ? t("files.diffUnified") : t("files.diffSplit")}
-                class={cn(style === s && "bg-card shadow-xs hover:bg-card")}
-                onclick={() => choose(s)}
-                data-testid={`diff-${s}`}
-              >
-                {#if s === "unified"}<Rows2Icon />{:else}<Columns2Icon />{/if}
-              </Button>
-            {/each}
-          </div>
+          {@render styleToggle()}
         </div>
       </div>
     {/if}
@@ -1049,9 +1116,9 @@
       <div class="flex min-h-0 flex-1 flex-col overflow-auto">
         {@render message()}
         <!-- A scope that hides every file still offers the way back. -->
-        {#if !gitMode && !narrow}<div class="mx-auto pb-4">{@render scopeGroup()}</div>{/if}
+        {#if !gitMode && !compact}<div class="mx-auto pb-4">{@render scopeGroup()}</div>{/if}
       </div>
-    {:else if narrow}
+    {:else if compact}
       <!-- OpenCode's mobile review: an accordion of the files, each diff under its row. -->
       <div bind:this={accordionScroll} class="min-h-0 flex-1 overflow-auto p-3">
         <!-- Each line has a bottom border; the last one is hidden under the frame's. -->

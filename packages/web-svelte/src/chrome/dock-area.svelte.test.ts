@@ -15,7 +15,7 @@ afterEach(() => {
 type Props = Record<string, unknown>;
 const header = (area: DockArea, over: Props = {}) => {
   const onSelect = vi.fn();
-  const props = { area, panes: (area === "side" ? ["changes", "files", "graph"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, onSelect, ...over };
+  const props = { area, panes: (area === "side" ? ["git", "files", "work"] : ["terminal"]) as PaneId[], active: (area === "side" ? "files" : "terminal") as PaneId, changes: 3, onSelect, ...over };
   app = mount(DockHeader, { target: document.body, props: props as never });
   flushSync();
   return { onSelect };
@@ -33,34 +33,17 @@ describe("DockHeader", () => {
     const fns = header("side");
     expect(document.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Side panel");
     const tabs = [...document.querySelectorAll<HTMLElement>('[role="tab"]')];
-    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["changes3", "files", "graph"]);
+    expect(tabs.map((t) => t.textContent!.replace(/\s+/g, ""))).toEqual(["git3", "files", "work"]);
     expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     tabs[0]!.click();
-    expect(fns.onSelect).toHaveBeenCalledWith("changes");
+    expect(fns.onSelect).toHaveBeenCalledWith("git");
   });
 
-  it("shows the terminal text entry after the pane tabs when given, pressed while the terminal is in sight, and calls back", () => {
-    const onClick = vi.fn();
-    header("side", { panes: ["changes", "files", "graph", "artifacts"], active: "files", terminalEntry: { label: "terminal", pressed: false, command: "terminal.toggle", onClick } });
-    const entry = doc("terminal-tab");
-    expect(entry.textContent!.trim()).toBe("terminal");
-    expect(entry.getAttribute("aria-pressed")).toBe("false");
-    expect(entry.getAttribute("data-command")).toBe("terminal.toggle");
-    const tablist = document.querySelector('[role="tablist"]')!;
-    expect(entry.closest('[role="tablist"]')).toBeNull();
-    expect(tablist.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    entry.click();
-    expect(onClick).toHaveBeenCalledOnce();
-  });
-
-  it("the terminal text entry shows its pressed state", () => {
-    header("side", { terminalEntry: { label: "terminal", pressed: true, command: "terminal.toggle", onClick: vi.fn() } });
-    expect(doc("terminal-tab").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("has no terminal text entry by default", () => {
+  it("has no terminal text entry and no unified refresh button", () => {
     header("side");
     expect(doc("terminal-tab")).toBeNull();
+    expect(doc("dock-refresh-side")).toBeNull();
+    expect(doc("pane-tabs-refresh")).toBeNull();
   });
 
   it("has no pane-move / flip / reset menu, no draggable or drop-target pane tabs, and no pane context menu", async () => {
@@ -72,7 +55,7 @@ describe("DockHeader", () => {
     Object.assign(drag, { dataTransfer: { types: ["application/x-agent-deck-tab"], dropEffect: "" } });
     tabEl("files").dispatchEvent(drag);
     expect(drag.defaultPrevented).toBe(false);
-    await openContext(tabEl("graph"));
+    await openContext(tabEl("work"));
     for (const id of ["pane-move", "pane-move-main", "pane-reset", "dock-move", "dock-move-main", "dock-side-flip", "dock-reset"]) expect(doc(id)).toBeNull();
   });
 });

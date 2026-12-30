@@ -108,24 +108,15 @@ afterEach(() => {
 });
 
 describe("Databases entry points", () => {
-  it("the sidebar Databases button stays and opens /tools with the Databases panel expanded without adding a workspace tab", async () => {
+  it("the left sidebar has no Databases text button and stays in the workbench", async () => {
     screen.width = 390;
     await mountShell();
     await click(q('[data-testid="open-drawer"]')!);
     expect(q('[data-testid="sidebar"]')!.classList.contains("translate-x-0")).toBe(true);
-    const entry = q('[data-testid="sidebar-databases"]')!;
-    expect(entry, "sidebar-databases entry").not.toBeNull();
-    await click(entry);
-    expect(location.pathname, "unified Tool view route").toBe("/tools");
-    expect(q('[data-testid="sidebar"]'), "workspace drawer left behind").toBeNull();
-    expect(q('[data-testid="tool-view"]')?.dataset.tool, "unified Tool view").toBe("tools");
-    expect(q('[data-testid="tool-view-title"]')?.textContent, "page title").toBe("Tools");
-    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
-    expect.soft(dbPanelShown(), "Databases panel expanded by the trigger").toBe(true);
-    expect.soft(toolToggle()?.getAttribute("aria-expanded"), "header toggle expanded").toBe("true");
-    expect.soft(sent.some((m) => m.type === "databases.list"), "scan triggered").toBe(true);
-    expect(tabIds(page.el), "no workspace tab").toEqual([]);
-    expect.soft(localStorage.getItem("agent-deck.tabs") ?? "[]", "no databases tab stored").not.toContain("databases");
+    expect(q('[data-testid="sidebar-databases"]'), "sidebar Databases button removed").toBeNull();
+    expect(q('[data-testid="tool-view"]'), "no Tool view navigation").toBeNull();
+    expect(location.pathname).toBe("/");
+    expect(q('[data-testid="databases"]'), "no Tool view Databases panel in the workspace").toBeNull();
   });
 
   it("replaces the old Open databases command with Open tools in the command palette", async () => {
@@ -139,59 +130,64 @@ describe("Databases entry points", () => {
     expect(item.querySelector('[data-testid="palette-title"]')!.textContent).toBe("Open tools");
   });
 
-  it("has no topbar Databases entry; the Tools entry is hidden on narrow screens while the sidebar Databases button stays", async () => {
+  it("has no topbar Databases entry; the Tools entry is hidden on narrow screens and no sidebar Databases button remains", async () => {
     await mountShell({}, { width: 390 });
     expect(q('[data-testid="databases-toggle"]'), "old topbar Databases entry removed").toBeNull();
     expect(q('[data-testid="tools-toggle"]')!.classList.contains("max-sm:hidden"), "Tools header entry hidden on narrow").toBe(true);
-    expect(q('[data-testid="sidebar-databases"]'), "sidebar Databases button stays").not.toBeNull();
+    expect(q('[data-testid="sidebar-databases"]'), "sidebar Databases button removed").toBeNull();
   });
 
-  it("opens the unified Tool view from the Project menu Databases jump, expands the panel, scans and focuses the Project block", async () => {
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
-    try {
-      await mountShell({
-        "session.list": { sessions: [], projects: ["/p/shop"] },
-        "databases.list": {
-          machine: { status: "ok", platform: "linux", sources: [] },
-          projects: {
-            status: "ok",
-            sources: [
-              {
-                key: "project:/p/shop:docker-compose.yml:db",
-                kind: "postgres",
-                status: "not_running",
-                host: "127.0.0.1",
-                port: 5432,
-                address: "127.0.0.1:5432",
-                projectCwd: "/p/shop",
-                composeRel: "docker-compose.yml",
-                service: "db",
-              },
-            ],
-          },
+  it("opens the workbench Project Databases pane from the Project menu Databases jump, not the Tool view", async () => {
+    await mountShell({
+      "session.list": { sessions: [], projects: ["/p/shop", "/p/other"] },
+      "databases.list": {
+        machine: { status: "ok", platform: "linux", sources: [{ key: "host:redis:6379", kind: "redis", status: "reachable", host: "127.0.0.1", port: 6379, address: "127.0.0.1:6379" }] },
+        projects: {
+          status: "ok",
+          sources: [
+            {
+              key: "project:/p/shop:docker-compose.yml:db",
+              kind: "postgres",
+              status: "not_running",
+              host: "127.0.0.1",
+              port: 5432,
+              address: "127.0.0.1:5432",
+              projectCwd: "/p/shop",
+              composeRel: "docker-compose.yml",
+              service: "db",
+            },
+            {
+              key: "project:/p/other:compose.yaml:cache",
+              kind: "redis",
+              status: "reachable",
+              host: "127.0.0.1",
+              port: 5433,
+              address: "127.0.0.1:5433",
+              projectCwd: "/p/other",
+              composeRel: "compose.yaml",
+              service: "cache",
+            },
+          ],
         },
-      });
-      page.el.querySelector<HTMLElement>('[data-cwd="/p/shop"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-      await settle();
-      const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
-      expect(item, "group-menu-databases").not.toBeNull();
-      await click(item);
-      expect(location.pathname, "unified Tool view route").toBe("/tools");
-      expect(new URLSearchParams(location.search).get("project"), "project target query").toBe("/p/shop");
-      expect(q('[data-testid="tool-view"]')?.dataset.tool, "unified Tool view").toBe("tools");
-      expect(q('[data-testid="titlebar"]'), "workspace unmounted").toBeNull();
-      expect(q('[data-testid="sidebar"]'), "workspace sidebar unmounted").toBeNull();
-      await vi.waitFor(() => expect(q('[data-testid="databases-project"]')).not.toBeNull(), { timeout: 3000 });
-      expect.soft(dbPanelShown(), "Databases panel expanded").toBe(true);
-      expect.soft(sent.filter((m) => m.type === "databases.list"), "deep link scans once").toHaveLength(1);
-      const project = q('[data-testid="databases-project"]')!;
-      expect.soft(project.dataset.projectCwd, "target Project block rendered").toBe("/p/shop");
-      await vi.waitFor(() => expect(scroll).toHaveBeenCalled(), { timeout: 3000 });
-      expect.soft(document.activeElement, "target Project block focused").toBe(project);
-      expect.soft(project.classList.contains("ring-2"), "target Project highlighted").toBe(true);
-    } finally {
-      scroll.mockRestore();
-    }
+      },
+    });
+    page.el.querySelector<HTMLElement>('[data-cwd="/p/shop"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
+    expect(item, "group-menu-databases").not.toBeNull();
+    await click(item);
+    expect(location.pathname, "stays in the workbench").toBe("/");
+    expect(q('[data-testid="tool-view"]'), "unified Tool view not opened").toBeNull();
+    expect(q('[data-testid="titlebar"]'), "workspace stays mounted").not.toBeNull();
+    expect(q('[data-testid="sidebar"]'), "workspace sidebar stays mounted").not.toBeNull();
+    await vi.waitFor(() => expect(q('[data-testid="project-databases-source"]')).not.toBeNull(), { timeout: 3000 });
+    expect(q('[data-testid="bottom-panel"]')!.contains(q('[data-testid="project-databases"]')), "Project Databases in the bottom panel").toBe(true);
+    expect.soft(sent.filter((m) => m.type === "databases.list"), "pane scans once on opening").toHaveLength(1);
+    const project = q('[data-testid="project-databases-project"]')!;
+    expect.soft(project.dataset.projectCwd, "current Project rendered").toBe("/p/shop");
+    const text = q('[data-testid="project-databases"]')!.textContent!;
+    expect.soft(text, "other Projects hidden").not.toContain("127.0.0.1:5433");
+    expect.soft(text, "Machine hidden").not.toContain("127.0.0.1:6379");
   });
 });
 

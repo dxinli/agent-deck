@@ -6,8 +6,6 @@
 
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
-  import { NEW_TAB } from "@web/tabs.ts";
-  import { EMPTY_VIEW } from "@web/app-shell.ts";
   import AddonFrame from "@/markdown/addon-frame.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -18,12 +16,20 @@
   const pn = app.panels;
   const tgt = $derived(pn.panelTarget);
   const client = $derived(app.conn.client);
+  /** Narrow Pane sheet on a new-session draft (no desktop panel target): only Project Databases is hosted, scoped to the sheet. */
+  const draftSheet = $derived(!pn.panelTarget && pn.sheetShown && app.send.draftShown && !!app.send.draftProject);
   const sid = $derived(tgt?.sessionId);
   // GH-54: commit message generation is Claude-only; gate it by the shown Session's capability flags.
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const onSend = () => pn.setPane("session");
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
+  const onResolve = (prompt: string) => {
+    if (sid) {
+      app.addons.addonApi.insert(sid, prompt);
+      pn.setPane("session");
+    } else if (tgt) app.send.newSession(tgt.cwd);
+  };
 </script>
 
 {#if tgt && client}
@@ -45,7 +51,7 @@
           editors={pn.editors}
           suspended={!!pn.fileDialog}
           onPopOut={() => pn.popFile()}
-          onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes"))}
+          onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("git"))}
           onFindInFiles={() => app.cmds.showFind()}
           openPath={pn.openFile?.path}
           openLine={pn.openFile?.line}
@@ -58,117 +64,66 @@
           onToggleTree={() => (pn.fileTree = !pn.fileTree)}
           gitStamp={pn.treeStamp}
           repos={pn.repoList}
-          onShowGraph={() => pn.reveal("graph")}
+          onShowGraph={() => pn.reveal("git")}
           onOpenCommit={pn.openCommit}
           visible={pn.inSight("files")}
-          refresh={pn.refreshSeq("files")}
           sync={false}
         />
       {/await}
   </div>
 
-  <!-- Changes: keyed by the session (React `key`); the new-session tab has its own panel. -->
-  <div class="contents" {@attach portal(() => pn.hosts.changes)}>
-    {#key sid ?? NEW_TAB}
-      {#if sid}
-        <!-- A TUI session has no transcript view; its Changes panel still works in the git modes (view = EMPTY_VIEW). -->
-        {#await import("@/git/changes-panel.svelte")}
-          <PaneFallback />
-        {:then m}
-          {@const ChangesPanel = m.default}
-          <ChangesPanel
-            hidden={!pn.shows("changes")}
-            onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-            onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
-            {client}
-            view={EMPTY_VIEW}
-            cwd={tgt.cwd}
-            onOpen={changesOpen}
-            sessionId={sid}
-            onPopOut={() => pn.openViewer({ kind: "changes" })}
-            reveal={pn.changesReveal}
-            repos={pn.repoList}
-            ignoreSubmodules={app.conn.ignoreSubmodules}
-            onReload={pn.reloadRepos}
-            refresh={pn.refreshSeq("changes")}
-            onGitWrite={pn.editors.nudge}
-            onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
-            {onSend}
-            project={projectOf(tgt.cwd, app.conn.worktrees)}
-            {...(generateGap && { generateGap })}
-          />
-        {/await}
-      {:else}
-        <!-- The new-session tab: no session yet, so nothing was edited; git modes work for the draft's project. -->
-        {#await import("@/git/changes-panel.svelte")}
-          <PaneFallback />
-        {:then m}
-          {@const ChangesPanel = m.default}
-          <ChangesPanel
-            onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-            hidden={!pn.shows("changes")}
-            onCount={(n: number) => (pn.listedChanges = { id: NEW_TAB, n })}
-            {client}
-            view={EMPTY_VIEW}
-            cwd={tgt.cwd}
-            onOpen={changesOpen}
-            sessionId={NEW_TAB}
-            reveal={pn.changesReveal}
-            {onSend}
-            repos={pn.repoList}
-            ignoreSubmodules={app.conn.ignoreSubmodules}
-            onReload={pn.reloadRepos}
-            refresh={pn.refreshSeq("changes")}
-            onGitWrite={pn.editors.nudge}
-            onResolve={() => app.send.newSession(tgt.cwd)}
-            project={projectOf(tgt.cwd, app.conn.worktrees)}
-            emptyText={t("app.changes.empty")}
-          />
-        {/await}
-      {/if}
+  <!-- Git pane: merged Current changes + commit history (ADR-0043); keyed by the session / new-session tab. -->
+  <div class={pn.shows("git") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.git)}>
+    {#key tgt.key}
+      {#await import("@/git/git-pane.svelte")}
+        <PaneFallback />
+      {:then m}
+        {@const GitPane = m.default}
+        <GitPane
+          {client}
+          cwd={tgt.cwd}
+          hidden={!pn.shows("git")}
+          repos={pn.repoList}
+          ignoreSubmodules={app.conn.ignoreSubmodules}
+          sessionId={sid}
+          emptyText={sid ? undefined : t("app.changes.empty")}
+          reveal={pn.changesReveal}
+          commitReveal={pn.gitCommitReveal}
+          showChangesSeq={pn.gitChangesSeq}
+          stacked={!app.ws.lg}
+          onOpen={changesOpen}
+          onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
+          onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
+          onPopOut={(target) => pn.openViewer(target)}
+          onReload={pn.reloadRepos}
+          onGitWrite={pn.editors.nudge}
+          onResolve={onResolve}
+          onSend={onSend}
+          project={projectOf(tgt.cwd, app.conn.worktrees)}
+          {...(sid && generateGap ? { generateGap } : {})}
+        />
+      {/await}
     {/key}
   </div>
 
-  <!-- Graph -->
-  <div class="contents" {@attach portal(() => pn.hosts.graph)}>
-    {#if pn.isGit && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
-      {#await import("@/git/git-graph-panel-graph-pane.svelte")}
-        <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
-      {:then m}
-        {@const GraphPane = m.default}
-        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} refresh={pn.refreshSeq("graph")} />
-      {/await}
-    {/if}
-  </div>
-
-  <!-- Spec -->
-  <div class={pn.shows("plan") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.plan)}>
-      {#await import("@/work/spec-panel.svelte")}
+  <!-- Work: Specs & Tickets grouped list plus the Artifacts view -->
+  <div class={pn.shows("work") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.work)}>
+      {#await import("@/work/work-panel.svelte")}
         <PaneFallback />
       {:then m}
-        {@const SpecPanel = m.default}
-        <SpecPanel {client} cwd={tgt.cwd} visible={pn.inSight("plan")} refresh={pn.refreshSeq("plan")} />
+        {@const WorkPanel = m.default}
+        <WorkPanel {client} cwd={tgt.cwd} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
       {/await}
   </div>
 
-  <!-- Tickets -->
-  <div class={pn.shows("tickets") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.tickets)}>
-      {#await import("@/work/tickets-panel.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const TicketsPanel = m.default}
-        <TicketsPanel {client} cwd={tgt.cwd} visible={pn.inSight("tickets")} refresh={pn.refreshSeq("tickets")} />
-      {/await}
-  </div>
-
-  <!-- Artifacts -->
-  <div class={pn.shows("artifacts") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.artifacts)}>
-      {#await import("@/work/artifacts-panel.svelte")}
-        <PaneFallback />
-      {:then m}
-        {@const ArtifactsPanel = m.default}
-        <ArtifactsPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("artifacts")} refresh={pn.refreshSeq("artifacts")} />
-      {/await}
+  <!-- Project Databases -->
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+    {#await import("@/databases/project-databases-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const ProjectDatabasesPanel = m.default}
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+    {/await}
   </div>
 
   <!-- Addon panes -->
@@ -182,4 +137,15 @@
       </div>
     {/if}
   {/each}
+{/if}
+
+{#if draftSheet && client}
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+    {#await import("@/databases/project-databases-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const ProjectDatabasesPanel = m.default}
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+    {/await}
+  </div>
 {/if}

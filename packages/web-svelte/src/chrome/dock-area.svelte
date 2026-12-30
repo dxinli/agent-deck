@@ -13,11 +13,9 @@
     changes: number;
     onSelect: (p: PaneId) => void;
     extra?: Snippet;
-    /** The terminal is not a tab of this area: a `terminal` text entry at the end of the tab strip, pressed while the terminal shows. */
-    terminalEntry?: { label: string; pressed: boolean; command?: string; onClick: () => void };
   }
 
-  let { area, panes, active, changes, onSelect, extra, terminalEntry }: Props = $props();
+  let { area, panes, active, changes, onSelect, extra }: Props = $props();
 
   const keys = $derived([...panes]);
   const selected = $derived(active);
@@ -42,31 +40,18 @@
     data-command={paneCommand(p)}
   >
     {paneTabText(p)}
-    {#if p === "changes" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
+    {#if p === "git" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
   </Button>
 {/snippet}
 
 {#snippet menuLabel(k: string)}
   {@const p = k as PaneId}
   {paneTabText(p)}
-  {#if p === "changes" && changes > 0}<span class="ml-1 text-muted-foreground tabular-nums">{changes}</span>{/if}
+  {#if p === "git" && changes > 0}<span class="ml-1 text-muted-foreground tabular-nums">{changes}</span>{/if}
 {/snippet}
 
 <div class="hidden items-center gap-1 border-b px-2 py-1 lg:flex">
   <OverflowTabs {keys} {selected} label={AREA_LABEL[area]} {tab} {menuLabel} {menuItem} />
-  {#if terminalEntry}
-    <Button
-      size="sm"
-      variant={terminalEntry.pressed ? "secondary" : "ghost"}
-      class="pointer-coarse:h-11 shrink-0"
-      aria-pressed={terminalEntry.pressed}
-      onclick={terminalEntry.onClick}
-      data-testid="terminal-tab"
-      data-command={terminalEntry.command}
-    >
-      {terminalEntry.label}
-    </Button>
-  {/if}
   <div class="ml-auto flex shrink-0 items-center gap-1">
     {@render extra?.()}
   </div>

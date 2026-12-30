@@ -203,6 +203,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "tickets.update"; cwd: string; id: string; action: TicketUpdateAction }
   /** Lists the local HTML Artifacts of a Project: every `.scratch/<feature>/<name>.html` in `cwd`. Reply ArtifactListResult. */
   | { type: "artifact.list"; cwd: string }
+  /** Aggregated Work pane list: Specs, Tickets, explicit parent relations, Artifacts summary and tracker state, with no bodies. `filter` defaults to `open`; GitHub closed issues are only fetched for `closed` and `all`. `fresh` bypasses the short-lived daemon cache. Reply WorkListResult. Errors: bad_request, path_not_allowed, not_found. */
+  | { type: "work.list"; cwd: string; filter?: WorkFilter; fresh?: boolean }
   /** Reply `{settings}`. */
   | { type: "settings.get" }
   /** Sets only the fields in `patch`; reply `{settings}`, error `bad_settings` for an invalid value. Broadcasts `settings_changed`. */
@@ -802,6 +804,34 @@ export type TicketUpdateAction =
 /** One local `.scratch` HTML page. The client previews it with `fs.htmlPreview`. */
 export type ScratchArtifact = { path: string; title: string; feature: string; mtime?: number };
 export type ArtifactListResult = { artifacts: ScratchArtifact[] };
+
+/** Status filter of the Work pane list: `open` hides closed items; `closed` and `all` fetch them. */
+export type WorkFilter = "open" | "closed" | "all";
+/** Full child-ticket progress of a Spec/map parent, independent of the display filter when the daemon can know it (e.g. closed `.scratch` files, GitHub `subIssuesSummary`). */
+export type WorkProgress = { done: number; total: number };
+/** One Spec (or GitHub wayfinder map) row of `work.list`, with its open/closed state. `map`: a `wayfinder:map` issue, a parent group that is not a Spec for `spec.list`/`spec.read` (ADR-0035). */
+export type WorkSpecSummary =
+  | { source: "scratch"; slug: string; title: string; path: string; mtime?: number; status: "open" | "closed"; progress?: WorkProgress }
+  | { source: "github"; id: string; title: string; status: "open" | "closed"; map?: true; progress?: WorkProgress };
+/** One Ticket row of `work.list`, with its explicit parent Spec key (`github:<id>` or `scratch:<slug>`); absent when unlinked. */
+export type WorkTicketSummary = TicketSummary & { parentKey?: string };
+/** `work.list` cache key (daemon and client share it); the filter is part of the key. */
+export const workListKey = (cwd: string, filter: WorkFilter): string => `${cwd}\0${filter}`;
+/** The Project cwd part of a `work.list` cache key. */
+export const workListKeyCwd = (key: string): string => {
+  const at = key.lastIndexOf("\0");
+  return at < 0 ? key : key.slice(0, at);
+};
+/** Reply to `work.list`: one aggregate, lightweight list (no bodies). */
+export type WorkListResult = {
+  specs: WorkSpecSummary[];
+  tickets: WorkTicketSummary[];
+  artifacts: ScratchArtifact[];
+  tracker: TrackerState;
+  source: TicketSource;
+  /** The GitHub tracker was unavailable and only local `.scratch` items were listed. */
+  fallback: boolean;
+};
 
 /**
  * `projects`: added project cwds (project.open, a created session, a deep link), newest activity first, plus display-only

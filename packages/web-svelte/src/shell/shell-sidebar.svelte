@@ -1,6 +1,5 @@
 <script lang="ts">
   // The `sidebar` snippet: drawer tools, the single TUI session list, the settings button.
-  import DatabaseIcon from "@lucide/svelte/icons/database";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -123,18 +122,6 @@
     {/if}
   {/key}
 {/if}
-<button
-  type="button"
-  onclick={() => {
-    app.ui.drawer = false;
-    app.paneTab.openDatabases();
-  }}
-  class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
-  data-testid="sidebar-databases"
->
-  <DatabaseIcon class="size-4" />
-  {t("app.main.openDatabases")}
-</button>
 <button
   type="button"
   onclick={() => {

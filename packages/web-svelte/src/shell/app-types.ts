@@ -10,7 +10,7 @@ import type { AutoClose, CleanupRule, TabFacts, cleanupMenu } from "@web/tab-cle
 import type { Seen } from "@web/unread.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import type { CleanupScope } from "@web/cleanup.ts";
-import type { DockArea, PaneId, Layout, RefreshBlock } from "@web/layout.ts";
+import type { DockArea, PaneId, Layout } from "@web/layout.ts";
 import type { Split, SplitDir } from "@web/split.ts";
 import type { DropState } from "@web/split-drop.ts";
 import type { OpenViewer, ViewerState } from "@web/viewer.ts";
@@ -168,20 +168,21 @@ export interface PanelsSlice {
   readonly sheetShown: boolean; readonly sheetPanes: PaneId[]; readonly sheetPane: PaneId | undefined; openSheet(): void; closeSheet(): void;
   panel: boolean; fileTree: boolean; bottomOpen: boolean; bottomMax: boolean; panelWidth: number; terminalHeight: number;
   readonly panelTarget: PanelTarget | undefined; readonly panelHost: boolean; readonly paneOwner: string | undefined;
-  readonly panelCwd: string | undefined;
+  readonly panelCwd: string | undefined; readonly projectCwd: string | undefined;
   readonly changedPaths: string[]; readonly changeCount: number; listedChanges: { id: string; n: number } | undefined;
   readonly repos: GitRepo[] | null | undefined; readonly repoList: RepoList | undefined; readonly isGit: boolean; readonly treeStamp: string | undefined; readonly gitChecked: string | undefined;
-  reloadRepos(): void; readonly graphCwd: string | undefined;
-  /** The unified refresh: bumps the pane's signal; its panel re-reads like its old refresh button. */
-  refresh(p: PaneId): void; refreshSeq(p: PaneId): number;
-  /** Undefined when the pane supports refresh; else why the refresh button is disabled. */
-  refreshBlock(p: PaneId | undefined): RefreshBlock | undefined;
+  reloadRepos(): void;
   areaPanes(a: DockArea): PaneId[]; selectable(a: DockArea): PaneId[]; activeOf(a: DockArea): PaneId | undefined;
   readonly sideShown: boolean; readonly bottomShown: boolean; readonly sideEmpty: boolean;
-  shows(p: PaneId): boolean; inSight(p: PaneId): boolean; openArea(a: DockArea, v?: boolean): void; showSession(): void;
+  shows(p: PaneId): boolean; inSight(p: PaneId): boolean; toggleDatabases(): void; openArea(a: DockArea, v?: boolean): void; showSession(): void;
   readonly editors: EditorStore; readonly editorTabs: ReturnType<EditorStore["get"]>["tabs"]; readonly openFiles: string[];
   openFile: { path: string; line?: number; focus?: boolean } | undefined;
   treeReveal: { path: string; seq: number; dir?: boolean } | undefined; changesReveal: { path: string; seq: number } | undefined;
+  /** File tree commit / timeline jump: the Git pane selects this commit. */
+  gitCommitReveal: { hash: string; seq: number; repoPath?: string } | undefined;
+  /** Bumped by the palette Commit / Push command: the Git pane selects Current changes (its commit box's Uncommitted mode). */
+  readonly gitChangesSeq: number;
+  showGitChanges(): void;
   viewer: ViewerState | undefined; fileDialog: { opener: HTMLElement | null } | undefined;
   popFile(path?: string, line?: number, opener?: HTMLElement | null): void;
   openFileLink(path: string, line?: number): void; readonly openViewer: OpenViewer; openInPanel(p: string, line?: number): void;

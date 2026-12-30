@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState } from "@agent-deck/protocol";
+import type { SpecReadResult, SpecSummary, TicketDetail, TicketSummary, TrackerState, WorkFilter, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
 import { parseAcceptance, parseBlockedBy } from "./work-scratch.ts";
 
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"] as const;
@@ -85,6 +85,10 @@ type GhIssue = {
   blockedBy?: GhBlockedBy;
   /** Older gh JSON: count of open blockers. */
   issue_dependencies_summary?: { blocked_by?: number; blocking?: number };
+  /** Current gh JSON: the parent issue when this issue is a sub-issue. */
+  parent?: { number?: number } | number | null;
+  /** Current gh JSON: summary of native sub-issue children, including closed ones (used for parent progress). */
+  subIssuesSummary?: { total?: number; completed?: number } | null;
   /** REST issue objects carry this for pull requests; they are not issues. */
   pull_request?: unknown;
 };
@@ -132,17 +136,36 @@ function ghJson<T>(gh: GhRunner, cwd: string, args: string[]): Promise<GhJsonRes
 
 const LIST_FIELDS = "number,title,body,labels,assignees,state";
 
-/** gh exposes native dependencies as `blockedBy`; older versions used `issue_dependencies_summary`. Try both, then plain fields. */
+/**
+ * gh exposes native dependencies as `blockedBy`; older versions used `issue_dependencies_summary`. Try both, then plain
+ * fields. Optional `extras` fields (e.g. `parent`, `subIssuesSummary`) are requested first and dropped on versions that
+ * reject them. Stops immediately on non-field failures.
+ */
 const withDependencyFields = async <T>(
   gh: GhRunner,
   cwd: string,
   args: (fields: string) => string[],
+  extras: string[] = [],
 ): Promise<GhJsonResult<T>> => {
-  const fields = [`${LIST_FIELDS},blockedBy`, `${LIST_FIELDS},issue_dependencies_summary`, LIST_FIELDS];
-  let r = await ghJson<T>(gh, cwd, args(fields[0]!));
-  for (const f of fields.slice(1)) {
-    if (r.ok || r.notFound) return r;
+  const base = LIST_FIELDS.split(",");
+  const attempts: string[] = [];
+  const add = (extra: string[], dep?: "blockedBy" | "issue_dependencies_summary") => {
+    const fields = [...base, ...extra, ...(dep ? [dep] : [])].join(",");
+    if (!attempts.includes(fields)) attempts.push(fields);
+  };
+  if (extras.length) {
+    add(extras, "blockedBy");
+    add(extras, "issue_dependencies_summary");
+    add(extras);
+  }
+  add([], "blockedBy");
+  add([], "issue_dependencies_summary");
+  add([]);
+  let r: GhJsonResult<T> = { ok: false, reason: "gh failed" };
+  for (const f of attempts) {
     r = await ghJson<T>(gh, cwd, args(f));
+    if (r.ok || r.notFound) return r;
+    if (!isUnknownJsonField(r.reason)) return r;
   }
   return r;
 };
@@ -199,6 +222,41 @@ const ticketDetail = (i: GhIssue): TicketDetail => {
   };
 };
 
+/** One GitHub Ticket row from a listed issue: status, labels, blockers and frontier from the issue plus the open set. */
+const githubTicketRow = (i: GhIssue, openIds: ReadonlySet<string>): WorkTicketSummary => {
+  const f = ticketFields(i);
+  const blocked = f.native.length > 0 || f.bodyBlockers.some((b) => openIds.has(b));
+  return {
+    id: String(i.number),
+    title: i.title,
+    source: "github",
+    status: f.completed ? "closed" : f.assigned ? "claimed" : statusLabel(f.labels),
+    labels: f.labels,
+    blockers: f.blockers,
+    blocked,
+    claimed: f.assigned,
+    completed: f.completed,
+    frontier: !f.completed && !blocked && !f.assigned,
+  };
+};
+
+/** GitHub Spec/map sort: open before closed, then newest issue number first. */
+const compareGithubSpecs = (a: { id: string; status: "open" | "closed" }, b: { id: string; status: "open" | "closed" }): number =>
+  a.status === b.status ? Number(b.id) - Number(a.id) : a.status === "open" ? -1 : 1;
+
+/** `wayfinder:map` labels mark a map parent issue (docs/agents/issue-tracker.md); it is a Work parent group, not a Spec (ADR-0035). */
+const isWayfinderMap = (i: GhIssue): boolean => labelNames(i).includes("wayfinder:map");
+
+/** Progress of a GitHub parent from the one `gh issue list` call's `subIssuesSummary` (closed children included). */
+const subIssuesProgress = (i: GhIssue): { done: number; total: number } | undefined => {
+  const s = i.subIssuesSummary;
+  if (!s || typeof s !== "object") return undefined;
+  const total = typeof s.total === "number" && Number.isFinite(s.total) ? Math.max(0, Math.trunc(s.total)) : 0;
+  if (total === 0) return undefined;
+  const completed = typeof s.completed === "number" && Number.isFinite(s.completed) ? Math.max(0, Math.trunc(s.completed)) : 0;
+  return { done: Math.min(completed, total), total };
+};
+
 export type GithubTicketLookup =
   | { kind: "ticket"; ticket: TicketDetail }
   | { kind: "spec" }
@@ -249,9 +307,7 @@ export async function listGithubSpecs(
       status: issueSpecStatus(issue.state),
     });
   }
-  specs.sort((a, b) =>
-    a.status === b.status ? Number(b.id) - Number(a.id) : a.status === "open" ? -1 : 1,
-  );
+  specs.sort(compareGithubSpecs);
   return { ok: true, specs, repo };
 }
 
@@ -294,22 +350,7 @@ export async function listGithubTickets(
   if (!r.data) return { ok: false, reason: "gh failed", repo };
   const issues = r.data;
   const open = new Set(issues.map((i) => String(i.number)));
-  const rows = issues.filter((i) => !isSpecIssueBody(i.body)).map((i): TicketSummary => {
-    const f = ticketFields(i);
-    const blocked = f.native.length > 0 || f.bodyBlockers.some((b) => open.has(b));
-    return {
-      id: String(i.number),
-      title: i.title,
-      source: "github",
-      status: f.completed ? "closed" : f.assigned ? "claimed" : statusLabel(f.labels),
-      labels: f.labels,
-      blockers: f.blockers,
-      blocked,
-      claimed: f.assigned,
-      completed: f.completed,
-      frontier: !f.completed && !blocked && !f.assigned,
-    };
-  });
+  const rows = issues.filter((i) => !isSpecIssueBody(i.body)).map((i): TicketSummary => githubTicketRow(i, open));
   return { ok: true, tickets: rows.sort((a, b) => Number(a.id) - Number(b.id)), repo };
 }
 
@@ -389,6 +430,98 @@ export async function setGithubTicketStatus(cwd: string, id: string, status: str
   args.push(...repoArgs(repo));
   const r = await gh(args, { cwd });
   return r.ok ? { ok: true } : { ok: false, reason: (r.stderr || "gh failed").trim().slice(0, 400) };
+}
+
+/** `Part of #N` near the top of a wayfinder / map child issue. */
+export function parsePartOf(body: string | null | undefined): string | undefined {
+  if (!body) return undefined;
+  const m = /^\s*Part of\s*:?\s*#(\d+)\b/im.exec(body);
+  return m?.[1];
+}
+
+const explicitParent = (i: GhIssue): string | undefined => {
+  const p = i.parent;
+  if (typeof p === "number" && Number.isInteger(p)) return String(p);
+  if (p && typeof p === "object" && typeof p.number === "number" && Number.isInteger(p.number)) return String(p.number);
+  return parsePartOf(i.body);
+};
+
+const isUnknownJsonField = (reason: string): boolean =>
+  /unknown\s+json|unknown\s+field|invalid\s+field|not a valid field|no such field|unsupported\s+field|invalid argument.*--json|--json.*invalid/i.test(reason);
+
+export type GithubWorkResult =
+  | { ok: true; specs: WorkSpecSummary[]; tickets: WorkTicketSummary[]; repo?: string }
+  | { ok: false; reason: string; repo?: string };
+
+/**
+ * One aggregate GitHub list for the Work pane: Spec issues (body template, ADR-0035), wayfinder map parent groups,
+ * Tickets, explicit parent links (sub-issue `parent` or `Part of #N`), native/body blockers, filtered by open/closed state.
+ * Normally one `gh issue list --json` call; older gh versions that reject newer fields fall back through the supported
+ * field sets, stopping immediately on non-field failures. The default `open` filter only requests open issues; `closed`
+ * and `all` request `--state all` so a closed ticket's body `Blocked by: #N` still knows whether the blocker is open.
+ * Bodies are required internally by ADR-0035 and explicit-relation parsing; the returned summaries never carry them.
+ * Progress uses GitHub's `subIssuesSummary` (which includes hidden closed sub-issues) when present, else the visible
+ * explicitly-linked children (so closed `Part of #N` children are not counted in the open filter).
+ */
+export async function listGithubWork(
+  cwd: string,
+  filter: WorkFilter,
+  gh: GhRunner = runGh,
+  resolveOrigin: OriginResolver = originRepo,
+  resolvedRepo?: string,
+): Promise<GithubWorkResult> {
+  const repo = resolvedRepo ?? (await resolveOrigin(cwd));
+  if (!repo) return { ok: false, reason: "this Project has no origin remote" };
+  const state = filter === "open" ? "open" : "all";
+  const r = await withDependencyFields<GhIssue[]>(
+    gh,
+    cwd,
+    (fields) => ["issue", "list", "--state", state, "--limit", "200", "--json", fields],
+    ["parent", "subIssuesSummary"],
+  );
+  if (!r.ok) return { ok: false, reason: r.reason, repo };
+  if (!Array.isArray(r.data)) return { ok: false, reason: "gh returned invalid JSON", repo };
+
+  const issues = r.data.filter((i) => i && typeof i === "object" && typeof i.number === "number" && typeof i.title === "string" && !i.pull_request);
+  const openIds = new Set(issues.filter((i) => !isClosedState(i.state)).map((i) => String(i.number)));
+  const matches = (issue: GhIssue) => (filter === "all" ? true : filter === "closed" ? isClosedState(issue.state) : !isClosedState(issue.state));
+  const parents: { issue: GhIssue; map: boolean }[] = [];
+  const ticketIssues: GhIssue[] = [];
+  for (const issue of issues) {
+    if (!matches(issue)) continue;
+    const spec = isSpecIssueBody(issue.body);
+    if (spec) {
+      parents.push({ issue, map: false });
+    } else if (isWayfinderMap(issue)) {
+      parents.push({ issue, map: true });
+    } else {
+      ticketIssues.push(issue);
+    }
+  }
+  const parentIds = new Set(parents.map((p) => String(p.issue.number)));
+  const tickets: WorkTicketSummary[] = ticketIssues.map((issue) => {
+    const row = githubTicketRow(issue, openIds);
+    const parent = explicitParent(issue);
+    if (parent && parentIds.has(parent)) row.parentKey = `github:${parent}`;
+    return row;
+  });
+  // Fallback progress counts only explicitly-linked visible children; subIssuesSummary above overrides it when available.
+  const visible = new Map<string, { done: number; total: number }>();
+  for (const ticket of tickets) {
+    if (!ticket.parentKey) continue;
+    const p = visible.get(ticket.parentKey) ?? { done: 0, total: 0 };
+    p.total += 1;
+    if (ticket.completed) p.done += 1;
+    visible.set(ticket.parentKey, p);
+  }
+  const specs: Extract<WorkSpecSummary, { source: "github" }>[] = parents.map(({ issue, map }) => {
+    const id = String(issue.number);
+    const progress = subIssuesProgress(issue) ?? visible.get(`github:${id}`) ?? { done: 0, total: 0 };
+    return { source: "github" as const, id, title: issue.title, status: issueSpecStatus(issue.state), ...(map ? { map: true as const } : {}), progress };
+  });
+  specs.sort(compareGithubSpecs);
+  tickets.sort((a, b) => Number(a.id) - Number(b.id));
+  return { ok: true, specs, tickets, repo };
 }
 
 export const trackerState = (kind: "github" | "local" | "none", repo?: string, reason?: string): TrackerState =>

@@ -105,6 +105,18 @@ it("the + key: \"mod++\" is Ctrl and +, \"mod+shift++\" is Ctrl, Shift and +", (
   expect(bindingError("shift++", false)).toMatch(/Ctrl, Cmd or Alt/);
 });
 
+it("Git replaces Changes and Git graph: pane.git uses mod+shift+g; old pane.changes/pane.graph and mod+shift+h are gone", () => {
+  const ids = SHORTCUTS.map((s) => s.id);
+  expect(SHORTCUTS.find((s) => s.id === "pane.git")).toMatchObject({ key: "mod+shift+g" });
+  expect(KEYS["pane.git"]).toBe("mod+shift+g");
+  for (const gone of ["pane.changes", "pane.graph"]) {
+    expect(ids).not.toContain(gone);
+    expect(gone in KEYS).toBe(false);
+  }
+  // No default key uses mod+shift+h (the old Git graph shortcut).
+  expect(SHORTCUTS.filter((s) => s.key && canon(defaultSpec(s, false)!) === canon("mod+shift+h", false))).toHaveLength(0);
+});
+
 it("unbound registry commands have no default and no KEYS entry", () => {
   for (const id of [
   "guide.start", "mcp.open", "skills.open", "plugins.open",
@@ -122,3 +134,17 @@ it("keyLabels of an unbound command is empty, not a crash", () => {
   expect(keyLabels("mod+b", false)).toEqual(["Ctrl", "B"]);
 });
 
+
+it("Work pane is a bindable command without a default key; old spec/tickets/artifacts commands are gone", () => {
+  const work = SHORTCUTS.find((s) => s.id === "pane.work");
+  expect(work).toMatchObject({ id: "pane.work", title: "Show work", group: "Panels" });
+  expect(work?.key).toBeUndefined();
+  expect(work?.mac).toBeUndefined();
+  expect("pane.work" in KEYS).toBe(false);
+  const ids = SHORTCUTS.map((s) => s.id);
+  for (const gone of ["pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
+});
+
+it("only the three new pane commands exist in the shortcut registry, with no aliases", () => {
+  expect(SHORTCUTS.filter((s) => s.id.startsWith("pane.")).map((s) => s.id)).toEqual(["pane.files", "pane.git", "pane.work"]);
+});

@@ -1,4 +1,4 @@
-// Pure parts of the Graph tab (git-graph-panel.svelte): constants, formatting, ref chip classes, the SVG paths of a lane cell. No UI framework.
+// Pure parts of the Git commit history graph (Git Pane): constants, formatting, ref chip classes, the SVG paths of a lane cell. No UI framework.
 import type { GraphRow } from "./git-graph.ts";
 import { dateFormat } from "./i18n.ts";
 import { timeAgo } from "./sessions.ts";

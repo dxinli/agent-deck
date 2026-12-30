@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkArea } from "../src/area-work.ts";
 import type { Respond } from "../src/dispatch.ts";
-import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketUpdateAction, TicketsListResult, TrackerState } from "@agent-deck/protocol";
+import type { ArtifactListResult, SpecListResult, SpecReadResult, TicketDetailResult, TicketUpdateAction, TicketsListResult, TrackerState, WorkListResult } from "@agent-deck/protocol";
+import { WorkCache } from "../src/work-cache.ts";
 import type { GhResult, GhRunner, OriginResolver } from "../src/work-tracker.ts";
 
 const dirs: string[] = [];
@@ -721,5 +722,447 @@ describe("area-work", () => {
     writeFileSync(join(cwd, ".scratch", "login-flow", "mockup.html"), "<title>Mockup</title>");
     const res = await call<ArtifactListResult>("artifact.list", { cwd });
     expect(res.ok && res.result.artifacts.map((a) => a.title)).toEqual(["Mockup"]);
+  });
+});
+
+describe("work.list aggregate list", () => {
+  const SPEC = "## Problem Statement\n\nProblem.\n\n## Solution\n\nFix.\n\n## User Stories\n\n- Story.\n";
+  const githubDoc = (cwd: string) => {
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Use `gh issue list`.");
+  };
+  const localDoc = (cwd: string) => {
+    mkdirSync(join(cwd, "docs", "agents"), { recursive: true });
+    writeFileSync(join(cwd, "docs", "agents", "issue-tracker.md"), "Issues live in `.scratch/`.");
+  };
+
+  const workSetup = (o: { gh?: GhRunner; origin?: OriginResolver; now?: () => number; cache?: WorkCache } = {}) => {
+    const counts = { gh: 0, list: 0, origin: 0 };
+    const base = setup(
+      async (args, opts) => {
+        counts.gh += 1;
+        if (args[0] === "issue" && args[1] === "list") counts.list += 1;
+        return (o.gh ?? (async () => ({ ok: false, stdout: "", stderr: "gh unavailable", code: 1 })))(args, opts);
+      },
+      async (cwd) => {
+        counts.origin += 1;
+        return (o.origin ?? (async () => "acme/widgets"))(cwd);
+      },
+    );
+    // Re-create the area with the same temp cwd so the cache and clock seams are wired in.
+    const area = createWorkArea({
+      allowed: (p) => (typeof p === "string" && p.startsWith(base.cwd) ? p : undefined),
+      missingInRoots: () => false,
+      ghRunner: async (args, opts) => {
+        counts.gh += 1;
+        if (args[0] === "issue" && args[1] === "list") counts.list += 1;
+        return (o.gh ?? (async () => ({ ok: false, stdout: "", stderr: "gh unavailable", code: 1 })))(args, opts);
+      },
+      originRepo: async (cwd) => {
+        counts.origin += 1;
+        return (o.origin ?? (async () => "acme/widgets"))(cwd);
+      },
+      ...(o.now && { now: o.now }),
+      ...(o.cache && { cache: o.cache }),
+    });
+    const call2 = async <T>(type: keyof typeof area.handlers, msg: object): Promise<{ ok: true; result: T } | { ok: false; code: string }> => {
+      let out: { ok: true; result: T } | { ok: false; code: string } | undefined;
+      const r: Respond = {
+        reply: (result) => (out = { ok: true, result: result as T }),
+        fail: (code) => (out = { ok: false, code }),
+      };
+      await (area.handlers[type] as (m: never, r: Respond) => unknown)({ type, reqId: "1", ...msg } as never, r);
+      return out!;
+    };
+    return { cwd: base.cwd, call: call2, counts };
+  };
+
+  const issue = (number: number, extra: Record<string, unknown> = {}) => ({
+    number,
+    title: `Issue ${number}`,
+    body: "",
+    state: "OPEN",
+    labels: [] as { name: string }[],
+    assignees: [] as { login: string }[],
+    blockedBy: { nodes: [], totalCount: 0 },
+    ...extra,
+  });
+
+  it("aggregates .scratch Specs, Tickets, feature-slug parents, blockers and Artifacts with server-side status filtering", async () => {
+    const { cwd, call } = workSetup();
+    localDoc(cwd);
+    const scratch = (feature: string, name: string, text: string) => {
+      mkdirSync(join(cwd, ".scratch", feature, ...(name === "spec.md" ? [] : ["issues"])), { recursive: true });
+      writeFileSync(join(cwd, ".scratch", feature, ...(name === "spec.md" ? [name] : ["issues", name])), text);
+    };
+    scratch("login-flow", "spec.md", "# Login flow\n");
+    scratch("login-flow", "01-form.md", "# 01: Form\n\n**Status:** ready-for-agent\n\n**Blocked by:** 02\n");
+    scratch("login-flow", "02-api.md", "# 02: API\n\n**Status:** resolved\n");
+    scratch("done-flow", "spec.md", "# Done flow\n\n**Status:** closed\n");
+    scratch("done-flow", "01-old.md", "# 01: Old\n\n**Status:** done\n");
+    scratch("loose", "01-adhoc.md", "# 01: Adhoc\n\n**Status:** open\n");
+    mkdirSync(join(cwd, ".scratch", "login-flow"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "login-flow", "mockup.html"), "<title>Mockup</title>");
+
+    const open = await call<WorkListResult>("work.list", { cwd });
+    expect(open.ok).toBe(true);
+    if (!open.ok) return;
+    expect(open.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["login-flow:open"]);
+    // Progress counts every child, including the closed one hidden by the Open filter.
+    expect(open.result.specs[0]).toMatchObject({ progress: { done: 1, total: 2 } });
+    expect(open.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}`)).toEqual(["login-flow/01:scratch:login-flow", "loose/01:unlinked"]);
+    expect(open.result.tickets[0]).toMatchObject({ id: "login-flow/01", source: "scratch", status: "ready-for-agent", blockers: ["02"], parentKey: "scratch:login-flow" });
+    expect(open.result.artifacts.map((a) => a.title)).toEqual(["Mockup"]);
+    expect(open.result).toMatchObject({ tracker: { kind: "local", available: true }, source: "scratch", fallback: false });
+    expect(JSON.stringify(open.result)).not.toContain("Status: resolved");
+
+    const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed", fresh: true });
+    expect(closed.ok).toBe(true);
+    if (!closed.ok) return;
+    expect(closed.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["done-flow:closed"]);
+    expect(closed.result.specs[0]).toMatchObject({ progress: { done: 1, total: 1 } });
+    expect(closed.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}:${t.completed}`)).toEqual([
+      "done-flow/01:scratch:done-flow:true",
+      "login-flow/02:unlinked:true",
+    ]);
+
+    const all = await call<WorkListResult>("work.list", { cwd, filter: "all", fresh: true });
+    expect(all.ok).toBe(true);
+    if (!all.ok) return;
+    expect(all.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["done-flow:closed", "login-flow:open"]);
+    expect(all.result.specs.map((s) => s.source === "scratch" && s.progress)).toEqual([{ done: 1, total: 1 }, { done: 1, total: 2 }]);
+    expect(all.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}`)).toEqual([
+      "done-flow/01:scratch:done-flow",
+      "login-flow/01:scratch:login-flow",
+      "login-flow/02:scratch:login-flow",
+      "loose/01:unlinked",
+    ]);
+  });
+
+  it("rejects an unknown filter", async () => {
+    const { cwd, call } = workSetup();
+    localDoc(cwd);
+    expect(await call("work.list", { cwd, filter: "bogus" })).toMatchObject({ ok: false, code: "bad_request" });
+  });
+
+  // ADR-0035 requires issue bodies to recognize Spec issues and explicit `Part of #N` links, so gh returns them;
+  // the aggregate `work.list` protocol summaries must stay body-free.
+  it("aggregates GitHub Specs and Tickets with one gh call, explicit parents, blockers, open-state filtering and body-free summaries", async () => {
+    const issues = [
+      issue(10, { title: "Spec ten", body: SPEC, parent: null }),
+      issue(11, { title: "Sub-issue ticket", body: "", parent: { number: 10 }, labels: [{ name: "ready-for-agent" }], blockedBy: { nodes: [{ number: 12, state: "OPEN" }, { number: 13, state: "CLOSED" }], totalCount: 2 } }),
+      issue(12, { title: "Part-of ticket", body: "Part of #10\n\n- [ ] A", parent: null, assignees: [{ login: "alice" }] }),
+      issue(13, { title: "Unknown parent", body: "Part of #99", parent: null }),
+      issue(14, { title: "Standalone", body: "No parent here", parent: null, labels: [{ name: "ready-for-agent" }] }),
+      issue(15, { title: "Closed issue should be filtered", body: "", parent: null, state: "CLOSED" }),
+    ];
+    const calls: string[][] = [];
+    const { cwd, call, counts } = workSetup({
+      gh: async (args) => {
+        calls.push(args);
+        return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
+      },
+    });
+    githubDoc(cwd);
+    const res = await call<WorkListResult>("work.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(counts.list).toBe(1);
+    expect(counts.origin).toBe(1);
+    expect(calls[0]).toContain("--state");
+    expect(calls[0][calls[0]!.indexOf("--state") + 1]).toBe("open");
+    expect(calls[0]).toContain("--limit");
+    expect(calls[0].some((a) => a.includes("body"))).toBe(true);
+    expect(res.result.specs).toEqual([{ source: "github", id: "10", title: "Spec ten", status: "open", progress: { done: 0, total: 2 } }]);
+    expect(res.result.tickets.map((t) => [t.id, t.parentKey, t.blocked, t.claimed, t.frontier, t.status])).toEqual([
+      ["11", "github:10", true, false, false, "ready-for-agent"],
+      ["12", "github:10", false, true, false, "claimed"],
+      ["13", undefined, false, false, true, "open"],
+      ["14", undefined, false, false, true, "ready-for-agent"],
+    ]);
+    expect(res.result.tickets[0]).toMatchObject({ id: "11", title: "Sub-issue ticket", blockers: ["12"], labels: ["ready-for-agent"] });
+    expect(res.result).toMatchObject({ tracker: { kind: "github", repo: "acme/widgets", available: true }, source: "github", fallback: false });
+    expect(JSON.stringify(res.result)).not.toContain("Problem Statement");
+    expect(JSON.stringify(res.result)).not.toContain("Part of #10");
+    expect(JSON.stringify(res.result)).not.toContain("acceptance");
+    expect(res.result.tickets.every((t) => !("body" in t))).toBe(true);
+  });
+
+  it("requests open issues only for the open filter, and closed/all with state all so open body blockers stay known", async () => {
+    const openIssues = [
+      issue(10, { body: SPEC }),
+      issue(11, { parent: { number: 10 } }),
+    ];
+    const closedIssues = [
+      issue(9, { title: "Closed spec", body: SPEC, state: "CLOSED" }),
+      issue(8, { title: "Closed ticket", body: "Part of #9", state: "CLOSED" }),
+      issue(7, { title: "Closed ticket blocked by open", body: "Blocked by: #10", state: "CLOSED" }),
+    ];
+    const states: string[] = [];
+    const { cwd, call } = workSetup({
+      gh: async (args) => {
+        const state = args[args.indexOf("--state") + 1] ?? "open";
+        states.push(state!);
+        if (state === "all") return { ok: true, stdout: JSON.stringify([...closedIssues, ...openIssues]), stderr: "" };
+        return { ok: true, stdout: JSON.stringify(openIssues), stderr: "" };
+      },
+    });
+    githubDoc(cwd);
+    const open = await call<WorkListResult>("work.list", { cwd, filter: "open" });
+    expect(open.ok && open.result.tickets.map((t) => [t.id, t.completed])).toEqual([["11", false]]);
+    const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed" });
+    expect(closed.ok && closed.result.specs.map((s) => (s.source === "github" ? `${s.id}:${s.status}` : ""))).toEqual(["9:closed"]);
+    expect(closed.ok && closed.result.tickets.map((t) => [t.id, t.parentKey, t.completed, t.blocked])).toEqual([
+      ["7", undefined, true, true],
+      ["8", "github:9", true, false],
+    ]);
+    const all = await call<WorkListResult>("work.list", { cwd, filter: "all" });
+    expect(all.ok && all.result.specs.map((s) => (s.source === "github" ? `${s.id}:${s.status}` : ""))).toEqual(["10:open", "9:closed"]);
+    expect(all.ok && all.result.tickets.map((t) => [t.id, t.parentKey, t.completed, t.blocked])).toEqual([
+      ["7", undefined, true, true],
+      ["8", "github:9", true, false],
+      ["11", "github:10", false, false],
+    ]);
+    expect(states).toEqual(["open", "all", "all"]);
+  });
+
+  it("recognizes wayfinder maps as parent groups with sub-issue progress, excludes them from tickets, and follows the status filter", async () => {
+    const map = (number: number, state: string, extra: Record<string, unknown> = {}) => issue(number, { title: `Map ${number}`, body: "Notes", state, labels: [{ name: "wayfinder:map" }], ...extra });
+    const allIssues = [
+      map(20, "OPEN", { subIssuesSummary: { total: 2, completed: 1 } }),
+      issue(21, { title: "Open map child", parent: { number: 20 } }),
+      issue(22, { title: "Closed map child", parent: { number: 20 }, state: "CLOSED" }),
+      map(30, "OPEN"),
+      issue(31, { title: "Part of map child", body: "Part of #30" }),
+      map(50, "CLOSED"),
+      issue(51, { title: "Closed map child", parent: { number: 50 }, state: "CLOSED" }),
+    ];
+    const states: string[] = [];
+    const { cwd, call } = workSetup({
+      gh: async (args) => {
+        const state = args[args.indexOf("--state") + 1] ?? "open";
+        states.push(state!);
+        const rows = state === "open" ? allIssues.filter((i) => i.state !== "CLOSED") : allIssues;
+        return { ok: true, stdout: JSON.stringify(rows), stderr: "" };
+      },
+    });
+    githubDoc(cwd);
+
+    const open = await call<WorkListResult>("work.list", { cwd });
+    expect(open.ok).toBe(true);
+    if (!open.ok) return;
+    expect(states).toEqual(["open"]);
+    expect(open.result.specs).toEqual([
+      { source: "github", id: "30", title: "Map 30", status: "open", map: true, progress: { done: 0, total: 1 } },
+      { source: "github", id: "20", title: "Map 20", status: "open", map: true, progress: { done: 1, total: 2 } },
+    ]);
+    expect(open.result.tickets.map((t) => [t.id, t.parentKey])).toEqual([
+      ["21", "github:20"],
+      ["31", "github:30"],
+    ]);
+
+    const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed" });
+    expect(closed.ok).toBe(true);
+    if (!closed.ok) return;
+    expect(closed.result.specs).toEqual([{ source: "github", id: "50", title: "Map 50", status: "closed", map: true, progress: { done: 1, total: 1 } }]);
+    // A closed child of the open map is unlinked in the Closed filter, like a closed ticket of an open Spec.
+    expect(closed.result.tickets.map((t) => [t.id, t.parentKey])).toEqual([
+      ["22", undefined],
+      ["51", "github:50"],
+    ]);
+
+    // ADR-0035: a wayfinder map is not a GitHub Spec for spec.list / spec.read.
+    const specs = await call<SpecListResult>("spec.list", { cwd });
+    expect(specs.ok && specs.result.specs).toEqual([]);
+    const read = await call("spec.read", { cwd, id: "20" });
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.code).toBe("not_found");
+  });
+
+  it("falls back to .scratch Specs and Tickets when GitHub is unavailable", async () => {
+    const { cwd, call, counts } = workSetup({ gh: async () => ({ ok: false, stdout: "", stderr: "not logged in", code: 1 }) });
+    githubDoc(cwd);
+    mkdirSync(join(cwd, ".scratch", "login-flow", "issues"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "login-flow", "spec.md"), "# Login flow\n");
+    writeFileSync(join(cwd, ".scratch", "login-flow", "issues", "01-form.md"), "# 01: Form\n");
+    const res = await call<WorkListResult>("work.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(counts.list).toBe(1);
+    expect(res.result.specs).toMatchObject([{ source: "scratch", slug: "login-flow", status: "open" }]);
+    expect(res.result.tickets).toMatchObject([{ id: "login-flow/01", source: "scratch", parentKey: "scratch:login-flow" }]);
+    expect(res.result).toMatchObject({
+      tracker: { kind: "github", available: false, reason: "not logged in" },
+      source: "scratch",
+      fallback: true,
+    });
+  });
+
+  it("caches by project and filter, honors TTL and fresh, and invalidates on .scratch changes and ticket writes", async () => {
+    let now = 1_000_000;
+    const cache = new WorkCache();
+    let sequence = 0;
+    const gh: GhRunner = async (args) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        sequence += 1;
+        return {
+          ok: true,
+          stdout: JSON.stringify([
+            issue(10, { body: SPEC, blockedBy: { nodes: [], totalCount: 0 } }),
+            issue(11, { title: `Ticket ${sequence}`, body: "Part of #10", assignees: sequence > 1 ? [{ login: "alice" }] : [], blockedBy: { nodes: [], totalCount: 0 } }),
+          ]),
+          stderr: "",
+        };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    };
+    const { cwd, call, counts } = workSetup({ gh, now: () => now, cache });
+    githubDoc(cwd);
+
+    const first = await call<WorkListResult>("work.list", { cwd });
+    expect(first.ok && first.result.tickets[0]!.title).toBe("Ticket 1");
+    expect(counts.list).toBe(1);
+    expect(counts.origin).toBe(1);
+
+    // Cache hit for the same project and filter: no gh call and no origin re-resolution.
+    const second = await call<WorkListResult>("work.list", { cwd });
+    expect(second.ok && second.result.tickets[0]!.title).toBe("Ticket 1");
+    expect(counts.list).toBe(1);
+    expect(counts.origin).toBe(1);
+
+    // Another filter is a separate cache entry.
+    const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed" });
+    expect(closed.ok).toBe(true);
+    expect(counts.list).toBe(2);
+    // The resolved tracker/repo is reused across filters within the TTL.
+    expect(counts.origin).toBe(1);
+    const openAgain = await call<WorkListResult>("work.list", { cwd });
+    expect(openAgain.ok && openAgain.result.tickets[0]!.title).toBe("Ticket 1");
+    expect(counts.list).toBe(2);
+
+    // fresh bypasses the entry and replaces it.
+    const fresh = await call<WorkListResult>("work.list", { cwd, fresh: true });
+    expect(fresh.ok && fresh.result.tickets[0]!.title).toBe("Ticket 3");
+    expect(counts.list).toBe(3);
+    const cachedFresh = await call<WorkListResult>("work.list", { cwd });
+    expect(cachedFresh.ok && cachedFresh.result.tickets[0]!.title).toBe("Ticket 3");
+    expect(counts.list).toBe(3);
+
+    // TTL expires the entry.
+    now += 31_000;
+    const expired = await call<WorkListResult>("work.list", { cwd });
+    expect(expired.ok && expired.result.tickets[0]!.title).toBe("Ticket 4");
+    expect(counts.list).toBe(4);
+
+    // A .scratch change invalidates the cached entry.
+    mkdirSync(join(cwd, ".scratch", "local-flow"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "local-flow", "spec.md"), "# Local flow\n");
+    const afterScratch = await call<WorkListResult>("work.list", { cwd });
+    expect(afterScratch.ok && afterScratch.result.specs.some((s) => s.source === "scratch" && s.slug === "local-flow")).toBe(true);
+    expect(counts.list).toBe(5);
+
+    // A .scratch ticket write invalidates the cached entry too.
+    mkdirSync(join(cwd, ".scratch", "local-flow", "issues"), { recursive: true });
+    writeFileSync(join(cwd, ".scratch", "local-flow", "issues", "01-one.md"), "# 01: One\n");
+    await call<WorkListResult>("work.list", { cwd });
+    expect(counts.list).toBe(6);
+    await call<TicketDetailResult>("tickets.update", { cwd, id: "local-flow/01", action: { kind: "claim" } });
+    const afterUpdate = await call<WorkListResult>("work.list", { cwd });
+    expect(afterUpdate.ok).toBe(true);
+    expect(counts.list).toBe(7);
+  });
+
+  it("invalidates the GitHub cache after a GitHub ticket write", async () => {
+    const cache = new WorkCache();
+    const issues = [issue(10, { body: SPEC }), issue(11, { body: "Part of #10", blockedBy: { nodes: [], totalCount: 0 } })];
+    let listCalls = 0;
+    const gh: GhRunner = async (args) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        listCalls += 1;
+        return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "11") {
+        return { ok: true, stdout: JSON.stringify(issues[1]), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "11") {
+        if (args.includes("--add-assignee")) (issues[1] as { assignees: { login: string }[] }).assignees = [{ login: "alice" }];
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    };
+    const { cwd, call } = workSetup({ gh, cache });
+    githubDoc(cwd);
+    await call<WorkListResult>("work.list", { cwd });
+    expect(listCalls).toBe(1);
+    await call<TicketDetailResult>("tickets.update", { cwd, id: "11", action: { kind: "claim" } });
+    const again = await call<WorkListResult>("work.list", { cwd });
+    expect(again.ok && again.result.tickets.find((t) => t.id === "11")?.claimed).toBe(true);
+    expect(listCalls).toBe(2);
+  });
+
+  it("invalidates the GitHub cache after a GitHub ticket edit", async () => {
+    const cache = new WorkCache();
+    const issues = [issue(10, { body: SPEC }), issue(11, { title: "Old title", body: "Old body", blockedBy: { nodes: [], totalCount: 0 } })];
+    let listCalls = 0;
+    const gh: GhRunner = async (args, opts) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        listCalls += 1;
+        return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "11") {
+        return { ok: true, stdout: JSON.stringify(issues[1]), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "11") {
+        const title = args[args.indexOf("--title") + 1];
+        if (title) issues[1]!.title = title;
+        if (opts.stdin !== undefined) issues[1]!.body = opts.stdin;
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    };
+    const { cwd, call } = workSetup({ gh, cache });
+    githubDoc(cwd);
+    const before = await call<WorkListResult>("work.list", { cwd });
+    expect(before.ok && before.result.tickets.find((t) => t.id === "11")?.title).toBe("Old title");
+    expect(listCalls).toBe(1);
+    const edited = await call<TicketDetailResult>("tickets.update", { cwd, id: "11", action: { kind: "edit", title: "New title", body: "New body" } });
+    expect(edited.ok).toBe(true);
+    const again = await call<WorkListResult>("work.list", { cwd });
+    expect(again.ok && again.result.tickets.find((t) => t.id === "11")?.title).toBe("New title");
+    expect(listCalls).toBe(2);
+  });
+
+  it("falls back across gh dependency fields for old gh versions and stops on non-field failures", async () => {
+    const issues = [
+      issue(1, { body: "", blockedBy: undefined, issue_dependencies_summary: { blocked_by: 0 } }),
+      issue(2, { body: "", blockedBy: undefined, issue_dependencies_summary: { blocked_by: 1 } }),
+    ];
+    const calls: string[][] = [];
+    const { cwd, call } = workSetup({
+      gh: async (args) => {
+        calls.push(args);
+        if (args.some((a) => a.includes("blockedBy"))) return { ok: false, stdout: "", stderr: "unknown JSON field: blockedBy", code: 1 };
+        if (args.some((a) => a.includes("parent"))) return { ok: false, stdout: "", stderr: "unknown JSON field: parent", code: 1 };
+        return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
+      },
+    });
+    githubDoc(cwd);
+    const res = await call<WorkListResult>("work.list", { cwd });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.result.tickets.find((t) => t.id === "2")).toMatchObject({ blockers: ["?"], blocked: true, frontier: false });
+    expect(calls.every((a) => a[0] === "issue" && a[1] === "list")).toBe(true);
+    expect(calls.length).toBeLessThanOrEqual(6);
+
+    let failedCalls = 0;
+    const failed = workSetup({
+      gh: async () => {
+        failedCalls += 1;
+        return { ok: false, stdout: "", stderr: "not logged in", code: 1 };
+      },
+    });
+    githubDoc(failed.cwd);
+    await failed.call<WorkListResult>("work.list", { cwd: failed.cwd });
+    expect(failedCalls).toBe(1);
   });
 });

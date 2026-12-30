@@ -241,30 +241,20 @@ it("the header total is left out when no file has stats (one deleted file with a
   expect(el.querySelectorAll("[data-testid=change-stats]")).toHaveLength(0);
 });
 
-it("the changes pane tab shows the changed file count, like OpenCode's Files Changed N", async () => {
-  root.render(PaneTabs, { panes: ["changes", "files"], value: "files", onChange: () => {}, changes: 3 }); await settle();
-  expect(squash(el.querySelector("[data-testid=pane-changes]")!.textContent)).toBe("changes3");
+it("the git pane tab shows the changed file count, like OpenCode's Files Changed N", async () => {
+  root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 3 }); await settle();
+  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git3");
   expect(squash(el.querySelector("[data-testid=pane-files]")!.textContent)).toBe("files");
-  root.render(PaneTabs, { panes: ["changes", "files"], value: "files", onChange: () => {}, changes: 0 }); await settle();
-  expect(squash(el.querySelector("[data-testid=pane-changes]")!.textContent)).toBe("changes");
+  root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 0 }); await settle();
+  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git");
 });
 
-it("PaneTabs puts the unified refresh on the right; it refreshes the active pane or is disabled with the reason", async () => {
-  const onRefresh = vi.fn();
-  root.render(PaneTabs, { panes: ["changes", "files", "terminal"], value: "files", onChange: () => {}, changes: 0, onRefresh }); await settle();
-  const b = () => el.querySelector<HTMLButtonElement>("[data-testid=pane-tabs-refresh]")!;
-  expect(b()).not.toBeNull();
-  expect(b().getAttribute("aria-label")).toBe("Refresh");
-  expect(b().getAttribute("aria-disabled")).toBeNull();
-  b().click(); await settle();
-  expect(onRefresh).toHaveBeenCalledTimes(1);
-
-  root.render(PaneTabs, { panes: ["changes", "files", "terminal"], value: "terminal", onChange: () => {}, changes: 0, refreshDisabled: true, refreshReason: "terminal", onRefresh }); await settle();
-  expect(b().getAttribute("aria-disabled")).toBe("true");
-  expect(b().getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
-  expect(b().getAttribute("title")).toBe("Refresh — The terminal has nothing to refresh");
-  b().click(); await settle();
-  expect(onRefresh).toHaveBeenCalledTimes(1);
+it("PaneTabs has no unified refresh button; each pane keeps its own refresh", async () => {
+  const onChange = vi.fn();
+  root.render(PaneTabs, { panes: ["git", "files", "terminal"], value: "files", onChange, changes: 0 }); await settle();
+  expect(el.querySelector("[data-testid=pane-tabs-refresh]")).toBeNull();
+  expect(el.querySelector('[aria-label="Refresh"]')).toBeNull();
+  expect([...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid)).toEqual(["pane-git", "pane-files", "pane-terminal"]);
 });
 
 it("GH-512 PaneTabs overflows into the more menu at phone width; the selected tab stays", { tags: ["regression"] }, async () => {
@@ -280,9 +270,9 @@ it("GH-512 PaneTabs overflows into the more menu at phone width; the selected ta
   Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 358 });
   try {
     const onChange = vi.fn();
-    root.render(PaneTabs, { panes: ["changes", "files", "graph", "terminal", "plan", "artifacts"], value: "artifacts", onChange: onChange }); await settle();
+    root.render(PaneTabs, { panes: ["files", "git", "work", "terminal", "databases", "addon:example:stats"], value: "work", onChange: onChange }); await settle();
     const tabs = [...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid);
-    expect(tabs).toContain("pane-artifacts");
+    expect(tabs).toContain("pane-work");
     expect(tabs.length).toBeLessThan(6);
     el.querySelector<HTMLElement>("[data-testid=pane-overflow]")!.click(); await settle();
     const hidden = document.querySelector<HTMLElement>('[role=menuitem][data-testid^="pane-"]')!;
@@ -547,7 +537,7 @@ it("Against branch asks git.diff with base branch, shows the ref, and a picked b
   expect(gitCalls(client, "git.diff").at(-1)).toEqual({ type: "git.diff", cwd: "/p", base: "branch", ref: "refs/heads/dev" });
 });
 
-it("a git.diff error is shown (role=alert) with the header kept, and the refresh signal retries", async () => {
+it("a git.diff error is shown (role=alert) with the header kept, and the toolbar Refresh retries", async () => {
   saveDiffMode("uncommitted");
   const client = fakeClient({}, { status: REPO, diff: Object.assign(new Error("fatal: bad object"), { code: "git_failed" }) });
   root.render(panel(client)); await settle();
@@ -555,7 +545,7 @@ it("a git.diff error is shown (role=alert) with the header kept, and the refresh
   expect(el.querySelector("[role=alert]")!.textContent).toBe("fatal: bad object");
   expect(mode()).not.toBeNull();
   expect(el.querySelector("button[aria-label='Reload from disk']")).toBeNull();
-  root.render(panel(client, { refresh: 1 })); await settle();
+  el.querySelector<HTMLButtonElement>("[data-testid=changes-refresh]")!.click(); await settle();
   await flush();
   expect(gitCalls(client, "git.diff")).toHaveLength(2);
   // Refresh must not join a daemon read that started before it (GH-1114); the first read is not fresh.
@@ -694,7 +684,7 @@ it("a late git.diff reply of an older read is dropped", async () => {
   client.calls.mockImplementation(((m: { type: string }) => (m.type === "git.diff" ? new Promise((res) => replies.push(res)) : inner(m as never))) as never);
   root.render(panel(client)); await settle();
   await flush();
-  root.render(panel(client, { refresh: 1 })); await settle();
+  el.querySelector<HTMLButtonElement>("[data-testid=changes-refresh]")!.click(); await settle();
   await flush();
   expect(replies).toHaveLength(2);
   await replies[1]!({ diff: D([{ status: "M", path: "new.ts", added: 1, removed: 0 }]) }); await settle();
@@ -1140,7 +1130,7 @@ describe("submodule and nested repository rows", () => {
     root.render(panel(client, { repos: R(two) })); await settle();
     await flush();
     expect(rows()).toEqual(["Modified libs/lib, submodule, modified content"]);
-    root.render(panel(client, { repos: R(two), refresh: 1 })); await settle();
+    el.querySelector<HTMLButtonElement>("[data-testid=changes-refresh]")!.click(); await settle();
     await flush();
     expect(gitCalls(client, "git.status")).toHaveLength(2);
     expect(rows()).toEqual([]);

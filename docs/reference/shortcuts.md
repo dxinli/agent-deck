@@ -32,8 +32,7 @@
 | `mod+shift+r` | 切换 Side panel |
 | `mod+\\` | 切换文件树 |
 | `mod+shift+e` | Files |
-| `mod+shift+g` | Changes |
-| `mod+shift+h` | Git graph |
+| `mod+shift+g` | Git（默认落到 Current changes） |
 | `mod+alt+arrowup` | 下一个分屏 |
 | `alt+k`（macOS `ctrl+k`） | Commit |
 | `alt+shift+k`（macOS `ctrl+shift+k`） | Push |

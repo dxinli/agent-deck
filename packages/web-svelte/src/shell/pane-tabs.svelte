@@ -1,9 +1,7 @@
 <script lang="ts">
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import { paneCommand } from "@web/app-layout.ts";
-  import { paneTabText, refreshLabel, type PaneId, type RefreshBlock } from "@web/layout.ts";
+  import { paneTabText, type PaneId } from "@web/layout.ts";
   import { Button } from "@/components/ui/button";
-  import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import OverflowTabs from "./overflow-tabs.svelte";
 
@@ -13,18 +11,13 @@
     value: PaneId;
     onChange: (p: PaneId) => void;
     changes?: number;
-    /** The unified refresh: disabled (with `refreshReason`) under the terminal or an addon; absent: enabled, no-op. */
-    refreshDisabled?: boolean;
-    refreshReason?: RefreshBlock;
-    onRefresh?: () => void;
   }
-  let { panes, value, onChange, changes = 0, refreshDisabled = false, refreshReason, onRefresh }: Props = $props();
+  let { panes, value, onChange, changes = 0 }: Props = $props();
   const text = (p: string) => paneTabText(p as PaneId);
-  const refreshTitle = $derived(refreshLabel(refreshDisabled ? refreshReason : undefined));
 </script>
 
 {#snippet count(p: string)}
-  {#if p === "changes" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
+  {#if p === "git" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
 {/snippet}
 
 <div class="flex min-w-0 flex-1 items-center gap-1">
@@ -45,7 +38,4 @@
       {text(k)}{@render count(k)}
     {/snippet}
   </OverflowTabs>
-  <IconButton class="shrink-0" label={refreshTitle} disabled={refreshDisabled} onClick={() => onRefresh?.()} testId="pane-tabs-refresh">
-    <RotateCwIcon />
-  </IconButton>
 </div>
