@@ -201,9 +201,7 @@ export function createPanels(app: App): PanelsSlice {
       return () => void (live = false);
     },
   );
-  let graphCwd = $state<string>();
-
-  const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p === "graph" ? isGit : p === "databases" ? !!currentProject : true);
+  const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p === "databases" ? !!currentProject : true);
   const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter(available);
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
   const sheetPanes = $derived<PaneId[]>([...PANE_IDS, ...addonPanes].filter(available));
@@ -226,11 +224,6 @@ export function createPanels(app: App): PanelsSlice {
   const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
-  watch(
-    () => [shows("graph"), panelCwd],
-    () => void (shows("graph") && panelCwd && (graphCwd = panelCwd)),
-  );
-
   const openArea = (a: DockArea, v = true) => (a === "side" ? (panel = v) : (bottomOpen = v));
   function reveal(p: PanelPane) {
     setPane(p);
@@ -240,9 +233,18 @@ export function createPanels(app: App): PanelsSlice {
     if (a === "side") bottomMax = false;
     openArea(a);
   }
+  let gitCommitReveal = $state.raw<PanelsSlice["gitCommitReveal"]>();
+  let gitChangesSeq = $state(0);
   function openCommit(r: GitRepo, hash: string) {
-    if (repoList?.projectKey) setRepoChoice(repoList.projectKey, r.rel);
-    reveal("graph");
+    const key = repoList?.projectKey ?? repoKey;
+    if (key) setRepoChoice(key, r.rel);
+    gitCommitReveal = { hash, seq: (gitCommitReveal?.seq ?? 0) + 1, repoPath: r.path };
+    reveal("git");
+  }
+  /** Palette Commit / Push: select the Git pane's Current changes and let its commit box answer the ask. */
+  function showGitChanges() {
+    gitChangesSeq += 1;
+    reveal("git");
   }
   function selectPane(p: PanelPane) {
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
@@ -477,9 +479,6 @@ export function createPanels(app: App): PanelsSlice {
       return gitChecked;
     },
     reloadRepos,
-    get graphCwd() {
-      return graphCwd;
-    },
     areaPanes,
     selectable,
     activeOf,
@@ -539,6 +538,16 @@ export function createPanels(app: App): PanelsSlice {
     openViewer,
     openInPanel,
     openCommit,
+    showGitChanges,
+    get gitCommitReveal() {
+      return gitCommitReveal;
+    },
+    set gitCommitReveal(v) {
+      gitCommitReveal = v;
+    },
+    get gitChangesSeq() {
+      return gitChangesSeq;
+    },
     toggleFileTree,
     get openExternal() {
       return openExternal;

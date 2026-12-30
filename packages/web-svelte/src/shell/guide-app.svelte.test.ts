@@ -213,13 +213,13 @@ describe("chapter Your session", () => {
     replies["session.list"] = { sessions: [session], projects: ["/p/demo"] };
     replies["git.status"] = { status: git ? { branch: "main" } : null };
   };
-  it("starts when a session shows and is idle: Tabs first, seven steps in a git work tree", async () => {
+  it("starts when a session shows and is idle: Tabs first, six steps in a git work tree", async () => {
     inSession(true);
     await mount();
     expect(tour()!.dataset.step).toBe("tabs");
-    expect(tour()!.textContent).toContain("Step 1 of 7");
+    expect(tour()!.textContent).toContain("Step 1 of 6");
   });
-  it("waits for the git status, so a slow answer does not drop the Git graph step", async () => {
+  it("waits for the git status before starting the session chapter", async () => {
     inSession(true);
     let answer: (v: unknown) => void = () => {};
     replies["git.status"] = new Promise((r) => (answer = r));
@@ -227,21 +227,21 @@ describe("chapter Your session", () => {
     await (new Promise((r) => setTimeout(r, 3500))); await settle();
     expect(tour()).toBeNull();
     await answer({ status: { branch: "main" } }); await settle();
-    expect(tour()!.textContent).toContain("Step 1 of 7");
+    expect(tour()!.textContent).toContain("Step 1 of 6");
   });
-  it("outside git the Git graph step is absent and the count is one less", async () => {
+  it("outside git the single Git step is still present (six steps)", async () => {
     inSession(false);
     await mount();
     expect(tour()!.textContent).toContain("Step 1 of 6");
     for (let i = 0; i < 2; i++) await press({ key: "ArrowRight" });
-    expect(tour()!.dataset.step).toBe("changes");
+    expect(tour()!.dataset.step).toBe("git");
     await press({ key: "ArrowRight" });
     expect(tour()!.dataset.step).toBe("terminal");
   });
   it("finishing it marks the chapter done and it does not start again", async () => {
     inSession(true);
     await mount();
-    for (let i = 0; i < 6; i++) await press({ key: "ArrowRight" });
+    for (let i = 0; i < 5; i++) await press({ key: "ArrowRight" });
     expect(tour()!.dataset.step).toBe("shortcuts");
     [...tour()!.querySelectorAll("button")].find((b) => b.textContent === "Done")!.click(); await settle();
     expect(tour()).toBeNull();
@@ -255,7 +255,7 @@ describe("chapter Your session", () => {
   it("a fresh Basics run with a session already shown chains into it (no end card)", async () => {
     inSession(true, { v: 1, origin: "new", basics: "pending", session: "pending" });
     await mount();
-    expect(tour()!.textContent).toContain("Step 1 of 12");
+    expect(tour()!.textContent).toContain("Step 1 of 11");
   });
 });
 
@@ -367,7 +367,7 @@ describe("a palette-started tour that ends with nothing to return to", () => {
 });
 
 describe("the side panel hidden (crash regression, whole App)", () => {
-  it("walking the whole run with the side panel toggled off ends cleanly, Files to Git graph point at the toggle", async () => {
+  it("walking the whole run with the side panel toggled off ends cleanly, Files and Git point at the toggle", async () => {
     localStorage.setItem(GUIDE_KEY, JSON.stringify({ v: 1, origin: "existing", basics: "offered", session: "offered" }));
     location.hash = `#${ID}`;
     replies["session.list"] = { sessions: [session], projects: ["/p/demo"] };
@@ -384,8 +384,8 @@ describe("the side panel hidden (crash regression, whole App)", () => {
     document.querySelector<HTMLElement>('[data-testid="settings-group-help"]')!.click(); await settle();
     document.querySelector<HTMLElement>('[data-testid="settings-guide-restart"]')!.click(); await settle();
     await act(async () => {});
-    expect(tour()!.textContent).toContain("Step 1 of 12");
-    for (const id of ["files", "changes", "graph"]) {
+    expect(tour()!.textContent).toContain("Step 1 of 11");
+    for (const id of ["files", "git"]) {
       await stepTo(id);
       expect(tour()!.textContent).toContain("Show the side panel");
       expect(document.querySelector('[data-testid="guide-spotlight"]')).not.toBeNull();

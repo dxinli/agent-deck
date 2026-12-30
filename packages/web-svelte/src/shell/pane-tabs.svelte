@@ -17,7 +17,7 @@
 </script>
 
 {#snippet count(p: string)}
-  {#if p === "changes" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
+  {#if p === "git" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
 {/snippet}
 
 <div class="flex min-w-0 flex-1 items-center gap-1">

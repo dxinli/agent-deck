@@ -311,6 +311,9 @@ export default {
   "files.changes.noContent": "No content changes",
   "files.changes.noAgainstBefore": "No changes against the file before this session.",
   "files.changes.beforeUnknown": "The file before this session is unknown: each edit is shown.",
+  // git-pane.svelte
+  "files.git.currentChanges": "Current changes",
+  "files.git.resizeHistory": "Resize history",
   // git-graph-panel.tsx
   "files.graph.textOrHash": "Text or hash",
   "files.graph.branch": "Branch",

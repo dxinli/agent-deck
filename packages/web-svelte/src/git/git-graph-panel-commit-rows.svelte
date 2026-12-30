@@ -8,15 +8,15 @@
   import { get } from "svelte/store";
   import CommitRow from "./git-graph-panel-commit-row.svelte";
 
-  type Props = { scroller: () => HTMLDivElement | undefined; commits: GitCommit[]; rows: GraphRow[]; selected?: string; filtered: boolean; h: number; more: boolean; canLoad: boolean; onLoadMore: () => void; onPick: (hash: string) => void };
-  let { scroller, commits, rows, selected, filtered, h, more, canLoad, onLoadMore, onPick }: Props = $props();
+  type Props = { scroller: () => HTMLDivElement | undefined; commits: GitCommit[]; rows: GraphRow[]; selected?: string; filtered: boolean; h: number; more: boolean; canLoad: boolean; onLoadMore: () => void; onPick: (hash: string) => void; /** How close to the end the visible rows must be to load the next page (default 20). */ loadAt?: number; /** Initial viewport height before the ResizeObserver reports (default window.innerHeight). */ initialHeight?: number };
+  let { scroller, commits, rows, selected, filtered, h, more, canLoad, onLoadMore, onPick, loadAt = 20, initialHeight }: Props = $props();
 
   const v = createVirtualizer<HTMLDivElement, Element>({
     count: untrack(() => rows.length),
     getScrollElement: () => scroller() ?? null,
     estimateSize: () => untrack(() => h),
     overscan: 10,
-    initialRect: { width: 0, height: window.innerHeight },
+    initialRect: { width: 0, height: untrack(() => initialHeight ?? window.innerHeight) },
     // Zero size (jsdom, a hidden tab) keeps the last size.
     observeElementRect: (inst, cb) => observeElementRect(inst, (r) => void (r.height && cb(r))),
   });
@@ -31,7 +31,7 @@
   const items = $derived($v.getVirtualItems());
   const last = $derived(items.at(-1)?.index ?? -1);
   $effect(() => {
-    if (canLoad && last >= rows.length - 20) untrack(onLoadMore);
+    if (canLoad && rows.length > 0 && last >= rows.length - loadAt) untrack(onLoadMore);
   });
 </script>
 

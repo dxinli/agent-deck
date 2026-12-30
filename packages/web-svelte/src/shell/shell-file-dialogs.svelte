@@ -52,7 +52,7 @@
       store: pn.editors,
       gitStamp: pn.treeStamp,
       repos: pn.repoList,
-      onShowGraph: () => ((pn.fileDialog = undefined), pn.reveal("graph")),
+      onShowGraph: () => ((pn.fileDialog = undefined), pn.reveal("git")),
       onOpenCommit: (repo: GitRepo, hash: string) => ((pn.fileDialog = undefined), pn.openCommit(repo, hash)),
       onClose: () => (pn.fileDialog = undefined),
       onSend: () => {
@@ -60,7 +60,7 @@
         pn.setPane("session");
       },
       onCopy: (text: string, what: string) => app.ui.copyText(text, what),
-      onShowChanges: (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes")),
+      onShowChanges: (path: string) => ((pn.fileDialog = undefined), (pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("git")),
       onOpenInFiles: () => ((pn.fileDialog = undefined), pn.reveal("files")),
     }}
   />

@@ -241,20 +241,20 @@ it("the header total is left out when no file has stats (one deleted file with a
   expect(el.querySelectorAll("[data-testid=change-stats]")).toHaveLength(0);
 });
 
-it("the changes pane tab shows the changed file count, like OpenCode's Files Changed N", async () => {
-  root.render(PaneTabs, { panes: ["changes", "files"], value: "files", onChange: () => {}, changes: 3 }); await settle();
-  expect(squash(el.querySelector("[data-testid=pane-changes]")!.textContent)).toBe("changes3");
+it("the git pane tab shows the changed file count, like OpenCode's Files Changed N", async () => {
+  root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 3 }); await settle();
+  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git3");
   expect(squash(el.querySelector("[data-testid=pane-files]")!.textContent)).toBe("files");
-  root.render(PaneTabs, { panes: ["changes", "files"], value: "files", onChange: () => {}, changes: 0 }); await settle();
-  expect(squash(el.querySelector("[data-testid=pane-changes]")!.textContent)).toBe("changes");
+  root.render(PaneTabs, { panes: ["git", "files"], value: "files", onChange: () => {}, changes: 0 }); await settle();
+  expect(squash(el.querySelector("[data-testid=pane-git]")!.textContent)).toBe("git");
 });
 
 it("PaneTabs has no unified refresh button; each pane keeps its own refresh", async () => {
   const onChange = vi.fn();
-  root.render(PaneTabs, { panes: ["changes", "files", "terminal"], value: "files", onChange, changes: 0 }); await settle();
+  root.render(PaneTabs, { panes: ["git", "files", "terminal"], value: "files", onChange, changes: 0 }); await settle();
   expect(el.querySelector("[data-testid=pane-tabs-refresh]")).toBeNull();
   expect(el.querySelector('[aria-label="Refresh"]')).toBeNull();
-  expect([...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid)).toEqual(["pane-changes", "pane-files", "pane-terminal"]);
+  expect([...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid)).toEqual(["pane-git", "pane-files", "pane-terminal"]);
 });
 
 it("GH-512 PaneTabs overflows into the more menu at phone width; the selected tab stays", { tags: ["regression"] }, async () => {
@@ -270,7 +270,7 @@ it("GH-512 PaneTabs overflows into the more menu at phone width; the selected ta
   Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 358 });
   try {
     const onChange = vi.fn();
-    root.render(PaneTabs, { panes: ["changes", "files", "graph", "terminal", "plan", "artifacts"], value: "artifacts", onChange: onChange }); await settle();
+    root.render(PaneTabs, { panes: ["files", "git", "plan", "tickets", "artifacts", "terminal"], value: "artifacts", onChange: onChange }); await settle();
     const tabs = [...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid);
     expect(tabs).toContain("pane-artifacts");
     expect(tabs.length).toBeLessThan(6);

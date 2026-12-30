@@ -252,15 +252,15 @@ it("with nothing focused at the start the focus goes to the shown prompt box at 
 });
 
 it("walking every step with no anchor visible (panel hidden) never crashes, and the panel steps show the panel toggle key", async () => {
-  const all = ["welcome", "project", "new-session", "sidebar", "palette", "tabs", "files", "changes", "graph", "terminal", "replay"];
+  const all = ["welcome", "project", "new-session", "sidebar", "palette", "tabs", "files", "git", "terminal", "replay"];
   const withKeys: GuideHost = { ...guestHost, keyOf: (id) => ({ "panel.toggle": "mod+shift+r", "filetree.toggle": "mod+\\" })[id] };
   const toggle = app.querySelector<HTMLElement>("#plus")!;
   toggle.setAttribute("data-command", "panel.toggle");
-  // Only the panel toggle is on screen: Files, Changes and Git graph use their alternative, Terminal has none.
+  // Only the panel toggle is on screen: Files and Git use their alternative, Terminal has none.
   await show({ ids: all, host: withKeys, visible: (el: Element) => el === toggle });
   for (const id of all) {
     expect(pop().dataset.step).toBe(id);
-    if (["files", "changes", "graph"].includes(id)) {
+    if (["files", "git"].includes(id)) {
       expect(pop().textContent).toContain("Show the side panel");
       expect(chips()).toEqual(["Ctrl", "Shift", "R"]);
     }
