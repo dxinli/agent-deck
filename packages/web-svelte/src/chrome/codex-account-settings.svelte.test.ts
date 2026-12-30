@@ -6,8 +6,8 @@ import { q, render, settle } from "./settings-test-utils.svelte";
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-const mountAccount = (request: (m: never) => Promise<unknown>, o: { onResult?: () => void } = {}) =>
-  (view = render(Account, { active: "", accounts: [{ id: "a", name: "One" }, { id: "b", name: "Two" }], request, onResult: o.onResult ?? (() => {}), onError: () => {}, onLogin: () => {} }));
+const mountAccount = (request: (m: never) => Promise<unknown>, o: { onResult?: () => void; externalProvider?: boolean } = {}) =>
+  (view = render(Account, { active: "", accounts: [{ id: "a", name: "One" }, { id: "b", name: "Two" }], externalProvider: o.externalProvider ?? false, request, onResult: o.onResult ?? (() => {}), onError: () => {}, onLogin: () => {} }));
 const tests = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="settings-codex-account-test"]')];
 const results = () => [...document.querySelectorAll<HTMLElement>('[data-testid="settings-codex-account-test-result"]')];
 
@@ -58,4 +58,15 @@ it("the Codex login button still opens the login", () => {
   view = render(Account, { active: "", accounts: [], request: async () => ({}), onResult: () => {}, onError: () => {}, onLogin });
   q("settings-codex-login")!.click();
   expect(onLogin).toHaveBeenCalledOnce();
+});
+
+it("an external provider disables the account radio group and explains why", async () => {
+  const request = vi.fn(async () => ({}));
+  mountAccount(request, { externalProvider: true });
+  expect(document.querySelector('[data-testid="settings-codex-account-external-provider"]')).not.toBeNull();
+  const radios = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="settings-codex-account-option"]')];
+  expect(radios.every((r) => r.disabled)).toBe(true);
+  radios.find((r) => r.textContent!.includes("One"))!.click();
+  await settle();
+  expect(request).not.toHaveBeenCalled();
 });

@@ -399,11 +399,11 @@
           {#if accountSwitchGap}
             <p class="border-t py-2 text-muted-foreground text-xs" data-testid="settings-account-gap">{t("settings.account.title")}: {accountSwitchGap}</p>
           {:else}
-            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
+            <ClaudeAccountSection active={settings.claude?.account ?? ""} accounts={claudeAccounts} envToken={!!daemon?.claudeEnvToken} externalProvider={daemon?.externalProvider?.claude === true} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onLogin ?? (() => {})} />
           {/if}
           {#if settings.codex}
             <div class="mt-4">
-              <CodexAccountSection active={settings.codex.account ?? ""} accounts={codexAccounts} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onCodexLogin ?? (() => {})} />
+              <CodexAccountSection active={settings.codex.account ?? ""} accounts={codexAccounts} externalProvider={daemon?.externalProvider?.codex === true} {request} onResult={(r) => ((settings = r.settings), (claudeAccounts = r.claudeAccounts ?? []), (codexAccounts = r.codexAccounts ?? []), (error = undefined))} onError={(m) => (error = m)} onLogin={onCodexLogin ?? (() => {})} />
             </div>
           {/if}
         {:else}

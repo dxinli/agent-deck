@@ -10,12 +10,14 @@
   type Props = {
     active: string;
     accounts: CodexAccountInfo[];
+    /** 外部 provider 已写入 `~/.codex/config.toml`（ADR-0043）：账号选择器禁用。 */
+    externalProvider?: boolean;
     request: <T>(msg: Request) => Promise<T>;
     onResult: (r: SettingsResult) => void;
     onError: (m: string) => void;
     onLogin: () => void;
   };
-  let { active, accounts, request, onResult, onError, onLogin }: Props = $props();
+  let { active, accounts, externalProvider = false, request, onResult, onError, onLogin }: Props = $props();
 
   const INPUT = "h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11";
   const ROW = "flex items-center gap-2 border-t py-1 max-md:min-h-11";
@@ -57,6 +59,9 @@
 
 <section aria-labelledby="settings-codex-account" class="flex flex-col" data-testid="settings-codex-account">
   <h3 id="settings-codex-account" class="pb-1 font-medium text-[13px] text-muted-foreground">{t("settings.codexAccount.title")}</h3>
+  {#if externalProvider}
+    <p class="border-t py-2 text-muted-foreground text-xs" data-testid="settings-codex-account-external-provider">{t("settings.codexAccount.externalProvider")}</p>
+  {/if}
   <div role="radiogroup" aria-label={t("settings.codexAccount.title")} class="flex flex-col" data-testid="settings-codex-account-list">
     {#each choices as c (c.id || "default")}
       {@const on = c.id === active}
@@ -67,8 +72,8 @@
           type="button"
           role="radio"
           aria-checked={on}
-          disabled={busy}
-          onclick={() => !on && pick(c.id)}
+          disabled={busy || externalProvider}
+          onclick={() => !on && !externalProvider && pick(c.id)}
           data-testid="settings-codex-account-option"
           class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
         >

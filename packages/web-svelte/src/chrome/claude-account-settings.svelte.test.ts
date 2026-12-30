@@ -6,8 +6,8 @@ import { q, render, settle } from "./settings-test-utils.svelte";
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-const mountAccount = (request: (m: never) => Promise<unknown>, o: { envToken?: boolean; onLogin?: () => void } = {}) =>
-  (view = render(Account, { active: "", accounts: [{ id: "a", name: "One" }, { id: "b", name: "Two" }], envToken: o.envToken ?? true, request, onResult: () => {}, onError: () => {}, onLogin: o.onLogin ?? (() => {}) }));
+const mountAccount = (request: (m: never) => Promise<unknown>, o: { envToken?: boolean; onLogin?: () => void; externalProvider?: boolean } = {}) =>
+  (view = render(Account, { active: "", accounts: [{ id: "a", name: "One" }, { id: "b", name: "Two" }], envToken: o.envToken ?? true, externalProvider: o.externalProvider ?? false, request, onResult: () => {}, onError: () => {}, onLogin: o.onLogin ?? (() => {}) }));
 const options = () => [...document.querySelectorAll<HTMLElement>('[data-testid="settings-account-option"]')];
 const tests = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="settings-account-test"]')];
 const results = () => [...document.querySelectorAll<HTMLElement>('[data-testid="settings-account-test-result"]')];
@@ -68,4 +68,14 @@ it("picking CLI login sends the account patch, and without a daemon token the de
   options().find((o) => o.textContent!.trim() === "CLI login")!.click();
   await settle();
   expect(request).toHaveBeenCalledWith({ type: "settings.set", patch: { claude: { account: "cli" } } });
+});
+
+it("an external provider disables the account radio group and explains why", async () => {
+  const request = vi.fn(async () => ({}));
+  mountAccount(request, { externalProvider: true });
+  expect(document.querySelector('[data-testid="settings-account-external-provider"]')).not.toBeNull();
+  expect(options().every((o) => (o as HTMLButtonElement).disabled)).toBe(true);
+  options().find((o) => o.textContent!.trim() === "One Token set")!.click();
+  await settle();
+  expect(request).not.toHaveBeenCalled();
 });
