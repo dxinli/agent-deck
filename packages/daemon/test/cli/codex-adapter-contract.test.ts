@@ -60,14 +60,15 @@ const setup = (o: CliContractSetup = {}): CliContractFixture => {
   });
   const newSessionCommand = (pred: (cmd: string) => boolean) => tmuxCalls.some((c) => c.includes("new-session") && pred(c[c.length - 1] ?? ""));
   let seq = 0;
-  const writeTranscript = (cliSessionId: string, firstPrompt: string) => {
+  const writeTranscript = (cliSessionId: string, firstPrompt: string, opts?: { cwd?: string }) => {
     seq++;
+    const at = opts?.cwd ?? cwd;
     const file = join(codexHome, "sessions", "2026", "12", "18", `rollout-2026-12-18T00-00-0${seq}-${cliSessionId}.jsonl`);
     mkdirSync(join(codexHome, "sessions", "2026", "12", "18"), { recursive: true });
     writeFileSync(
       file,
       [
-        JSON.stringify({ type: "session_meta", payload: { id: cliSessionId, cwd, thread_source: "user", source: "cli" } }),
+        JSON.stringify({ type: "session_meta", payload: { id: cliSessionId, cwd: at, thread_source: "user", source: "cli" } }),
         JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "input_text", text: firstPrompt }] } } }),
       ].join("\n") + "\n",
     );

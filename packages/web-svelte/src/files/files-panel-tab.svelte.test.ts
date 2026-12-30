@@ -1,5 +1,5 @@
 // @module-tag user-visible
-// Files pane editor tabs; standalone / machine top-level file tabs are removed (ADR-0040).
+// Files pane editor tabs; standalone / machine top-level file tabs are removed (ADR-0041).
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";

@@ -25,3 +25,4 @@ export * from "./question-input.ts";
 export * from "./mentions.ts";
 export * from "./inline-notice.ts";
 export * from "./databases.ts";
+export * from "./worktree-path.ts";

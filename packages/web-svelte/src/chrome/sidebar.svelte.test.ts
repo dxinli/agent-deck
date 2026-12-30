@@ -381,6 +381,137 @@ describe("worktrees", () => {
   });
 });
 
+describe("missing worktrees and Missing-cwd Sessions", () => {
+  const P = "/home/u/web";
+  const GONE = "/home/u/web/.claude/worktrees/gone";
+  const worktrees: Record<string, Worktree[]> = {
+    [P]: [
+      { path: P, branch: "main", main: true },
+      { path: GONE, main: false, missing: true },
+    ],
+  };
+  const base: Over = {
+    projects: [P],
+    worktrees,
+    list: [item("live", P, "Live session", 1, "idle"), item("gone", GONE, "Gone session", 2)],
+  };
+
+  it("hides Missing worktree rows and their sessions by default; the missing status filter shows them", () => {
+    const { rows, search } = render(base);
+    expect(document.querySelector(`[data-path="${GONE}"]`)).toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("Gone");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual([]);
+    search("@status=missing ");
+    expect(document.querySelector(`[data-path="${GONE}"]`)).not.toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
+  });
+
+  it("classic layout hides Missing-cwd Sessions by default and shows them under the original Project with the filter", () => {
+    saveSidebarView({ ...loadSidebarView(), layout: "classic" });
+    const { groups, rows, search } = render(base);
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["gone"]);
+    expect(document.querySelector('[data-session-id="gone"] [data-testid="session-branch"]')?.textContent).toBe("gone");
+  });
+
+  it("hides a fallback Missing-cwd Session group by default and shows it with the missing filter", () => {
+    const fallback = "/home/u/fallback";
+    const { groups, rows, search } = render({ projects: [P, fallback], worktrees: {}, list: [item("fb", fallback, "Fallback session", 1, "exited", { missing: true })] });
+    const heading = (g: HTMLElement) => txt(g.querySelector('[data-testid="group-toggle"]'));
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(heading(groups()[0]!)).toContain("web");
+    expect(heading(groups()[0]!)).not.toContain("fallback");
+    expect(document.querySelector(`[data-cwd="${fallback}"]`)).toBeNull();
+    expect(rows()).toEqual([]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([fallback]);
+    expect(heading(groups()[0]!)).toContain("fallback");
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["fb"]);
+  });
+
+  it("classic layout hides a fallback Missing-cwd Session group by default and shows it with the missing filter", () => {
+    saveSidebarView({ ...loadSidebarView(), layout: "classic" });
+    const fallback = "/home/u/fallback";
+    const { groups, rows, search } = render({ projects: [P, fallback], worktrees: {}, list: [item("fb", fallback, "Fallback session", 1, "exited", { missing: true })] });
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([P]);
+    expect(rows()).toEqual([]);
+    search("@status=missing ");
+    expect(groups().map((g) => g.dataset.cwd)).toEqual([fallback]);
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["fb"]);
+  });
+
+  it("a Missing-cwd Session row stays clickable so the app can open its resume directory picker", () => {
+    const { rows, search, click, onOpen } = render(base);
+    search("@status=missing ");
+    click(rows()[0]!);
+    expect(onOpen).toHaveBeenCalledWith("gone");
+  });
+
+  it("lists an External conversation under its Missing worktree row; an exited row keeps Resume and Delete", async () => {
+    const extId = "ext-gone";
+    const ext = item(extId, GONE, "External gone", 2, "exited", { external: true, cliSessionId: extId, terminalId: undefined });
+    const { q, rows, search, click, onOpen } = render({ ...base, list: [item("live", P, "Live session", 1, "idle"), ext] });
+    expect(document.querySelector(`[data-path="${GONE}"]`)).toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual(["live"]);
+    search("@status=missing ");
+    expect(document.querySelector(`[data-path="${GONE}"]`)).not.toBeNull();
+    expect(rows().map((r) => r.dataset.sessionId)).toEqual([extId]);
+    expect(document.querySelector(`[data-session-id="${extId}"] [data-testid="session-external-badge"]`)).not.toBeNull();
+    click(rows()[0]!);
+    expect(onOpen).toHaveBeenCalledWith(extId);
+    q(`[data-testid="session-menu"][aria-label="Actions for External gone"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    flushSync();
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    expect(menuItem("action-restart")).toBeTruthy();
+    expect(menuItem("action-delete")).toBeTruthy();
+  });
+
+  it("a held External conversation under a Missing worktree row stays read-only: no Resume or Delete", async () => {
+    const extId = "ext-held";
+    const ext = item(extId, GONE, "External held", 2, "idle", { external: true, cliSessionId: extId, terminalId: undefined });
+    const { q, search } = render({ ...base, list: [item("live", P, "Live session", 1, "idle"), ext] });
+    search("@status=missing ");
+    expect(document.querySelector(`[data-session-id="${extId}"]`)).not.toBeNull();
+    q(`[data-testid="session-menu"][aria-label="Actions for External held"]`).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+    flushSync();
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+    const menuItem = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)].at(-1)!;
+    expect(document.querySelector('[data-testid="action-restart"]')).toBeNull();
+    expect(document.querySelector('[data-testid="action-delete"]')).toBeNull();
+    expect(menuItem("action-copy-id")).toBeTruthy();
+  });
+
+  it("marks a Missing worktree row as missing and offers no New session or Delete worktree actions", () => {
+    const { search, onNew, onRemoveWorktree } = render(base);
+    search("@status=missing ");
+    const row = document.querySelector<HTMLElement>(`[data-path="${GONE}"]`)!;
+    expect(row.dataset.missing).toBe("true");
+    expect(row.querySelector('[data-testid="worktree-missing"]')?.textContent).toContain("Missing");
+    const toggle = row.querySelector<HTMLElement>('[data-testid="worktree-toggle"]')!;
+    expect(toggle.getAttribute("aria-label")).toContain("Missing worktree");
+    expect(toggle.className).toContain("opacity-60");
+    expect(row.querySelector('[data-testid="worktree-new-session"]')).toBeNull();
+    expect(row.querySelector('[data-testid="worktree-remove"]')).toBeNull();
+    toggle.click();
+    flushSync();
+    expect(onNew).not.toHaveBeenCalled();
+    row.firstElementChild!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    flushSync();
+    expect(document.querySelector('[data-testid="worktree-context-menu"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-new-session"]')).toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-remove"]')).toBeNull();
+    expect(document.querySelector('[data-testid="worktree-context-cleanup"]')).toBeNull();
+    expect(onRemoveWorktree).not.toHaveBeenCalled();
+  });
+});
+
 describe("session limit", () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => item(`s${i}`, "/home/u/web", `Job ${i}`, i + 10, "idle"));
   const more = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="load-more"]')];

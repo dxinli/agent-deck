@@ -5,9 +5,11 @@
   import { sideOfCwd } from "@web/project-settings.ts";
   import { summaryText } from "@web/cleanup.ts";
   import { projectName } from "@web/tabs.ts";
+  import { resumeDirectoryOptions, resumeProjectCandidates } from "@web/resume-directory.ts";
   import DeleteDialog from "@/components/app/session-actions-delete-dialog.svelte";
   import DialogFallback from "@/components/app/lazy-dialog-dialog-fallback.svelte";
   import OnFirstOpen from "@/components/app/lazy-dialog.svelte";
+  import DirectoryPickerDialog from "@/chrome/directory-picker-dialog.svelte";
   import LabelDialog from "@/chrome/label-dialog.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
@@ -18,9 +20,20 @@
   const deletingRow = $derived(act.deleting ? app.conn.list.find((s) => s.id === act.deleting) : undefined);
   const deletingTitle = $derived(act.deleting && (deletingRow?.title ?? t("app.palette.untitled")));
   const ps = $derived(act.projectSettings);
+  const resumeDir = $derived(act.resumeDir);
+  const resumeOptions = $derived(resumeDir ? resumeDirectoryOptions(resumeProjectCandidates(app.conn.projects, app.conn.list), app.conn.worktrees) : []);
 </script>
 
 <DeleteDialog title={deletingTitle} tui onConfirm={() => act.deleteSession(act.deleting!)} onCancel={() => (act.deleting = undefined)} />
+<DirectoryPickerDialog
+  open={!!resumeDir}
+  title={t("resumeDir.title")}
+  description={t("resumeDir.description")}
+  initial={resumeDir?.initial}
+  options={resumeOptions}
+  onConfirm={(cwd) => void act.confirmResumeDir(cwd)}
+  onClose={() => act.cancelResumeDir()}
+/>
 {#snippet cleanupFallback()}<DialogFallback size="cleanup" />{/snippet}
 <OnFirstOpen
   open={!!act.cleanup}

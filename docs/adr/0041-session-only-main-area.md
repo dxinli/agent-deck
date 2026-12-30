@@ -1,4 +1,4 @@
-# ADR-0040：工作台只把 Session 放进主区域，pane 固定，工具页整页显示
+# ADR-0041：工作台只把 Session 放进主区域，pane 固定，工具页整页显示
 
 - 状态：accepted（2026-12-29）
 - 关联：取代 [ADR-0015](0015-whole-machine-filesystem-trust.md) 中 Filesystem/HOME Terminal 作为主区 standalone 标签及 pane 参与 split 的部分；修订 [ADR-0036](0036-database-discovery-and-data-endpoints.md) 的 Databases 页面承载方式；Transcript 模式沿用 [ADR-0033](0033-tui-and-transcript-modes.md)；[CONTEXT.md](../../CONTEXT.md)

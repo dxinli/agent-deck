@@ -4,11 +4,11 @@ import { t, type Key } from "./i18n.ts";
 export const FILTER_KEYS = ["project", "side", "branch", "status"] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 export type FilterTag = { key: FilterKey; value: string };
-export const STATUS_VALUES = ["running", "attention"] as const;
+export const STATUS_VALUES = ["running", "attention", "missing"] as const;
 export type StatusValue = (typeof STATUS_VALUES)[number];
 export type ParsedQuery = { tags: FilterTag[]; text: string };
 
-const STATUS_KEY = { running: "sidebar.filter.status.running", attention: "sidebar.filter.status.attention" } as const satisfies Record<StatusValue, Key>;
+const STATUS_KEY = { running: "sidebar.filter.status.running", attention: "sidebar.filter.status.attention", missing: "sidebar.filter.status.missing" } as const satisfies Record<StatusValue, Key>;
 
 export const isKey = (k: string): k is FilterKey => (FILTER_KEYS as readonly string[]).includes(k);
 export const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

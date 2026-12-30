@@ -31,7 +31,7 @@ const list = [item("s-safe", P("safe")), item("s-work", P("work"))];
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path?: string }) => Promise<object>; list?: SessionListItem[] } = {}) {
+async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path?: string }) => Promise<object>; list?: SessionListItem[]; worktrees?: Record<string, Worktree[]> } = {}) {
   const sent: Record<string, unknown>[] = [];
   const request = vi.fn(async (m: Record<string, unknown>) => {
     sent.push(m);
@@ -43,7 +43,7 @@ async function open(o: { scope?: CleanupScope; remove?: (m: { type: string; path
   const onDone = vi.fn();
   const onRemoving = vi.fn();
   view?.unmount();
-  view = render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, list: o.list ?? list, worktrees, state: (s: SessionListItem) => s.state, request, onClose, onDone, onRemoving });
+  view = render(CleanupDialog, { scope: o.scope ?? { kind: "all" }, list: o.list ?? list, worktrees: o.worktrees ?? worktrees, state: (s: SessionListItem) => s.state, request, onClose, onDone, onRemoving });
   await settle();
   return { sent, onClose, onDone, onRemoving };
 }
@@ -64,6 +64,17 @@ it("lists worktrees with External tag and safety badges once statuses arrive; a 
   expect(c.disabled).toBe(true);
   expect(document.getElementById(c.getAttribute("aria-describedby")!)!.textContent).toContain("Blocked: A session there is running or needs input");
   expect(text("wt:/x/ext")).toContain("3 ignored files will be deleted");
+});
+
+it("leaves Missing worktrees out of the Clean up candidates", async () => {
+  const gone = P("gone");
+  await open({
+    scope: { kind: "project", cwd: M },
+    worktrees: { [M]: [{ path: M, branch: "main", main: true }, { path: gone, main: false, missing: true }] },
+    list: [item("s-gone", gone)],
+  });
+  expect(document.querySelector('[data-testid="cleanup-row"]')).toBeNull();
+  expect(q("cleanup-dialog")!.textContent).toContain("Nothing to clean up");
 });
 
 it("pre-selects Safe managed worktrees; button reads 'Remove 1'", async () => {

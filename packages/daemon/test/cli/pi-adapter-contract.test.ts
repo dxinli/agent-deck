@@ -88,12 +88,13 @@ const setup = (o: PiSetupOptions = {}): PiFixture => {
   });
   const newSessionCommand = (pred: (cmd: string) => boolean) => tmuxCalls.some((c) => c.includes("new-session") && pred(c[c.length - 1] ?? ""));
   let seq = 0;
-  const writeTranscript = (cliSessionId: string, firstPrompt: string) => {
+  const writeTranscript = (cliSessionId: string, firstPrompt: string, opts?: { cwd?: string }) => {
     seq++;
-    const file = join(agentDir, "sessions", `--${cwd.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-0${seq}Z_${cliSessionId}.jsonl`);
+    const at = opts?.cwd ?? cwd;
+    const file = join(agentDir, "sessions", `--${at.replace(/[\\/:]/g, "-")}--`, `2026-12-22T00-00-0${seq}Z_${cliSessionId}.jsonl`);
     mkdirSync(dirname(file), { recursive: true });
     const lines = [
-      { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd },
+      { type: "session", version: 3, id: cliSessionId, timestamp: "2026-12-22T00:00:00.000Z", cwd: at },
       { type: "model_change", id: "m1", parentId: null, timestamp: "2026-12-22T00:00:00.001Z", provider: "mock", modelId: "mock-1" },
       { type: "thinking_level_change", id: "t1", parentId: "m1", timestamp: "2026-12-22T00:00:00.002Z", thinkingLevel: "off" },
       { type: "message", id: "u1", parentId: "t1", timestamp: "2026-12-22T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: firstPrompt }], timestamp: 1 } },
@@ -381,9 +382,19 @@ describe("Pi adapter capabilities and launch", () => {
     expect(resumed).toContain(ID);
     expect(resumed).not.toContain("--session-id");
     expect(resumed).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
+    // A relocated Resume passes the transcript's absolute jsonl path to Pi's native Continue / Fork / Cancel choice;
+    // the managed-process marker still names the conversation id.
+    const transcriptFile = "/agent/sessions/--old-project--/2026-12-22T00-00-00Z_" + ID + ".jsonl";
+    const relocated = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, resume: true, sessionFile: transcriptFile, extensionFile: "/state/hooks/pi-x.ts" });
+    expect(relocated).toContain(transcriptFile);
+    expect(relocated).toContain("--session");
+    expect(relocated).not.toContain("--session-id");
+    expect(relocated).toContain(`export ${PI_HOLDER_SESSION_ENV}='${ID}'`);
     const TUI = "22222222-2222-4222-8222-222222222222";
     const withRecord = piStartCommand({ cwd: "/work/app", bin: "/usr/bin/pi", cliSessionId: ID, sessionId: TUI });
     expect(withRecord).toContain(`export ${PI_HOLDER_TUI_SESSION_ENV}='${TUI}'`);
+    // A normal-cwd resume keeps the conversation id (no jsonl path).
+    expect(resumed).not.toContain(transcriptFile);
   });
 
   it("a /new switch keeps the old conversation as previous and resolves the managed holder to the new conversation", async () => {
@@ -489,6 +500,32 @@ describe("Pi adapter capabilities and launch", () => {
       const adopted = await f.manager.create({ cwd: f.cwd, name: "External Pi chat", cli: "pi", resumeSessionId: id });
       expect(adopted).toMatchObject({ session: { cli: "pi", cliSessionId: id, state: "idle" } });
       expect(f.launchedResume(id)).toBe(true);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("adopts an External Pi conversation from another directory with the absolute transcript jsonl path, keeping same-cwd adoption on the id", async () => {
+    const f = setup();
+    try {
+      const id = f.adapter.newSessionId();
+      const { file } = await f.writeTranscript(id, "External elsewhere", { cwd: join(f.cwd, "gone") });
+      const adopted = await f.manager.create({ cwd: f.cwd, name: "External elsewhere", cli: "pi", resumeSessionId: id });
+      expect(adopted).toMatchObject({ session: { cli: "pi", cliSessionId: id, cwd: f.cwd } });
+      const relocatedCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
+      expect(relocatedCmd).toContain("--session ");
+      expect(relocatedCmd).toContain(file);
+      expect(relocatedCmd).not.toContain("--session-id");
+
+      // Same-cwd adoption keeps passing the conversation id (no jsonl path, no Continue/Fork/Cancel prompt).
+      const sameId = f.adapter.newSessionId();
+      const same = await f.writeTranscript(sameId, "External here");
+      const normal = await f.manager.create({ cwd: f.cwd, name: "External here", cli: "pi", resumeSessionId: sameId });
+      expect(normal).toMatchObject({ session: { cli: "pi", cliSessionId: sameId, cwd: f.cwd } });
+      const normalCmd = f.tmuxCalls.filter((c) => c.includes("new-session")).at(-1)!.at(-1)!;
+      expect(normalCmd).toContain("--session ");
+      expect(normalCmd).toContain(sameId);
+      expect(normalCmd).not.toContain(same.file);
     } finally {
       f.close();
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Whole-machine Filesystem Tool view page (ADR-0040; ADR-0015): one Side at a time. Host-local browsers list `/` entries
+  // Whole-machine Filesystem Tool view page (ADR-0041; ADR-0015): one Side at a time. Host-local browsers list `/` entries
   // at the tree's top level (no separate `/` row; opening at the Side's HOME), Remote browsers see only the Side's
   // allowlisted roots. Every request on this page is a `machine.*` request with the explicit `side`; file editors keep
   // the shared Side + canonical path state inside the Filesystem Tool view; paths outside the roots stay read-only.

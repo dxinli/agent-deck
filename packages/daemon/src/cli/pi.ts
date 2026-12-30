@@ -37,6 +37,7 @@ import {
 } from "./pi-hooks.ts";
 import {
   CLI_CAPABILITY_KEYS,
+  ownsRelocatedTranscript,
   type CliAdapter,
   type CliCapabilities,
   type CliFailure,
@@ -118,6 +119,7 @@ export const piStartCommand = ({
   sessionId,
   resume,
   extensionFile,
+  sessionFile,
 }: {
   cwd: string;
   bin: string;
@@ -127,11 +129,15 @@ export const piStartCommand = ({
   resume?: string | boolean;
   /** The per-session hook extension passed with `--extension`. */
   extensionFile?: string;
+  /** Relocated Resume: the transcript's absolute jsonl path to pass to `--session` instead of the id (Pi's native
+   *  Continue / Fork / Cancel prompt). The managed-process marker still names the conversation id. */
+  sessionFile?: string;
 }): string => {
   const resumed = resume === true || (typeof resume === "string" && resume !== "new");
   const target = typeof resume === "string" && resume !== "new" ? resume : cliSessionId;
   const ext = extensionFile ? `--extension ${quote(extensionFile)} ` : "";
-  const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed ? `--session ${quote(target)}` : `--session-id ${quote(target)}`}`;
+  const sessionArg = sessionFile ? quote(sessionFile) : quote(target);
+  const script = `cd ${quote(cwd)} && exec ${quote(bin)} ${ext}${resumed || sessionFile ? `--session ${sessionArg}` : `--session-id ${quote(target)}`}`;
   const env = [`export ${PI_HOLDER_SESSION_ENV}=${quote(target)}`];
   if (sessionId) env.push(`export ${PI_HOLDER_TUI_SESSION_ENV}=${quote(sessionId)}`);
   return loginShellCommand(script, env);
@@ -316,8 +322,6 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     }
     return all[0];
   };
-
-  const fileInCwd = (cwd: string, id: string): PiSession | undefined => sessionsOfId(id).find((s) => sameDir(s.cwd, cwd));
 
   const modelWindows = (): Map<string, number> => {
     const files = [join(agentDir, "models.json"), join(agentDir, "models-store.json")];
@@ -637,14 +641,27 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
     },
     isSessionId: (id: string) => PI_SESSION_ID_RE.test(id),
     newSessionId: () => randomUUID(),
-    launchCommand: ({ cwd, bin, sessionId, cliSessionId, resume, hooks: installed }) => {
+    launchCommand: ({ cwd, bin, sessionId, cliSessionId, resume, hooks: installed, relocated }) => {
       const ext = installed?.ok ? installed.settingsFile : undefined;
-      return piStartCommand({ cwd, bin, cliSessionId, sessionId, resume, ...(ext && { extensionFile: ext }) });
+      // A relocated Resume passes the transcript's absolute jsonl path so Pi offers Continue in D / Fork into D / Cancel
+      // (passing only the id would just ask whether to fork the session found in another project).
+      const sessionFile = relocated ? locate(cliSessionId, cwd)?.file : undefined;
+      return piStartCommand({
+        cwd,
+        bin,
+        cliSessionId,
+        sessionId,
+        resume,
+        ...(sessionFile && { sessionFile: resolve(sessionFile) }),
+        ...(ext && { extensionFile: ext }),
+      });
     },
+    deferRelocatedCwd: true,
     hooks,
     transcript: {
       available: true,
-      file: (cwd, cliSessionId) => fileInCwd(cwd, cliSessionId)?.file,
+      // Same-cwd transcript first; when the record's cwd has none (a moved cwd), the transcript found by id wins.
+      file: (cwd, cliSessionId) => locate(cliSessionId, cwd)?.file,
       ownsPath: (file, cwd, cliSessionId) => {
         try {
           const got = resolve(file);
@@ -652,12 +669,14 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
           if (!got.endsWith(`_${cliSessionId}.jsonl`)) return false;
           if (!existsSync(got)) return true;
           const header = headerOf(got);
-          return !!header && header.id === cliSessionId && sameDir(header.cwd, cwd);
+          if (!header || header.id !== cliSessionId) return false;
+          if (sameDir(header.cwd, cwd)) return true;
+          return ownsRelocatedTranscript(got, locate(cliSessionId, cwd)?.file);
         } catch {
           return false;
         }
       },
-      exists: (cwd, cliSessionId) => !!fileInCwd(cwd, cliSessionId),
+      exists: (cwd, cliSessionId) => !!locate(cliSessionId, cwd),
       probe,
       reader,
       info: async (cliSessionId, opts) => {
@@ -682,7 +701,7 @@ export function createPiAdapter(o: PiAdapterOptions = {}): CliAdapter {
           if (rt.held && (await rt.held(c.id))) continue;
           return { cliSessionId: c.id, resumed: true, reason: "newest" };
         }
-        if (rt.stored && fileInCwd(rt.cwd, rt.stored)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
+        if (rt.stored && locate(rt.stored, rt.cwd)) return { cliSessionId: rt.stored, resumed: true, reason: "stored" };
         return { cliSessionId: newId(), resumed: false, reason: rt.stored ? "no-file" : "fresh" };
       },
     },

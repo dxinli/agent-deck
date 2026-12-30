@@ -189,6 +189,21 @@ describe("project and worktree pickers", () => {
     expect(onCwd).toHaveBeenCalledWith("/p/a-wt");
   });
 
+  it("does not offer a Missing worktree in the Run session in picker", async () => {
+    const { byTestId } = await render({
+      worktrees: {
+        "/p/a": [
+          { path: "/p/a", main: true, branch: "main" },
+          { path: "/p/a/.claude/worktrees/gone", main: false, missing: true },
+          { path: "/p/a-wt", main: false, branch: "worktree-feature" },
+        ],
+      } as never,
+    });
+    await act(async () => openSelect(byTestId("worktree-chip")!));
+    const paths = [...document.querySelectorAll<HTMLElement>('[data-testid="worktree-option"]')].map((x) => x.dataset.worktree);
+    expect(paths).toEqual(["/p/a", "/p/a-wt"]);
+  });
+
   it("the worktree toggle opens an inline branch field; Start sends the normalized branch and derives the folder like the modal", async () => {
     const onNewWorktree = vi.fn(async () => "/p/a/.claude/worktrees/feature-login-form");
     const onStart = vi.fn(async () => {});

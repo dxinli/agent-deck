@@ -31,12 +31,24 @@ export const groupKey = (g: Pick<SessionGroup, "cwd" | "repo">) => (g.repo ? `re
 export const projectOf = (cwd: string, worktrees: Record<string, Worktree[]> = {}) =>
   worktrees[cwd] ? cwd : (Object.keys(worktrees).find((p) => worktrees[p]!.some((w) => w.path === cwd)) ?? cwd);
 
+/** A worktree row usable as a working directory: existing (not a Missing worktree) and inside the allowlisted roots. */
+export const usableWorktree = (w: Pick<Worktree, "missing" | "outsideRoots">) => !w.missing && !w.outsideRoots;
+
+/** A worktree row offered to Clean up: not main and not a Missing worktree (blocked rows such as outsideRoots stay listed). */
+export const cleanupWorktree = (w: Pick<Worktree, "main" | "missing">) => !w.main && !w.missing;
+
+/** Opened Projects usable as working directories: display-only fallback Projects of Missing-cwd Sessions are excluded. */
+export function usableProjects(projects: readonly string[], sessions: readonly Pick<SessionListItem, "cwd" | "missing">[] = []): string[] {
+  const missing = new Set(sessions.filter((s) => s.missing).map((s) => projectCwd(s.cwd)));
+  return projects.filter((p) => !missing.has(projectCwd(p)));
+}
+
 /**
  * Whether the web app offers removal of `w`: any linked worktree inside the roots that is not locked. A symlinked path is refused by the
  * daemon (status `blocked: "symlink"`).
  */
 export function removableWorktree(list: Worktree[], w: Worktree) {
-  return !!list.find((x) => x.main) && !w.main && !w.outsideRoots && !w.locked;
+  return !!list.find((x) => x.main) && !w.main && usableWorktree(w) && !w.locked;
 }
 
 /** A linked worktree that is not directly in `<main>/.claude/worktrees` (made by hand or by another tool). */
@@ -186,7 +198,8 @@ export type FilterContext = { sideName: (cwd: string) => string; stateOf: (s: Se
  * `query` is the search text or its parse (parseSessionQuery). Tags: different filters combine with AND, the values of one filter with OR.
  * `@project=<name>` keeps only the group with a project (its main checkout or an added worktree) of that name (case-insensitive), worktree rows included.
  * `@side=<label>` keeps the projects (rows of a merged group) of that Side. `@branch=`, `@status=running|attention` keep the sessions that match
- * (`filters`: state, Needs attention and Side lookups of the sidebar).
+ * (`filters`: state, Needs attention and Side lookups of the sidebar). Missing worktree rows and the Missing-cwd Sessions in
+ * them are hidden by default; `@status=missing` shows only them.
  * A text keeps sessions whose title, project name or worktree branch contains it.
  * With `projects` (the daemon's known projects): one group per project in that order, empty ones too; other sessions
  * are dropped, except those of the projects' worktrees (`worktrees`: session.list's). A text or a session-level tag
@@ -200,8 +213,13 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
   const projectTags = values("project");
   const sideTags = values("side");
   const branchTags = values("branch");
-  const statusTags = values("status");
-  const sessionTagged = !!(branchTags.length || statusTags.length);
+  const rawStatusTags = values("status");
+  const missingView = rawStatusTags.includes("missing");
+  const statusTags = rawStatusTags.filter((v) => v !== "missing");
+  const sessionTagged = !!(branchTags.length || statusTags.length || missingView);
+  const missingPaths = new Set<string>();
+  for (const rows of [...Object.values(worktrees), ...Object.values(merge?.worktrees ?? {})]) for (const w of rows) if (w.missing) missingPaths.add(projectCwd(w.path));
+  for (const s of items) if (s.missing) missingPaths.add(projectCwd(s.cwd));
   const sideName = filters?.sideName ?? ((cwd: string) => merge?.sideLabel?.(cwd) ?? t("sidebar.filter.thisMachine"));
   const stateOf = filters?.stateOf ?? ((s: SessionListItem) => s.state);
   const attention = filters?.attention ?? ((s: SessionListItem) => s.state === "running" || s.state === "needs_input");
@@ -229,7 +247,7 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     const key = repoOf(cwd, worktrees);
     let g = groups.get(key);
     if (!g) {
-      const wts = worktrees[cwd] ?? [];
+      const wts = (worktrees[cwd] ?? []).filter((w) => (missingView ? !!w.missing : !w.missing));
       const rows = wts.some((w) => !w.main) ? wts.map((w) => ({ ...w, sessions: [] })).sort(byRow) : [];
       groups.set(key, (g = { cwd, members: [], sessions: [], worktrees: rows }));
       for (const row of rows) at.set(row.path, { g, row });
@@ -248,13 +266,17 @@ export function groupByCwd(items: SessionListItem[], query: string | ParsedQuery
     const cwd = projectCwd(s.cwd);
     const found = at.get(cwd) ?? (projects ? undefined : add(cwd));
     if (!found) continue;
+    const isMissing = missingPaths.has(cwd) || !!found.row?.missing;
+    if (missingView !== isMissing) continue;
     if (!inScope(found.g)) continue;
     if (!sessionOk(s, found)) continue;
     if (q && !has(s.title) && !has(projectName(found.g.cwd)) && !has(baseName(found.g.cwd)) && !has(found.row?.branch) && !sideNamed(found.g)) continue;
     (found.row ?? found.g).sessions.push(s);
   }
   const all = [...groups.values()];
-  return (ctx ? mergeRepositories(all, ctx) : all).filter(inScope).flatMap((g) => {
+  return (ctx ? mergeRepositories(all, ctx) : all)
+    .filter((g) => (missingView || !missingPaths.has(projectCwd(g.cwd))) && inScope(g))
+    .flatMap((g) => {
     const named = !q || [g.cwd, ...(g.repo ? g.members : [])].some((c) => has(projectName(c)) || has(baseName(c)));
     const own = g.repo && sideTags.length ? g.worktrees.filter((r) => sideOk(r.project ?? r.path)) : g.worktrees;
     const rows = own.filter((r) => r.sessions.length || (!sessionTagged && (named || has(r.branch) || (!!r.side && has(ctx?.sideLabel?.(r.project ?? r.path))))));

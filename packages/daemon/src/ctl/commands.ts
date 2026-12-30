@@ -114,7 +114,7 @@ export async function runClient(cli: Client, io: ClientIo): Promise<number> {
             target = `${url}#open-folder=${encodeURIComponent(o.path)}`;
             opened = (await list()).projects.includes(o.path) ? `Opened project ${o.path}` : `Asked the browser to add ${o.path} as a project`;
           } else {
-            // A file opens in the Filesystem Tool view on the local Side, locating the file (ADR-0040).
+            // A file opens in the Filesystem Tool view on the local Side, locating the file (ADR-0041).
             target = `${url}tools/filesystem?side=${LOCAL_SIDE}&path=${encodeURIComponent(canon)}`;
             opened = `Opened ${canon}`;
           }

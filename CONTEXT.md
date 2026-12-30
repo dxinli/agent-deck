@@ -70,6 +70,10 @@ _Avoid_: SDK session, composer session, TUI mode
 没有 TUI 记录、只有 Transcript 的会话（包括用户在终端里自己开的 `claude`、`codex`、`pi`）。只读列出：能看 transcript 和图片；被外部 CLI 持有时只读；没有 CLI 占着它时可用 Resume 收编成 TUI Session；Delete 从列表隐藏且不可恢复，直到 CLI 自己清理 transcript（ADR-0034）。
 _Avoid_: external TUI, orphan session
 
+**Missing-cwd Session**:
+cwd 已经不存在（仍在允许的根目录之内）的 Session：TUI Session 或 External terminal conversation。它不会单独成为 Project：路径在某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 下时，归为该 Project 的 **Missing worktree** 行下的会话；认不出原 Project 的（例如 Project 目录本身也被删了，或 worktree 建在仓库外）保持独立的兜底分组。在侧栏里默认隐藏，只有 `@status=missing` 过滤器显示它们。见 ADR-0040。
+_Avoid_: missing session, orphan session, ghost session
+
 **Driver**:
 此刻正在跑某个 Session 的那个 CLI 进程（在 tmux 里，或在用户自己的终端里）。一个 Session 同时至多一个 live Driver。
 _Avoid_: mode, renderer, view
@@ -146,6 +150,10 @@ _Avoid_: repo root
 **Worktree**:
 同一个仓库的第二个工作目录（git worktree），建在 `<repo>/.claude/worktrees/<name>`。
 _Avoid_: checkout
+
+**Missing worktree**:
+某个已打开 Project 的 `<project>/.claude/worktrees/<name>` 目录已被删除、但仍挂着 **Missing-cwd Session** 的灰显行（行名用目录名）。由 `session.list` 的 `worktrees` 里一条 `missing: true`（`main: false`、无 branch）的行表示；不提供 New session、删除 worktree 或 Clean up 操作，也不进入 Clean up 候选和 new-session 可选目录；会话全部消失或原 Project 从列表移除时随之消失。在侧栏里默认隐藏，`@status=missing` 过滤器显示。见 ADR-0040。
+_Avoid_: orphan worktree, deleted worktree, ghost worktree
 
 **Nested repository**:
 位于另一个仓库目录之内、自己也是 git 仓库的目录。

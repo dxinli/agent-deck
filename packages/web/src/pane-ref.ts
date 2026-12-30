@@ -1,5 +1,5 @@
 // Editor keys shared by the Files pane and the Filesystem Tool view, plus recognition of removed main-area tab ids
-// (Pane / addon pane / Session file / artifact / machine page / Databases; ADR-0040) for safe storage cleanup and hash degradation.
+// (Pane / addon pane / Session file / artifact / machine page / Databases; ADR-0041) for safe storage cleanup and hash degradation.
 import { isWinPath, normalizePath } from "./paths.ts";
 
 const LEGACY_FILE_REF = /^file:([0-9a-f-]{36}):([\s\S]+)$/;
@@ -10,7 +10,7 @@ const LEGACY_PANE_REF = /^(?:plan|tickets|files|graph|terminal|artifacts|addon:[
 const LEGACY_MACHINE_REF = /^(?:file:@[^:]+:[\s\S]+|(?:filesystem|home-terminal):@[^\s]+)$/;
 const LEGACY_DATABASES_REF = "databases";
 
-/** The removed standalone Databases tab id (ADR-0040): cleaned from old tab / active storage, never a tab again. */
+/** The removed standalone Databases tab id (ADR-0041): cleaned from old tab / active storage, never a tab again. */
 export const isLegacyDatabasesRef = (id: string | undefined): boolean => id === LEGACY_DATABASES_REF;
 /** The removed Filesystem / HOME Terminal / standalone machine file tab ids; old records are cleaned and ignored. */
 export const isLegacyMachineRef = (id: string | undefined): boolean => typeof id === "string" && LEGACY_MACHINE_REF.test(id);

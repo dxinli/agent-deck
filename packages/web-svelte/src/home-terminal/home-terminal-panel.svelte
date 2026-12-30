@@ -1,5 +1,5 @@
 <script lang="ts">
-  // HOME Terminal Tool view page (ADR-0040; ADR-0015): one page per Side, independent of any Session. It lists only
+  // HOME Terminal Tool view page (ADR-0041; ADR-0015): one page per Side, independent of any Session. It lists only
   // that Side's daemon-held `home` Shell Terminal group (shared by every browser), talks only machine.* requests, and
   // talks to the wire only through machine.terminal.* + client.onMachineTerminal() — never terminal.*.
   import PlusIcon from "@lucide/svelte/icons/plus";

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { continuedInOf, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
+import { continuedInOf, findTranscriptFile, projectFolder, transcriptFile, UUID } from "../transcript-reader.ts";
 import { cliHolders } from "../transcript.ts";
 import type { CliResumeTarget, CliTranscriptProbe } from "../cli/adapter.ts";
 
@@ -100,7 +100,7 @@ export async function resumeTarget(o: {
     break;
   }
   if (newest) return { cliSessionId: newest, resumed: true, reason: "newest" };
-  if (o.stored && existsSync(transcriptFile(o.projectsDir, o.cwd, o.stored))) return { cliSessionId: o.stored, resumed: true, reason: "stored" };
+  if (o.stored && (await findTranscriptFile(o.projectsDir, o.stored, o.cwd))) return { cliSessionId: o.stored, resumed: true, reason: "stored" };
   return { cliSessionId: newId(), resumed: false, reason: o.stored ? "no-file" : "fresh" };
 }
 

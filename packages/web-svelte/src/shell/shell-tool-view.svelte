@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Whole-page Tool view frame (ADR-0040): Back / Close, the tool title and (for Filesystem / HOME Terminal) the Side selector.
+  // Whole-page Tool view frame (ADR-0041): Back / Close, the tool title and (for Filesystem / HOME Terminal) the Side selector.
   // The workspace tree is unmounted while this renders; the shared App / WebSocket stays alive, so tool page requests keep working.
   // One Tool view shows one Side at a time; each visited Side's panel stays mounted (hidden) so its browse state and shells survive.
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";

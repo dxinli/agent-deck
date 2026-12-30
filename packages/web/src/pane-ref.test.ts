@@ -4,7 +4,7 @@ import { editorKey, editorKeyParts, isLegacyDatabasesRef, isLegacyMachineRef, le
 
 const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
 
-describe("removed main-area tab ids (ADR-0040)", () => {
+describe("removed main-area tab ids (ADR-0041)", () => {
   it("recovers the owner Session from old Pane, addon pane, Session file and artifact tab ids", () => {
     for (const kind of ["plan", "tickets", "files", "graph", "terminal", "artifacts"]) {
       expect(legacyTabOwner(`${kind}:${U}`), kind).toBe(U);

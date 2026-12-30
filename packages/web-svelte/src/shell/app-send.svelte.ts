@@ -1,5 +1,6 @@
 // Send slice: the TUI new-session draft, session creation, uploads and file search (TUI-only, ADR-0011).
 import { baseName } from "@web/paths.ts";
+import { usableProjects, usableWorktree } from "@web/sessions.ts";
 import { NEW_TAB } from "@web/tabs.ts";
 import { draftToken, rotateDraftToken, uploadOwnerFor, uploadWithRetry, type UploadOwner } from "@web/upload-owner.ts";
 import { readDataUrl } from "@web/read-images.ts";
@@ -18,8 +19,9 @@ export function createSend(app: App): SendSlice {
   const setError = (m: string | undefined) => (app.conn.error = m);
 
   const draftShown = $derived(app.ws.activeId === NEW_TAB && app.ws.tabs.includes(NEW_TAB));
-  const startable = $derived([...app.conn.projects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter((w) => !w.outsideRoots).map((w) => w.path))]);
-  const draftProject = $derived(draftCwd && startable.includes(draftCwd) ? draftCwd : app.conn.projects[0]);
+  const startableProjects = $derived(usableProjects(app.conn.projects, app.conn.list));
+  const startable = $derived([...startableProjects, ...Object.values(app.conn.worktrees).flatMap((l) => l.filter(usableWorktree).map((w) => w.path))]);
+  const draftProject = $derived(draftCwd && startable.includes(draftCwd) ? draftCwd : (startableProjects[0] ?? startable[0]));
   const project = $derived(draftShown ? draftProject : app.ws.shown?.cwd);
 
   watch(

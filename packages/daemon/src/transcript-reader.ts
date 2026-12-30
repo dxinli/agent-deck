@@ -1,7 +1,7 @@
 // Read-only Claude Transcript reader (ADR-0011, SESSION-KINDS §7): scans ~/.claude/projects for session metadata
 // (head/tail only), builds main and subagent message chains by parentUuid, and lists subagent runs. It never writes,
 // renames or deletes a transcript.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -272,6 +272,30 @@ export async function continuedInOf(projectsDir: string, cwd: string, sessionId:
   return got.continuedIn;
 }
 
+const transcriptFolders = (entries: readonly { name: string; isDirectory(): boolean }[]): string[] =>
+  entries
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort((a, b) => (a < b ? -1 : 1));
+
+/** The transcript of `sessionId` in `cwd`'s folder when `cwd` is given and the file exists. */
+const transcriptInCwd = (projectsDir: string, sessionId: string, cwd?: string): { file: string; cwd: string } | undefined => {
+  if (!cwd) return undefined;
+  const file = transcriptFile(projectsDir, cwd, sessionId);
+  return existsSync(file) ? { file, cwd } : undefined;
+};
+
+/** The newest existing transcript file of `sessionId` in `folders`; `mtimeOf` answers each candidate's mtime (undefined unreadable). */
+function newestTranscriptFile(projectsDir: string, sessionId: string, folders: readonly string[], mtimeOf: (file: string) => number | undefined): string | undefined {
+  let best: { file: string; mtimeMs: number } | undefined;
+  for (const folder of folders) {
+    const file = join(projectsDir, folder, `${sessionId}.jsonl`);
+    const mtimeMs = mtimeOf(file);
+    if (mtimeMs !== undefined && (!best || mtimeMs > best.mtimeMs)) best = { file, mtimeMs };
+  }
+  return best?.file;
+}
+
 /** Every `<uuid>.jsonl` transcript file under the projects folder, in stable path order. */
 async function transcriptFiles(projectsDir: string): Promise<{ id: string; file: string }[]> {
   let dirs;
@@ -281,16 +305,16 @@ async function transcriptFiles(projectsDir: string): Promise<{ id: string; file:
     return [];
   }
   const out: { id: string; file: string }[] = [];
-  for (const dir of dirs.filter((d) => d.isDirectory()).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+  for (const folder of transcriptFolders(dirs)) {
     let names: string[];
     try {
-      names = (await readdir(join(projectsDir, dir.name))).filter((n) => n.endsWith(".jsonl")).sort();
+      names = (await readdir(join(projectsDir, folder))).filter((n) => n.endsWith(".jsonl")).sort();
     } catch {
       continue;
     }
     for (const name of names) {
       const id = name.slice(0, -".jsonl".length);
-      if (UUID.test(id)) out.push({ id, file: join(projectsDir, dir.name, name) });
+      if (UUID.test(id)) out.push({ id, file: join(projectsDir, folder, name) });
     }
   }
   return out;
@@ -299,19 +323,47 @@ async function transcriptFiles(projectsDir: string): Promise<{ id: string; file:
 /** Locates the transcript file of `sessionId`: in `cwd`'s folder when given and present, else any folder (newest wins). */
 export async function findTranscriptFile(projectsDir: string, sessionId: string, cwd?: string): Promise<{ file: string; cwd?: string } | undefined> {
   if (!UUID.test(sessionId)) return undefined;
-  if (cwd) {
-    const f = transcriptFile(projectsDir, cwd, sessionId);
-    if (existsSync(f)) return { file: f, cwd };
+  const hit = transcriptInCwd(projectsDir, sessionId, cwd);
+  if (hit) return hit;
+  let folders: string[];
+  try {
+    folders = transcriptFolders(await readdir(projectsDir, { withFileTypes: true }));
+  } catch {
+    return undefined;
   }
-  let best: { file: string; mtimeMs: number } | undefined;
-  for (const t of await transcriptFiles(projectsDir)) {
-    if (t.id !== sessionId) continue;
+  const times = new Map<string, number>();
+  await Promise.all(
+    folders.map(async (folder) => {
+      const file = join(projectsDir, folder, `${sessionId}.jsonl`);
+      try {
+        times.set(file, (await stat(file)).mtimeMs);
+      } catch {}
+    }),
+  );
+  const best = newestTranscriptFile(projectsDir, sessionId, folders, (file) => times.get(file));
+  return best ? { file: best } : undefined;
+}
+
+/** Synchronous counterpart of `findTranscriptFile` for the adapter's synchronous `file`/`ownsPath`/`exists` seam:
+ *  `cwd`'s folder when given and present, else any folder (newest wins). Read-only. */
+export function findTranscriptFileSync(projectsDir: string, sessionId: string, cwd?: string): { file: string; cwd?: string } | undefined {
+  if (!UUID.test(sessionId)) return undefined;
+  const hit = transcriptInCwd(projectsDir, sessionId, cwd);
+  if (hit) return hit;
+  let folders: string[];
+  try {
+    folders = transcriptFolders(readdirSync(projectsDir, { withFileTypes: true }));
+  } catch {
+    return undefined;
+  }
+  const best = newestTranscriptFile(projectsDir, sessionId, folders, (file) => {
     try {
-      const st = await stat(t.file);
-      if (!best || st.mtimeMs > best.mtimeMs) best = { file: t.file, mtimeMs: st.mtimeMs };
-    } catch {}
-  }
-  return best && { file: best.file };
+      return statSync(file).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  });
+  return best ? { file: best } : undefined;
 }
 
 /**

@@ -1,4 +1,4 @@
-// Route slice: the app chooses between the workspace and a whole-page Tool view by URL pathname (ADR-0040).
+// Route slice: the app chooses between the workspace and a whole-page Tool view by URL pathname (ADR-0041).
 // Tool view routes live outside workspace layout state; the same WebSocket / App instance stays mounted.
 import { untrack } from "svelte";
 import { hashTab } from "@web/app-shell.ts";

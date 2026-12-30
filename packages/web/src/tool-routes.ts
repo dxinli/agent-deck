@@ -1,4 +1,4 @@
-// Top-level Tool view routes (ADR-0040): the app renders a whole-page Tool view for `/tools/<tool>`, else the workspace.
+// Top-level Tool view routes (ADR-0041): the app renders a whole-page Tool view for `/tools/<tool>`, else the workspace.
 // Plain TypeScript: pathname parsing, history source records and the last workspace URL fallback; no DOM except guarded localStorage.
 import { isLegacyMachineRef } from "./pane-ref.ts";
 export const TOOL_VIEWS = ["filesystem", "home-terminal", "databases"] as const;
