@@ -1,7 +1,7 @@
 // @module-tag user-visible
 import { describe, expect, it } from "vitest";
 import type { SideInfo } from "@agent-deck/protocol";
-import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideReadyForMachine, sideStatus, sideTitle } from "./side-info.ts";
+import { defaultTarget, fromMnt, fromWslUnc, kindsOf, localIsWindows, machineSideOf, sideKind, sideLookup, sideName, sideNameOf, sideStatus, sideTitle } from "./side-info.ts";
 
 it("reads a WSL path written the Windows way as its distro's POSIX path", () => {
   expect(fromWslUnc("\\\\wsl.localhost\\Ubuntu\\home\\me")).toEqual({ side: "wsl:Ubuntu", path: "/home/me" });
@@ -158,24 +158,10 @@ it("looks up titles and badges by Side id, including unknown ids", () => {
 });
 
 describe("machine Side resolution (ADR 0015)", () => {
-  const local = S("local", "Linux");
-  const wsl = S("wsl:Ubuntu", "WSL: Ubuntu");
-  const win = S("win", "Windows");
-
   it("resolves current Session Side -> new-session project Side -> Hub", () => {
     const sideOf = (cwd: string) => (cwd === "/wsl/proj" ? "wsl:Ubuntu" : "local");
     expect(machineSideOf({ shownCwd: "/wsl/proj", draftCwd: "/other", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ draftCwd: "/wsl/proj", sideOf })).toBe("wsl:Ubuntu");
     expect(machineSideOf({ sideOf })).toBe("local");
-  });
-
-  it("only lists a ready, POSIX Side as openable; an unknown list falls back to the local Side", () => {
-    expect(sideReadyForMachine([local, wsl, win], "wsl:Ubuntu")).toBe(true);
-    expect(sideReadyForMachine([local, { ...wsl, state: "off" }], "wsl:Ubuntu")).toBe(false);
-    expect(sideReadyForMachine([local, { ...wsl, state: "error" }], "wsl:Ubuntu")).toBe(false);
-    expect(sideReadyForMachine([local, { ...win, machine: { platform: "win32", roots: [] } }], "win")).toBe(false);
-    expect(sideReadyForMachine([local], "missing")).toBe(false);
-    expect(sideReadyForMachine(undefined, "local")).toBe(true);
-    expect(sideReadyForMachine(undefined, "wsl:Ubuntu")).toBe(false);
   });
 });

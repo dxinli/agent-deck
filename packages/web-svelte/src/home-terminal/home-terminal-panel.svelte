@@ -5,7 +5,7 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { untrack } from "svelte";
-  import type { MachineInfoResult, SideInfo, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
+  import type { MachineInfoResult, TerminalCreateResult, TerminalInfo, TerminalListResult } from "@agent-deck/protocol";
   import type { MachineTerminalMessage, RequestError } from "@web/client.ts";
   import type { Key } from "@web/i18n.ts";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
@@ -25,13 +25,8 @@
     side: string;
     client: Client;
     active: boolean;
-    /** The configured Sides for the page's Side selector (ADR 0015, ticket 07); the shell passes them. */
-    sides?: SideInfo[];
-    sideLabel?: string;
-    /** Choosing another Side opens or focuses that Side's own page; it never mutates this one. */
-    onSelectSide?: (side: string) => void;
   }
-  let { side, client, active, sides, sideLabel, onSelectSide }: Props = $props();
+  let { side, client, active }: Props = $props();
   // Kept in script so the i18n scan does not mistake this protocol/status literal for user-visible copy.
   const STATUS_CONNECTED = "connected";
 
@@ -302,22 +297,6 @@
       <IconButton label={t("app.homeTerminal.newTerminal" as Key)} onClick={() => void newTerminal()} testId="home-terminal-new" disabled={creating}>
         <PlusIcon />
       </IconButton>
-    {/if}
-    {#if sides && sides.length > 1 && onSelectSide}
-      <select
-        class="ml-auto h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={t("app.homeTerminal.side" as Key)}
-        title={sideLabel ?? side}
-        value={side}
-        onchange={(e) => onSelectSide?.(e.currentTarget.value)}
-        data-testid="home-terminal-side-select"
-      >
-        {#each sides as s (s.id)}
-          <option value={s.id} disabled={s.state !== "ready"}>{s.label}</option>
-        {/each}
-      </select>
-    {:else}
-      <span class="ml-auto shrink-0 truncate px-1 text-muted-foreground text-xs" data-testid="home-terminal-side">{t("app.homeTerminal.side" as Key)} · {sideLabel ?? side}</span>
     {/if}
   </div>
   {#if actionErrorText}

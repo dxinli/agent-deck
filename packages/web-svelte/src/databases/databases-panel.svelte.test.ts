@@ -348,6 +348,56 @@ describe("unified Tool view Databases right panel", () => {
     expect.soft(fs().classList.contains("hidden"), "Filesystem visible again").toBe(false);
   });
 
+  it("narrow Databases open and close leave the remembered wide open state untouched", async () => {
+    localStorage.setItem("agent-deck.toolDatabasesOpen", "1");
+    await mountShell({}, { width: 800, url: "/tools?side=local" });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "narrow sheet opened").toBe(true);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "remembered open survives narrow open").toBe("1");
+
+    await click(q('[data-testid="tool-view-databases-sheet-back"]')!);
+    expect.soft(dbPanelShown(), "narrow sheet closed").toBe(false);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "remembered open survives narrow close").toBe("1");
+  });
+
+  it("narrow Databases open and close leave the remembered closed state untouched", async () => {
+    await mountShell({}, { width: 800, url: "/tools?side=local" });
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "starts remembered closed").toBeNull();
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "narrow sheet opened").toBe(true);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "narrow open does not write the desktop key").toBeNull();
+
+    await click(q('[data-testid="tool-view-databases-sheet-close"]')!);
+    expect.soft(dbPanelShown(), "narrow sheet closed").toBe(false);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "narrow close keeps the remembered closed state").toBeNull();
+  });
+
+  it("narrow Terminal open does not alter the Databases remembered state and replaces the Databases sheet", async () => {
+    localStorage.setItem("agent-deck.toolDatabasesOpen", "1");
+    await mountShell(
+      {
+        "machine.terminal.list": { terminals: [{ id: "home-1", title: "HOME shell" }] },
+        "machine.terminal.attach": { buffer: "", cols: 80, rows: 24 },
+      },
+      { width: 800, url: "/tools?side=local" },
+    );
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    await click(q('[data-testid="tool-view-terminal-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "Terminal open leaves Databases remembered state").toBe("1");
+
+    // Opening the Databases sheet replaces the Terminal sheet without touching the remembered open key.
+    await click(toolToggle()!);
+    await vi.waitFor(() => expect(q('[data-testid="databases"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(dbPanelShown(), "Databases sheet replaces the Terminal sheet").toBe(true);
+    expect.soft(q('[data-testid="tool-view-terminal-dock"]')?.classList.contains("hidden"), "Terminal sheet hidden").toBe(true);
+    expect.soft(localStorage.getItem("agent-deck.toolDatabasesOpen"), "remembered Database state still intact").toBe("1");
+  });
+
   it("a /tools/databases deep link expands the panel on wide screens and opens the sheet below lg", async () => {
     let calls = 0;
     await mountShell(

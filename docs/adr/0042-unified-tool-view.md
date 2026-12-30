@@ -1,6 +1,6 @@
 # ADR-0042：统一的 Tool view：三块区域、单入口、保留 Side 列表
 
-- 状态：accepted（2026-12-30）；本次只提交文档，代码实现另行进行
+- 状态：accepted（2026-12-30）；已实现
 - 关联：修订 [ADR-0041](0041-session-only-main-area.md) 第 4 条（独立路由、头部与“不做三工具切换器”）与第 7 条的入口部分；修订 [ADR-0036](0036-database-discovery-and-data-endpoints.md) 的 Databases 承载方式；沿用 [ADR-0015](0015-whole-machine-filesystem-trust.md)、[ADR-0033](0033-filesystem-parent-column.md) 的 Filesystem / HOME Terminal 权限与界面；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
@@ -31,6 +31,6 @@ ADR-0041 把 Filesystem、HOME Terminal、Databases 各自做成独立整页 **T
 ## 后果
 
 - 文档：`CONTEXT.md` 更新 **Tool view**（单数统一页面）、**HOME Terminal**（底部 dock，界面标题 `Terminal`），新增 **Tools** 入口术语；同步 `docs/architecture/overview.md`、`sides.md`、`databases.md`、`protocol.md`、`docs/reference/settings.md`、`cli.md`、`ops.md`、`shortcuts.md` 与 `README.md`。
-- 代码（待实现）：`packages/web/src/tool-routes.ts` 收敛为 `/tools` 与旧路由重定向；`shell-tool-view.svelte` 改为页头 + 三区域容器，复用工作台 side panel / bottom panel 的尺寸与开合记忆；`app-pane-tab.svelte.ts` 与命令定义合并入口为 `tools.open`（保留 `openDatabases(projectCwd)` 深链语义）；`shell-header-actions.svelte`、`shell-sidebar.svelte` 合并标题栏与手机抽屉入口，右侧面板标题改为 `Terminal`；移除各单工具页面头部与按工具 Side 选择器。
+- 代码：`packages/web/src/tool-routes.ts` 收敛为 `/tools` 与旧路由重定向；`shell-tool-view.svelte` 改为页头 + 三区域容器，复用工作台 side panel / bottom panel 的尺寸与开合记忆；`app-pane-tab.svelte.ts` 与命令定义合并入口为 `tools.open`（保留 `openDatabases(projectCwd)` 深链语义）；`shell-header-actions.svelte`、`shell-sidebar.svelte` 合并标题栏与手机抽屉入口，右侧面板标题改为 `Terminal`；移除各单工具页面头部与按工具 Side 选择器。
 - 测试需覆盖：`/tools` 单路由与旧路径、`agent-deck open <file>`、项目菜单跳转的重定向与区域触发；三区域默认收起、开关、记忆、隐藏保持挂载；页面级 Side 选择器对 Filesystem 与 Terminal 同时生效、Databases 不受影响；Databases 首次展开扫描；窄屏整屏面板；单入口（标题栏、手机抽屉、命令面板）与入口可用性；离开 / Back / 刷新恢复工作台；Side 列表与 Hub / Side 行为回归。
 - ADR-0041 第 4、7 条由本 ADR 修订；ADR-0015、ADR-0036 的承载方式表述以本 ADR 为准；Side / Hub 相关 ADR（0020、0023 等）不变。

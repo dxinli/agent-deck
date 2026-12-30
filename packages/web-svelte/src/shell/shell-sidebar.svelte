@@ -131,7 +131,6 @@
   }}
   class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
   data-testid="sidebar-databases"
-  data-command="databases.open"
 >
   <DatabaseIcon class="size-4" />
   {t("app.main.openDatabases")}

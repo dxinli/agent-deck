@@ -17,7 +17,6 @@ import type { UpdateInfo } from "@web/update.ts";
 import { nextUpdate, undismissUpdate } from "@/chrome/update.ts";
 import { labels } from "@/lib/runes/labels.svelte";
 import { bumpMachineTerminalConnectionEpoch, dispatchMachineTerminal } from "@/home-terminal/machine-terminal-events.svelte.ts";
-import { resetMachineInfo } from "./machine-info.svelte.ts";
 import { flushSync, untrack } from "svelte";
 import type { Hydrated } from "@web/view-cache.ts";
 import type { App, Client, ConnSlice } from "./app-types.ts";
@@ -226,7 +225,6 @@ export function createConn(app: App): ConnSlice {
         if (s === "connected") {
           connectionEpoch += 1;
           bumpMachineTerminalConnectionEpoch();
-          resetMachineInfo();
         }
         status = s;
       },

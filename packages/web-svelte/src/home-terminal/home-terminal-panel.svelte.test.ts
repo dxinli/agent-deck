@@ -1,5 +1,5 @@
 // @module-tag user-visible
-import type { MachineInfoResult, SideInfo, TerminalInfo } from "@agent-deck/protocol";
+import type { MachineInfoResult, TerminalInfo } from "@agent-deck/protocol";
 import type { MachineTerminalMessage } from "@web/client.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { q, render, settle } from "@/git/dialogs-test-utils.svelte";
@@ -429,69 +429,22 @@ it("shows an error state when machine.terminal.attach fails and recovers on retr
   expect(tabTitles()).toEqual(["Terminal 1"]);
 });
 
-it("the Side selector calls onSelectSide with the chosen Side without mutating this page's Side", async () => {
-  const sides: SideInfo[] = [
-    { id: "a", label: "Alpha", state: "ready" },
-    { id: "b", label: "Beta", state: "ready" },
-    { id: "c", label: "Gamma", state: "error" },
-  ];
+it("renders no per-region Side selector or static Side label; the page header owns Side selection", async () => {
   const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [] }, b: { home: "/home/bob", terminals: [] } });
-  const onSelectSide = vi.fn();
-  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true, sides, sideLabel: "Alpha", onSelectSide });
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
   await settle();
 
-  const select = q<HTMLSelectElement>("home-terminal-side-select");
-  expect(select).not.toBeNull();
-  expect(select!.value).toBe("a");
-  const options = [...select!.querySelectorAll("option")];
-  expect(options.map((o) => o.textContent)).toEqual(["Alpha", "Beta", "Gamma"]);
-  expect(options.find((o) => o.value === "c")!.disabled).toBe(true);
-
-  select!.value = "b";
-  select!.dispatchEvent(new Event("change", { bubbles: true }));
-  await settle();
-
-  expect(onSelectSide).toHaveBeenCalledTimes(1);
-  expect(onSelectSide).toHaveBeenCalledWith("b");
-  // The current page keeps its own Side: no request went to Beta, and its label is still Alpha.
+  expect(q("home-terminal-side-select")).toBeNull();
+  expect(q("home-terminal-side")).toBeNull();
   expect(daemon.requests.every((m) => m.side === "a")).toBe(true);
-  expect(select!.getAttribute("title")).toBe("Alpha");
-
-  // An action on this page still targets this page's Side.
-  q<HTMLButtonElement>("home-terminal-new")!.click();
-  await settle();
-  expect(daemon.requests.filter((m) => m.type === "machine.terminal.create").at(-1)).toEqual(expect.objectContaining({ side: "a" }));
-});
-
-it("shows the Side label instead of a selector when there is only one Side or no onSelectSide callback", async () => {
-  const daemon = fakeDaemon({ a: { home: "/home/alice", terminals: [] } });
-  const one: SideInfo[] = [{ id: "a", label: "Alpha", state: "ready" }];
-  const two: SideInfo[] = [
-    { id: "a", label: "Alpha", state: "ready" },
-    { id: "b", label: "Beta", state: "ready" },
-  ];
-  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true, sides: one, sideLabel: "Alpha" });
-  await settle();
-  expect(q("home-terminal-side-select")).toBeNull();
-  expect(q("home-terminal-side")?.textContent).toContain("Alpha");
-
-  view.props.sides = two;
-  await settle();
-  // Two Sides but no onSelectSide callback: still a label, not a dead selector.
-  expect(q("home-terminal-side-select")).toBeNull();
-  expect(q("home-terminal-side")?.textContent).toContain("Alpha");
 });
 
 it("lists only this Side's home group and sends the explicit side on every request", async () => {
-  const sides: SideInfo[] = [
-    { id: "a", label: "Alpha", state: "ready" },
-    { id: "b", label: "Beta", state: "ready" },
-  ];
   const daemon = fakeDaemon({
     a: { home: "/home/alice", terminals: [{ id: "a-t1", title: "Alpha shell" }] },
     b: { home: "/home/bob", terminals: [{ id: "b-t1", title: "Beta shell" }] },
   });
-  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true, sides, sideLabel: "Alpha", onSelectSide: vi.fn() });
+  view = render(HomeTerminalPanel, { side: "a", client: daemon.client, active: true });
   await settle();
 
   // Only what machine.terminal.list returned for side a's `home` group is shown; Beta's shell is never listed.

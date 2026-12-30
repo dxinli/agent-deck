@@ -34,31 +34,39 @@ export function createRoute(app: App): RouteSlice {
   const nextTrigger = (region: Parameters<typeof toolTrigger>[0], query: ToolQuery) => toolTrigger(region, query, ++triggerSeq);
   /** Replace an unknown `/tools/*` path with the workspace fallback (stored last workspace URL or explicit Session hash). */
   const fallbackUnknownTool = () => history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
+  let tool = $state.raw<ToolView | undefined>();
+  let query = $state.raw<ToolQuery>({});
+  let trigger = $state.raw<ToolTrigger | undefined>();
+  /** Apply a `/tools` route to the route slice (state only; no history write). */
+  const applyToolRoute = (nextQuery: ToolQuery, region?: Parameters<typeof toolTrigger>[0]) => {
+    tool = TOOL_VIEW;
+    query = nextQuery;
+    trigger = nextTrigger(region, nextQuery);
+  };
+  /** Redirect a legacy single-tool path to `/tools` in place (replaceState) and apply its region trigger. */
+  const applyLegacyTool = (redirect: NonNullable<ReturnType<typeof legacyToolRedirect>>) => {
+    history.replaceState(history.state ?? null, "", redirect.url);
+    applyToolRoute(redirect.query, redirect.region);
+  };
   // Normalize an unknown `/tools/*` path, redirect a legacy single-tool path, or clean a legacy hash before rendering.
-  const initial = ((): { tool: ToolView | undefined; query: ToolQuery; trigger: ToolTrigger | undefined; normalized: boolean } => {
+  let normalized = false;
+  let startsInTool = false;
+  {
     const route = routeFromPath(location.pathname);
     if (route.kind === "tool") {
-      const query = parseToolQuery(location.search);
-      return { tool: TOOL_VIEW, query, trigger: nextTrigger(undefined, query), normalized: false };
-    }
-    if (route.kind === "legacy-tool") {
-      const redirect = legacyToolRedirect(location.pathname, location.search)!;
-      history.replaceState(history.state ?? null, "", redirect.url);
-      return { tool: TOOL_VIEW, query: redirect.query, trigger: nextTrigger(redirect.region, redirect.query), normalized: false };
-    }
-    if (route.kind === "unknown-tool") {
+      applyToolRoute(parseToolQuery(location.search));
+      startsInTool = true;
+    } else if (route.kind === "legacy-tool") {
+      applyLegacyTool(legacyToolRedirect(location.pathname, location.search)!);
+      startsInTool = true;
+    } else if (route.kind === "unknown-tool") {
       fallbackUnknownTool();
-      return { tool: undefined, query: {}, trigger: undefined, normalized: true };
-    }
-    if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
+      normalized = true;
+    } else if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
       history.replaceState(null, "", workspaceUrl({ pathname: location.pathname, search: location.search, hash: "" }));
-      return { tool: undefined, query: {}, trigger: undefined, normalized: true };
+      normalized = true;
     }
-    return { tool: undefined, query: {}, trigger: undefined, normalized: false };
-  })();
-  let tool = $state.raw<ToolView | undefined>(initial.tool);
-  let query = $state.raw<ToolQuery>(initial.query);
-  let trigger = $state.raw<ToolTrigger | undefined>(initial.trigger);
+  }
   const queryOf = (path: string): ToolQuery => {
     const i = path.indexOf("?");
     return parseToolQuery(i < 0 ? "" : path.slice(i));
@@ -80,10 +88,10 @@ export function createRoute(app: App): RouteSlice {
     app.ws.store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
   }
 
-  if (!initial.tool) rememberWorkspace();
+  if (!startsInTool) rememberWorkspace();
   // A normalized unknown / legacy path may now point at a workspace Session: open it once all slices exist.
   pre(() => {
-    if (initial.normalized) untrack(syncWorkspace);
+    if (normalized) untrack(syncWorkspace);
   });
 
   /** Opens the unified Tool view in the same browser tab, recording the workspace URL (including its Session hash) in history. */
@@ -146,18 +154,11 @@ export function createRoute(app: App): RouteSlice {
     const onPop = () => {
       const route = routeFromPath(location.pathname);
       if (route.kind === "tool") {
-        const q = parseToolQuery(location.search);
-        tool = TOOL_VIEW;
-        query = q;
-        trigger = nextTrigger(undefined, q);
+        applyToolRoute(parseToolQuery(location.search));
         return;
       }
       if (route.kind === "legacy-tool") {
-        const redirect = legacyToolRedirect(location.pathname, location.search)!;
-        history.replaceState(history.state ?? null, "", redirect.url);
-        tool = TOOL_VIEW;
-        query = redirect.query;
-        trigger = nextTrigger(redirect.region, redirect.query);
+        applyLegacyTool(legacyToolRedirect(location.pathname, location.search)!);
         return;
       }
       if (route.kind === "unknown-tool") {

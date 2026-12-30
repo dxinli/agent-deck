@@ -157,7 +157,7 @@ describe("opening the unified Tool view from the workspace", () => {
     expect.soft(location.pathname, "canonicalized Tool view pathname").toBe("/tools");
     expect.soft(location.search, "Tool view query").toBe("?side=local");
     expect.soft(toolView()?.dataset.tool, "unified Tool view").toBe("tools");
-    expect.soft(triggerRegion(), "Filesystem legacy trigger").toBe("filesystem");
+    expect.soft(triggerRegion(), "Filesystem legacy trigger consumed").toBeUndefined();
     expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region shown").not.toBeNull();
     expect.soft(q('[data-testid="session-area"]'), "workspace unmounted").toBeNull();
     expect.soft(shellMockState.connects, "no second App/connection").toBe(1);
@@ -280,17 +280,15 @@ describe("direct Tool view access", () => {
 });
 
 describe("legacy Tool view paths redirect to /tools with region triggers", () => {
-  it.each([
-    ["/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts", "?side=local&path=%2Fhome%2Fu%2Fa.ts", "filesystem", undefined],
-  ] as const)("redirects %s to /tools (replace) and exposes the %s trigger", async (legacy, search, region, project) => {
+  it("redirects the legacy /tools/filesystem path to /tools (replace) and consumes the Filesystem trigger", async () => {
     seedReplies();
-    await mountAt(legacy);
+    await mountAt("/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts");
     await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "canonical pathname").toBe("/tools");
-    expect.soft(location.search, "query preserved").toBe(search);
+    expect.soft(location.search, "query preserved").toBe("?side=local&path=%2Fhome%2Fu%2Fa.ts");
     expect.soft(toolView()?.dataset.tool, "unified Tool view").toBe("tools");
-    expect.soft(triggerRegion(), "region trigger").toBe(region);
-    expect.soft(triggerProject(), "project target").toBe(project);
+    expect.soft(triggerRegion(), "Filesystem trigger consumed").toBeUndefined();
+    expect.soft(triggerProject(), "project target").toBeUndefined();
     expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region always shown").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "page title").toBe("Tools");
   });
@@ -383,7 +381,7 @@ describe("legacy Tool view paths redirect to /tools with region triggers", () =>
     await vi.waitFor(() => expect(q('[data-testid="machine-fs-tab"]')).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "canonical pathname").toBe("/tools");
     expect.soft(location.search, "query preserved").toBe(`?side=local&path=${encodeURIComponent(file)}`);
-    expect.soft(triggerRegion(), "Filesystem trigger").toBe("filesystem");
+    expect.soft(triggerRegion(), "Filesystem trigger consumed after locating").toBeUndefined();
     expect.soft(sent, "canonical path read").toContainEqual(expect.objectContaining({ type: "machine.read", side: "local", path: file }));
     expect.soft(q('[data-testid="machine-fs"] .cm-content')?.textContent, "file content located").toContain("legacy file");
   });

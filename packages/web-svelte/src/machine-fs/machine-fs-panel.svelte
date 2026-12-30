@@ -66,16 +66,14 @@
     client: Client;
     active: boolean;
     editors?: EditorStore;
-    /** The configured Sides (Side selector, ticket 07); absent: the header shows the Side name only. */
+    /** The configured Sides (Side names in tabs and the destination dialog); absent: fall back to the Side id. */
     sides?: SideInfo[];
     sideLabel?: string;
-    /** Choosing another Side opens or focuses that Side's own page; it never mutates this one. */
-    onSelectSide?: (side: string) => void;
     /** A file to locate and open in the in-page editor once the Side loads (`agent-deck open <file>`, path dialog). */
     openPath?: string;
   };
 
-  let { side, client, active, editors, sides, sideLabel, onSelectSide, openPath }: Props = $props();
+  let { side, client, active, editors, sides, sideLabel, openPath }: Props = $props();
 
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
@@ -628,22 +626,6 @@
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="machine-fs" data-side={side}>
   <div class="flex h-13 shrink-0 items-center gap-1.5 border-b px-2 font-[500] text-[14px]">
-    {#if sides && sides.length > 1 && onSelectSide}
-      <select
-        class="h-7 max-w-44 shrink-0 cursor-pointer truncate rounded-md border bg-background px-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
-        aria-label={ft("app.filesystem.sideSelector")}
-        title={sideName}
-        value={side}
-        onchange={(e) => onSelectSide?.(e.currentTarget.value)}
-        data-testid="machine-fs-side-select"
-      >
-        {#each sides as s (s.id)}
-          <option value={s.id} disabled={s.state !== "ready"}>{s.label}</option>
-        {/each}
-      </select>
-    {:else}
-      <span class="shrink-0 truncate px-1 text-xs text-muted-foreground" data-testid="machine-fs-side">{sideName}</span>
-    {/if}
     <Badge variant="outline" class="hidden shrink-0 text-[10px] lg:inline-flex" data-testid="machine-fs-scope">
       {wholeMachine ? ft("app.filesystem.scopeWhole") : ft("app.filesystem.scopeRoots")}
     </Badge>

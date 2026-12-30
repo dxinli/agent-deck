@@ -33,6 +33,7 @@
   // Databases right panel: open state and width live in browser storage separate from the workbench side panel (default collapsed).
   let dbOpen = $state(loadFlag(TOOL_DATABASES_OPEN_KEY));
   let dbWidth = $state(loadNumber(TOOL_DATABASES_WIDTH_KEY, 480));
+  // Below lg the Databases sheet open state is per page visit: it never overwrites the remembered wide open state.
   let dbSheet = $state(false);
   let dbMounted = $state(false);
   let dbScanKey = $state(0);
@@ -53,56 +54,60 @@
   // Below lg a full-screen sheet hides Filesystem while open (one sheet at a time, like the workbench Pane sheet).
   const filesystemHidden = $derived(!wide && (terminalSheetOpen || dbSheet));
 
-  watch(
-    () => dbOpen,
-    () => saveFlag(TOOL_DATABASES_OPEN_KEY, dbOpen),
-  );
-  watch(
-    () => dbWidth,
-    () => {
+  /** Persist a reactive flag under its browser key (storage blocked: lasts until the page reloads). */
+  function persistFlag(get: () => boolean, key: string) {
+    watch(get, () => saveFlag(key, get()));
+  }
+  /** Persist a reactive number under its browser key (storage blocked: lasts until the page reloads). */
+  function persistNumber(get: () => number, key: string) {
+    watch(get, () => {
       try {
-        localStorage.setItem(TOOL_DATABASES_WIDTH_KEY, String(dbWidth));
+        localStorage.setItem(key, String(get()));
       } catch {
-        // Storage blocked: the width lasts until the page reloads.
+        // Storage blocked: the value lasts until the page reloads.
       }
-    },
-  );
+    });
+  }
+  /** Below lg each full-screen sheet closes on Escape and returns to Filesystem, like the workbench Pane sheet. */
+  function closeSheetOnEscape(shown: () => boolean, close: () => void) {
+    $effect(() => {
+      if (wide || !shown()) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (document.querySelector('[aria-modal="true"]')) return;
+        e.preventDefault();
+        close();
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    });
+  }
+  /** Below lg only one full-screen sheet is open at a time. */
+  const showNarrowSheet = (sheet: "databases" | "terminal") => {
+    dbSheet = sheet === "databases";
+    terminalSheetOpen = sheet === "terminal";
+  };
+
+  persistFlag(() => dbOpen, TOOL_DATABASES_OPEN_KEY);
+  persistNumber(() => dbWidth, TOOL_DATABASES_WIDTH_KEY);
+  persistFlag(() => terminalOpen, TOOL_TERMINAL_OPEN_KEY);
+  persistNumber(() => terminalHeight, TOOL_TERMINAL_HEIGHT_KEY);
   watch(
     () => wide,
     () => {
-      if (wide) dbSheet = false;
-    },
-  );
-  watch(() => terminalOpen, () => saveFlag(TOOL_TERMINAL_OPEN_KEY, terminalOpen));
-  watch(
-    () => terminalHeight,
-    () => {
-      try {
-        localStorage.setItem(TOOL_TERMINAL_HEIGHT_KEY, String(terminalHeight));
-      } catch {
-        // Storage blocked: the height lasts until the page reloads.
-      }
-    },
-  );
-  watch(
-    () => wide,
-    () => {
-      if (wide) terminalSheetOpen = false;
+      if (!wide) return;
+      dbSheet = false;
+      terminalSheetOpen = false;
     },
   );
 
   function openDatabases() {
     if (wide) dbOpen = true;
-    else {
-      terminalSheetOpen = false;
-      dbSheet = true;
-      dbOpen = true;
-    }
+    else showNarrowSheet("databases");
     dbMounted = true;
   }
   function closeDatabasesSheet() {
     dbSheet = false;
-    dbOpen = false;
   }
   function toggleDatabases() {
     if (wide) dbOpen = !dbOpen;
@@ -115,9 +120,7 @@
       if (terminalOpen) terminalMounted = true;
     } else if (terminalSheetOpen) terminalSheetOpen = false;
     else {
-      dbSheet = false;
-      dbOpen = false;
-      terminalSheetOpen = true;
+      showNarrowSheet("terminal");
       terminalMounted = true;
     }
   };
@@ -149,7 +152,7 @@
     if (!list || !tool) return;
     const known = new Set([LOCAL_SIDE, ...list.map((s) => s.id)]);
     if (!known.has(current)) {
-      app.route.replaceQuery({ ...app.route.query, side: LOCAL_SIDE, path: undefined });
+      app.route.replaceQuery({ ...app.route.query, side: LOCAL_SIDE, path: undefined, project: undefined });
       return;
     }
     const kept = visited.filter((s) => known.has(s));
@@ -159,9 +162,18 @@
   });
   const selectSide = (next: string) => {
     if (!tool || next === side) return;
-    app.route.replaceQuery({ ...app.route.query, side: next, path: undefined });
+    // A Side switch drops the previous Side's path and the Databases project target so neither re-fires on reload / popstate.
+    app.route.replaceQuery({ ...app.route.query, side: next, path: undefined, project: undefined });
   };
   const locatePath = $derived(app.route.query.path && (!app.route.query.side || app.route.query.side === side) ? app.route.query.path : undefined);
+  // Consume the one-shot Filesystem trigger from a legacy /tools/filesystem redirect once the always-shown main region
+  // has the path in hand (the region locates `path` itself; the trigger only carries the region intent).
+  $effect(() => {
+    const trig = app.route.trigger;
+    if (!tool || !trig || trig.region !== "filesystem") return;
+    if (app.route.query.path && !locatePath) return;
+    app.route.clearTrigger();
+  });
 
   // First open mounts the Databases panel; collapsing afterwards only hides it so the scan results survive.
   $effect(() => {
@@ -176,18 +188,7 @@
     dbProject = trig.project ? { cwd: trig.project, seq: trig.seq } : undefined;
     app.route.clearTrigger();
   });
-  // Below lg Escape closes the full-screen Databases sheet and returns to Filesystem, like the Pane sheet.
-  $effect(() => {
-    if (wide || !dbSheet) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      closeDatabasesSheet();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  closeSheetOnEscape(() => dbSheet, closeDatabasesSheet);
   const dbPanelClass = $derived(
     wide
       ? `${dbOpen ? "flex" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised lg:w-(--db-panel-w) lg:flex-none`
@@ -209,26 +210,11 @@
     const trig = app.route.trigger;
     if (!trig || trig.region !== "terminal") return;
     if (wide) terminalOpen = true;
-    else {
-      dbSheet = false;
-      dbOpen = false;
-      terminalSheetOpen = true;
-    }
+    else showNarrowSheet("terminal");
     terminalMounted = true;
     app.route.clearTrigger();
   });
-  // Below lg Escape closes the full-screen Terminal panel and returns to Filesystem, like the Pane sheet.
-  $effect(() => {
-    if (wide || !terminalSheetOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      terminalSheetOpen = false;
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  closeSheetOnEscape(() => terminalSheetOpen, () => (terminalSheetOpen = false));
 
   let backEl = $state<HTMLButtonElement | null>(null);
   let focused = false;
@@ -373,7 +359,7 @@
                   <PaneFallback />
                 {:then m}
                   {@const HomeTerminalPanel = m.default}
-                  <HomeTerminalPanel {client} side={s} active={s === side} {sides} sideLabel={sideLabel(s)} />
+                  <HomeTerminalPanel {client} side={s} active={s === side} />
                 {/await}
               </div>
             {/each}

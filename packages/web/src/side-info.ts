@@ -133,13 +133,3 @@ export function machineSideOf(o: { shownCwd?: string; draftCwd?: string; sideOf:
   const draft = o.draftCwd === undefined ? undefined : o.sideOf(o.draftCwd);
   return shown ?? draft ?? LOCAL_SIDE;
 }
-
-/** A Side's machine pages can open: the Side is listed and ready, and not a Windows Side (ADR 0015: POSIX only). While the list is unknown the local Side stays openable so the page itself can report. */
-export function sideReadyForMachine(sides: SideInfo[] | undefined, id: string): boolean {
-  if (!sides) return id === LOCAL_SIDE;
-  const s = sides.find((x) => x.id === id);
-  if (!s || s.state !== "ready") return false;
-  if (s.machine?.platform === "win32") return false;
-  if (!s.machine && s.id === LOCAL_SIDE && s.label === "Windows") return false;
-  return true;
-}

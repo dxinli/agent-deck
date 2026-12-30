@@ -45,7 +45,7 @@ export function parseToolQuery(search: string): ToolQuery {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const side = params.get("side")?.trim();
   const path = params.get("path");
-  const project = params.get("project")?.trim() || params.get("projectCwd")?.trim();
+  const project = params.get("project")?.trim();
   return { ...(side ? { side } : {}), ...(path ? { path } : {}), ...(project ? { project } : {}) };
 }
 

@@ -194,7 +194,7 @@ export interface RouteSlice {
   readonly tool: ToolView | undefined;
   /** The Side, path and project target query parameters of the current Tool view URL. */
   readonly query: ToolQuery;
-  /** One-shot region trigger after a legacy redirect or deep link; region containers (#170/#171) read and clear it. */
+  /** One-shot region trigger after a legacy redirect or deep link; region containers read and clear it. */
   readonly trigger: ToolTrigger | undefined;
   open(next?: ToolOpen): void;
   replaceQuery(next?: ToolQuery): void;

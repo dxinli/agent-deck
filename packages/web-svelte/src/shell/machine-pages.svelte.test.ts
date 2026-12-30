@@ -305,6 +305,10 @@ describe("unified Tool view page", () => {
     expect.soft(sideSelect(), "no Side selector for a single Side").toBeNull();
     expect.soft(q('[data-testid="tool-view-side-label"]')?.textContent, "Side label").toBe("Linux");
     expect.soft(view.querySelectorAll('[data-testid="tool-view-side-select"], [data-testid="tool-view-side-label"]'), "one page-level Side selector").toHaveLength(1);
+    expect.soft(
+      view.querySelectorAll('[data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"], [data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"]'),
+      "no per-region Side selector or static Side label",
+    ).toHaveLength(0);
     for (const id of [...oldEntryIds, "panel-toggle"]) expect.soft(view.querySelector(`[data-testid="${id}"]`), `no ${id} in Tool view`).toBeNull();
     // The visible page is the local Side's Filesystem; requests carry the explicit side.
     expect.soft(visibleMachineFs()?.dataset.side, "Filesystem page Side").toBe("local");
@@ -335,7 +339,7 @@ describe("Terminal dock", () => {
     await vi.waitFor(() => expect(visibleHomeTerminal()).not.toBeNull(), { timeout: 3000 });
     expect.soft(terminalToggle()!.getAttribute("aria-expanded"), "Terminal dock expanded by the toggle").toBe("true");
     expect.soft(visibleHomeTerminal()!.querySelector('[data-testid="home-terminal-title"]')?.textContent, "dock title").toBe("Terminal");
-    expect.soft(q('[data-testid="home-terminal-side-select"]'), "no per-region Side selector").toBeNull();
+    expect.soft(q('[data-testid="home-terminal-side-select"], [data-testid="home-terminal-side"], [data-testid="machine-fs-side-select"], [data-testid="machine-fs-side"]'), "no per-region Side selector or static label").toBeNull();
     await vi.waitFor(() => expect(terminalTabs()).toEqual(["HOME shell"]), { timeout: 3000 });
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.attach", side: "local", terminalId: "home-1" })), { timeout: 3000 });
     expect.soft(sent.filter((m) => m.type.startsWith("machine.terminal.")).every((m) => m.side === "local"), "HOME Terminal requests carry the page Side").toBe(true);
@@ -553,6 +557,34 @@ describe("one Side at a time, switching preserves each Side's state", () => {
     await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
     expect.soft(visibleMachineFs()?.dataset.side, "refresh restores Side from query").toBe(WSL);
     expect.soft(sideSelect()?.value, "selector reflects the query Side").toBe(WSL);
+  });
+
+  it("switching Side clears the previous path and Databases project target from the query", async () => {
+    await mount({
+      sides: [localSide(), side(WSL, "WSL: Ubuntu")],
+      url: `/tools?side=local&path=${encodeURIComponent("/home/u/a.ts")}&project=${encodeURIComponent("/p/shop")}`,
+      extra: {
+        "machine.info": (m: { side?: string }) => infoFor(m.side ?? "local"),
+        "databases.list": { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } },
+      },
+    });
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    expect(new URLSearchParams(location.search).get("path"), "path deep link present").toBe("/home/u/a.ts");
+    expect(new URLSearchParams(location.search).get("project"), "project target present").toBe("/p/shop");
+
+    await chooseSide(WSL);
+    expect.soft(location.search, "Side switch drops path and project").toBe(`?side=${encodeURIComponent(WSL)}`);
+    expect.soft(new URLSearchParams(location.search).get("path"), "path cleared").toBeNull();
+    expect.soft(new URLSearchParams(location.search).get("project"), "project cleared").toBeNull();
+    expect.soft(toolView()?.dataset.triggerProject, "no lingering project trigger").toBeUndefined();
+
+    // Reloading the replaced URL keeps only the chosen Side and does not re-fire the project target.
+    page.unmount();
+    page = renderApp();
+    await settle();
+    await vi.waitFor(() => expect(visibleMachineFs()).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.search, "reload keeps the Side-only query").toBe(`?side=${encodeURIComponent(WSL)}`);
+    expect.soft(new URLSearchParams(location.search).get("project"), "no project on reload").toBeNull();
   });
 
   it("switching Side uses replaceState so Back still leaves the Tool view for the workspace", async () => {

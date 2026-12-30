@@ -65,7 +65,10 @@ export function createPaneTab(app: App): PaneTabSlice {
     return () => window.removeEventListener("hashchange", on);
   });
 
-  /** The single Tools entry: open the unified Tool view at `/tools` (optionally on the resolved default Side). */
+  /**
+   * The single Tools entry: open the unified Tool view at `/tools`. The optional `side` is the default Side the Tool
+   * view starts on (e.g. the shown Session's Side), not part of the entry concept; omitting it uses the route fallback.
+   */
   const openTools = (side?: string) => app.route.open(side ? { side } : {});
   /** Databases deep link (sidebar button / Project menu): open `/tools` and trigger the Databases region, locating `projectCwd` when given. */
   const openDatabases = (projectCwd?: string) => app.route.open(projectCwd ? { region: "databases", project: projectCwd } : { region: "databases" });

@@ -91,7 +91,7 @@ describe("Tool view pathname routes", () => {
     expect(parseToolQuery("?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa%20b.ts")).toEqual({ side: "wsl:Ubuntu", path: "/home/u/a b.ts" });
     expect(parseToolQuery("?path=%2Fx%2Fa.ts&side=local")).toEqual({ side: "local", path: "/x/a.ts" });
     expect(parseToolQuery("?project=%2Fp%2Fshop")).toEqual({ project: "/p/shop" });
-    expect(parseToolQuery("?projectCwd=%2Fp%2Fshop")).toEqual({ project: "/p/shop" });
+    expect(parseToolQuery("?projectCwd=%2Fp%2Fshop")).toEqual({});
     expect(parseToolQuery("?side=%20&path=&project=%20&x=1")).toEqual({});
     const url = toolUrl({ side: "local", path: "/home/u/a b.ts", project: "/p/shop" });
     expect(parseToolQuery(url.slice(url.indexOf("?")))).toEqual({ side: "local", path: "/home/u/a b.ts", project: "/p/shop" });
