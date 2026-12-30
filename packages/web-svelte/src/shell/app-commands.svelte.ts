@@ -155,11 +155,11 @@ export function createCmds(app: App): CmdsSlice {
       sideOf: app.conn.sideOf.sideOf,
     }),
   );
-  const changesShown = $derived(app.panels.inSight("changes"));
+  const changesShown = $derived(app.panels.inSight("git"));
   const selectedChange = $derived(changesShown && changesNow.current.selected ? changesNow.current.selected : undefined);
   const revealCwd = $derived(app.panels.panelTarget?.cwd ?? app.send.project ?? app.ws.shown?.cwd);
   const revealPath = $derived(activeFilesPath ?? selectedChange?.path ?? revealCwd);
-  const gitAsk = (pane: "changes" | "graph", ask: Parameters<typeof askPanel>[0]) => () => (app.panels.reveal(pane), askPanel(ask));
+  const gitAsk = (ask: Parameters<typeof askPanel>[0]) => () => (app.panels.reveal("git"), askPanel(ask));
 
   const commands = $derived.by(() => {
     void specOf("palette.open");
@@ -240,14 +240,14 @@ export function createCmds(app: App): CmdsSlice {
         if (pn.shows("terminal")) term.termFocusReq += 1;
         pn.reveal("terminal");
       },
-      commitBox: (what) => (pn.reveal("changes"), askCommitBox(what)),
-      rollback: gitAsk("changes", { kind: "rollback" }),
-      newBranch: gitAsk("graph", { kind: "branch", action: "new" }),
-      checkout: gitAsk("graph", { kind: "branch", action: "checkout" }),
-      smartCheckout: gitAsk("graph", { kind: "branch", action: "checkoutSmart" }),
-      stash: gitAsk("graph", { kind: "stash" }),
-      merge: gitAsk("graph", { kind: "branch", action: "merge" }),
-      rebase: gitAsk("graph", { kind: "branch", action: "rebase" }),
+      commitBox: (what) => (pn.showGitChanges(), askCommitBox(what)),
+      rollback: () => (pn.showGitChanges(), askPanel({ kind: "rollback" })),
+      newBranch: gitAsk({ kind: "branch", action: "new" }),
+      checkout: gitAsk({ kind: "branch", action: "checkout" }),
+      smartCheckout: gitAsk({ kind: "branch", action: "checkoutSmart" }),
+      stash: gitAsk({ kind: "stash" }),
+      merge: gitAsk({ kind: "branch", action: "merge" }),
+      rebase: gitAsk({ kind: "branch", action: "rebase" }),
       annotate: activeFilesPath ? () => askPanel({ kind: "annotate", path: activeFilesPath }) : undefined,
       revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) && !openExternal.isRemote(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
       canReopen: !!tb.reopen,

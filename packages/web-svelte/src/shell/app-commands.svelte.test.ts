@@ -112,7 +112,7 @@ describe("commands", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 3000 });
     document.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
     await settle();
-    document.querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    document.querySelector<HTMLElement>('[data-testid="pane-git"]')!.click();
     await settle();
     document.querySelector<HTMLElement>('[data-testid="pane-sheet-close"]')!.click();
     await settle();
@@ -122,7 +122,7 @@ describe("commands", () => {
     await settle();
     const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]');
     expect.soft(sheet, "panel.toggle opens the Pane sheet").not.toBeNull();
-    expect.soft(sheet?.querySelector('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "remembered Changes pane selected").toBe("true");
+    expect.soft(sheet?.querySelector('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "remembered Git pane selected").toBe("true");
     expect.soft(sheet?.querySelector('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files not forced").not.toBe("true");
 
     await press({ key: "r", code: "KeyR", ctrlKey: true, shiftKey: true });

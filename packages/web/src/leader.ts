@@ -14,7 +14,7 @@ export const PREFIX_KEYS: { key: string; id: string; title: string }[] = [
   { key: "o", id: "split.next", title: "Next split" },
   { key: "t", id: "terminal.toggle", title: "Terminal" },
   { key: "f", id: "pane.files", title: "Files" },
-  { key: "g", id: "pane.changes", title: "Changes" },
+  { key: "g", id: "pane.git", title: "Git" },
   { key: "s", id: "sidebar.toggle", title: "Sidebar" },
   { key: "z", id: "prompt.focus", title: "Focus prompt" },
   { key: ",", id: "settings.open", title: "Settings" },
