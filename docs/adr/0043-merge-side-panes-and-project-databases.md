@@ -1,6 +1,6 @@
 # ADR-0043：侧栏合并为 Git / Work Pane，刷新下放各 Pane，项目 Databases 进底部 dock
 
-- 状态：accepted（2026-12-30）；本次只提交文档，代码实现另行进行
+- 状态：accepted（2026-12-30）；已实现
 - 关联：修订 [ADR-0041](0041-session-only-main-area.md) 第 3、6、7 条（Side / Bottom panel 的 Pane 列表、Pane sheet、左侧栏 Databases 入口）；[ADR-0042](0042-unified-tool-view.md) 的 `/tools` 与整机 Databases 保持不变，只有工作台的 Databases 入口改为项目级；涉及 [ADR-0016](0016-skills-own-spec-tickets-artifacts.md)、[ADR-0035](0035-github-spec-issue-signature.md)、[ADR-0036](0036-database-discovery-and-data-endpoints.md)；[CONTEXT.md](../../CONTEXT.md)
 
 ## 背景
@@ -58,5 +58,5 @@ Side panel 固定有 Changes、Files、Git graph、Spec、Tickets、Artifacts �
 ## 后果
 
 - 文档：新增本 ADR；更新 `CONTEXT.md`（Side panel、Bottom panel、Pane sheet、Tools、Tool view、Pane、Pane identity、Git pane、Current changes、Work pane、Project Databases 等术语）、`docs/architecture/overview.md`、`docs/architecture/databases.md`、`docs/architecture/sides.md`、`docs/reference/settings.md`、`docs/reference/shortcuts.md`、`README.md`。ADR-0041 第 3、6、7 条与 ADR-0042 中“左侧栏 Databases 按钮暂保留”的表述以本 ADR 为准；`/tools` 相关描述不变。
-- 代码（待实现，等指令）：`packages/web/src/layout.ts`、`app-layout.ts`、`shortcuts.ts`、`app-commands.ts`、`guide-steps.ts`、`leader.ts` 与 `packages/web-svelte/src/shell/`（`shell-dock`、`pane-tabs`、`shell-pane-sheet`、`app-panels` 等）改为新 Pane 集合与逐 Pane 刷新；新增 Git Pane（合并 Changes + Git graph）、Work Pane（聚合 Spec / Tickets / Artifacts + 关系图弹窗）、Project Databases Pane 与底部 dock 切换；daemon 新增聚合列表接口与缓存；移除左侧栏 Databases 按钮；`/tools` 相关代码不动。
+- 代码：`packages/web/src/layout.ts`、`app-layout.ts`、`shortcuts.ts`、`app-commands.ts`、`guide-steps.ts`、`leader.ts` 与 `packages/web-svelte/src/shell/`（`shell-dock`、`pane-tabs`、`shell-pane-sheet`、`app-panels` 等）改为新 Pane 集合与逐 Pane 刷新；新增 Git Pane（合并 Changes + Git graph）、Work Pane（聚合 Spec / Tickets / Artifacts + 关系图弹窗）、Project Databases Pane 与底部 dock 切换；daemon 新增聚合列表接口与缓存；移除左侧栏 Databases 按钮；`/tools` 相关代码不动。
 - 测试需覆盖：Side panel 只剩 `files` / `git` / `work` 与 addon 溢出、头部两个图标开关；Git Pane 默认 Current changes、6 条默认高度与拖动记忆、滚动懒加载、提交只读 / 工作区可提交、`Maximize2` 弹窗；Work 筛选与默认隐藏 closed、父子关系与 Unlinked、关系图弹窗、Artifacts 视图、聚合缓存与刷新失效；逐 Pane 刷新（含 Pane sheet）；Project Databases 只显示当前 Project、无 Project 禁用、跟随切换、底部 dock 与窄屏 Pane sheet、`/tools` 与 Databases 区域回归不变；旧 `agent-deck.paneTabs` 值被忽略、旧 `pane.*` 命令不存在、无别名。
