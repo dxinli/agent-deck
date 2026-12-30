@@ -63,6 +63,7 @@ agent-deck sessions [--project <dir>] [--state <state>]
 agent-deck projects
 agent-deck addon dev <path>                 # 本地 addon 开发模式
 agent-deck update [--now]                   # 从 GitHub Releases 安装最新版本（--now：立即重启）
+agent-deck bootstrap install|status|uninstall [--json]   # Windows + WSL 全栈自启动（见下）
 ```
 
 通用选项：`--json`（机器输出）、`--port <n>`（默认读运行中 daemon 的 `daemon.json`）、`--token-file <path>`（默认 `AGENT_DECK_TOKEN_FILE`，否则 `<configDir>/token`）。
@@ -84,6 +85,22 @@ Client command 不启动 Daemon，也不创建 token；通过 `<configDir>/daemo
 - 没有运行中的 Hub（或 Hub 的更新器被 `--no-update-check` 关闭）：直接安装到 `versions/`；若检测到运行中的 Daemon 则提示手动重启，否则提示下次启动生效。
 
 每日自动检查和 UI 更新提示仍然保留，但不会静默自动安装；UI 的 Update 按钮走同一套 `update.check` / `update.install` / `update.restart` 消息。详见 `docs/reference/ops.md`。
+
+### bootstrap
+
+**Bootstrap command** 管理本机的启动链（ADR-0043），不创建 token、不启动 daemon、不做更新检查；在 WSL（或带 systemd 的 Linux）里运行，Windows 原生与非 systemd 环境报不支持。
+
+```sh
+agent-deck bootstrap install [--json]     # 按 bootstrap.json reconcile：systemd 单元、系统服务启停、linger、Windows 登录脚本与计划任务
+agent-deck bootstrap status [--json]      # 即时探活：逐项 ok/FAIL/warn/skip；--json 输出 { ok, checks }
+agent-deck bootstrap uninstall [--json]   # 只移除 bootstrap 创建的东西
+```
+
+- 配置 `<configDir>/bootstrap.json`（0600）：`version: 1`、`components`（`wsl`/`dockerDesktop`/`tailscale`/`sshd`/`agentDeck`，缺省全开）、`dockerAutoStart`（缺省 `false`）、可选的 `windows: { distro, wslUser, user }` 覆盖；缺省随文件缺失取默认值，首次 `install` 写入探测到的机器值。矛盾配置退出码 2。
+- `install` 先接管手工启动的 daemon（`daemon.stop` 优雅停，不杀 tmux），写 `~/.config/systemd/user/agent-deck.service`（参数取 Settings › Launcher + `--no-open`，`--tailscale` 时带 `tailscaled.service` 依赖和 120 秒有界等待）、启用 `tailscaled.service` / `ssh.service` 与 linger、生成 Windows 登录脚本并注册计划任务 `AgentDeckBootstrap`、按 `dockerAutoStart` 调整 Docker Desktop 设置，然后对必启项做有界等待（30 秒，Docker 放宽到 60 秒）；不健康退出码 1。
+- `status` 检查 `systemd`、`linger`、`tailscale`、`sshd`、`docker`、`agentDeck`、`windows.task`、`windows.autologin`（仅 warning）；必启项失败退出码 1，warning 不影响退出码。
+- `uninstall` 不移除 Windows 自动登录、Docker AutoStart、`tailscaled`/`ssh` 状态、`bootstrap.json`、日志、会话与 tmux。
+- 完整前提（手动开启 Windows 自动登录）、日志位置与排障见 `docs/reference/ops.md` 的“全栈自启动（Windows + WSL）”。
 
 ## 环境变量（一览）
 

@@ -7,6 +7,7 @@ export const HELP = `Usage: agent-deck [options]
        agent-deck stop [options]     gracefully stop the running daemon (--force: SIGKILL)
        agent-deck restart [options]  restart the daemon started by the launcher (--force: kill and start)
        agent-deck update [--now]     install the latest version; the next start runs it (--now: restart at once)
+       agent-deck bootstrap <command>  manage this machine's startup chain (Windows + WSL)
        agent-deck <command> [command options]    talk to the running daemon on this machine
 
 Commands:
@@ -19,6 +20,11 @@ Commands:
   addon dev <path>             install a local folder as an addon in Dev mode (watched, reloads on edit) and
                                enable it when it needs no approval; an addon with capabilities waits for approval
                                in the Addons dialog
+
+Bootstrap commands: install reconciles <config dir>/bootstrap.json into systemd units (WSL/Linux) and a Windows
+  logon task (WSL), taking over a manually started daemon without killing tmux sessions; status probes every enabled
+  component and the Windows task/auto-login (--json: machine output); uninstall removes only what bootstrap created.
+  Exit codes: 0 healthy/ok, 1 failed or unhealthy, 2 invalid config or usage.
 
 Lifecycle commands: start takes the daemon options below and --json; stop and restart take --port, --token-file,
   --json and --force. start runs the daemon in the background (never opening a browser) and logs to
@@ -49,13 +55,16 @@ Options (a flag overrides its environment variable, which overrides Settings ›
 `;
 
 /** Printed under a usage error; the full HELP is for `--help`. */
-export const USAGE_HINT = "Usage: agent-deck [options] | agent-deck start|stop|restart|update [options] | agent-deck status|open|sessions|projects|addon dev <path> [options]\nRun agent-deck --help for the options.";
+export const USAGE_HINT = "Usage: agent-deck [options] | agent-deck start|stop|restart|update [options] | agent-deck bootstrap install|status|uninstall [options] | agent-deck status|open|sessions|projects|addon dev <path> [options]\nRun agent-deck --help for the options.";
 
 /** Printed under the pairing URL of an HTTPS start (--tailscale, --hostname): installing the app needs HTTPS. */
 export const PHONE_HINT = "Phone: open the link, then Install app (Android Chrome) or Share > Add to Home Screen (iOS Safari); on iOS paste the link into the app's pairing field.";
 
 export type ClientCmd = "status" | "open" | "sessions" | "projects" | "addon";
 export type LifecycleCmd = "start" | "stop" | "restart";
+export type BootstrapCmd = "install" | "status" | "uninstall";
+export type BootstrapCli = { kind: "bootstrap"; cmd: BootstrapCmd; json: boolean };
+const BOOTSTRAP_CMDS: BootstrapCmd[] = ["install", "status", "uninstall"];
 
 export type LifecycleCli =
   | { kind: "lifecycle"; cmd: "start"; json: boolean; daemonArgs: string[] }
@@ -65,6 +74,7 @@ export type Cli =
   | { kind: "run"; port: number; roots: string[]; hostname: string | undefined; lan: boolean; tailscale?: true; updateCheck?: false; osNotify?: false; open?: false }
   | LifecycleCli
   | { kind: "update"; now?: true }
+  | BootstrapCli
   | { kind: "attach"; start: boolean }
   | { kind: "client"; cmd: ClientCmd; json: boolean; port?: number; tokenFile?: string; target?: string; print?: true; project?: string; state?: string; addonPath?: string }
   | { kind: "help" }
@@ -97,7 +107,7 @@ export function isDaemonRun(argv: string[]) {
   return true;
 }
 const VALUE_FLAGS = ["--port", "--roots", "--hostname", "--token-file", "--project", "--state"];
-const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...LIFECYCLE_CMDS, ...RESERVED, "update", "side"];
+const NOT_A_START = [...Object.keys(CLIENT_CMDS), ...LIFECYCLE_CMDS, ...RESERVED, "update", "side", "bootstrap"];
 
 /** `saved`: Settings › Launcher, lowest precedence (flag > env > saved > default); pass it for a daemon start only. */
 /** A default-on option is off: its --no-x flag, else its env var ("0" off, other values on), else the saved value. */
@@ -169,6 +179,14 @@ export function parseCli(argv: string[], env: NodeJS.ProcessEnv, home: string, s
   // `side --attach [--start]`: the bridge to the Hub of this machine (side-attach.ts); run by an attaching Hub over ssh, wsl.exe or docker exec, not in HELP.
   if (word === "side") return values.attach && positionals.length === 1 ? { kind: "attach", start: values.start === true } : { kind: "error", message: "side needs --attach" };
   if (word !== undefined && (LIFECYCLE_CMDS as string[]).includes(word)) return parseLifecycle(word as LifecycleCmd, argv, positionals, values as Record<string, unknown>, env, home, saved);
+  if (word === "bootstrap") {
+    const sub = positionals[1];
+    if (!sub || !(BOOTSTRAP_CMDS as string[]).includes(sub)) return { kind: "error", message: `usage: agent-deck bootstrap install|status|uninstall [--json]` };
+    if (positionals.length > 2) return { kind: "error", message: `unexpected argument '${positionals[2]}'` };
+    const bad = Object.keys(values as Record<string, unknown>).find((f) => (values as Record<string, unknown>)[f] !== undefined && f !== "json");
+    if (bad) return { kind: "error", message: `--${bad} does not apply to 'bootstrap'` };
+    return { kind: "bootstrap", cmd: sub as BootstrapCmd, json: values.json === true };
+  }
   const cmd = word === undefined ? undefined : CLIENT_CMDS[word];
   if (word !== undefined && word !== "update" && !cmd) return { kind: "error", message: RESERVED.includes(word) ? `'${word}' is not implemented yet` : `unknown command '${word}'` };
   if (cmd) {

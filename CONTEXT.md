@@ -52,6 +52,10 @@ _Avoid_: CLI session, remote control
 管理本机 Daemon 进程生命周期的 `agent-deck start|stop|restart`。`start` 用 detached Launcher 在后台启动 Daemon（日志写 `daemon.log`），`stop` 请求运行中的 Daemon 统一优雅停机，`restart` 让 Launcher 重新拉起它（未运行时等同 `start`；systemd 管理的 Daemon 改用 `systemctl`）；与只问运行中 Daemon 一句的 **Client command** 区分。
 _Avoid_: service command, daemon control, server control
 
+**Bootstrap command**:
+管理本机启动链（Windows + WSL）的 `agent-deck bootstrap install|status|uninstall`：按 `<configDir>/bootstrap.json`（**Bootstrap config**，期望状态）reconcile systemd 用户/系统单元、linger 与 Windows 登录计划任务，探测各组件健康；不创建 token、不启动 Daemon、不做更新检查（ADR-0043）。
+_Avoid_: autostart command, init command, startup daemon
+
 ## 会话与 CLI
 
 **CLI**:
