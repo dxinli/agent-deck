@@ -53,6 +53,8 @@ function seedReplies(extra: Record<string, unknown> = {}) {
     "machine.read": { content: "", mtime: 1, writable: true },
     "machine.terminal.list": { terminals: [] },
     "databases.list": { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "ok", sources: [] } },
+    "machine.terminal.create": { terminal: { id: "home-1", title: "HOME" } },
+    "machine.terminal.attach": { buffer: "", cols: 80, rows: 24 },
     ...extra,
   });
 }
@@ -210,6 +212,24 @@ describe("direct Tool view access", () => {
     expect.soft(location.hash, "no hash fallback").toBe("");
   });
 
+  it("a refresh on /tools restores the remembered Terminal dock open state", async () => {
+    seedReplies({ "machine.terminal.list": { terminals: [{ id: "home-1", title: "HOME shell" }] } });
+    await mountAt("/tools?side=local");
+    await vi.waitFor(() => expect(q('[data-testid="machine-fs"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="tool-view-terminal-toggle"]')?.getAttribute("aria-expanded"), "Terminal dock collapsed by default").toBe("false");
+    await click(q('[data-testid="tool-view-terminal-toggle"]')!);
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(localStorage.getItem("agent-deck.toolTerminalOpen"), "open state stored").toBe("1");
+
+    page.unmount();
+    page = renderApp();
+    await settle();
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="tool-view-terminal-toggle"]')?.getAttribute("aria-expanded"), "dock restored open after refresh").toBe("true");
+    expect.soft(q('[data-testid="tool-view-terminal-dock"]')?.classList.contains("hidden"), "dock visible after refresh").toBe(false);
+    expect.soft(triggerRegion(), "no region trigger on a refresh").toBeUndefined();
+  });
+
   it("falls back to the stored most recent workspace URL and restores its Session", async () => {
     seedReplies();
     await mountAt(`/#${ID}`);
@@ -262,7 +282,6 @@ describe("direct Tool view access", () => {
 describe("legacy Tool view paths redirect to /tools with region triggers", () => {
   it.each([
     ["/tools/filesystem?side=local&path=%2Fhome%2Fu%2Fa.ts", "?side=local&path=%2Fhome%2Fu%2Fa.ts", "filesystem", undefined],
-    ["/tools/home-terminal?side=local", "?side=local", "terminal", undefined],
   ] as const)("redirects %s to /tools (replace) and exposes the %s trigger", async (legacy, search, region, project) => {
     seedReplies();
     await mountAt(legacy);
@@ -274,6 +293,23 @@ describe("legacy Tool view paths redirect to /tools with region triggers", () =>
     expect.soft(triggerProject(), "project target").toBe(project);
     expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region always shown").not.toBeNull();
     expect.soft(q('[data-testid="tool-view-title"]')?.textContent, "page title").toBe("Tools");
+  });
+
+  it("legacy /tools/home-terminal redirects to /tools, expands the Terminal dock and consumes the terminal trigger", async () => {
+    seedReplies({ "machine.terminal.list": { terminals: [{ id: "home-1", title: "HOME shell" }] } });
+    await mountAt("/tools/home-terminal?side=local");
+    await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(location.pathname, "canonical pathname").toBe("/tools");
+    expect.soft(location.search, "Side preserved").toBe("?side=local");
+    expect.soft(toolView()?.dataset.tool, "unified Tool view").toBe("tools");
+    expect.soft(q('[data-testid="tool-view-terminal-toggle"]')?.getAttribute("aria-expanded"), "Terminal dock expanded").toBe("true");
+    expect.soft(q('[data-testid="tool-view-terminal-dock"]')?.classList.contains("hidden"), "Terminal dock visible").toBe(false);
+    expect.soft(triggerRegion(), "terminal trigger consumed").toBeUndefined();
+    expect.soft(triggerProject(), "no project target").toBeUndefined();
+    await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "machine.terminal.list", side: "local" })), { timeout: 3000 });
+    expect.soft(q('[data-testid="home-terminal-title"]')?.textContent, "dock title").toBe("Terminal");
+    expect.soft(q('[data-testid="machine-fs"]'), "Filesystem main region always shown").not.toBeNull();
   });
 
   it("legacy /tools/databases without a project redirects to /tools and expands the Databases panel", async () => {
@@ -361,7 +397,9 @@ describe("legacy Tool view paths redirect to /tools with region triggers", () =>
     await vi.waitFor(() => expect(toolView()).not.toBeNull(), { timeout: 3000 });
     expect.soft(location.pathname, "canonical pathname").toBe("/tools");
     expect.soft(location.search, "Side preserved").toBe("?side=local");
-    expect.soft(triggerRegion(), "Terminal trigger").toBe("terminal");
+    await vi.waitFor(() => expect(q('[data-testid="home-terminal"]')).not.toBeNull(), { timeout: 3000 });
+    expect.soft(q('[data-testid="tool-view-terminal-toggle"]')?.getAttribute("aria-expanded"), "Terminal dock expanded from the legacy link").toBe("true");
+    expect.soft(triggerRegion(), "Terminal trigger consumed").toBeUndefined();
     await click(q('[data-testid="tool-view-back"]')!);
     await vi.waitFor(() => expect(location.pathname).toBe("/"), { timeout: 3000 });
     await vi.waitFor(() => expect(location.hash).toBe(`#${ID}`), { timeout: 3000 });

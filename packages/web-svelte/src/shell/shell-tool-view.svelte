@@ -1,13 +1,23 @@
 <script lang="ts">
   // Whole-page unified Tool view frame (ADR-0042): Back / Close, the page title Tools and one page-level Side selector.
   // The workspace tree is unmounted while this renders; the shared App / WebSocket stays alive, so tool page requests keep working.
-  // Filesystem is the main region and always shown; the Databases panel is a collapsible right panel (a full-screen sheet below lg).
+  // Filesystem is the main region and always shown; Databases is a collapsible right panel and HOME Terminal a collapsible bottom dock.
   // One Side is shown at a time; each visited Side's panel stays mounted (hidden) so its browse state and shells survive.
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import DatabaseIcon from "@lucide/svelte/icons/database";
+  import TerminalIcon from "@lucide/svelte/icons/terminal";
   import XIcon from "@lucide/svelte/icons/x";
   import { LOCAL_SIDE } from "@agent-deck/protocol";
-  import { loadFlag, loadNumber, saveFlag, TOOL_DATABASES_OPEN_KEY, TOOL_DATABASES_WIDTH_KEY } from "@web/app-shell.ts";
+  import { CARD } from "@web/app-layout.ts";
+  import {
+    TOOL_DATABASES_OPEN_KEY,
+    TOOL_DATABASES_WIDTH_KEY,
+    TOOL_TERMINAL_HEIGHT_KEY,
+    TOOL_TERMINAL_OPEN_KEY,
+    loadFlag,
+    loadNumber,
+    saveFlag,
+  } from "@web/app-shell.ts";
   import { machineSideOf } from "@web/side-info.ts";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
@@ -15,9 +25,12 @@
   import { useApp } from "./app-context.ts";
   import PanelResizer from "./panel-resizer.svelte";
   import { watch } from "./runes.svelte.ts";
+  import TerminalResizer from "./terminal-resizer.svelte";
 
   const app = useApp();
   const wide = $derived(app.ws.lg);
+
+  // Databases right panel: open state and width live in browser storage separate from the workbench side panel (default collapsed).
   let dbOpen = $state(loadFlag(TOOL_DATABASES_OPEN_KEY));
   let dbWidth = $state(loadNumber(TOOL_DATABASES_WIDTH_KEY, 480));
   let dbSheet = $state(false);
@@ -25,6 +38,21 @@
   let dbScanKey = $state(0);
   let dbProject = $state.raw<{ cwd: string; seq: number }>();
   const dbVisible = $derived(wide ? dbOpen : dbSheet);
+
+  // Terminal dock: open state and height live in browser storage separate from the workbench bottom panel (default collapsed).
+  const initialTerminalOpen = loadFlag(TOOL_TERMINAL_OPEN_KEY);
+  let terminalOpen = $state(initialTerminalOpen);
+  let terminalHeight = $state(loadNumber(TOOL_TERMINAL_HEIGHT_KEY, 280));
+  // Below lg the dock is a full-screen panel opened from the header toggle; its open state is per page visit, like the Pane sheet.
+  let terminalSheetOpen = $state(false);
+  // First open mounts the panel; collapsing afterwards only hides it so the shell attachment and scrollback survive.
+  let terminalMounted = $state(initialTerminalOpen && app.ws.lg);
+  let terminalSides = $state.raw<string[]>([]);
+  const terminalShown = $derived(wide ? terminalOpen : terminalSheetOpen);
+  const terminalVisible = $derived(terminalMounted && terminalShown);
+  // Below lg a full-screen sheet hides Filesystem while open (one sheet at a time, like the workbench Pane sheet).
+  const filesystemHidden = $derived(!wide && (terminalSheetOpen || dbSheet));
+
   watch(
     () => dbOpen,
     () => saveFlag(TOOL_DATABASES_OPEN_KEY, dbOpen),
@@ -45,9 +73,28 @@
       if (wide) dbSheet = false;
     },
   );
+  watch(() => terminalOpen, () => saveFlag(TOOL_TERMINAL_OPEN_KEY, terminalOpen));
+  watch(
+    () => terminalHeight,
+    () => {
+      try {
+        localStorage.setItem(TOOL_TERMINAL_HEIGHT_KEY, String(terminalHeight));
+      } catch {
+        // Storage blocked: the height lasts until the page reloads.
+      }
+    },
+  );
+  watch(
+    () => wide,
+    () => {
+      if (wide) terminalSheetOpen = false;
+    },
+  );
+
   function openDatabases() {
     if (wide) dbOpen = true;
     else {
+      terminalSheetOpen = false;
       dbSheet = true;
       dbOpen = true;
     }
@@ -62,36 +109,20 @@
     else if (dbSheet) closeDatabasesSheet();
     else openDatabases();
   }
+  const toggleTerminal = () => {
+    if (wide) {
+      terminalOpen = !terminalOpen;
+      if (terminalOpen) terminalMounted = true;
+    } else if (terminalSheetOpen) terminalSheetOpen = false;
+    else {
+      dbSheet = false;
+      dbOpen = false;
+      terminalSheetOpen = true;
+      terminalMounted = true;
+    }
+  };
+
   const tool = $derived(app.route.tool);
-  $effect(() => {
-    if (tool && dbVisible) dbMounted = true;
-  });
-  // Consume the route-level region trigger (legacy redirect / project deep link): expand, rescan and target the Project block.
-  $effect(() => {
-    const t = app.route.trigger;
-    if (!tool || !t || t.region !== "databases") return;
-    openDatabases();
-    dbScanKey = t.seq;
-    dbProject = t.project ? { cwd: t.project, seq: t.seq } : undefined;
-    app.route.clearTrigger();
-  });
-  // Below lg the sheet closes with Escape, like the workbench Pane sheet.
-  $effect(() => {
-    if (wide || !dbSheet) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      closeDatabasesSheet();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-  const dbPanelClass = $derived(
-    wide
-      ? `${dbOpen ? "flex" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised lg:w-(--db-panel-w) lg:flex-none`
-      : `${dbSheet ? "flex flex-1" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised`,
-  );
   const client = $derived(app.conn.client);
   const sides = $derived(app.conn.sides);
   const fallbackSide = $derived(
@@ -123,12 +154,81 @@
     }
     const kept = visited.filter((s) => known.has(s));
     if (kept.length !== visited.length) visited = kept;
+    const keptTerminal = terminalSides.filter((s) => known.has(s));
+    if (keptTerminal.length !== terminalSides.length) terminalSides = keptTerminal;
   });
   const selectSide = (next: string) => {
     if (!tool || next === side) return;
     app.route.replaceQuery({ ...app.route.query, side: next, path: undefined });
   };
   const locatePath = $derived(app.route.query.path && (!app.route.query.side || app.route.query.side === side) ? app.route.query.path : undefined);
+
+  // First open mounts the Databases panel; collapsing afterwards only hides it so the scan results survive.
+  $effect(() => {
+    if (tool && dbVisible) dbMounted = true;
+  });
+  // Consume the route-level Databases trigger (legacy redirect / project deep link): expand, rescan and target the Project block.
+  $effect(() => {
+    const trig = app.route.trigger;
+    if (!tool || !trig || trig.region !== "databases") return;
+    openDatabases();
+    dbScanKey = trig.seq;
+    dbProject = trig.project ? { cwd: trig.project, seq: trig.seq } : undefined;
+    app.route.clearTrigger();
+  });
+  // Below lg Escape closes the full-screen Databases sheet and returns to Filesystem, like the Pane sheet.
+  $effect(() => {
+    if (wide || !dbSheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      closeDatabasesSheet();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const dbPanelClass = $derived(
+    wide
+      ? `${dbOpen ? "flex" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised lg:w-(--db-panel-w) lg:flex-none`
+      : `${dbSheet ? "flex flex-1" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised`,
+  );
+
+  // First open mounts the Terminal panel; collapsing afterwards only hides it so the shell attachment survives.
+  $effect(() => {
+    if (terminalShown) terminalMounted = true;
+  });
+  // Only Sides whose Terminal has been opened mount a panel; the current Side joins whenever the dock is open.
+  $effect(() => {
+    if (!terminalMounted || !terminalShown) return;
+    const s = side;
+    if (!terminalSides.includes(s)) terminalSides = [...terminalSides, s];
+  });
+  // Consume the one-shot Terminal region trigger from a legacy /tools/home-terminal redirect or deep link (no history write).
+  $effect(() => {
+    const trig = app.route.trigger;
+    if (!trig || trig.region !== "terminal") return;
+    if (wide) terminalOpen = true;
+    else {
+      dbSheet = false;
+      dbOpen = false;
+      terminalSheetOpen = true;
+    }
+    terminalMounted = true;
+    app.route.clearTrigger();
+  });
+  // Below lg Escape closes the full-screen Terminal panel and returns to Filesystem, like the Pane sheet.
+  $effect(() => {
+    if (wide || !terminalSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      terminalSheetOpen = false;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   let backEl = $state<HTMLButtonElement | null>(null);
   let focused = false;
@@ -184,37 +284,48 @@
         >
           <DatabaseIcon />
         </IconButton>
+        <IconButton
+          label={t("app.homeTerminal.title")}
+          expanded={terminalShown}
+          controls="tool-view-terminal-dock"
+          onClick={toggleTerminal}
+          testId="tool-view-terminal-toggle"
+        >
+          <TerminalIcon />
+        </IconButton>
         <IconButton label={t("app.toolView.close")} onClick={() => app.route.close()} testId="tool-view-close">
           <XIcon />
         </IconButton>
       </div>
     </header>
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
-      {#if client}
-        <div class={`${!wide && dbSheet ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`} data-testid="tool-view-filesystem">
-          {#each shownSides as s (s)}
-            <div class={s === side ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="tool-view-side" data-side={s}>
-              {#await import("@/machine-fs/machine-fs-panel.svelte")}
-                <PaneFallback />
-              {:then m}
-                {@const MachineFsPanel = m.default}
-                <MachineFsPanel
-                  {client}
-                  side={s}
-                  active={s === side}
-                  editors={app.panels.editors}
-                  {sides}
-                  sideLabel={sideLabel(s)}
-                  openPath={s === side ? locatePath : undefined}
-                />
-              {/await}
-            </div>
-          {/each}
-        </div>
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col" style={`--terminal-h: ${terminalHeight}px`} data-testid="tool-view-body">
+      <div class={`${!wide && terminalSheetOpen ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col lg:flex-row`}>
+        <main class={`${filesystemHidden ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`} data-testid="tool-view-filesystem">
+          {#if client}
+            {#each shownSides as s (s)}
+              <div class={s === side ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="tool-view-side" data-side={s}>
+                {#await import("@/machine-fs/machine-fs-panel.svelte")}
+                  <PaneFallback />
+                {:then m}
+                  {@const MachineFsPanel = m.default}
+                  <MachineFsPanel
+                    {client}
+                    side={s}
+                    active={s === side}
+                    editors={app.panels.editors}
+                    {sides}
+                    sideLabel={sideLabel(s)}
+                    openPath={s === side ? locatePath : undefined}
+                  />
+                {/await}
+              </div>
+            {/each}
+          {/if}
+        </main>
         {#if wide && dbMounted && dbOpen}
           <PanelResizer width={dbWidth} onResize={(w) => (dbWidth = w)} />
         {/if}
-        {#if dbMounted}
+        {#if dbMounted && client}
           <section
             class={dbPanelClass}
             id="tool-databases-panel"
@@ -243,6 +354,31 @@
             {/key}
           </section>
         {/if}
+      </div>
+      {#if terminalVisible && wide}
+        <TerminalResizer height={terminalHeight} onResize={(h) => (terminalHeight = h)} />
+      {/if}
+      {#if terminalMounted}
+        <section
+          id="tool-view-terminal-dock"
+          class={`${CARD} ${!terminalVisible ? "hidden" : wide ? "h-(--terminal-h) max-h-[60vh] min-h-25 flex-none" : "flex-1"}`}
+          data-testid="tool-view-terminal-dock"
+          data-region="terminal"
+          aria-label={t("app.homeTerminal.title")}
+        >
+          {#if client}
+            {#each terminalSides as s (s)}
+              <div class={s === side ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="tool-view-terminal-side" data-side={s}>
+                {#await import("@/home-terminal/home-terminal-panel.svelte")}
+                  <PaneFallback />
+                {:then m}
+                  {@const HomeTerminalPanel = m.default}
+                  <HomeTerminalPanel {client} side={s} active={s === side} {sides} sideLabel={sideLabel(s)} />
+                {/await}
+              </div>
+            {/each}
+          {/if}
+        </section>
       {/if}
     </div>
   </div>
