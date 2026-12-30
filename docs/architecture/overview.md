@@ -37,7 +37,8 @@
 - **Main area** 在任何宽度都只渲染 **Session**（TUI mode / Transcript mode）；**Split view** 只允许两个 Session 左右或上下分屏。文件、Artifact 和 Tool view 不进入 Main area。
 - **Side panel** 固定右侧，只放固定 pane：Changes、Files、Git graph、Spec、Tickets、Artifacts 与启用的 addon pane；**Bottom panel** 固定底部，只放 Shell Terminal。两块面板默认收起，并记住每个浏览器上次开关；pane 不能互移、翻转或 reset layout。Session 文件编辑留在 Files tab，Artifact 预览留在 Artifacts pane 的模态对话框。
 - **Pane sheet**：`lg` 以下隐藏 Side / Bottom panel，会话头部的 Panes 按钮打开整屏 Pane sheet，展示与桌面相同的 pane（含 addon phone 规则）；关闭 / Back / Escape 回到会话，Main area 保持 Session。
-- **Tool view**：Filesystem（`/tools/filesystem`）、HOME Terminal（`/tools/home-terminal`）、Databases（`/tools/databases`）是独立整页路由，不是 tab 或 pane。打开时整个工作台树卸载（会话继续在 tmux / Daemon 运行），Back / Close 或浏览器历史返回后恢复先前 Session 并回放终端快照；同一时刻只显示一个 **Side**（页面内 Side 选择器切换），各 Side 的 HOME Terminal shell 与编辑器标签保留。Tool view 头部只有 Back / Close、标题和 Side 选择器；默认在当前浏览器标签页打开。
+- **Tool view**：单个整页路由 `/tools`，不是 tab 或 pane；打开时整个工作台树卸载（会话继续在 tmux / Daemon 运行），Back / Close 或浏览器历史返回后恢复先前 Session 并回放终端快照。页面内部仿工作台同时包含三块区域：**Filesystem** 主区域（现有左右两级列表与页内编辑器不变，始终显示）、**HOME Terminal** 底部 dock（界面标题 “Terminal”）、**Databases** 右侧面板；Terminal dock 与 Databases 面板默认收起，页头各有开关，开合与尺寸按浏览器记忆；Databases 首次展开时扫描、保留 Refresh，项目菜单跳转自动展开并滚到该项目区块。页头放 Back / Close、标题 **Tools**、一个同时作用于 Filesystem 与 HOME Terminal 的页面级 **Side** 选择器（各 Side 的 HOME Terminal shell 与编辑器标签保留）和两个区域开关；Databases 只针对 Hub 本机。窄屏（`lg` 以下）主区只显示 Filesystem，Terminal 与 Databases 由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 与 `agent-deck open <file>` 全部重定向到 `/tools` 并触发对应区域（`?side=` 保留，`?path=` 定位文件）。默认在当前浏览器标签页打开。
+- **Tools 入口**：标题栏一个图标、手机抽屉一个图标、命令面板一条 “Open tools” 命令（无默认键，可绑定 `tools.open`）替换原来的三个入口；入口始终可点，Filesystem / HOME Terminal 的不可用或权限提示在页面内对应区域显示。左侧栏的 Databases 按钮暂保留，后续调整。
 - **持久化与旧状态**：`agent-deck.tabs` 只存 Session / New session，`agent-deck.split` 只存 Session；旧 Pane / item / standalone / Databases 记录与设置被过滤或清理，旧 hash 降级到 owner Session 或 workspace（详见 `docs/reference/settings.md`）。
 
 ## 进程模型与启停
@@ -68,14 +69,14 @@
 ## 一次浏览器请求怎么走
 
 1. 浏览器连到 Hub 的 WebSocket（`/`，带 token；见 `docs/architecture/protocol.md`）。
-2. 每条客户端消息按它的 **Routing class**（`packages/daemon/src/side-routes.ts`）找到目标：`hub`（Hub 自己）、`session`（拥有该 Session ID 的 daemon）、`sessionOrPath`、`path`（按路径归属的 Side）、`terminal`、`named`（按 `side` 字段）、`explicit`（必须显式给 `side`：Filesystem / HOME Terminal Tool view）、`request`（发起请求的那个 Side）或 `fanOut`（所有 ready 的 Side，回包合并）。
+2. 每条客户端消息按它的 **Routing class**（`packages/daemon/src/side-routes.ts`）找到目标：`hub`（Hub 自己）、`session`（拥有该 Session ID 的 daemon）、`sessionOrPath`、`path`（按路径归属的 Side）、`terminal`、`named`（按 `side` 字段）、`explicit`（必须显式给 `side`：Filesystem / HOME Terminal 区域）、`request`（发起请求的那个 Side）或 `fanOut`（所有 ready 的 Side，回包合并）。
 3. 目标是本机就在 Hub 内处理；是 Side 就经 attach 管道的帧（`ready`/`hb`/`running`/`push`/`message`/`git`）转发。
 
 ## 访问方式
 
 - 默认只监听 `127.0.0.1`（loopback）。
 - `--lan`：绑 `0.0.0.0`，明文 HTTP；token 在网络上可读；禁用 push 与应用安装，可用系统桌面通知。
-- `--tailscale`：预检 Tailscale，`tailscale serve --https=443` 反代到 loopback，打印 HTTPS hostname；Databases 页按需为 Data source 分配 TCP Data endpoint 时，Daemon 另起 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` watcher（ADR-0036）。
+- `--tailscale`：预检 Tailscale，`tailscale serve --https=443` 反代到 loopback，打印 HTTPS hostname；Databases 面板按需为 Data source 分配 TCP Data endpoint 时，Daemon 另起 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` watcher（ADR-0036）。
 - `--hostname`：用已有的 HTTPS 反向代理域名。
 - `agent-deck start` 接受同样的 `--tailscale` / `--lan` / `--hostname` 选项并在后台启动；Daemon 只释放自己启动的 `tailscale serve` watcher，不运行 `tailscale serve off`，也不碰预检发现已有的持久化 serve 配置（ADR-0020、ADR-0029）。
 - Origin / Host 白名单 = loopback + 配置的 hostnames。

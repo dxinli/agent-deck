@@ -25,7 +25,7 @@
 | `path` | 按路径归属的 Side |
 | `terminal` | 拥有该 terminal 的 daemon |
 | `named` | 按消息的 `side` 字段（可推断） |
-| `explicit` | 必须显式给 `side`（Filesystem / HOME Terminal Tool view） |
+| `explicit` | 必须显式给 `side`（Filesystem / HOME Terminal 区域） |
 | `request` | 发起请求的那个 Side |
 | `fanOut` | 所有 ready 的 Side，回包合并 |
 

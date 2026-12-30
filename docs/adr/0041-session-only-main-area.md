@@ -2,6 +2,7 @@
 
 - 状态：accepted（2026-12-29）
 - 关联：取代 [ADR-0015](0015-whole-machine-filesystem-trust.md) 中 Filesystem/HOME Terminal 作为主区 standalone 标签及 pane 参与 split 的部分；修订 [ADR-0036](0036-database-discovery-and-data-endpoints.md) 的 Databases 页面承载方式；Transcript 模式沿用 [ADR-0033](0033-tui-and-transcript-modes.md)；[CONTEXT.md](../../CONTEXT.md)
+- 修订：[ADR-0042](0042-unified-tool-view.md) 把三个独立 Tool view 页面合并为统一的 `/tools` 页面（Filesystem 主区域 + HOME Terminal 底部 dock + Databases 右侧面板）与单一 **Tools** 入口；下文第 4 条关于独立路由、页面头部与“不做三工具切换器”的表述，以及第 7 条的入口部分，以 ADR-0042 为准；Side / Hub 与左侧栏 Databases 入口保持不变
 
 ## 背景
 

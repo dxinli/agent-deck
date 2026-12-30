@@ -51,4 +51,4 @@
 | `mod+shift+b` | 放到后台跑 |
 | `alt+a` | **Prefix key**（leader）：按一下再按命令键 |
 
-（没有默认键但可绑定的命令包括：开 Focus、切换 keep awake、显示引导、MCP servers、Slash commands、Background tasks、Manage plugins、Manage addons、清理标签、分屏、打开路径、打开 Filesystem / HOME Terminal / Databases Tool view 等；完整列表以 Settings › Keyboard shortcuts 为准。）
+（没有默认键但可绑定的命令包括：开 Focus、切换 keep awake、显示引导、MCP servers、Slash commands、Background tasks、Manage plugins、Manage addons、清理标签、分屏、打开路径、打开 Tools（`tools.open`）等；完整列表以 Settings › Keyboard shortcuts 为准。）

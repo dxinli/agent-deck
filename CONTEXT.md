@@ -21,7 +21,7 @@ _Avoid_: remote, node, peer Hub, upstream（也不是侧边栏）
 _Avoid_: server, remote, machine
 
 **Host-local browser**:
-跑在 Hub 本机、经 loopback 连上 Hub 的浏览器。只有它能拿到整机的 Filesystem **Tool view** 和 **HOME Terminal**；是否 Host-local 由 Hub 从真实连接判定，并带给 Side。
+跑在 Hub 本机、经 loopback 连上 Hub 的浏览器。只有它能拿到 **Tool view** 里整机的 Filesystem 和 **HOME Terminal**；是否 Host-local 由 Hub 从真实连接判定，并带给 Side。
 _Avoid_: local browser, same-machine browser
 
 **Remote browser**:
@@ -131,7 +131,7 @@ _Avoid_: bash panel
 _Avoid_: wizard step
 
 **HOME**:
-Side 上运行 Daemon 的进程用户的 home 目录（`$HOME`）。它是该 Side 的 Filesystem **Tool view** 和 **HOME Terminal** 的起始目录；不是 Project 根，也不是 TUI Session 的工作目录。
+Side 上运行 Daemon 的进程用户的 home 目录（`$HOME`）。它是该 Side 的 Filesystem 与 **HOME Terminal** 的起始目录；不是 Project 根，也不是 TUI Session 的工作目录。
 
 ## 项目与 Git
 
@@ -231,12 +231,16 @@ _Avoid_: dock, terminal dock
 宽屏以下（`lg` 以下）从会话头部打开的整屏面板层，顶部是 pane 标签行；它展示与 side panel / bottom panel 相同的 **Pane**（含 Shell Terminal 和 addon pane），不把 **Main area** 换成 pane。
 _Avoid_: narrow pane tabs, mobile pane switcher
 
+**Tools**:
+工作台里打开 **Tool view** 的唯一入口：标题栏一个图标、手机抽屉一个图标、命令面板一条 “Open tools” 命令（左侧栏的 Databases 按钮暂保留）。入口始终可点。
+_Avoid_: tools tab, tool launcher
+
 **Tool view**:
-整页显示的独立工具页面：Filesystem、**HOME Terminal** 或 Databases；各有路由（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复；同一时刻只显示一个 **Side**，用页面内的 Side 选择器切换。
-_Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page
+整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
+_Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **HOME Terminal**:
-Side 的 HOME 下的 shell 终端 **Tool view**；shell 归 Daemon 内存，不进入 Session 的 **Shell Terminal** pane。
+Side 的 HOME 下的 shell 终端，显示在 **Tool view** 的底部 dock（界面标题 “Terminal”）；shell 归 Daemon 内存，不进入 Session 的 **Shell Terminal** pane。
 
 **Turn navigator**:
 Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn；`md` 以下改为 Transcript 右下角按钮打开底部抽屉列表（每行显示提问与回答摘要，点按跳转）。

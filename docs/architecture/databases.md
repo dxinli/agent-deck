@@ -117,10 +117,10 @@
 
 RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`。带密码与不带密码的深链都只包含该次动作所需参数；密码不写进页面状态、DOM 或日志，也不落盘。
 
-## 页面行为
+## 面板行为
 
-- Databases 页面是整页 Tool view（`/tools/databases`），固定分 **Machine** 和 **Projects** 两区；头部只有 Back / Close 与标题（Databases 不涉及 Side 选择器），打开时工作台卸载，返回后恢复。Project 菜单提供跳到该 Project 区块的入口。
-- 页面正文顶部有 Refresh；页面打开/重新进入时重新扫描一次，不做后台常驻监视。
+- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。Project 菜单提供跳到该 Project 区块的入口（自动展开面板、扫描并滚到区块）。
+- 面板正文顶部有 Refresh；首次展开面板时扫描一次，之后靠 Refresh 重新扫描，不做后台常驻监视。
 - 页面顶部明确显示当前浏览器上下文（Host-local / Remote / 移动端）及其扫描范围；Project 区只显示当前浏览器 roots 覆盖的 Project。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。
 - 每行显示 kind、运行状态、endpoint 分配状态与地址（`<hub-tailnet-hostname>:<固定端口>`）、Open in DBX、Copy DSN；已分配时显示带确认的 Forget。刷新后仍显示同一端口，不重复分配。
