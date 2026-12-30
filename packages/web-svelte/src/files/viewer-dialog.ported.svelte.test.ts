@@ -182,6 +182,13 @@ it("the changes target shows the Changes view without writing the side panel's m
   expect(sessionDiffChoice.get("s1")).toEqual({ mode: "uncommitted" });
 });
 
+it("the changes target opens the Changes view for a TUI session without a transcript view", async () => {
+  const client = fakeClient((m) => (m.type === "git.status" ? { status: { branch: "main", added: 0, removed: 0 } } : m.type === "git.diff" ? { diff: { prefix: "", base: "b".repeat(40), files: [] } } : m.type === "git.log" ? { log: { commits: [], more: false, branches: [] } } : { content: "b\n", mtime: 1 }));
+  await open({ target: { kind: "changes" }, client });
+  expect(q("[data-testid=diff-mode]")).not.toBeNull();
+  expect(document.body.textContent).not.toContain("No session.");
+});
+
 it("clicking a card's open button calls the viewer with the card's target and does not expand the card", async () => {
   const c = call("Edit", { file_path: "/w/a.ts", old_string: "a", new_string: "b" });
   const open = vi.fn();

@@ -219,6 +219,22 @@
         {#if commitMessageGap}
           <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-commit-gap">{commitMessageGap}</p>
         {:else}
+          <Row {ui} id="project-commit-format" label={t("projectSettings.commitFormat.label")} hint={t("projectSettings.commitFormat.hint")} set={o.commitMessage?.format !== undefined} reset={{ commitMessage: { format: undefined } }}>
+            {#snippet children(p)}
+              <Choice
+                {ui}
+                id="project-commit-format"
+                {p}
+                value={o.commitMessage?.format}
+                globalValue={git.commitMessageFormat === "conventional" ? t("settings.git.format.conventional") : t("settings.git.format.off")}
+                options={[
+                  { value: "off", label: t("settings.git.format.off") },
+                  { value: "conventional", label: t("settings.git.format.conventional") },
+                ]}
+                onChange={(v) => ui.save("project-commit-format", { commitMessage: { format: v === "off" || v === "conventional" ? v : undefined } })}
+              />
+            {/snippet}
+          </Row>
           <Row {ui} id="project-commit-model" label={commitModelLabel} hint={commitModelHint} set={o.commitMessage?.model !== undefined} reset={{ commitMessage: { model: undefined } }}>
             {#snippet children(p)}
               <TextField {ui} id="project-commit-model" value={o.commitMessage?.model} globalValue={git.commitMessageModel || DEFAULT_COMMIT_MODEL} placeholder={commitModelPlaceholder} onSave={(v) => ui.save("project-commit-model", { commitMessage: { model: v } })} {p} />

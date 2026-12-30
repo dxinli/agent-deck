@@ -15,13 +15,19 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `codex` | Codex 账户 |
 | `history` | Local history 开关与上限 |
 | `jira` | Jira 站点与凭据引用（凭据本体在 `secrets.json`） |
-| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 指令与模型、submodules |
+| `git` | 仓库扫描（含自动检测、子目录深度）、commit message 格式/指令与模型、submodules |
 | `sessions.defaultCli` | 默认 CLI：`claude` / `codex` / `pi` |
 | `launcher` | `port`、`roots`、`tailscale`、`lan`、`updateCheck`、`osNotify`、`open` |
 | `labels` | Project 与 Side 的名字、图标（Label） |
-| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`history`、`jira` |
+| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` |
 | `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 用 Hub 探测到的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032、ADR-0038 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
+
+## Commit message
+
+- `git.commitMessageFormat`（全局）与单项目 `commitMessage.format`：`off`（默认，任意非空消息）或 `conventional`（Conventional Commits：`<type>(<scope>): <summary>` 或 `<type>: <summary>`，scope 可选，summary 允许中英文，不强制 72 字符；跳过 `Merge ...` 合并提交；允许类型：`feat`、`fix`、`docs`、`refactor`、`chore`、`test`、`style`、`perf`、`build`、`ci`、`revert`）。
+- 开启 `conventional` 时，生成器提示词追加格式要求；Changes 提交框在消息为空时点 Commit 先用模型生成（`git.commitMessage`），再校验并提交；手动输入和 Amend 同样校验；daemon 的 `git.commitFiles` 会再次校验，不能绕过。
+- `git.commitMessageInstruction` 与项目级 `commitMessageInstructions` 只是模型生成提示，不校验手动提交的格式。
 
 ## Open in app
 

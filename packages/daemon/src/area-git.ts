@@ -8,8 +8,9 @@ import type { Area, Msg, Respond } from "./dispatch.ts";
 import { GitRequestError, NOT_TOP, answer, gitRequest, read as gitRead, write as gitWrite } from "./git-request.ts";
 import { WorktreeError, gitBlame, gitDiff, gitFileAt, gitLog, gitOperationOf, gitRefs, gitShow, isHash } from "./git.ts";
 import { gitBranch, gitFetch, gitPull, gitPush, gitTagDelete, gitTagRemote } from "./git-remote.ts";
+import { commitMessageFormatRule } from "@agent-deck/protocol";
 import { DEFAULT_COMMIT_MODEL, generateCodexCommitMessage, generateCommitMessage, generatePiCommitMessage, instructionFor, promptFor } from "./commit-message.ts";
-import { commitMessageModelFor, defaultCliFor } from "./project-overrides.ts";
+import { commitMessageFormatFor, commitMessageModelFor, defaultCliFor } from "./project-overrides.ts";
 import { gitAbort, gitBranchCreate, gitCheckout, gitCommitAction, gitCommitDiff, gitCommitFiles, gitCommitMenu, gitContinue, gitMergeRebase, gitReword, gitRollback, gitRollbackHunk, gitRollbackPreview, gitStash, gitStashList, gitStashPush, gitTag, gitTagCreate, gitTagSigning } from "./git-write.ts";
 
 export type GitAreaContext = Pick<DaemonContext, "git" | "refused" | "statusOf" | "reposOf" | "lastOpen" | "localHistory" | "netSlot" | "appSettings" | "accountOf" | "codexEnvFor">;
@@ -69,7 +70,11 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
     })));
   const commitFiles = async (msg: Msg<"git.commitFiles">, r: Respond) =>
     // Paths, message and output are never logged.
-    answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => ({ committed: await gitCommitFiles(cwd, { paths: msg.paths, message: msg.message, amend: msg.amend, push: msg.push, allowed: inside }) }))));
+    answer(r, await gitRequest(git, msg, gitWrite(async (cwd, inside) => {
+      if (msg.project !== undefined && (typeof msg.project !== "string" || msg.project.length > 4096 || msg.project.includes("\0"))) throw new GitRequestError("bad_request", "project must be a project folder");
+      const format = commitMessageFormatFor(appSettings.get(), msg.project ?? cwd);
+      return { committed: await gitCommitFiles(cwd, { paths: msg.paths, message: msg.message, amend: msg.amend, push: msg.push, format, allowed: inside }) };
+    })));
   const rollback = async (msg: Msg<"git.rollbackPreview" | "git.rollback" | "git.rollbackHunk">, r: Respond) =>
     // Paths and output are never logged.
     answer(r, await gitRequest(git, msg, (msg.type === "git.rollbackPreview" ? gitRead : gitWrite)(async (cwd, inside) => {
@@ -160,7 +165,10 @@ export function createGitArea(ctx: GitAreaContext): Area<GitTypes> {
         const d = await gitCommitDiff(cwd, { paths: msg.paths, allowed: inside });
         if (!d) throw new GitRequestError("not_git", NOT_TOP);
         const settings = appSettings.get();
-        const prompt = promptFor(instructionFor(settings.git, msg.project), d);
+        const format = commitMessageFormatFor(settings, msg.project ?? cwd);
+        const rule = commitMessageFormatRule(format);
+        const instruction = instructionFor(settings.git, msg.project);
+        const prompt = promptFor(rule ? `${instruction}\n\n${rule}` : instruction, d);
         const model = commitMessageModelFor(settings, msg.project ?? cwd) || DEFAULT_COMMIT_MODEL;
         // The Project's CLI and its account: a diff of a Project with its own account does not go out on the global one.
         const cli = defaultCliFor(settings, msg.project ?? cwd);

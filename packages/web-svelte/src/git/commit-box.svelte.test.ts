@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { connect } from "@web/client.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
+import { setCommitGenerator } from "@web/commit-generator.ts";
 import { forgetRemoteOps, remoteOpOf } from "@web/git-remote-ops.ts";
 import CommitBox from "./commit-box.svelte";
 import { click, q, render, settle, typeInto } from "./dialogs-test-utils.svelte";
@@ -10,6 +11,7 @@ let view: ReturnType<typeof render> | undefined;
 afterEach(() => {
   view?.unmount();
   forgetRemoteOps();
+  setCommitGenerator({ git: { commitMessageModel: "haiku", commitMessageFormat: "off" }, projects: { overrides: {} } } as never);
 });
 
 const rows = [
@@ -46,13 +48,15 @@ async function setup(opts: { checked?: string[]; base?: string; reply?: unknown;
   return { sent, onChecked, onCommitted, check: async (paths: string[]) => ((view!.props as { checked: Set<string> }).checked = new Set(paths), await settle()) };
 }
 
-it("Commit and Commit and Push stay disabled without a message or without a checked file", async () => {
+it("Commit stays disabled without checked files; an empty message can be generated at commit unless the CLI cannot", async () => {
   const m = await setup({ checked: ["/p/a.txt"] });
-  expect(button("commit-button").disabled).toBe(true);
+  expect(button("commit-button").disabled).toBe(false);
   await typeInto(area(), "msg");
   expect(button("commit-button").disabled).toBe(false);
   expect(button("commit-and-push").disabled).toBe(false);
   await m.check([]);
+  expect(button("commit-button").disabled).toBe(true);
+  await setup({ checked: ["/p/a.txt"], generateGap: "Codex CLI has no commit message generation integration" });
   expect(button("commit-button").disabled).toBe(true);
 });
 
@@ -70,11 +74,45 @@ it("Commit sends the checked paths (a rename: both sides) and the message, then 
   const m = await setup({ checked: ["/p/a.txt", "/p/n2.txt"] });
   await typeInto(area(), "fix it");
   await click(q("commit-button"));
-  expect(m.sent).toEqual([{ type: "git.commitFiles", cwd: "/p", paths: ["a.txt", "n2.txt", "n1.txt"], message: "fix it" }]);
+  expect(m.sent).toEqual([{ type: "git.commitFiles", cwd: "/p", project: "/proj", paths: ["a.txt", "n2.txt", "n1.txt"], message: "fix it" }]);
   expect(remoteOpOf("/p").result).toEqual({ ok: true, text: "Committed abcdef1", output: "ok" });
   expect(area().value).toBe("");
   expect((m.onChecked.mock.calls.at(-1)![0] as Set<string>).size).toBe(0);
   expect(m.onCommitted).toHaveBeenCalledTimes(1);
+});
+
+it("Commit with an empty message generates it first and commits the generated message", async () => {
+  const m = await setup({ checked: ["/p/a.txt"], generate: async () => ({ message: "feat: generated" }) });
+  await click(q("commit-button"));
+  await new Promise((r) => setTimeout(r, 0));
+  await settle();
+  expect(m.sent.filter((x) => x.type === "git.commitMessage")).toHaveLength(1);
+  expect(m.sent.at(-1)).toMatchObject({ type: "git.commitFiles", project: "/proj", paths: ["a.txt"], message: "feat: generated" });
+  expect(area().value).toBe("");
+});
+
+it("the Conventional Commits hook blocks an invalid message before sending and keeps it for editing", async () => {
+  setCommitGenerator({ git: { commitMessageModel: "haiku", commitMessageFormat: "conventional" }, projects: { overrides: {} } } as never);
+  const m = await setup({ checked: ["/p/a.txt"] });
+  await typeInto(area(), "fix bug");
+  await click(q("commit-button"));
+  expect(m.sent.some((x) => x.type === "git.commitFiles")).toBe(false);
+  expect(q("commit-generate-error")!.textContent).toContain("Conventional Commits");
+  expect(area().value).toBe("fix bug");
+  await typeInto(area(), "fix(ui): repair login");
+  await click(q("commit-button"));
+  expect(m.sent.at(-1)).toMatchObject({ type: "git.commitFiles", project: "/proj", message: "fix(ui): repair login" });
+});
+
+it("an invalid generated message is not committed and stays in the box with the error", async () => {
+  setCommitGenerator({ git: { commitMessageModel: "haiku", commitMessageFormat: "conventional" }, projects: { overrides: {} } } as never);
+  const m = await setup({ checked: ["/p/a.txt"], generate: async () => ({ message: "bad message" }) });
+  await click(q("commit-button"));
+  await new Promise((r) => setTimeout(r, 0));
+  await settle();
+  expect(m.sent.some((x) => x.type === "git.commitFiles")).toBe(false);
+  expect(area().value).toBe("bad message");
+  expect(q("commit-generate-error")!.textContent).toContain("Conventional Commits");
 });
 
 it("a rejected commit shows the hook's output and keeps the message and the checked files", async () => {

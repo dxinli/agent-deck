@@ -48,6 +48,7 @@ export const SECTIONS = {
     id: "commitMessage",
     title: "settings.section.commitMessage",
     rows: [
+      { sec: "git", key: "commitMessageFormat", kind: "select", options: [{ value: "off", label: "settings.git.format.off" }, { value: "conventional", label: "settings.git.format.conventional" }] },
       { sec: "git", key: "commitMessageModel", kind: "line", placeholder: "haiku" },
       { sec: "git", key: "commitMessageInstruction", kind: "text" },
     ],
@@ -74,6 +75,7 @@ export function overriddenRows(o: ProjectOverrides): Set<string> {
   const rows = new Set<string>();
   if (o.history?.enabled !== undefined) rows.add("history.enabled");
   if (o.commitMessage?.model) rows.add("git.commitMessageModel");
+  if (o.commitMessage?.format) rows.add("git.commitMessageFormat");
   if (o.cli !== undefined) rows.add("sessions.defaultCli");
   return rows;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { relPath } from "@web/paths.ts";
   import type { RepoList } from "@web/repo-choice.ts";
+  import { EMPTY_VIEW } from "@web/app-shell.ts";
   import { sessionDiffChoice } from "@web/diff-mode.ts";
   import type { SessionView } from "@web/store.ts";
   import { callPath } from "@web/viewer.ts";
@@ -49,11 +50,7 @@
   </div>
 {:else if target.kind === "changes"}
   <Header {text} />
-  {#if view}
-    <div class="flex min-h-0 flex-1 flex-col">
-      <ChangesPanel {client} {view} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
-    </div>
-  {:else}
-    <p class="p-4 text-muted-foreground text-sm">{t("files.viewer.noSession")}</p>
-  {/if}
+  <div class="flex min-h-0 flex-1 flex-col">
+    <ChangesPanel {client} view={view ?? EMPTY_VIEW} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
+  </div>
 {/if}

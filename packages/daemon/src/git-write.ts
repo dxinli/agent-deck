@@ -4,8 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, open, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { rewordArgv, tagCreateArgv } from "@agent-deck/protocol";
-import type { GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@agent-deck/protocol";
+import { rewordArgv, tagCreateArgv, validateCommitMessage } from "@agent-deck/protocol";
+import type { CommitMessageFormat, GitCommitMenu, GitTagInfo, GitTagSigning, GitCommitted, GitOperation, GitOperationKind, GitRollbackFile, GitRollbackPreview, GitStash, HistoryReason } from "@agent-deck/protocol";
 import { gitOperation, gitRefs, hostOf, isHash, pinScope, repoPath, topIn, WorktreeError } from "./git.ts";
 import { branchInfo, branchRef, checkTagName, exclusive, gitBranch, HARDEN, localTagHash, MAX_ERROR, remoteConfigOf, tidy, writeEnv, type RemoteOptions } from "./git-remote.ts";
 import { openChecked, OPEN_READ, readAll, sameFile } from "./fd-check.ts";
@@ -71,11 +71,15 @@ async function withCheckedIndex<T>(top: string, env: NodeJS.ProcessEnv, unborn: 
  * is committed; other entries of the real index and the work tree stay. `amend` rewrites HEAD (no path: its message only).
  * Needs git 2.26 (`--pathspec-from-file`). `push`: also returns the push dialog data of HEAD's branch. Null outside a work tree.
  */
-export async function gitCommitFiles(cwd: string, o: { paths: unknown; message: unknown; amend?: unknown; push?: unknown } & RemoteOptions): Promise<GitCommitted | null> {
+export async function gitCommitFiles(cwd: string, o: { paths: unknown; message: unknown; amend?: unknown; push?: unknown; format?: CommitMessageFormat } & RemoteOptions): Promise<GitCommitted | null> {
   const { paths, message } = o;
   if (!Array.isArray(paths) || paths.length > MAX_PATHS) throw bad("paths must be a list of at most 10000 paths");
   const files = paths.map(repoPath);
   if (typeof message !== "string" || !message.trim() || message.length > MAX_MESSAGE || message.includes("\0")) throw bad("message must be non-empty text");
+  if (o.format && o.format !== "off") {
+    const check = validateCommitMessage(o.format, message);
+    if (!check.ok) throw bad(check.reason);
+  }
   if ((o.amend !== undefined && typeof o.amend !== "boolean") || (o.push !== undefined && typeof o.push !== "boolean")) throw bad("amend and push must be booleans");
   const amend = o.amend === true;
   if (!files.length && !amend) throw bad("No file to commit");

@@ -3,15 +3,17 @@
   import { untrack } from "svelte";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareIcon from "@lucide/svelte/icons/square";
-  import type { GitBranchInfo, GitBranchResult, GitCommitMessageResult, GitCommitResult, GitLogResult } from "@agent-deck/protocol";
+  import { validateCommitMessage, type GitBranchInfo, type GitBranchResult, type GitCommitMessageResult, type GitCommitResult, type GitLogResult } from "@agent-deck/protocol";
   import type { connect } from "@web/client.ts";
   import { COMMIT_ASK_EVENT, takeCommitAsk } from "@web/commit-ask.ts";
+  import { commitGeneratorOf } from "@web/commit-generator.ts";
   import { commitPaths } from "@web/git-changes.ts";
   import { ofRepo } from "@web/git-branch-menu-text.ts";
   import { runRemoteOp } from "@web/git-remote-ops.ts";
   import { cn } from "@web/lib/utils";
   import { IS_MAC } from "@web/shortcuts.ts";
   import { Button } from "@/components/ui/button";
+  import { commitGeneratorState } from "@/lib/runes/commit-generator.svelte";
   import { remoteOp } from "@/lib/runes/git-remote-ops.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import BranchDialog from "./git-branch-menu-branch-dialog.svelte";
@@ -62,7 +64,12 @@
   let writingNow: string | undefined;
   const paths = $derived(commitPaths(rows, checked));
   const busy = $derived(running !== undefined);
-  const ready = $derived(!busy && !writing && !!message.trim() && (paths.length > 0 || amend));
+  const generator = commitGeneratorState();
+  const commitFormat = $derived(commitGeneratorOf(generator.current, project).format);
+  const hasMessage = $derived(!!message.trim());
+  // An empty message can be generated at commit time when the CLI supports it and this is not an amend.
+  const canAutoGenerate = $derived(!generateGap && !amend);
+  const ready = $derived(!busy && !writing && (hasMessage ? paths.length > 0 || amend : canAutoGenerate && paths.length > 0));
   const of = (x: string) => ofRepo(x, repoName);
   /** Ignores the running generation's reply and tells the daemon to stop it. */
   const stopWriting = () => {
@@ -113,26 +120,29 @@
     addEventListener(COMMIT_ASK_EVENT, take);
     return () => removeEventListener(COMMIT_ASK_EVENT, take);
   });
-  const generate = () => {
+  const requestMessage = (): Promise<string | undefined> => {
     const id = ++write;
     writingNow = cwd;
     writing = true;
     writeError = "";
-    client.request<GitCommitMessageResult>({ type: "git.commitMessage", cwd, ...(exact && { exact: true as const }), paths, ...(project && { project }) }).then(
+    return client.request<GitCommitMessageResult>({ type: "git.commitMessage", cwd, ...(exact && { exact: true as const }), paths, ...(project && { project }) }).then(
       (r) => {
-        if (id !== write) return;
+        if (id !== write) return undefined;
         writingNow = undefined;
         writing = false;
         message = r.message;
+        return r.message;
       },
       (e: Error & { code?: string }) => {
-        if (id !== write) return;
+        if (id !== write) return undefined;
         writingNow = undefined;
         writing = false;
         if (e.code !== "cancelled") writeError = e.message;
+        return undefined;
       },
     );
   };
+  const generate = () => void requestMessage();
 
   const toggleAmend = (on: boolean) => {
     const id = ++gen;
@@ -151,24 +161,36 @@
   };
   const commit = (andPush: boolean) => {
     if (!ready) return;
-    const text = (r: { committed?: { hash: string; push?: GitBranchInfo } | null }) => {
-      const done = of(t("files.changes.committed", { hash: (r.committed?.hash ?? "").slice(0, 7) }));
-      const why = r.committed?.push && !r.committed.push.push ? r.committed.push.why?.push : undefined;
-      return why ? t("files.changes.commitNoPush", { text: done, why }) : done;
+    const send = (textMessage: string) => {
+      const check = validateCommitMessage(commitFormat, textMessage);
+      if (!check.ok) {
+        writeError = check.reason;
+        return;
+      }
+      writeError = "";
+      const text = (r: { committed?: { hash: string; push?: GitBranchInfo } | null }) => {
+        const done = of(t("files.changes.committed", { hash: (r.committed?.hash ?? "").slice(0, 7) }));
+        const why = r.committed?.push && !r.committed.push.push ? r.committed.push.why?.push : undefined;
+        return why ? t("files.changes.commitNoPush", { text: done, why }) : done;
+      };
+      runRemoteOp(
+        client,
+        { type: "git.commitFiles", cwd, ...(exact && { exact: true as const }), ...(project && { project }), paths, message: textMessage, ...(amend && { amend: true }), ...(andPush && { push: true }) },
+        text,
+        `${of(t("files.changes.committing"))}`,
+        (r) => {
+          message = "";
+          amend = false;
+          onChecked(new Set());
+          onCommitted?.();
+          if (andPush && r.committed?.push?.push) push = r.committed.push;
+        },
+      );
     };
-    runRemoteOp(
-      client,
-      { type: "git.commitFiles", cwd, ...(exact && { exact: true as const }), paths, message, ...(amend && { amend: true }), ...(andPush && { push: true }) },
-      text,
-      `${of(t("files.changes.committing"))}`,
-      (r) => {
-        message = "";
-        amend = false;
-        onChecked(new Set());
-        onCommitted?.();
-        if (andPush && r.committed?.push?.push) push = r.committed.push;
-      },
-    );
+    if (message.trim()) return send(message);
+    void requestMessage().then((generated) => {
+      if (generated !== undefined) send(generated);
+    });
   };
   const generateLabel = $derived(t("files.changes.generate"));
   const all = $derived(rows.length > 0 && rows.every((r) => checked.has(r.path)));

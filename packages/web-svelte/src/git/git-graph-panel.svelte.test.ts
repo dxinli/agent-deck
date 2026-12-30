@@ -79,7 +79,6 @@ const branchInfoOf = (ref: string): GitBranchInfo => ({
   headHash: hash(3),
   merge: ["merge", "--no-edit", ref],
   rebase: ["rebase", ref],
-  pullRequest: { kind: "pull", url: "https://github.com/acme/web/compare/main...main?expand=1" },
 });
 
 function fake(o: { log?: unknown; stamp?: string; branches?: string[]; detached?: boolean; branchInfo?: (ref: string) => GitBranchInfo } = {}) {
@@ -317,63 +316,83 @@ const openFetchMenu = async () => {
   await settle();
 };
 const fetchItems = () => [...(q("graph-fetch-popover")?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])].map((i) => i.textContent!.replace(/\s+/g, " ").trim());
+const fetchBranchRows = () => [...document.querySelectorAll<HTMLElement>("[data-testid=graph-fetch-branch-row]")].map((r) => r.textContent!.trim());
+const closeFetchMenu = async () => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await settle();
+  await new Promise((r) => setTimeout(r, 300));
+  await settle();
+};
 
-it("the Fetch split button labels Fetch and its chevron opens the current branch's actions directly, with no branch picker", async () => {
+it("the Fetch split button labels Fetch and its chevron opens the branch actions of HEAD with a branch selector", async () => {
   const c = fake();
   await mountPanel(c);
   expect(q("graph-fetch")!.textContent).toContain("Fetch");
   await openFetchMenu();
   expect(q("graph-fetch-popover")).not.toBeNull();
-  expect(q("graph-fetch-popover")!.querySelector("[data-testid=graph-fetch-branch]")).toBeNull();
-  expect(q("graph-fetch-popover")!.querySelector("input")).toBeNull();
-  expect(fetchItems()).toEqual(["Push", "Force push…", "Pull", "Create pull request…", "New branch from main…"]);
+  expect(q("graph-fetch-branch")!.textContent).toContain("main");
+  expect(fetchItems()).toEqual(["Push", "Force push…", "Pull", "Merge into main…", "New branch from main…"]);
   expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
 });
 
-it("Create pull request opens the host's page in a new tab and closes the dropdown", async () => {
-  const c = fake();
-  const open = vi.spyOn(window, "open").mockImplementation(() => null);
-  try {
-    await mountPanel(c);
-    await openFetchMenu();
-    await click(q("branch-pull-request"));
-    await new Promise((r) => setTimeout(r, 300));
-    await settle();
-    expect(open).toHaveBeenCalledWith("https://github.com/acme/web/compare/main...main?expand=1", "_blank", "noopener,noreferrer");
-    expect(q("graph-fetch-popover")).toBeNull();
-  } finally {
-    open.mockRestore();
-  }
+it("the Fetch dropdown changes the branch its actions apply to and remembers the choice; remote branches offer Checkout only", async () => {
+  const c = fake({ branches: ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] });
+  await mountPanel(c);
+  await openFetchMenu();
+  await click(q("graph-fetch-branch"));
+  const input = q<HTMLInputElement>("graph-fetch-branch-search")!;
+  expect(input).not.toBeNull();
+  expect(fetchBranchRows()).toEqual(["main", "feature"]);
+  await typeInto(input, "feat");
+  expect(fetchBranchRows()).toEqual(["feature"]);
+  await click(q("graph-fetch-branch-row"));
+  expect(q("graph-fetch-branch-search")).toBeNull();
+  expect(q("graph-fetch-branch")!.textContent).toContain("feature");
+  expect(fetchItems()).toEqual(["Checkout", "Push", "Force push…", "Pull", "Merge into main…", "Rebase main onto feature…", "New branch from feature…"]);
+  expect(c.sent.filter((m) => m.type === "git.branch").at(-1)).toMatchObject({ ref: "refs/heads/feature" });
+  await click(q("graph-fetch-branch"));
+  await click(q("graph-fetch-remote-group"));
+  expect(fetchBranchRows()).toEqual(["main", "feature", "origin/main"]);
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/remotes/origin/main']")!);
+  expect(fetchItems()).toEqual(["Checkout as new local branch", "New branch from origin/main…"]);
+  await closeFetchMenu();
+  expect(q("graph-fetch-popover")).toBeNull();
+  await openFetchMenu();
+  expect(q("graph-fetch-branch")!.textContent).toContain("origin/main");
 });
 
-it("GitLab shows Create merge request…; a disabled PR entry shows its reason and opens nothing", async () => {
-  const open = vi.spyOn(window, "open").mockImplementation(() => null);
-  try {
-    const gitlab = fake({ branchInfo: (ref) => ({ ...branchInfoOf(ref), pullRequest: { kind: "merge", url: "https://gitlab.com/acme/web/-/merge_requests/new?merge_request%5Bsource_branch%5D=main" } }) });
-    await mountPanel(gitlab);
-    await openFetchMenu();
-    expect(fetchItems()).toContain("Create merge request…");
-    view!.unmount();
-    const blocked = fake({ branchInfo: (ref) => ({ ...branchInfoOf(ref), pullRequest: { kind: "pull", why: "Push first" } }) });
-    await mountPanel(blocked);
-    await openFetchMenu();
-    const item = q("branch-pull-request")!;
-    expect(item.textContent!.replace(/\s+/g, " ").trim()).toBe("Create pull request… Push first");
-    expect(item.getAttribute("aria-disabled")).toBe("true");
-    await click(item);
-    expect(open).not.toHaveBeenCalled();
-  } finally {
-    open.mockRestore();
-  }
+it("Merge into the current branch opens the picker of non-HEAD local branches and runs git.merge for the chosen one", async () => {
+  const c = fake({ branches: ["refs/heads/main", "refs/heads/feature", "refs/remotes/origin/main"] });
+  await mountPanel(c);
+  await openFetchMenu();
+  await click(q("branch-merge"));
+  await new Promise((r) => setTimeout(r, 80));
+  await settle();
+  expect(q("branch-popup-pick")!.textContent).toContain("Merge into the current branch");
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-testid=branch-popup-row]")].map((r) => r.textContent!.trim());
+  expect(rows).toEqual(["feature"]);
+  await click(document.querySelector<HTMLElement>("[data-testid=branch-popup-row]")!);
+  await new Promise((r) => setTimeout(r, 80));
+  await settle();
+  expect(c.sent.filter((m) => m.type === "git.branch").at(-1)).toMatchObject({ ref: "refs/heads/feature" });
+  expect(q("git-merge-dialog")).not.toBeNull();
+  expect(q("git-command")!.textContent).toContain("git merge --no-edit");
+  await click(q("git-merge-confirm"));
+  await settle();
+  expect(c.sent.find((m) => m.type === "git.merge")).toMatchObject({ ref: "refs/heads/feature", headRef: "refs/heads/main" });
 });
 
-it("with detached HEAD the Fetch dropdown shows a note and no actions", async () => {
+it("with detached HEAD the Fetch dropdown asks to pick a branch before showing actions", async () => {
   const c = fake({ detached: true });
   await mountPanel(c);
   await openFetchMenu();
   expect(q("graph-fetch-no-branch")!.textContent).toContain("Detached HEAD");
   expect(fetchItems()).toEqual([]);
   expect(c.sent.some((m) => m.type === "git.branch")).toBe(false);
+  await click(q("graph-fetch-branch"));
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/heads/main']")!);
+  expect(q("graph-fetch-branch")!.textContent).toContain("main");
+  expect(fetchItems()).toEqual(["Push", "Force push…", "Pull", "Merge into main…", "New branch from main…"]);
 });
 
 it("with an unborn branch the Fetch dropdown says No commits yet.", async () => {
@@ -385,17 +404,26 @@ it("with an unborn branch the Fetch dropdown says No commits yet.", async () => 
   expect(c.sent.some((m) => m.type === "git.branch")).toBe(false);
 });
 
-it("an action from the Fetch dropdown closes it and runs for the current branch", async () => {
-  const c = fake();
+it("an action from the Fetch dropdown closes it and runs for the chosen branch", async () => {
+  const c = fake({ branches: ["refs/heads/main", "refs/heads/feature"] });
   await mountPanel(c);
   await openFetchMenu();
+  await click(q("graph-fetch-branch"));
+  await click(document.querySelector<HTMLElement>("[data-testid=graph-fetch-branch-row][data-ref='refs/heads/feature']")!);
   await click(q("branch-push"));
   await new Promise((r) => setTimeout(r, 300));
   await settle();
   expect(q("graph-fetch-popover")).toBeNull();
   expect(q("git-push-dialog")).not.toBeNull();
   await click(q("git-push-confirm"));
-  expect(c.sent.find((m) => m.type === "git.push")).toMatchObject({ ref: "refs/heads/main" });
+  expect(c.sent.find((m) => m.type === "git.push")).toMatchObject({ ref: "refs/heads/feature" });
+  await openFetchMenu();
+  expect(q("graph-fetch-branch")!.textContent).toContain("feature");
+  await click(q("branch-checkout"));
+  await new Promise((r) => setTimeout(r, 300));
+  await settle();
+  expect(q("graph-fetch-popover")).toBeNull();
+  expect(c.sent.find((m) => m.type === "git.checkout")).toMatchObject({ ref: "refs/heads/feature" });
 });
 
 it("GraphPane: without a repository list it says Loading graph… and reads nothing", async () => {

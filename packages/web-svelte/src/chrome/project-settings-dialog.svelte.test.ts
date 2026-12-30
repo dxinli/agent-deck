@@ -15,7 +15,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
-  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, codex: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
+  let settings = { sessions: { defaultCli }, jira: { url: "https://acme.atlassian.net", email: "ann@example.com", template: "{type}/{key}", jql: "" }, history: { enabled: true, exclude: [] }, claude: { account: "" }, codex: { account: "" }, git: { commitMessageInstruction: "Global rule", commitMessageInstructions: { "/other": "Other rule" }, commitMessageModel: "haiku", commitMessageFormat: "off" }, labels: { projects: { "/other": { name: "Other" } }, sides: {} }, projects: { overrides } } as unknown as Settings;
   const calls: Request[] = [];
   const request = vi.fn(async (msg: Request) => {
     calls.push(msg);
@@ -121,6 +121,16 @@ it("the commit message model field saves under commitMessage and keeps the other
   typeInto(input, "opus");
   await enter("project-commit-model-input");
   expect(patches()).toEqual([{ local: { "/p": { commitMessage: { model: "opus" } } } }]);
+});
+
+it("the commit message format select saves the Project override and resets to the global one", async () => {
+  const { q, patches } = await setup();
+  expect(q("project-commit-format-select")!.textContent).toContain("Global (Off)");
+  await choose("project-commit-format", "conventional");
+  expect(patches()).toEqual([{ local: { "/p": { commitMessage: { format: "conventional" } } } }]);
+  expect(q("project-commit-format-select")!.textContent).toContain("Conventional Commits");
+  await click(q("project-commit-format-reset"));
+  expect(patches().at(-1)).toEqual({});
 });
 
 /** Codex capabilities: commit messages are supported, but Claude model aliases are ignored (`haiku` is not a Codex model). */

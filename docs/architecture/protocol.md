@@ -87,11 +87,11 @@
 | `claude` / `codex` | 账户（Claude account、Codex 登录） |
 | `history` | Local history 开关/大小 |
 | `jira` | Jira 连接 |
-| `git` | 仓库扫描、commit message 指令与模型、submodules |
+| `git` | 仓库扫描、commit message 格式/指令与模型、submodules |
 | `sessions.defaultCli` | 默认 CLI（`claude` / `codex` / `pi`） |
 | `launcher` | 端口、根目录、tailscale、lan、updateCheck、osNotify、open |
 | `labels` | Project 与 Side 的 Label |
-| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`history`、`jira` |
+| `projects.overrides` | 单项目覆盖：`cli`、`account`、`commitMessage.model`、`commitMessage.format`、`history`、`jira` |
 | `editor` | 编辑器偏好（Hub 本地） |
 | `app` | 应用图标、窗口名等（Hub 本地） |
 

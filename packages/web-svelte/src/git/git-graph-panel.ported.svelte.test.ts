@@ -756,8 +756,9 @@ it("right click on a local branch chip offers Push, Force push and Pull; a remot
   await mount(c);
   await menuAt(chip("refs/heads/main"));
   expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
-  // The current branch ("here"): no Checkout, Merge or Rebase; no Fetch (the toolbar has it).
-  expect(itemTexts()).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
+  // The current branch ("here"): no Checkout or Rebase; Merge opens the picker of other local branches; no Fetch (the toolbar has it).
+  expect(itemTexts()).toEqual(["Push", "Force push…", "Pull", "Merge into dev…", "New branch from main…"]);
+  expect(byId("branch-pull-request")).toBeNull();
   expect(items().every((i) => !i.hasAttribute("data-disabled"))).toBe(true);
   await closeMenu();
   c.sent.length = 0;
@@ -786,7 +787,7 @@ it("a long press on a branch chip with touch (no contextmenu event) opens the fu
   await mount(c);
   await longPress(chip("refs/heads/main"));
   expect(c.sent.filter((m) => m.type === "git.branch")).toEqual([{ type: "git.branch", cwd: "/p", ref: "refs/heads/main" }]);
-  expect(itemTexts()).toEqual(["Push", "Force push…", "Pull", "New branch from main…"]);
+  expect(itemTexts()).toEqual(["Push", "Force push…", "Pull", "Merge into dev…", "New branch from main…"]);
 });
 
 it("a long press on a row with touch opens the commit menu; on a remote chip the branch's", async () => {
@@ -1025,8 +1026,9 @@ it("Checkout sends git.checkout and says so; the current branch's item is disabl
   const c = fake(withRefs());
   await mount(c);
   await menuAt(chip("refs/heads/main"));
-  // The current branch can never be checked out, merged or rebased: those items are absent, not disabled.
-  for (const id of ["branch-checkout", "branch-merge", "branch-rebase"]) expect(byId(id)).toBeNull();
+  // The current branch can never be checked out or rebased; Merge opens the branch picker instead.
+  for (const id of ["branch-checkout", "branch-rebase"]) expect(byId(id)).toBeNull();
+  expect(byId("branch-merge")).not.toBeNull();
   await closeMenu();
   branchInfo = () => infoMain({ checkedOut: undefined });
   writeReply = async () => ({ written: { output: "", refs: "s2" } });
@@ -1053,29 +1055,6 @@ it("a local_changes refusal opens the Smart checkout dialog with git's text; Con
   await flush();
   expect(c.sent.filter((m) => m.type === "git.checkout")).toEqual([{ type: "git.checkout", cwd: "/p", ref: "refs/heads/main" }, { type: "git.checkout", cwd: "/p", ref: "refs/heads/main", smart: true }]);
   expect(el.querySelector("[data-testid=graph-remote-result] [role=status]")!.textContent).toContain("applying your changes stopped on conflicts");
-});
-
-it("Create pull request in the branch menu opens the host page in a new tab; a blocked one is disabled with its reason", async () => {
-  const c = fake(withRefs());
-  const open = vi.spyOn(window, "open").mockImplementation(() => null);
-  try {
-    await mount(c);
-    branchInfo = () => infoMain({ checkedOut: undefined, pullRequest: { kind: "pull", url: "https://github.com/acme/web/compare/main...main?expand=1" } });
-    await menuAt(chip("refs/heads/main"));
-    const item = byId("branch-pull-request");
-    expect(collapse(item.textContent)).toBe("Create pull request…");
-    await act(async () => item.click());
-    expect(open).toHaveBeenCalledWith("https://github.com/acme/web/compare/main...main?expand=1", "_blank", "noopener,noreferrer");
-    await closeMenu();
-    branchInfo = () => infoMain({ checkedOut: undefined, pullRequest: { kind: "pull", why: "2 commits not pushed" } });
-    await menuAt(chip("refs/heads/main"));
-    expect(byId("branch-pull-request").hasAttribute("data-disabled")).toBe(true);
-    expect(collapse(byId("branch-pull-request").textContent)).toBe("Create pull request… 2 commits not pushed");
-    await act(async () => byId("branch-pull-request").click());
-    expect(open).toHaveBeenCalledTimes(1);
-  } finally {
-    open.mockRestore();
-  }
 });
 
 it("a remote chip offers only Checkout as new local branch, with no git.branch request", async () => {
