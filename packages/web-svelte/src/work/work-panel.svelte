@@ -5,17 +5,20 @@
   import BanIcon from "@lucide/svelte/icons/ban";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
+  import NetworkIcon from "@lucide/svelte/icons/network";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import type { ArtifactListResult, ScratchArtifact, WorkFilter, WorkListResult, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
+  import type { WorkGraphNode } from "@web/work-graph.ts";
   import { loadWorkFilter, loadWorkView, saveWorkFilter, saveWorkView, type WorkView } from "@web/work-state.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
   import { t } from "@/lib/runes/i18n.svelte";
   import { watch } from "@/shell/runes.svelte.ts";
   import WorkArtifactDialog, { type ArtifactSelection } from "./work-artifact-dialog.svelte";
+  import WorkGraphModal from "./work-graph-modal.svelte";
   import WorkSpecDialog from "./work-spec-dialog.svelte";
   import WorkTicketDialog from "./work-ticket-dialog.svelte";
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
@@ -42,6 +45,11 @@
   let ticketOpener = $state<HTMLElement | null>(null);
   let activeSelection = $state<ArtifactSelection>();
   let artifactOpener = $state<HTMLElement | null>(null);
+  let graphOpen = $state(false);
+  /** True while the graph closes to open a detail dialog: the detail dialog takes over focus restoration. */
+  let graphPick = $state(false);
+  let graphOpener = $state<HTMLButtonElement | null>(null);
+  let pendingGraphNode = $state<WorkGraphNode>();
 
   const keyNow = () => (cwd ? `${cwd}\0${filter}` : undefined);
   const activeSpec = $derived(result?.specs.find((s) => workSpecKey(s) === activeSpecKey));
@@ -245,6 +253,32 @@
     activeSelection = undefined;
     artifactOpener = null;
   };
+  const openGraph = () => {
+    graphPick = false;
+    graphOpen = true;
+  };
+  const closeGraph = () => {
+    graphOpen = false;
+    graphPick = false;
+  };
+  const pickGraphNode = (node: WorkGraphNode) => {
+    graphPick = true;
+    graphOpen = false;
+    pendingGraphNode = node;
+  };
+  // Open the detail dialog only after the graph modal has closed, with the graph button as its focus opener.
+  $effect(() => {
+    if (graphOpen || !pendingGraphNode) return;
+    const node = pendingGraphNode;
+    pendingGraphNode = undefined;
+    if (node.kind === "spec") {
+      activeSpecKey = node.key;
+      specOpener = graphOpener;
+    } else {
+      activeTicketId = node.id;
+      ticketOpener = graphOpener;
+    }
+  });
   // Called by a dialog after a write: the daemon cache is already invalidated; revalidate the list.
   const listChanged = () => {
     const c = client;
@@ -280,20 +314,36 @@
       </Button>
     </div>
     {#if viewMode === "specs"}
-      <div class="flex items-center gap-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-filter">
-        {#each [
-          ["open", t("app.work.filter.open")],
-          ["closed", t("app.work.filter.closed")],
-          ["all", t("app.work.filter.all")],
-        ] as const as [f, label] (f)}
-          <button
-            type="button"
-            aria-pressed={filter === f}
-            class={`h-5 rounded px-1.5 text-[11px] ${filter === f ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50"}`}
-            onclick={() => setFilter(f)}
-            data-testid={`work-filter-${f}`}
-          >{label}</button>
-        {/each}
+      <div class="flex items-center gap-1">
+        <div class="flex items-center gap-0.5" role="group" aria-label={t("app.work.filter.label")} data-testid="work-filter">
+          {#each [
+            ["open", t("app.work.filter.open")],
+            ["closed", t("app.work.filter.closed")],
+            ["all", t("app.work.filter.all")],
+          ] as const as [f, label] (f)}
+            <button
+              type="button"
+              aria-pressed={filter === f}
+              class={`h-5 rounded px-1.5 text-[11px] ${filter === f ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50"}`}
+              onclick={() => setFilter(f)}
+              data-testid={`work-filter-${f}`}
+            >{label}</button>
+          {/each}
+        </div>
+        <span class="flex-1"></span>
+        <Button
+          size="xs"
+          variant="outline"
+          class="h-5 gap-1 px-1.5 text-[11px]"
+          bind:ref={graphOpener}
+          onclick={openGraph}
+          aria-label={t("app.work.graph.open")}
+          title={t("app.work.graph.open")}
+          data-testid="work-graph-open"
+        >
+          <NetworkIcon class="size-3" />
+          {t("app.work.graph.button")}
+        </Button>
       </div>
     {/if}
   </div>
@@ -442,6 +492,18 @@
     </nav>
   {/if}
 
+  <WorkGraphModal
+    open={graphOpen}
+    {filter}
+    {result}
+    {loading}
+    error={listError}
+    opener={graphOpener}
+    restoreFocus={!graphPick}
+    onFilter={setFilter}
+    onPick={pickGraphNode}
+    onClose={closeGraph}
+  />
   <WorkSpecDialog {client} {cwd} spec={activeSpec} opener={specOpener} refreshSeq={detailSeq} onClose={closeSpec} onChanged={listChanged} />
   <WorkTicketDialog {client} {cwd} ticket={activeTicket} opener={ticketOpener} refreshSeq={detailSeq} onClose={closeTicket} onChanged={listChanged} />
   <WorkArtifactDialog {client} {cwd} {view} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />

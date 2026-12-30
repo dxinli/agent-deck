@@ -144,3 +144,7 @@ it("Work pane is a bindable command without a default key; old spec/tickets/arti
   const ids = SHORTCUTS.map((s) => s.id);
   for (const gone of ["pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
 });
+
+it("only the three new pane commands exist in the shortcut registry, with no aliases", () => {
+  expect(SHORTCUTS.filter((s) => s.id.startsWith("pane.")).map((s) => s.id)).toEqual(["pane.files", "pane.git", "pane.work"]);
+});

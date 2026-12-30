@@ -415,6 +415,7 @@ describe("Project Databases bottom pane", () => {
     sheet().querySelector<HTMLElement>('[data-testid="pane-databases"]')!.click();
     await vi.waitFor(() => expect(sheet().querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
     expect(sheet().querySelector('[data-testid="project-databases"]')).not.toBeNull();
+    expect(sheet().querySelector('[data-testid="project-databases-refresh"]')).not.toBeNull();
     expect(sheet().textContent).not.toContain("Redis");
   });
 });
@@ -525,11 +526,59 @@ describe("Work pane", () => {
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
     expect(ids).toContain("pane.work");
-    for (const gone of ["pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
+    expect(ids.filter((id) => id?.startsWith("pane."))).toEqual(["pane.files", "pane.git", "pane.work"]);
+    for (const gone of ["pane.changes", "pane.graph", "pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
     const text = document.querySelector('[data-testid="palette"]')!.textContent!;
     expect(text).not.toContain("Show spec");
     expect(text).not.toContain("Show tickets");
     expect(text).not.toContain("Show artifacts");
+  });
+
+  it("opens the full-size relation graph from the Work header, shares the filter and opens a node's detail dialog", async () => {
+    page.unmount();
+    replies["work.list"] = (m: { filter?: string }) => workResult(m.filter ?? "open");
+    replies["spec.read"] = { source: "github", id: "9", title: "Old spec", status: "closed", markdown: "# Old spec\n" };
+    await mount();
+    await openSide();
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')).not.toBeNull(), { timeout: 5000 });
+    const opener = page.el.querySelector<HTMLButtonElement>('[data-testid="work-graph-open"]')!;
+    expect(opener.getAttribute("aria-label")).toBe("Relation graph");
+    opener.focus();
+    opener.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-dialog"]')).not.toBeNull());
+    await settle();
+    const dialog = () => document.querySelector<HTMLElement>('[data-testid="work-graph-dialog"]');
+    expect(dialog()!.getAttribute("role")).toBe("dialog");
+    expect(dialog()!.getAttribute("aria-modal")).toBe("true");
+    expect(dialog()!.className).toContain("1600px");
+    expect(dialog()!.querySelector('[data-testid="work-graph-title"]')!.textContent).toBe("Relation graph");
+    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    const nodes = () => [...document.querySelectorAll<HTMLElement>('[data-testid="work-graph-node"]')];
+    expect(nodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:loose/01"]);
+    const edges = () => [...document.querySelectorAll<HTMLElement>('[data-testid="work-graph-edge"]')];
+    expect(edges().filter((e) => e.dataset.edgeKind === "parent").map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual([
+      "scratch:login->ticket:login/01",
+      "scratch:login->ticket:login/02",
+    ]);
+    expect(edges().filter((e) => e.dataset.edgeKind === "blocker").map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["ticket:login/02->ticket:login/01"]);
+
+    // Shared Open | Closed | All filter from the modal re-requests and updates the page list too.
+    document.querySelector<HTMLElement>('[data-testid="work-graph-filter-closed"]')!.click();
+    await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "closed")).toBe(true));
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-closed"]')!.getAttribute("aria-pressed")).toBe("true"));
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-node"][data-node-key="github:9"]')).not.toBeNull());
+    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
+
+    // Clicking a node closes the graph and opens the existing detail dialog; closing it returns focus to the graph button.
+    document.querySelector<HTMLElement>('[data-testid="work-graph-node"][data-node-key="github:9"]')!.click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-detail-dialog"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="spec-preview"]')).not.toBeNull());
+    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    document.querySelector<HTMLElement>('[data-testid="work-dialog-close"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="work-detail-dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("narrow Pane sheet lists Work and renders the Work pane inside the sheet", async () => {

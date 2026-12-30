@@ -31,12 +31,12 @@ afterEach(() => {
   document.body.querySelectorAll("[data-base-ui-inert], [role=menu]").forEach((n) => n.remove());
 });
 
-const KEYS = ["changes", "files", "graph", "plan", "artifacts"];
+const KEYS = ["files", "git", "work", "addon:example:stats", "addon:example:chart"];
 const tab = createRawSnippet((k: () => string) => ({ render: () => `<button role="tab" data-overflow-key="${k()}" data-testid="pane-${k()}">${k()}</button>` }));
 const menuLabel = createRawSnippet((k: () => string) => ({ render: () => `<span>${k()}</span>` }));
 function mount(selected: string | undefined, onSelect = vi.fn()) {
   act(() =>
-    root.render(OverflowTabs, { keys: KEYS, selected, label: "Side panel", tab, menuLabel, menuItem: (k: string) => ({ onSelect: () => onSelect(k), testId: `pane-${k}`, command: k === "files" ? "pane.files" : undefined }) }),
+    root.render(OverflowTabs, { keys: KEYS, selected, label: "Side panel", tab, menuLabel, menuItem: (k: string) => ({ onSelect: () => onSelect(k), testId: `pane-${k}`, command: k.includes(":") ? undefined : `pane.${k}` }) }),
   );
   return onSelect;
 }
@@ -45,14 +45,14 @@ const more = () => el.querySelector<HTMLElement>("[data-testid=pane-overflow]");
 
 it("hidden tabs move into the more menu", { tags: ["regression"] }, async () => {
   mount(undefined);
-  expect(tabs()).toEqual(["changes", "files"]);
+  expect(tabs()).toEqual(["files", "git"]);
   expect(more()).not.toBeNull();
   expect(more()!.getAttribute("aria-label")).toBe("3 more panes");
 });
 
 it("the selected tab stays visible", { tags: ["regression"] }, () => {
-  mount("artifacts");
-  expect(tabs()).toEqual(["changes", "artifacts"]);
+  mount("addon:example:chart");
+  expect(tabs()).toEqual(["files", "addon:example:chart"]);
 });
 
 it("all tabs show when the row is wide", { tags: ["regression"] }, () => {
@@ -64,12 +64,12 @@ it("all tabs show when the row is wide", { tags: ["regression"] }, () => {
 });
 
 it("a menu item selects its key and keeps data-testid / data-command", { tags: ["regression"] }, async () => {
-  const onSelect = mount("changes");
+  const onSelect = mount("files");
   more()!.click(); await settle();
   const items = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
-  expect(items.map((i) => i.dataset.testid)).toEqual(["pane-graph", "pane-plan", "pane-artifacts"]);
+  expect(items.map((i) => i.dataset.testid)).toEqual(["pane-work", "pane-addon:example:stats", "pane-addon:example:chart"]);
   items[2]!.click(); await settle();
-  expect(onSelect).toHaveBeenCalledWith("artifacts");
+  expect(onSelect).toHaveBeenCalledWith("addon:example:chart");
 });
 
 it("a keyboard-opened menu focuses its first item", { tags: ["regression"] }, async () => {

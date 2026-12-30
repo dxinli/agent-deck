@@ -1,6 +1,6 @@
 // @module-tag user-visible
 import { expect, it } from "vitest";
-import { LEADER_MS, leaderStep, prefixCommand } from "./leader.ts";
+import { LEADER_MS, PREFIX_KEYS, leaderStep, prefixCommand } from "./leader.ts";
 
 const key = (k: string, init: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...init });
 
@@ -36,6 +36,8 @@ it("prefixCommand maps tmux's keys", () => {
   expect(prefixCommand("N")).toBe("tab.next");
   expect(prefixCommand("0")).toBeUndefined();
   expect([prefixCommand("%"), prefixCommand('"'), prefixCommand("o")]).toEqual(["split.right", "split.down", "split.next"]);
+  expect(prefixCommand("f")).toBe("pane.files");
   expect(prefixCommand("g")).toBe("pane.git");
   expect(prefixCommand("h")).toBeUndefined();
+  expect(PREFIX_KEYS.filter((p) => p.id.startsWith("pane.")).map((p) => p.id)).toEqual(["pane.files", "pane.git"]);
 });

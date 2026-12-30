@@ -270,9 +270,9 @@ it("GH-512 PaneTabs overflows into the more menu at phone width; the selected ta
   Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 358 });
   try {
     const onChange = vi.fn();
-    root.render(PaneTabs, { panes: ["files", "git", "plan", "tickets", "artifacts", "terminal"], value: "artifacts", onChange: onChange }); await settle();
+    root.render(PaneTabs, { panes: ["files", "git", "work", "terminal", "databases", "addon:example:stats"], value: "work", onChange: onChange }); await settle();
     const tabs = [...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid);
-    expect(tabs).toContain("pane-artifacts");
+    expect(tabs).toContain("pane-work");
     expect(tabs.length).toBeLessThan(6);
     el.querySelector<HTMLElement>("[data-testid=pane-overflow]")!.click(); await settle();
     const hidden = document.querySelector<HTMLElement>('[role=menuitem][data-testid^="pane-"]')!;

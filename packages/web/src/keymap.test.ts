@@ -44,6 +44,32 @@ it("bindings for the removed Tool view commands are ignored on load without brea
   expect(specOf("tools.open", false)).toBe("mod+alt+t");
 });
 
+it("bindings for the removed pane commands are ignored on load and do nothing, keeping valid bindings", async () => {
+  // An upgrade from the old Changes / Git graph / Spec / Tickets / Artifacts panes leaves these stored ids behind.
+  localStorage.setItem(
+    "agent-deck.keybindings",
+    JSON.stringify({
+      "pane.changes": "mod+alt+c",
+      "pane.graph": "mod+alt+g",
+      "pane.plan": "mod+alt+l",
+      "pane.tickets": "mod+alt+t",
+      "pane.artifacts": "mod+alt+a",
+      "pane.git": "mod+alt+g",
+      "sidebar.toggle": "mod+alt+b",
+    }),
+  );
+  expect(parseOverrides(localStorage.getItem("agent-deck.keybindings"))).toEqual({ "pane.git": "mod+alt+g", "sidebar.toggle": "mod+alt+b" });
+  // Load the stored bindings the way a page does: the removed ids resolve to no key and never throw.
+  vi.resetModules();
+  const fresh = await import("./keymap.ts");
+  expect(fresh.specOf("sidebar.toggle", false)).toBe("mod+alt+b");
+  expect(fresh.specOf("pane.git", false)).toBe("mod+alt+g");
+  for (const gone of ["pane.changes", "pane.graph", "pane.plan", "pane.tickets", "pane.artifacts"]) {
+    expect(() => fresh.specOf(gone, false), gone).not.toThrow();
+    expect(fresh.specOf(gone, false), gone).toBeUndefined();
+  }
+});
+
 it("storage that throws leaves the defaults and does not break binding", () => {
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("blocked");
