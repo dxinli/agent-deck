@@ -65,6 +65,8 @@
 | `tmux.conf`、`tmux.sock` | tmux server 的配置与 socket |
 | `tui/<id>.fifo` | 每个 TUI Session 的 pipe-pane FIFO |
 | `settings/<id>.json` | 每会话的 CLI 设置（Claude 的 `--settings`；Codex/Pi 的 hook 文件在各自目录） |
+| `bootstrap.json` (0600) | `agent-deck bootstrap` 的期望状态：`version: 1`、`components`（`wsl`/`dockerDesktop`/`tailscale`/`sshd`/`agentDeck` 开关）、`dockerAutoStart`、`windows` 覆盖（`distro`/`wslUser`/`user`）；ADR-0043 |
+| `bootstrap/` | bootstrap 生成的辅助脚本（`wait-tailscale.sh`，systemd 单元的 `ExecStartPre`） |
 | `history/` | Local history 快照（每文件最多 50 条、每条 ≤256 KiB） |
 | `addons/`、`addons.json` | 已装 addon 的检出与登记（来源、sha、批准的能力、启用状态） |
 | `uploads/` | 上传的图片/附件 |

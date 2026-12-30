@@ -34,6 +34,7 @@ import { startServe, tailscalePreflight } from "./tailscale.ts";
 import { databasesTailscaleOptions } from "./databases.ts";
 import { askUpdate, isWsl, runClient, updateLiveHub } from "./ctl/commands.ts";
 import { runLifecycle } from "./ctl/lifecycle.ts";
+import { runBootstrapCommand } from "./bootstrap/run.ts";
 import { openApp } from "./pwa-launch.ts";
 import { handleListenError } from "./port-conflict.ts";
 import { pidAlive, readToken, tokenPath } from "./ctl/connect.ts";
@@ -83,6 +84,18 @@ if (cli.kind === "lifecycle") {
       stdout: (s) => process.stdout.write(s),
       stderr: (s) => process.stderr.write(s),
       isTTY: process.stdout.isTTY === true,
+      moduleUrl: import.meta.url,
+    }),
+  );
+}
+if (cli.kind === "bootstrap") {
+  // Bootstrap commands manage the host's startup chain: no token creation, sides, browser or update check.
+  process.exit(
+    await runBootstrapCommand(cli, {
+      env: process.env,
+      dir: configDir(),
+      stdout: (s) => process.stdout.write(s),
+      stderr: (s) => process.stderr.write(s),
       moduleUrl: import.meta.url,
     }),
   );

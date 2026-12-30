@@ -71,6 +71,42 @@ systemctl --user stop agent-deck.service      # 优雅停 daemon，tmux 会话�
 
 不要 `kill` tmux server，除非你真的想结束所有会话。
 
+## 全栈自启动（Windows + WSL）
+
+`agent-deck bootstrap` 把启动链声明成期望状态并 reconcile（ADR-0043）：WSL 发行版里的 systemd 单元，加上一个 Windows 登录时触发的计划任务。它不保存 Windows 密码、不弹窗、不阻塞登录，也不做会话恢复（重启 WSL 会杀掉 tmux server 与会话）。
+
+```sh
+agent-deck bootstrap status            # 逐项探活（--json 机器输出）；必启项不健康则退出码 1
+agent-deck bootstrap install           # 应用 bootstrap.json：写单元/脚本、注册计划任务、接管手工 daemon
+agent-deck bootstrap uninstall         # 只撤销 bootstrap 自己创建的东西
+```
+
+**前提：Windows 自动登录（一次性手工步骤）。** Windows 更新重启后会停在登录界面，Docker Desktop 与 Windows 计划任务都依赖用户会话。bootstrap 不碰密码，也不会自动开启自动登录：`agent-deck bootstrap status` 会把未开启的 `AutoAdminLogon` 报成 `[warn]`，`install` 也会提示。用 `netplwiz`（取消“要使用本计算机，用户必须输入用户名和密码”）或 Sysinternals Autologon 为 Windows 账户开启一次即可。
+
+**配置 `<configDir>/bootstrap.json`（0600，随 config 备份）。** 缺省全部组件开启；字段只有组件开关、Docker AutoStart 与可选的机器值覆盖（未写时自动探测：`WSL_DISTRO_NAME`、当前 WSL 用户、Windows `$env:USERNAME`）：
+
+```json
+{
+  "version": 1,
+  "components": { "wsl": true, "dockerDesktop": true, "tailscale": true, "sshd": true, "agentDeck": true },
+  "dockerAutoStart": false,
+  "windows": { "distro": "Ubuntu-24.04", "wslUser": "your-wsl-user", "user": "your-windows-user" }
+}
+```
+
+- 矛盾配置在动手前以退出码 2 拒绝：daemon 用 `--tailscale`（Settings › Launcher）却关掉 `tailscale`，或打开 `dockerAutoStart` 却关掉 `dockerDesktop`。
+- 这是期望状态：`install` 按配置启用/停用组件（当前缺省全开，所以会 `sudo systemctl enable --now tailscaled.service ssh.service` 并确保 `loginctl enable-linger`；关掉 `sshd` 会 `disable --now ssh.service`）。
+- `agent-deck.service` 的参数取自 Settings › Launcher（端口、roots、`--tailscale`、`--lan`、`--no-update-check`、`--no-os-notify`），固定加 `--no-open`；`ExecStart` 使用安装时的绝对 `node` 与 launcher 路径（`AGENT_DECK_LAUNCHER_PATH`），单元带 `Environment=PATH=…` 与 `KillMode=process`。已有但不是 bootstrap 生成的 `~/.config/systemd/user/agent-deck.service` 会报 `unit_conflict`，请先移走或删除。
+- daemon 用 `--tailscale` 时单元带 `After/Wants=tailscaled.service`、`TimeoutStartSec=150` 与 `ExecStartPre=<configDir>/bootstrap/wait-tailscale.sh`（最多等 120 秒 Tailscale 变成 `Running`，超时也退出 0，之后由 `Restart=on-failure`、`RestartSec=5` 重试；daemon 在 tailscale 预检失败时会 exit 2）。
+- 首次 `install` 会把当前手工拉起的 daemon 无缝交给 systemd：发 `daemon.stop` 优雅停掉（最多 10 秒，不 `kill-session`，tmux 会话保留），再 `systemctl --user enable` + `start`；停不掉则中止且不改任何配置或 systemd 状态。重复 `install` 幂等，单元内容未变且活跃时不重启。
+- Windows 侧只生成 `%LOCALAPPDATA%\agent-deck\bootstrap-logon.ps1` 并注册当前用户的登录任务 `AgentDeckBootstrap`：脚本用 `wsl.exe -d <distro> -u <wslUser> -- /bin/true` 拉起发行版（3 次、间隔 10 秒重试）并幂等启动 `Docker Desktop.exe`。日志在 `%LOCALAPPDATA%\agent-deck\bootstrap.log`（超过 1 MiB 转 `.1`）。`dockerAutoStart: true` 时还会把 `%APPDATA%\Docker\settings-store.json` 的 `AutoStart` 设为 `true`；缺省 `false` 时由登录任务负责启动 Docker。Windows 上的 Tailscale 客户端不纳入（只托管 WSL 里的 `tailscaled`）。
+
+**`status` 的检查项。** `systemd`（`running` 或 `degraded`）、`linger`、`tailscale`（`BackendState=Running` 且 `tailscale serve status --json` 可读）、`sshd`（`ssh.service` active 且 22 端口监听）、`docker`（Windows `desktop status` 为 running 且 WSL 内 `docker info` 成功）、`agentDeck`（单元 active、`daemon.json` 的 `managedBy: "systemd"`、`/auth` 可达）、`windows.task`（任务已注册且启用，脚本存在）、`windows.autologin`（仅 warning）。关掉或不适用的项显示 `[skip]`。`install` 应用后跑同一套检查并对必启项有界等待（常规 30 秒，仅剩 Docker 时放宽到 60 秒），仍失败则退出码 1 并指出项和下一步。
+
+**卸载与手工残留。** `bootstrap uninstall` 注销计划任务、删除生成的 Windows 脚本、停用并删除带 bootstrap 标记的 systemd 单元与等待脚本；**不**回滚 Windows 自动登录、Docker AutoStart、`tailscaled`/`ssh` 的启停状态、`bootstrap.json`、日志、会话与 tmux。要在卸载后继续用 agent-deck，按上面的 systemd 用户单元章节手工管理。
+
+**平台范围。** WSL 完整支持；普通 Linux + systemd 降级支持（跳过 Windows 与 Docker Desktop 项）；非 systemd 主机和 Windows 原生运行 `bootstrap` 报不支持。升级 `agent-deck` 后不需要重新 `install`（Launcher 会自动选 `versions/` 最新版）；需要重新对齐时重跑 `agent-deck bootstrap install` 即可。
+
 ## 升级
 
 不发布 npm 包（不向 npm registry 发布 `agent-deck`）；发布物是 GitHub Releases 里的 `agent-deck-<version>.tgz` 与 `latest.json`。
