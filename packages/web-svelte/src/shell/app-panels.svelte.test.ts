@@ -372,20 +372,20 @@ describe("Project Databases bottom pane", () => {
     await openSide();
     sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
-    expect(dbCalls()).toBe(1);
+    expect.soft(dbCalls(), "dbCalls()").toBe(1);
     const paneText = () => page.el.querySelector('[data-testid="project-databases"]')!.textContent!;
-    expect(paneText()).toContain("127.0.0.1:5432");
-    expect(paneText()).not.toContain("127.0.0.1:5433");
-    expect(paneText()).not.toContain("Redis");
+    expect.soft(paneText(), "paneText()").toContain("127.0.0.1:5432");
+    expect.soft(paneText(), "paneText()").not.toContain("127.0.0.1:5433");
+    expect.soft(paneText(), "paneText()").not.toContain("Redis");
 
     // Collapse and reopen the same Project: the previous results stay, no automatic rescan.
     sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
     await settle();
-    expect(bottomPanel()).toBeNull();
+    expect.soft(bottomPanel(), "bottomPanel()").toBeNull();
     sidePanel().querySelector<HTMLElement>('[data-testid="side-databases-toggle"]')!.click();
     await settle();
-    expect(dbCalls()).toBe(1);
-    expect(paneText()).toContain("127.0.0.1:5432");
+    expect.soft(dbCalls(), "dbCalls()").toBe(1);
+    expect.soft(paneText(), "paneText()").toContain("127.0.0.1:5432");
 
     // Own Refresh rescans.
     page.el.querySelector<HTMLElement>('[data-testid="project-databases-refresh"]')!.click();
@@ -395,9 +395,9 @@ describe("Project Databases bottom pane", () => {
     page.el.querySelector<HTMLElement>(`[data-testid="session-item"][data-session-id="${B}"]`)!.click();
     await vi.waitFor(() => expect(dbCalls()).toBe(3));
     await vi.waitFor(() => expect(paneText()).toContain("127.0.0.1:5433"));
-    expect(paneText()).not.toContain("127.0.0.1:5432");
+    expect.soft(paneText(), "paneText()").not.toContain("127.0.0.1:5432");
     await settle(120);
-    expect(dbCalls()).toBe(3);
+    expect.soft(dbCalls(), "dbCalls()").toBe(3);
   });
 
   it("narrow Pane sheet lists Project Databases and renders the current Project's sources inside the sheet", async () => {
@@ -408,21 +408,21 @@ describe("Project Databases bottom pane", () => {
     page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
     await settle();
     const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
-    expect([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(
+    expect.soft([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab), "[...sheet().querySelectorAll<HTMLElement>('[role=\"tablist\"] [role=\"tab\"]')].map((t) => t.dataset").toEqual(
       expect.arrayContaining(["terminal", "databases"]),
     );
-    expect(sheet().querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
+    expect.soft(sheet().querySelector('[data-testid="pane-tabs-refresh"]'), "sheet().querySelector('[data-testid=\"pane-tabs-refresh\"]')").toBeNull();
     sheet().querySelector<HTMLElement>('[data-testid="pane-databases"]')!.click();
     await vi.waitFor(() => expect(sheet().querySelector('[data-testid="project-databases-source"]')?.textContent).toContain("PostgreSQL"));
-    expect(sheet().querySelector('[data-testid="project-databases"]')).not.toBeNull();
-    expect(sheet().querySelector('[data-testid="project-databases-refresh"]')).not.toBeNull();
-    expect(sheet().textContent).not.toContain("Redis");
+    expect.soft(sheet().querySelector('[data-testid="project-databases"]'), "sheet().querySelector('[data-testid=\"project-databases\"]')").not.toBeNull();
+    expect.soft(sheet().querySelector('[data-testid="project-databases-refresh"]'), "sheet().querySelector('[data-testid=\"project-databases-refresh\"]')").not.toBeNull();
+    expect.soft(sheet().textContent, "sheet().textContent").not.toContain("Redis");
   });
 });
 
 describe("Work pane", () => {
   const workResult = (filter: string) => {
-    const openSpec = { source: "scratch" as const, slug: "login", title: "Login flow", path: "/p/demo/.scratch/login/spec.md", status: "open" as const };
+    const openSpec = { source: "scratch" as const, slug: "login", title: "Login flow", path: "/p/demo/.scratch/login/spec.md", status: "open" as const, progress: { done: 1, total: 3 } };
     const closedSpec = { source: "github" as const, id: "9", title: "Old spec", status: "closed" as const };
     const ticket = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
       id,
@@ -464,38 +464,38 @@ describe("Work pane", () => {
     replies["fs.read"] = { content: "# 01: Add form\n", mtime: 10 };
     await mount();
     await openSide();
-    expect(sidePanel().querySelector('[data-testid="pane-plan"]')).toBeNull();
-    expect(sidePanel().querySelector('[data-testid="pane-tickets"]')).toBeNull();
-    expect(sidePanel().querySelector('[data-testid="pane-artifacts"]')).toBeNull();
-    expect(sidePanel().querySelector('[data-testid="pane-work"]')).toBeTruthy();
+    expect.soft(sidePanel().querySelector('[data-testid="pane-plan"]'), "sidePanel().querySelector('[data-testid=\"pane-plan\"]')").toBeNull();
+    expect.soft(sidePanel().querySelector('[data-testid="pane-tickets"]'), "sidePanel().querySelector('[data-testid=\"pane-tickets\"]')").toBeNull();
+    expect.soft(sidePanel().querySelector('[data-testid="pane-artifacts"]'), "sidePanel().querySelector('[data-testid=\"pane-artifacts\"]')").toBeNull();
+    expect.soft(sidePanel().querySelector('[data-testid="pane-work"]'), "sidePanel().querySelector('[data-testid=\"pane-work\"]')").toBeTruthy();
     // Work loads only when its pane is shown.
-    expect(workCalls()).toEqual([]);
+    expect.soft(workCalls(), "Work loads only when its pane is shown.").toEqual([]);
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')).not.toBeNull(), { timeout: 5000 });
-    expect(workCalls()).toEqual([expect.objectContaining({ cwd: "/p/demo", filter: "open" })]);
-    expect(page.el.querySelector('[data-testid="work-panel"]')!.textContent).toContain("Login flow");
-    expect(page.el.querySelector('[data-testid="work-spec-progress"]')!.textContent).toBe("0/2");
-    expect(page.el.querySelector('[data-testid="work-unlinked-group"]')).not.toBeNull();
-    expect(page.el.querySelectorAll('[data-testid="ticket-row"]')).toHaveLength(2);
+    expect.soft(workCalls(), "workCalls()").toEqual([expect.objectContaining({ cwd: "/p/demo", filter: "open" })]);
+    expect.soft(page.el.querySelector('[data-testid="work-panel"]')!.textContent, "page.el.querySelector('[data-testid=\"work-panel\"]')!.textContent").toContain("Login flow");
+    expect.soft(page.el.querySelector('[data-testid="work-spec-progress"]')!.textContent, "page.el.querySelector('[data-testid=\"work-spec-progress\"]')!.textContent").toBe("1/3");
+    expect.soft(page.el.querySelector('[data-testid="work-unlinked-group"]'), "page.el.querySelector('[data-testid=\"work-unlinked-group\"]')").not.toBeNull();
+    expect.soft(page.el.querySelectorAll('[data-testid="ticket-row"]'), "page.el.querySelectorAll('[data-testid=\"ticket-row\"]')").toHaveLength(2);
 
     // Switching tabs does not re-request the list.
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')!.click();
     await settle();
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await settle();
-    expect(workCalls()).toHaveLength(1);
+    expect.soft(workCalls(), "workCalls()").toHaveLength(1);
 
     // Status filter requests the server-side closed result and is remembered per browser.
     page.el.querySelector<HTMLElement>('[data-testid="work-filter-closed"]')!.click();
     await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "closed")).toBe(true));
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')!.textContent).toContain("Old spec"));
-    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
 
     // Artifacts is the second Work view and is remembered too.
     page.el.querySelector<HTMLElement>('[data-testid="work-view-artifacts"]')!.click();
     await settle();
-    expect(page.el.querySelector('[data-testid="scratch-artifact-row"]')!.textContent).toContain("Login report");
-    expect(localStorage.getItem("agent-deck.workView")).toBe("artifacts");
+    expect.soft(page.el.querySelector('[data-testid="scratch-artifact-row"]')!.textContent, "page.el.querySelector('[data-testid=\"scratch-artifact-row\"]')!.textContent").toContain("Login report");
+    expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
 
     // Work's own Refresh forces fresh and refreshes the open detail.
     page.el.querySelector<HTMLElement>('[data-testid="work-view-specs"]')!.click();
@@ -519,19 +519,19 @@ describe("Work pane", () => {
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-panel"]')).not.toBeNull(), { timeout: 5000 });
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-open"]')!.getAttribute("aria-pressed")).toBe("true"));
-    expect(page.el.querySelector('[data-testid="work-view-specs"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(page.el.querySelector('[data-testid="work-view-specs"]')!.getAttribute("aria-pressed"), "page.el.querySelector('[data-testid=\"work-view-specs\"]')!.getAttribute(\"aria-pressed\")").toBe("true");
   });
 
   it("palette has pane.work and none of the removed Spec/Tickets/Artifacts pane commands", async () => {
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
-    expect(ids).toContain("pane.work");
-    expect(ids.filter((id) => id?.startsWith("pane."))).toEqual(["pane.files", "pane.git", "pane.work"]);
-    for (const gone of ["pane.changes", "pane.graph", "pane.plan", "pane.tickets", "pane.artifacts"]) expect(ids).not.toContain(gone);
+    expect.soft(ids, "ids").toContain("pane.work");
+    expect.soft(ids.filter((id) => id?.startsWith("pane.")), "ids.filter((id) => id?.startsWith(\"pane.\"))").toEqual(["pane.files", "pane.git", "pane.work"]);
+    for (const gone of ["pane.changes", "pane.graph", "pane.plan", "pane.tickets", "pane.artifacts"]) expect.soft(ids, "ids").not.toContain(gone);
     const text = document.querySelector('[data-testid="palette"]')!.textContent!;
-    expect(text).not.toContain("Show spec");
-    expect(text).not.toContain("Show tickets");
-    expect(text).not.toContain("Show artifacts");
+    expect.soft(text, "text").not.toContain("Show spec");
+    expect.soft(text, "text").not.toContain("Show tickets");
+    expect.soft(text, "text").not.toContain("Show artifacts");
   });
 
   it("opens the full-size relation graph from the Work header, shares the filter and opens a node's detail dialog", async () => {
@@ -543,39 +543,39 @@ describe("Work pane", () => {
     sidePanel().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="spec-row"]')).not.toBeNull(), { timeout: 5000 });
     const opener = page.el.querySelector<HTMLButtonElement>('[data-testid="work-graph-open"]')!;
-    expect(opener.getAttribute("aria-label")).toBe("Relation graph");
+    expect.soft(opener.getAttribute("aria-label"), "opener.getAttribute(\"aria-label\")").toBe("Relation graph");
     opener.focus();
     opener.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-dialog"]')).not.toBeNull());
     await settle();
     const dialog = () => document.querySelector<HTMLElement>('[data-testid="work-graph-dialog"]');
-    expect(dialog()!.getAttribute("role")).toBe("dialog");
-    expect(dialog()!.getAttribute("aria-modal")).toBe("true");
-    expect(dialog()!.className).toContain("1600px");
-    expect(dialog()!.querySelector('[data-testid="work-graph-title"]')!.textContent).toBe("Relation graph");
-    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    expect.soft(dialog()!.getAttribute("role"), "dialog()!.getAttribute(\"role\")").toBe("dialog");
+    expect.soft(dialog()!.getAttribute("aria-modal"), "dialog()!.getAttribute(\"aria-modal\")").toBe("true");
+    expect.soft(dialog()!.className, "dialog()!.className").toContain("1600px");
+    expect.soft(dialog()!.querySelector('[data-testid="work-graph-title"]')!.textContent, "dialog()!.querySelector('[data-testid=\"work-graph-title\"]')!.textContent").toBe("Relation graph");
+    expect.soft(dialog()!.contains(document.activeElement), "dialog()!.contains(document.activeElement)").toBe(true);
     const nodes = () => [...document.querySelectorAll<HTMLElement>('[data-testid="work-graph-node"]')];
-    expect(nodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:loose/01"]);
+    expect.soft(nodes().map((n) => n.dataset.nodeKey), "nodes().map((n) => n.dataset.nodeKey)").toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:loose/01"]);
     const edges = () => [...document.querySelectorAll<HTMLElement>('[data-testid="work-graph-edge"]')];
-    expect(edges().filter((e) => e.dataset.edgeKind === "parent").map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual([
+    expect.soft(edges().filter((e) => e.dataset.edgeKind === "parent").map((e) => `${e.dataset.from}->${e.dataset.to}`), "edges().filter((e) => e.dataset.edgeKind === \"parent\").map((e) => `${e.dataset.from}->${e.dataset.").toEqual([
       "scratch:login->ticket:login/01",
       "scratch:login->ticket:login/02",
     ]);
-    expect(edges().filter((e) => e.dataset.edgeKind === "blocker").map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["ticket:login/02->ticket:login/01"]);
+    expect.soft(edges().filter((e) => e.dataset.edgeKind === "blocker").map((e) => `${e.dataset.from}->${e.dataset.to}`), "edges().filter((e) => e.dataset.edgeKind === \"blocker\").map((e) => `${e.dataset.from}->${e.dataset").toEqual(["ticket:login/02->ticket:login/01"]);
 
     // Shared Open | Closed | All filter from the modal re-requests and updates the page list too.
     document.querySelector<HTMLElement>('[data-testid="work-graph-filter-closed"]')!.click();
     await vi.waitFor(() => expect(workCalls().some((m) => m.filter === "closed")).toBe(true));
     await vi.waitFor(() => expect(page.el.querySelector('[data-testid="work-filter-closed"]')!.getAttribute("aria-pressed")).toBe("true"));
     await vi.waitFor(() => expect(document.querySelector('[data-testid="work-graph-node"][data-node-key="github:9"]')).not.toBeNull());
-    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
 
     // Clicking a node closes the graph and opens the existing detail dialog; closing it returns focus to the graph button.
     document.querySelector<HTMLElement>('[data-testid="work-graph-node"][data-node-key="github:9"]')!.click();
     await vi.waitFor(() => expect(dialog()).toBeNull());
     await vi.waitFor(() => expect(document.querySelector('[data-testid="work-detail-dialog"]')).not.toBeNull());
     await vi.waitFor(() => expect(document.querySelector('[data-testid="spec-preview"]')).not.toBeNull());
-    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    expect.soft(document.querySelectorAll('[aria-modal="true"]'), "document.querySelectorAll('[aria-modal=\"true\"]')").toHaveLength(1);
     document.querySelector<HTMLElement>('[data-testid="work-dialog-close"]')!.click();
     await vi.waitFor(() => expect(document.querySelector('[data-testid="work-detail-dialog"]')).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(opener));
@@ -589,11 +589,11 @@ describe("Work pane", () => {
     page.el.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
     await settle();
     const sheet = () => page.el.querySelector<HTMLElement>('[data-testid="pane-sheet"]')!;
-    expect([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toContain("work");
+    expect.soft([...sheet().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab), "[...sheet().querySelectorAll<HTMLElement>('[role=\"tablist\"] [role=\"tab\"]')].map((t) => t.dataset").toContain("work");
     sheet().querySelector<HTMLElement>('[data-testid="pane-work"]')!.click();
     await vi.waitFor(() => expect(sheet().querySelector('[data-testid="work-panel"]')).not.toBeNull(), { timeout: 5000 });
-    expect(sheet().querySelector('[data-testid="work-refresh"]')).not.toBeNull();
-    expect(workCalls()).toHaveLength(1);
+    expect.soft(sheet().querySelector('[data-testid="work-refresh"]'), "sheet().querySelector('[data-testid=\"work-refresh\"]')").not.toBeNull();
+    expect.soft(workCalls(), "workCalls()").toHaveLength(1);
   });
 });
 
@@ -797,14 +797,44 @@ describe("narrow Pane sheet", () => {
     page.el.querySelector<HTMLElement>('[data-cwd="/p/demo"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
-    expect(item, "group-menu-databases").not.toBeNull();
+    expect.soft(item, "group-menu-databases").not.toBeNull();
     item.click();
     await settle();
-    expect(q('[data-testid="pane-sheet"]'), "Pane sheet opened").not.toBeNull();
-    expect(q('[data-testid="pane-databases"]')?.getAttribute("aria-selected"), "Project Databases selected").toBe("true");
+    expect.soft(q('[data-testid="pane-sheet"]'), "Pane sheet opened").not.toBeNull();
+    expect.soft(q('[data-testid="pane-databases"]')?.getAttribute("aria-selected"), "Project Databases selected").toBe("true");
     await vi.waitFor(() => expect(q('[data-testid="project-databases-source"]')?.textContent).toContain("127.0.0.1:5432"), { timeout: 3000 });
-    expect(q('[data-testid="pane-sheet"]')!.contains(q('[data-testid="project-databases"]')), "pane rendered inside the sheet").toBe(true);
-    expect(q('[data-testid="project-databases"]')!.textContent).not.toContain("127.0.0.1:5433");
+    expect.soft(q('[data-testid="pane-sheet"]')!.contains(q('[data-testid="project-databases"]')), "pane rendered inside the sheet").toBe(true);
+    expect.soft(q('[data-testid="project-databases"]')!.textContent, "q('[data-testid=\"project-databases\"]')!.textContent").not.toContain("127.0.0.1:5433");
+  });
+
+  it("narrow: Project menu Databases for a project without a session opens the sheet on Project Databases without a desktop draft panel target", async () => {
+    page.unmount();
+    screen.width = 390;
+    replies["session.list"] = { sessions: [], projects: ["/p/other"] };
+    replies["databases.list"] = dbList;
+    await mount({ hash: "#" });
+    const before = sent.length;
+    page.el.querySelector<HTMLElement>('[data-testid="open-drawer"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(page.el.querySelector('[data-cwd="/p/other"] h3')).not.toBeNull(), { timeout: 3000 });
+    page.el.querySelector<HTMLElement>('[data-cwd="/p/other"] h3')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await settle();
+    const menuItem = [...document.querySelectorAll<HTMLElement>('[data-testid="group-menu-databases"]')].at(-1)!;
+    expect.soft(menuItem, "group-menu-databases").not.toBeNull();
+    menuItem.click();
+    await settle();
+    expect.soft(q('[data-testid="pane-sheet"]'), "Pane sheet opened").not.toBeNull();
+    expect.soft(q('[data-testid="pane-databases"]')?.getAttribute("aria-selected"), "Project Databases selected").toBe("true");
+    await vi.waitFor(() => expect(q('[data-testid="project-databases-source"]')?.textContent).toContain("127.0.0.1:5433"), { timeout: 3000 });
+    expect.soft(q('[data-testid="project-databases"]')!.textContent, "only the draft Project's sources").not.toContain("127.0.0.1:5432");
+    // The draft target is scoped to the Pane sheet's Project Databases pane: no desktop panel data is fetched for it.
+    const draftRequests = sent.slice(before).filter((m) => {
+      const inDraft = m.cwd === "/p/other" || (typeof m.path === "string" && m.path.startsWith("/p/other"));
+      return inDraft && ["git.repos", "fs.list", "work.list", "terminal.list"].includes(m.type);
+    });
+    expect.soft(draftRequests.map((m) => m.type), "no other pane data requested for the draft Project").toEqual([]);
+    expect.soft(page.el.querySelector('[data-testid="side-panel"]'), "no desktop side panel draft target").toBeNull();
+    expect.soft(page.el.querySelector('[data-testid="bottom-panel"]'), "no desktop bottom panel on narrow").toBeNull();
   });
 
   it("resizing between desktop and narrow keeps the session, selected pane and panel open state coherent without an orphan sheet", async () => {

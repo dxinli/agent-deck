@@ -22,11 +22,17 @@ import { clearSearchCache as clearSearch, searchFiles } from "./search.ts";
 import { dropShares } from "./git-share.ts";
 import { invalidateWorkCachePath } from "./work-cache.ts";
 
-/** A file of the work tree changed: the search cache is outdated and a running git read (status, diff, ...) must not serve a request that arrives after the change. */
-const clearSearchCache = (path?: string) => {
+/** A file of the work tree changed: the search cache, shared git reads and the Work list cache may be outdated. */
+const invalidateFileCaches = (path?: string) => {
   clearSearch();
   dropShares();
   if (path) invalidateWorkCachePath(path);
+};
+
+/** Drops Work cache entries affected by each listed file path (used after a replace/undo write). */
+const invalidateWorkPaths = (files: unknown) => {
+  if (!Array.isArray(files)) return;
+  for (const f of files as { path?: unknown }[]) if (typeof f?.path === "string") invalidateWorkCachePath(f.path);
 };
 import { MAX_FILE_BYTES, decodeText } from "./text-file.ts";
 
@@ -134,7 +140,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       // Closed first: NTFS may set the write time when the handle closes, and the editor keeps this value as its next baseMtime.
       closeSync(fd);
       fd = undefined;
-      clearSearchCache(file);
+      invalidateFileCaches(file);
       return r.reply({ mtime: statSync(file).mtimeMs });
     } catch (err) {
       return fsFail(r, err, path);
@@ -224,12 +230,12 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
       writingReplace = true;
     }
     const ctl = dry ? (replacing = new AbortController()) : undefined;
-    const o = { allowed, snapshot: (f: string, why: "replace" | "restore") => localHistory.before(f, why), undo: replaceUndo, afterWrite: clearSearchCache };
+    const o = { allowed, snapshot: (f: string, why: "replace" | "restore") => localHistory.before(f, why), undo: replaceUndo, afterWrite: invalidateFileCaches };
     try {
       const r = isUndo ? await undoReplace(cwd, msg.id, msg.unsaved ?? [], o) : await replaceInFiles(cwd, { query: msg.query, regex: !!msg.regex, replace: msg.replace, dryRun: dry, files: msg.files }, { ...o, signal: ctl?.signal });
       // Counts only: the query and the replacement may hold a secret.
       console.log(`${msg.type}${dry ? " (dry run)" : ""}: ${r.files.length} files listed, ${r.changedFiles} changed, ${r.changedLines} lines`);
-      if (!dry && msg.type === "fs.replace" && Array.isArray(msg.files)) for (const f of msg.files as { path?: unknown }[]) if (typeof f?.path === "string") invalidateWorkCachePath(f.path);
+      if (!dry && msg.type === "fs.replace") invalidateWorkPaths(msg.files);
       return res.reply(r);
     } catch (e) {
       return res.fail(e instanceof ReplaceError ? e.code : "fs_error", (e as Error).message);
@@ -395,20 +401,20 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
 
   const create = async (msg: Msg<"fs.create">, res: Respond) => {
     const r = createEntry(fsOps, msg.path, msg.dir === true);
-    if (!("code" in r)) clearSearchCache(msg.path);
+    if (!("code" in r)) invalidateFileCaches(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const rename = async (msg: Msg<"fs.rename">, res: Respond) => {
     if (msg.dir !== undefined && typeof msg.dir !== "string") return res.fail("bad_request", "dir must be a string");
     const r = await renameEntry(fsOps, msg.path, msg.name, msg.dir, msg.replace === true, (f) => localHistory.before(f, "paste"));
-    if (!("code" in r)) clearSearchCache(msg.path);
+    if (!("code" in r)) invalidateFileCaches(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const remove = async (msg: Msg<"fs.delete">, res: Respond) => {
     const r = await deleteEntry(fsOps, msg.path, msg.dryRun === true);
-    if (!("code" in r)) clearSearchCache(msg.path);
+    if (!("code" in r)) invalidateFileCaches(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -419,7 +425,7 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
 
   const copy = async (msg: Msg<"fs.copy">, res: Respond) => {
     const r = await copyEntry(fsOps, msg.from, msg.to);
-    if (!("code" in r)) clearSearchCache(msg.to);
+    if (!("code" in r)) invalidateFileCaches(msg.to);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
@@ -433,13 +439,13 @@ export function createFilesArea(ctx: FilesAreaContext, conn: Connection): Area<F
     if (!Number.isSafeInteger(msg.offset) || msg.offset < 0 || typeof msg.data !== "string" || msg.data.length > Math.ceil(CHUNK_BYTES / 3) * 4 + 4) return res.fail("bad_request", "offset must be an integer, data a base64 string of at most CHUNK_BYTES");
     if (msg.mode !== undefined && !Number.isSafeInteger(msg.mode)) return res.fail("bad_request", "mode must be an integer");
     const r = await writeFileChunk(fsOps, msg.path, msg.offset, Buffer.from(msg.data, "base64"), msg.mode);
-    if (!("code" in r)) clearSearchCache(msg.path);
+    if (!("code" in r)) invalidateFileCaches(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 
   const duplicate = async (msg: Msg<"fs.duplicate">, res: Respond) => {
     const r = await duplicateFile(fsOps, msg.path);
-    if (!("code" in r)) clearSearchCache(msg.path);
+    if (!("code" in r)) invalidateFileCaches(msg.path);
     return "code" in r ? res.fail(r.code, r.message) : res.reply(r);
   };
 

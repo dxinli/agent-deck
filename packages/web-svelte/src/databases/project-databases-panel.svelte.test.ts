@@ -93,48 +93,48 @@ describe("Project Databases pane", () => {
     replies["databases.list"] = listOf([otherSource, source()]);
     await mount();
     await vi.waitFor(() => expect(q("project-databases-source")).not.toBeNull());
-    expect(all("project-databases-source").map((row) => row.dataset.sourceKey)).toEqual([source().key]);
+    expect.soft(all("project-databases-source").map((row) => row.dataset.sourceKey), "all(\"project-databases-source\").map((row) => row.dataset.sourceKey)").toEqual([source().key]);
     const text = q("project-databases")!.textContent!;
-    expect(text).toContain("PostgreSQL");
-    expect(text).toContain("127.0.0.1:5432");
-    expect(text).not.toContain("127.0.0.1:6379");
-    expect(text).not.toContain("Redis");
-    expect(q("project-databases-project-name")!.textContent).toBe("shop");
-    expect(q("project-databases-project")!.dataset.projectCwd).toBe("/p/shop");
+    expect.soft(text, "text").toContain("PostgreSQL");
+    expect.soft(text, "text").toContain("127.0.0.1:5432");
+    expect.soft(text, "text").not.toContain("127.0.0.1:6379");
+    expect.soft(text, "text").not.toContain("Redis");
+    expect.soft(q("project-databases-project-name")!.textContent, "q(\"project-databases-project-name\")!.textContent").toBe("shop");
+    expect.soft(q("project-databases-project")!.dataset.projectCwd, "q(\"project-databases-project\")!.dataset.projectCwd").toBe("/p/shop");
   });
 
   it("scans once on first activation for a Project, does not rescan on hide/show or switching back, scans a new Project, and rescans only on its own Refresh", async () => {
     replies["databases.list"] = listOf([source(), otherSource]);
     const m = await mount();
     await vi.waitFor(() => expect(q("project-databases-source")).not.toBeNull());
-    expect(listCalls()).toBe(1);
+    expect.soft(listCalls(), "listCalls()").toBe(1);
 
     await m.render({ visible: false });
     await m.render({ visible: true });
     await wait(120);
-    expect(listCalls()).toBe(1);
+    expect.soft(listCalls(), "listCalls()").toBe(1);
 
     await m.render({ projectCwd: "/p/other" });
     await vi.waitFor(() => expect(q("project-databases-source")?.dataset.sourceKey).toBe(otherSource.key));
-    expect(listCalls()).toBe(2);
-    expect(q("project-databases")!.textContent).not.toContain("127.0.0.1:5432");
+    expect.soft(listCalls(), "listCalls()").toBe(2);
+    expect.soft(q("project-databases")!.textContent, "q(\"project-databases\")!.textContent").not.toContain("127.0.0.1:5432");
 
     // Switching back to a Project already scanned shows its kept results; only its own Refresh scans again.
     await m.render({ projectCwd: "/p/shop" });
     await vi.waitFor(() => expect(q("project-databases-source")?.dataset.sourceKey).toBe(source().key));
-    expect(listCalls()).toBe(2);
+    expect.soft(listCalls(), "listCalls()").toBe(2);
 
     await click(q("project-databases-refresh"));
     await vi.waitFor(() => expect(listCalls()).toBe(3));
     await wait(150);
-    expect(listCalls()).toBe(3);
+    expect.soft(listCalls(), "listCalls()").toBe(3);
   });
 
   it("does not scan without a current Project", async () => {
     replies["databases.list"] = listOf([source()]);
     await mount({ projectCwd: undefined });
     await wait(120);
-    expect(listCalls()).toBe(0);
+    expect.soft(listCalls(), "listCalls()").toBe(0);
   });
 
   it("shows the Project empty state with Refresh and no dead actions", async () => {
@@ -145,9 +145,9 @@ describe("Project Databases pane", () => {
     };
     await mount();
     await vi.waitFor(() => expect(q("project-databases-empty")).not.toBeNull());
-    expect(q("project-databases-empty")!.textContent).toContain("Refresh");
-    expect(q("project-databases")!.textContent).not.toMatch(/Open in DBX|Copy DSN|Forget/);
-    expect(calls).toBe(1);
+    expect.soft(q("project-databases-empty")!.textContent, "q(\"project-databases-empty\")!.textContent").toContain("Refresh");
+    expect.soft(q("project-databases")!.textContent, "q(\"project-databases\")!.textContent").not.toMatch(/Open in DBX|Copy DSN|Forget/);
+    expect.soft(calls, "calls").toBe(1);
     await click(q("project-databases-refresh"));
     await vi.waitFor(() => expect(calls).toBe(2));
   });
@@ -161,25 +161,25 @@ describe("Project Databases pane", () => {
     };
     await mount();
     await vi.waitFor(() => expect(q("project-databases-load-error")).not.toBeNull());
-    expect(q("project-databases-load-error")!.textContent).toContain("daemon unavailable");
-    expect(q("project-databases-load-error")!.textContent).toContain("Refresh");
+    expect.soft(q("project-databases-load-error")!.textContent, "q(\"project-databases-load-error\")!.textContent").toContain("daemon unavailable");
+    expect.soft(q("project-databases-load-error")!.textContent, "q(\"project-databases-load-error\")!.textContent").toContain("Refresh");
     await click(q("project-databases-refresh"));
     await vi.waitFor(() => expect(q("project-databases-source")).not.toBeNull());
-    expect(q("project-databases-load-error")).toBeNull();
-    expect(calls).toBe(2);
+    expect.soft(q("project-databases-load-error"), "q(\"project-databases-load-error\")").toBeNull();
+    expect.soft(calls, "calls").toBe(2);
   });
 
   it("shows scan error and unsupported states without rendering other data", async () => {
     replies["databases.list"] = { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "error", error: "cannot read compose files", sources: [] } };
     const m = await mount();
     await vi.waitFor(() => expect(q("project-databases-error")).not.toBeNull());
-    expect(q("project-databases-error")!.textContent).toContain("cannot read compose files");
-    expect(q("project-databases-error")!.textContent).toContain("Refresh");
+    expect.soft(q("project-databases-error")!.textContent, "q(\"project-databases-error\")!.textContent").toContain("cannot read compose files");
+    expect.soft(q("project-databases-error")!.textContent, "q(\"project-databases-error\")!.textContent").toContain("Refresh");
 
     replies["databases.list"] = { machine: { status: "ok", platform: "linux", sources: [] }, projects: { status: "unsupported", platform: "darwin", sources: [] } };
     await m.render({ projectCwd: "/p/other" });
     await vi.waitFor(() => expect(q("project-databases-unsupported")).not.toBeNull());
-    expect(q("project-databases-unsupported")!.textContent).toContain("macOS");
+    expect.soft(q("project-databases-unsupported")!.textContent, "q(\"project-databases-unsupported\")!.textContent").toContain("macOS");
   });
 
   it("shows source statuses, disables blocked actions with reasons, and preserves Tailscale-off behavior", async () => {
@@ -193,19 +193,19 @@ describe("Project Databases pane", () => {
     );
     await mount();
     await vi.waitFor(() => expect(all("project-databases-source").length).toBe(3));
-    expect(q("project-databases-tailscale-off")!.textContent).toContain("--tailscale");
+    expect.soft(q("project-databases-tailscale-off")!.textContent, "q(\"project-databases-tailscale-off\")!.textContent").toContain("--tailscale");
     const statuses = all("project-databases-source-status").map((el) => el.textContent);
-    expect(statuses).toEqual(["Unreachable", "Unsupported", "Missing credentials"]);
+    expect.soft(statuses, "statuses").toEqual(["Unreachable", "Unsupported", "Missing credentials"]);
     const rows = new Map(all("project-databases-source").map((row) => [row.dataset.sourceKey!, row]));
     const unreachable = rows.get("project:/p/shop:compose.yaml:pg")!;
     const kafka = rows.get("project:/p/shop:compose.yaml:kafka")!;
-    expect(unreachable.querySelector('[data-testid="project-databases-open-in-dbx"]')).toBeNull();
-    expect(unreachable.querySelector<HTMLButtonElement>('[data-testid="project-databases-copy-dsn"]')!.disabled).toBe(true);
-    expect(unreachable.querySelector('[data-testid="project-databases-copy-reason"]')!.textContent).toContain("not reachable");
-    expect(kafka.querySelector('[data-testid="project-databases-open-in-dbx"]')).toBeNull();
-    expect(kafka.querySelector<HTMLButtonElement>('[data-testid="project-databases-copy-dsn"]')!.disabled).toBe(true);
-    expect(kafka.querySelector('[data-testid="project-databases-copy-reason"]')!.textContent).toContain("not supported");
-    expect(all("project-databases-forget")).toHaveLength(0);
+    expect.soft(unreachable.querySelector('[data-testid="project-databases-open-in-dbx"]'), "unreachable.querySelector('[data-testid=\"project-databases-open-in-dbx\"]')").toBeNull();
+    expect.soft(unreachable.querySelector<HTMLButtonElement>('[data-testid="project-databases-copy-dsn"]')!.disabled, "unreachable.querySelector<HTMLButtonElement>('[data-testid=\"project-databases-copy-dsn\"]')!.disabl").toBe(true);
+    expect.soft(unreachable.querySelector('[data-testid="project-databases-copy-reason"]')!.textContent, "unreachable.querySelector('[data-testid=\"project-databases-copy-reason\"]')!.textContent").toContain("not reachable");
+    expect.soft(kafka.querySelector('[data-testid="project-databases-open-in-dbx"]'), "kafka.querySelector('[data-testid=\"project-databases-open-in-dbx\"]')").toBeNull();
+    expect.soft(kafka.querySelector<HTMLButtonElement>('[data-testid="project-databases-copy-dsn"]')!.disabled, "kafka.querySelector<HTMLButtonElement>('[data-testid=\"project-databases-copy-dsn\"]')!.disabled").toBe(true);
+    expect.soft(kafka.querySelector('[data-testid="project-databases-copy-reason"]')!.textContent, "kafka.querySelector('[data-testid=\"project-databases-copy-reason\"]')!.textContent").toContain("not supported");
+    expect.soft(all("project-databases-forget"), "all(\"project-databases-forget\")").toHaveLength(0);
   });
 
   it("preserves Open in DBX and Copy DSN with password variants and Forget confirmation", async () => {
@@ -256,51 +256,51 @@ describe("Project Databases pane", () => {
 
     await mount();
     await vi.waitFor(() => expect(q("project-databases-copy-dsn")).not.toBeNull());
-    expect(q("project-databases-endpoint-status")?.textContent).toBe("Not allocated yet");
-    expect(q("project-databases-open-in-dbx-password")).not.toBeNull();
-    expect(q("project-databases-copy-dsn-password")).not.toBeNull();
+    expect.soft(q("project-databases-endpoint-status")?.textContent, "q(\"project-databases-endpoint-status\")?.textContent").toBe("Not allocated yet");
+    expect.soft(q("project-databases-open-in-dbx-password"), "q(\"project-databases-open-in-dbx-password\")").not.toBeNull();
+    expect.soft(q("project-databases-copy-dsn-password"), "q(\"project-databases-copy-dsn-password\")").not.toBeNull();
 
     // Copy DSN allocates once and does not include the password by default.
     await click(q("project-databases-copy-dsn"));
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice@hub.example.ts.net:15432/shop"));
     await vi.waitFor(() => expect(q("project-databases-endpoint-address")?.textContent).toBe("hub.example.ts.net:15432"));
     await vi.waitFor(() => expect(q("project-databases-copy-dsn-password")).not.toBeNull());
-    expect(q("project-databases-copy-notice")!.textContent).toContain("copied");
-    expect(sent.filter((m) => m.type === "databases.connection").every((m) => m.includePassword === undefined)).toBe(true);
+    expect.soft(q("project-databases-copy-notice")!.textContent, "q(\"project-databases-copy-notice\")!.textContent").toContain("copied");
+    expect.soft(sent.filter((m) => m.type === "databases.connection").every((m) => m.includePassword === undefined), "sent.filter((m) => m.type === \"databases.connection\").every((m) => m.includePassword === undefined").toBe(true);
 
     // Password variants fetch the password only on explicit action and never write it into the page.
     await click(q("project-databases-copy-dsn-password"));
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("postgresql://alice:s3cr%40t%3A%20pass%2F%2B%26@hub.example.ts.net:15432/shop"));
-    expect(sent.filter((m) => m.type === "databases.connection").at(-1)).toMatchObject({ includePassword: true });
-    expect(q("project-databases")!.textContent).not.toContain("s3cr");
+    expect.soft(sent.filter((m) => m.type === "databases.connection").at(-1), "sent.filter((m) => m.type === \"databases.connection\").at(-1)").toMatchObject({ includePassword: true });
+    expect.soft(q("project-databases")!.textContent, "q(\"project-databases\")!.textContent").not.toContain("s3cr");
 
     // Open in DBX without password, then with password.
     await vi.waitFor(() => expect(q("project-databases-open-in-dbx-password")).not.toBeNull());
     await click(q("project-databases-open-in-dbx"));
     await vi.waitFor(() => expect(navigated).toHaveLength(1));
-    expect(navigated[0]).toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=db");
-    expect(navigated[0]).not.toContain("password=");
+    expect.soft(navigated[0], "navigated[0]").toBe("dbx://connection/new?type=postgres&host=hub.example.ts.net&port=15432&user=alice&database=shop&name=db");
+    expect.soft(navigated[0], "navigated[0]").not.toContain("password=");
     await click(q("project-databases-open-in-dbx-password"));
     await vi.waitFor(() => expect(navigated).toHaveLength(2));
-    expect(navigated[1]).toContain("password=s3cr%40t%3A%20pass%2F%2B%26");
-    expect(q("project-databases")!.textContent).not.toContain("s3cr");
+    expect.soft(navigated[1], "navigated[1]").toContain("password=s3cr%40t%3A%20pass%2F%2B%26");
+    expect.soft(q("project-databases")!.textContent, "q(\"project-databases\")!.textContent").not.toContain("s3cr");
 
     // Forget asks for confirmation and retires the endpoint.
     await vi.waitFor(() => expect(q("project-databases-forget")).not.toBeNull());
     await click(q("project-databases-forget"));
     await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-forget-dialog"]')).not.toBeNull());
     const dialog = document.querySelector('[data-testid="project-databases-forget-dialog"]')!;
-    expect(dialog.textContent).toContain("db");
-    expect(dialog.textContent).toContain("15432");
+    expect.soft(dialog.textContent, "dialog.textContent").toContain("db");
+    expect.soft(dialog.textContent, "dialog.textContent").toContain("15432");
     await click(document.querySelector('[data-testid="project-databases-forget-cancel"]'));
     await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-forget-dialog"]')).toBeNull());
-    expect(forgets).toEqual([]);
+    expect.soft(forgets, "forgets").toEqual([]);
 
     await click(q("project-databases-forget"));
     await vi.waitFor(() => expect(document.querySelector('[data-testid="project-databases-forget-confirm"]')).not.toBeNull());
     await click(document.querySelector('[data-testid="project-databases-forget-confirm"]'));
     await vi.waitFor(() => expect(forgets).toHaveLength(1));
-    expect(forgets[0]).toMatchObject({ type: "databases.forget", sourceKey: withPassword.key });
+    expect.soft(forgets[0], "forgets[0]").toMatchObject({ type: "databases.forget", sourceKey: withPassword.key });
     await vi.waitFor(() => expect(q("project-databases-endpoint-address")).toBeNull());
   });
 });

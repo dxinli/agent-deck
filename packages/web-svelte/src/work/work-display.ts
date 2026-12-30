@@ -1,8 +1,10 @@
 // Shared display helpers of the Work pane: tracker status, ticket badges, parent keys and localized request failures.
-import type { SpecSummary, TicketSummary, TrackerState, WorkSpecSummary } from "@agent-deck/protocol";
+import type { TicketSummary, TrackerState } from "@agent-deck/protocol";
 import type { RequestError } from "@web/client.ts";
 import type { Key } from "@web/i18n.ts";
 import { t } from "@/lib/runes/i18n.svelte";
+
+export { workSpecKey } from "@web/work-keys.ts";
 
 /** Tracker status line shared by the Spec and Tickets panes. */
 export function trackerText(state: TrackerState): string {
@@ -13,9 +15,6 @@ export function trackerText(state: TrackerState): string {
   if (state.kind === "local") return t("app.work.tracker.local");
   return t("app.work.tracker.none");
 }
-
-/** The identity of a Spec in work lists and parent relations (`github:<id>` or `scratch:<slug>`). */
-export const workSpecKey = (spec: WorkSpecSummary | SpecSummary): string => (spec.source === "github" ? `github:${spec.id}` : `scratch:${spec.slug}`);
 
 /** One status badge for a Ticket row: Closed, Blocked, Claimed, Frontier, Open, else the raw status. */
 export function ticketBadge(ticket: TicketSummary): { key: string; label: string } {

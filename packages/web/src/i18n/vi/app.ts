@@ -744,6 +744,7 @@ export default {
   "app.work.graph.title": "Sơ đồ quan hệ",
   "app.work.graph.close": "Đóng",
   "app.work.graph.node.spec": "Đặc tả",
+  "app.work.graph.node.map": "Bản đồ",
   "app.work.graph.node.ticket": "Ticket",
   "app.work.graph.edge.parent": "{from} → {to} (cha – con)",
   "app.work.graph.edge.blocker": "{from} bị chặn bởi {to}",

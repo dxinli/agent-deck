@@ -3,9 +3,21 @@
 // Bounded (LRU) and invalidated on ticket writes, `.scratch` writes and observed file changes.
 import { lstatSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { workListKeyCwd } from "@agent-deck/protocol";
 
 export const WORK_CACHE_TTL_MS = 30_000;
 export const WORK_CACHE_MAX = 64;
+
+/** Bounded Map insert: re-inserts `key` and drops the oldest entries above `max`. */
+export function setLru<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value as K | undefined;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 type Entry = {
   value: unknown;
@@ -37,18 +49,12 @@ export class WorkCache {
   }
 
   set<T>(key: string, value: T, now: number, meta: { sig?: string; cwd?: string; filter?: string } = {}) {
-    this.entries.delete(key);
-    this.entries.set(key, { value, at: now, sig: meta.sig ?? "", cwd: meta.cwd ?? "", filter: meta.filter ?? "" });
-    while (this.entries.size > this.max) {
-      const oldest = this.entries.keys().next().value as string | undefined;
-      if (oldest === undefined) break;
-      this.entries.delete(oldest);
-    }
+    setLru(this.entries, key, { value, at: now, sig: meta.sig ?? "", cwd: meta.cwd ?? "", filter: meta.filter ?? "" }, this.max);
   }
 
   /** Drops every entry of one Project (all filters). */
   invalidateCwd(cwd: string) {
-    for (const [k, e] of this.entries) if (e.cwd === cwd || k.startsWith(cwd + "\0")) this.entries.delete(k);
+    for (const [k, e] of this.entries) if (e.cwd === cwd || workListKeyCwd(k) === cwd) this.entries.delete(k);
   }
 
   /** Drops entries whose Project contains `path` when the path can affect a work list. */

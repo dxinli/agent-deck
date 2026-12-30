@@ -1,6 +1,7 @@
 // Pure layout of the Work relation graph: Spec parents and Ticket children laid out deterministically, with
 // Spec→Ticket parent edges and Ticket→Ticket blocker dependency arrows. Shared by the Work pane and unit tests.
 import type { WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
+import { workSpecKey } from "./work-keys.ts";
 
 export type WorkGraphStatus = "open" | "claimed" | "blocked" | "closed";
 
@@ -14,6 +15,8 @@ export type WorkGraphNode = {
   source: "scratch" | "github";
   /** Tickets: open, unblocked and unclaimed. */
   frontier?: boolean;
+  /** Spec nodes: a GitHub wayfinder map parent group (not a Spec for `spec.list`/`spec.read`). */
+  map?: true;
   /** Tickets: the explicit parent Spec key, when any. */
   parentKey?: string;
   x: number;
@@ -55,9 +58,8 @@ const GROUP_GAP = 28;
 const MIN_W = 480;
 const MIN_H = 240;
 
-/** The identity of a Spec in work lists and parent relations (`github:<id>` or `scratch:<slug>`). */
-export const specNodeKey = (spec: Pick<WorkSpecSummary, "source"> & { id?: string; slug?: string }): string =>
-  spec.source === "github" ? `github:${spec.id}` : `scratch:${spec.slug}`;
+/** The identity of a Spec in work lists and parent relations; shared with the Work pane and dialogs. */
+export const specNodeKey = workSpecKey;
 
 export const ticketNodeKey = (id: string): string => `ticket:${id}`;
 
@@ -77,6 +79,7 @@ function specNode(spec: WorkSpecSummary, y: number): WorkGraphNode {
     title: spec.title,
     status: spec.status,
     source: spec.source,
+    ...(spec.source === "github" && spec.map ? { map: true as const } : {}),
     x: PAD,
     y,
     width: NODE_W,

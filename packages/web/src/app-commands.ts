@@ -49,7 +49,7 @@ export type CommandContext = {
   toggleSidePanel: () => void;
   toggleFileTree: () => void;
   toggleTerminal: () => void;
-  /** Shows the fixed-panel pane (files, git, work); where it already shows, focus goes back to the prompt. */
+  /** Shows the fixed-panel pane (files, git, work); git resets to Current changes even when already visible; where it already shows, focus goes back to the prompt. */
   showPane: (pane: "files" | "git" | "work") => void;
   /** Reveals the Git pane's Current changes commit box and focuses its message (`push`: opens the push dialog of HEAD's branch there). */
   commitBox: (what: "commit" | "push") => void;

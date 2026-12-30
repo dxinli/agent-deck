@@ -231,6 +231,13 @@ export function createCmds(app: App): CmdsSlice {
       },
       toggleTerminal: () => term.toggleTerminal(),
       showPane: (p) => {
+        // Git always lands on Current changes, even when the pane is already visible on a selected commit.
+        if (p === "git") {
+          const visible = pn.inSight(p);
+          pn.showGitChanges();
+          if (visible) ws.focusShownPrompt();
+          return;
+        }
         if (pn.inSight(p)) return ws.focusShownPrompt();
         pn.reveal(p);
       },
