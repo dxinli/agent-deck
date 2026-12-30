@@ -92,6 +92,7 @@ export const ROUTES: { readonly [T in ClientMessage["type"]]: Route } = {
   "tickets.read": PATH,
   "tickets.update": PATH,
   "artifact.list": PATH,
+  "work.list": PATH,
   "media.read": PATH,
   "preview.read": HUB,
   "fs.write": PATH,

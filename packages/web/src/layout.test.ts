@@ -1,23 +1,42 @@
 // @module-tag user-visible
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_LAYOUT, SIDE_PANES, BOTTOM_PANES, activePane, areaOf, withPanes, loadPaneTabs, parsePaneTabs, rememberPane, clearLegacyLayoutKeys, savePaneTabs, withPane } from "./layout.ts";
+import { DEFAULT_LAYOUT, PANE_IDS, SIDE_PANES, BOTTOM_PANES, activePane, areaOf, withPanes, loadPaneTabs, parsePaneTabs, rememberPane, clearLegacyLayoutKeys, savePaneTabs, withPane } from "./layout.ts";
+import { paneCommand } from "./app-layout.ts";
 
 afterEach(() => (vi.restoreAllMocks(), localStorage.clear()));
 
 it("the layout is fixed: side panel owns the session panes, bottom panel owns Shell Terminal and Project Databases", () => {
   expect(DEFAULT_LAYOUT).toEqual({
     areas: {
-      side: ["changes", "files", "graph", "plan", "tickets", "artifacts"],
+      side: ["files", "changes", "graph", "work"],
       bottom: ["terminal", "databases"],
     },
   });
-  expect(SIDE_PANES).toEqual(["changes", "files", "graph", "plan", "tickets", "artifacts"]);
+  expect(SIDE_PANES).toEqual(["files", "changes", "graph", "work"]);
   expect(BOTTOM_PANES).toEqual(["terminal", "databases"]);
+  expect(PANE_IDS).toEqual(["files", "changes", "graph", "work", "terminal", "databases"]);
   for (const p of SIDE_PANES) expect(areaOf(p)).toBe("side");
   expect(areaOf("terminal")).toBe("bottom");
   expect(areaOf("databases")).toBe("bottom");
   expect(areaOf("addon:example:stats")).toBe("side");
+});
+
+it("pane commands exist for the side panes; no old spec/tickets/artifacts pane command remains", () => {
+  expect(paneCommand("files")).toBe("pane.files");
+  expect(paneCommand("changes")).toBe("pane.changes");
+  expect(paneCommand("graph")).toBe("pane.graph");
+  expect(paneCommand("work")).toBe("pane.work");
+  expect(paneCommand("terminal")).toBeUndefined();
+  expect(paneCommand("databases")).toBeUndefined();
+  for (const gone of ["plan", "tickets", "artifacts"]) expect(paneCommand(gone as never)).toBeUndefined();
+});
+
+it("old spec/tickets/artifacts pane ids are ignored in stored pane tabs", () => {
+  expect(parsePaneTabs('{"side":"plan"}')).toEqual({});
+  expect(parsePaneTabs('{"side":"tickets"}')).toEqual({});
+  expect(parsePaneTabs('{"side":"artifacts"}')).toEqual({});
+  expect(parsePaneTabs('{"side":"work","narrow":"work"}')).toEqual({ side: "work", narrow: "work" });
 });
 
 it("withPanes appends enabled addon panes to the side panel only and never duplicates one", () => {

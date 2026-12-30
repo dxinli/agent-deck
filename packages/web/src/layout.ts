@@ -2,7 +2,7 @@
 // Addon pane views append to the Side panel. The last selected pane per panel is remembered per browser (GH-381).
 import { t } from "./i18n.ts";
 
-export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "databases" | "plan" | "tickets" | "artifacts";
+export type BuiltinPaneId = "files" | "changes" | "graph" | "work" | "terminal" | "databases";
 /** `addon:<addon name>:<view id>` (GH-516): a pane view an addon declares. */
 export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
@@ -10,35 +10,29 @@ export type DockArea = "side" | "bottom";
 export type Layout = { areas: Record<DockArea, PaneId[]> };
 
 /** All built-in panes, e.g. for pane hosts and the Pane sheet. */
-export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "databases", "plan", "tickets", "artifacts"];
+export const PANE_IDS: BuiltinPaneId[] = ["files", "changes", "graph", "work", "terminal", "databases"];
 /** The fixed Side panel panes, in tab order. */
-export const SIDE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
+export const SIDE_PANES: readonly BuiltinPaneId[] = ["files", "changes", "graph", "work"];
 /** The fixed Bottom panel panes. */
 export const BOTTOM_PANES: readonly BuiltinPaneId[] = ["terminal", "databases"];
 export const PANE_LABEL: Record<BuiltinPaneId, string> = {
-  get changes() {
-    return t("app.layout.pane.changes");
-  },
   get files() {
     return t("app.layout.pane.files");
   },
+  get changes() {
+    return t("app.layout.pane.changes");
+  },
   get graph() {
     return t("app.layout.pane.graph");
+  },
+  get work() {
+    return t("app.layout.pane.work");
   },
   get terminal() {
     return t("app.layout.pane.terminal");
   },
   get databases() {
     return t("app.layout.pane.databases");
-  },
-  get plan() {
-    return t("app.layout.pane.plan");
-  },
-  get tickets() {
-    return t("app.layout.pane.tickets");
-  },
-  get artifacts() {
-    return t("app.layout.pane.artifacts");
   },
 };
 export const isAddonPane = (p: string): p is AddonPaneId => /^addon:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p);

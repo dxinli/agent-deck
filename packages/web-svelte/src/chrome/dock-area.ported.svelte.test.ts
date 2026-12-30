@@ -52,11 +52,11 @@ it("GH-512 a narrow side header puts the last panes into the more menu; the acti
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 60 });
   Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 200 });
   try {
-    const { fns, render } = h("side", { panes: ["changes", "files", "graph", "plan", "artifacts"], active: "artifacts" });
+    const { fns, render } = h("side", { panes: ["changes", "files", "graph", "work"], active: "work" });
     await render();
-    expect([...el.querySelectorAll<HTMLElement>('[role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["changes", "artifacts"]);
+    expect([...el.querySelectorAll<HTMLElement>('[role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["changes", "work"]);
     doc("pane-overflow").click(); await settle();
-    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"][data-testid^="pane-"]')].map((i) => i.dataset.testid)).toEqual(["pane-files", "pane-graph", "pane-plan"]);
+    expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"][data-testid^="pane-"]')].map((i) => i.dataset.testid)).toEqual(["pane-files", "pane-graph"]);
     doc("pane-graph").click(); await settle();
     expect(fns.onSelect).toHaveBeenCalledWith("graph");
   } finally {
