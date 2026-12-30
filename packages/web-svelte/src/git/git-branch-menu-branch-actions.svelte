@@ -1,7 +1,8 @@
 <script lang="ts">
   // The actions of one branch `gitRef` (full name), the same in the commit list's chip menu and the branch popup's submenu.
-  // What can never work is absent (the current branch has no Checkout, Merge or Rebase); a temporary block is disabled with its reason.
+  // What can never work is absent (the current branch has no Checkout or Rebase; Merge opens the picker of other local branches); a temporary block is disabled with its reason.
   import { name as nameOf, note, type Kind } from "@web/git-branch-model.ts";
+  import { askPanel } from "@web/panel-ask.ts";
   import { cn } from "@web/lib/utils";
   import { t } from "@/lib/runes/i18n.svelte";
   import type { Client, MenuItem, MenuSep } from "./git-branch-menu.types";
@@ -19,10 +20,6 @@
   const here = $derived(info?.checkedOut === "here");
   const noteText = $derived(info ? note(info, t) : undefined);
   const ROW = "h-auto min-h-8 flex-col items-start justify-center py-1 max-md:min-h-11";
-  const openPr = (url: string) => {
-    host.close?.();
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
 </script>
 
 {#snippet row(kind: Kind, label: string, argv: string[] | undefined, why: string | undefined, id: string, danger = false)}
@@ -58,22 +55,22 @@
     {@render row("push", t("sidebar.git.push"), info.push, info.why?.push, "branch-push")}
     {@render row("force", t("sidebar.git.forcePushMenu"), info.forcePush, info.why?.forcePush, "branch-force-push", true)}
     {@render row("pull", t("sidebar.git.pull"), info.pull, info.why?.pull, "branch-pull")}
-    {#if info.pullRequest}
-      {@const pr = info.pullRequest}
+    {#if here}
+      <Sep />
       <Item
         class={cn(ROW)}
-        disabled={busy || !!pr.why || !pr.url}
-        onclick={() => pr.url && openPr(pr.url)}
-        title={pr.why}
-        data-testid="branch-pull-request"
+        disabled={busy}
+        onclick={() => {
+          host.close?.();
+          askPanel({ kind: "branch", action: "merge" });
+        }}
+        data-testid="branch-merge"
       >
         {#snippet children()}
-          <span>{t(pr.kind === "merge" ? "sidebar.git.createMergeRequest" : "sidebar.git.createPullRequest")}</span>
-          {#if pr.why}<span class="text-muted-foreground text-xs">{pr.why}</span>{/if}
+          <span>{t("sidebar.git.mergeMenu", { current: cur })}</span>
         {/snippet}
       </Item>
-    {/if}
-    {#if !here}
+    {:else}
       <Sep />
       {@render row("merge", t("sidebar.git.mergeMenu", { current: cur }), info.merge, info.why?.merge, "branch-merge")}
       {@render row("rebase", t("sidebar.git.rebaseMenu", { current: cur, branch: x }), info.rebase, info.why?.rebase, "branch-rebase")}

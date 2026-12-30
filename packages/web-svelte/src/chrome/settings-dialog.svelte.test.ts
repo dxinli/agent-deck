@@ -23,7 +23,7 @@ const SETTINGS = {
   codex: { account: "" },
   history: { enabled: true, exclude: [] },
   jira: { url: "", email: "", template: "{type}/{key}-{summary}", jql: "" },
-  git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" },
+  git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: [], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off" },
   launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true },
   labels: { projects: {}, sides: {} },
   projects: { overrides: {} },
@@ -148,6 +148,16 @@ describe("Settings dialog", () => {
     await vi.waitFor(() => expect(sets(calls)).toEqual([{ git: { commitMessageModel: "sonnet" } }, { git: { commitMessageInstruction: "Use Vietnamese." } }]));
   });
 
+  it("the commit message format select saves git.commitMessageFormat", async () => {
+    const { q, pick, calls } = await render();
+    pick("files");
+    expect(q("settings-git-commitMessageFormat")!.textContent).toContain("Off");
+    await openSelect(q("settings-git-commitMessageFormat")!);
+    await pickItem(q("settings-git-commitMessageFormat-conventional")!);
+    await vi.waitFor(() => expect(sets(calls).at(-1)).toEqual({ git: { commitMessageFormat: "conventional" } }));
+    expect(q("settings-git-commitMessageFormat")!.textContent).toContain("Conventional Commits");
+  });
+
   it("Enter in a field commits it and is default-prevented, so it cannot activate the Back button the focus falls to on a phone", async () => {
     const { q, pick } = await render();
     pick("files");
@@ -211,11 +221,12 @@ describe("Settings dialog", () => {
 
   it("marks each global row the shown Project overrides, with a button that opens its Project settings", async () => {
     const onProjectSettings = vi.fn();
-    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus" }, cli: "codex" } } } as never, onProjectSettings });
+    const { q, pick } = await render({ project: { cwd: "/p/app", name: "app" }, overrides: { local: { "/p/app": { history: { enabled: false }, commitMessage: { model: "opus", format: "conventional" }, cli: "codex" } } } as never, onProjectSettings });
     pick("files");
     expect(q("settings-history-enabled-overridden")?.textContent).toContain("Overridden in this project");
     expect(q("settings-history-enabled")!.getAttribute("aria-describedby")).toContain("settings-history-enabled-overridden-text");
     expect(q("settings-git-commitMessageModel-overridden")).not.toBeNull();
+    expect(q("settings-git-commitMessageFormat-overridden")).not.toBeNull();
     pick("sessions");
     expect(q("settings-sessions-defaultCli-overridden")).not.toBeNull();
     pick("files");

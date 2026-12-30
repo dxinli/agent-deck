@@ -2,9 +2,9 @@
 // A new setting = a field in `Settings`, `DEFAULTS` and `CHECKS`; the store, the wire messages and the dialog's patch need no change.
 import { isAbsolute } from "node:path";
 import { createJsonFile } from "./json-file.ts";
-import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, type ProjectOverrides, type Settings, type SettingsPatch } from "@agent-deck/protocol";
+import { parseEditorCommand, PROJECT_OVERRIDES_SIDES_MAX, APP_ICON_MAX, COMMIT_INSTRUCTION_MAX, AUTO_REPOSITORY_DETECTION, DEFAULT_BRANCH_TEMPLATE, jiraUrlProblem, LABEL_EMOJI_MAX, LABEL_ENTRIES_MAX, LABEL_ICON_MAX, LABEL_NAME_MAX, CLI_NAMES, isCliName, isCommitMessageFormat, type ProjectOverrides, type Settings, type SettingsPatch } from "@agent-deck/protocol";
 
-export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
+export const DEFAULTS: Settings = { notifications: { desktop: true }, power: { keepAwake: false }, performance: { monitor: true }, claude: { account: "" }, codex: { account: "" }, history: { enabled: true, exclude: ["**/node_modules/**", "**/.git/**"] }, jira: { url: "", email: "", template: DEFAULT_BRANCH_TEMPLATE, jql: "" }, git: { autoRepositoryDetection: true, repositoryScanIgnoredFolders: ["node_modules"], scanRepositories: [], ignoredRepositories: [], detectSubmodules: true, ignoreSubmodules: false, commitMessageInstruction: "", commitMessageInstructions: {}, commitMessageModel: "haiku", commitMessageFormat: "off" }, sessions: { defaultCli: "claude" }, launcher: { port: 4280, roots: [], tailscale: false, lan: false, updateCheck: true, osNotify: true, open: true }, labels: { projects: {}, sides: {} }, projects: { overrides: {} }, editor: { command: "", name: "" }, app: { icon: "", name: "" } };
 
 /**
  * `patch`: a stricter rule for a new value only; a stored value that fails it is kept (and refused at use), never emptied.
@@ -61,7 +61,7 @@ const overridesOk = (o: unknown): o is ProjectOverrides => {
   if (!isObj(o)) return false;
   const fields: Record<string, (v: unknown) => boolean> = { account: CHECKS.claude.account.valid, cli: CHECKS.sessions.defaultCli.valid };
   const groups: Record<string, Record<string, (v: unknown) => boolean>> = {
-    commitMessage: { model: overrideText(CHECKS.git.commitMessageModel) },
+    commitMessage: { model: overrideText(CHECKS.git.commitMessageModel), format: overrideText(CHECKS.git.commitMessageFormat) },
     history: { enabled: CHECKS.history.enabled.valid },
     jira: { url: overrideText({ ...CHECKS.jira.url, valid: CHECKS.jira.url.patch ?? CHECKS.jira.url.valid }), email: overrideText(CHECKS.jira.email), jql: overrideText(CHECKS.jira.jql), template: overrideText(CHECKS.jira.template) },
   };
@@ -100,7 +100,12 @@ function storedOverride(o: unknown): ProjectOverrides | undefined {
   const out: Record<string, unknown> = {};
   if (o.account !== undefined && CHECKS.claude.account.valid(o.account)) out.account = o.account;
   if (o.cli !== undefined && CHECKS.sessions.defaultCli.valid(o.cli)) out.cli = o.cli;
-  if (isObj(o.commitMessage) && o.commitMessage.model !== undefined && overrideText(CHECKS.git.commitMessageModel)(o.commitMessage.model)) out.commitMessage = { model: o.commitMessage.model };
+  if (isObj(o.commitMessage)) {
+    const cm: Record<string, unknown> = {};
+    if (o.commitMessage.model !== undefined && overrideText(CHECKS.git.commitMessageModel)(o.commitMessage.model)) cm.model = o.commitMessage.model;
+    if (o.commitMessage.format !== undefined && overrideText(CHECKS.git.commitMessageFormat)(o.commitMessage.format)) cm.format = o.commitMessage.format;
+    if (Object.keys(cm).length) out.commitMessage = cm;
+  }
   if (isObj(o.history) && typeof o.history.enabled === "boolean") out.history = { enabled: o.history.enabled };
   if (isObj(o.jira)) {
     const jira: Record<string, unknown> = {};
@@ -174,6 +179,7 @@ const CHECKS: { [S in keyof Settings]: { [K in keyof Settings[S]]: Check } } = {
     commitMessageInstruction: { valid: (v) => instruction(v, 0), label: "Commit message instruction", rule: `at most ${COMMIT_INSTRUCTION_MAX} characters` },
     commitMessageInstructions: instructions("Commit message instructions per project"),
     commitMessageModel: { valid: (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !/[\0-\x1f\x7f]/.test(v), label: "Commit message generator model", rule: "1 to 200 characters" },
+    commitMessageFormat: { valid: isCommitMessageFormat, label: "Commit message format", rule: "off or conventional" },
   },
   launcher: {
     port: intIn("Port", 1, 65535),

@@ -1,7 +1,7 @@
 // Project overrides of global settings (ADR 0026): the lookup the daemon's readers share.
 // Only `overrides.local` counts: it holds this daemon's own Projects (the Hub puts a Side's entries there when it syncs, `sideSettings`).
 import { basename, dirname } from "node:path";
-import { LOCAL_SIDE, isCliName, type CliName, type ProjectOverrides, type ProjectRef, type Settings } from "@agent-deck/protocol";
+import { LOCAL_SIDE, isCliName, isCommitMessageFormat, type CliName, type CommitMessageFormat, type ProjectOverrides, type ProjectRef, type Settings } from "@agent-deck/protocol";
 import { gitDirsOf } from "./git.ts";
 
 const own = (settings: Settings): Record<string, ProjectOverrides> => {
@@ -80,6 +80,13 @@ export function jiraOriginsInUse(settings: Settings): string[] {
 /** The commit message model of the Project at `cwd`: its override, else the global `git.commitMessageModel`, else `haiku`. */
 export function commitMessageModelFor(settings: Settings, cwd: string): string {
   return projectOverrides(settings, cwd).commitMessage?.model || settings.git.commitMessageModel || "haiku";
+}
+
+/** The commit message hook of the Project at `cwd`: its format override, else the global `git.commitMessageFormat`, else `off`. */
+export function commitMessageFormatFor(settings: Settings, cwd: string): CommitMessageFormat {
+  const own = projectOverrides(settings, cwd).commitMessage?.format;
+  if (isCommitMessageFormat(own)) return own;
+  return isCommitMessageFormat(settings.git.commitMessageFormat) ? settings.git.commitMessageFormat : "off";
 }
 
 /** The CLI for new Sessions in the Project at `cwd`: its `cli` override, else the global `sessions.defaultCli`, else `claude`. */

@@ -4,6 +4,7 @@
 import type { ContextUsage, Part, SessionState } from "./parts.ts";
 import type { HistSummary } from "./histogram.ts";
 import type { CliCapabilities, CliName } from "./cli.ts";
+import type { CommitMessageFormat } from "./commit-message.ts";
 
 /**
  * A Session row: a TUI Session owned by the daemon, or an external terminal conversation (`external`: a transcript with
@@ -489,8 +490,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   | { type: "git.branch"; cwd: string; ref: string; exact?: true }
   /** Push `ref` as `git.branch` showed it; `local`: the sha shown; `argv`: the git command shown in the dialog (the daemon runs it only when it computes the same, else `stale`); `lease`: force push with --force-with-lease=<remoteRef>:<lease>. Reply GitRemoteResult. */
   | { type: "git.push"; cwd: string; ref: string; local: string; argv: string[]; lease?: string; /** The remote-tracking hash the dialog showed (`trackingHash`), absent when none; a different one now is `stale`. */ tracking?: string; exact?: true }
-  /** Changes tab Commit: commits exactly `paths` (relative to the repository top, as `git.diff` names them; a rename: both sides) with their working-tree content; other index and work-tree entries stay; hooks run. `amend`: rewrites HEAD (no path: its message only). `push`: the reply also carries the push dialog data of HEAD's branch. Reply GitCommitFilesResult. */
-  | { type: "git.commitFiles"; cwd: string; paths: string[]; message: string; amend?: boolean; push?: boolean; exact?: true }
+  /** Changes tab Commit: commits exactly `paths` (relative to the repository top, as `git.diff` names them; a rename: both sides) with their working-tree content; other index and work-tree entries stay; hooks run. `amend`: rewrites HEAD (no path: its message only). `push`: the reply also carries the push dialog data of HEAD's branch. `project`: project cwd key of the Commit message format override (absent: `cwd`). When the effective format is `conventional`, the daemon validates `message` before committing (`bad_request` with the rule). Reply GitCommitFilesResult. */
+  | { type: "git.commitFiles"; cwd: string; paths: string[]; message: string; amend?: boolean; push?: boolean; project?: string; exact?: true }
   /** Changes tab Rollback, step 1 (GH-558): what a rollback of `paths` (as `git.commitFiles`) would do and the token it needs. Reply GitRollbackPreviewResult. */
   | { type: "git.rollbackPreview"; cwd: string; paths: string[]; exact?: true }
   /** Changes tab Rollback, step 2: `paths` back to HEAD in the work tree and the index; `token` from the preview (changed since: `stale`); `deleteAdded`: also delete added (new) files, else they stay untracked. Reply GitRollbackResult. */
@@ -1199,8 +1200,6 @@ export type GitBranchInfo = {
   headHash?: string;
   merge?: string[];
   rebase?: string[];
-  /** The PR entry: opens the host's create page (`url`) for this branch; `why` when unavailable; `kind` picks the label (merge request on GitLab). */
-  pullRequest?: { kind: "pull" | "merge"; url?: string; why?: string };
   why?: { push?: string; forcePush?: string; pull?: string; merge?: string; rebase?: string };
 };
 /** `branch` null outside a git work tree. */
@@ -1264,8 +1263,8 @@ export type ProjectOverrides = {
   cli?: CliName;
   /** `""` = Default, `"cli"` (Claude only), or an account id of the Project's CLI (Claude token account or Codex API key account). Hub-local: never sent to a Side. */
   account?: string;
-  /** Commit message generator of the Project; a field not set inherits `git.commitMessageModel`. */
-  commitMessage?: { model?: string };
+  /** Commit message generator and hook of the Project; a field not set inherits the global `git.commitMessage*` setting. */
+  commitMessage?: { model?: string; format?: CommitMessageFormat };
   history?: { enabled?: boolean };
   jira?: { url?: string; email?: string; jql?: string; template?: string };
 };
@@ -1303,6 +1302,8 @@ export type Settings = {
     commitMessageInstructions: Record<string, string>;
     /** Claude alias or id for Generate (one-shot `claude -p`). 1..200 chars. Default `haiku`. */
     commitMessageModel: string;
+    /** Commit message hook of the Changes tab: `off` accepts any non-empty message; `conventional` enforces Conventional Commits (merge commits skipped) and adds the rule to the generator prompt. */
+    commitMessageFormat: CommitMessageFormat;
   };
   /** Custom names and icons (GH-515), shared by every browser. Key: project cwd, or side id (`local`, `wsl:<distro>`, `docker:<name>`). A patch replaces the whole map. */
   labels: { projects: Record<string, Label>; sides: Record<string, Label> };

@@ -13,6 +13,7 @@ describe("settings store", () => {
     expect(d).toEqual(DEFAULTS);
     expect(d.git.commitMessageModel).toBe("haiku");
     expect(d.git.commitMessageInstruction).toBe("");
+    expect(d.git.commitMessageFormat).toBe("off");
     expect(d.notifications.desktop).toBe(true);
     expect(d.performance.monitor).toBe(true);
     expect("orchestration" in d).toBe(false);
@@ -101,6 +102,8 @@ describe("settings store", () => {
     expect(checkPatch({ nope: { x: 1 } })).toMatch(/unknown setting/);
     expect(checkPatch({ notifications: { desktop: "x" } })).toMatch(/must be/);
     expect(checkPatch({ git: { commitMessageModel: "" } })).toMatch(/Commit message generator model/);
+    expect(checkPatch({ git: { commitMessageFormat: "conventional" } })).toBeUndefined();
+    expect(checkPatch({ git: { commitMessageFormat: "bad" } })).toMatch(/Commit message format/);
     expect(checkPatch({ launcher: { port: 0 } })).toMatch(/Port/);
     expect(checkPatch({ nope: { x: 1 } })).toBeTruthy();
     expect(checkPatch(JSON.parse('{"__proto__":{"x":1}}'))).toBe("unknown setting __proto__");
@@ -129,7 +132,8 @@ describe("settings store", () => {
 
   it("Project overrides accept only TUI-only fields and drop old SDK fields", () => {
     expect(checkPatch({ projects: { overrides: { local: { "/p": { account: "cli" } } } } })).toBeUndefined();
-    expect(checkPatch({ projects: { overrides: { local: { "/p": { commitMessage: { model: "opus" } } } } } })).toBeUndefined();
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { commitMessage: { model: "opus", format: "conventional" } } } } } })).toBeUndefined();
+    expect(checkPatch({ projects: { overrides: { local: { "/p": { commitMessage: { format: "bad" } } } } } })).toMatch(/Project overrides|valid/);
     expect(checkPatch({ projects: { overrides: { local: { "/p": { mode: "plan" } } } } })).toMatch(/unknown|valid/);
     expect(checkPatch({ projects: { overrides: { local: { "/p": { engine: "opencode" } } } } })).toMatch(/unknown|valid/);
     expect(checkPatch({ projects: { overrides: { local: { "/p": { inlineTask: { model: "haiku" } } } } } })).toMatch(/unknown|valid/);

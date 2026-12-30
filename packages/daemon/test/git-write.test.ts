@@ -36,6 +36,18 @@ const hook = (dir: string, name: string, body: string) => {
 const names = (dir: string, ...a: string[]) => run(dir, ...a).split("\n").filter(Boolean);
 
 describe("gitCommitFiles", () => {
+  it("validates Conventional Commits when a format is set, before touching the repo, and accepts merge messages", async () => {
+    const { dir, inside } = repo();
+    put(dir, "a.txt", "a1\n");
+    await expect(gitCommitFiles(dir, { paths: ["a.txt"], message: "bad msg", format: "conventional", allowed: inside })).rejects.toMatchObject({ code: "bad_request", message: expect.stringContaining("Conventional Commits") });
+    expect(run(dir, "log", "-1", "--format=%s")).toBe("init");
+    await gitCommitFiles(dir, { paths: ["a.txt"], message: "fix(ui): 修改", format: "conventional", allowed: inside });
+    expect(run(dir, "log", "-1", "--format=%s")).toBe("fix(ui): 修改");
+    put(dir, "b.txt", "b1\n");
+    await gitCommitFiles(dir, { paths: ["b.txt"], message: "Merge branch 'x'", format: "conventional", allowed: inside });
+    expect(run(dir, "log", "-1", "--format=%s")).toBe("Merge branch 'x'");
+  });
+
   it("commits only the checked paths; unchecked unstaged and staged entries stay; no temp index is left", async () => {
     const { dir, inside } = repo();
     put(dir, "a.txt", "a1\n");

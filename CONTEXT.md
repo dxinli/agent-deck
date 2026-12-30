@@ -183,9 +183,6 @@ _Avoid_: autostash
 **Branch switcher**:
 顶部/侧边的分支选择器：切分支、建分支、fetch、pull、push、merge、rebase、stash。
 
-**Pull request entry**:
-Changes/Git 面板里跳到 GitHub 上某个 PR 页面的入口。
-
 **Jira ticket**:
 项目管理里关联的一个 Jira 条目（设置里配 Jira 后出现）。
 

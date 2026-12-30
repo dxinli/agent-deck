@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProjectOverrides } from "@agent-deck/protocol";
-import { commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
+import { commitMessageFormatFor, commitMessageModelFor, defaultCliFor, historySettings, jiraOriginsInUse, jiraSettings, projectOverrides, projectOverridesOfFile } from "../src/project-overrides.ts";
 import { createLocalHistory } from "../src/local-history.ts";
 import { parseSettings } from "../src/settings.ts";
 
@@ -99,6 +99,19 @@ describe("readers", () => {
     const wt = join(tmp(), "wt");
     git(main, "worktree", "add", "-q", "-b", "x", wt);
     expect(commitMessageModelFor(parseSettings({ projects: { overrides: { local: { [main]: { commitMessage: { model: "opus" } } } } } }), wt)).toBe("opus");
+  });
+
+  it("commit message format: the Project override replaces the global one, a Worktree uses its main checkout, default is off", () => {
+    const s = parseSettings({ git: { commitMessageFormat: "conventional" }, projects: { overrides: { local: { "/a": { commitMessage: { format: "off" } }, "/b": {} } } } });
+    expect(commitMessageFormatFor(s, "/a")).toBe("off");
+    expect(commitMessageFormatFor(s, "/b")).toBe("conventional");
+    expect(commitMessageFormatFor(s, "/c")).toBe("conventional");
+    const main = tmp();
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    const wt = join(tmp(), "wt");
+    git(main, "worktree", "add", "-q", "-b", "x", wt);
+    expect(commitMessageFormatFor(parseSettings({ projects: { overrides: { local: { [main]: { commitMessage: { format: "conventional" } } } } } }), wt)).toBe("conventional");
   });
 
   it("local history: the Project override of enabled decides per file, both ways; exclude stays global", () => {
