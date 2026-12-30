@@ -40,12 +40,8 @@ export type CommandContext = {
   quickOpen: () => void;
   /** Asks for an absolute path and opens it in the Filesystem Tool view (GH-1112). */
   openPath: () => void;
-  /** Opens the whole-machine Filesystem page of the Side whose machine pages apply (ADR 0015); absent while that Side is not ready. */
-  openFilesystem?: () => void;
-  /** Opens the HOME Terminal page of that Side (ADR 0015); absent while it is not ready. */
-  openHomeTerminal?: () => void;
-  /** Opens or focuses the browser's single Databases page (ADR-0036). */
-  openDatabases?: () => void;
+  /** Opens the unified Tool view (`/tools`; ADR-0042). Always available. */
+  openTools: () => void;
   /** Opens Find in files (Ctrl+Shift+F), prefilled from the selection. */
   findInFiles: () => void;
   replaceInFiles: () => void;
@@ -126,9 +122,7 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.cleanUp && cmd("cleanup.open", t("app.cmd.cleanupOpen"), c.cleanUp),
     c.canQuickOpen && cmd("file.open", t("app.cmd.fileOpen"), c.quickOpen),
     cmd("file.openPath", t("app.cmd.fileOpenPath"), c.openPath),
-    c.openFilesystem && cmd("filesystem.open", t("app.cmd.openFilesystem"), c.openFilesystem),
-    c.openHomeTerminal && cmd("homeTerminal.open", t("app.cmd.openHomeTerminal"), c.openHomeTerminal),
-    c.openDatabases && cmd("databases.open", t("app.cmd.openDatabases"), c.openDatabases),
+    cmd("tools.open", t("app.cmd.openTools"), c.openTools),
     c.canQuickOpen && cmd("find.files", t("app.cmd.findFiles"), c.findInFiles),
     c.canQuickOpen && cmd("replace.files", t("app.cmd.replaceFiles"), c.replaceInFiles),
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),

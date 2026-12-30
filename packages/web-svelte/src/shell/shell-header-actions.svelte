@@ -1,14 +1,12 @@
 <script lang="ts">
   // The `headerActions` snippet (App.tsx 4189-4211): the theme toggle and the side panel toggle (S4). The plan meter and quick open come first.
-  import DatabaseIcon from "@lucide/svelte/icons/database";
-  import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import SearchIcon from "@lucide/svelte/icons/search";
-  import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
-  import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
+  import WrenchIcon from "@lucide/svelte/icons/wrench";
+  import { machineSideOf } from "@web/side-info.ts";
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
@@ -17,13 +15,12 @@
   import { keymap } from "@/lib/runes/keymap.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
-  import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
 
   const app = useApp();
   const specOf = keymap();
   const pn = app.panels;
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
-  // The Side whose Filesystem / HOME Terminal Tool view the header opens: the shown Session's, else the new-session project's, else the Hub's.
+  // The default Side the unified Tool view opens on: the shown Session's, else the new-session project's, else the Hub's.
   const machineSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
@@ -31,13 +28,6 @@
       sideOf: app.conn.sideOf.sideOf,
     }),
   );
-  const machineOk = $derived(sideReadyForMachine(app.conn.sides, machineSide));
-  $effect(() => {
-    if (machineOk) probeMachineInfo(app.conn.client, machineSide);
-  });
-  const machineInfo = $derived(machineInfoFor(machineSide));
-  const homeReason = $derived(machineInfo && machineInfo !== "unavailable" && !machineInfo.terminalUsable ? machineInfo.reason ?? "read_only" : undefined);
-  const homeOk = $derived(machineOk && homeReason === undefined);
 </script>
 
 <!-- Below sm the tab switcher needs the width for the session name: search, theme and the machine pages live in the drawer. -->
@@ -50,21 +40,8 @@
 <IconButton class="max-sm:hidden" label={t("app.main.themeLabel", { theme: t(`app.main.theme.${app.ui.theme}`) })} onClick={() => (app.ui.theme = nextPref(app.ui.theme))} testId="theme-toggle">
   <ThemeIcon />
 </IconButton>
-<IconButton class="max-sm:hidden" label={t("app.main.openFilesystem")} disabled={!machineOk} onClick={() => app.paneTab.openFilesystem(machineSide)} testId="filesystem-toggle" command="filesystem.open">
-  <FolderTreeIcon />
-</IconButton>
-<IconButton
-  class="max-sm:hidden"
-  label={homeReason ? `${t("app.main.openHomeTerminal")} — ${t(`app.homeTerminal.error.${homeReason}` as "app.homeTerminal.error.home_outside_roots")}` : t("app.main.openHomeTerminal")}
-  disabled={!homeOk}
-  onClick={() => app.paneTab.openHomeTerminal(machineSide)}
-  testId="home-terminal-toggle"
-  command="homeTerminal.open"
->
-  <SquareTerminalIcon />
-</IconButton>
-<IconButton class="max-sm:hidden" label={t("app.main.openDatabases")} onClick={() => app.paneTab.openDatabases()} testId="databases-toggle" command="databases.open">
-  <DatabaseIcon />
+<IconButton class="max-sm:hidden" label={t("app.main.openTools")} onClick={() => app.paneTab.openTools(machineSide)} testId="tools-toggle" command="tools.open">
+  <WrenchIcon />
 </IconButton>
 {#if pn.panelHost}
   <IconButton

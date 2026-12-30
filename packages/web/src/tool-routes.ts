@@ -1,35 +1,52 @@
-// Top-level Tool view routes (ADR-0041): the app renders a whole-page Tool view for `/tools/<tool>`, else the workspace.
-// Plain TypeScript: pathname parsing, history source records and the last workspace URL fallback; no DOM except guarded localStorage.
+// Top-level Tool view routes (ADR-0042): the app renders one unified whole-page Tool view at `/tools`, else the workspace.
+// Legacy single-tool paths redirect to `/tools` and carry a region trigger (`region` + optional project target) that the
+// route slice exposes for the region containers (Filesystem / Terminal dock / Databases panel).
+// Plain TypeScript: pathname parsing, redirect mapping, history source records and the last workspace URL fallback; no DOM except guarded localStorage.
 import { isLegacyMachineRef } from "./pane-ref.ts";
-export const TOOL_VIEWS = ["filesystem", "home-terminal", "databases"] as const;
-export type ToolView = (typeof TOOL_VIEWS)[number];
 
-export const TOOL_PATHS: Record<ToolView, string> = {
-  filesystem: "/tools/filesystem",
-  "home-terminal": "/tools/home-terminal",
-  databases: "/tools/databases",
+export const TOOL_PATH = "/tools";
+export const TOOL_VIEW = "tools" as const;
+export type ToolView = typeof TOOL_VIEW;
+
+export const TOOL_REGIONS = ["filesystem", "terminal", "databases"] as const;
+export type ToolRegion = (typeof TOOL_REGIONS)[number];
+
+/** Old single-tool paths: each redirects to `/tools` and triggers its region. */
+export const LEGACY_TOOL_PATHS: Record<string, ToolRegion> = {
+  "/tools/filesystem": "filesystem",
+  "/tools/home-terminal": "terminal",
+  "/tools/databases": "databases",
 };
 
-export const toolPath = (tool: ToolView): string => TOOL_PATHS[tool];
+/** The Side, file path and Databases project target query parameters of a Tool view URL (`?side=...&path=...&project=...`). */
+export type ToolQuery = { side?: string; path?: string; project?: string };
 
-/** A Tool view URL, with optional query parameters for pages that carry a Side / path. */
-export function toolUrl(tool: ToolView, query?: Record<string, string | undefined>): string {
-  const base = toolPath(tool);
-  if (!query) return base;
+/** Navigation intent for opening the Tool view: the query plus a region to trigger (not encoded in the URL). */
+export type ToolOpen = ToolQuery & { region?: ToolRegion };
+
+/** A one-shot region trigger carried by the route slice after a legacy redirect or deep link; `seq` bumps on every trigger. */
+export type ToolTrigger = { region: ToolRegion; project?: string; seq: number };
+
+export const toolPath = (): string => TOOL_PATH;
+
+/** The canonical `/tools` URL with optional query parameters. */
+export function toolUrl(query?: ToolQuery): string {
+  if (!query) return TOOL_PATH;
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, value);
+  for (const key of ["side", "path", "project"] as const) {
+    const value = query[key];
+    if (value !== undefined && value !== "") params.set(key, value);
+  }
   const q = params.toString();
-  return q ? `${base}?${q}` : base;
+  return q ? `${TOOL_PATH}?${q}` : TOOL_PATH;
 }
-
-/** The Side and path query parameters of a Tool view URL (`?side=...&path=...`); absent or empty keys drop. */
-export type ToolQuery = { side?: string; path?: string };
 
 export function parseToolQuery(search: string): ToolQuery {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const side = params.get("side")?.trim();
   const path = params.get("path");
-  return { ...(side ? { side } : {}), ...(path ? { path } : {}) };
+  const project = params.get("project")?.trim() || params.get("projectCwd")?.trim();
+  return { ...(side ? { side } : {}), ...(path ? { path } : {}), ...(project ? { project } : {}) };
 }
 
 const normPath = (pathname: string): string => {
@@ -38,25 +55,44 @@ const normPath = (pathname: string): string => {
   return trimmed || "/";
 };
 
-/** The Tool view of a pathname; undefined for workspace paths and unknown `/tools/*` paths. */
-export function toolFromPath(pathname: string): ToolView | undefined {
-  const p = normPath(pathname);
-  return TOOL_VIEWS.find((tool) => TOOL_PATHS[tool] === p);
+/** The region a legacy single-tool pathname redirects to; undefined for `/tools`, unknown paths and non-tool paths. */
+export function legacyRegionFromPath(pathname: string): ToolRegion | undefined {
+  return LEGACY_TOOL_PATHS[normPath(pathname)];
+}
+
+/** Canonical `/tools` redirect of a legacy Tool view path, keeping the Side, path and project target query. */
+export function legacyToolRedirect(pathname: string, search = ""): { region: ToolRegion; url: string; query: ToolQuery } | undefined {
+  const region = legacyRegionFromPath(pathname);
+  if (!region) return undefined;
+  const query = parseToolQuery(search);
+  return { region, url: toolUrl(query), query };
 }
 
 /** True for the `/tools` namespace, including unknown tool paths that fall back to the workspace. */
 export function isToolPath(pathname: string): boolean {
   const p = normPath(pathname);
-  return p === "/tools" || p.startsWith("/tools/");
+  return p === TOOL_PATH || p.startsWith(`${TOOL_PATH}/`);
 }
 
-export type Route = { kind: "workspace" } | { kind: "tool"; tool: ToolView } | { kind: "unknown-tool" };
+export type Route =
+  | { kind: "workspace" }
+  | { kind: "tool" }
+  | { kind: "legacy-tool"; region: ToolRegion }
+  | { kind: "unknown-tool" };
 
-/** The top-level route of a pathname: a known Tool view, the workspace, or an unknown `/tools/*` path to normalize to workspace. */
+/** The top-level route of a pathname: canonical `/tools`, a legacy redirect, the workspace, or an unknown `/tools/*` fallback. */
 export function routeFromPath(pathname: string): Route {
-  const tool = toolFromPath(pathname);
-  if (tool) return { kind: "tool", tool };
-  return isToolPath(pathname) ? { kind: "unknown-tool" } : { kind: "workspace" };
+  const p = normPath(pathname);
+  if (p === TOOL_PATH) return { kind: "tool" };
+  const region = legacyRegionFromPath(p);
+  if (region) return { kind: "legacy-tool", region };
+  return isToolPath(p) ? { kind: "unknown-tool" } : { kind: "workspace" };
+}
+
+/** The region trigger of a Tool view navigation: the explicit / legacy region, else a project target opens Databases. */
+export function toolTrigger(region: ToolRegion | undefined, query: ToolQuery, seq: number): ToolTrigger | undefined {
+  const r = region ?? (query.project ? "databases" : undefined);
+  return r ? { region: r, ...(query.project ? { project: query.project } : {}), seq } : undefined;
 }
 
 const SOURCE_KEY = "agentDeckToolSource";

@@ -33,6 +33,17 @@ it("unknown ids and invalid specs are dropped on load; garbage gives no override
   expect(parseOverrides(null)).toEqual({});
 });
 
+it("bindings for the removed Tool view commands are ignored on load without breaking the rest", () => {
+  expect(
+    parseOverrides(
+      JSON.stringify({ "filesystem.open": "mod+shift+f", "homeTerminal.open": "mod+alt+t", "databases.open": "mod+alt+d", "sidebar.toggle": "mod+alt+b" }),
+    ),
+  ).toEqual({ "sidebar.toggle": "mod+alt+b" });
+  expect(specOf("tools.open", false)).toBeUndefined();
+  bind("tools.open", "mod+alt+t");
+  expect(specOf("tools.open", false)).toBe("mod+alt+t");
+});
+
 it("storage that throws leaves the defaults and does not break binding", () => {
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("blocked");

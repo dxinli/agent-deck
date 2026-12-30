@@ -418,6 +418,7 @@ export default {
   "shortcut.palette.alt": "Command palette (second key)",
   "shortcut.file.open": "Open file",
   "shortcut.file.openPath": "Open file by path…",
+  "shortcut.tools.open": "Open tools",
   "shortcut.find.files": "Find in files",
   "shortcut.replace.files": "Replace in files",
   "shortcut.settings.open": "Open settings",
