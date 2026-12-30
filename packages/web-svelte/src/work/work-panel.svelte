@@ -7,7 +7,7 @@
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import NetworkIcon from "@lucide/svelte/icons/network";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-  import type { ArtifactListResult, ScratchArtifact, WorkFilter, WorkListResult, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
+  import { workListKey, workListKeyCwd, type ArtifactListResult, type ScratchArtifact, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
   import { sessionArtifacts } from "@web/artifacts.ts";
   import type { RequestError } from "@web/client.ts";
   import type { SessionView } from "@web/store.ts";
@@ -24,7 +24,7 @@
   import { cacheDropCwd, cacheGet, cacheSet } from "./work-list-cache.ts";
   import { isScratchPath, ticketBadge, trackerText, workErrorText, workSpecKey } from "./work-display.ts";
 
-  let { client, cwd, view, visible = true }: { client: Client; cwd: string; view?: SessionView; visible?: boolean } = $props();
+  let { client, cwd, sessionView, visible = true }: { client: Client; cwd: string; sessionView?: SessionView; visible?: boolean } = $props();
 
   let filter = $state<WorkFilter>(loadWorkFilter());
   let viewMode = $state<WorkView>(loadWorkView());
@@ -51,9 +51,28 @@
   let graphOpener = $state<HTMLButtonElement | null>(null);
   let pendingGraphNode = $state<WorkGraphNode>();
 
-  const keyNow = () => (cwd ? `${cwd}\0${filter}` : undefined);
-  const activeSpec = $derived(result?.specs.find((s) => workSpecKey(s) === activeSpecKey));
-  const activeTicket = $derived(result?.tickets.find((x) => x.id === activeTicketId));
+  type GithubSpec = Extract<WorkSpecSummary, { source: "github" }>;
+  const isGithubMap = (s: WorkSpecSummary): s is GithubSpec & { map: true } => s.source === "github" && s.map === true;
+  const mapTicketSummary = (s: GithubSpec): WorkTicketSummary => ({
+    id: s.id,
+    title: s.title,
+    source: "github",
+    status: s.status,
+    labels: [],
+    blockers: [],
+    blocked: false,
+    claimed: false,
+    completed: s.status === "closed",
+    frontier: false,
+  });
+  const keyNow = () => (cwd ? workListKey(cwd, filter) : undefined);
+  const activeSpec = $derived(result?.specs.find((s) => !isGithubMap(s) && workSpecKey(s) === activeSpecKey));
+  const mapTicketFor = (id: string | undefined) => {
+    if (!id) return undefined;
+    const spec = result?.specs.find((s) => isGithubMap(s) && s.id === id);
+    return spec && isGithubMap(spec) ? mapTicketSummary(spec) : undefined;
+  };
+  const activeTicket = $derived(result?.tickets.find((x) => x.id === activeTicketId) ?? mapTicketFor(activeTicketId));
   const scratchPath = (sel: ArtifactSelection | undefined) => (sel?.kind === "scratch" ? sel.path : undefined);
   const activeArtifact = $derived((() => {
     const path = scratchPath(activeSelection);
@@ -89,7 +108,7 @@
     }
     return [...map.entries()].map(([feature, rows]) => ({ feature, rows }));
   });
-  const sessionRows = $derived(view ? sessionArtifacts(view) : []);
+  const sessionRows = $derived(sessionView ? sessionArtifacts(sessionView) : []);
 
   const expandedOf = (key: string, openByDefault: boolean) => (key in expanded ? expanded[key]! : openByDefault);
   function toggleGroup(key: string, openByDefault: boolean) {
@@ -97,8 +116,8 @@
   }
 
   function pruneDialogs(r: WorkListResult) {
-    if (activeSpecKey && !r.specs.some((s) => workSpecKey(s) === activeSpecKey)) activeSpecKey = undefined;
-    if (activeTicketId && !r.tickets.some((x) => x.id === activeTicketId)) activeTicketId = undefined;
+    if (activeSpecKey && !r.specs.some((s) => !isGithubMap(s) && workSpecKey(s) === activeSpecKey)) activeSpecKey = undefined;
+    if (activeTicketId && !r.tickets.some((x) => x.id === activeTicketId) && !r.specs.some((s) => isGithubMap(s) && s.id === activeTicketId)) activeTicketId = undefined;
     const sel = activeSelection;
     if (sel?.kind === "scratch" && !r.artifacts.some((a) => a.path === sel.path)) activeSelection = undefined;
   }
@@ -135,9 +154,9 @@
       const c = client;
       const cwdAt = cwd;
       if (!cwdAt || !visible) return;
-      const key = `${cwdAt}\0${filter}`;
+      const key = workListKey(cwdAt, filter);
       if (loadedKey !== key) {
-        const prevCwd = loadedKey?.split("\0")[0];
+        const prevCwd = loadedKey ? workListKeyCwd(loadedKey) : undefined;
         loadedKey = key;
         revalidatedKey = undefined;
         reqSeq += 1;
@@ -173,7 +192,7 @@
       if (seq !== artSeq || cwd !== cwdAt) return;
       artifacts = r.artifacts;
       listError = "";
-      const key = `${cwdAt}\0${filter}`;
+      const key = workListKey(cwdAt, filter);
       if (result) {
         const merged = { ...result, artifacts: r.artifacts };
         result = merged;
@@ -193,7 +212,7 @@
     if (!c || !cwdAt) return;
     detailSeq += 1;
     if (viewMode === "artifacts") return void refreshArtifacts();
-    const key = `${cwdAt}\0${filter}`;
+    const key = workListKey(cwdAt, filter);
     requestList(c, cwdAt, filter, key, true);
   };
 
@@ -212,7 +231,7 @@
         const sel = activeSelection;
         if (sel?.kind === "scratch" && sel.path === m.path) detailSeq += 1;
         if (visible && cwd === cwdAt) {
-          const key = `${cwdAt}\0${filter}`;
+          const key = workListKey(cwdAt, filter);
           if (loadedKey === key) requestList(c, cwdAt, filter, key, false);
         }
       });
@@ -230,6 +249,12 @@
     saveWorkView(v);
   };
   const openSpec = (key: string, el: HTMLElement | null) => {
+    const spec = result?.specs.find((s) => workSpecKey(s) === key);
+    if (spec && isGithubMap(spec)) {
+      activeTicketId = spec.id;
+      ticketOpener = el;
+      return;
+    }
     activeSpecKey = key;
     specOpener = el;
   };
@@ -271,7 +296,10 @@
     if (graphOpen || !pendingGraphNode) return;
     const node = pendingGraphNode;
     pendingGraphNode = undefined;
-    if (node.kind === "spec") {
+    if (node.kind === "spec" && node.map) {
+      activeTicketId = node.id;
+      ticketOpener = graphOpener;
+    } else if (node.kind === "spec") {
       activeSpecKey = node.key;
       specOpener = graphOpener;
     } else {
@@ -284,7 +312,7 @@
     const c = client;
     const cwdAt = cwd;
     if (!c || !cwdAt) return;
-    const key = `${cwdAt}\0${filter}`;
+    const key = workListKey(cwdAt, filter);
     cacheDropCwd(c, cwdAt);
     revalidatedKey = undefined;
     requestList(c, cwdAt, filter, key, false);
@@ -370,8 +398,8 @@
         {#each grouped.groups as g (g.key)}
           {@const openDefault = g.spec.status === "open"}
           {@const isOpen = expandedOf(g.key, openDefault)}
-          {@const done = g.tickets.filter((x) => x.completed).length}
-          <div data-testid="work-spec-group" data-spec-key={g.key} data-spec-status={g.spec.status}>
+          {@const progress = g.spec.progress ?? { done: g.tickets.filter((x) => x.completed).length, total: g.tickets.length }}
+          <div data-testid="work-spec-group" data-spec-key={g.key} data-spec-status={g.spec.status} data-spec-map={g.spec.source === "github" && g.spec.map ? "true" : undefined}>
             <div class="flex items-center">
               <button
                 type="button"
@@ -393,6 +421,7 @@
                 data-spec-source={g.spec.source}
                 data-spec-path={g.spec.source === "scratch" ? g.spec.path : undefined}
                 data-spec-id={g.spec.source === "github" ? g.spec.id : undefined}
+                data-spec-map={g.spec.source === "github" && g.spec.map ? "true" : undefined}
               >
                 <span
                   class={`size-2 shrink-0 rounded-full ${g.spec.status === "open" ? "bg-primary" : "bg-muted-foreground/50"}`}
@@ -402,8 +431,8 @@
                   data-status={g.spec.status}
                 ></span>
                 <span class="min-w-0 flex-1 truncate text-sm">{g.spec.title}</span>
-                {#if g.tickets.length > 0}
-                  <span class="shrink-0 text-muted-foreground text-xs" data-testid="work-spec-progress">{done}/{g.tickets.length}</span>
+                {#if progress.total > 0}
+                  <span class="shrink-0 text-muted-foreground text-xs" data-testid="work-spec-progress">{progress.done}/{progress.total}</span>
                 {/if}
               </button>
             </div>
@@ -470,7 +499,7 @@
         {/each}
       {/if}
       <span class="mt-2 px-2 py-1 font-medium text-muted-foreground text-xs">{t("app.work.artifacts.session")}</span>
-      {#if !view}
+      {#if !sessionView}
         <p class="p-2 text-muted-foreground text-xs">{t("app.work.artifacts.noSession")}</p>
       {:else if sessionRows.length === 0}
         <p class="p-2 text-muted-foreground text-xs">{t("files.artifacts.empty")}</p>
@@ -506,7 +535,7 @@
   />
   <WorkSpecDialog {client} {cwd} spec={activeSpec} opener={specOpener} refreshSeq={detailSeq} onClose={closeSpec} onChanged={listChanged} />
   <WorkTicketDialog {client} {cwd} ticket={activeTicket} opener={ticketOpener} refreshSeq={detailSeq} onClose={closeTicket} onChanged={listChanged} />
-  <WorkArtifactDialog {client} {cwd} {view} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
+  <WorkArtifactDialog {client} {cwd} view={sessionView} selection={activeSelection} artifact={activeArtifact} opener={artifactOpener} refreshSeq={detailSeq} onClose={closeArtifact} onChanged={listChanged} />
 </div>
 
 {#snippet ticketRow(ticket: WorkTicketSummary)}

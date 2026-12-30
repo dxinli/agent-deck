@@ -1,7 +1,7 @@
 // Area: Matt Pocock skills artifacts for a Project (CONTEXT.md "Spec", "Ticket", "Artifact").
 // Specs and local Tickets come from `.scratch` in the Project's checkout; Tickets use the recognized issue tracker
 // (`docs/agents/issue-tracker.md`) when available and fall back to `.scratch`. No CLI transcript is parsed.
-import type { TicketDetail, TicketUpdateAction, WorkFilter, WorkListResult, WorkSpecSummary, WorkTicketSummary } from "@agent-deck/protocol";
+import { workListKey, type TicketDetail, type TicketUpdateAction, type WorkFilter, type WorkListResult, type WorkSpecSummary, type WorkTicketSummary } from "@agent-deck/protocol";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { Area, Msg, Respond } from "./dispatch.ts";
 import { listScratchArtifacts } from "./work-artifacts.ts";
@@ -32,7 +32,7 @@ import {
   setTicketStatus,
   writeScratchFile,
 } from "./work-scratch.ts";
-import { WORK_CACHE_TTL_MS, WorkCache, trackerSignature, workCache, workSignature } from "./work-cache.ts";
+import { WORK_CACHE_TTL_MS, WorkCache, setLru, trackerSignature, workCache, workSignature } from "./work-cache.ts";
 
 export type WorkTypes =
   | "spec.list"
@@ -67,13 +67,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const tracker = detectTracker(cwd);
     const repo = tracker === "github" ? await resolveOrigin(cwd) : undefined;
     const next = { sig, at: now(), tracker, ...(repo && { repo }) };
-    resolutions.delete(cwd);
-    resolutions.set(cwd, next);
-    while (resolutions.size > 64) {
-      const oldest = resolutions.keys().next().value as string | undefined;
-      if (oldest === undefined) break;
-      resolutions.delete(oldest);
-    }
+    setLru(resolutions, cwd, next, 64);
     return next;
   };
 
@@ -223,8 +217,8 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
                 : { ok: false as const, reason: "status must be a string of at most 64 characters" }
               : { ok: false as const, reason: "unknown ticket action" };
       if (!res.ok) return r.fail("gh_failed", res.reason);
-      cache.invalidateCwd(cwd);
     }
+    cache.invalidateCwd(cwd);
     const ticket = await readGithubTicket(cwd, msg.id, ghRunner);
     if (!ticket) return r.fail("not_found", `no such ticket: ${msg.id}`);
     return r.reply({ ticket });
@@ -236,7 +230,7 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     const filter: WorkFilter = msg.filter === undefined ? "open" : msg.filter;
     if (filter !== "open" && filter !== "closed" && filter !== "all") return r.fail("bad_request", 'filter must be "open", "closed" or "all"');
     if (msg.fresh !== undefined && typeof msg.fresh !== "boolean") return r.fail("bad_request", "fresh must be a boolean");
-    const key = `${cwd}\0${filter}`;
+    const key = workListKey(cwd, filter);
     const sig = workSignature(cwd);
     if (!msg.fresh) {
       const hit = cache.get<WorkListResult>(key, now(), sig);
@@ -247,15 +241,41 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     return r.reply(result);
   };
 
+  const localWorkResult = (
+    specs: WorkSpecSummary[],
+    tickets: WorkTicketSummary[],
+    artifacts: WorkListResult["artifacts"],
+    tracker: WorkListResult["tracker"],
+    source: WorkListResult["source"],
+    fallback: boolean,
+  ): WorkListResult => ({ specs, tickets, artifacts, tracker, source, fallback });
+
   const computeWorkList = async (cwd: string, filter: WorkFilter): Promise<WorkListResult> => {
     const root = scratchRootOf(cwd);
     const scratchSpecsAll = root ? listSpecsWithStatus(root) : [];
     const scratchTicketsAll = root ? scratchTicketSummaries(root) : [];
     const artifacts = listScratchArtifacts(cwd);
     const matches = (closed: boolean) => (filter === "all" ? true : filter === "closed" ? closed : !closed);
+    // Child progress counts every `.scratch` ticket of the feature, including closed ones hidden by the Open filter.
+    const progressByFeature = new Map<string, { done: number; total: number }>();
+    for (const ticket of scratchTicketsAll) {
+      if (!ticket.feature) continue;
+      const p = progressByFeature.get(ticket.feature) ?? { done: 0, total: 0 };
+      p.total += 1;
+      if (ticket.completed) p.done += 1;
+      progressByFeature.set(ticket.feature, p);
+    }
     const scratchSpecs: WorkSpecSummary[] = scratchSpecsAll
       .filter((s) => matches(s.status === "closed"))
-      .map((s) => ({ source: "scratch", slug: s.slug, title: s.title, path: s.path, ...(s.mtime !== undefined && { mtime: s.mtime }), status: s.status }));
+      .map((s) => ({
+        source: "scratch",
+        slug: s.slug,
+        title: s.title,
+        path: s.path,
+        ...(s.mtime !== undefined && { mtime: s.mtime }),
+        status: s.status,
+        progress: progressByFeature.get(s.slug) ?? { done: 0, total: 0 },
+      }));
     const specKeys = new Set(scratchSpecs.map((s) => (s.source === "scratch" ? `scratch:${s.slug}` : `github:${s.id}`)));
     const scratchTickets: WorkTicketSummary[] = scratchTicketsAll.filter((t) => matches(t.completed)).map((t) => {
       const key = t.feature ? `scratch:${t.feature}` : undefined;
@@ -263,44 +283,16 @@ export function createWorkArea(ctx: WorkAreaContext): Area<WorkTypes> {
     });
     const resolved = await resolveWork(cwd, trackerSignature(cwd));
     if (resolved.tracker !== "github") {
-      return {
-        specs: scratchSpecs,
-        tickets: scratchTickets,
-        artifacts,
-        tracker: trackerState(resolved.tracker),
-        source: "scratch",
-        fallback: false,
-      };
+      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState(resolved.tracker), "scratch", false);
     }
     if (!resolved.repo) {
-      return {
-        specs: scratchSpecs,
-        tickets: scratchTickets,
-        artifacts,
-        tracker: trackerState("github", undefined, "this Project has no origin remote"),
-        source: "scratch",
-        fallback: true,
-      };
+      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState("github", undefined, "this Project has no origin remote"), "scratch", true);
     }
     const github = await listGithubWork(cwd, filter, ghRunner, resolveOrigin, resolved.repo);
     if (!github.ok) {
-      return {
-        specs: scratchSpecs,
-        tickets: scratchTickets,
-        artifacts,
-        tracker: trackerState("github", github.repo, github.reason),
-        source: "scratch",
-        fallback: true,
-      };
+      return localWorkResult(scratchSpecs, scratchTickets, artifacts, trackerState("github", github.repo, github.reason), "scratch", true);
     }
-    return {
-      specs: [...github.specs, ...scratchSpecs],
-      tickets: github.tickets,
-      artifacts,
-      tracker: trackerState("github", github.repo),
-      source: "github",
-      fallback: false,
-    };
+    return localWorkResult([...github.specs, ...scratchSpecs], github.tickets, artifacts, trackerState("github", github.repo), "github", false);
   };
 
   const artifactList = async (msg: Msg<"artifact.list">, r: Respond) => {

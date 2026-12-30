@@ -52,7 +52,8 @@ export function createPanels(app: App): PanelsSlice {
     sheetOpener = null;
   }
   function openSheet() {
-    if (lgOf() || !target.current) return;
+    // Narrow: a session's panes, or the Pane sheet's Project Databases jump on a new-session draft.
+    if (lgOf() || (!target.current && !sheetDraft)) return;
     if (!sheetOpen) sheetOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     sheetOpen = true;
   }
@@ -144,7 +145,9 @@ export function createPanels(app: App): PanelsSlice {
     },
   );
 
-  const draftHost = $derived(app.send.draftShown && !!app.send.draftProject);
+  // Wide screens only: the desktop panels hang off the new-session draft project (GH-430). Narrow uses the Pane sheet.
+  const draftHost = $derived(lgOf() && app.send.draftShown && !!app.send.draftProject);
+  const sheetDraft = $derived(app.send.draftShown && !!app.send.draftProject);
   const target = stable<PanelTarget | undefined>(() => {
     const h = app.ws.hosted;
     return h ? { key: h.id, cwd: h.cwd, sessionId: h.id } : draftHost ? { key: NEW_TAB, cwd: app.send.draftProject! } : undefined;
@@ -211,7 +214,7 @@ export function createPanels(app: App): PanelsSlice {
     for (const r of [paneTabs.narrow, paneTabs.side, paneTabs.bottom]) if (r && r !== "session" && usable.includes(r)) return r;
     return usable.includes("files") ? "files" : usable[0];
   });
-  const sheetShown = $derived(!lgOf() && sheetOpen && !!target.current);
+  const sheetShown = $derived(!lgOf() && sheetOpen && (!!target.current || sheetDraft));
   const activeOf = (a: DockArea) => activePane(selectable(a), hist, paneTabs[a]);
   const sideShown = $derived(lgOf() && panel && selectable("side").length > 0);
   const bottomShown = $derived(lgOf() && bottomOpen && selectable("bottom").length > 0);

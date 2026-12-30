@@ -1,6 +1,6 @@
 // The Work pane's client-side list cache: the last successful aggregate result per connection, Project and filter,
 // so reopening shows data at once and revalidates in the background.
-import type { WorkListResult } from "@agent-deck/protocol";
+import { workListKeyCwd, type WorkListResult } from "@agent-deck/protocol";
 import type { Client } from "@/files/files-panel.types.ts";
 
 const listCaches = new WeakMap<object, Map<string, WorkListResult>>();
@@ -37,5 +37,5 @@ export function cacheSet(c: Client, key: string, v: WorkListResult) {
 
 export function cacheDropCwd(c: Client, cwd: string) {
   const m = cacheOf(c);
-  for (const k of [...m.keys()]) if (k.startsWith(cwd + "\0")) m.delete(k);
+  for (const k of [...m.keys()]) if (workListKeyCwd(k) === cwd) m.delete(k);
 }

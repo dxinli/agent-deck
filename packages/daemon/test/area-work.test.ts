@@ -808,6 +808,8 @@ describe("work.list aggregate list", () => {
     expect(open.ok).toBe(true);
     if (!open.ok) return;
     expect(open.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["login-flow:open"]);
+    // Progress counts every child, including the closed one hidden by the Open filter.
+    expect(open.result.specs[0]).toMatchObject({ progress: { done: 1, total: 2 } });
     expect(open.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}`)).toEqual(["login-flow/01:scratch:login-flow", "loose/01:unlinked"]);
     expect(open.result.tickets[0]).toMatchObject({ id: "login-flow/01", source: "scratch", status: "ready-for-agent", blockers: ["02"], parentKey: "scratch:login-flow" });
     expect(open.result.artifacts.map((a) => a.title)).toEqual(["Mockup"]);
@@ -818,6 +820,7 @@ describe("work.list aggregate list", () => {
     expect(closed.ok).toBe(true);
     if (!closed.ok) return;
     expect(closed.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["done-flow:closed"]);
+    expect(closed.result.specs[0]).toMatchObject({ progress: { done: 1, total: 1 } });
     expect(closed.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}:${t.completed}`)).toEqual([
       "done-flow/01:scratch:done-flow:true",
       "login-flow/02:unlinked:true",
@@ -827,6 +830,7 @@ describe("work.list aggregate list", () => {
     expect(all.ok).toBe(true);
     if (!all.ok) return;
     expect(all.result.specs.map((s) => (s.source === "scratch" ? `${s.slug}:${s.status}` : `github:${s.id}`))).toEqual(["done-flow:closed", "login-flow:open"]);
+    expect(all.result.specs.map((s) => s.source === "scratch" && s.progress)).toEqual([{ done: 1, total: 1 }, { done: 1, total: 2 }]);
     expect(all.result.tickets.map((t) => `${t.id}:${t.parentKey ?? "unlinked"}`)).toEqual([
       "done-flow/01:scratch:done-flow",
       "login-flow/01:scratch:login-flow",
@@ -841,7 +845,9 @@ describe("work.list aggregate list", () => {
     expect(await call("work.list", { cwd, filter: "bogus" })).toMatchObject({ ok: false, code: "bad_request" });
   });
 
-  it("aggregates GitHub Specs and Tickets with one gh call, explicit parents, blockers, open-state filtering and no bodies", async () => {
+  // ADR-0035 requires issue bodies to recognize Spec issues and explicit `Part of #N` links, so gh returns them;
+  // the aggregate `work.list` protocol summaries must stay body-free.
+  it("aggregates GitHub Specs and Tickets with one gh call, explicit parents, blockers, open-state filtering and body-free summaries", async () => {
     const issues = [
       issue(10, { title: "Spec ten", body: SPEC, parent: null }),
       issue(11, { title: "Sub-issue ticket", body: "", parent: { number: 10 }, labels: [{ name: "ready-for-agent" }], blockedBy: { nodes: [{ number: 12, state: "OPEN" }, { number: 13, state: "CLOSED" }], totalCount: 2 } }),
@@ -867,7 +873,7 @@ describe("work.list aggregate list", () => {
     expect(calls[0][calls[0]!.indexOf("--state") + 1]).toBe("open");
     expect(calls[0]).toContain("--limit");
     expect(calls[0].some((a) => a.includes("body"))).toBe(true);
-    expect(res.result.specs).toEqual([{ source: "github", id: "10", title: "Spec ten", status: "open" }]);
+    expect(res.result.specs).toEqual([{ source: "github", id: "10", title: "Spec ten", status: "open", progress: { done: 0, total: 2 } }]);
     expect(res.result.tickets.map((t) => [t.id, t.parentKey, t.blocked, t.claimed, t.frontier, t.status])).toEqual([
       ["11", "github:10", true, false, false, "ready-for-agent"],
       ["12", "github:10", false, true, false, "claimed"],
@@ -879,9 +885,10 @@ describe("work.list aggregate list", () => {
     expect(JSON.stringify(res.result)).not.toContain("Problem Statement");
     expect(JSON.stringify(res.result)).not.toContain("Part of #10");
     expect(JSON.stringify(res.result)).not.toContain("acceptance");
+    expect(res.result.tickets.every((t) => !("body" in t))).toBe(true);
   });
 
-  it("requests closed items only for the closed and all filters", async () => {
+  it("requests open issues only for the open filter, and closed/all with state all so open body blockers stay known", async () => {
     const openIssues = [
       issue(10, { body: SPEC }),
       issue(11, { parent: { number: 10 } }),
@@ -889,28 +896,87 @@ describe("work.list aggregate list", () => {
     const closedIssues = [
       issue(9, { title: "Closed spec", body: SPEC, state: "CLOSED" }),
       issue(8, { title: "Closed ticket", body: "Part of #9", state: "CLOSED" }),
+      issue(7, { title: "Closed ticket blocked by open", body: "Blocked by: #10", state: "CLOSED" }),
     ];
     const states: string[] = [];
     const { cwd, call } = workSetup({
       gh: async (args) => {
         const state = args[args.indexOf("--state") + 1] ?? "open";
         states.push(state!);
-        if (state === "closed") return { ok: true, stdout: JSON.stringify(closedIssues), stderr: "" };
         if (state === "all") return { ok: true, stdout: JSON.stringify([...closedIssues, ...openIssues]), stderr: "" };
         return { ok: true, stdout: JSON.stringify(openIssues), stderr: "" };
       },
     });
     githubDoc(cwd);
+    const open = await call<WorkListResult>("work.list", { cwd, filter: "open" });
+    expect(open.ok && open.result.tickets.map((t) => [t.id, t.completed])).toEqual([["11", false]]);
     const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed" });
     expect(closed.ok && closed.result.specs.map((s) => (s.source === "github" ? `${s.id}:${s.status}` : ""))).toEqual(["9:closed"]);
-    expect(closed.ok && closed.result.tickets.map((t) => [t.id, t.parentKey, t.completed])).toEqual([["8", "github:9", true]]);
+    expect(closed.ok && closed.result.tickets.map((t) => [t.id, t.parentKey, t.completed, t.blocked])).toEqual([
+      ["7", undefined, true, true],
+      ["8", "github:9", true, false],
+    ]);
     const all = await call<WorkListResult>("work.list", { cwd, filter: "all" });
     expect(all.ok && all.result.specs.map((s) => (s.source === "github" ? `${s.id}:${s.status}` : ""))).toEqual(["10:open", "9:closed"]);
-    expect(all.ok && all.result.tickets.map((t) => [t.id, t.parentKey, t.completed])).toEqual([
-      ["8", "github:9", true],
-      ["11", "github:10", false],
+    expect(all.ok && all.result.tickets.map((t) => [t.id, t.parentKey, t.completed, t.blocked])).toEqual([
+      ["7", undefined, true, true],
+      ["8", "github:9", true, false],
+      ["11", "github:10", false, false],
     ]);
-    expect(states).toEqual(["closed", "all"]);
+    expect(states).toEqual(["open", "all", "all"]);
+  });
+
+  it("recognizes wayfinder maps as parent groups with sub-issue progress, excludes them from tickets, and follows the status filter", async () => {
+    const map = (number: number, state: string, extra: Record<string, unknown> = {}) => issue(number, { title: `Map ${number}`, body: "Notes", state, labels: [{ name: "wayfinder:map" }], ...extra });
+    const allIssues = [
+      map(20, "OPEN", { subIssuesSummary: { total: 2, completed: 1 } }),
+      issue(21, { title: "Open map child", parent: { number: 20 } }),
+      issue(22, { title: "Closed map child", parent: { number: 20 }, state: "CLOSED" }),
+      map(30, "OPEN"),
+      issue(31, { title: "Part of map child", body: "Part of #30" }),
+      map(50, "CLOSED"),
+      issue(51, { title: "Closed map child", parent: { number: 50 }, state: "CLOSED" }),
+    ];
+    const states: string[] = [];
+    const { cwd, call } = workSetup({
+      gh: async (args) => {
+        const state = args[args.indexOf("--state") + 1] ?? "open";
+        states.push(state!);
+        const rows = state === "open" ? allIssues.filter((i) => i.state !== "CLOSED") : allIssues;
+        return { ok: true, stdout: JSON.stringify(rows), stderr: "" };
+      },
+    });
+    githubDoc(cwd);
+
+    const open = await call<WorkListResult>("work.list", { cwd });
+    expect(open.ok).toBe(true);
+    if (!open.ok) return;
+    expect(states).toEqual(["open"]);
+    expect(open.result.specs).toEqual([
+      { source: "github", id: "30", title: "Map 30", status: "open", map: true, progress: { done: 0, total: 1 } },
+      { source: "github", id: "20", title: "Map 20", status: "open", map: true, progress: { done: 1, total: 2 } },
+    ]);
+    expect(open.result.tickets.map((t) => [t.id, t.parentKey])).toEqual([
+      ["21", "github:20"],
+      ["31", "github:30"],
+    ]);
+
+    const closed = await call<WorkListResult>("work.list", { cwd, filter: "closed" });
+    expect(closed.ok).toBe(true);
+    if (!closed.ok) return;
+    expect(closed.result.specs).toEqual([{ source: "github", id: "50", title: "Map 50", status: "closed", map: true, progress: { done: 1, total: 1 } }]);
+    // A closed child of the open map is unlinked in the Closed filter, like a closed ticket of an open Spec.
+    expect(closed.result.tickets.map((t) => [t.id, t.parentKey])).toEqual([
+      ["22", undefined],
+      ["51", "github:50"],
+    ]);
+
+    // ADR-0035: a wayfinder map is not a GitHub Spec for spec.list / spec.read.
+    const specs = await call<SpecListResult>("spec.list", { cwd });
+    expect(specs.ok && specs.result.specs).toEqual([]);
+    const read = await call("spec.read", { cwd, id: "20" });
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.code).toBe("not_found");
   });
 
   it("falls back to .scratch Specs and Tickets when GitHub is unavailable", async () => {
@@ -1031,6 +1097,38 @@ describe("work.list aggregate list", () => {
     await call<TicketDetailResult>("tickets.update", { cwd, id: "11", action: { kind: "claim" } });
     const again = await call<WorkListResult>("work.list", { cwd });
     expect(again.ok && again.result.tickets.find((t) => t.id === "11")?.claimed).toBe(true);
+    expect(listCalls).toBe(2);
+  });
+
+  it("invalidates the GitHub cache after a GitHub ticket edit", async () => {
+    const cache = new WorkCache();
+    const issues = [issue(10, { body: SPEC }), issue(11, { title: "Old title", body: "Old body", blockedBy: { nodes: [], totalCount: 0 } })];
+    let listCalls = 0;
+    const gh: GhRunner = async (args, opts) => {
+      if (args[0] === "issue" && args[1] === "list") {
+        listCalls += 1;
+        return { ok: true, stdout: JSON.stringify(issues), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "view" && args[2] === "11") {
+        return { ok: true, stdout: JSON.stringify(issues[1]), stderr: "" };
+      }
+      if (args[0] === "issue" && args[1] === "edit" && args[2] === "11") {
+        const title = args[args.indexOf("--title") + 1];
+        if (title) issues[1]!.title = title;
+        if (opts.stdin !== undefined) issues[1]!.body = opts.stdin;
+        return { ok: true, stdout: "", stderr: "" };
+      }
+      return { ok: false, stdout: "", stderr: "unexpected gh call", code: 1 };
+    };
+    const { cwd, call } = workSetup({ gh, cache });
+    githubDoc(cwd);
+    const before = await call<WorkListResult>("work.list", { cwd });
+    expect(before.ok && before.result.tickets.find((t) => t.id === "11")?.title).toBe("Old title");
+    expect(listCalls).toBe(1);
+    const edited = await call<TicketDetailResult>("tickets.update", { cwd, id: "11", action: { kind: "edit", title: "New title", body: "New body" } });
+    expect(edited.ok).toBe(true);
+    const again = await call<WorkListResult>("work.list", { cwd });
+    expect(again.ok && again.result.tickets.find((t) => t.id === "11")?.title).toBe("New title");
     expect(listCalls).toBe(2);
   });
 

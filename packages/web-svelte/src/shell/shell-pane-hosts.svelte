@@ -16,6 +16,8 @@
   const pn = app.panels;
   const tgt = $derived(pn.panelTarget);
   const client = $derived(app.conn.client);
+  /** Narrow Pane sheet on a new-session draft (no desktop panel target): only Project Databases is hosted, scoped to the sheet. */
+  const draftSheet = $derived(!pn.panelTarget && pn.sheetShown && app.send.draftShown && !!app.send.draftProject);
   const sid = $derived(tgt?.sessionId);
   // GH-54: commit message generation is Claude-only; gate it by the shown Session's capability flags.
   const shownCaps = $derived(sid ? app.ws.sessionOf(sid)?.capabilities : undefined);
@@ -110,7 +112,7 @@
         <PaneFallback />
       {:then m}
         {@const WorkPanel = m.default}
-        <WorkPanel {client} cwd={tgt.cwd} view={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
+        <WorkPanel {client} cwd={tgt.cwd} sessionView={sid ? app.ws.viewOf(sid) : undefined} visible={pn.inSight("work")} />
       {/await}
   </div>
 
@@ -135,4 +137,15 @@
       </div>
     {/if}
   {/each}
+{/if}
+
+{#if draftSheet && client}
+  <div class={pn.shows("databases") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.databases)}>
+    {#await import("@/databases/project-databases-panel.svelte")}
+      <PaneFallback />
+    {:then m}
+      {@const ProjectDatabasesPanel = m.default}
+      <ProjectDatabasesPanel {client} projectCwd={pn.projectCwd} visible={pn.inSight("databases")} />
+    {/await}
+  </div>
 {/if}

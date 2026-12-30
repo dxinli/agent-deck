@@ -807,12 +807,21 @@ export type ArtifactListResult = { artifacts: ScratchArtifact[] };
 
 /** Status filter of the Work pane list: `open` hides closed items; `closed` and `all` fetch them. */
 export type WorkFilter = "open" | "closed" | "all";
-/** One Spec row of `work.list`, with its open/closed state. */
+/** Full child-ticket progress of a Spec/map parent, independent of the display filter when the daemon can know it (e.g. closed `.scratch` files, GitHub `subIssuesSummary`). */
+export type WorkProgress = { done: number; total: number };
+/** One Spec (or GitHub wayfinder map) row of `work.list`, with its open/closed state. `map`: a `wayfinder:map` issue, a parent group that is not a Spec for `spec.list`/`spec.read` (ADR-0035). */
 export type WorkSpecSummary =
-  | { source: "scratch"; slug: string; title: string; path: string; mtime?: number; status: "open" | "closed" }
-  | { source: "github"; id: string; title: string; status: "open" | "closed" };
+  | { source: "scratch"; slug: string; title: string; path: string; mtime?: number; status: "open" | "closed"; progress?: WorkProgress }
+  | { source: "github"; id: string; title: string; status: "open" | "closed"; map?: true; progress?: WorkProgress };
 /** One Ticket row of `work.list`, with its explicit parent Spec key (`github:<id>` or `scratch:<slug>`); absent when unlinked. */
 export type WorkTicketSummary = TicketSummary & { parentKey?: string };
+/** `work.list` cache key (daemon and client share it); the filter is part of the key. */
+export const workListKey = (cwd: string, filter: WorkFilter): string => `${cwd}\0${filter}`;
+/** The Project cwd part of a `work.list` cache key. */
+export const workListKeyCwd = (key: string): string => {
+  const at = key.lastIndexOf("\0");
+  return at < 0 ? key : key.slice(0, at);
+};
 /** Reply to `work.list`: one aggregate, lightweight list (no bodies). */
 export type WorkListResult = {
   specs: WorkSpecSummary[];

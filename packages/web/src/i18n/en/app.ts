@@ -743,6 +743,7 @@ export default {
   "app.work.graph.title": "Relation graph",
   "app.work.graph.close": "Close",
   "app.work.graph.node.spec": "Spec",
+  "app.work.graph.node.map": "Map",
   "app.work.graph.node.ticket": "Ticket",
   "app.work.graph.edge.parent": "{from} → {to} (parent)",
   "app.work.graph.edge.blocker": "{from} is blocked by {to}",

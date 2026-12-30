@@ -96,7 +96,8 @@ const baseArtifacts: ScratchArtifact[] = [{ path: "/p/.scratch/login/report.html
 
 function resultFor(filter: "open" | "closed" | "all", tracker: WorkListResult["tracker"] = trackerLocal): WorkListResult {
   const allTickets = [withParent(openTicket("login/01", "login", "Add form"), "scratch:login"), withParent(blockedTicket, "scratch:login"), withParent(looseTicket), withParent(closedTicket, "scratch:login")];
-  const specs = [openSpec, closedSpec];
+  // Server-side progress counts every child, including the closed one hidden by Open/Closed.
+  const specs = [{ ...openSpec, progress: { done: 1, total: 3 } }, { ...closedSpec, progress: { done: 0, total: 0 } }];
   const tickets = filter === "open" ? allTickets.filter((t) => !t.completed) : filter === "closed" ? allTickets.filter((t) => t.completed) : allTickets;
   return {
     specs: filter === "open" ? specs.filter((s) => s.status === "open") : filter === "closed" ? specs.filter((s) => s.status === "closed") : specs,
@@ -251,11 +252,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function mount(client: Client, o: { view?: SessionView; visible?: boolean } = {}) {
+async function mount(client: Client, o: { sessionView?: SessionView; visible?: boolean } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", view: o.view, visible }));
+  const render = (visible = o.visible ?? true) => act(() => root.render(WorkPanel, { client, cwd: "/p", sessionView: o.sessionView, visible }));
   await render();
   return {
     root,
@@ -270,30 +271,30 @@ async function mount(client: Client, o: { view?: SessionView; visible?: boolean 
 it("lists grouped Specs and Tickets by default with Open filter, progress, status badges, blockers and collapsed Unlinked", async () => {
   const c = fake();
   await mount(c.client);
-  expect(c.calls.filter((m) => m.type === "work.list")).toEqual([expect.objectContaining({ cwd: "/p", filter: "open" })]);
-  expect(q("work-panel")).not.toBeNull();
-  expect(q("work-tracker")!.textContent).toContain("Local tracker");
-  expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["scratch:login"]);
-  expect(q("work-spec-group")!.getAttribute("data-spec-status")).toBe("open");
-  expect(q("work-spec-toggle")!.getAttribute("aria-expanded")).toBe("true");
-  expect(q("work-spec-progress")!.textContent).toBe("0/2");
-  expect(all("ticket-row").map((r) => r.dataset.ticketId)).toEqual(["login/01", "login/02"]);
-  expect(q("ticket-row")!.textContent).toContain("login/01");
-  expect(q("ticket-row")!.textContent).toContain("Add form");
-  expect(q("work-ticket-status")!.textContent).toBe("Frontier");
-  expect(q("work-ticket-blocker")).not.toBeNull();
-  expect(q("work-ticket-blocker")!.getAttribute("title")).toContain("01");
+  expect.soft(c.calls.filter((m) => m.type === "work.list"), "c.calls.filter((m) => m.type === \"work.list\")").toEqual([expect.objectContaining({ cwd: "/p", filter: "open" })]);
+  expect.soft(q("work-panel"), "q(\"work-panel\")").not.toBeNull();
+  expect.soft(q("work-tracker")!.textContent, "q(\"work-tracker\")!.textContent").toContain("Local tracker");
+  expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["scratch:login"]);
+  expect.soft(q("work-spec-group")!.getAttribute("data-spec-status"), "q(\"work-spec-group\")!.getAttribute(\"data-spec-status\")").toBe("open");
+  expect.soft(q("work-spec-toggle")!.getAttribute("aria-expanded"), "q(\"work-spec-toggle\")!.getAttribute(\"aria-expanded\")").toBe("true");
+  expect.soft(q("work-spec-progress")!.textContent, "q(\"work-spec-progress\")!.textContent").toBe("1/3");
+  expect.soft(all("ticket-row").map((r) => r.dataset.ticketId), "all(\"ticket-row\").map((r) => r.dataset.ticketId)").toEqual(["login/01", "login/02"]);
+  expect.soft(q("ticket-row")!.textContent, "q(\"ticket-row\")!.textContent").toContain("login/01");
+  expect.soft(q("ticket-row")!.textContent, "q(\"ticket-row\")!.textContent").toContain("Add form");
+  expect.soft(q("work-ticket-status")!.textContent, "q(\"work-ticket-status\")!.textContent").toBe("Frontier");
+  expect.soft(q("work-ticket-blocker"), "q(\"work-ticket-blocker\")").not.toBeNull();
+  expect.soft(q("work-ticket-blocker")!.getAttribute("title"), "q(\"work-ticket-blocker\")!.getAttribute(\"title\")").toContain("01");
   // Labels and feature stay out of the compact list.
-  expect(q("work-panel")!.textContent).not.toContain("bug");
+  expect.soft(q("work-panel")!.textContent, "Labels and feature stay out of the compact list.").not.toContain("bug");
   // Unlinked is collapsed at the end and opens on click.
-  expect(q("work-unlinked-group")!.textContent).toContain("Unlinked");
-  expect(all("ticket-row").some((r) => r.dataset.ticketId === "12")).toBe(false);
+  expect.soft(q("work-unlinked-group")!.textContent, "Unlinked is collapsed at the end and opens on click.").toContain("Unlinked");
+  expect.soft(all("ticket-row").some((r) => r.dataset.ticketId === "12"), "Unlinked is collapsed at the end and opens on click.").toBe(false);
   q("work-unlinked-toggle")!.click();
   await settle();
-  expect(all("ticket-row").some((r) => r.dataset.ticketId === "12")).toBe(true);
+  expect.soft(all("ticket-row").some((r) => r.dataset.ticketId === "12"), "all(\"ticket-row\").some((r) => r.dataset.ticketId === \"12\")").toBe(true);
   const loose = all("ticket-row").find((r) => r.dataset.ticketId === "12")!;
-  expect(loose.textContent).toContain("#12");
-  expect(loose.querySelector('[data-testid="work-ticket-status"]')!.textContent).toBe("Blocked");
+  expect.soft(loose.textContent, "loose.textContent").toContain("#12");
+  expect.soft(loose.querySelector('[data-testid="work-ticket-status"]')!.textContent, "loose.querySelector('[data-testid=\"work-ticket-status\"]')!.textContent").toBe("Blocked");
 });
 
 it("switches Open | Closed | All with server-side filter requests and remembers the choice per browser", async () => {
@@ -302,62 +303,62 @@ it("switches Open | Closed | All with server-side filter requests and remembers 
   q("work-filter-all")!.click();
   await vi.waitFor(() => expect(c.calls.some((m) => m.type === "work.list" && m.filter === "all")).toBe(true));
   await settle();
-  expect(q("work-filter-all")!.getAttribute("aria-pressed")).toBe("true");
-  expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["scratch:login", "github:9"]);
-  expect(q("work-spec-progress")!.textContent).toBe("1/3");
+  expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
+  expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["scratch:login", "github:9"]);
+  expect.soft(q("work-spec-progress")!.textContent, "q(\"work-spec-progress\")!.textContent").toBe("1/3");
   // Closed spec group is collapsed by default; open stays expanded.
   const groups = all("work-spec-group");
-  expect(groups[0]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded")).toBe("true");
-  expect(groups[1]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded")).toBe("false");
-  expect(groups[1]!.querySelector('[data-testid="ticket-row"]')).toBeNull();
+  expect.soft(groups[0]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded"), "groups[0]!.querySelector('[data-testid=\"work-spec-toggle\"]')!.getAttribute(\"aria-expanded\")").toBe("true");
+  expect.soft(groups[1]!.querySelector('[data-testid="work-spec-toggle"]')!.getAttribute("aria-expanded"), "groups[1]!.querySelector('[data-testid=\"work-spec-toggle\"]')!.getAttribute(\"aria-expanded\")").toBe("false");
+  expect.soft(groups[1]!.querySelector('[data-testid="ticket-row"]'), "groups[1]!.querySelector('[data-testid=\"ticket-row\"]')").toBeNull();
 
   q("work-filter-closed")!.click();
   await vi.waitFor(() => expect(c.calls.some((m) => m.type === "work.list" && m.filter === "closed")).toBe(true));
   await settle();
-  expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
-  expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["github:9"]);
+  expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
+  expect.soft(all("spec-row").map((r) => r.dataset.specKey), "all(\"spec-row\").map((r) => r.dataset.specKey)").toEqual(["github:9"]);
 
   // Remembered on the next mount.
   const callsBefore = c.calls.length;
   await mount(c.client);
   const listCalls = c.calls.slice(callsBefore).filter((m) => m.type === "work.list");
-  expect(listCalls[0]).toMatchObject({ filter: "closed" });
-  expect(q("work-filter-closed")!.getAttribute("aria-pressed")).toBe("true");
+  expect.soft(listCalls[0], "listCalls[0]").toMatchObject({ filter: "closed" });
+  expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
 });
 
 it("switches to the Artifacts view, groups pages by feature, remembers the view and opens the preview dialog", async () => {
   const c = fake();
-  await mount(c.client, { view: sessionView() });
+  await mount(c.client, { sessionView: sessionView() });
   const listsBeforeView = c.calls.filter((m) => m.type === "work.list").length;
   q("work-view-artifacts")!.click();
   await settle();
-  expect(q("work-artifact-list")).not.toBeNull();
-  expect(q("work-spec-list")).toBeNull();
-  expect(q("work-filter")).toBeNull();
-  expect(c.calls.filter((m) => m.type === "work.list")).toHaveLength(listsBeforeView);
-  expect(localStorage.getItem("agent-deck.workView")).toBe("artifacts");
-  expect(q("work-artifact-feature")!.textContent).toBe("login");
-  expect(q("scratch-artifact-row")!.textContent).toContain("Login report");
-  expect(q("session-artifact-row")!.textContent).toContain("Remote report");
+  expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
+  expect.soft(q("work-spec-list"), "q(\"work-spec-list\")").toBeNull();
+  expect.soft(q("work-filter"), "q(\"work-filter\")").toBeNull();
+  expect.soft(c.calls.filter((m) => m.type === "work.list"), "c.calls.filter((m) => m.type === \"work.list\")").toHaveLength(listsBeforeView);
+  expect.soft(localStorage.getItem("agent-deck.workView"), "localStorage.getItem(\"agent-deck.workView\")").toBe("artifacts");
+  expect.soft(q("work-artifact-feature")!.textContent, "q(\"work-artifact-feature\")!.textContent").toBe("login");
+  expect.soft(q("scratch-artifact-row")!.textContent, "q(\"scratch-artifact-row\")!.textContent").toContain("Login report");
+  expect.soft(q("session-artifact-row")!.textContent, "q(\"session-artifact-row\")!.textContent").toContain("Remote report");
 
   q("scratch-artifact-row")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
   await vi.waitFor(() => expect(q("artifact-preview")).not.toBeNull());
-  expect(q("artifact-preview")!.getAttribute("src")).toContain("/preview/x");
-  expect(c.calls.some((m) => m.type === "fs.read" && m.path === "/p/.scratch/login/report.html")).toBe(true);
+  expect.soft(q("artifact-preview")!.getAttribute("src"), "q(\"artifact-preview\")!.getAttribute(\"src\")").toContain("/preview/x");
+  expect.soft(c.calls.some((m) => m.type === "fs.read" && m.path === "/p/.scratch/login/report.html"), "c.calls.some((m) => m.type === \"fs.read\" && m.path === \"/p/.scratch/login/report.html\")").toBe(true);
   q("work-dialog-close")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 
   q("session-artifact-row")!.click();
   await vi.waitFor(() => expect(q("session-artifact-detail")).not.toBeNull());
-  expect(q("session-artifact-link")!.textContent).toBe("https://claude.ai/artifact/abc123");
+  expect.soft(q("session-artifact-link")!.textContent, "q(\"session-artifact-link\")!.textContent").toBe("https://claude.ai/artifact/abc123");
   q("work-dialog-close")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 
   // View choice survives a remount, showing the cached list while revalidating.
-  await mount(c.client, { view: sessionView() });
-  expect(q("work-artifact-list")).not.toBeNull();
-  expect(q("work-view-artifacts")!.getAttribute("aria-pressed")).toBe("true");
+  await mount(c.client, { sessionView: sessionView() });
+  expect.soft(q("work-artifact-list"), "q(\"work-artifact-list\")").not.toBeNull();
+  expect.soft(q("work-view-artifacts")!.getAttribute("aria-pressed"), "q(\"work-view-artifacts\")!.getAttribute(\"aria-pressed\")").toBe("true");
 });
 
 it("clicking a Spec opens the existing detail dialog, reads its body and saves a scratch spec through fs.write", async () => {
@@ -366,11 +367,11 @@ it("clicking a Spec opens the existing detail dialog, reads its body and saves a
   q("spec-row")!.click();
   await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
   await vi.waitFor(() => expect(q("spec-preview")!.textContent).toContain("Body"));
-  expect(c.calls.some((m) => m.type === "spec.read" && m.path === "/p/.scratch/login/spec.md")).toBe(true);
+  expect.soft(c.calls.some((m) => m.type === "spec.read" && m.path === "/p/.scratch/login/spec.md"), "c.calls.some((m) => m.type === \"spec.read\" && m.path === \"/p/.scratch/login/spec.md\")").toBe(true);
   q("work-mode-edit")!.click();
   await settle();
   const save = q<HTMLButtonElement>("work-save")!;
-  expect(save.disabled).toBe(true);
+  expect.soft(save.disabled, "save.disabled").toBe(true);
   q("work-dialog-close")!.click();
   await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
 });
@@ -381,14 +382,14 @@ it("clicking a Ticket opens the detail dialog with actions, acceptance and edits
   all("ticket-row")[0]!.click();
   await vi.waitFor(() => expect(q("ticket-preview")).not.toBeNull());
   await vi.waitFor(() => expect(q("ticket-dialog-meta")!.textContent).toContain("login/01"));
-  expect(q("ticket-body")!.textContent).toContain("Body");
-  expect(all("ticket-acceptance-item")).toHaveLength(1);
+  expect.soft(q("ticket-body")!.textContent, "q(\"ticket-body\")!.textContent").toContain("Body");
+  expect.soft(all("ticket-acceptance-item"), "all(\"ticket-acceptance-item\")").toHaveLength(1);
   (all("ticket-acceptance-item")[0] as HTMLInputElement).click();
   await vi.waitFor(() => expect(c.calls.some((m) => m.type === "tickets.update" && (m.action as { kind?: string } | undefined)?.kind === "check")).toBe(true));
   await settle();
-  expect(c.disk("/p/.scratch/login/issues/01-x.md")).toContain("- [x] Check");
+  expect.soft(c.disk("/p/.scratch/login/issues/01-x.md"), "c.disk(\"/p/.scratch/login/issues/01-x.md\")").toContain("- [x] Check");
   // The action revalidates the list.
-  expect(c.calls.filter((m) => m.type === "work.list").length).toBeGreaterThan(1);
+  expect.soft(c.calls.filter((m) => m.type === "work.list").length, "The action revalidates the list.").toBeGreaterThan(1);
 
   const claim = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="work-detail-dialog"] button')].find((b) => b.textContent === "Claim")!;
   claim.click();
@@ -415,18 +416,18 @@ it("edits a GitHub ticket title and body with tickets.update edit", async () => 
   q("work-save")!.click();
   await vi.waitFor(() => expect(c.calls.some((m) => m.type === "tickets.update" && (m.action as { kind?: string } | undefined)?.kind === "edit")).toBe(true));
   const call = c.calls.find((m) => m.type === "tickets.update" && (m.action as { kind?: string } | undefined)?.kind === "edit")!;
-  expect(call.action).toMatchObject({ kind: "edit", title: "Renamed" });
+  expect.soft(call.action, "call.action").toMatchObject({ kind: "edit", title: "Renamed" });
 });
 
 it("shows cached data immediately on reopen while revalidating, does not refetch when visibility switches, and refreshes fresh on demand", async () => {
   const c = fake();
   const m = await mount(c.client);
   await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
-  expect(c.calls.filter((x) => x.type === "work.list")).toHaveLength(1);
+  expect.soft(c.calls.filter((x) => x.type === "work.list"), "c.calls.filter((x) => x.type === \"work.list\")").toHaveLength(1);
 
   await m.setVisible(false);
   await m.setVisible(true);
-  expect(c.calls.filter((x) => x.type === "work.list")).toHaveLength(1);
+  expect.soft(c.calls.filter((x) => x.type === "work.list"), "c.calls.filter((x) => x.type === \"work.list\")").toHaveLength(1);
 
   // Reopen in a new component: the cached list paints before the revalidation reply arrives.
   act(() => m.root.unmount());
@@ -445,8 +446,8 @@ it("shows cached data immediately on reopen while revalidating, does not refetch
   };
   const m2 = await mount(c.client);
   // Cached rows show while the background request is still in flight.
-  expect(all("spec-row")).toHaveLength(1);
-  expect(c.calls.filter((x) => x.type === "work.list")).toHaveLength(2);
+  expect.soft(all("spec-row"), "Cached rows show while the background request is still in flight.").toHaveLength(1);
+  expect.soft(c.calls.filter((x) => x.type === "work.list"), "Cached rows show while the background request is still in flight.").toHaveLength(2);
   release?.();
   await settle();
   void m2;
@@ -467,7 +468,7 @@ it("invalidates and refreshes on .scratch fs.changed events, ignores other paths
   const before = c.calls.filter((x) => x.type === "work.list").length;
   c.changed("/p/src/app.ts");
   await settle();
-  expect(c.calls.filter((x) => x.type === "work.list")).toHaveLength(before);
+  expect.soft(c.calls.filter((x) => x.type === "work.list"), "c.calls.filter((x) => x.type === \"work.list\")").toHaveLength(before);
   c.changed("/p/.scratch/login/spec.md");
   await vi.waitFor(() => expect(c.calls.filter((x) => x.type === "work.list").length).toBeGreaterThan(before));
 
@@ -481,7 +482,7 @@ it("invalidates and refreshes on .scratch fs.changed events, ignores other paths
 it("asks nothing while hidden", async () => {
   const hidden = fake();
   const m = await mount(hidden.client, { visible: false });
-  expect(hidden.calls).toEqual([]);
+  expect.soft(hidden.calls, "hidden.calls").toEqual([]);
   await m.setVisible(true);
   await vi.waitFor(() => expect(hidden.calls.some((x) => x.type === "work.list")).toBe(true));
 });
@@ -496,15 +497,15 @@ it("shows empty, error and tracker fallback states", async () => {
   const errored = fake({ listError: "boom" });
   const m2 = await mount(errored.client);
   await vi.waitFor(() => expect(q("work-list-error")).not.toBeNull());
-  expect(q("work-list-error")!.textContent).toContain("boom");
+  expect.soft(q("work-list-error")!.textContent, "q(\"work-list-error\")!.textContent").toContain("boom");
   act(() => m2.root.unmount());
   document.body.innerHTML = "";
 
   const fallback = fake({ tracker: { kind: "github", repo: "acme/widgets", available: false, reason: "not logged in" } as WorkListResult["tracker"], fallback: true });
   await mount(fallback.client);
   await vi.waitFor(() => expect(q("work-tracker")).not.toBeNull());
-  expect(q("work-tracker")!.textContent).toContain("Tracker unavailable");
-  expect(q("work-tracker")!.textContent).toContain("only local");
+  expect.soft(q("work-tracker")!.textContent, "q(\"work-tracker\")!.textContent").toContain("Tracker unavailable");
+  expect.soft(q("work-tracker")!.textContent, "q(\"work-tracker\")!.textContent").toContain("only local");
 });
 
 it("supports GitHub Spec rows read-only in the detail dialog", async () => {
@@ -515,7 +516,7 @@ it("supports GitHub Spec rows read-only in the detail dialog", async () => {
   all("spec-row").find((r) => r.dataset.specKey === "github:9")!.click();
   await vi.waitFor(() => expect(q("spec-preview")).not.toBeNull());
   await vi.waitFor(() => expect(q("spec-preview")!.textContent).toContain("Body for #9"));
-  expect(q("work-mode-edit")).toBeNull();
+  expect.soft(q("work-mode-edit"), "q(\"work-mode-edit\")").toBeNull();
 });
 
 it("edits and saves a scratch spec through fs.write, then revalidates the list", async () => {
@@ -528,12 +529,12 @@ it("edits and saves a scratch spec through fs.write, then revalidates the list",
   const cm = EditorView.findFromDOM(q("code-editor")!.querySelector(".cm-editor")!)!;
   await act(async () => cm.dispatch({ changes: { from: 0, insert: "DRAFT " } }));
   await settle();
-  expect(q<HTMLButtonElement>("work-save")!.disabled).toBe(false);
+  expect.soft(q<HTMLButtonElement>("work-save")!.disabled, "q<HTMLButtonElement>(\"work-save\")!.disabled").toBe(false);
   const listsBefore = c.calls.filter((m) => m.type === "work.list").length;
   q("work-save")!.click();
   await vi.waitFor(() => expect(c.disk("/p/.scratch/login/spec.md")).toContain("DRAFT"));
   await vi.waitFor(() => expect(c.calls.filter((m) => m.type === "work.list").length).toBeGreaterThan(listsBefore));
-  expect(c.calls.find((m) => m.type === "fs.write")).toMatchObject({ path: "/p/.scratch/login/spec.md", baseMtime: 10 });
+  expect.soft(c.calls.find((m) => m.type === "fs.write"), "c.calls.find((m) => m.type === \"fs.write\")").toMatchObject({ path: "/p/.scratch/login/spec.md", baseMtime: 10 });
 });
 
 it("shows a save conflict for a scratch spec and reloads from disk on request", async () => {
@@ -551,7 +552,7 @@ it("shows a save conflict for a scratch spec and reloads from disk on request", 
   await vi.waitFor(() => expect(q("spec-conflict")).not.toBeNull());
   q("spec-reload")!.click();
   await settle();
-  expect(q("spec-conflict")).toBeNull();
+  expect.soft(q("spec-conflict"), "q(\"spec-conflict\")").toBeNull();
   q("work-mode-preview")!.click();
   await vi.waitFor(() => expect(q("spec-preview")!.textContent).toContain("Changed on disk"));
 });
@@ -568,7 +569,7 @@ it("edits and saves a scratch ticket through fs.write and refreshes its dialog",
   await settle();
   q("work-save")!.click();
   await vi.waitFor(() => expect(c.disk("/p/.scratch/login/issues/01-x.md")).toContain("EDITED"));
-  expect(c.calls.find((m) => m.type === "fs.write")).toMatchObject({ path: "/p/.scratch/login/issues/01-x.md", baseMtime: 10 });
+  expect.soft(c.calls.find((m) => m.type === "fs.write"), "c.calls.find((m) => m.type === \"fs.write\")").toMatchObject({ path: "/p/.scratch/login/issues/01-x.md", baseMtime: 10 });
 });
 
 it("edits and saves an Artifact from the Artifacts view", async () => {
@@ -588,6 +589,57 @@ it("edits and saves an Artifact from the Artifacts view", async () => {
   await vi.waitFor(() => expect(c.disk("/p/.scratch/login/report.html")).toContain("NEW"));
 });
 
+it("groups children under a wayfinder map parent and opens its detail through tickets.read", async () => {
+  const mapSpec: WorkSpecSummary = { source: "github", id: "20", title: "Wayfinder map", status: "open", map: true, progress: { done: 1, total: 2 } };
+  const mapChild: WorkTicketSummary = {
+    id: "21",
+    title: "Map child",
+    source: "github",
+    status: "open",
+    labels: [],
+    blockers: [],
+    blocked: false,
+    claimed: false,
+    completed: false,
+    frontier: true,
+    parentKey: "github:20",
+  };
+  const mapDetail: TicketDetail = { ...mapChild, id: "20", title: "Wayfinder map", labels: ["wayfinder:map"], body: "# Map\n\nNotes\n", acceptance: [] };
+  const c = fake({
+    details: { "20": mapDetail },
+    result: () => ({ specs: [mapSpec], tickets: [mapChild], artifacts: [], tracker: trackerGithub, source: "github", fallback: false }),
+  });
+  await mount(c.client);
+  await vi.waitFor(() => expect(all("spec-row")).toHaveLength(1));
+  const row = q("spec-row")!;
+  expect.soft(row.dataset.specKey, "row.dataset.specKey").toBe("github:20");
+  expect.soft(row.dataset.specMap, "row.dataset.specMap").toBe("true");
+  expect.soft(q("work-spec-progress")!.textContent, "q(\"work-spec-progress\")!.textContent").toBe("1/2");
+  expect.soft(all("ticket-row").map((r) => r.dataset.ticketId), "all(\"ticket-row\").map((r) => r.dataset.ticketId)").toEqual(["21"]);
+  expect.soft(q("work-unlinked-group"), "q(\"work-unlinked-group\")").toBeNull();
+
+  // Clicking the map parent opens the existing Ticket detail dialog via tickets.read (never spec.read).
+  row.click();
+  await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
+  await vi.waitFor(() => expect(q("ticket-dialog-meta")!.textContent).toContain("20"));
+  expect.soft(c.calls.some((m) => m.type === "tickets.read" && m.id === "20"), "c.calls.some((m) => m.type === \"tickets.read\" && m.id === \"20\")").toBe(true);
+  expect.soft(c.calls.some((m) => m.type === "spec.read"), "c.calls.some((m) => m.type === \"spec.read\")").toBe(false);
+  q("work-dialog-close")!.click();
+  await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+
+  // The relation graph draws the map parent node and opens the same dialog on pick.
+  q("work-graph-open")!.click();
+  await vi.waitFor(() => expect(q("work-graph-dialog")).not.toBeNull());
+  const node = all("work-graph-node").find((n) => n.dataset.nodeKey === "github:20")!;
+  expect.soft(node.dataset.nodeMap, "node.dataset.nodeMap").toBe("true");
+  expect.soft(node.getAttribute("aria-label"), "node.getAttribute(\"aria-label\")").toContain("Map");
+  expect.soft(all("work-graph-edge").map((e) => `${e.dataset.edgeKind}:${e.dataset.from}->${e.dataset.to}`), "all(\"work-graph-edge\").map((e) => `${e.dataset.edgeKind}:${e.dataset.from}->${e.dataset.to}`)").toEqual(["parent:github:20->ticket:21"]);
+  node.click();
+  await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+  await vi.waitFor(() => expect(q("ticket-dialog-meta")!.textContent).toContain("20"));
+  expect.soft(c.calls.some((m) => m.type === "spec.read"), "c.calls.some((m) => m.type === \"spec.read\")").toBe(false);
+});
+
 describe("Work relation graph", () => {
   const graphNodes = () => all("work-graph-node");
   const graphNode = (key: string) => graphNodes().find((n) => n.dataset.nodeKey === key)!;
@@ -605,84 +657,84 @@ describe("Work relation graph", () => {
     const c = fake();
     await mount(c.client);
     const opener = q<HTMLButtonElement>("work-graph-open")!;
-    expect(opener).not.toBeNull();
-    expect(opener.getAttribute("aria-label")).toBe("Relation graph");
-    expect(q("work-graph-dialog")).toBeNull();
+    expect.soft(opener, "opener").not.toBeNull();
+    expect.soft(opener.getAttribute("aria-label"), "opener.getAttribute(\"aria-label\")").toBe("Relation graph");
+    expect.soft(q("work-graph-dialog"), "q(\"work-graph-dialog\")").toBeNull();
     opener.focus();
     await openGraph();
 
     const dialog = q("work-graph-dialog")!;
-    expect(dialog.getAttribute("role")).toBe("dialog");
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect.soft(dialog.getAttribute("role"), "dialog.getAttribute(\"role\")").toBe("dialog");
+    expect.soft(dialog.getAttribute("aria-modal"), "dialog.getAttribute(\"aria-modal\")").toBe("true");
     // Full-size, much larger than the 480px side pane.
-    expect(dialog.className).toMatch(/min\(96vw,1600px\)|1600px/);
-    expect(q("work-graph-title")!.textContent).toBe("Relation graph");
-    expect(document.querySelector('[aria-modal="true"]')).toBe(dialog);
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(dialog.getAttribute("aria-labelledby") === q("work-graph-title")!.id || dialog.getAttribute("aria-label")).toBeTruthy();
+    expect.soft(dialog.className, "Full-size, much larger than the 480px side pane.").toMatch(/min\(96vw,1600px\)|1600px/);
+    expect.soft(q("work-graph-title")!.textContent, "Full-size, much larger than the 480px side pane.").toBe("Relation graph");
+    expect.soft(document.querySelector('[aria-modal="true"]'), "Full-size, much larger than the 480px side pane.").toBe(dialog);
+    expect.soft(dialog.contains(document.activeElement), "Full-size, much larger than the 480px side pane.").toBe(true);
+    expect.soft(dialog.getAttribute("aria-labelledby") === q("work-graph-title")!.id || dialog.getAttribute("aria-label"), "Full-size, much larger than the 480px side pane.").toBeTruthy();
     // The canvas is scrollable for large graphs and places nodes from the pure layout.
-    expect(q("work-graph-scroll")!.className).toContain("overflow-auto");
+    expect.soft(q("work-graph-scroll")!.className, "The canvas is scrollable for large graphs and places nodes from the pure layout.").toContain("overflow-auto");
 
     // Default Open filter: only open items arrive; closed ones are not shown.
-    expect(graphNodes().map((n) => `${n.dataset.nodeKind}:${n.dataset.nodeKey}:${n.dataset.status}`)).toEqual([
+    expect.soft(graphNodes().map((n) => `${n.dataset.nodeKind}:${n.dataset.nodeKey}:${n.dataset.status}`), "Default Open filter: only open items arrive; closed ones are not shown.").toEqual([
       "spec:scratch:login:open",
       "ticket:ticket:login/01:open",
       "ticket:ticket:login/02:blocked",
       "ticket:ticket:12:claimed",
     ]);
-    expect(graphNode("scratch:login").textContent).toContain("Login flow");
-    expect(graphNode("ticket:login/01").textContent).toContain("Add form");
+    expect.soft(graphNode("scratch:login").textContent, "graphNode(\"scratch:login\").textContent").toContain("Login flow");
+    expect.soft(graphNode("ticket:login/01").textContent, "graphNode(\"ticket:login/01\").textContent").toContain("Add form");
     // Accessible names for nodes and filter controls.
     for (const n of graphNodes()) {
-      expect(n.tagName).toBe("BUTTON");
-      expect(n.getAttribute("aria-label")).toBeTruthy();
-      expect(n.getAttribute("aria-label")).toContain(n.dataset.nodeKind === "spec" ? "Spec" : "Ticket");
+      expect.soft(n.tagName, "n.tagName").toBe("BUTTON");
+      expect.soft(n.getAttribute("aria-label"), "n.getAttribute(\"aria-label\")").toBeTruthy();
+      expect.soft(n.getAttribute("aria-label"), "n.getAttribute(\"aria-label\")").toContain(n.dataset.nodeKind === "spec" ? "Spec" : "Ticket");
     }
-    expect(graphNode("scratch:login").getAttribute("aria-label")).toContain("Login flow");
-    expect(graphNode("ticket:login/01").getAttribute("aria-label")).toContain("Add form");
-    expect(graphNode("ticket:login/02").getAttribute("aria-label")).toContain("Blocked");
-    expect(graphNode("ticket:12").getAttribute("aria-label")).toContain("Claimed");
+    expect.soft(graphNode("scratch:login").getAttribute("aria-label"), "graphNode(\"scratch:login\").getAttribute(\"aria-label\")").toContain("Login flow");
+    expect.soft(graphNode("ticket:login/01").getAttribute("aria-label"), "graphNode(\"ticket:login/01\").getAttribute(\"aria-label\")").toContain("Add form");
+    expect.soft(graphNode("ticket:login/02").getAttribute("aria-label"), "graphNode(\"ticket:login/02\").getAttribute(\"aria-label\")").toContain("Blocked");
+    expect.soft(graphNode("ticket:12").getAttribute("aria-label"), "graphNode(\"ticket:12\").getAttribute(\"aria-label\")").toContain("Claimed");
     const filter = q("work-graph-filter")!;
-    expect(filter.getAttribute("role")).toBe("group");
-    expect(filter.getAttribute("aria-label")).toBe("Status filter");
-    expect(q("work-graph-filter-open")!.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(filter.getAttribute("role"), "filter.getAttribute(\"role\")").toBe("group");
+    expect.soft(filter.getAttribute("aria-label"), "filter.getAttribute(\"aria-label\")").toBe("Status filter");
+    expect.soft(q("work-graph-filter-open")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-open\")!.getAttribute(\"aria-pressed\")").toBe("true");
 
     // Edges are SVG elements behind the nodes: parent solid lines, blocker dashed arrow.
     const parent = edgeRows("parent");
-    expect(parent.map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["scratch:login->ticket:login/01", "scratch:login->ticket:login/02"]);
+    expect.soft(parent.map((e) => `${e.dataset.from}->${e.dataset.to}`), "parent.map((e) => `${e.dataset.from}->${e.dataset.to}`)").toEqual(["scratch:login->ticket:login/01", "scratch:login->ticket:login/02"]);
     const blocker = edgeRows("blocker");
-    expect(blocker.map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["ticket:login/02->ticket:login/01"]);
+    expect.soft(blocker.map((e) => `${e.dataset.from}->${e.dataset.to}`), "blocker.map((e) => `${e.dataset.from}->${e.dataset.to}`)").toEqual(["ticket:login/02->ticket:login/01"]);
     const parentPath = parent[0]!.querySelector("path")!;
-    expect(parentPath.getAttribute("d")).toMatch(/^M /);
-    expect(parentPath.getAttribute("stroke-dasharray")).toBeNull();
-    expect(parentPath.getAttribute("marker-end")).toBeNull();
+    expect.soft(parentPath.getAttribute("d"), "parentPath.getAttribute(\"d\")").toMatch(/^M /);
+    expect.soft(parentPath.getAttribute("stroke-dasharray"), "parentPath.getAttribute(\"stroke-dasharray\")").toBeNull();
+    expect.soft(parentPath.getAttribute("marker-end"), "parentPath.getAttribute(\"marker-end\")").toBeNull();
     const blockerPath = blocker[0]!.querySelector("path")!;
-    expect(blockerPath.getAttribute("d")).toMatch(/^M /);
-    expect(blockerPath.getAttribute("stroke-dasharray")).toBeTruthy();
-    expect(blockerPath.getAttribute("marker-end")).toBeTruthy();
+    expect.soft(blockerPath.getAttribute("d"), "blockerPath.getAttribute(\"d\")").toMatch(/^M /);
+    expect.soft(blockerPath.getAttribute("stroke-dasharray"), "blockerPath.getAttribute(\"stroke-dasharray\")").toBeTruthy();
+    expect.soft(blockerPath.getAttribute("marker-end"), "blockerPath.getAttribute(\"marker-end\")").toBeTruthy();
     for (const e of graphEdges()) {
-      expect(e.querySelector("title")?.textContent).toBeTruthy();
-      expect(e.getAttribute("aria-label")).toBeTruthy();
+      expect.soft(e.querySelector("title")?.textContent, "e.querySelector(\"title\")?.textContent").toBeTruthy();
+      expect.soft(e.getAttribute("aria-label"), "e.getAttribute(\"aria-label\")").toBeTruthy();
     }
     const svg = q("work-graph-edges")!;
     const firstNode = graphNodes()[0]!;
-    expect(svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect.soft(svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING, "svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING").toBeTruthy();
 
     // Switch to All from the modal: shared filter updates, a work.list request is sent, and closed items/styles appear.
     q("work-graph-filter-all")!.click();
     await waitList(c, "all");
     await vi.waitFor(() => expect(graphNode("github:9")).toBeTruthy());
-    expect(q("work-filter-all")!.getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem("agent-deck.workFilter")).toBe("all");
-    expect(graphNode("github:9").dataset.status).toBe("closed");
-    expect(graphNode("ticket:login/03").dataset.status).toBe("closed");
-    expect(edgeRows("parent").map((e) => e.dataset.to)).toContain("ticket:login/03");
+    expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("all");
+    expect.soft(graphNode("github:9").dataset.status, "graphNode(\"github:9\").dataset.status").toBe("closed");
+    expect.soft(graphNode("ticket:login/03").dataset.status, "graphNode(\"ticket:login/03\").dataset.status").toBe("closed");
+    expect.soft(edgeRows("parent").map((e) => e.dataset.to), "edgeRows(\"parent\").map((e) => e.dataset.to)").toContain("ticket:login/03");
     // Distinct visual styles for the four statuses.
     const classes = new Map(["open", "claimed", "blocked", "closed"].map((s) => [s, graphNodes().find((n) => n.dataset.status === s)!.className]));
-    expect(new Set(classes.values()).size).toBe(4);
-    expect(classes.get("blocked")).not.toBe(classes.get("open"));
-    expect(classes.get("claimed")).not.toBe(classes.get("blocked"));
-    expect(classes.get("closed")).not.toBe(classes.get("open"));
+    expect.soft(new Set(classes.values()).size, "new Set(classes.values()).size").toBe(4);
+    expect.soft(classes.get("blocked"), "classes.get(\"blocked\")").not.toBe(classes.get("open"));
+    expect.soft(classes.get("claimed"), "classes.get(\"claimed\")").not.toBe(classes.get("blocked"));
+    expect.soft(classes.get("closed"), "classes.get(\"closed\")").not.toBe(classes.get("open"));
 
     // Focus is trapped inside the modal: Tab on the last control wraps to the first.
     const last = graphNodes().at(-1)!;
@@ -690,8 +742,8 @@ describe("Work relation graph", () => {
     const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     last.dispatchEvent(tab);
     await settle();
-    expect(tab.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(q("work-graph-filter-open"));
+    expect.soft(tab.defaultPrevented, "tab.defaultPrevented").toBe(true);
+    expect.soft(document.activeElement, "document.activeElement").toBe(q("work-graph-filter-open"));
 
     // Escape closes the modal and returns focus to the header button.
     const esc = (target: Element = document.activeElement ?? document.body) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -707,34 +759,34 @@ describe("Work relation graph", () => {
     q("work-graph-filter-closed")!.click();
     await waitList(c, "closed");
     await vi.waitFor(() => expect(graphNodes().every((n) => n.dataset.status === "closed")).toBe(true));
-    expect(q("work-filter-closed")!.getAttribute("aria-pressed")).toBe("true");
-    expect(q("work-graph-filter-closed")!.getAttribute("aria-pressed")).toBe("true");
-    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
-    expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["github:9", "ticket:login/03"]);
-    expect(edgeRows("parent")).toHaveLength(0);
+    expect.soft(q("work-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter-closed")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-closed\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(localStorage.getItem("agent-deck.workFilter"), "localStorage.getItem(\"agent-deck.workFilter\")").toBe("closed");
+    expect.soft(graphNodes().map((n) => n.dataset.nodeKey), "graphNodes().map((n) => n.dataset.nodeKey)").toEqual(["github:9", "ticket:login/03"]);
+    expect.soft(edgeRows("parent"), "edgeRows(\"parent\")").toHaveLength(0);
 
     q("work-graph-filter-all")!.click();
     await waitList(c, "all");
     await vi.waitFor(() => expect(graphNode("scratch:login")).toBeTruthy());
-    expect(q("work-filter-all")!.getAttribute("aria-pressed")).toBe("true");
-    expect(q("work-graph-filter-all")!.getAttribute("aria-pressed")).toBe("true");
-    expect(edgeRows("parent").map((e) => e.dataset.to)).toEqual(["ticket:login/01", "ticket:login/02", "ticket:login/03"]);
-    expect(edgeRows("blocker")).toHaveLength(1);
+    expect.soft(q("work-filter-all")!.getAttribute("aria-pressed"), "q(\"work-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(q("work-graph-filter-all")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
+    expect.soft(edgeRows("parent").map((e) => e.dataset.to), "edgeRows(\"parent\").map((e) => e.dataset.to)").toEqual(["ticket:login/01", "ticket:login/02", "ticket:login/03"]);
+    expect.soft(edgeRows("blocker"), "edgeRows(\"blocker\")").toHaveLength(1);
     q("work-graph-close")!.click();
     await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
     // The page list follows the shared filter and its requests.
-    expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["scratch:login", "github:9"]);
+    expect.soft(all("spec-row").map((r) => r.dataset.specKey), "The page list follows the shared filter and its requests.").toEqual(["scratch:login", "github:9"]);
 
     // Reopening remembers the filter and shows it pressed.
     await openGraph();
-    expect(q("work-graph-filter-all")!.getAttribute("aria-pressed")).toBe("true");
+    expect.soft(q("work-graph-filter-all")!.getAttribute("aria-pressed"), "q(\"work-graph-filter-all\")!.getAttribute(\"aria-pressed\")").toBe("true");
 
     // Back to the default Open filter through the modal: shared state and node set follow.
     q("work-graph-filter-open")!.click();
     await waitList(c, "open");
     await vi.waitFor(() => expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:12"]));
     // Result sets request each filter once (the same work.list request as the page).
-    expect(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter)).toEqual(expect.arrayContaining(["open", "closed", "all"]));
+    expect.soft(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter), "Result sets request each filter once (the same work.list request as the page).").toEqual(expect.arrayContaining(["open", "closed", "all"]));
   });
 
   it("clicking a Spec or Ticket node closes the graph and opens the existing detail dialog, returning focus to the graph button", async () => {
@@ -746,8 +798,8 @@ describe("Work relation graph", () => {
     await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
     await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
     await vi.waitFor(() => expect(q("spec-preview")?.textContent).toContain("Body"));
-    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
-    expect(c.calls.some((m) => m.type === "spec.read" && m.path === "/p/.scratch/login/spec.md")).toBe(true);
+    expect.soft(document.querySelectorAll('[aria-modal="true"]'), "document.querySelectorAll('[aria-modal=\"true\"]')").toHaveLength(1);
+    expect.soft(c.calls.some((m) => m.type === "spec.read" && m.path === "/p/.scratch/login/spec.md"), "c.calls.some((m) => m.type === \"spec.read\" && m.path === \"/p/.scratch/login/spec.md\")").toBe(true);
     q("work-dialog-close")!.click();
     await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(opener));
@@ -757,9 +809,9 @@ describe("Work relation graph", () => {
     await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
     await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
     await vi.waitFor(() => expect(q("ticket-dialog-meta")?.textContent).toContain("login/01"));
-    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    expect.soft(document.querySelectorAll('[aria-modal="true"]'), "document.querySelectorAll('[aria-modal=\"true\"]')").toHaveLength(1);
     // Existing detail actions are preserved.
-    expect([...document.querySelectorAll<HTMLButtonElement>('[data-testid="work-detail-dialog"] button')].some((b) => b.textContent === "Claim")).toBe(true);
+    expect.soft([...document.querySelectorAll<HTMLButtonElement>('[data-testid="work-detail-dialog"] button')].some((b) => b.textContent === "Claim"), "Existing detail actions are preserved.").toBe(true);
     q("work-dialog-close")!.click();
     await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(opener));

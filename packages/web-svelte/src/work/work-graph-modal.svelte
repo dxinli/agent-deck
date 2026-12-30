@@ -47,7 +47,8 @@
   const nodeBase =
     "absolute flex flex-col justify-center gap-0.5 rounded-lg border px-2.5 py-1.5 text-left text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-  const nodeKindLabel = (node: WorkGraphNode) => t(node.kind === "spec" ? "app.work.graph.node.spec" : "app.work.graph.node.ticket");
+  const nodeKindLabel = (node: WorkGraphNode) =>
+    t(node.kind === "ticket" ? "app.work.graph.node.ticket" : node.map ? "app.work.graph.node.map" : "app.work.graph.node.spec");
   const nodeIdText = (node: WorkGraphNode) => (node.source === "github" ? `#${node.id}` : node.id);
   const nodeStatusLabel = (node: WorkGraphNode) =>
     node.status === "blocked"
@@ -156,6 +157,7 @@
                 data-testid="work-graph-node"
                 data-node-kind={node.kind}
                 data-node-key={node.key}
+                data-node-map={node.map ? "true" : undefined}
                 data-status={node.status}
                 data-frontier={node.kind === "ticket" ? String(node.frontier) : undefined}
               >

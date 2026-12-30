@@ -78,6 +78,24 @@ describe("workGraphLayout", () => {
       for (let j = i + 1; j < layout.nodes.length; j++) expect(overlap(layout.nodes[i]!, layout.nodes[j]!), `${layout.nodes[i]!.key} / ${layout.nodes[j]!.key}`).toBe(false);
   });
 
+  it("lays out a wayfinder map parent group with map marker and parent edges to its explicitly linked children", () => {
+    const map: WorkSpecSummary = { source: "github", id: "20", title: "Map 20", status: "open", map: true, progress: { done: 1, total: 2 } };
+    const layout = workGraphLayout({
+      specs: [map],
+      tickets: [
+        ticket("21", { source: "github", feature: undefined, path: undefined, parentKey: "github:20" }),
+        ticket("31", { source: "scratch", parentKey: "scratch:missing" }),
+      ],
+    });
+    const mapNode = layout.nodes.find((n) => n.key === "github:20")!;
+    expect(mapNode.kind).toBe("spec");
+    expect(mapNode.map).toBe(true);
+    expect(mapNode.title).toBe("Map 20");
+    expect(layout.edges.filter((e) => e.kind === "parent").map((e) => `${e.from}->${e.to}`)).toEqual(["github:20->ticket:21"]);
+    const unlinked = layout.nodes.find((n) => n.key === ticketNodeKey("31") && n.kind === "ticket");
+    expect(unlinked?.map).toBeUndefined();
+  });
+
   it("is deterministic for the same input and handles empty input", () => {
     const input = { specs: [githubSpec("9", "closed")], tickets: [ticket("12", { source: "github", feature: undefined, path: undefined, parentKey: "github:9" })] };
     expect(workGraphLayout(input)).toEqual(workGraphLayout(input));

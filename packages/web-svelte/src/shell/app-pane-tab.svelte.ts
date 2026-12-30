@@ -1,5 +1,6 @@
 // Tool view actions slice: the unified Tool view entry, Databases deep links, open-by-path and `agent-deck open` hashes.
 // Session files live in the Files pane and machine files edit in the Filesystem region of the Tool view.
+import { tick } from "svelte";
 import { LOCAL_SIDE, type FsOutsideResult } from "@agent-deck/protocol";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
 import { projectOf } from "@web/sessions.ts";
@@ -74,15 +75,22 @@ export function createPaneTab(app: App): PaneTabSlice {
   /** Project menu Databases jump: open the workbench Project Databases pane for the Project (switching to its Session or a new-session draft when needed), never `/tools`. */
   const openDatabases = (projectCwd?: string) => {
     const target = projectCwd ? projectOf(projectCwd, app.conn.worktrees) : undefined;
+    let switched = false;
     if (target) {
       const current = app.send.project ? projectOf(app.send.project, app.conn.worktrees) : undefined;
       if (current !== target) {
         const session = app.conn.list.find((s) => projectOf(s.cwd, app.conn.worktrees) === target);
         if (session) app.ws.open(session.id);
         else app.send.newSession(target);
+        switched = true;
       }
     }
-    if (target || app.panels.projectCwd) app.panels.reveal("databases");
+    const open = () => {
+      if (target || app.panels.projectCwd) app.panels.reveal("databases");
+    };
+    // Switching the shown Session/draft closes an open Pane sheet; reveal after the new target settles.
+    if (switched) void tick().then(open);
+    else open();
   };
   return {
     openByPath,

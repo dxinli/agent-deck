@@ -3,6 +3,7 @@
   import type { EditorView } from "@codemirror/view";
   import type { FsWriteResult, SpecReadResult, WorkSpecSummary } from "@agent-deck/protocol";
   import type { RequestError } from "@web/client.ts";
+  import { workSpecKey } from "@web/work-keys.ts";
   import { Button } from "@/components/ui/button";
   import type { Client } from "@/files/files-panel.types.ts";
   import CodeEditor from "@/files/files-panel-code-editor.svelte";
@@ -41,7 +42,7 @@
   let lastKey: string | undefined;
   let lastRefresh = 0;
 
-  const keyOf = (s: WorkSpecSummary) => (s.source === "github" ? `github:${s.id}` : `scratch:${s.slug}`);
+  const keyOf = (s: WorkSpecSummary) => workSpecKey(s);
   const key = $derived(spec ? keyOf(spec) : undefined);
   const editable = $derived(spec?.source === "scratch" && !readError && !reading);
   const dirty = $derived(editable && draft !== disk);
