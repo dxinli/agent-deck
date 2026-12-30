@@ -4,7 +4,7 @@
 
 - Daemon 默认只监听 `127.0.0.1`；`--lan` 是明文 HTTP（token 可被网段内读到），只在信得过的网络用。
 - `--tailscale` 用 `tailscale serve --https=443` 反代到 loopback，给手机等设备 HTTPS；启用 Databases 时还会按需启动 `tailscale serve --tcp=<port>` 的 Data endpoint（ADR-0036）。`--hostname` 用你已有的 HTTPS 反代。
-- 允许的目录（`--roots`，默认 home）就是权限边界；Host-local browser 的 Filesystem tab 与 HOME Terminal 可以越过它（ADR-0015），Remote browser 不能。
+- 允许的目录（`--roots`，默认 home）就是权限边界；Host-local browser 的 Filesystem Tool view 与 HOME Terminal Tool view 可以越过它（ADR-0015），Remote browser 不能。
 - 文件权限：`token`、`daemon-id`、`data-endpoints.json` 0600；attach socket 0600；tmux socket 0600；config 目录 0700。数据库凭据不写 config：agent-deck 只发现来源，密码由 DBX 保存。
 
 ## 文件与权限
@@ -120,7 +120,7 @@ pi --version                # Pi CLI
 
 ## Databases 与 Data endpoint
 
-- Databases 页面是主区域 standalone 页面，分 **Machine**（Linux/WSL 宿主服务 + Docker 容器）和 **Projects**（Hub 本机 Project 的 compose / `.env`）两区；打开或刷新时扫描，不做后台常驻监视。详细发现规则、身份合并和 DSN 映射见 `docs/architecture/databases.md`。
+- Databases 页面是整页 Tool view（`/tools/databases`），分 **Machine**（Linux/WSL 宿主服务 + Docker 容器）和 **Projects**（Hub 本机 Project 的 compose / `.env`）两区；打开或刷新时扫描，不做后台常驻监视。详细发现规则、身份合并和 DSN 映射见 `docs/architecture/databases.md`。
 - Data endpoint 只在 Daemon 以 `--tailscale`（或 Launcher 保存的 Tailscale 开启）运行时可用；未开启仍可发现来源，但 Open in DBX / Copy DSN 禁用。Daemon 在 loopback 监听固定端口，每个新连接时现查来源当前实际端口并双向转发，再由 `tailscale serve --tcp=<port> tcp://127.0.0.1:<port>` 暴露到 tailnet。
 - 端口范围 `15432–16383`，按需分配并写入 `<configDir>/data-endpoints.json`（0600，Hub 本地，不同步到 Side）。Forget 只删除映射并把端口放进 `retired`，端口永不复用；因此已保存的 DBX 连接不会悄悄指向另一个服务。
 - 数据库凭据不由 agent-deck 持久化：`databases.list` 从不返回密码，`databases.connection` 默认 `includePassword=false`，只有用户显式点击 Open in DBX with password / Copy DSN with password 时才把密码放进当次深链或剪贴板。日志与错误不包含密码或带密码的 DSN。

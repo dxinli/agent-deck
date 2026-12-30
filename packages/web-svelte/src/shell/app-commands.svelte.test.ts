@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_CAPABILITIES, TEST_CLI_FIELDS, TEST_GAP_CAPABILITIES } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { press, renderApp, replies, resetFakeDaemon, sent, settle } from "./app-test-utils.svelte.ts";
+import { press, renderApp, replies, resetFakeDaemon, resize, sent, settle } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -39,6 +39,96 @@ describe("commands", () => {
   it("Ctrl+K opens the palette", async () => {
     await press({ key: "k", code: "KeyK", ctrlKey: true });
     expect(document.querySelector('[data-testid="palette"]')).not.toBeNull();
+  });
+
+  it("the command palette has no tab grouping or pin commands, and no Open in tab for a Files file", async () => {
+    replies["fs.list"] = { entries: [{ name: "a.ts", path: "/p/demo/a.ts", isDir: false }] };
+    replies["fs.read"] = { content: "x", mtime: 1 };
+    await import("@/files/files-panel.svelte");
+    page.unmount();
+    page = renderApp();
+    await settle();
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLElement>('[data-testid="tree-entry"][data-path="/p/demo/a.ts"]')!.click();
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="editor-tab"]')).not.toBeNull(), { timeout: 5000 });
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const gone of ["tab.pin", "tab.closeGroup", "file.openInTab"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    expect(text).not.toContain("Pin tab");
+    expect(text).not.toContain("Close tab group");
+    expect(text).not.toContain("Open in tab");
+  });
+
+  it("the command palette has no reset-layout, flip-side or pane-move commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    for (const gone of ["layout.reset", "panel.flip", "files.move.side", "files.move.bottom", "files.move.main", "terminal.move.side", "terminal.move.bottom", "terminal.move.main"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    for (const gone of ["Reset layout", "Move side panel to", "Move files to", "Move terminal to"]) expect(text).not.toContain(gone);
+  });
+
+  it("the command palette has no sessions-dock commands", async () => {
+    await press({ key: "k", code: "KeyK", ctrlKey: true });
+    const ids = [...document.querySelectorAll<HTMLElement>("[data-id]")].map((e) => e.dataset.id);
+    for (const gone of ["session.dock.side", "session.dock.bottom"]) expect(ids).not.toContain(gone);
+    const text = document.querySelector('[data-testid="palette"]')!.textContent!;
+    for (const gone of ["Move session to side panel", "Move session to bottom panel"]) expect(text).not.toContain(gone);
+  });
+
+  it("showing a fixed panel pane from the keyboard opens its panel even when collapsed", async () => {
+    const toggle = () => document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!;
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("narrow: showing a fixed panel pane from the keyboard opens the Pane sheet instead of changing the main area", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 3000 });
+    await press({ key: "e", code: "KeyE", ctrlKey: true, shiftKey: true });
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]');
+    expect.soft(sheet, "Pane sheet opens").not.toBeNull();
+    expect.soft(sheet?.querySelector('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files selected in the sheet").toBe("true");
+    expect.soft(sheet?.querySelector('[data-testid="session-area"]'), "session area is not inside the sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session hidden behind the sheet").toBe(true);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect.soft(document.querySelector('[data-testid="pane-sheet"]'), "Escape closes the sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session visible again").toBe(false);
+  });
+
+  it("narrow: panel.toggle opens and closes the Pane sheet on the current or remembered pane instead of forcing Files", async () => {
+    resize(390);
+    await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="panes-button"]')).not.toBeNull(), { timeout: 3000 });
+    document.querySelector<HTMLElement>('[data-testid="panes-button"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-testid="pane-sheet-close"]')!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="pane-sheet"]')).toBeNull();
+
+    await press({ key: "r", code: "KeyR", ctrlKey: true, shiftKey: true });
+    await settle();
+    const sheet = document.querySelector<HTMLElement>('[data-testid="pane-sheet"]');
+    expect.soft(sheet, "panel.toggle opens the Pane sheet").not.toBeNull();
+    expect.soft(sheet?.querySelector('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "remembered Changes pane selected").toBe("true");
+    expect.soft(sheet?.querySelector('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files not forced").not.toBe("true");
+
+    await press({ key: "r", code: "KeyR", ctrlKey: true, shiftKey: true });
+    await settle();
+    expect.soft(document.querySelector('[data-testid="pane-sheet"]'), "panel.toggle closes the open Pane sheet").toBeNull();
+    expect.soft(document.querySelector('[data-testid="session-area"]')?.classList.contains("hidden"), "session visible again").toBe(false);
   });
 
   it("the quick open button opens quick open", async () => {

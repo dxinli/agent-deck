@@ -1,39 +1,28 @@
-// Tabs slice: grouping, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
+// Tabs slice: flat tab strip, close variants, Undo, Clean up tabs, auto-close, unread marks, tab menu commands, Reopen closed tab (TUI-only, ADR-0011).
 import { LOCAL_SIDE } from "@agent-deck/protocol";
 import { draftKeys, NEW_TAB_DRAFT } from "@web/drafts.ts";
-import { isDirty } from "@web/files.ts";
-import { baseName, dirName, relPath } from "@web/paths.ts";
-import { PER_CWD, isItem, isPaneRef, isStandalone, kindOf, ownerOf, paneTabTitle, pathOf, sideOfRef } from "@web/pane-ref.ts";
-import { externalHow, isExternalId } from "@web/open-external-menu.ts";
 import { count, offer } from "@web/recommendations.ts";
-import { displayTitle, loadSidebarView, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
+import { displayTitle, loadSidebarView, mergedProject, projectCwd, projectOf, VIEW_EVENT, worktreeName, type MergeContext } from "@web/sessions.ts";
 import { tuiSessionState } from "@web/tab-status.ts";
 import { autoCloseDue, autoCloseTargets, cleanupMenu as buildCleanupMenu, cleanupTargets, loadAutoClose, saveAutoClose, type AutoClose, type CleanupContext, type CleanupRule, type TabFacts } from "@web/tab-cleanup.ts";
-import { loadTabCompact, loadTabGrouping, saveTabCompact, saveTabGrouping, tabGroup, type TabGrouping } from "@web/tab-grouping.ts";
 import type { TabCommand } from "@web/tab-menu.ts";
 import { loadUsed, pruneUsed, saveUsed, seedUsed, stampUsed } from "@web/tab-used.ts";
 import { NEW_TAB, keysFinal as tabKeysFinal, closeTargets, projectName } from "@web/tabs.ts";
 import { loadSeen, loadShownActivity, pruneShownActivity, saveSeen, saveShownActivity, type Seen } from "@web/unread.ts";
-import { reopenable, stripOf } from "@web/workspace-layout.ts";
+import { reopenable } from "@web/workspace-layout.ts";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { PaneId } from "@web/layout.ts";
 import type { App, TabsSlice } from "./app-types.ts";
-import { stable, sticky, watch } from "./runes.svelte.ts";
-import { groupedTabs } from "@/chrome/tabs-bar.svelte.ts";
+import { stable, watch } from "./runes.svelte.ts";
 
 type UndoPart = { entries: { id: string; at: number }[]; wasActive?: string; onUndo?: () => void };
 
 export function createTabs(app: App): TabsSlice {
-  let grouping = $state.raw<TabGrouping>(loadTabGrouping());
-  let compact = $state.raw(loadTabCompact());
   let autoClose = $state.raw<AutoClose>(loadAutoClose());
   let used = $state.raw(loadUsed());
   let seen = $state.raw<Record<string, Seen>>(loadSeen());
   let shownActivity = $state.raw(loadShownActivity());
   let mergeOn = $state.raw(loadSidebarView().merge);
   let revealSeq = $state.raw(0);
-  let closingGroup = $state.raw<{ ids: string[]; name: string }>();
-  const lastClosing = sticky(() => closingGroup);
   let undoToast: { key: number; parts: UndoPart[] } | undefined;
 
   $effect(() => {
@@ -43,16 +32,7 @@ export function createTabs(app: App): TabsSlice {
   });
 
   const tabMerge = $derived<MergeContext | undefined>(mergeOn ? { origins: app.conn.origins, sideOf: (cwd) => app.conn.sideState.of(cwd)?.id ?? LOCAL_SIDE, sideOrder: app.conn.sides?.map((x) => x.id) ?? [], worktrees: app.conn.worktrees } : undefined);
-
-  const groupOfTab = (id: string) => (id === NEW_TAB ? "" : tabGroup(app.ws.sessionOf(ownerOf(id))?.cwd, grouping, app.conn.worktrees, tabMerge).key);
   const keysFinal = $derived(tabKeysFinal(app.ws.tabs, app.conn.listShown, (id) => !!app.ws.sessionOf(id)));
-  groupedTabs(
-    () => app.ws.tabs,
-    (tabs) => void app.ws.store.dispatch({ type: "reorder", tabs }),
-    groupOfTab,
-    () => keysFinal,
-    () => app.ws.pinnedSet,
-  );
 
   const stateOf = (id: string) => app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state;
   const visibleOnScreen = $derived(new Set(app.split.visibleIds.filter((id) => id && app.ws.tabs.includes(id))));
@@ -95,14 +75,6 @@ export function createTabs(app: App): TabsSlice {
     (a, b) => a.size === b.size && [...a].every((x) => b.has(x)),
   );
 
-  const changeGrouping = (g: TabGrouping) => {
-    grouping = g;
-    saveTabGrouping(g);
-  };
-  const changeCompact = (on: boolean) => {
-    compact = on;
-    saveTabCompact(on);
-  };
   const changeAutoClose = (v: AutoClose) => {
     autoClose = v;
     saveAutoClose(v);
@@ -136,63 +108,35 @@ export function createTabs(app: App): TabsSlice {
     return () => document.removeEventListener("visibilitychange", onVis);
   });
 
-  const sideLabel = (side: string) => app.conn.sideOf.titleOf(side) ?? app.conn.sides?.find((x) => x.id === side)?.label ?? side;
   const ownerTitle = (o: string) => app.ws.ownerTitle(o);
-  const paneTitle = (ref: string) => {
-    const k = kindOf(ref)!;
-    if (k === "file") {
-      const path = pathOf(ref) ?? "";
-      const name = baseName(path);
-      const side = app.ws.sideOfTab(ref);
-      // A basename shared by two Sides reads ambiguous: append the Side (ADR 0015).
-      const clash = side !== undefined && app.ws.tabs.some((t) => t !== ref && kindOf(t) === "file" && baseName(pathOf(t) ?? "") === name && app.ws.sideOfTab(t) !== side);
-      return clash ? `${name} · ${sideLabel(side)}` : name;
-    }
-    if (k === "filesystem" || k === "home-terminal") return paneTabTitle(k, sideLabel(sideOfRef(ref) ?? LOCAL_SIDE));
-    const c = PER_CWD.includes(k) ? app.ws.cwdOfOwner(ownerOf(ref)) : undefined;
-    return paneTabTitle(k, c ? (worktreeName(c, app.conn.worktrees) ?? projectName(c)) : ownerTitle(ownerOf(ref)));
-  };
-  /** The editor entry of a file ref (Session or standalone): keyed by its Side + path. */
-  const editorTabOf = (id: string) => {
-    const key = app.ws.editorKeyOfTab(id);
-    return key ? app.panels.editors.get().tabs[key] : undefined;
-  };
-  const tabLabel = (id: string) => (isPaneRef(id) ? paneTitle(id) : ownerTitle(id));
+  const tabLabel = (id: string) => (id === NEW_TAB ? t("app.main.newSession") : ownerTitle(id));
 
   function tabInfo(id: string) {
-    const s = app.ws.sessionOf(ownerOf(id));
     if (id === NEW_TAB) return { title: app.send.draftTitle || t("app.main.newSession"), unread: false };
-    const g = tabGroup(s?.cwd, grouping, app.conn.worktrees, tabMerge);
-    const groupInfo = keysFinal ? { group: g.key, groupLabel: g.label || undefined, groupSub: g.sub, groupColor: g.color || undefined, groupSides: g.multiSide } : { group: "" };
-    const pk = kindOf(id);
-    if (pk === "file" && isStandalone(id)) {
-      const tab = editorTabOf(id);
-      return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), standalone: true, group: "", unread: false, transcript: false };
-    }
-    if (pk === "file") {
-      const tab = editorTabOf(id);
-      return { title: paneTitle(id) + (tab && isDirty(tab) ? " ●" : ""), kind: pk, path: pathOf(id), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
-    }
-    if (pk) return { title: paneTitle(id), kind: pk, standalone: isStandalone(id) || undefined, cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, unread: false, transcript: false };
+    const s = app.ws.sessionOf(id);
+    const cwd = s?.cwd;
+    const worktree = cwd ? worktreeName(cwd, app.conn.worktrees) : undefined;
+    const project = cwd ? projectOf(projectCwd(cwd), app.conn.worktrees) : undefined;
+    const merged = project && tabMerge ? mergedProject(project, tabMerge) : undefined;
     const item = app.conn.list.find((l) => l.id === id);
     const raw = item?.title || app.conn.titles[id] || "Untitled";
     const tuiState = app.conn.tuiStates[id]?.state ?? item?.state;
-    return { title: displayTitle(raw), cwd: s?.cwd, ...groupInfo, worktree: s?.cwd ? worktreeName(s.cwd, app.conn.worktrees) : undefined, state: tuiSessionState(tuiState) ?? s?.state, unread: unread.current.has(id), external: item?.external, cli: item?.cli, transcript: item?.transcript };
+    return {
+      title: displayTitle(raw),
+      cwd,
+      ...(project && { project: merged ? projectName(merged.primary) : projectName(project) }),
+      ...(merged?.multiSide && { multiSide: true }),
+      worktree,
+      state: tuiSessionState(tuiState) ?? s?.state,
+      unread: unread.current.has(id),
+      external: item?.external,
+      cli: item?.cli,
+      transcript: item?.transcript,
+    };
   }
 
-  const dirtyFiles = (ids: string[]) =>
-    ids.filter((id) => {
-      const tab = kindOf(id) === "file" ? editorTabOf(id) : undefined;
-      return !!tab && isDirty(tab);
-    });
-  const dirtyFileCount = (ids: string[]) => dirtyFiles(ids).length;
-  function askDirtyFiles(ids: string[]): string[] {
-    const dirty = dirtyFiles(ids);
-    if (!dirty.length) return ids;
-    const name = baseName(editorTabOf(dirty[0]!)?.path ?? pathOf(dirty[0]!) ?? "");
-    const text = dirty.length === 1 ? t("app.main.discardOne", { name }) : t("app.main.discardMany", { count: dirty.length });
-    return confirm(text) ? ids : ids.filter((id) => !dirty.includes(id));
-  }
+  const dirtyFileCount = (_ids: string[]) => 0;
+  const askDirtyFiles = (ids: string[]) => ids;
 
   function closeFromList(id: string) {
     const title = tabLabel(id);
@@ -214,25 +158,10 @@ export function createTabs(app: App): TabsSlice {
 
   function closeGroup(ids: string[], asked = false) {
     if (!asked) ids = askDirtyFiles(ids);
-    const editors = app.panels.editors;
-    editors.discard(
-      ids.flatMap((id) => {
-        if (kindOf(id) !== "file") return [];
-        const key = app.ws.editorKeyOfTab(id);
-        return key && editors.get().tabs[key]?.item ? [key] : [];
-      }),
-    );
     const before = app.ws.store.get().active;
     const { closed } = app.ws.store.dispatch({ type: "closeMany", ids });
     app.ws.afterOpen(before);
     return closed!;
-  }
-
-  function requestCloseGroup(key: string, ids: string[]) {
-    const own = ids.filter((id) => id !== NEW_TAB && app.ws.strip.includes(id) && !app.ws.pinnedSet.has(id));
-    if (own.length < 2) return void closeGroup(own);
-    const g = tabGroup(app.ws.sessionOf(own[0]!)?.cwd, grouping, app.conn.worktrees, tabMerge);
-    closingGroup = { ids: own, name: `${g.label || projectName(key)}${g.sub ? ` (${g.sub})` : ""}` };
   }
 
   function closeSeveral(ids: string[], message?: (n: number, title: string | undefined) => string, onUndo?: () => void) {
@@ -269,15 +198,9 @@ export function createTabs(app: App): TabsSlice {
     const usedAt = (id: string) => Math.max(used[id] ?? 0, stored[id] ?? 0) || undefined;
     const shown = loadShownActivity();
     const shownAt = (id: string) => ((shownActivity[id] ?? shown[id]) === undefined ? undefined : Math.max(shownActivity[id] ?? 0, shown[id] ?? 0));
-    const editors = app.panels.editors;
     const visible = new Set(app.split.visibleIds);
-    return stripOf(app.ws.store.get()).map((id): TabFacts => {
+    return app.ws.store.get().tabs.map((id): TabFacts => {
       if (id === NEW_TAB) return { id, unread: false, draft: drafts.has(NEW_TAB_DRAFT), listed: true, transcript: false, busy: false, lastUsed: usedAt(id) };
-      if (isPaneRef(id)) {
-        const owner = app.conn.list.find((s) => s.id === ownerOf(id));
-        const fileTab = kindOf(id) === "file" ? editorTabOf(id) : undefined;
-        return { id, unread: false, draft: !!fileTab && isDirty(fileTab), listed: !!owner || isStandalone(id), transcript: false, busy: false, lastUsed: usedAt(id) };
-      }
       const item = app.conn.list.find((s) => s.id === id);
       const at = shownAt(id);
       return {
@@ -295,15 +218,15 @@ export function createTabs(app: App): TabsSlice {
   }
   const cleanupCtx = (): CleanupContext => {
     const lay = app.ws.store.get();
-    return { activeId: lay.active, shown: app.split.splitOn && lay.split ? new Set(lay.split.ids) : undefined, pinned: new Set(lay.pinned), listLoaded: app.conn.listLoaded, now: Date.now() };
+    return { activeId: lay.active, shown: app.split.splitOn && lay.split ? new Set(lay.split.ids) : undefined, listLoaded: app.conn.listLoaded, now: Date.now() };
   };
-  function cleanUp(rule: CleanupRule, scope?: string[]) {
-    const ids = cleanupTargets(rule, tabFacts(), cleanupCtx(), scope && new Set(scope));
+  function cleanUp(rule: CleanupRule) {
+    const ids = cleanupTargets(rule, tabFacts(), cleanupCtx());
     if (!ids.length) return app.ui.setToast(t("app.main.noTabsToClose"));
     closeSeveral(ids);
     offer("autoClose", { autoClose, n: count("cleanups") }, () => changeAutoClose("1d"));
   }
-  const cleanupInfo = (scope?: string[]) => buildCleanupMenu(tabFacts(), cleanupCtx(), scope && new Set(scope));
+  const cleanupInfo = () => buildCleanupMenu(tabFacts(), cleanupCtx());
 
   let autoRan: number | undefined;
   const autoRun = () => {
@@ -324,10 +247,6 @@ export function createTabs(app: App): TabsSlice {
     },
   );
 
-  function togglePin(id: string) {
-    app.ws.store.dispatch({ type: "pin", id, on: !app.ws.store.get().pinned.includes(id) });
-  }
-
   function revealTab(id: string) {
     if (id !== app.ws.store.get().active) app.ws.open(id);
     if (app.ui.wide(768)) app.ui.sidebar = true;
@@ -339,34 +258,14 @@ export function createTabs(app: App): TabsSlice {
     const kind = c === "closeOthers" ? "others" : c === "closeRight" ? "right" : c === "closeAll" ? "all" : undefined;
     if (kind) {
       const lay = app.ws.store.get();
-      const targets = closeTargets(stripOf(lay), app.ws.pinnedSet, id, kind);
+      const targets = closeTargets(lay.tabs, id, kind);
       const activeGone = !!lay.active && targets.includes(lay.active);
       closeSeveral(targets);
       if (kind === "others" && activeGone) app.ws.open(id);
-    } else if (c === "pin" || c === "unpin") togglePin(id);
-    else if (c === "reopen") reopenClosed();
-    else if (c === "copyCwd") {
-      if (isStandalone(id)) return;
-      app.ui.copyText(kindOf(id) === "file" ? dirName(pathOf(id) ?? "") : app.ws.sessionOf(ownerOf(id))?.cwd, "cwd path");
-    } else if (c === "reveal") revealTab(id);
+    } else if (c === "reopen") reopenClosed();
+    else if (c === "copyCwd") app.ui.copyText(app.ws.sessionOf(id)?.cwd, "cwd path");
+    else if (c === "reveal") revealTab(id);
     else if (c === "splitRight" || c === "splitDown") app.split.splitTab(id, c === "splitRight" ? "row" : "col");
-    else if (c === "moveSide" || c === "moveBottom") {
-      // Standalone pages and item tabs live in the main area only (ADR 0015): no dock home.
-      if (isStandalone(id) || isItem(id)) return;
-      isPaneRef(id) ? app.docks.move(kindOf(id) as PaneId, c === "moveSide" ? "side" : "bottom") : app.docks.dockSession(id, c === "moveSide" ? "side" : "bottom");
-    } else if (c === "moveToFiles") app.paneTab.moveToFiles(id);
-    else if (c === "revealInFiles") app.paneTab.revealInFiles(id);
-    else if (c === "copyPath") (count("copyPath"), app.ui.copyText(pathOf(id), "path"));
-    else if (c === "copyRel") {
-      const path = pathOf(id);
-      if (path && !isStandalone(id)) app.ui.copyText(relPath(path, app.ws.cwdOfOwner(ownerOf(id)) ?? ""), "relative path");
-    } else if (isExternalId(c)) {
-      if (isStandalone(id)) return;
-      const cwd = app.ws.cwdOfOwner(ownerOf(id));
-      if (cwd) app.panels.openExternal?.run(pathOf(id) ?? "", externalHow(c), cwd, { isDir: false });
-    } else if (c === "goToSession") {
-      if (!isStandalone(id)) (app.ws.open(ownerOf(id)), app.ws.focusShownPrompt(ownerOf(id)));
-    }
   }
 
   function reopenClosed() {
@@ -374,24 +273,11 @@ export function createTabs(app: App): TabsSlice {
     const { reopened: id } = app.ws.store.dispatch({ type: "reopen" });
     if (!id) return;
     app.ws.afterOpen(before);
-    if (isPaneRef(id)) app.paneTab.focusTabOf(id);
-    else app.ws.focusShownPrompt(id);
+    app.ws.focusShownPrompt(id);
   }
   const reopen = $derived(reopenable(app.ws.lay, app.ws.existsTab));
 
   return {
-    get grouping() {
-      return grouping;
-    },
-    set grouping(v) {
-      changeGrouping(v);
-    },
-    get compact() {
-      return compact;
-    },
-    set compact(v) {
-      changeCompact(v);
-    },
     get autoClose() {
       return autoClose;
     },
@@ -422,30 +308,17 @@ export function createTabs(app: App): TabsSlice {
     set revealSeq(v) {
       revealSeq = v;
     },
-    groupOfTab,
     tabInfo,
-    paneTitle,
     tabLabel,
     closeFromList,
     closeGroup,
     closeSeveral,
-    requestCloseGroup,
-    get closingGroup() {
-      return closingGroup;
-    },
-    set closingGroup(v) {
-      closingGroup = v;
-    },
-    get lastClosingGroup() {
-      return lastClosing.current ?? { ids: [], name: "" };
-    },
     dirtyFileCount,
     askDirtyFiles,
     tabFacts,
     cleanUp,
     cleanupInfo,
     tabCommand,
-    togglePin,
     revealTab,
     reopenClosed,
     get reopen() {

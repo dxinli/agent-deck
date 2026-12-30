@@ -3,13 +3,11 @@ import { pre } from "./app-pre.svelte.ts";
 import { untrack } from "svelte";
 import { LOCAL_SIDE, type SessionInfo } from "@agent-deck/protocol";
 import { hashId, hashTab } from "@web/app-shell.ts";
-import { areaOf, loadLayout, type PaneId } from "@web/layout.ts";
 import { phaseOf } from "@web/lifecycle.ts";
-import { editorKey, isItem, isStandalone, kindOf, ownerOf, parseRef, sideOfRef } from "@web/pane-ref.ts";
 import { displayTitle } from "@web/sessions.ts";
 import { isSession } from "@web/split.ts";
 import { NEW_TAB, runFromHash, tabHash } from "@web/tabs.ts";
-import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace, stripOf } from "@web/workspace-layout.ts";
+import { type WorkspaceEffect, createWorkspaceLayout, loadWorkspace } from "@web/workspace-layout.ts";
 import { minWidth } from "@/lib/runes/layout.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, WsSlice } from "./app-types.ts";
@@ -20,13 +18,11 @@ export function createWs(app: App): WsSlice {
   const store = createWorkspaceLayout(
     {
       splitFits: (s) => app.split.fits(s),
-      groupOf: (id) => app.tabs.groupOfTab(id),
       exists: (id) => existsTab(id),
       live: (o) => {
         const state = app.conn.list.find((x) => x.id === o)?.state;
         return !!state && state !== "exited";
       },
-      grouped: () => app.tabs.keysFinal,
       newKey: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
       perform: (e) => performLayout(e),
     },
@@ -39,19 +35,14 @@ export function createWs(app: App): WsSlice {
     const on = lgRune.current;
     untrack(() => void store.dispatch({ type: "wide", on }));
   });
-  $effect(() => store.watchDocked());
-
   let scrollKeys = $state.raw<Record<string, number>>({});
   let refocus: string | undefined;
 
   const tabs = $derived(lay.tabs);
-  const pinned = $derived(lay.pinned);
-  const pinnedSet = $derived(new Set(pinned));
   const activeId = $derived(lay.active);
-  const strip = $derived(stripOf(lay));
+  const strip = $derived(lay.tabs);
   const openTabIds = $derived(new Set(tabs));
-  const paneRef = $derived(parseRef(activeId));
-  const currentId = $derived(paneRef ? paneRef.owner : activeId);
+  const currentId = $derived(activeId);
   const stateOf = (id: string | undefined) => (id ? app.conn.tuiStates[id]?.state ?? app.conn.list.find((s) => s.id === id)?.state : undefined);
   const phase = $derived(phaseOf(stateOf(currentId)));
   const justFinished = false;
@@ -64,43 +55,17 @@ export function createWs(app: App): WsSlice {
   const loadingTab = (_id: string) => false;
   const loadingMain = false;
   const hosted = $derived(shown);
-  const mainShown = $derived(!!shown || !!paneRef);
+  const mainShown = $derived(!!shown);
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
   const ownerTitle = (o: string) => displayTitle(app.conn.list.find((s) => s.id === o)?.title || app.conn.titles[o] || "Untitled");
-  const existsTab = (id: string) => {
-    if (id === NEW_TAB) return true;
-    if (isStandalone(id)) {
-      // A standalone page or file tab belongs to one Side: it closes only when that Side leaves the configuration (an
-      // unavailable, restarting or not-yet-listed Side keeps its tab). The list must be known first.
-      const side = sideOfRef(id);
-      if (side === undefined || app.conn.sides === undefined) return true;
-      return side === LOCAL_SIDE || app.conn.sides.some((s) => s.id === side);
-    }
-    return app.conn.list.some((s) => s.id === ownerOf(id)) && (!kindOf(id) || isItem(id) || areaOf(loadLayout(), kindOf(id) as PaneId) === "main");
-  };
-
-  /** The Side of a tab: standalone refs carry theirs; a Session file tab takes its owner Session's Side. */
-  const sideOfTab = (id: string): string | undefined => {
-    const own = sideOfRef(id);
-    if (own !== undefined) return own;
-    const r = parseRef(id);
-    if (r?.kind !== "file") return undefined;
-    const cwd = sessionOf(r.owner)?.cwd;
-    return cwd ? app.conn.sideOf.sideOf(cwd) : undefined;
-  };
-  /** The editor key of a file ref: its Side and path. */
-  const editorKeyOfTab = (id: string): string | undefined => {
-    const r = parseRef(id);
-    if (r?.kind !== "file") return undefined;
-    const side = sideOfTab(id);
-    return side === undefined ? undefined : editorKey(side, r.path ?? "");
-  };
+  const existsTab = (id: string) => id === NEW_TAB || app.conn.list.some((s) => s.id === id);
 
   function performLayout(e: WorkspaceEffect) {
-    if (e.type === "url") e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
-    else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
-    else if (e.type === "revealDock") (e.area === "side" && (app.panels.bottomMax = false), app.panels.openArea(e.area));
+    if (e.type === "url") {
+      e.push ? history.pushState(null, "", e.hash!) : history.replaceState(null, "", e.hash ?? location.pathname + location.search);
+      app.route?.rememberWorkspace();
+    } else if (e.type === "tabOpened") requestAnimationFrame(() => app.alerts.tabOpened());
     else if (e.type === "sessionGone") app.conn.error = t("app.main.sessionGone");
   }
 
@@ -134,22 +99,19 @@ export function createWs(app: App): WsSlice {
     const isShown = hashId() === from;
     if (isShown) openUi(to);
     store.dispatch({ type: "heir", from, to });
-    if (hashId() === from) history.replaceState(null, "", tabHash(to));
+    if (hashId() === from) {
+      history.replaceState(null, "", tabHash(to));
+      app.route?.rememberWorkspace();
+    }
   }
 
   function closeTabs(gone: Set<string>) {
     if (!gone.size) return;
-    if (gone.has(ownerOf(hashTab() ?? ""))) openUi(undefined);
+    if (gone.has(hashTab() ?? "")) openUi(undefined);
     store.dispatch({ type: "dropOwners", owners: [...gone] });
   }
 
   function close(id: string): boolean | void {
-    app.docks.forgetCtl(id);
-    if (kindOf(id) === "file") {
-      if (!app.tabs.askDirtyFiles([id]).length) return false;
-      const key = editorKeyOfTab(id);
-      if (key && app.panels.editors.get().tabs[key]?.item) app.panels.editors.discard([key]);
-    }
     const before = store.get().active;
     store.dispatch({ type: "close", id });
     afterOpen(before);
@@ -201,12 +163,6 @@ export function createWs(app: App): WsSlice {
     get tabs() {
       return tabs;
     },
-    get pinned() {
-      return pinned;
-    },
-    get pinnedSet() {
-      return pinnedSet;
-    },
     get activeId() {
       return activeId;
     },
@@ -215,15 +171,6 @@ export function createWs(app: App): WsSlice {
     },
     get split() {
       return lay.split;
-    },
-    get docked() {
-      return lay.docked;
-    },
-    get dockSel() {
-      return lay.dockSel;
-    },
-    get dockRun() {
-      return lay.dockRun;
     },
     get tabKeys() {
       return lay.tabKeys;
@@ -239,9 +186,6 @@ export function createWs(app: App): WsSlice {
     },
     get openTabIds() {
       return openTabIds;
-    },
-    get paneRef() {
-      return paneRef;
     },
     get currentId() {
       return currentId;
@@ -290,8 +234,6 @@ export function createWs(app: App): WsSlice {
     closeTabs,
     follow,
     sessionOf,
-    sideOfTab,
-    editorKeyOfTab,
     cwdOfOwner,
     ownerTitle,
     viewOf,

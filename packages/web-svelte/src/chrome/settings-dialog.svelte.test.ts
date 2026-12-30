@@ -31,8 +31,8 @@ const SETTINGS = {
   app: { icon: "", name: "" },
 } as unknown as Settings;
 
-type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex" };
-async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli }: Extra = {}) {
+type Extra = { project?: { cwd: string; name: string }; overrides?: Settings["projects"]["overrides"]; onProjectSettings?: () => void; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; defaultCli?: "claude" | "codex"; tabAutoClose?: "off" | "1h" | "1d" };
+async function render({ project, overrides, onProjectSettings, cliCapabilities, defaultCli, tabAutoClose }: Extra = {}) {
   localStorage.removeItem("agent-deck.settingsGroup");
   let settings = { ...SETTINGS, ...(defaultCli && { sessions: { defaultCli } }), projects: { overrides: overrides ?? {} } } as Settings;
   const calls: Request[] = [];
@@ -45,7 +45,7 @@ async function render({ project, overrides, onProjectSettings, cliCapabilities, 
     if (msg.type === "perf.report") return { daemon: { pid: 1, since: 0, monitor: true, eld: { resolutionMs: 50 }, elu: 0, handlers: {}, spans: {}, children: {}, memory: [], worst: [], cost: { ownMs: 0, wallMs: 0 } } };
     return { settings, daemon: { host: "box" }, claudeAccounts: [], codexAccounts: [{ id: "cx1", name: "Codex Work" }] };
   });
-  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }) });
+  const props = $state({ open: true, changed: 0, request: request as never, onClose: () => {}, project, onProjectSettings, ...(cliCapabilities && { cliCapabilities }), ...(tabAutoClose && { tabAutoClose, onTabAutoClose: () => {} }) });
   app = mount(SettingsDialog, { target: document.body, props });
   await vi.waitFor(() => expect(calls.some((c) => c.type === "settings.get")).toBe(true));
   await Promise.resolve();
@@ -80,6 +80,17 @@ describe("Settings dialog", () => {
     expect(q("settings-git")).not.toBeNull();
     expect(q("settings-group-files")!.getAttribute("aria-selected")).toBe("true");
     expect(localStorage.getItem("agent-deck.settingsGroup")).toBe("files");
+  });
+
+  it("Layout keeps tab auto-close and shake settings, without tab grouping or compact controls", async () => {
+    const { q, pick } = await render({ tabAutoClose: "off" });
+    pick("layout");
+    expect(q("settings-tabs-autoclose")).not.toBeNull();
+    expect(q("settings-tabs-shake")).not.toBeNull();
+    expect(q("settings-tabs-grouping")).toBeNull();
+    expect(q("settings-tabs-compact")).toBeNull();
+    expect(q("settings-panel")!.textContent).not.toContain("Tab grouping");
+    expect(q("settings-panel")!.textContent).not.toContain("Compact tabs");
   });
 
   it("arrow keys move through the groups (roving tabindex), Home and End jump", async () => {

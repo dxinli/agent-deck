@@ -1,6 +1,6 @@
 // @module-tag user-visible
-import { expect, it } from "vitest";
-import { MAX_CLOSED, popClosed, pushClosed, restoreClosed } from "./closed-tabs.ts";
+import { expect, it, vi } from "vitest";
+import { MAX_CLOSED, loadClosed, popClosed, pushClosed, restoreClosed } from "./closed-tabs.ts";
 
 it("keeps the last 10, newest on top, no duplicates", () => {
   let s = pushClosed([], "a", 0);
@@ -38,4 +38,37 @@ it("GH-359 restoreMany puts entries back at their indexes in ascending order, sk
   expect(r.restored).toEqual(["b", "d"]);
   expect(r.stack).toEqual([{ id: "x", at: 9 }]);
   expect(restoreMany([], ["a"], [{ id: "z", at: 40 }], () => true).tabs).toEqual(["a", "z"]);
+});
+
+it("drops removed Databases, Pane, item and standalone records from the stored closed stack", () => {
+  const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
+  const map = new Map<string, string>([
+    [
+      "agent-deck.closed-tabs",
+      JSON.stringify([
+        { id: "a", at: 0 },
+        { id: "databases", at: 1 },
+        { id: "b", at: 2 },
+        { id: "filesystem:@local", at: 3 },
+        { id: "home-terminal:@local", at: 4 },
+        { id: "file:@local:/x/a.ts", at: 5 },
+        { id: `plan:${U}`, at: 6 },
+        { id: `files:${U}`, at: 7 },
+        { id: `addon:example:stats:${U}`, at: 8 },
+        { id: `file:${U}:/x/a.ts`, at: 9 },
+        { id: `artifact:${U}:p1`, at: 10 },
+        { id: "c", at: 11 },
+      ]),
+    ],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: () => {},
+    removeItem: () => {},
+  });
+  try {
+    expect(loadClosed()).toEqual([{ id: "a", at: 0 }, { id: "b", at: 2 }, { id: "c", at: 11 }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

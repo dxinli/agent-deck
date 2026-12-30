@@ -1,8 +1,3 @@
-<script lang="ts" module>
-  import type { PaneTabKey } from "@web/app-layout.ts";
-  export type Pane = PaneTabKey;
-</script>
-
 <script lang="ts">
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import { paneCommand } from "@web/app-layout.ts";
@@ -14,17 +9,17 @@
 
   /** `changes`: the changed file count, shown on the changes tab like OpenCode's "Files Changed N". */
   interface Props {
-    panes: Pane[];
-    value: Pane;
-    onChange: (p: Pane) => void;
+    panes: PaneId[];
+    value: PaneId;
+    onChange: (p: PaneId) => void;
     changes?: number;
-    /** The unified refresh: disabled (with `refreshReason`) under a session, the terminal or an addon; absent: enabled, no-op. */
+    /** The unified refresh: disabled (with `refreshReason`) under the terminal or an addon; absent: enabled, no-op. */
     refreshDisabled?: boolean;
     refreshReason?: RefreshBlock;
     onRefresh?: () => void;
   }
   let { panes, value, onChange, changes = 0, refreshDisabled = false, refreshReason, onRefresh }: Props = $props();
-  const text = (p: string) => (p === "session" ? t("app.dock.tab.session") : paneTabText(p as PaneId));
+  const text = (p: string) => paneTabText(p as PaneId);
   const refreshTitle = $derived(refreshLabel(refreshDisabled ? refreshReason : undefined));
 </script>
 
@@ -38,10 +33,10 @@
     selected={value}
     label={t("app.main.panes")}
     class="pointer-coarse:gap-2"
-    menuItem={(k) => ({ onSelect: () => onChange(k as Pane), testId: `pane-${k}`, command: paneCommand(k as Pane) })}
+    menuItem={(k) => ({ onSelect: () => onChange(k as PaneId), testId: `pane-${k}`, command: paneCommand(k as PaneId) })}
   >
     {#snippet tab(p)}
-      <Button size="sm" variant={p === value ? "secondary" : "ghost"} class="pointer-coarse:h-11" role="tab" aria-selected={p === value} onclick={() => onChange(p as Pane)} data-testid={`pane-${p}`} data-overflow-key={p} data-command={paneCommand(p as Pane)}>
+      <Button size="sm" variant={p === value ? "secondary" : "ghost"} class="pointer-coarse:h-11" role="tab" aria-selected={p === value} onclick={() => onChange(p as PaneId)} data-testid={`pane-${p}`} data-pane-tab={p} data-overflow-key={p} data-command={paneCommand(p as PaneId)}>
         {text(p)}
         {@render count(p)}
       </Button>

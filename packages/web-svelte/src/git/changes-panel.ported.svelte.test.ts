@@ -251,7 +251,7 @@ it("the changes pane tab shows the changed file count, like OpenCode's Files Cha
 
 it("PaneTabs puts the unified refresh on the right; it refreshes the active pane or is disabled with the reason", async () => {
   const onRefresh = vi.fn();
-  root.render(PaneTabs, { panes: ["session", "changes", "files"], value: "files", onChange: () => {}, changes: 0, onRefresh }); await settle();
+  root.render(PaneTabs, { panes: ["changes", "files", "terminal"], value: "files", onChange: () => {}, changes: 0, onRefresh }); await settle();
   const b = () => el.querySelector<HTMLButtonElement>("[data-testid=pane-tabs-refresh]")!;
   expect(b()).not.toBeNull();
   expect(b().getAttribute("aria-label")).toBe("Refresh");
@@ -259,10 +259,10 @@ it("PaneTabs puts the unified refresh on the right; it refreshes the active pane
   b().click(); await settle();
   expect(onRefresh).toHaveBeenCalledTimes(1);
 
-  root.render(PaneTabs, { panes: ["session", "changes", "files"], value: "session", onChange: () => {}, changes: 0, refreshDisabled: true, refreshReason: "session", onRefresh }); await settle();
+  root.render(PaneTabs, { panes: ["changes", "files", "terminal"], value: "terminal", onChange: () => {}, changes: 0, refreshDisabled: true, refreshReason: "terminal", onRefresh }); await settle();
   expect(b().getAttribute("aria-disabled")).toBe("true");
-  expect(b().getAttribute("aria-label")).toBe("Refresh — Sessions have nothing to refresh");
-  expect(b().getAttribute("title")).toBe("Refresh — Sessions have nothing to refresh");
+  expect(b().getAttribute("aria-label")).toBe("Refresh — The terminal has nothing to refresh");
+  expect(b().getAttribute("title")).toBe("Refresh — The terminal has nothing to refresh");
   b().click(); await settle();
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
@@ -280,13 +280,15 @@ it("GH-512 PaneTabs overflows into the more menu at phone width; the selected ta
   Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: () => 358 });
   try {
     const onChange = vi.fn();
-    root.render(PaneTabs, { panes: ["session", "changes", "files", "graph", "terminal", "artifacts"], value: "artifacts", onChange: onChange }); await settle();
+    root.render(PaneTabs, { panes: ["changes", "files", "graph", "terminal", "plan", "artifacts"], value: "artifacts", onChange: onChange }); await settle();
     const tabs = [...el.querySelectorAll<HTMLElement>("[role=tab]")].map((t) => t.dataset.testid);
     expect(tabs).toContain("pane-artifacts");
     expect(tabs.length).toBeLessThan(6);
     el.querySelector<HTMLElement>("[data-testid=pane-overflow]")!.click(); await settle();
-    document.querySelector<HTMLElement>('[role=menuitem][data-testid=pane-terminal]')!.click(); await settle();
-    expect(onChange).toHaveBeenCalledWith("terminal");
+    const hidden = document.querySelector<HTMLElement>('[role=menuitem][data-testid^="pane-"]')!;
+    const id = hidden.dataset.testid!.replace(/^pane-/, "");
+    hidden.click(); await settle();
+    expect(onChange).toHaveBeenCalledWith(id);
   } finally {
     globalThis.ResizeObserver = RO;
     Object.defineProperty(HTMLElement.prototype, "offsetWidth", ow!);

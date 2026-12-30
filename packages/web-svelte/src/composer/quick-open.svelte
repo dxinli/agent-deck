@@ -8,7 +8,7 @@
   import FileIcon from "@/components/app/file-icon.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
 
-  /** Paths are relative to the session cwd, best first. Enter opens the active file (Alt+Enter or a middle click: as a tab); Ctrl/Cmd+Enter or a row's @ button inserts `@path`.
+  /** Paths are relative to the session cwd, best first. Enter opens the active file in the Files pane editor; Ctrl/Cmd+Enter or a row's @ button inserts `@path`.
    * Not `connected`, it says so and searches once the daemon is back; a failed search offers Retry (button or Enter). */
   interface Props {
     connected: boolean;
@@ -17,12 +17,10 @@
     initialQuery?: string;
     onOpen: (path: string) => void;
     onMention: (path: string) => void;
-    /** Alt+Enter or a middle click on a row (GH-399): the file as a main-area tab. */
-    onOpenTab?: (path: string) => void;
     onClose: () => void;
   }
 
-  let { connected, onSearch, initialQuery = "", onOpen, onMention, onOpenTab, onClose }: Props = $props();
+  let { connected, onSearch, initialQuery = "", onOpen, onMention, onClose }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   let query = $state(initialQuery);
@@ -62,7 +60,7 @@
     const keys: Record<string, () => void> = {
       ArrowDown: () => n && (active = (active + 1) % n),
       ArrowUp: () => n && (active = (active - 1 + n) % n),
-      Enter: () => (pick ? (e.ctrlKey || e.metaKey ? onMention(pick) : e.altKey && onOpenTab ? onOpenTab(pick) : onOpen(pick)) : canRetry && retry()),
+      Enter: () => (pick ? (e.ctrlKey || e.metaKey ? onMention(pick) : onOpen(pick)) : canRetry && retry()),
       Escape: onClose,
       Tab: () => {}, // the search box is the only focus stop
     };
@@ -140,8 +138,6 @@
             class="group flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-md pl-3 pr-1 aria-selected:bg-accent pointer-coarse:h-11"
             onmousemove={() => i !== active && (active = i)}
             onclick={() => onOpen(p)}
-            onmousedown={(e) => e.button === 1 && onOpenTab && e.preventDefault()}
-            onauxclick={(e) => e.button === 1 && onOpenTab && (e.preventDefault(), onOpenTab(p))}
           >
             <FileIcon path={p} class="size-4 shrink-0" />
             <span class="flex min-w-0 flex-1 leading-4 font-normal">

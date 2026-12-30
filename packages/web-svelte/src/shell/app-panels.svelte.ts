@@ -5,13 +5,12 @@ import type { GitRepo, GitStatusResult, FsSearchResult } from "@agent-deck/proto
 import { isRemoteUriEditor, LOCAL_SIDE } from "@agent-deck/protocol";
 import { t as tt } from "@web/i18n.ts";
 import { paneIdsOf, enabledAddons, paneTitlesOf } from "@web/addons.ts";
-import { FILE_TREE_HIDDEN_KEY, PANEL_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, saveFlag } from "@web/app-shell.ts";
+import { FILE_TREE_HIDDEN_KEY, TERMINAL_HEIGHT_KEY, TERMINAL_KEY, loadFlag, loadNumber, loadSidePanelOpen, saveFlag, saveSidePanelOpen } from "@web/app-shell.ts";
 import { resolveBareName } from "@web/file-refs.ts";
 import { noteRefs } from "@web/git-refs.ts";
-import { PANE_IDS, activePane, areaOf, canMain, isAddonPane, isRefreshablePane, loadLayout, loadPaneTabs, paneLabel, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
+import { DEFAULT_LAYOUT, PANE_IDS, activePane, areaOf, isAddonPane, isRefreshablePane, loadPaneTabs, rememberPane, setAddonPaneTitles, withPane, withPanes, type DockArea, type PaneId, type RefreshBlock } from "@web/layout.ts";
 import { canOpenSide, isAndroidBrowser, isSshSide, loadRemoteSshHost, onDaemonMachine, remoteEditorUri, remoteOpenFolder, remoteOpenHost, REMOTE_EDITORS, type ExternalHow, type OpenExternal } from "@web/open-external-menu.ts";
 import { inDir, joinPath } from "@web/paths.ts";
-import { isStandalone, kindOf, narrowPaneFor, refOf } from "@web/pane-ref.ts";
 import { defaultRepo } from "@web/repos.ts";
 import { repoProjectKey, setRepoChoice, type RepoList } from "@web/repo-choice.ts";
 import { projectOf } from "@web/sessions.ts";
@@ -21,32 +20,56 @@ import { createEditorStore, type EditorStore } from "@web/editor-store.ts";
 import { isFileTarget, type ViewerState } from "@web/viewer.ts";
 import { paneHosts } from "@/chrome/dock-area.ts";
 import { external } from "@/lib/external.svelte.ts";
-import { layout } from "@/lib/runes/layout.svelte";
 import { phone } from "@/lib/runes/narrow.svelte";
 import { repos as reposOf } from "@/lib/runes/repos.svelte";
 import { openViewer as openViewerRune } from "@/lib/runes/viewer.svelte";
 import { t } from "@/lib/runes/i18n.svelte";
-import type { App, Owner, PanelsSlice, PanelTarget } from "./app-types.ts";
-import type { Pane } from "./pane-tabs.svelte";
+import type { App, PanelPane, PanelsSlice, PanelTarget } from "./app-types.ts";
 import { sticky, stable, watch } from "./runes.svelte.ts";
 
 const sameTarget = (a: PanelTarget | undefined, b: PanelTarget | undefined) => a === b || (!!a && !!b && a.key === b.key && a.cwd === b.cwd && a.sessionId === b.sessionId);
 
 export function createPanels(app: App): PanelsSlice {
   const lgOf = () => app.ws.lg;
-  const savedLayout = layout();
   const phoneRune = phone();
 
-  let paneHist = $state.raw<Record<string, Pane[]>>({});
+  let paneHist = $state.raw<Record<string, PanelPane[]>>({});
   const hist = $derived((app.ws.currentId && paneHist[app.ws.currentId]) || []);
-  const histPane = $derived<Pane>(hist[0] ?? "session");
+  const histPane = $derived<PanelPane>(hist[0] ?? "session");
   let paneTabs = $state.raw(loadPaneTabs());
-  function setPane(p: Pane) {
+  let sheetOpen = $state(false);
+  let sheetOpener: HTMLElement | null = null;
+  function setPane(p: PanelPane) {
     const id = app.ws.currentId;
     if (!id) return;
     rememberPane(p);
-    paneTabs = withPane(paneTabs, p, loadLayout());
+    paneTabs = withPane(paneTabs, p);
     paneHist = { ...paneHist, [id]: [p, ...(paneHist[id] ?? []).filter((q) => q !== p)] };
+    if (p === "session" && !lgOf()) silentClose();
+  }
+  function silentClose() {
+    sheetOpen = false;
+    sheetOpener = null;
+  }
+  function openSheet() {
+    if (lgOf() || !target.current) return;
+    if (!sheetOpen) sheetOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sheetOpen = true;
+  }
+  function closeSheet() {
+    if (!sheetOpen) return;
+    const opener = sheetOpener;
+    silentClose();
+    const fallback = () => {
+      const activeId = app.ws.activeId;
+      const scoped = activeId ? document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeId)}"] [data-testid="panes-button"]`) : null;
+      return scoped ?? document.querySelector<HTMLElement>('[data-testid="panes-button"]');
+    };
+    queueMicrotask(() => {
+      if (lgOf()) return;
+      const el = opener && opener !== document.body && opener.isConnected ? opener : fallback();
+      el?.focus();
+    });
   }
   const restoreTo = loadPaneTabs().narrow;
   let paneRestored = false;
@@ -60,8 +83,8 @@ export function createPanels(app: App): PanelsSlice {
   });
 
   let panelWidth = $state(480);
-  let panel = $state(!loadFlag(PANEL_HIDDEN_KEY));
-  watch(() => panel, () => saveFlag(PANEL_HIDDEN_KEY, !panel));
+  let panel = $state(loadSidePanelOpen());
+  watch(() => panel, () => saveSidePanelOpen(panel));
   let fileTree = $state(!loadFlag(FILE_TREE_HIDDEN_KEY));
   watch(() => fileTree, () => saveFlag(FILE_TREE_HIDDEN_KEY, !fileTree));
   let bottomOpen = $state(loadFlag(TERMINAL_KEY));
@@ -80,7 +103,7 @@ export function createPanels(app: App): PanelsSlice {
   let bottomMax = $state(false);
 
   const addonPanes = $derived(paneIdsOf(enabledAddons(app.addons.addons.addons), phoneRune.current) as PaneId[]);
-  const layoutNow = $derived(withPanes(savedLayout.current, addonPanes as never));
+  const layoutNow = $derived(withPanes(DEFAULT_LAYOUT, addonPanes as never));
   pre(() => setAddonPaneTitles(paneTitlesOf(enabledAddons(app.addons.addons.addons))));
   const hostsOfAddons = paneHosts();
   const hosts = $derived(hostsOfAddons(addonPanes));
@@ -111,6 +134,13 @@ export function createPanels(app: App): PanelsSlice {
     () => {
       viewer = undefined;
       fileDialog = undefined;
+      silentClose();
+    },
+  );
+  watch(
+    () => lgOf(),
+    () => {
+      if (lgOf()) silentClose();
     },
   );
 
@@ -128,7 +158,6 @@ export function createPanels(app: App): PanelsSlice {
     const id = app.ws.currentId;
     return isSession(id) ? id : last && app.ws.sessionOf(last) ? last : undefined;
   });
-  const panelView = $derived(undefined);
   const panelCwd = $derived(panelTarget?.cwd);
   const changedPaths: string[] = [];
   let listedChanges = $state.raw<PanelsSlice["listedChanges"]>();
@@ -136,13 +165,7 @@ export function createPanels(app: App): PanelsSlice {
 
   let gitProbe = $state(false);
   let gitChecked = $state<string>();
-  const pane = $derived<Pane>(
-    (!!app.ws.activeId && isStandalone(app.ws.activeId)) ||
-      (!lgOf() && histPane === "terminal" && !app.term.termAvail) ||
-      (histPane !== "session" && canMain(histPane) && areaOf(layoutNow, histPane) === "main")
-      ? "session"
-      : histPane,
-  );
+  const pane = $derived<PanelPane>(histPane);
   const knownGit = $derived(!!panelCwd && !!app.conn.worktrees[projectOf(panelCwd, app.conn.worktrees)]);
   const reposRune = reposOf(
     () => app.conn.client,
@@ -164,9 +187,8 @@ export function createPanels(app: App): PanelsSlice {
   let refreshCounts = $state.raw<Partial<Record<PaneId, number>>>({});
   const refresh = (p: PaneId) => void (refreshCounts = { ...refreshCounts, [p]: (refreshCounts[p] ?? 0) + 1 });
   const refreshSeq = (p: PaneId) => refreshCounts[p] ?? 0;
-  const refreshBlock = (p: Pane | undefined): RefreshBlock | undefined => {
+  const refreshBlock = (p: PaneId | undefined): RefreshBlock | undefined => {
     if (p === undefined) return "none";
-    if (p === "session") return "session";
     if (p === "terminal") return "terminal";
     if (isAddonPane(p)) return "addon";
     return isRefreshablePane(p) ? undefined : "none";
@@ -190,20 +212,26 @@ export function createPanels(app: App): PanelsSlice {
   let graphCwd = $state<string>();
 
   const available = (p: PaneId) => (isAddonPane(p) ? addonPanes.includes(p) : p !== "graph" || isGit);
-  const areaPanes = (a: DockArea): PaneId[] => (lgOf() ? layoutNow.areas[a] : a === "side" ? [...PANE_IDS, ...addonPanes].filter((p) => areaOf(layoutNow, p) !== "main") : []).filter(available);
+  const areaPanes = (a: DockArea): PaneId[] => layoutNow.areas[a].filter(available);
   const selectable = (a: DockArea) => areaPanes(a).filter((p) => p !== "terminal" || app.term.termAvail);
+  const sheetPanes = $derived<PaneId[]>([...PANE_IDS, ...addonPanes].filter(available));
+  const sheetPane = $derived.by<PaneId | undefined>(() => {
+    const usable = sheetPanes.filter((p) => p !== "terminal" || app.term.termAvail);
+    for (const h of hist) if (usable.includes(h as PaneId)) return h as PaneId;
+    for (const r of [paneTabs.narrow, paneTabs.side, paneTabs.bottom]) if (r && r !== "session" && usable.includes(r)) return r;
+    return usable.includes("files") ? "files" : usable[0];
+  });
+  const sheetShown = $derived(!lgOf() && sheetOpen && !!target.current);
   const activeOf = (a: DockArea) => activePane(selectable(a), hist, paneTabs[a]);
-  const sideShown = $derived(lgOf() && panel && (selectable("side").length > 0 || app.docks.dockedHere("side").length > 0));
-  const bottomShown = $derived(lgOf() && bottomOpen && (selectable("bottom").length > 0 || app.docks.dockedHere("bottom").length > 0));
+  const sideShown = $derived(lgOf() && panel && selectable("side").length > 0);
+  const bottomShown = $derived(lgOf() && bottomOpen && selectable("bottom").length > 0);
   const shows = (p: PaneId) => {
-    if (!lgOf()) return p === "files" ? pane === "files" || (pane === "graph" && !isGit) : pane === p && available(p);
-    const a = areaOf(layoutNow, p);
-    return a !== "main" && (a === "side" ? sideShown : bottomShown) && activeOf(a as DockArea) === p && !app.docks.dockSelOf(a as DockArea);
+    if (!lgOf()) return sheetShown && sheetPane === p;
+    const a = areaOf(p);
+    return (a === "side" ? sideShown : bottomShown) && activeOf(a) === p;
   };
-  const inSight = (p: PaneId) => (areaOf(layoutNow, p) === "main" ? kindOf(app.ws.activeId ?? "") === p && (lgOf() || pane === "session") : shows(p) && !(bottomMax && lgOf() && areaOf(layoutNow, p) === "side"));
-  /** The active main-area tab is a machine page (Filesystem, HOME Terminal or Databases): no session, no dock, no sidebar. */
-  const machinePageActive = $derived(["filesystem", "home-terminal", "databases"].includes(kindOf(app.ws.activeId ?? "") ?? ""));
-  const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0 && app.docks.dockedHere("side").length === 0);
+  const inSight = (p: PaneId) => shows(p) && !(bottomMax && lgOf() && areaOf(p) === "side");
+  const sideEmpty = $derived(lgOf() && areaPanes("side").length === 0);
   watch(() => bottomShown, () => void (!bottomShown && (bottomMax = false)));
   watch(() => openFile, () => void (openFile && (bottomMax = false)));
   watch(
@@ -212,16 +240,11 @@ export function createPanels(app: App): PanelsSlice {
   );
 
   const openArea = (a: DockArea, v = true) => (a === "side" ? (panel = v) : (bottomOpen = v));
-  function reveal(p: Pane) {
+  function reveal(p: PanelPane) {
     setPane(p);
     if (p === "session") return;
-    const a = areaOf(layoutNow, p);
-    if (a === "main") {
-      const id = app.ws.currentId;
-      if (isAddonPane(p)) return void (lgOf() && id && isSession(id) && app.paneTab.openPaneTab(refOf({ kind: p, owner: id })));
-      return void ((p === "files" || p === "graph" || p === "plan" || p === "tickets" || p === "artifacts") && app.paneTab.showKind(p));
-    }
-    if (!lgOf()) return;
+    if (!lgOf()) return void openSheet();
+    const a = areaOf(p);
     if (a === "side") bottomMax = false;
     openArea(a);
   }
@@ -229,53 +252,42 @@ export function createPanels(app: App): PanelsSlice {
     if (repoList?.projectKey) setRepoChoice(repoList.projectKey, r.rel);
     reveal("graph");
   }
-  function selectPane(p: Pane) {
-    if (p !== "session" && areaOf(layoutNow, p) !== "main") app.ws.store.dispatch({ type: "pickDocked", area: areaOf(layoutNow, p) as DockArea, id: undefined });
+  function selectPane(p: PanelPane) {
     if (p === "terminal") (app.term.askTerminal(), (app.term.termFocusReq = app.term.termFocusReq + 1));
     setPane(p);
   }
-  function switchPane(p: Pane) {
-    const ref = app.ws.paneRef;
-    if (p !== "session" && areaOf(layoutNow, p) === "main") {
-      if (ref?.kind === p) return setPane("session");
-      if (isAddonPane(p)) {
-        const m = app.paneTab.mainTab(p);
-        return void (m && app.paneTab.openPaneTab(m));
-      }
-      return p === "terminal" ? app.term.showTerminal() : app.paneTab.showKind(p as "files" | "graph" | "plan" | "tickets" | "artifacts");
-    }
-    if (p === "session" && ref) return app.ws.open(ref.owner);
-    selectPane(p);
+  const showSession = () => {
+    bottomMax = false;
+    if (!lgOf()) silentClose();
+  };
+  function openInFiles(path: string, line?: number) {
+    openFile = { path, line, focus: true };
+    reveal("files");
   }
-  const narrowPanes = $derived<Pane[]>(["session", "changes", "files", ...(isGit ? (["graph"] as const) : []), "terminal", "plan", "tickets", "artifacts", ...addonPanes]);
-  const narrowValue = $derived.by<Pane>(() => narrowPaneFor(pane, app.ws.activeId, isGit) as Pane);
-
-  const showSession = () => ((bottomMax = false), !app.ui.wide(1024) && setPane("session"));
   function openInPanel(p: string, line?: number) {
     const cwd = app.ws.shown?.cwd;
     if (!cwd) return;
-    openFile = { path: joinPath(cwd, p), line, focus: true };
-    reveal("files");
+    openInFiles(joinPath(cwd, p), line);
   }
-  function popFile(path?: string, line?: number, opener?: HTMLElement | null, owner?: Owner) {
-    const cwd = owner?.cwd ?? panelTarget?.cwd;
+  function popFile(path?: string, line?: number, opener?: HTMLElement | null) {
+    const cwd = panelTarget?.cwd;
     if (path && cwd) void editors.open(path, { cwd, line, outside: !inDir(path, cwd), side: app.conn.sideOf.sideOf(cwd), transport: "fs" });
-    fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), owner };
+    fileDialog = { opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
   }
   const openViewer = openViewerRune(
     () => app.ws.shown,
     (v) => (isFileTarget(v.target) ? popFile(v.target.path, v.target.line, v.opener) : (viewer = v)),
   );
-  function openFileLink(path: string, line?: number, owner?: Owner) {
-    const cwd = owner?.cwd ?? panelTarget?.cwd;
-    // A machine page has no Session folder: a bare name cannot be resolved with the host `fs.search`.
-    if (!cwd || machinePageActive) return popFile(path, line, undefined, owner);
-    const open = (p: string) => popFile(p, line, undefined, owner);
+  function openFileLink(path: string, line?: number) {
+    const cwd = panelTarget?.cwd;
+    if (!cwd) return popFile(path, line);
+    // A file link opens in the fixed Files pane editor.
+    const open = (p: string) => openInFiles(p, line);
     resolveBareName(path, cwd, (query) => app.conn.client!.request<FsSearchResult>({ type: "fs.search", cwd, query }, { timeoutMs: 10_000 }).then((r) => r.paths)).then(
       (r) => {
         if (!r) open(path);
         else if ("open" in r) open(r.open);
-        else if ("pick" in r) ((app.cmds.quickOpenQuery = r.pick), (app.cmds.quickOpenOwner = owner), app.cmds.showQuickOpen());
+        else if ("pick" in r) ((app.cmds.quickOpenQuery = r.pick), app.cmds.showQuickOpen());
         else app.ui.setToast(tt("files.notFound", { name: r.missing }));
       },
       () => open(path),
@@ -346,9 +358,6 @@ export function createPanels(app: App): PanelsSlice {
   });
 
   return {
-    resetPaneTabs() {
-      paneTabs = {};
-    },
     get layout() {
       return layoutNow;
     },
@@ -370,13 +379,17 @@ export function createPanels(app: App): PanelsSlice {
     setPane,
     reveal,
     selectPane,
-    switchPane,
-    get narrowPanes() {
-      return narrowPanes;
+    get sheetShown() {
+      return sheetShown;
     },
-    get narrowValue() {
-      return narrowValue;
+    get sheetPanes() {
+      return sheetPanes;
     },
+    get sheetPane() {
+      return sheetPane;
+    },
+    openSheet,
+    closeSheet,
     get panel() {
       return panel;
     },
@@ -421,9 +434,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     get paneOwner() {
       return paneOwner;
-    },
-    get panelView() {
-      return panelView;
     },
     get panelCwd() {
       return panelCwd;
@@ -470,9 +480,6 @@ export function createPanels(app: App): PanelsSlice {
     },
     get bottomShown() {
       return bottomShown;
-    },
-    get machinePageActive() {
-      return machinePageActive;
     },
     get sideEmpty() {
       return sideEmpty;

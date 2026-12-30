@@ -374,7 +374,7 @@ describe("the side panel hidden (crash regression, whole App)", () => {
     replies["git.status"] = { status: { branch: "main" } };
     await mount();
     const toggle = document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!;
-    toggle.click(); await settle();
+    // Both panels start collapsed, so the side panel is already hidden.
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     // jsdom lays nothing out: only the toggle is "on screen", as in a browser with the panel hidden.
     Object.defineProperty(toggle, "getClientRects", { value: () => [{}] });

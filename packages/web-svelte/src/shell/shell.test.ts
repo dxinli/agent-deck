@@ -6,6 +6,7 @@ import App from "../App.svelte";
 import ConnectionBadge from "./connection-badge.svelte";
 import PanelResizer from "./panel-resizer.svelte";
 import SplitResizer from "./split-resizer.svelte";
+import TerminalResizer from "./terminal-resizer.svelte";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -30,7 +31,7 @@ function capture(el: Element) {
 
 it("dragging the side panel resizer sets the width from the window edge, within the limits", () => {
   const onResize = vi.fn();
-  const el = render(PanelResizer, { width: 480, side: "right", onResize }).querySelector<HTMLElement>('[role="separator"]')!;
+  const el = render(PanelResizer, { width: 480, onResize }).querySelector<HTMLElement>('[role="separator"]')!;
   capture(el);
   pointer(el, "pointermove", 700);
   expect(onResize).not.toHaveBeenCalled();
@@ -45,7 +46,7 @@ it("dragging the side panel resizer sets the width from the window edge, within 
 
 it("a resizer pointerdown blocks text selection and native drags, and releases the guard on pointerup", () => {
   const onResize = vi.fn();
-  const el = render(PanelResizer, { width: 480, side: "right", onResize }).querySelector<HTMLElement>('[role="separator"]')!;
+  const el = render(PanelResizer, { width: 480, onResize }).querySelector<HTMLElement>('[role="separator"]')!;
   capture(el);
   const down = Object.assign(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 700 }), { pointerId: 1 });
   el.dispatchEvent(down);
@@ -57,6 +58,15 @@ it("a resizer pointerdown blocks text selection and native drags, and releases t
   const later = new Event("dragstart", { cancelable: true });
   window.dispatchEvent(later);
   expect(later.defaultPrevented).toBe(false);
+});
+
+it("terminal resizer keys change the bottom panel height within bounds", () => {
+  const onResize = vi.fn();
+  const el = render(TerminalResizer, { height: 280, onResize }).querySelector<HTMLElement>('[role="separator"]')!;
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  expect(onResize).toHaveBeenLastCalledWith(312);
+  el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  expect(onResize).toHaveBeenLastCalledWith(248);
 });
 
 it("split resizer keys move the ratio and Enter resets it", () => {
@@ -86,6 +96,13 @@ it("with no session open the empty card sits left of the right side panel", () =
   const side = el.querySelector('[data-testid="side-panel"]')!;
   expect(empty.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(empty.parentElement).toBe(side.closest("main"));
+});
+
+it("hiding the side and bottom panels leaves the session area as the main area", () => {
+  const el = render(App, { sideShown: false, bottomShown: false, panelHost: true, panelTarget: true });
+  expect(el.querySelector('[data-testid="session-area"]')!.classList.contains("hidden")).toBe(false);
+  expect(el.querySelector('[data-testid="side-panel"]')!.parentElement!.classList.contains("hidden")).toBe(true);
+  expect(el.querySelector('[data-testid="bottom-panel"]')).toBeNull();
 });
 
 it("the app shell mounts without props and keeps the test ids", () => {

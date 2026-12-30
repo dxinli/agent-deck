@@ -1,6 +1,6 @@
-// Split view (GH-356): the session area shows a session and another session or a splittable pane (GH-398) side by side or stacked. `activeId` stays the single source of truth for "the current session": the active split always shows it.
+// Split view: the Main area shows two Sessions side by side or stacked. Only Sessions take part; `activeId` stays the single source of truth for "the current session": the active split always shows it.
 import { NEW_TAB, closeTab } from "./tabs.ts";
-import { isPaneRef, isStandalone, kindOf, ownerOf, splittable } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyTabOwner } from "./pane-ref.ts";
 import { t } from "./i18n.ts";
 
 export type SplitDir = "row" | "col";
@@ -14,13 +14,12 @@ export const SPLIT_MIN_H = 200;
 export const MIN_RATIO = 0.15;
 export const MAX_RATIO = 0.85;
 
-export const isSession = (id: unknown): id is string => typeof id === "string" && !!id && id !== NEW_TAB && !isPaneRef(id);
-/** Both splits can be drawn: a pane tab needs its session listed (a standalone file tab, GH-1112, has none), a session tab its view or a loading skeleton. */
+export const isSession = (id: unknown): id is string =>
+  typeof id === "string" && !!id && id !== NEW_TAB && !isLegacyDatabasesRef(id) && !isLegacyMachineRef(id) && !legacyTabOwner(id);
+/** Both splits can be drawn: both are listed Sessions. */
 export const splitShowable = (ids: readonly string[], o: { listed: (session: string) => boolean; ready: (session: string) => boolean }): boolean =>
-  ids.every((id) => (isPaneRef(id) ? isStandalone(id) || o.listed(ownerOf(id)) : o.listed(id) && o.ready(id)));
-/** May show in a split (R7): a session or a splittable pane. A split holds at least one session. */
-export const splitContent = (id: unknown): id is string => isSession(id) || (typeof id === "string" && splittable(id));
-const valid = (ids: readonly string[]) => ids.length === MAX_SPLITS && ids.some(isSession);
+  ids.length === MAX_SPLITS && ids.every((id) => isSession(id) && o.listed(id) && o.ready(id));
+const valid = (ids: readonly string[]) => ids.length === MAX_SPLITS && ids.every(isSession);
 export const clampRatio = (r: number) => (Number.isFinite(r) ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, r)) : 0.5);
 
 /** Ratio for a share of `px` of the container, never leaving a split below `minPx` (when the container allows both). */
@@ -31,12 +30,12 @@ export function ratioFor(px: number, total: number, minPx: number) {
   return lo > hi ? 0.5 : Math.min(hi, Math.max(lo, px / total));
 }
 
-/** Never throws: anything invalid reads as no split; ids deduped, `at` and `ratio` clamped. */
+/** Never throws: anything invalid reads as no split; only Sessions are kept, ids deduped, `at` and `ratio` clamped. */
 export function parseSplit(raw: string | null): Split | undefined {
   try {
     const v = raw === null ? undefined : (JSON.parse(raw) as Partial<Split> | null);
     if (!v || typeof v !== "object" || !Array.isArray(v.ids)) return undefined;
-    const ids = [...new Set(v.ids.filter(splitContent))].slice(0, MAX_SPLITS);
+    const ids = [...new Set(v.ids.filter(isSession))].slice(0, MAX_SPLITS);
     if (!valid(ids)) return undefined;
     const at = typeof v.at === "number" && Number.isInteger(v.at) ? Math.min(ids.length - 1, Math.max(0, v.at)) : 0;
     const runs: Record<string, string> = {};
@@ -47,60 +46,52 @@ export function parseSplit(raw: string | null): Split | undefined {
   }
 }
 
-/** Applied each render: drops closed tabs, puts the active tab in the active split. Same object when nothing changes. An active tab that is no session (New session, Focus page) suspends the split. */
+/** Applied each render: drops closed and non-session tabs, puts the active session in the active split. Same object when nothing changes. A non-session active tab (New session) suspends the split. */
 export function followSplit(s: Split | undefined, activeId: string | undefined, tabs: readonly string[]): Split | undefined {
   if (!s) return undefined;
-  if (!splitContent(activeId)) return s;
-  const open = s.ids.map((id) => (tabs.includes(id) ? id : undefined));
+  // Only Sessions stay in a split: closed tabs and removed legacy refs are dropped.
+  const open = s.ids.map((id) => (tabs.includes(id) && isSession(id) ? id : undefined));
   let ids: (string | undefined)[] = open;
   let at = s.at;
-  const hit = open.indexOf(activeId);
-  if (hit >= 0) at = hit;
-  else {
-    at = Math.min(s.at, s.ids.length - 1);
-    ids = open.map((id, i) => (i === at ? activeId : id));
-    // A pane never replaces the split's only session: it takes the other split.
-    if (!ids.some((id) => isSession(id))) ids = open.map((id, i) => (i === 1 - at ? activeId : id));
+  if (isSession(activeId)) {
+    const hit = open.indexOf(activeId);
+    if (hit >= 0) at = hit;
+    else {
+      at = Math.min(s.at, s.ids.length - 1);
+      ids = open.map((id, i) => (i === at ? activeId : id));
+    }
   }
   const kept = ids.filter((id): id is string => !!id);
   if (!valid(kept)) return undefined;
-  at = kept.indexOf(activeId);
+  at = isSession(activeId) ? kept.indexOf(activeId) : Math.min(s.at, kept.length - 1);
+  if (at < 0) at = Math.min(s.at, kept.length - 1);
   const runs = s.runs && Object.keys(s.runs).some((k) => !kept.includes(k)) ? Object.fromEntries(Object.entries(s.runs).filter(([k]) => kept.includes(k))) : s.runs;
   if (at === s.at && kept.length === s.ids.length && kept.every((id, i) => id === s.ids[i]) && runs === s.runs) return s;
   return { ...s, ids: kept, at, runs };
 }
 
-/** Puts `t` in a new split in direction `dir` (before: left/top) and focuses it. The other split keeps the active tab, else the other existing split's tab, else the neighbour of `t` in the strip. */
+/** Puts Session `t` in a new split in direction `dir` (before: left/top) and focuses it. The other split keeps the active session, else the other existing split's session, else the neighbour Session in the strip. */
 export function splitTo(s: Split | undefined, tabs: readonly string[], activeId: string | undefined, t: string, dir: SplitDir, before = false): { split: Split; active: string } | undefined {
-  if (!splitContent(t) || !tabs.includes(t)) return undefined;
-  // Two standalone panes never split (ADR 0015): the active standalone has no session to anchor the other side.
-  if (isStandalone(t) && activeId !== undefined && isStandalone(activeId)) return undefined;
-  // A pane needs a session partner; a session takes any split content.
-  const ok = (x: string | undefined): x is string => !!x && x !== t && tabs.includes(x) && (isSession(t) ? splitContent(x) : isSession(x));
+  if (!isSession(t) || !tabs.includes(t)) return undefined;
+  const ok = (x: string | undefined): x is string => !!x && x !== t && tabs.includes(x) && isSession(x);
   const near = closeTab(tabs.filter((x) => x === t || ok(x)), t, t).active;
-  const x = [activeId, ...(s?.ids ?? []), isPaneRef(t) ? ownerOf(t) : undefined, near].find(ok);
+  const x = [activeId, ...(s?.ids ?? []), near].find(ok);
   if (!x) return undefined;
   return { split: { dir, ids: before ? [t, x] : [x, t], at: before ? 0 : 1, ratio: s?.ratio ?? 0.5, runs: s?.runs }, active: t };
 }
 
-export type SplitRefusal = "whole" | "session" | "changes";
+export type SplitRefusal = "session";
 export const REFUSAL_TEXT: Record<SplitRefusal, string> = {
-  get whole() {
-    return t("app.split.whole");
-  },
   get session() {
     return t("app.split.session");
   },
-  get changes() {
-    return t("app.split.changes");
-  },
 };
-/** Why dropping `t` in `zone` (centre: over split `over` of the shown split `s`) cannot happen; undefined = it can. A centre drop outside a shown split just opens the tab. */
+/** Why dropping `t` in `zone` (centre: over split `over` of the shown split `s`) cannot happen; undefined = it can. Only a Session can split; a plain centre drop outside a shown split just opens the tab. */
 export function dropRefusal(s: Split | undefined, shown: boolean, tabs: readonly string[], activeId: string | undefined, t: string, zone: DropZone, over: number): SplitRefusal | undefined {
   if (zone === "center" && !(shown && !!s && over >= 0)) return undefined;
-  if (kindOf(t) === "graph") return "whole";
+  if (!isSession(t)) return "session";
   if (zone !== "center") return splitTo(s, tabs, activeId, t, "row") ? undefined : "session";
-  return placeIn(s!, t, over).ids.some(isSession) ? undefined : "session";
+  return placeIn(s!, t, over).ids.every(isSession) ? undefined : "session";
 }
 
 /** The subagent views after `to` becomes the active tab: its own view is taken out (`run`), the previous active tab's (`curRun`) is kept. */
@@ -115,7 +106,7 @@ export function switchRuns(runs: Record<string, string> | undefined, cur: string
   return { runs: Object.keys(r).length ? r : undefined, run };
 }
 
-/** Shows `t` in split `i`; `t` shown in the other split: the two swap. */
+/** Shows Session `t` in split `i`; `t` shown in the other split: the two swap. */
 export function placeIn(s: Split, t: string, i: number): Split {
   const j = s.ids.indexOf(t);
   const ids = [...s.ids];

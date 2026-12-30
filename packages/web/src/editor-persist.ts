@@ -9,7 +9,7 @@ const LIST_KEY = "agent-deck.editorTabs";
 const DRAFTS_KEY = "agent-deck.editorDrafts";
 
 /** `side` + `path`: the editor identity (ADR 0015); `transport` defaults to "fs" (`machine` for the Filesystem page). */
-export type SavedTab = { path: string; side: string; transport?: EditorTransport; preview?: boolean; item?: boolean; outside?: boolean; htmlView?: "preview" };
+export type SavedTab = { path: string; side: string; transport?: EditorTransport; preview?: boolean; outside?: boolean; htmlView?: "preview" };
 /** Keyed by editor key (`editorKey(side, path)`). `mtime`: the disk version the draft is based on; `conflict`: a newer disk version was already seen (the draft must not overwrite it). */
 export type SavedDrafts = Record<string, { draft: string; mtime: number; conflict?: true }>;
 /** `active` and `recent` are editor keys. */
@@ -27,7 +27,6 @@ export function toSaved(s: { tabs: Record<string, Tab>; activePath?: string; rec
       side: t.side,
       ...(t.transport === "machine" ? { transport: "machine" as const } : {}),
       ...(t.preview ? { preview: true } : {}),
-      ...(t.item ? { item: true } : {}),
       ...(t.outside ? { outside: true } : {}),
       ...(t.htmlView ? { htmlView: t.htmlView } : {}),
     }),
@@ -51,7 +50,6 @@ const savedTab = (t: Record<string, unknown>, side: string): SavedTab => ({
   side,
   ...(t.transport === "machine" ? { transport: "machine" as const } : {}),
   ...(t.preview === true ? { preview: true } : {}),
-  ...(t.item === true ? { item: true } : {}),
   ...(t.outside === true ? { outside: true } : {}),
   ...(t.htmlView === "preview" ? { htmlView: "preview" as const } : {}),
 });

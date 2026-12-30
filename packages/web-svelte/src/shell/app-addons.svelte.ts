@@ -54,7 +54,7 @@ export function createAddons(app: App): AddonsSlice {
   };
 
   // Command handlers (`/addon:cmd`): one hidden frame per enabled addon with commands, for the shown session (a new frame, so a fresh `init`, on a session switch).
-  const commandSession = $derived(app.ws.shown && !app.send.draftShown && !app.ws.paneRef ? app.ws.shown.id : undefined);
+  const commandSession = $derived(app.ws.shown && !app.send.draftShown ? app.ws.shown.id : undefined);
   function runAddonCommand(sid: string, c: AddonCommandRun) {
     const h = commandFrames.get(`${c.addon}:${sid}`);
     if (h) h.post({ type: "command.run", name: c.name, args: c.args });

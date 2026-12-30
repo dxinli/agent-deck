@@ -1,10 +1,10 @@
 // @module-tag user-visible
-// A session docked in the side panel (ports of packages/web/src/app.test.tsx 5865-6290, reduced). Not run by the slice author.
+// Docked sessions are removed: sessions live only in the top strip and main area; the fixed panels show panes only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
 import { TEST_CLI_FIELDS } from "@web/test-fixtures.ts";
 import { clearDrafts } from "@web/drafts.ts";
-import { renderApp, replies, resetFakeDaemon, settle } from "./app-test-utils.svelte.ts";
+import { renderApp, replies, resetFakeDaemon, settle, tabIds } from "./app-test-utils.svelte.ts";
 
 vi.mock("@web/client.ts", async (orig) => ({ ...(await orig<typeof import("@web/client.ts")>()), connect: (await import("./app-fake-daemon.ts")).fakeConnect }));
 
@@ -13,6 +13,25 @@ const B = "66666666-7777-8888-9999-000000000000";
 const item = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/demo", state: "idle", title, lastActivity: 0, transcript: true });
 
 let page: ReturnType<typeof renderApp>;
+const sidePanel = () => page.el.querySelector<HTMLElement>('[data-testid="side-panel"]')!;
+const openSide = async () => {
+  const toggle = page.el.querySelector<HTMLElement>('[data-testid="panel-toggle"]')!;
+  if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+  await settle();
+};
+const dragEvent = (type: string, data: Map<string, string>, types: string[]) => {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(e, {
+    dataTransfer: {
+      types,
+      setData: (k: string, v: string) => void (data.set(k, v), types.push(k)),
+      getData: (k: string) => data.get(k) ?? "",
+      dropEffect: "",
+      effectAllowed: "",
+    },
+  });
+  return e;
+};
 
 beforeEach(async () => {
   resetFakeDaemon();
@@ -24,6 +43,7 @@ beforeEach(async () => {
     "models.list": { models: [] },
     "git.repos": { repos: [] },
     "terminal.list": { terminals: [] },
+    "fs.list": { entries: [] },
   });
   localStorage.setItem("agent-deck.tabs", JSON.stringify([A, B]));
   location.hash = `#${A}`;
@@ -37,24 +57,43 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-describe("docked session", () => {
-  it("Move to side panel docks the tab: its body shows in the side panel, the strip loses the tab", async () => {
+describe("docked sessions removed", () => {
+  it("the Session tab menu has no move-to-panel items and the Side panel tab row contains only fixed panes", async () => {
     page.el.querySelector(`[data-tab-id="${B}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }));
     await settle();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move to side panel")!.click();
-    await settle();
-    const panel = page.el.querySelector<HTMLElement>('[data-testid="side-panel"]')!;
-    expect(panel.querySelector(`[data-docked-session="${B}"]`)).toBeTruthy();
-    expect(page.el.querySelector(`[data-testid="tab-strip"] [data-tab-id="${B}"]`)).toBeFalsy();
+    const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((i) => i.textContent);
+    expect(labels).not.toContain("Move to side panel");
+    expect(labels).not.toContain("Move to bottom panel");
+    expect(page.el.querySelector('[data-testid="tab-menu-moveSide"]')).toBeNull();
+    expect(page.el.querySelector('[data-testid="tab-menu-moveBottom"]')).toBeNull();
+    await openSide();
+    const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
+    expect(tabs.length).toBeGreaterThan(0);
+    expect(tabs.every((t) => !!t.dataset.paneTab)).toBe(true);
+    expect(tabs.some((t) => t.dataset.dockedTab || t.getAttribute("data-testid") === "docked-tab")).toBe(false);
+    expect(sidePanel().querySelector("[data-docked-session]")).toBeNull();
+    expect(tabIds(page.el)).toEqual([A, B]);
   });
 
-  it("a docked session in the side panel takes the area's content: the refresh button is disabled with the session reason", async () => {
-    page.el.querySelector(`[data-tab-id="${B}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 }));
+  it("dragging a Session tab onto the Side panel does not dock it", async () => {
+    await openSide();
+    const tab = page.el.querySelector<HTMLElement>(`[data-tab-id="${B}"]`)!;
+    const data = new Map<string, string>();
+    const types: string[] = [];
+    tab.dispatchEvent(dragEvent("dragstart", data, types));
     await settle();
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === "Move to side panel")!.click();
+    expect(data.get("application/x-agent-deck-tab")).toBe(B);
+    const dropTarget = sidePanel().querySelector<HTMLElement>('[data-pane-tab="files"]')!;
+    dropTarget.dispatchEvent(dragEvent("dragover", data, types));
+    dropTarget.dispatchEvent(dragEvent("drop", data, types));
     await settle();
-    const r = page.el.querySelector<HTMLElement>('[data-testid="dock-refresh-side"]')!;
-    expect(r.getAttribute("aria-disabled")).toBe("true");
-    expect(r.getAttribute("aria-label")).toBe("Refresh — Sessions have nothing to refresh");
+    expect(tabIds(page.el)).toEqual([A, B]);
+    expect(sidePanel().querySelector("[data-docked-session]")).toBeNull();
+    expect(localStorage.getItem("agent-deck.dockedSessions")).toBeNull();
+    // The dragged Session is still a normal tab: selecting it shows it in the main area.
+    page.el.querySelector<HTMLElement>(`[data-tab-id="${B}"] [role="tab"]`)!.click();
+    await settle();
+    expect(location.hash).toBe(`#${B}`);
+    expect(page.el.querySelector<HTMLElement>(`[data-session-id="${B}"]`)!.style.display).not.toBe("none");
   });
 });

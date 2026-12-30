@@ -213,7 +213,7 @@
                 >
                   {#if item.cwd}
                     <span class="relative shrink-0">
-                      {#if item.open}<span class="-translate-y-1/2 absolute top-1/2 right-[calc(100%+4px)] h-3 w-0.5 rounded-[2px] bg-border" data-testid="open-marker" aria-label={t("app.palette.openInTab")}></span>{/if}
+                      {#if item.open}<span class="-translate-y-1/2 absolute top-1/2 right-[calc(100%+4px)] h-3 w-0.5 rounded-[2px] bg-border" data-testid="open-marker" aria-label={t("app.palette.alreadyOpen")}></span>{/if}
                       <ProjectAvatar cwd={item.cwd} />
                     </span>
                   {/if}

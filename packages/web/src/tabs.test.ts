@@ -1,14 +1,11 @@
 // @module-tag user-visible
 import { beforeEach, describe, expect, it } from "vitest";
-import { NEW_TAB, keysFinal, avatarColor, avatarColors, closeMany, closeTab, stepNoWrap, groupTabs, loadCollapsed, loadPinned, loadStandaloneActive, savePinned, saveStandaloneActive, loadTabs, moveGroup, moveGroupTo, moveTab, moveTabIn, openTab, saveCollapsed, staleTabs, openFromHash, replaceTab, insertPaneTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
+import { NEW_TAB, keysFinal, avatarColor, avatarColors, clearLegacyTabKeys, closeMany, closeTab, closeTargets, stepNoWrap, loadTabs, moveTab, openTab, staleTabs, openFromHash, replaceTab, saveTabs, tabFromHash, tabHash } from "./tabs.ts";
 
 describe("tabs", () => {
   it("restored tabs the daemon does not list are stale; the new-session tab always stays", () => {
     expect(staleTabs(["a", "gone", NEW_TAB, "b"], new Set(["a", "b"]))).toEqual(["gone"]);
     expect(staleTabs(["a", NEW_TAB], new Set(["a"]))).toEqual([]);
-    // GH-1112: a standalone file tab has no session, so it is never stale and never blocks the final group keys.
-    expect(staleTabs(["file:@local:/x/a.ts", "gone"], new Set())).toEqual(["gone"]);
-    expect(keysFinal(["file:@local:/x/a.ts"], true, () => false)).toBe(true);
   });
 
   it("opening a session adds its tab at the end once; opening it again only focuses it", () => {
@@ -80,32 +77,48 @@ describe("tabs storage", () => {
   beforeEach(() => {
     store.clear();
     globalThis.localStorage = {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
     } as Storage;
   });
 
-  it("standalone refs never round-trip through the hash; standalone-active is stored locally", () => {
-    for (const id of ["file:@local:/x/a.ts", "filesystem:@wsl%3AUbuntu", "home-terminal:@local"]) {
-      expect(tabFromHash(tabHash(id))).toBeUndefined();
-      saveStandaloneActive(id);
-      expect(loadStandaloneActive()).toBe(id);
+  it("removed standalone file / machine page / Databases hashes do not round-trip and old active state is cleaned", () => {
+    for (const id of ["file:@local:/x/a.ts", "filesystem:@wsl%3AUbuntu", "home-terminal:@local", "databases"]) {
+      expect(tabFromHash(tabHash(id)), id).toBeUndefined();
     }
-    saveStandaloneActive(undefined);
-    expect(loadStandaloneActive()).toBeUndefined();
-    localStorage.setItem("agent-deck.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
-    expect(loadStandaloneActive()).toBeUndefined();
+    for (const hash of ["#databases", "#%64atabases", "#filesystem%3A%40local", "#home-terminal%3A%40local", "#" + encodeURIComponent("file:@local:/x/a.ts")]) {
+      expect(tabFromHash(hash), hash).toBeUndefined();
+    }
+    store.set("agent-deck.standalone-active", "file:@local:/x/a.ts");
+    clearLegacyTabKeys();
+    expect(store.has("agent-deck.standalone-active")).toBe(false);
+    store.set("agent-deck.standalone-active", "0f8e7d6c-1234-4abc-8def-0123456789ab");
+    clearLegacyTabKeys();
+    expect(store.has("agent-deck.standalone-active")).toBe(false);
   });
 
-  it("GH-359 pinned tabs survive a reload; garbage gives none", () => {
-    expect(loadPinned()).toEqual([]);
-    savePinned(["x", "y"]);
-    expect(loadPinned()).toEqual(["x", "y"]);
-    store.set("agent-deck.pinned-tabs", "{oops");
-    expect(loadPinned()).toEqual([]);
-    store.set("agent-deck.pinned-tabs", JSON.stringify(["x", 3, "x"]));
-    expect(loadPinned()).toEqual(["x"]);
+  it("old pin, grouping, compact and collapsed keys do not affect the stored tab order and are cleaned", () => {
+    store.set("agent-deck.pinned-tabs", JSON.stringify(["a"]));
+    store.set("agent-deck.tabGrouping", "worktree");
+    store.set("agent-deck.tabCompact", "1");
+    store.set("agent-deck.tab-groups-collapsed", JSON.stringify(["/a"]));
+    store.set("agent-deck.tab-groups-collapsed.worktree", JSON.stringify(["/a/wt"]));
+    store.set("agent-deck.tab-groups-collapsed.project", JSON.stringify(["/a/other"]));
+    saveTabs(["b", NEW_TAB, "a"]);
+    expect(loadTabs()).toEqual(["b", NEW_TAB, "a"]);
+    clearLegacyTabKeys();
+    expect([...store.keys()].filter((k) => k.startsWith("agent-deck.tab-groups-collapsed"))).toEqual([]);
+  });
+
+  it("keeps the stored order across projects and new tabs append at the end", () => {
+    saveTabs(["a1", "b1", "a2"]);
+    expect(loadTabs()).toEqual(["a1", "b1", "a2"]);
+    expect(openTab(loadTabs(), "a3")).toEqual(["a1", "b1", "a2", "a3"]);
   });
 
   it("open tabs and their order survive a reload", () => {
@@ -122,21 +135,31 @@ describe("tabs storage", () => {
     store.set("agent-deck.tabs", JSON.stringify(["a", 3, "a"]));
     expect(loadTabs()).toEqual(["a"]);
   });
+
+  it("drops old main-area Pane tabs, removed session file / artifact tabs and removed standalone file / machine page / Databases tabs", () => {
+    const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
+    store.set(
+      "agent-deck.tabs",
+      JSON.stringify([
+        U,
+        `plan:${U}`,
+        `files:${U}`,
+        `graph:${U}`,
+        `terminal:${U}`,
+        `addon:example:stats:${U}`,
+        `file:${U}:/p/a.ts`,
+        `artifact:${U}:p1`,
+        "databases",
+        "file:@local:/p/a.ts",
+        "filesystem:@local",
+        "home-terminal:@wsl%3AUbuntu",
+      ]),
+    );
+    expect(loadTabs()).toEqual([U]);
+  });
 });
 
-describe("tab groups by project", () => {
-  const cwds: Record<string, string> = { a1: "/a", b1: "/b", a2: "/a", c1: "/c", b2: "/b" };
-  const cwdOf = (id: string) => cwds[id];
-  const flat = (t: string[]) => [...groupTabs(t, cwdOf).values()].flat();
-
-  it("loading an interleaved list regroups in first-seen project order", () => {
-    expect(flat(["a1", "b1", "a2", "c1", "b2"])).toEqual(["a1", "a2", "b1", "b2", "c1"]);
-  });
-
-  it("a new tab of a project lands at the end of its group", () => {
-    expect(flat(openTab(["a1", "b1", "c1"], "a2"))).toEqual(["a1", "a2", "b1", "c1"]);
-  });
-
+describe("tab readiness", () => {
   it("keysFinal: needs the session list and every tab resolved; the new-session tab is always final", () => {
     const known = new Set(["a", "b"]);
     const has = (id: string) => known.has(id);
@@ -145,65 +168,16 @@ describe("tab groups by project", () => {
     expect(keysFinal([], true, has)).toBe(true);
     expect(keysFinal(["a", "b"], false, has)).toBe(false); // list not loaded yet
     expect(keysFinal(["a", "c"], true, has)).toBe(false); // c not resolved yet
-    const plan = "plan:0f8e7d6c-1234-4abc-8def-0123456789ab"; // a pane tab waits for its owner session
-    expect(keysFinal([plan], true, () => false)).toBe(false);
-    expect(keysFinal([plan], true, (id) => id === plan.slice(5))).toBe(true);
-    expect(keysFinal([plan], true, () => false, new Set([plan.slice(5)]))).toBe(true);
   });
 
-  it("keysFinal: a tab whose subscribe failed counts as resolved, so it cannot hide the group chips forever (GH-201)", () => {
+  it("keysFinal: a tab whose subscribe failed counts as resolved, so tabs settle forever (GH-201)", () => {
     const has = (id: string) => id === "a";
     expect(keysFinal(["a", "c"], true, has, new Set(["c"]))).toBe(true);
     expect(keysFinal(["a", "c", "d"], true, has, new Set(["c"]))).toBe(false);
     expect(keysFinal(["a", "c"], false, has, new Set(["c"]))).toBe(false);
   });
 
-  it("moveTabIn reorders inside a group and ignores a move into another group", () => {
-    const t = ["a1", "a2", "b1", "b2", "c1"];
-    expect(moveTabIn(t, cwdOf, "a2", "a1")).toEqual(["a2", "a1", "b1", "b2", "c1"]);
-    expect(moveTabIn(t, cwdOf, "a1", "b1")).toBe(t);
-  });
-
-  it("moveGroup swaps a group with its neighbour, keeps tab order, stops at the ends", () => {
-    const t = ["a1", "a2", "b1", "b2", "c1"];
-    expect(moveGroup(t, cwdOf, "/b", -1)).toEqual(["b1", "b2", "a1", "a2", "c1"]);
-    expect(moveGroup(t, cwdOf, "/a", 1)).toEqual(["b1", "b2", "a1", "a2", "c1"]);
-    expect(moveGroup(t, cwdOf, "/a", -1)).toEqual(t);
-  });
-
-  it("group moves from an interleaved stored order use the grouped order", () => {
-    const t = ["a1", "b1", "a2"];
-    expect(moveGroup(t, cwdOf, "/a", 1)).toEqual(["b1", "a1", "a2"]);
-    expect(moveGroupTo(["a1", "b1", "a2", "c1"], cwdOf, "/c", "/a")).toEqual(["c1", "a1", "a2", "b1"]);
-    expect(moveGroupTo(["a1", "b1", "a2", "c1"], cwdOf, "/a", "/c")).toEqual(["b1", "c1", "a1", "a2"]);
-    expect(moveGroupTo(t, cwdOf, "/x", "/a")).toEqual(["a1", "a2", "b1"]);
-  });
-
-  it("the worktree set starts from the old key until it has its own", () => {
-    saveCollapsed(new Set(["/a", "/a/wt"]), "project");
-    expect([...loadCollapsed("worktree")]).toEqual(["/a", "/a/wt"]);
-    saveCollapsed(new Set(["/a/wt"]), "worktree");
-    saveCollapsed(new Set(), "project");
-    expect([...loadCollapsed("worktree")]).toEqual(["/a/wt"]);
-  });
-
-  it("collapsed groups are kept per grouping mode; by project keeps the old key", () => {
-    saveCollapsed(new Set(["/a"]), "project");
-    saveCollapsed(new Set(["/a/wt"]), "worktree");
-    expect([...loadCollapsed("project")]).toEqual(["/a"]);
-    expect([...loadCollapsed("worktree")]).toEqual(["/a/wt"]);
-    expect(localStorage.getItem("agent-deck.tab-groups-collapsed")).toBe('["/a"]');
-    localStorage.setItem("agent-deck.tab-groups-collapsed", "oops");
-    expect(loadCollapsed().size).toBe(0);
-  });
-
-  it("with one key for every tab (no grouping) any tab moves anywhere", () => {
-    expect(moveTabIn(["a1", "b1", "a2"], () => "", "a2", "a1")).toEqual(["a2", "a1", "b1"]);
-    const t = ["a1", "b1", "a2"];
-    expect([...groupTabs(t, () => "").values()].flat()).toEqual(t);
-  });
-
-  it("closeMany: an active tab in the group moves to the first tab after it, else the last before it, else none", () => {
+  it("closeMany: an active tab among them activates the first tab after it, else the last before it, else none", () => {
     const tabs = ["a1", "a2", "b1", "b2"];
     expect(closeMany(tabs, ["a1", "a2"], "a2")).toEqual({ tabs: ["b1", "b2"], active: "b1" });
     expect(closeMany(tabs, ["b1", "b2"], "b1")).toEqual({ tabs: ["a1", "a2"], active: "a2" });
@@ -226,94 +200,41 @@ describe("tab groups by project", () => {
 
 describe("GH-359 bulk close targets", () => {
   const tabs = ["a", "b", "c", "d"];
-  const none = new Set<string>();
-  it("others / right / all keep strip order and skip pinned tabs", async () => {
-    const { closeTargets } = await import("./tabs.ts");
-    expect(closeTargets(tabs, none, "b", "others")).toEqual(["a", "c", "d"]);
-    expect(closeTargets(tabs, none, "b", "right")).toEqual(["c", "d"]);
-    expect(closeTargets(tabs, none, "b", "all")).toEqual(tabs);
-    expect(closeTargets(tabs, new Set(["c", "a"]), "b", "others")).toEqual(["d"]);
-    expect(closeTargets(tabs, new Set(["d"]), "b", "right")).toEqual(["c"]);
-    expect(closeTargets(tabs, new Set(["a"]), "b", "all")).toEqual(["b", "c", "d"]);
-    expect(closeTargets(tabs, none, "d", "right")).toEqual([]);
-  });
-  it("otherGroupTargets skips the group and pinned tabs", async () => {
-    const { otherGroupTargets } = await import("./tabs.ts");
-    const cwd = (id: string) => ({ a: "/x", b: "/y", c: "/x", d: undefined }[id]);
-    expect(otherGroupTargets(tabs, none, cwd, "/x")).toEqual(["b", "d"]);
-    expect(otherGroupTargets(tabs, new Set(["b"]), cwd, "/x")).toEqual(["d"]);
-    expect(otherGroupTargets(tabs, none, cwd, "")).toEqual(["a", "b", "c"]);
+  it("others / right / all keep strip order and close every target", () => {
+    expect(closeTargets(tabs, "b", "others")).toEqual(["a", "c", "d"]);
+    expect(closeTargets(tabs, "b", "right")).toEqual(["c", "d"]);
+    expect(closeTargets(tabs, "b", "all")).toEqual(tabs);
+    expect(closeTargets(tabs, "d", "right")).toEqual([]);
   });
 });
 
-describe("GH-359 pinned tabs", () => {
-  const cwd = (id: string) => ({ a: "/web", b: "/api", c: "/web", d: "/api", e: "/web" })[id];
-  it("pinOrder puts pinned tabs first inside each group, stable", async () => {
-    const { pinOrder } = await import("./tabs.ts");
-    expect(pinOrder(["a", "b", "c", "d"], new Set(["c", "d"]), cwd)).toEqual(["c", "a", "d", "b"]);
-    expect(pinOrder(["a", "b", "c", "d"], new Set(), cwd)).toEqual(["a", "c", "b", "d"]);
-  });
-  it("setPinned: pin goes to the end of the group's pinned block, unpin right after it", async () => {
-    const { setPinned } = await import("./tabs.ts");
-    let r = setPinned(["a", "c", "e"], [], "e", true, cwd);
-    expect(r).toEqual({ tabs: ["e", "a", "c"], pinned: ["e"] });
-    r = setPinned(r.tabs, r.pinned, "c", true, cwd);
-    expect(r).toEqual({ tabs: ["e", "c", "a"], pinned: ["e", "c"] });
-    r = setPinned(r.tabs, r.pinned, "e", false, cwd);
-    expect(r).toEqual({ tabs: ["c", "e", "a"], pinned: ["c"] });
-    r = setPinned(r.tabs, r.pinned, "c", false, cwd);
-    expect(r).toEqual({ tabs: ["c", "e", "a"], pinned: [] });
-  });
-  it("setPinned keeps other groups where they are", async () => {
-    const { setPinned } = await import("./tabs.ts");
-    expect(setPinned(["a", "c", "b", "d"], [], "d", true, cwd).tabs).toEqual(["a", "c", "d", "b"]);
-  });
-  it("moveTabIn refuses a move across the pin boundary", () => {
-    const pin = new Set(["a"]);
-    expect(moveTabIn(["a", "c", "e"], cwd, "c", "a", pin)).toEqual(["a", "c", "e"]);
-    expect(moveTabIn(["a", "c", "e"], cwd, "e", "c", pin)).toEqual(["a", "e", "c"]);
-    expect(moveTabIn(["a", "c", "e"], cwd, "c", "a")).toEqual(["c", "a", "e"]);
-  });
-});
-
-describe("GH-395 pane tabs", () => {
+describe("removed pane and item tab hashes", () => {
   const U = "0f8e7d6c-1234-4abc-8def-0123456789ab";
-  const V = "1a2b3c4d-1234-4abc-8def-0123456789ab";
   const ref = `plan:${U}`;
-  it("staleTabs keeps a plan, files or graph tab while its owner is known and drops it with its owner", () => {
-    expect(staleTabs([U, ref], new Set([U]))).toEqual([]);
-    expect(staleTabs([ref], new Set([U]))).toEqual([]);
-    expect(staleTabs([ref, NEW_TAB], new Set([V]))).toEqual([ref]);
-    expect(staleTabs([`files:${U}`, `graph:${U}`], new Set([U]))).toEqual([]);
-    expect(staleTabs([`files:${U}`], new Set(["x"]))).toEqual([`files:${U}`]);
-  });
-  it("tabFromHash reads #plan, #files and #graph %3A<uuid> and #plan:<uuid>; tabHash round-trips", () => {
+  it("tabFromHash degrades legacy fixed pane and removed session file / artifact hashes to their owner Session", () => {
     expect(tabHash(ref)).toBe(`#plan%3A${U}`);
-    for (const k of ["plan", "files", "graph"]) {
-      expect(tabFromHash(`#${k}%3A${U}`)).toBe(`${k}:${U}`);
-      expect(tabFromHash(tabHash(`${k}:${U}`))).toBe(`${k}:${U}`);
+    for (const k of ["plan", "files", "graph", "terminal", "artifacts"]) {
+      expect(tabFromHash(`#${k}%3A${U}`)).toBe(U);
+      expect(tabFromHash(tabHash(`${k}:${U}`))).toBe(U);
     }
-    expect(tabFromHash(`#plan:${U}`)).toBe(ref);
+    expect(tabFromHash(`#addon:example:stats:${U}`)).toBe(U);
+    expect(tabFromHash(`#plan:${U}`)).toBe(U);
+    for (const legacy of [`file:${U}:/p/a.ts`, `file:${U}:C:\\p\\a.ts`, `artifact:${U}:p1`, `artifact:${U}:a:b:c`]) {
+      expect(tabFromHash(tabHash(legacy)), legacy).toBe(U);
+      expect(tabFromHash(`#${legacy}`), legacy).toBe(U);
+    }
+    expect(tabFromHash(tabHash("file:@local:/p/a.ts"))).toBeUndefined();
     expect(tabFromHash("#plan%3Anope")).toBeUndefined();
     expect(tabFromHash("#%E0%A4%A")).toBeUndefined();
     expect(tabFromHash(`#${U}`)).toBe(U);
   });
-  it("insertPaneTab puts the tab right of its owner, else at the end of the owner's group, else at the end; unchanged when open", () => {
-    const cwd = (id: string) => ({ [U]: "/a", [V]: "/b", x: "/a", y: "/b", [ref]: "/a" })[id];
-    expect(insertPaneTab(["x", U, "y"], ref, cwd)).toEqual(["x", U, ref, "y"]);
-    expect(insertPaneTab(["x", "y", V], ref, cwd)).toEqual(["x", ref, "y", V]);
-    expect(insertPaneTab(["y", V], ref, cwd)).toEqual(["y", V, ref]);
-    const open = ["x", U, ref];
-    expect(insertPaneTab(open, ref, cwd)).toBe(open);
-  });
 });
 
 describe("GH-396 files and graph tabs", () => {
-  it("GH-399 a file ref round-trips through the hash; a file ref of an unknown owner is stale", () => {
+  it("GH-399 removed session file refs degrade to their owner Session; standalone file refs stay off the hash", () => {
     const o = "0b5e6f1c-1111-4222-8333-444455556666";
-    for (const id of [`file:${o}:/p/a b#c.ts`, `file:${o}:C:\\p\\a.ts`]) expect(tabFromHash(tabHash(id))).toBe(id);
+    for (const id of [`file:${o}:/p/a b#c.ts`, `file:${o}:C:\\p\\a.ts`]) expect(tabFromHash(tabHash(id))).toBe(o);
+    expect(tabFromHash(tabHash(`artifact:${o}:p1`))).toBe(o);
     for (const id of ["file:@local:/p/a.ts", "filesystem:@local", "home-terminal:@local"]) expect(tabFromHash(tabHash(id))).toBeUndefined();
-    expect(staleTabs([`file:${o}:/p/a.ts`, o], new Set([o]))).toEqual([]);
-    expect(staleTabs([`file:${o}:/p/a.ts`], new Set())).toEqual([`file:${o}:/p/a.ts`]);
   });
 });

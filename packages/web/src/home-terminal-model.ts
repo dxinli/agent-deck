@@ -598,8 +598,3 @@ export function canCreateHomeTerminal(state: HomeTerminalGroupState, viewerId?: 
   if (state.sideState !== "ready" || !state.availability.usable || state.creating) return false;
   return !viewerId || state.viewers[viewerId]?.pending !== "create";
 }
-
-/** Standalone HOME Terminal tab title; always includes its Side. */
-export function homeTerminalTabTitle(side: string): string {
-  return `Terminal · ${side}`;
-}

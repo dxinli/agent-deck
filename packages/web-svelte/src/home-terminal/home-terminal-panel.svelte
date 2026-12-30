@@ -1,5 +1,5 @@
 <script lang="ts">
-  // HOME Terminal page (ADR 0015): a standalone main-area page, one per Side, independent of any Session. It lists only
+  // HOME Terminal Tool view page (ADR-0041; ADR-0015): one page per Side, independent of any Session. It lists only
   // that Side's daemon-held `home` Shell Terminal group (shared by every browser), talks only machine.* requests, and
   // talks to the wire only through machine.terminal.* + client.onMachineTerminal() — never terminal.*.
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -18,7 +18,7 @@
    * `side`: SideInfo.id of the Side whose HOME this page is; sent on every machine.* request.
    * `client`: the app connection's client (connect() in shell/app-connection.svelte.ts); machine.terminal.* frames are
    *   received through client.onMachineTerminal() (and the app-connection fan-out, deduped).
-   * `active`: the page is the visible focused main-area pane. Inactive pages neither create nor attach; they only detach
+   * `active`: the page is the visible focused Tool view page. Inactive pages neither create nor attach; they only detach
    *   (deactivation unmounts the view, whose cleanup sends machine.terminal.detach — the shell keeps running).
    */
   interface Props {

@@ -8,7 +8,6 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
-  import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
   import { quickOpenLabel } from "@web/quick-open-key.ts";
   import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
   import { nextPref } from "@web/theme.ts";
@@ -28,7 +27,6 @@
   const machineSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
-      activeSide: isStandalone(app.ws.activeId ?? "") ? sideOfRef(app.ws.activeId!) : undefined,
       draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
       sideOf: app.conn.sideOf.sideOf,
     }),

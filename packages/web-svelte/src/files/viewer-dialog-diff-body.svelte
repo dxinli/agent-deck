@@ -14,7 +14,7 @@
   import OpenInFiles from "./viewer-dialog-open-in-files.svelte";
   import type { Client } from "./viewer-dialog.types.ts";
 
-  let { client, cwd, call, text, onOpenInEditor, onOpenInTab }: { client: Client; cwd: string; call: Extract<ViewerTarget, { kind: "diff" }>["call"]; text: string; onOpenInEditor?: (path: string, line?: number) => void; onOpenInTab?: (path: string) => void } = $props();
+  let { client, cwd, call, text, onOpenInEditor }: { client: Client; cwd: string; call: Extract<ViewerTarget, { kind: "diff" }>["call"]; text: string; onOpenInEditor?: (path: string, line?: number) => void } = $props();
   let show = $state<"diff" | "file">("diff");
   let chosen = $state<DiffStyle>(loadStyle());
   const narrow = narrowRune();
@@ -33,7 +33,7 @@
 {/snippet}
 
 {#if show === "file"}
-  <FileBody {client} {cwd} {path} {text} controls={switcher} {onOpenInEditor} {onOpenInTab} />
+  <FileBody {client} {cwd} {path} {text} controls={switcher} {onOpenInEditor} />
 {:else}
   <Header {text}>
     {@render switcher()}
@@ -55,7 +55,7 @@
         {/each}
       </div>
     {/if}
-    <OpenInFiles {path} onOpen={onOpenInEditor} onTab={onOpenInTab} {cwd} />
+    <OpenInFiles {path} onOpen={onOpenInEditor} />
   </Header>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div tabindex="0" aria-label={t("files.viewer.diff")} class="min-h-0 flex-1 overflow-auto p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">

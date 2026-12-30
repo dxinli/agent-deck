@@ -3,11 +3,17 @@ import type { FsDeleteResult, MachineEntry, MachineInfoResult, MachineListResult
 import { createEditorStore } from "@web/editor-store.ts";
 import { translate } from "@web/i18n.ts";
 import { isPathInside } from "@web/machine-fs-model.ts";
+import { editorKey } from "@web/pane-ref.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OpenExternal } from "@web/open-external-menu.ts";
 import { click, q, render, settle, typeInto } from "@/git/dialogs-test-utils.svelte";
 import { OpenExternalContext } from "@/lib/context.ts";
 import { WithContext, act, constant, createRoot, h as hx } from "@/lib/test-root.svelte.ts";
+// CodeMirror measures text on animation frames; jsdom has no Range geometry.
+const rangeProto = Range.prototype as { getClientRects?: () => unknown; getBoundingClientRect?: () => unknown };
+rangeProto.getClientRects ??= () => Object.assign([], { item: () => null });
+rangeProto.getBoundingClientRect ??= () => new DOMRect();
+
 import MachineFsPanel from "./machine-fs-panel.svelte";
 import type { Client } from "./machine-fs.types";
 
@@ -29,7 +35,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-const en = (key: Parameters<typeof translate>[1]) => translate("en", key);
+const en = (key: Parameters<typeof translate>[1], vars?: Parameters<typeof translate>[2]) => translate("en", key, vars);
 
 /** Fake machine facts for one Side (ADR 0015). */
 const machineInfo = (over: Partial<MachineInfoResult> = {}): MachineInfoResult => ({
@@ -85,6 +91,7 @@ function serve(info: () => MachineInfoResult, listings: Record<string, MachineEn
     if (m.type === "machine.delete") return { files: 1, folders: 0 } satisfies FsDeleteResult;
     if (m.type === "machine.grep") return { files: [], matches: 0, ms: 1, includeIgnored: false, git: false };
     if (m.type === "machine.duplicate") return { path: `${String(m.path)} copy` };
+    if (m.type === "machine.write") return { mtime: 2 };
     throw new Error(`unexpected request: ${m.type}`);
   };
 }
@@ -492,6 +499,9 @@ it("5a. File open: clicking a file in the contents list reads it with side/path 
   expect(q("file-path-header")).not.toBeNull();
   expect(q("code-editor")).not.toBeNull();
   expect(document.querySelectorAll("[data-testid=machine-fs-tab]")).toHaveLength(1);
+  // No "Open in tab" entry or standalone file tab button exists any more.
+  expect(q("machine-fs-editor-open-tab")).toBeNull();
+  expect(q("machine-fs-open-tab")).toBeNull();
 });
 
 it("5b. The editor tab strip lists all open tabs of this Side, not another Side's", async () => {
@@ -516,32 +526,84 @@ it("5b. The editor tab strip lists all open tabs of this Side, not another Side'
   expect(q("code-editor")).not.toBeNull();
 });
 
-it("6. Open in tab: readOnly=true for a Host-local file outside the allowlisted roots and false inside", async () => {
+it("6. The in-page editor keeps the roots-outside read-only rule and edits inside the allowlisted roots without any standalone file tab", async () => {
   const info = machineInfo({ home: "/home/tester", roots: ["/srv"], wholeMachine: true, homeUsable: true });
   const listings = {
     "/": [dirEntry("/home"), dirEntry("/srv")],
     "/home/tester": [fileEntry("/home/tester/note.txt")],
     "/srv": [fileEntry("/srv/app.ts")],
   };
-  const { client } = machineFake(serve(() => info, listings));
-  const onOpenTab = vi.fn();
-  view = render(MachineFsPanel, { side: "local", client, active: true, onOpenTab });
+  const { client, calls } = machineFake(serve(() => info, listings));
+  const store = createEditorStore(() => client);
+  view = render(MachineFsPanel, { side: "local", client, active: true, editors: store });
   await settle();
 
-  // HOME is outside the Side's allowlisted roots: the standalone file tab must stay read-only.
-  await click(contentsRow("/home/tester/note.txt")!.querySelector<HTMLElement>('[data-testid="machine-fs-open-tab"]'));
-  expect(onOpenTab).toHaveBeenLastCalledWith("/home/tester/note.txt", true);
+  // HOME is outside the Side's allowlisted roots: the editor is read-only (no Save) and keeps the file path.
+  await click(contentsRow("/home/tester/note.txt")!.querySelector("button"));
+  expect(calls).toContainEqual({ type: "machine.read", side: "local", path: "/home/tester/note.txt" });
+  expect(q("machine-fs-editor-open-tab")).toBeNull();
+  expect(q("machine-fs-open-tab")).toBeNull();
+  expect(q("editor-read-only")?.textContent).toBe("Read-only");
+  expect(q("editor-save")).toBeNull();
+  store.update(editorKey("local", "/home/tester/note.txt"), (t) => ({ ...t, draft: "changed" }));
+  await settle();
+  expect(calls.some((m) => m.type === "machine.write")).toBe(false);
+  // Close the read-only tab to return to the Contents list.
+  store.discard([editorKey("local", "/home/tester/note.txt")]);
+  await settle();
 
-  // Inside a root: editable in its own tab.
+  // Inside a root the same in-page editor edits and saves with machine.* and the explicit side.
   await click(q("machine-fs-up"));
   await click(q("machine-fs-up"));
   await click(contentsRow("/srv")!.querySelector("button"));
-  await click(contentsRow("/srv/app.ts")!.querySelector<HTMLElement>('[data-testid="machine-fs-open-tab"]'));
-  expect(onOpenTab).toHaveBeenLastCalledWith("/srv/app.ts", false);
-  expect(onOpenTab.mock.calls).toEqual([
-    ["/home/tester/note.txt", true],
-    ["/srv/app.ts", false],
-  ]);
+  await click(contentsRow("/srv/app.ts")!.querySelector("button"));
+  await settle();
+  expect(q("editor-read-only")).toBeNull();
+  expect(q<HTMLButtonElement>("editor-save")!.disabled).toBe(true);
+  store.update(editorKey("local", "/srv/app.ts"), (t) => ({ ...t, draft: "export const app = 2;" }));
+  await settle();
+  expect(q<HTMLButtonElement>("editor-save")!.disabled).toBe(false);
+  await click(q("editor-save"));
+  await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ type: "machine.write", side: "local", path: "/srv/app.ts", content: "export const app = 2;" })), { timeout: 3000 });
+});
+
+it("6a. openPath locates and opens the file in the in-page editor (agent-deck open <file>, path dialog) and shows the Side's editor tabs", async () => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/proj")],
+    "/home/tester/proj": [fileEntry("/home/tester/proj/a.ts")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true, openPath: "/home/tester/proj/a.ts" });
+  await settle();
+  await vi.waitFor(() => expect(document.querySelectorAll("[data-testid=machine-fs-tab]")).toHaveLength(1), { timeout: 3000 });
+  expect(calls).toContainEqual({ type: "machine.read", side: "local", path: "/home/tester/proj/a.ts" });
+  expect(q("code-editor")).not.toBeNull();
+  expect(crumbTexts()).toEqual(["home", "tester", "proj"]);
+  expect(q("machine-fs-open-tab")).toBeNull();
+  expect(q("machine-fs-editor-open-tab")).toBeNull();
+});
+
+it.each([
+  ["folder", "/home/tester/proj", "files.openPath.isFolder"],
+  ["missing", "/home/tester/nope.ts", "files.openPath.notFound"],
+] as const)("6b. openPath for a %s shows an error, creates no editor tab and stays put", async (_, target, key) => {
+  const info = machineInfo({ home: "/home/tester", roots: ["/home/tester"] });
+  const listings = {
+    "/": [dirEntry("/home")],
+    "/home": [dirEntry("/home/tester")],
+    "/home/tester": [dirEntry("/home/tester/proj"), fileEntry("/home/tester/a.ts")],
+  };
+  const { client, calls } = machineFake(serve(() => info, listings));
+  view = render(MachineFsPanel, { side: "local", client, active: true, openPath: target });
+  await settle();
+  await vi.waitFor(() => expect(q("machine-fs-action-error")).not.toBeNull(), { timeout: 3000 });
+  expect.soft(q("machine-fs-action-error")!.textContent, "error message").toBe(en(key, { path: target }));
+  expect.soft(crumbTexts(), "stays at the starting folder").toEqual(["home", "tester"]);
+  expect.soft(document.querySelectorAll("[data-testid=machine-fs-tab]"), "no editor tab").toHaveLength(0);
+  expect.soft(calls.some((m) => m.type === "machine.read" && m.path === target), "target was never read").toBe(false);
 });
 
 it("7. Mutations: New file/folder → machine.create, Rename → machine.rename, Delete → dry-run then confirm", async () => {

@@ -1,7 +1,7 @@
 // Tabs bar: open sessions as browser-like tabs, plus one new-session tab. Order persists per browser.
 import { projectLabel } from "./labels.ts";
 import { baseName } from "./paths.ts";
-import { isStandalone, ownerOf, parseRef } from "./pane-ref.ts";
+import { isLegacyDatabasesRef, isLegacyMachineRef, legacyTabOwner } from "./pane-ref.ts";
 
 /** Id of the new-session tab; every other tab id is a session id. */
 export const NEW_TAB = "new";
@@ -15,7 +15,7 @@ export function closeTab(tabs: string[], id: string, active?: string) {
   return { tabs: rest, active: active === id ? (rest[at] ?? rest[at - 1]) : active };
 }
 
-/** Closes several tabs at once (a group). An active tab among them is replaced by the first tab after it, else the last one before it (Chrome), else none. */
+/** Closes several tabs at once (Close others / right / all). An active tab among them is replaced by the first tab after it, else the last one before it (Chrome), else none. */
 export function closeMany(tabs: string[], ids: string[], active?: string) {
   const gone = new Set(ids);
   const rest = tabs.filter((t) => !gone.has(t));
@@ -24,14 +24,11 @@ export function closeMany(tabs: string[], ids: string[], active?: string) {
   return { tabs: rest, active: tabs.slice(at + 1).find((t) => !gone.has(t)) ?? tabs.slice(0, at).reverse().find((t) => !gone.has(t)) };
 }
 
-/** Bulk close targets (tab menu: Close others / to the right / all) in strip order; pinned tabs never. */
-export function closeTargets(tabs: string[], pinned: ReadonlySet<string>, id: string, kind: "others" | "right" | "all") {
+/** Bulk close targets (tab menu: Close others / to the right / all) in strip order. */
+export function closeTargets(tabs: string[], id: string, kind: "others" | "right" | "all") {
   const from = kind === "right" ? tabs.slice(tabs.indexOf(id) + 1) : tabs;
-  return from.filter((t) => !pinned.has(t) && (kind !== "others" || t !== id));
+  return from.filter((t) => kind !== "others" || t !== id);
 }
-
-/** Tabs of every group but `key` (chip menu: Close other groups), pinned ones excluded. */
-export const otherGroupTargets = (tabs: string[], pinned: ReadonlySet<string>, cwdOf: CwdOf, key: string) => tabs.filter((t) => (cwdOf(t) ?? "") !== key && !pinned.has(t));
 
 /** The tab one step from `active` in `order` (by +1 or -1); none past either end (no wrap) or when `active` is not in the order. */
 export const stepNoWrap = (order: string[], active: string | undefined, by: 1 | -1) => {
@@ -48,79 +45,14 @@ export function moveTab(tabs: string[], from: string, to: string) {
   return rest;
 }
 
-/** Project groups: tabs of one project (cwd) contiguous, groups in first-seen order, tab order kept inside a group. The new-session tab and tabs of unknown projects share the group "". */
-export type CwdOf = (id: string) => string | undefined;
-export function groupTabs(tabs: string[], cwdOf: CwdOf) {
-  const groups = new Map<string, string[]>();
-  for (const id of tabs) {
-    const k = cwdOf(id) ?? "";
-    groups.set(k, [...(groups.get(k) ?? []), id]);
-  }
-  return groups;
-}
-
 /**
- * True when every tab's group key is final, so the strip may draw group chips and the stored list may be regrouped (GH-196).
- * Needs the first session list (`listLoaded`) and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a dropped connection; there is no timeout, and such a tab would otherwise hide every chip until it is closed; such a tab keeps the group "" like the new-session tab). The new-session tab has no session and is always final.
+ * True when every tab's session is resolved, so auto-close may run (GH-196): needs the first session list (`listLoaded`)
+ * and, per tab, either its session known (`known`) or its subscribe failed (`failed`: any error but unknown_session and a
+ * dropped connection; there is no timeout, so such a tab would otherwise wait forever; it settles like a known one). The
+ * new-session tab has no session and is always settled.
  */
 export function keysFinal(tabs: string[], listLoaded: boolean, known: (id: string) => boolean, failed: ReadonlySet<string> = new Set()) {
-  return listLoaded && tabs.every((id) => id === NEW_TAB || isStandalone(id) || known(ownerOf(id)) || failed.has(ownerOf(id)));
-}
-
-/** Drag/keyboard reorder inside a group: a tab does not leave its project, and (with `pinned`) a pinned tab does not cross the unpinned ones. */
-export const moveTabIn = (tabs: string[], cwdOf: CwdOf, from: string, to: string, pinned?: ReadonlySet<string>) =>
-  (cwdOf(from) ?? "") === (cwdOf(to) ?? "") && !(pinned && pinned.has(from) !== pinned.has(to)) ? moveTab(tabs, from, to) : tabs;
-
-/** Pinned tabs first inside each group (GH-359), both parts in their own order. */
-export const pinOrder = (tabs: string[], pinned: ReadonlySet<string>, cwdOf: CwdOf) =>
-  [...groupTabs(tabs, cwdOf).values()].flatMap((ids) => [...ids.filter((t) => pinned.has(t)), ...ids.filter((t) => !pinned.has(t))]);
-
-/** Pin or unpin `id`: it goes to the end of its group's pinned block when pinned, right after the block when unpinned. */
-export function setPinned(tabs: string[], pinned: string[], id: string, on: boolean, cwdOf: CwdOf) {
-  const next = on ? [...pinned.filter((t) => t !== id), id] : pinned.filter((t) => t !== id);
-  if (!tabs.includes(id)) return { tabs, pinned: next };
-  const others = new Set(pinned.filter((t) => t !== id));
-  const key = cwdOf(id) ?? "";
-  const rest = tabs.filter((t) => t !== id);
-  const group = rest.map((t, i) => [t, i] as const).filter(([t]) => (cwdOf(t) ?? "") === key);
-  const lastPinned = group.filter(([t]) => others.has(t)).at(-1)?.[1];
-  const at = lastPinned !== undefined ? lastPinned + 1 : (group[0]?.[1] ?? tabs.indexOf(id));
-  rest.splice(at, 0, id);
-  return { tabs: pinOrder(rest, new Set(next), cwdOf), pinned: next };
-}
-
-/** Moves a whole group one place left (-1) or right (1). */
-export function moveGroup(tabs: string[], cwdOf: CwdOf, cwd: string, by: -1 | 1) {
-  const groups = [...groupTabs(tabs, cwdOf)];
-  const at = groups.findIndex(([k]) => k === cwd);
-  const to = at + by;
-  if (at < 0 || to < 0 || to >= groups.length) return groups.flatMap(([, ids]) => ids);
-  [groups[at], groups[to]] = [groups[to]!, groups[at]!];
-  return groups.flatMap(([, ids]) => ids);
-}
-
-/** Chip drag: the group `from` takes the slot of the group `to`. */
-export function moveGroupTo(tabs: string[], cwdOf: CwdOf, from: string, to: string) {
-  const groups = [...groupTabs(tabs, cwdOf)];
-  const f = groups.findIndex(([k]) => k === from);
-  const t = groups.findIndex(([k]) => k === to);
-  if (f < 0 || t < 0) return groups.flatMap(([, ids]) => ids);
-  groups.splice(t, 0, ...groups.splice(f, 1));
-  return groups.flatMap(([, ids]) => ids);
-}
-
-/** Opens a pane tab right of its owner's tab; without one, after the last tab of the owner's group (`cwdOf(ref)` is the owner's group); else at the end. Unchanged when open. */
-export function insertPaneTab(tabs: string[], ref: string, cwdOf: CwdOf) {
-  if (tabs.includes(ref)) return tabs;
-  let at = tabs.indexOf(ownerOf(ref));
-  if (at < 0) {
-    const key = cwdOf(ref);
-    if (key !== undefined) tabs.forEach((t, i) => (cwdOf(t) ?? "") === key && (at = i));
-  }
-  if (at < 0) return [...tabs, ref];
-  const next = [...tabs];
-  next.splice(at + 1, 0, ref);
-  return next;
+  return listLoaded && tabs.every((id) => id === NEW_TAB || known(id) || failed.has(id));
 }
 
 export function replaceTab(tabs: string[], old: string, id: string) {
@@ -130,7 +62,7 @@ export function replaceTab(tabs: string[], old: string, id: string) {
 }
 
 /** Session tabs the daemon does not list, e.g. never prompted before a daemon restart. */
-export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !isStandalone(id) && !known.has(ownerOf(id)));
+export const staleTabs = (tabs: string[], known: Set<string>) => tabs.filter((id) => id !== NEW_TAB && !known.has(id));
 
 /** Project avatar color (OpenCode project-avatar-v2 palette). */
 export const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"] as const;
@@ -157,7 +89,7 @@ export function avatarColors(cwds: Iterable<string>) {
 
 export const avatarColor = (cwd: string, known?: Map<string, AvatarColor>) => known?.get(cwd) ?? AVATAR_COLORS[hashSlot(cwd)]!;
 
-// The active tab lives in the URL hash, so a reload reopens it: a session id, "#new" for the new-session tab, or a pane ref.
+// The active tab lives in the URL hash, so a reload reopens it: a session id or "#new" for the new-session tab.
 export const tabHash = (id: string) => `#${encodeURIComponent(id)}`;
 // A subagent view adds its run: `#<session id>/agent/<subagent part id>`.
 const SESSION_HASH = /^#([0-9a-f-]{36}|ses_[A-Za-z0-9]+)(?:\/agent\/([^/]+))?$/i;
@@ -168,11 +100,14 @@ const safeDecode = (s: string) => {
     return "";
   }
 };
-/** A pane ref's hash is `#plan%3A<uuid>` (`#plan:<uuid>` reads too). */
+/** Only Session and New session hashes round-trip. Removed Pane / item hashes fall back to their owner Session; removed machine / Databases hashes open nothing. */
 export const tabFromHash = (hash: string) => {
   if (hash === tabHash(NEW_TAB)) return NEW_TAB;
   const raw = safeDecode(hash.slice(1));
-  return parseRef(raw) && !isStandalone(raw) ? raw : SESSION_HASH.exec(hash)?.[1];
+  if (isLegacyDatabasesRef(raw) || isLegacyMachineRef(raw)) return undefined;
+  const legacy = legacyTabOwner(raw);
+  if (legacy) return legacy;
+  return SESSION_HASH.exec(hash)?.[1];
 };
 /** `#open-file=<path>` / `#open-folder=<path>` (`agent-deck open <path>`, GH-1112); undefined for any other hash. */
 export function openFromHash(hash: string): { kind: "file" | "folder"; path: string } | undefined {
@@ -195,7 +130,9 @@ const KEY = "agent-deck.tabs";
 export function loadTabs(): string[] {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
+    // Removed Pane / addon pane / Session file / artifact tabs, standalone machine pages/files and Databases tabs are dropped:
+    // fixed panes live in their panels, session and machine files open in the Files pane / Filesystem Tool view.
+    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string" && !isLegacyDatabasesRef(t) && !isLegacyMachineRef(t) && !legacyTabOwner(t)))] : [];
   } catch {
     return [];
   }
@@ -209,63 +146,25 @@ export function saveTabs(tabs: string[]) {
   }
 }
 
-const STANDALONE_ACTIVE_KEY = "agent-deck.standalone-active";
+const LEGACY_KEYS = ["agent-deck.pinned-tabs", "agent-deck.tabGrouping", "agent-deck.tabCompact", "agent-deck.tab-groups-collapsed", "agent-deck.tab-groups-collapsed.worktree", "agent-deck.standalone-active"];
+const LEGACY_PREFIXES = ["agent-deck.tab-groups-collapsed"];
 
-/** The active standalone page of this browser (never in the URL hash); undefined for a session, Focus or none. */
-export function loadStandaloneActive(): string | undefined {
+/** Drops the stored settings of removed tab features (pin, grouping, compact, collapsed) and the removed standalone-active page state; blocked storage is ignored. */
+export function clearLegacyTabKeys() {
+  const keys = new Set(LEGACY_KEYS);
   try {
-    const v = localStorage.getItem(STANDALONE_ACTIVE_KEY);
-    return v && isStandalone(v) ? v : undefined;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && LEGACY_PREFIXES.some((p) => key.startsWith(p))) keys.add(key);
+    }
   } catch {
-    return undefined;
+    // Storage blocked: only the known keys below are tried.
   }
-}
-
-export function saveStandaloneActive(id: string | undefined) {
-  try {
-    if (id) localStorage.setItem(STANDALONE_ACTIVE_KEY, id);
-    else localStorage.removeItem(STANDALONE_ACTIVE_KEY);
-  } catch {
-    // Storage blocked: the standalone page stays active for this page only.
-  }
-}
-
-const PINNED_KEY = "agent-deck.pinned-tabs";
-
-/** Pinned session tabs (GH-359), per browser. */
-export function loadPinned(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(PINNED_KEY) ?? "[]");
-    return Array.isArray(v) ? [...new Set(v.filter((t): t is string => typeof t === "string"))] : [];
-  } catch {
-    return [];
-  }
-}
-
-export function savePinned(ids: string[]) {
-  try {
-    localStorage.setItem(PINNED_KEY, JSON.stringify(ids));
-  } catch {
-    // Storage blocked: the tabs stay pinned for this page.
-  }
-}
-
-const collapsedKey = (mode: "project" | "worktree") => (mode === "project" ? "agent-deck.tab-groups-collapsed" : "agent-deck.tab-groups-collapsed.worktree");
-
-/** Group keys whose tab group is collapsed, per browser and grouping mode. Until by worktree has its own set, it starts from the old one (it held raw cwds before the setting existed). */
-export function loadCollapsed(mode: "project" | "worktree" = "project"): Set<string> {
-  try {
-    const v: unknown = JSON.parse((localStorage.getItem(collapsedKey(mode)) ?? (mode === "worktree" ? localStorage.getItem(collapsedKey("project")) : null)) ?? "[]");
-    return new Set(Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function saveCollapsed(cwds: Set<string>, mode: "project" | "worktree" = "project") {
-  try {
-    localStorage.setItem(collapsedKey(mode), JSON.stringify([...cwds]));
-  } catch {
-    // Storage blocked: the groups still collapse for this page.
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage blocked: nothing to clean.
+    }
   }
 }

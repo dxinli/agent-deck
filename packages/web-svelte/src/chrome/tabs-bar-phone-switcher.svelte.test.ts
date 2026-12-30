@@ -34,7 +34,7 @@ function mount() {
   root = createRoot(el);
   const onSelect = vi.fn();
   const bar = (tabs: string[], activeId: string) =>
-    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id: string) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
+    act(async () => root!.render(TabsBar, { tabs: tabs, activeId: activeId, info: (id: string) => INFO[id]!, onSelect: onSelect, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }));
   const trigger = () => el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!;
   // The bits-ui Select opens on the left button's pointerdown.
   const openList = async () => {
@@ -129,22 +129,6 @@ it("phone: the third pick of a neighbour tab shows the swipe tip", async () => {
   expect(onSelect).toHaveBeenCalledTimes(4);
   expect(seen("adjacentPick")).toBe(3);
   expect(show).toHaveBeenCalledExactlyOnceWith("Tip: swipe up or down on the tab name to switch tabs.", undefined);
-});
-
-it.each([
-  ["terminal", "Terminal"],
-  ["artifact", "Sales dashboard"],
-  ["artifacts", "Artifacts"],
-] as const)("phone: the switcher lists a %s pane tab as a row with its title", async (kind, title) => {
-  const info = (id: string): TabInfo => (id === "pane" ? { title, kind, cwd: "/p/a", unread: false, transcript: false } : INFO[id]!);
-  const el = document.createElement("div");
-  document.body.append(el);
-  root = createRoot(el);
-  root!.render(TabsBar, { tabs: ["a", "pane"], activeId: "a", info: info, onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} }); await settle();
-  el.querySelector<HTMLElement>('[data-testid="tab-switcher"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" })); await settle();
-  await wait(60);
-  const row = rows().find((r) => r.textContent?.includes(title))!;
-  expect(row).toBeTruthy();
 });
 
 it("phone: a running row shows the spinner and no running text; its accessible name keeps running", { tags: ["regression"] }, async () => {

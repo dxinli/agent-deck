@@ -1,12 +1,11 @@
 <script lang="ts">
   // File tree and CodeMirror editor tabs ("Editor"). Files are read and saved through the daemon.
-  // Tabs are keyed by absolute path and kept across sessions; the panel shows those inside `cwd`. `onSend` gets an `@path#lines` mention.
-  // `openPath` (quick open) opens that file in a tab, then `onOpened` clears it.
+  // Editor tabs are keyed by Side + normalized path and kept across sessions; the panel shows those inside `cwd`. `onSend` gets an `@path#lines` mention.
+  // `openPath` (quick open) opens that file in the editor, then `onOpened` clears it.
   // `watch`: more paths for this connection's fs.watch list (fs.watch replaces it), e.g. the changes tab's files.
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import ChevronsDownUpIcon from "@lucide/svelte/icons/chevrons-down-up";
-  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import LocateFixedIcon from "@lucide/svelte/icons/locate-fixed";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import SquareArrowOutUpRightIcon from "@lucide/svelte/icons/square-arrow-out-up-right";
@@ -22,7 +21,7 @@
   import { cn } from "@web/lib/utils";
   import { canOpenSide, externalEntries, isSshSide } from "@web/open-external-menu.ts";
   import { baseName, inDir, relPath } from "@web/paths.ts";
-  import { count, tipMiddleClick } from "@web/recommendations.ts";
+  import { count } from "@web/recommendations.ts";
   import type { RepoList } from "@web/repo-choice.ts";
   import { ITEM, POPUP } from "@web/session-action.ts";
   import { openContextMenuFromKey } from "@web/tab-menu.ts";
@@ -88,12 +87,8 @@
     onPopOut?: () => void;
     /** Open in editor (dialog only, for a file inside `cwd`): close the dialog and show the Files tab. */
     onOpenInFiles?: () => void;
-    /** Open in tab (GH-399): the file as a main-area tab; offered for a file inside `cwd`. */
-    onOpenTab?: (path: string) => void;
-    /** A Files open of a path that is a file tab already: App focuses that tab (one place per file). */
-    onItem?: (path: string) => void;
     /** Reveal in Files: the tree shows this file (a new `seq` reveals again). */
-    revealPath?: { path: string; seq: number; /** A folder (a breadcrumb click in a file tab). */ dir?: boolean };
+    revealPath?: { path: string; seq: number; /** A folder (a breadcrumb click in an editor tab). */ dir?: boolean };
     /** The reveal request was carried out: the app clears it, so a later mount does not reveal it again. */
     onRevealed?: () => void;
     headerEnd?: Snippet;
@@ -101,7 +96,7 @@
     sync?: boolean;
   }
 
-  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, refresh = 0, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, onOpenTab, onItem, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
+  let { client, status, cwd, side, sideLabel, onSend, onCopy, onViewer, onShowChanges, onFindInFiles, repos, onShowGraph, onOpenCommit, openPath, openLine, openFocus, onOpened, watch = [], showTree, onToggleTree, gitStamp, visible = true, refresh = 0, editors, surface = "panel", suspended, onPopOut, onOpenInFiles, revealPath, onRevealed, headerEnd, sync = true }: Props = $props();
 
   const loc = localeRune(); // keys the FileTree: its texts come from helpers that read the module language
   const openExtRef = OpenExternalContext.get();
@@ -126,10 +121,8 @@
   let filtering = $state(false);
   let tree = $state<FileTreeHandle | undefined>();
   const dialog = $derived(surface === "dialog");
-  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) => {
-    const key = editorKey(sideKey, path);
-    return store.get().tabs[key]?.item ? onItem?.(path) : store.open(path, { cwd, side: sideKey, ...opts });
-  };
+  const open = (path: string, opts: { preview?: boolean; line?: number; focusEditor?: boolean } = {}) =>
+    store.open(path, { cwd, side: sideKey, ...opts });
 
   $effect(() => {
     const p = openPath;
@@ -154,7 +147,7 @@
   const shown = $derived(
     paths.filter((k) => {
       const tab = tabs[k]!;
-      if (tab.item || tab.side !== sideKey) return false;
+      if (tab.side !== sideKey) return false;
       return inDir(tab.path, cwd) || (dialog && !!tab.outside);
     }),
   );
@@ -261,7 +254,6 @@
         onFilter={(f: boolean) => (filtering = f)}
         {onCopy}
         onViewer={dialog ? undefined : onViewer}
-        onOpenTab={onOpenTab && ((p: string) => (inDir(p, cwd) ? onOpenTab(p) : undefined))}
         {onShowChanges}
         {onFindInFiles}
         {repos}
@@ -285,25 +277,15 @@
   {/if}
 {/snippet}
 
-{#snippet tabButton()}
-  {#if active && onOpenTab && inDir(active.path, cwd)}
-    <Button size="icon-sm" variant="ghost" onclick={() => (onOpenTab(active.path), tipMiddleClick())} title={t("files.openInTab")} aria-label={t("files.openInTab")} class="max-md:size-11 pointer-coarse:size-11" data-testid="open-in-tab">
-      <ExternalLinkIcon />
-    </Button>
-  {/if}
-{/snippet}
-
 <!-- Pop out in the Files tab, Open in editor in the file dialog (for a file inside `cwd`): the file view's way to the other place. -->
 {#snippet place()}
   {#if dialog}
-    {@render tabButton()}
     {#if active && inDir(active.path, cwd) && onOpenInFiles}
       <Button size="sm" variant="ghost" onclick={onOpenInFiles} class="max-md:h-11 pointer-coarse:h-11" data-testid="open-in-editor">
         <SquareArrowOutUpRightIcon /> {t("files.panel.openInEditor")}
       </Button>
     {/if}
   {:else}
-    {@render tabButton()}
     {#if onPopOut}
       <Button size="icon-sm" variant="ghost" onclick={onPopOut} title={t("files.panel.popOut")} aria-label={t("files.panel.popOutLong")} class="max-md:size-11 pointer-coarse:size-11" data-testid="files-popout">
         <Maximize2Icon />
@@ -432,11 +414,6 @@
                 {/snippet}
               </ContextMenuTrigger>
               <ContextMenuContent positionerClass="z-50" side="right" align="start" sideOffset={2} alignOffset={-5} collisionPadding={5} class={POPUP} data-testid="editor-tab-menu">
-                {#if onOpenTab && inDir(path, cwd)}
-                  <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-openTab" onclick={() => onOpenTab(path)}>
-                    {t("files.openInTab")}
-                  </ContextMenuItem>
-                {/if}
                 <ContextMenuItem class={ITEM} data-testid="editor-tab-menu-close" onclick={() => store.close(k)}>
                   {t("files.close")}
                 </ContextMenuItem>

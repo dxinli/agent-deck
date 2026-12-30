@@ -110,9 +110,9 @@ TUI-only（ADR-0011）：一个 Session 是 TUI Session，或只读的 External 
 4. Changes：看 diff、commit、rollback。
 5. Git：切分支、stash、解冲突、graph 操作。
 6. Worktree：创建、打开、删除。
-7. Files：打开文件标签、find/replace。
+7. Files：在 Files tab 打开、编辑文件与 find/replace。
 8. Terminal：开 Shell Terminal 并跑一条命令。
 9. SSH host side：attach、reattach、断线后存活。
-10. 窄布局（390×844）：上述旅程仍可用。
+10. 窄布局（390×844）：上述旅程仍可用（Main area 保持 Session，pane 走 Pane sheet）。
 
 映射不到这些旅程的场景移到单测或删掉。票据里不属于这些旅程的验收标准由 UI tester 的实跑与截图验证；它的 scenario 在提交前删掉。

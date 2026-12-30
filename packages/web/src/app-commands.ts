@@ -1,7 +1,6 @@
 // The app's commands: palette rows and the shortcuts that run them. Only commands that apply right now are listed.
 import type { SessionListItem } from "@agent-deck/protocol";
 import { grp, type PaletteItem } from "./palette-types.ts";
-import { type Area, type DockArea } from "./layout.ts";
 import { matchesKey, shortcutById } from "./shortcuts.ts";
 import { specOf } from "./keymap.ts";
 import type { CleanupMenu, CleanupRule } from "./tab-cleanup.ts";
@@ -11,7 +10,7 @@ import { projectName } from "./tabs.ts";
 
 export type CommandContext = {
   tabs: string[];
-  /** Every open session tab, docked ones included (`tabs` is the strip: next/previous/goto). */
+  /** Every open session tab (`tabs` is the strip: next/previous/goto). */
   openIds: string[];
   activeId?: string;
   sessions: SessionListItem[];
@@ -25,21 +24,13 @@ export type CommandContext = {
   cleanUp?: () => void;
   selectTab: (id: string) => void;
   closeTab: (id: string) => void;
-  /** Closes the active tab's group (asks first for 2 or more tabs); none while the active tab is in no named group. */
-  closeGroup?: () => void;
   /** Close other tabs / tabs to the right / all tabs (GH-359) relative to the active tab; none while nothing would close. */
   closeOthers?: () => void;
   closeRight?: () => void;
   closeAll?: () => void;
-  /** Shows the current session in the side or bottom panel (GH-401); absent on narrow screens and without a session. */
-  dockSession?: (area: DockArea) => void;
-  /** Pins or unpins the active session tab (GH-359); none on the New session tab. */
-  togglePin?: () => void;
   /** Clean up tabs (GH-378): counts per rule for the whole strip; absent: no cleanup commands. */
   tabCleanup?: CleanupMenu;
   cleanUpTabs?: (rule: CleanupRule) => void;
-  /** The active tab is pinned: the command reads "Unpin tab". */
-  pinned?: boolean;
   /** Split view (GH-356): each is absent while it does not apply (narrow screen, fewer than two sessions, no split). */
   splitRight?: () => void;
   splitDown?: () => void;
@@ -47,7 +38,7 @@ export type CommandContext = {
   splitPrev?: () => void;
   joinSplits?: () => void;
   quickOpen: () => void;
-  /** Asks for an absolute path and opens that file in a standalone tab (GH-1112). */
+  /** Asks for an absolute path and opens it in the Filesystem Tool view (GH-1112). */
   openPath: () => void;
   /** Opens the whole-machine Filesystem page of the Side whose machine pages apply (ADR 0015); absent while that Side is not ready. */
   openFilesystem?: () => void;
@@ -62,26 +53,17 @@ export type CommandContext = {
   toggleSidePanel: () => void;
   toggleFileTree: () => void;
   toggleTerminal: () => void;
-  /** Shows the pane (files, changes, git graph, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
+  /** Shows the fixed-panel pane (files, changes, git graph, spec, tickets, artifacts); where it already shows, focus goes back to the prompt. */
   showPane: (pane: "files" | "changes" | "graph" | "plan" | "tickets" | "artifacts") => void;
   /** Reveals the Changes tab's commit box and focuses its message (`push`: opens the push dialog of HEAD's branch there). */
   commitBox: (what: "commit" | "push") => void;
-  /** Adds a terminal to the terminal panel (opens the panel or the terminal tab first). */
+  /** Adds a terminal to the terminal panel (opens the panel first). */
   newTerminal: () => void;
-  resetLayout: () => void;
-  /** Moves the side panel to the other side of the session view. */
-  flipSide: () => void;
-  side: "left" | "right";
   /** Reopens the tab closed last that still exists; false when there is none. */
   reopenTab: () => void;
   canReopen: boolean;
   /** Opens the Keyboard shortcuts dialog. */
   openShortcuts: () => void;
-  /** GH-399: the file the Files editor shows becomes a main-area tab. Absent unless a Files editor shows a file inside the owner's folder. */
-  openFileTab?: () => void;
-  /** Where the Files, Git graph, terminal, Spec, Tickets and Artifacts panes live, and the move to another home; absent: no move rows. Changes never moves. */
-  homes?: Partial<Record<"files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", Area>>;
-  moveKind?: (p: "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts", to: Area) => void;
   /** Git graph needs a repository. */
   isGit?: boolean;
   /** `id`: the tab just selected; default the shown one. */
@@ -152,7 +134,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.tabs.length > 1 && cmd("tab.next", t("app.cmd.tabNext"), () => go(step(1))),
     c.tabs.length > 1 && cmd("tab.prev", t("app.cmd.tabPrev"), () => go(step(-1))),
     at >= 0 && cmd("tab.close", t("app.cmd.tabClose"), () => c.closeTab(c.activeId!)),
-    c.closeGroup && cmd("tab.closeGroup", t("app.cmd.tabCloseGroup"), c.closeGroup),
     c.closeOthers && cmd("tab.closeOthers", t("app.cmd.tabCloseOthers"), c.closeOthers),
     c.closeRight && cmd("tab.closeRight", t("app.cmd.tabCloseRight"), c.closeRight),
     c.closeAll && cmd("tab.closeAll", t("app.cmd.tabCloseAll"), c.closeAll),
@@ -165,9 +146,6 @@ export function appCommands(c: CommandContext): PaletteItem[] {
         c.tabCleanup.items.map((i) => ({ id: `cleanup:${i.rule}`, groupId: "cleanup", group: c.tabCleanup!.kept.text || t("app.cmd.rules"), title: i.label, meta: t("app.cmd.tabCount", { count: i.count }), disabled: i.count === 0, run: () => c.cleanUpTabs!(i.rule) })),
       ),
     ...(c.tabCleanup && c.cleanUpTabs ? c.tabCleanup.items.map((i) => cmd(`tab.cleanup.${i.rule}`, i.label, () => c.cleanUpTabs!(i.rule), true)) : []),
-    c.togglePin && cmd("tab.pin", t(c.pinned ? "app.cmd.unpin" : "app.cmd.pin"), c.togglePin),
-    c.dockSession && cmd("session.dock.side", t("app.cmd.sessionDockSide"), () => c.dockSession!("side")),
-    c.dockSession && cmd("session.dock.bottom", t("app.cmd.sessionDockBottom"), () => c.dockSession!("bottom")),
     c.splitRight && cmd("split.right", t("app.cmd.splitRight"), c.splitRight),
     c.splitDown && cmd("split.down", t("app.cmd.splitDown"), c.splitDown),
     c.splitNext && cmd("split.next", t("app.cmd.splitNext"), c.splitNext),
@@ -204,14 +182,10 @@ export function appCommands(c: CommandContext): PaletteItem[] {
     c.panels && c.isGit && c.rebase && cmd("git.rebase", t("app.cmd.gitRebase"), c.rebase),
     c.revealFile && cmd("file.reveal", t("app.cmd.fileReveal"), c.revealFile),
     c.sendSelection && cmd("changes.sendSelection", t("app.cmd.changesSendSelection"), c.sendSelection),
-    c.openFileTab && cmd("file.openInTab", t("app.cmd.fileOpenInTab"), c.openFileTab),
-    ...(c.moveKind && c.homes ? (["files", "graph", "terminal", "plan", "tickets", "artifacts"] as const).flatMap((k) => (c.homes![k] && (k !== "graph" || c.isGit) ? (["main", "side", "bottom"] as const).filter((to) => to !== c.homes![k]).map((to) => cmd(`${k}.move.${to}`, t("app.cmd.move", { pane: t(`app.cmd.pane.${k}`), home: t(`app.cmd.home.${to}`) }), () => c.moveKind!(k, to))) : [])) : []),
     c.panels && cmd("terminal.toggle", t("app.cmd.terminalToggle"), c.toggleTerminal),
     c.toggleKeepAwake && cmd("awake.toggle", t("app.cmd.awakeToggle"), c.toggleKeepAwake),
     c.toggleComputerAwake && cmd("computerAwake.toggle", t("app.cmd.computerAwakeToggle"), c.toggleComputerAwake),
     c.panels && cmd("terminal.new", t("app.cmd.terminalNew"), c.newTerminal),
-    cmd("layout.reset", t("app.cmd.layoutReset"), c.resetLayout),
-    c.panels && cmd("panel.flip", t(c.side === "left" ? "app.cmd.flipRight" : "app.cmd.flipLeft"), c.flipSide),
     // The extension's command menu section "Customize".
     // GH-54: Claude config dialogs are hidden for a CLI whose support table lacks them, with the reason in the row's description.
     c.openMcp && (c.configDialogsGap ? { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: c.configDialogsGap, disabled: true, run: c.openMcp } : { id: "mcp.open", ...grp("app.cmd.groupCustomize"), keys: specOf("mcp.open"), title: t("app.cmd.mcp"), description: t("app.cmd.mcpDesc"), run: c.openMcp }),

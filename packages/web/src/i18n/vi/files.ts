@@ -2,9 +2,8 @@ import type { Messages } from "../../i18n.ts";
 
 export default {
   // shared
-  "files.openInTab": "Mở trong tab",
-  // open-path.ts, App.tsx (GH-1112)
   "files.readOnly": "Chỉ đọc",
+  // open file by path (GH-1112)
   "files.openPath.title": "Mở tệp theo đường dẫn",
   "files.openPath.label": "Đường dẫn tuyệt đối",
   "files.openPath.absolute": "Nhập đường dẫn tuyệt đối",
@@ -192,7 +191,6 @@ export default {
   "files.panel.sendSelectionTitle": "Chèn tệp và các dòng đã chọn vào ô prompt (Alt+K, Option+K trên macOS)",
   "files.panel.save": "Lưu",
   "files.panel.mdPreview": "Xem trước Markdown",
-  "files.panel.moveToFiles": "Chuyển về Tệp",
   "files.panel.breadcrumb": "Đường dẫn",
   // viewer-dialog.tsx
   "files.viewer.plan": "Kế hoạch",

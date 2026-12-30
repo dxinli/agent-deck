@@ -3,9 +3,7 @@ import { announcement, faviconHref, setAppleTitle, setAppleTouchIcon, setFavicon
 import { cardText, describeCard, IN_APP_EVENT, loadInApp, type Card } from "@web/notify.ts";
 import { disablePush, enablePush, pushSupported } from "@web/push.ts";
 import { draggedTab } from "@web/tab-status.ts";
-import { tabGroup } from "@web/tab-grouping.ts";
 import { onDaemonMachine } from "@web/open-external-menu.ts";
-import { ownerOf } from "@web/pane-ref.ts";
 import { offer, promptBusy, setRecommendationHost, subscribeRecommendations } from "@web/recommendations.ts";
 import { worktreeName } from "@web/sessions.ts";
 import { NEW_TAB, projectName } from "@web/tabs.ts";
@@ -80,7 +78,7 @@ export function createAlerts(app: App): AlertsSlice {
     () => {
       if (app.conn.status !== "connected") return;
       const id = app.ws.activeId;
-      const sessionId = app.ui.focused && id && id !== NEW_TAB ? ownerOf(id) : undefined;
+      const sessionId = app.ui.focused && id && id !== NEW_TAB ? id : undefined;
       client().request({ type: "push.focus", ...(sessionId && { sessionId }) }).catch(() => {});
     },
   );
@@ -145,22 +143,14 @@ export function createAlerts(app: App): AlertsSlice {
   }
   $effect(() => {
     setRecommendationHost({
-      blocked: () => !!app.guide.guideRun || !!app.docks.drag || draggedTab() !== undefined || promptBusy(),
+      blocked: () => !!app.guide.guideRun || draggedTab() !== undefined || promptBusy(),
       show: (message, b) => (rec = { key: ++recKey, message, ...(b && { action: { label: b.label, onClick: b.run } }) }),
     });
     return () => setRecommendationHost(undefined);
   });
   const tabOpened = () => {
     const tabs = app.ws.store.get().tabs.filter((x) => x !== NEW_TAB);
-    const el = document.querySelector<HTMLElement>('[data-testid="tab-strip"]');
-    const projects = new Set(
-      tabs.flatMap((x) => {
-        const c = app.ws.sessionOf(ownerOf(x))?.cwd;
-        return c ? [tabGroup(c, "project", app.conn.worktrees, app.tabs.tabMerge).key] : [];
-      }),
-    ).size;
-    offer("compactTabs", { compact: app.tabs.compact, overflow: !!el && el.scrollWidth > el.clientWidth, projects }, () => ((app.tabs.compact = true), app.tabs.grouping === "none" && (app.tabs.grouping = "project")))
-      || offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })));
+    offer("cleanupTabs", { count: tabs.length }, () => ((app.cmds.paletteOpener = document.activeElement), (app.cmds.palette = { start: "tab.cleanup" })));
   };
   $effect(() => {
     const onVis = () => {

@@ -156,7 +156,7 @@ it("announces each step once in a polite live region", async () => {
   const live = q("guide-live")!;
   expect(live.getAttribute("aria-live")).toBe("polite");
   await click("Start tour");
-  expect(live.textContent!.trim()).toBe("Step 2 of 6. Add a project. A project is a folder on this machine. Sessions run in it, and its files, changes and git history show beside the chat.");
+  expect(live.textContent!.trim()).toBe("Step 2 of 6. Add a project. A project is a folder on this machine. Sessions run in it, and its files, changes and git history show beside the session.");
   await click("Next");
   expect(live.textContent).toContain("Step 3 of 6. Start a session. + opens a New session tab");
   expect(live.textContent).not.toContain("**");

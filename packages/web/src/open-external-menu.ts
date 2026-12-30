@@ -13,13 +13,13 @@ export const customEditor = (e?: { command: string; name: string }): EditorInfo[
   return e?.command.trim() && label ? [{ id: "custom", label }] : [];
 };
 export type OpenExternalOptions = { isDir?: boolean };
-/** `run` asks the daemon to open `path` (a session folder `cwd` holds it), except on a Remote browser: there it opens the client's VS Code / Cursor / OpenIDEA via URI. `runOnSide` opens a Filesystem tab path on an explicit Side (`machine.openExternal` locally, URI remotely); absent from the context: no Open in app menu. */
+/** `run` asks the daemon to open `path` (a session folder `cwd` holds it), except on a Remote browser: there it opens the client's VS Code / Cursor / OpenIDEA via URI. `runOnSide` opens a Filesystem Tool view path on an explicit Side (`machine.openExternal` locally, URI remotely); absent from the context: no Open in app menu. */
 export type OpenExternal = {
   editors: EditorInfo[];
   /** This browser is not on the daemon machine: only URI-capable editors (VS Code / Cursor / OpenIDEA) via Remote-SSH, opened on the browser's device (ADR 0032). */
   remoteBrowser?: boolean;
   run: (path: string, how: ExternalHow, cwd: string, opts?: OpenExternalOptions) => void;
-  /** Filesystem tab: opens `path` on `side` under that connection's machine policy (whole machine for a Host-local browser, else its roots). */
+  /** Filesystem Tool view: opens `path` on `side` under that connection's machine policy (whole machine for a Host-local browser, else its roots). */
   runOnSide: (side: string, path: string, how: ExternalHow, opts?: OpenExternalOptions) => void;
   /** The session folder is on this machine, in a WSL side (the app starts there), or an SSH side (Remote-SSH); a Docker side cannot open it. */
   canOpen: (cwd: string) => boolean;

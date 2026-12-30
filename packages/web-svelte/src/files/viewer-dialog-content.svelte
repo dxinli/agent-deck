@@ -24,9 +24,8 @@
     project?: string;
     generateGap?: string;
     onOpenInEditor: (path: string, line?: number) => void;
-    onOpenInTab?: (path: string) => void;
   }
-  let { target, client, cwd, view, sessionId, repos, ignoreSubmodules, project, generateGap, onOpenInEditor, onOpenInTab }: Props = $props();
+  let { target, client, cwd, view, sessionId, repos, ignoreSubmodules, project, generateGap, onOpenInEditor }: Props = $props();
   CwdContext.set({
     get current() {
       return cwd;
@@ -37,7 +36,7 @@
 
 {#if target.kind === "diff"}
   {#key target.call}
-    <DiffBody {client} {cwd} call={target.call} {text} {onOpenInEditor} {onOpenInTab} />
+    <DiffBody {client} {cwd} call={target.call} {text} {onOpenInEditor} />
   {/key}
 {:else if target.kind === "compare"}
   <Header {text} />

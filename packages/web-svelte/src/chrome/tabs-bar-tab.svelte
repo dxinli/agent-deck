@@ -1,13 +1,11 @@
 <script lang="ts">
-  // A strip tab: status icon + title + close button, its context menu (move, close, bulk closes, pin, split, clean up).
+  // A strip tab: status icon + title + close button, its context menu (move, close, bulk closes, split, clean up).
   // The new-session tab's pencil edits the draft's name, which the session it creates takes.
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import Columns2Icon from "@lucide/svelte/icons/columns-2";
   import Rows2Icon from "@lucide/svelte/icons/rows-2";
   import XIcon from "@lucide/svelte/icons/x";
   import { cn } from "@web/lib/utils";
-  import { externalEntries } from "@web/open-external-menu.ts";
-  import { kindLabel } from "@web/pane-ref.ts";
   import type { SessionAction } from "@web/session-action.ts";
   import type { CleanupMenu, CleanupRule } from "@web/tab-cleanup.ts";
   import { tabMenuSections, type TabCommand } from "@web/tab-menu.ts";
@@ -16,7 +14,7 @@
   import { TitleSkeleton } from "@/components/ui/skeleton";
   import CliMarker from "@/components/app/cli-marker.svelte";
   import RenameInput from "@/components/app/session-actions-rename-input.svelte";
-  import { OpenExternalContext, SideLabel } from "@/lib/context";
+  import { SideLabel } from "@/lib/context";
   import { keyContextMenu } from "@/lib/runes/context-menu-key.svelte";
   import { t as tr } from "@/lib/runes/i18n.svelte";
   import CleanupItems from "./tabs-bar-cleanup-items.svelte";
@@ -31,11 +29,6 @@
     focusable: boolean;
     first: boolean;
     last: boolean;
-    /** Pinned: icon only, no close button. */
-    pinned: boolean;
-    /** No move left / right: at the end of the group or of the pinned block. */
-    moveFirst: boolean;
-    moveLast: boolean;
     onSelect: (id: string, click?: boolean) => void;
     onClose: (id: string) => void;
     onMove: (from: string, to: string) => void;
@@ -59,19 +52,14 @@
     menuRename: boolean;
     onAction: (a: SessionAction) => void;
     onRenamed: (title: string | undefined) => void;
-    onDragTab?: (id?: string) => void;
   };
-  let { id, t, active, focusable, first, pinned, moveFirst, moveLast, onSelect, onClose, onMove, onDragTab, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
+  let { id, t, active, focusable, first, last, onSelect, onClose, onMove, cleanup, onCleanup, onMenuMove, onMenuClose, canOthers, canRight, canAll, canReopen, canSplit, splitDir, splitN, splitHidden, onCommand, renaming, menuRename, onAction, onRenamed }: Props = $props();
 
-  const openExtRef = OpenExternalContext.get();
-  const openExt = $derived(openExtRef.current);
   const badge = SideLabel.get();
   const coarse = touchPrimary();
   const m = keyContextMenu();
   const s = $derived(status(id, t));
-  const session = $derived(id !== NEW_TAB && !t.kind);
-  // A pinned tab is its icon; the title editor needs the room.
-  const narrow = $derived(pinned && !renaming);
+  const session = $derived(id !== NEW_TAB);
   const sideLabel = $derived(badge(t.cwd ?? "")?.label);
   const dragOver = (e: DragEvent) => {
     if (!e.dataTransfer!.types.includes(TAB_DRAG_TYPE)) return;
@@ -93,26 +81,22 @@
   const sections = $derived(
     tabMenuSections({
       session: id !== NEW_TAB,
-      pane: t.kind ? { label: kindLabel(t.kind), item: t.kind === "file" || t.kind === "artifact" ? t.kind : undefined, standalone: t.standalone } : undefined,
-      pinned: session || t.kind ? pinned : undefined,
-      first: moveFirst,
-      last: moveLast,
+      first,
+      last,
       canOthers,
       canRight,
       canAll,
       canReopen,
       hasCwd: !!t.cwd,
-      dock: canSplit !== undefined,
-      split: canSplit === undefined ? undefined : { can: canSplit, whole: t.kind === "graph" },
-      external: openExt && t.kind === "file" && t.cwd && openExt.canOpen(t.cwd) ? externalEntries({ isDir: false, editors: openExt.editors, local: !t.cwd || openExt.isLocal(t.cwd), remote: openExt.isRemote(t.cwd) || !!openExt.remoteBrowser }) : undefined,
+      split: canSplit === undefined ? undefined : { can: canSplit },
     })
       // Without onCommand: Move and Close tab only.
       .map((sec) => sec.filter((x) => onCommand || x.id === "close" || x.id.startsWith("move")))
       .filter((sec) => sec.length),
   );
   const ariaLabel = $derived(
-    pinned || splitDir || STATUS_LABEL[s] || sideNote(t, sideLabel).length
-      ? [t.title, ...sideNote(t, sideLabel), pinned && tr("app.tabs.pinned"), splitDir && !splitHidden && tr("app.tabs.splitShown", { n: splitN ?? 2 }), STATUS_LABEL[s]].filter(Boolean).join(", ") + (splitHidden ? tr("app.tabs.hiddenNoRoom") : "")
+    splitDir || STATUS_LABEL[s] || sideNote(t, sideLabel).length
+      ? [t.title, ...sideNote(t, sideLabel), splitDir && !splitHidden && tr("app.tabs.splitShown", { n: splitN ?? 2 }), STATUS_LABEL[s]].filter(Boolean).join(", ") + (splitHidden ? tr("app.tabs.hiddenNoRoom") : "")
       : undefined,
   );
 </script>
@@ -120,22 +104,19 @@
 <ContextMenu>
   <ContextMenuTrigger
     class={cn(
-      "group relative flex h-7 items-center rounded-md transition-colors",
-      narrow ? (t.groupSides ? "min-w-9 max-w-28 shrink-0" : "w-9 min-w-9 max-w-9 shrink-0") : "w-56 min-w-24 max-w-56 shrink",
+      "group relative flex h-7 w-56 min-w-24 max-w-56 shrink items-center rounded-md transition-colors",
       // OpenCode separator: 1.5×12px bar 3.75px left of each tab, hidden at the first tab and beside the active or hovered one.
       "before:-left-[3.75px] before:absolute before:top-2 before:h-3 before:w-[1.5px] before:rounded-full before:bg-tab-separator data-first:before:hidden hover:before:hidden data-active:before:hidden [:hover+&]:before:hidden [[data-active]+&]:before:hidden",
       active ? "bg-secondary" : "hover:bg-secondary/70",
     )}
     data-active={active || undefined}
-    data-pinned={pinned || undefined}
     data-first={first || undefined}
     draggable={!renaming && !coarse.current}
-    ondragend={() => (setDraggedTab(undefined), onDragTab?.(undefined))}
+    ondragend={() => setDraggedTab(undefined)}
     ondragstart={(e: DragEvent) => {
       setDraggedTab(id);
       e.dataTransfer!.setData(TAB_DRAG_TYPE, id);
       e.dataTransfer!.effectAllowed = "move";
-      onDragTab?.(id);
     }}
     ondragover={dragOver}
     ondrop={(e: DragEvent) => {
@@ -150,7 +131,7 @@
     data-testid="tab"
     data-part="tab"
     data-tab-id={id}
-    title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, ...sideNote(t, sideLabel), t.worktree, t.path ?? t.cwd].filter(Boolean).join("\n")}
+    title={[STATUS_LABEL[s] ? tr("app.tabs.withStatus", { title: t.title, status: STATUS_LABEL[s] }) : t.title, ...sideNote(t, sideLabel), t.worktree ?? t.project, t.cwd].filter(Boolean).join("\n")}
   >
     {#snippet child({ props })}
       <!-- The trigger's own data-state (open / closed) is replaced by the tab status. -->
@@ -168,8 +149,7 @@
             tabindex={focusable ? 0 : -1}
             aria-label={ariaLabel}
             class={cn(
-              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              pinned ? "justify-center px-0" : "pr-7 pl-1.5",
+              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-7 pl-1.5 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               active ? "text-foreground" : "text-muted-foreground",
             )}
             onclick={(e) => {
@@ -185,13 +165,13 @@
             {:else}
               <TabLead {s} {t} />
             {/if}
-            {#if splitDir && !pinned}
+            {#if splitDir}
               {#if splitDir === "row"}<Columns2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{:else}<Rows2Icon aria-hidden="true" class="size-3 shrink-0 text-muted-foreground" data-testid="tab-split-mark" />{/if}
             {/if}
-            {#if !pinned}{#if t.titleLoading}<TitleSkeleton title={t.title} />{:else}<span class="truncate leading-4">{t.title}</span>{/if}<CliMarker cli={t.cli} />{/if}
+            {#if t.titleLoading}<TitleSkeleton title={t.title} />{:else}<span class="truncate leading-4">{t.title}</span>{/if}<CliMarker cli={t.cli} />
           </button>
         {/if}
-        {#if !renaming && !pinned}
+        {#if !renaming}
           <button
             aria-label={tr("app.tabs.closeTab", { title: t.title })}
             tabindex={-1}
@@ -213,11 +193,11 @@
       {#if i > 0}<ContextMenuSeparator class="-mx-1 my-1 h-px bg-border" />{/if}
       {#each sec as x (x.id)}
         <ContextMenuItem
-          class={x.id === "splitNote" ? cn(ITEM, "text-muted-foreground text-xs") : ITEM}
+          class={ITEM}
           disabled={x.disabled}
           data-testid={x.testId}
           title={x.title}
-          onSelect={() => (x.id === "moveLeft" ? onMenuMove(-1) : x.id === "moveRight" ? onMenuMove(1) : x.id === "close" ? onMenuClose() : x.id === "splitNote" ? undefined : onCommand?.(x.id))}
+          onSelect={() => (x.id === "moveLeft" ? onMenuMove(-1) : x.id === "moveRight" ? onMenuMove(1) : x.id === "close" ? onMenuClose() : onCommand?.(x.id))}
         >
           {x.label}
         </ContextMenuItem>

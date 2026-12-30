@@ -72,7 +72,7 @@
 
   const tabInfo = (tabId: string): TabInfo => {
     const x = TABS.find((x) => x.id === tabId) ?? TABS[0]!;
-    return { title: x.title, cwd: PROJECT, state: x.state, unread: x.unread, group: "" };
+    return { title: x.title, cwd: PROJECT, state: x.state, unread: x.unread };
   };
 </script>
 
@@ -150,7 +150,7 @@
       </Sample>
       <Sample name="addonPreview.tabs" state="data-state=new|running|needs_input|unread|idle · data-active">
         <div class="min-w-0 overflow-hidden rounded-lg border bg-background">
-          <TabsBar tabs={TABS.map((x) => x.id)} activeId={SAMPLE.tab} info={tabInfo} onSelect={noop} onClose={noop} onMove={noop} onMoveGroup={noop} onMoveGroupTo={noop} onNew={noop} onAction={noop} onRenamed={noop} />
+          <TabsBar tabs={TABS.map((x) => x.id)} activeId={SAMPLE.tab} info={tabInfo} onSelect={noop} onClose={noop} onMove={noop} onNew={noop} onAction={noop} onRenamed={noop} />
         </div>
       </Sample>
       <Sample name="addonPreview.sidebar" state="data-state=running|needs_input|idle|error|closed">

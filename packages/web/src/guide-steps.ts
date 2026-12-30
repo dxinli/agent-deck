@@ -130,7 +130,8 @@ const DEFS: StepDef[] = [
   {
     id: "terminal",
     chapter: "session",
-    anchors: [cmd("terminal.toggle"), tid("pane-terminal")],
+    anchors: [cmd("terminal.toggle"), tid("pane-terminal"), tid("panes-button")],
+    narrow: { anchors: [tid("panes-button")] },
     title: "app.guide.terminal.title",
     body: "app.guide.terminal.body",
     keys: ["terminal.toggle"],

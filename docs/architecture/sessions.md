@@ -37,10 +37,10 @@ TUI Session 是唯一的会话形态（ADR-0011）；没有 Session kind、没�
 
 ## 两种视图模式（TUI / Transcript，ADR-0033）
 
-一个 **TUI Session** 的 main area 有两种互斥视图模式：
+一个 **TUI Session** 的 **Main area** 有两种互斥视图模式：
 
-- **TUI mode**：真实 CLI 终端占满 main area，只做交互；不显示 Turn navigator。
-- **Transcript mode**：只读 Transcript 占满 main area；终端组件卸载并 detach，CLI 在 tmux 中继续运行（不发送输入和尺寸）；切回 TUI mode 时重新 attach 并回放当前屏幕快照。External terminal conversation 只有 Transcript mode。
+- **TUI mode**：真实 CLI 终端占满 Main area，只做交互；不显示 Turn navigator。
+- **Transcript mode**：只读 Transcript 占满 Main area；终端组件卸载并 detach，CLI 在 tmux 中继续运行（不发送输入和尺寸）；切回 TUI mode 时重新 attach 并回放当前屏幕快照。External terminal conversation 只有 Transcript mode。
 
 Session header 的 `终端 | Transcript` 分段切换是唯一的模式入口（不写入 workspace layout，重新打开默认 TUI mode）。
 

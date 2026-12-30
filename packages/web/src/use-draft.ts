@@ -2,7 +2,7 @@
 
 export const DRAFT_DEBOUNCE_MS = 400;
 const FLUSH_EVENT = "agent-deck:flush-drafts";
-/** Saves every open box's text now. A box that moves (a session docked or undocked) mounts anew before the old one unmounts and flushes. */
+/** Saves every open box's text now. A box that moves mounts anew before the old one unmounts and flushes. */
 export const flushDrafts = () => dispatchEvent(new Event(FLUSH_EVENT));
 
 const WRITTEN_EVENT = "agent-deck:draft-written";

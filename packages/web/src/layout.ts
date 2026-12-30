@@ -1,4 +1,5 @@
-// Pane layout per browser: which dock area holds each pane on wide screens, their order and the side panel's side; plus the pane last selected per dock area (GH-381).
+// Fixed pane layout: the Side panel is fixed on the right with the session panes, the Bottom panel is fixed at the bottom with Shell Terminal.
+// Addon pane views append to the Side panel. The last selected pane per panel is remembered per browser (GH-381).
 import { type Key, t } from "./i18n.ts";
 
 export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" | "tickets" | "artifacts";
@@ -6,20 +7,21 @@ export type BuiltinPaneId = "changes" | "files" | "graph" | "terminal" | "plan" 
 export type AddonPaneId = `addon:${string}:${string}`;
 export type PaneId = BuiltinPaneId | AddonPaneId;
 export type DockArea = "side" | "bottom";
-export type DockSide = "left" | "right";
-/** Where a pane lives: a dock area, or the main area (a tab in the tabs bar; GH-395). */
-export type Area = DockArea | "main";
-export type Layout = { side: DockSide; areas: Record<Area, PaneId[]> };
-/** Why the dock refresh has nothing to do on a tab: a session, the terminal or an addon (no refresh capability). */
-export type RefreshBlock = "session" | "terminal" | "addon" | "none";
+export type Layout = { areas: Record<DockArea, PaneId[]> };
+/** Why the panel refresh has nothing to do on a pane: the terminal or an addon (no refresh capability). */
+export type RefreshBlock = "terminal" | "addon" | "none";
 /** The refresh button's accessible name and tooltip: the label, with the reason while it is disabled. */
 export function refreshLabel(block: RefreshBlock | undefined): string {
   const label = t("app.dock.refresh");
   return block ? `${label} — ${t(`app.dock.refreshDisabled.${block}` as Key)}` : label;
 }
 
-/** Also the order of the narrow pane switcher. */
+/** All built-in panes, e.g. for pane hosts and the Pane sheet. */
 export const PANE_IDS: BuiltinPaneId[] = ["changes", "files", "graph", "terminal", "plan", "tickets", "artifacts"];
+/** The fixed Side panel panes, in tab order. */
+export const SIDE_PANES: readonly BuiltinPaneId[] = ["changes", "files", "graph", "plan", "tickets", "artifacts"];
+/** The fixed Bottom panel panes. */
+export const BOTTOM_PANES: readonly BuiltinPaneId[] = ["terminal"];
 export const PANE_LABEL: Record<BuiltinPaneId, string> = {
   get changes() {
     return t("app.layout.pane.changes");
@@ -63,77 +65,16 @@ export const AREA_LABEL: Record<DockArea, string> = {
     return t("app.layout.area.bottom");
   },
 };
-export const HOME_LABEL: Record<Area, string> = {
-  get side() {
-    return t("app.layout.area.side");
-  },
-  get bottom() {
-    return t("app.layout.area.bottom");
-  },
-  get main() {
-    return t("app.layout.area.main");
-  },
-};
-export const DEFAULT_LAYOUT: Layout = { side: "right", areas: { side: ["changes", "files", "graph", "plan", "tickets", "artifacts"], bottom: ["terminal"], main: [] } };
-/** Panes that may have the main area as their home (Changes never). */
-export const MAIN_KINDS: BuiltinPaneId[] = ["plan", "tickets", "artifacts", "files", "graph", "terminal"];
-export const canMain = (p: PaneId): boolean => isAddonPane(p) || MAIN_KINDS.includes(p as BuiltinPaneId);
+export const DEFAULT_LAYOUT: Layout = { areas: { side: [...SIDE_PANES], bottom: [...BOTTOM_PANES] } };
+/** A pane's fixed panel: Shell Terminal is always in the bottom panel; every other pane (and addon pane) is in the side panel. */
+export const areaOf = (p: PaneId): DockArea => (p === "terminal" ? "bottom" : "side");
 
-const LAYOUT_KEY = "agent-deck.layout";
-const DOCK_KEY = "agent-deck.terminalDock"; // GH-354, read once as a migration
-/** GH-381: the last selected pane per dock area, and overall (the narrow pane switcher's value), per browser. */
-export type PaneTabs = Partial<Record<DockArea, PaneId>> & { narrow?: PaneId | "session" };
-const TABS_KEY = "agent-deck.paneTabs";
-const NO_TABS: PaneTabs = {};
-const DEFAULT_JSON = JSON.stringify(DEFAULT_LAYOUT);
-const isPane = isPaneId;
-const defaultArea = (p: PaneId): DockArea => (DEFAULT_LAYOUT.areas.side.includes(p) ? "side" : "bottom");
-
-/** Never throws: bad input reads as the default; unknown panes drop, duplicates keep the first, missing panes return to their default area. */
-export function parseLayout(raw: string | null, legacyDock?: string | null): Layout {
-  const areas: Record<Area, PaneId[]> = { side: [], bottom: [], main: [] };
-  let side: DockSide = "right";
-  let ok = false;
-  try {
-    const v = raw === null ? undefined : (JSON.parse(raw) as { side?: unknown; areas?: Record<string, unknown> });
-    if (v && typeof v === "object" && v.areas && typeof v.areas === "object") {
-      ok = true;
-      side = v.side === "left" ? "left" : "right";
-      const seen = new Set<PaneId>();
-      for (const a of ["side", "bottom", "main"] as const) {
-        const list = v.areas[a];
-        if (Array.isArray(list)) for (const p of list) if (isPane(p) && !seen.has(p) && (a !== "main" || canMain(p))) (seen.add(p), areas[a].push(p));
-      }
-    }
-  } catch {
-    // Not JSON: default.
-  }
-  if (!ok) return legacyDock === "side" ? { side: "right", areas: { side: [...DEFAULT_LAYOUT.areas.side, "terminal"], bottom: [], main: [] } } : DEFAULT_LAYOUT;
-  for (const p of PANE_IDS) if (!areas.side.includes(p) && !areas.bottom.includes(p) && !areas.main.includes(p)) areas[defaultArea(p)].push(p);
-  return { side, areas };
-}
-
-/** `l` with the addon panes `ids` that no area holds appended to the side panel (in memory; saved when the user moves a pane). */
+/** `l` with the addon panes `ids` that no area holds yet appended to the side panel (in memory). */
 export function withPanes(l: Layout, ids: readonly AddonPaneId[]): Layout {
-  const held = new Set([...l.areas.side, ...l.areas.bottom, ...l.areas.main]);
+  const held = new Set([...l.areas.side, ...l.areas.bottom]);
   const add = ids.filter((p) => !held.has(p));
   return add.length ? { ...l, areas: { ...l.areas, side: [...l.areas.side, ...add] } } : l;
 }
-
-/** A pane no area holds is the default area's: Terminal-like built-ins bottom, a not yet placed addon pane the side panel (withPanes). */
-export const areaOf = (l: Layout, p: PaneId): Area => (l.areas.main.includes(p) ? "main" : l.areas.side.includes(p) || (isAddonPane(p) && !l.areas.bottom.includes(p)) ? "side" : "bottom");
-
-/** Moves `p` to `to`, before `before` (the end when absent or not in `to`). Returns `l` itself when nothing changes. */
-export function movePane(l: Layout, p: PaneId, to: Area, before?: PaneId): Layout {
-  if (to === "main" && !canMain(p)) return l;
-  const rest: Record<Area, PaneId[]> = { side: l.areas.side.filter((q) => q !== p), bottom: l.areas.bottom.filter((q) => q !== p), main: l.areas.main.filter((q) => q !== p) };
-  const i = before && before !== p ? rest[to].indexOf(before) : -1;
-  rest[to].splice(i < 0 ? rest[to].length : i, 0, p);
-  const n: Layout = { ...l, areas: rest };
-  return JSON.stringify(n) === JSON.stringify(l) ? l : n;
-}
-
-export const flipSide = (l: Layout): Layout => ({ ...l, side: l.side === "left" ? "right" : "left" });
 
 /** The pane an area shows: the newest of `hist` that it holds, else the browser's `remembered` one if it holds it, else files, else its first. */
 export function activePane(panes: PaneId[], hist: readonly string[], remembered?: PaneId): PaneId | undefined {
@@ -142,44 +83,22 @@ export function activePane(panes: PaneId[], hist: readonly string[], remembered?
   return panes.includes("files") ? "files" : panes[0];
 }
 
-// Storage blocked: the layout lasts while the page is open.
-let memory: Layout | undefined;
-let cache: { raw: string | null; legacy: string | null; layout: Layout } | undefined;
-const listeners = new Set<() => void>();
+/** GH-381: the last selected pane per panel, and overall (the Pane sheet's value), per browser. */
+export type PaneTabs = Partial<Record<DockArea, PaneId>> & { narrow?: PaneId | "session" };
+const TABS_KEY = "agent-deck.paneTabs";
+const NO_TABS: PaneTabs = {};
 
-/** Snapshot for useSyncExternalStore: the same object while the stored strings are equal. */
-export function loadLayout(): Layout {
-  try {
-    const raw = localStorage.getItem(LAYOUT_KEY);
-    const legacy = localStorage.getItem(DOCK_KEY);
-    if (!cache || cache.raw !== raw || cache.legacy !== legacy) cache = { raw, legacy, layout: parseLayout(raw, legacy) };
-    return cache.layout;
-  } catch {
-    return memory ?? DEFAULT_LAYOUT;
-  }
-}
-
-export function saveLayout(l: Layout) {
-  const json = JSON.stringify(l);
-  memory = json === DEFAULT_JSON ? DEFAULT_LAYOUT : l;
-  try {
-    if (json === DEFAULT_JSON) localStorage.removeItem(LAYOUT_KEY);
-    else localStorage.setItem(LAYOUT_KEY, json);
-    localStorage.removeItem(DOCK_KEY);
-  } catch {
-    // See `memory`.
-  }
-  listeners.forEach((f) => f());
-}
-
-/** Never throws: bad input reads as empty; unknown panes drop. */
+/** Never throws: bad input reads as empty; unknown panes and panes remembered under the wrong fixed panel drop. */
 export function parsePaneTabs(raw: string | null): PaneTabs {
   try {
     const v = raw === null ? undefined : (JSON.parse(raw) as Record<string, unknown>);
     if (!v || typeof v !== "object" || Array.isArray(v)) return NO_TABS;
     const t: PaneTabs = {};
-    for (const a of ["side", "bottom"] as const) if (isPane(v[a])) t[a] = v[a];
-    if (isPane(v.narrow) || v.narrow === "session") t.narrow = v.narrow;
+    for (const a of ["side", "bottom"] as const) {
+      const p = v[a];
+      if (isPaneId(p) && areaOf(p) === a) t[a] = p;
+    }
+    if (isPaneId(v.narrow) || v.narrow === "session") t.narrow = v.narrow;
     return Object.keys(t).length ? t : NO_TABS;
   } catch {
     return NO_TABS;
@@ -211,28 +130,25 @@ export function savePaneTabs(t: PaneTabs) {
   }
 }
 
-/** Remembers a selection per browser: the overall (narrow) pane, and for a real pane its dock area's tab too. */
-export const withPane = (t: PaneTabs, p: PaneId | "session", l: Layout): PaneTabs => (p === "session" || areaOf(l, p) === "main" ? { ...t, narrow: p } : { ...t, narrow: p, [areaOf(l, p)]: p });
+/** Remembers a selection per browser: the overall (narrow) pane, and for a panel pane its fixed panel's tab too. */
+export const withPane = (t: PaneTabs, p: PaneId | "session"): PaneTabs => (p === "session" ? { ...t, narrow: p } : { ...t, narrow: p, [areaOf(p)]: p });
 
 export function rememberPane(p: PaneId | "session") {
   const t = loadPaneTabs();
-  const n = withPane(t, p, loadLayout());
+  const n = withPane(t, p);
   if (n.narrow === t.narrow && n.side === t.side && n.bottom === t.bottom) return;
   savePaneTabs(n);
 }
 
-/** Also forgets the remembered tabs. */
-export const resetLayout = () => (savePaneTabs(NO_TABS), saveLayout(DEFAULT_LAYOUT));
+const LEGACY_LAYOUT_KEYS = ["agent-deck.layout", "agent-deck.terminalDock", "agent-deck.dockedSessions"];
 
-export function subscribeLayout(l: () => void) {
-  listeners.add(l);
-  // Another tab of this browser moved a pane.
-  const onStorage = (e: StorageEvent) => (e.key === LAYOUT_KEY || e.key === DOCK_KEY || e.key === null) && l();
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(l);
-    window.removeEventListener("storage", onStorage);
-  };
+/** Drops the stored layout settings of removed features (moved panes, side flip, old terminal dock, docked sessions); blocked storage is ignored. */
+export function clearLegacyLayoutKeys() {
+  for (const key of LEGACY_LAYOUT_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage blocked: nothing to clean.
+    }
+  }
 }
-
-// Terminal position (Settings › Layout › Terminal) = the dock area of the terminal pane.

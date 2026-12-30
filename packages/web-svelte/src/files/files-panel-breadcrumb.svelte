@@ -17,7 +17,7 @@
 </script>
 
 {#if !onFolder}
-  <!-- A standalone file tab (GH-1112) has no folder to reveal: the full path as text, cut at its start. -->
+  <!-- A machine file outside the project folder has no folder to reveal: the full path as text, cut at its start. -->
   <nav aria-label={t("files.panel.breadcrumb")} class="min-w-0 max-md:basis-full md:flex-1" title={path}>
     <span class="block truncate text-left font-mono text-muted-foreground" dir="rtl">
       <bdi>{path}</bdi>

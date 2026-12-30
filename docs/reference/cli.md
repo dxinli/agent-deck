@@ -58,7 +58,7 @@ Lifecycle 命令本身不创建 token、不做 Side 管理、浏览器打开或�
 
 ```text
 agent-deck status                           # daemon 是否在跑、版本、端口、会话计数
-agent-deck open [sessionId|path] [--print]  # 打开应用/某个会话/文件/把目录加成 Project；--print 打印链接
+agent-deck open [sessionId|path] [--print]  # 打开应用/某个会话/在 Filesystem Tool view 定位文件/把目录加成 Project；--print 打印链接
 agent-deck sessions [--project <dir>] [--state <state>]
 agent-deck projects
 agent-deck addon dev <path>                 # 本地 addon 开发模式
@@ -68,6 +68,8 @@ agent-deck update [--now]                   # 从 GitHub Releases 安装最新�
 通用选项：`--json`（机器输出）、`--port <n>`（默认读运行中 daemon 的 `daemon.json`）、`--token-file <path>`（默认 `AGENT_DECK_TOKEN_FILE`，否则 `<configDir>/token`）。
 
 Client command 不启动 Daemon，也不创建 token；通过 `<configDir>/daemon.json` 找 Daemon。`update` 是例外：没有运行中的 Daemon 时它直接安装到 `<configDir>/versions/`，下次启动生效。
+
+`agent-deck open <file>` 在 Filesystem Tool view（`/tools/filesystem`）中定位该文件，不创建顶级文件 tab；`agent-deck open <folder>` 仍走加入 Project / 新会话流程。
 
 ### update
 

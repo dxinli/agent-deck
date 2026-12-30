@@ -14,7 +14,6 @@ import {
   createReplaceState,
   editorTabLabels,
   failReplace,
-  filesystemTabTitle,
   homeTarget,
   initialMachinePresentation,
   isCanonicalMachinePath,
@@ -613,8 +612,7 @@ describe("Replace dry-run preview and confirmation state machine", () => {
 });
 
 describe("Filesystem and multi-Side editor tab labels", () => {
-  it("uses the Side in standalone Filesystem titles and suffixes only cross-Side filename collisions", () => {
-    expect(filesystemTabTitle("ssh:prod")).toBe("Filesystem · ssh:prod");
+  it("suffixes only cross-Side filename collisions in editor tab labels", () => {
     const labels = editorTabLabels([
       { key: "readme-local", side: "local", path: "/srv/a/README.md" },
       { key: "readme-remote", side: "ssh:prod", path: "/opt/b/README.md" },

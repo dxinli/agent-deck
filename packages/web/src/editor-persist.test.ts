@@ -15,10 +15,10 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it("toSaved keeps order, active, recent and the preview/item/outside flags; closed paths leave recent", () => {
-  const tabs = { [key("/p/b")]: clean("/p/b", { preview: true }), [key("/p/a")]: clean("/p/a", { item: true }), [key("/o/c")]: clean("/o/c", { outside: true }) };
+it("toSaved keeps order, active, recent and the preview/outside flags; closed paths leave recent", () => {
+  const tabs = { [key("/p/b")]: clean("/p/b", { preview: true }), [key("/p/a")]: clean("/p/a"), [key("/o/c")]: clean("/o/c", { outside: true }) };
   const s = toSaved({ tabs, activePath: key("/p/a"), recent: [key("/p/a"), key("/p/gone"), key("/p/b")] });
-  expect(s.tabs).toEqual([{ path: "/p/b", side: LOCAL_SIDE, preview: true }, { path: "/p/a", side: LOCAL_SIDE, item: true }, { path: "/o/c", side: LOCAL_SIDE, outside: true }]);
+  expect(s.tabs).toEqual([{ path: "/p/b", side: LOCAL_SIDE, preview: true }, { path: "/p/a", side: LOCAL_SIDE }, { path: "/o/c", side: LOCAL_SIDE, outside: true }]);
   expect(s.active).toBe(key("/p/a"));
   expect(s.recent).toEqual([key("/p/a"), key("/p/b")]);
 });
@@ -46,6 +46,11 @@ it("parseSaved: junk, wrong version and non-arrays give nothing; bad entries are
     recent: [key("/b")],
     drafts: {},
   });
+});
+
+it("parseSaved ignores the removed item flag and keeps the tab as a regular Files tab", () => {
+  const s = parseSaved('{"v":2,"tabs":[{"path":"/p/a.ts","side":"local","item":true}],"recent":[]}', null);
+  expect(s.tabs).toEqual([{ path: "/p/a.ts", side: LOCAL_SIDE }]);
 });
 
 it("parseSaved appends a draft path that is missing from the list", () => {

@@ -1,9 +1,5 @@
-// Replaces useLayout, useMinWidth (layout-react.ts).
+// Replaces useMinWidth (layout-react.ts); the pane layout itself is fixed now.
 import { createSubscriber } from "svelte/reactivity";
-import { loadLayout, subscribeLayout } from "@web/layout.ts";
-import { external } from "../external.svelte.ts";
-
-export const layout = () => external(subscribeLayout, loadLayout);
 
 /** True while the viewport is at least `px` wide; follows resizes. One MediaQueryList per `px`. */
 export function minWidth(px: () => number): { readonly current: boolean } {

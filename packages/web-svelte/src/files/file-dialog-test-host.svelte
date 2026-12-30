@@ -11,14 +11,12 @@
     store,
     onSend,
     onOpenInFiles,
-    onOpenTab,
     startOpen,
   }: {
     client: ReturnType<typeof connect>;
     store: ReturnType<typeof createEditorStore>;
     onSend?: (m: string) => void;
     onOpenInFiles?: () => void;
-    onOpenTab?: (path: string) => void;
     startOpen?: boolean;
   } = $props();
   let open = $state(untrack(() => !!startOpen));
@@ -57,9 +55,4 @@
     open = false;
     onOpenInFiles?.();
   }}
-  onOpenTab={onOpenTab &&
-    ((path) => {
-      open = false;
-      onOpenTab(path);
-    })}
 />

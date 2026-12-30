@@ -3,7 +3,6 @@
   // Root contexts hold stable values (a getter object, a forwarder): a context set at init never changes later.
   import { untrack } from "svelte";
   import type { FsReadResult } from "@agent-deck/protocol";
-  import type { PaneId } from "@web/layout.ts";
   import { avatarColors, NEW_TAB } from "@web/tabs.ts";
   import App from "../App.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
@@ -17,7 +16,6 @@
   import ShellFileDialogs from "./shell-file-dialogs.svelte";
   import ShellConfigDialogs from "./shell-config-dialogs.svelte";
   import ShellDock from "./shell-dock.svelte";
-  import ShellDropStrip from "./shell-drop-strip.svelte";
   import ShellDialogs from "./shell-dialogs.svelte";
   import ShellHeaderActions from "./shell-header-actions.svelte";
   import ShellOverlays from "./shell-overlays.svelte";
@@ -25,7 +23,9 @@
   import ShellPrefixHint from "./shell-prefix-hint.svelte";
   import ShellMain from "./shell-main.svelte";
   import ShellMainExtra from "./shell-main-extra.svelte";
+  import ShellPaneSheet from "./shell-pane-sheet.svelte";
   import ShellSidebar from "./shell-sidebar.svelte";
+  import ShellToolView from "./shell-tool-view.svelte";
   import ShellTabs from "./shell-tabs.svelte";
   import ShellStatus from "./shell-status.svelte";
   import ShellToasts from "./shell-toasts.svelte";
@@ -63,8 +63,6 @@
   SideLabel.set((cwd) => app.conn.sideOf.badge(cwd));
   SideState.set({ of: (cwd) => app.conn.sideState.of(cwd), act: (side, setup) => app.conn.sideState.act(side, setup) });
 
-  const narrowRefreshBlock = $derived(app.panels.refreshBlock(app.panels.narrowValue));
-
   // The connection and everything hanging off it; the teardown closes it.
   $effect(() => untrack(() => app.conn.start()));
 </script>
@@ -85,8 +83,7 @@
 {#snippet overlays()}<ShellOverlays /><ShellPickers /><ShellConfigDialogs /><ShellFileDialogs /><ShellPrefixHint />{/snippet}
 {#snippet sidePanel()}<ShellDock area="side" />{/snippet}
 {#snippet terminal()}<ShellDock area="bottom" />{/snippet}
-{#snippet sideDropStrip()}<ShellDropStrip area="side" />{/snippet}
-{#snippet bottomDropStrip()}<ShellDropStrip area="bottom" />{/snippet}
+{#snippet paneSheet()}<ShellPaneSheet />{/snippet}
 {#snippet main()}<ShellMain />{/snippet}
 {#snippet mainExtra()}<ShellMainExtra />{/snippet}
 {#snippet toasts()}<ShellToasts />{/snippet}
@@ -100,6 +97,9 @@
   {/await}
 {/snippet}
 
+{#if app.route.tool && app.conn.status !== "unauthorized"}
+  <ShellToolView />
+{:else}
 <TooltipProvider>
 <Slots>
   <App
@@ -110,57 +110,40 @@
     sidebarShown={app.ui.sidebar}
     sidebarWidth={app.ui.sidebarWidth}
     onSidebarWidth={(w) => (app.ui.sidebarWidth = w)}
-    panelHost={app.panels.panelHost && !app.panels.machinePageActive}
+    panelHost={app.panels.panelHost}
     panelTarget={!!app.panels.panelTarget}
     panelWidth={app.panels.panelWidth}
     onPanelWidth={(w) => (app.panels.panelWidth = w)}
-    sideShown={app.panels.sideShown && !app.panels.machinePageActive}
-    bottomShown={app.panels.bottomShown && !app.panels.machinePageActive}
+    sideShown={app.panels.sideShown}
+    bottomShown={app.panels.bottomShown}
     bottomMax={app.panels.bottomMax}
     terminalHeight={app.panels.terminalHeight}
     onTerminalHeight={(h) => (app.panels.terminalHeight = h)}
-    hosted={!!app.ws.hosted}
-    panes={app.panels.narrowPanes}
-    pane={app.panels.narrowValue}
-    onPane={app.panels.switchPane}
-    changes={app.panels.changeCount}
-    refreshDisabled={!!narrowRefreshBlock}
-    refreshReason={narrowRefreshBlock}
-    onRefresh={() => {
-      // A falsy block means a refreshable pane: refreshBlock reports "session" for sessions.
-      if (!narrowRefreshBlock) app.panels.refresh(app.panels.narrowValue as PaneId);
-    }}
-    loadingMain={app.ws.loadingMain}
     mainShown={app.ws.mainShown}
+    paneSheetShown={app.panels.sheetShown}
     empty={app.ws.activeId !== NEW_TAB && !app.ws.mainShown}
     phase={app.ws.phase}
     justFinished={app.ws.justFinished}
     split={app.ws.split ? { ...app.ws.split, ratio: app.split.drawnRatio } : undefined}
     splitShown={app.split.splitShown}
     onResizeSplit={(ratio) => void app.ws.store.dispatch({ type: "resizeSplit", ratio })}
-    sideDropClass={app.docks.dropCls("side")}
-    sideDropTarget={app.docks.dragging("side") && app.docks.dropAt?.area === "side"}
-    bottomDropClass={app.docks.dropCls("bottom")}
-    bottomDropTarget={app.docks.dragging("bottom") && app.docks.dropAt?.area === "bottom"}
     bind:areaEl={app.split.areaEl}
-    bind:sideEl={app.docks.sideEl}
-    bind:bottomEl={app.docks.bottomEl}
     preview={app.addons.previewHash ? preview : undefined}
     {backdrop}
     {tabs}
     {headerActions}
     {sidebar}
     {main}
+    {paneSheet}
     {dialogs}
     {overlays}
     {mainExtra}
     {sidePanel}
     {terminal}
-    {sideDropStrip}
-    {bottomDropStrip}
     {pairing}
     {toasts}
     {status}
   />
 </Slots>
 </TooltipProvider>
+{/if}

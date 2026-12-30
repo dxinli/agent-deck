@@ -1,6 +1,6 @@
 // @module-tag user-visible
 // Ported from packages/web/src/locate-ring.test.tsx by scripts/codemods/react-test-to-svelte.ts.
-// GH-517: shake to locate rings the active tab (or its group chip) and the active sidebar row.
+// GH-517: shake to locate rings the active tab and the active sidebar row.
 import { act, createRoot, settle } from "@/lib/test-root.svelte.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionListItem } from "@agent-deck/protocol";
@@ -12,11 +12,11 @@ import { saveShakeLocate, ringLocate } from "@web/locate.ts";
 import ConfirmDialog from "@/components/app/session-actions-confirm-dialog.svelte";
 import { NEW_TAB } from "@web/tabs.ts";
 
-const T = (title: string, cwd: string): TabInfo => ({ title, cwd, group: cwd, state: "idle", unread: false });
+const T = (title: string, cwd: string): TabInfo => ({ title, cwd, state: "idle", unread: false });
 const INFO: Record<string, TabInfo> = { [NEW_TAB]: { title: "New session", unread: false }, a1: T("First", "/p/alpha"), a2: T("Second", "/p/alpha"), b1: T("Beta one", "/p/beta") };
 const row = (id: string, title: string): SessionListItem => ({ ...TEST_CLI_FIELDS, id, cwd: "/p/alpha", title, state: "idle", lastActivity: Date.now(), transcript: true });
 const LIST = [row("a", "Fix login"), row("b", "Docs")];
-const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onMoveGroup: () => {}, onMoveGroupTo: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
+const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
 
 // The tab strip and the sidebar list each in their own root (the React test rendered both in one fragment).
 let roots: ReturnType<typeof createRoot>[] = [];
@@ -36,7 +36,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const mount = async (o: { activeId?: string; sessionId?: string; compact?: boolean } = {}) => {
+const mount = async (o: { activeId?: string; sessionId?: string } = {}) => {
   if (!roots.length) {
     for (let i = 0; i < 2; i++) {
       const el = document.createElement("div");
@@ -44,7 +44,7 @@ const mount = async (o: { activeId?: string; sessionId?: string; compact?: boole
       roots.push(createRoot(el));
     }
   }
-  roots[0]!.render(TabsBar, { ...noop, compact: o.compact, tabs: ["a1", "a2", "b1"], activeId: o.activeId ?? "a2", info: (id: string) => INFO[id]! });
+  roots[0]!.render(TabsBar, { ...noop, tabs: ["a1", "a2", "b1"], activeId: o.activeId ?? "a2", info: (id: string) => INFO[id]! });
   roots[1]!.render(SessionList, { list: LIST, projects: ["/p/alpha"], state: (s: SessionListItem) => s.state, unread: new Set(), activeId: o.sessionId, onOpen: () => {}, onNew: () => {}, onRemove: () => {}, onOpenProject: () => {}, onAction: () => {}, onRenamed: () => {} });
   await settle();
 };
@@ -66,13 +66,6 @@ it("shake rings the active tab and the active sidebar row, and the ring ends aft
   expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
   vi.advanceTimersByTime(1500); await settle();
   expect(rung()).toHaveLength(0);
-});
-
-it("compact tabs: the group chip rings, not the tab", async () => {
-  await mount({ compact: true, sessionId: "a" });
-  await shake();
-  expect(document.querySelector('[data-group-chip="/p/alpha"]')!.hasAttribute("data-locate")).toBe(true);
-  expect(document.querySelector('[data-tab-id="a2"]')!.hasAttribute("data-locate")).toBe(false);
 });
 
 it("setting off: nothing rings", async () => {

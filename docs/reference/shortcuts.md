@@ -22,7 +22,6 @@
 | `alt+9`（macOS `ctrl+9`） | 跳到最后一个标签 |
 | `mod+alt+arrowleft` / `arrowright` | 上一个 / 下一个标签 |
 | `mod+alt+w` | 关闭标签 |
-| `mod+alt+shift+w` | 关闭标签组 |
 | `alt+shift+t`（macOS `ctrl+shift+t`） | 重新打开关闭的标签 |
 
 ## 面板
@@ -30,7 +29,7 @@
 | 键 | 命令 |
 |---|---|
 | `mod+b` | 切换侧栏 |
-| `mod+shift+r` | 切换 side panel |
+| `mod+shift+r` | 切换 Side panel |
 | `mod+\\` | 切换文件树 |
 | `mod+shift+e` | Files |
 | `mod+shift+g` | Changes |
@@ -52,4 +51,4 @@
 | `mod+shift+b` | 放到后台跑 |
 | `alt+a` | **Prefix key**（leader）：按一下再按命令键 |
 
-（没有默认键但可绑定的命令包括：开 Focus、切换 keep awake、显示引导、MCP servers、Slash commands、Background tasks、Manage plugins、Manage addons、清理标签、分屏、打开路径等；完整列表以 Settings › Keyboard shortcuts 为准。）
+（没有默认键但可绑定的命令包括：开 Focus、切换 keep awake、显示引导、MCP servers、Slash commands、Background tasks、Manage plugins、Manage addons、清理标签、分屏、打开路径、打开 Filesystem / HOME Terminal / Databases Tool view 等；完整列表以 Settings › Keyboard shortcuts 为准。）

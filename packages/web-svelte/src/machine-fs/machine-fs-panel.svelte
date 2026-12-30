@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Whole-machine Filesystem page (ADR 0015): a Side-owned standalone main-area pane. Host-local browsers list `/` entries
+  // Whole-machine Filesystem Tool view page (ADR-0041; ADR-0015): one Side at a time. Host-local browsers list `/` entries
   // at the tree's top level (no separate `/` row; opening at the Side's HOME), Remote browsers see only the Side's
   // allowlisted roots. Every request on this page is a `machine.*` request with the explicit `side`; file editors keep
-  // the shared Side + canonical path state.
+  // the shared Side + canonical path state inside the Filesystem Tool view; paths outside the roots stay read-only.
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import FilePlusIcon from "@lucide/svelte/icons/file-plus";
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
@@ -71,11 +71,11 @@
     sideLabel?: string;
     /** Choosing another Side opens or focuses that Side's own page; it never mutates this one. */
     onSelectSide?: (side: string) => void;
-    /** "Open in tab": opens a standalone file tab (`file:@<side>:<path>`). `readOnly` is true outside the allowlisted roots. */
-    onOpenTab?: (path: string, readOnly: boolean) => void;
+    /** A file to locate and open in the in-page editor once the Side loads (`agent-deck open <file>`, path dialog). */
+    openPath?: string;
   };
 
-  let { side, client, active, editors, sides, sideLabel, onSelectSide, onOpenTab }: Props = $props();
+  let { side, client, active, editors, sides, sideLabel, onSelectSide, openPath }: Props = $props();
 
   const openExtRef = OpenExternalContext.get();
   const openExt = $derived(openExtRef.current);
@@ -87,8 +87,8 @@
   const sideTabs = $derived(tabsForSide(tabs, side));
   const activeKeyInSide = $derived.by(() => {
     const a = snap.current.activePath;
-    if (a && tabs[a] && tabs[a]!.side === side && !tabs[a]!.item) return a;
-    return sideTabs.find(({ tab }) => !tab.item)?.key ?? sideTabs[0]?.key;
+    if (a && tabs[a] && tabs[a]!.side === side) return a;
+    return sideTabs[0]?.key;
   });
   const activeTab = $derived(activeKeyInSide ? tabs[activeKeyInSide] : undefined);
 
@@ -106,6 +106,7 @@
   };
 
   let phase = $state.raw<Phase>("idle");
+  let settled = $state.raw(false);
   let info = $state.raw<MachineInfoResult>();
   let failure = $state.raw<{ info: ErrorInfo; message: string }>();
   let loc = $state.raw<Location>(null);
@@ -133,6 +134,7 @@
   let uploads = $state.raw<{ done: number; total: number; name: string }>();
   let fileInput = $state<HTMLInputElement>();
   let listSeq = 0;
+  let refreshGen = 0;
 
   const errorText = (failed: { info: ErrorInfo; message: string } | undefined) => (failed ? ft(failed.info.key, { ...failed.info.vars, message: failed.message }) : "");
   const failureText = $derived(errorText(failure));
@@ -170,7 +172,7 @@
     return externalEntries({ isDir: entry.kind === "dir", editors: ext.editors, local: side === LOCAL_SIDE, remote: isSshSide(side) || !!ext.remoteBrowser, disabled: entry.kind === "special" || !!entry.outside || !!entry.loop });
   };
 
-  /** A path the standalone file tab must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
+  /** A path the Filesystem Tool view must keep read-only: outside the Side's allowlisted roots (GH-1112 single-file rule). */
   const outsideRoots = (path: string) => {
     const p = normalizeMachinePath(path);
     if (!p || !info) return true;
@@ -179,7 +181,9 @@
 
   const refreshState = async (opts: { keepLocation?: boolean } = {}) => {
     const seq = ++listSeq;
+    const gen = ++refreshGen;
     phase = "loading";
+    settled = false;
     failure = undefined;
     try {
       const next = await client.request<MachineInfoResult>({ type: "machine.info", side });
@@ -200,6 +204,7 @@
       recent = loadRecent(side);
       phase = "ready";
       await go(start, { keep: !!keep });
+      if (gen === refreshGen) settled = true;
     } catch (e) {
       if (seq !== listSeq) return;
       const err = e as RequestError;
@@ -284,6 +289,58 @@
     void refreshState({ keepLocation: true });
   };
 
+  // `agent-deck open <file>` / the path dialog locate a file in the shared Side + path editor state: validate the
+  // target through the Side-aware listing first (folders, missing and refused paths stay put with an error), then open
+  // its editor tab and browse to its folder.
+  let locatedFor: string | undefined;
+  $effect(() => {
+    const p = openPath;
+    const nowInfo = info;
+    if (!p) {
+      locatedFor = undefined;
+      return;
+    }
+    if (!settled || phase !== "ready" || !nowInfo) return;
+    const key = `${side}\0${p}`;
+    if (locatedFor === key) return;
+    locatedFor = key;
+    untrack(() => {
+      void (async () => {
+        const target = normalizeMachinePath(p);
+        if (!target) {
+          actionError = t("files.openPath.refused", { path: p });
+          return;
+        }
+        const dir = dirName(target) || "/";
+        if (target === "/" || nowInfo.roots.some((r) => normalizeMachinePath(r) === target)) {
+          actionError = t("files.openPath.isFolder", { path: target });
+          return;
+        }
+        try {
+          const listing = await client.request<MachineListResult>({ type: "machine.list", side, path: dir });
+          const entry = listing.entries.find((e) => e.path === target);
+          if (!entry) {
+            actionError = t("files.openPath.notFound", { path: target });
+            return;
+          }
+          if (entry.kind === "dir") {
+            actionError = t("files.openPath.isFolder", { path: target });
+            return;
+          }
+          if (entry.kind === "special" || entry.outside || entry.loop) {
+            actionError = t("files.openPath.refused", { path: target });
+            return;
+          }
+          await openFile(target);
+          if (dir !== target) await go(dir);
+        } catch (e) {
+          const err = e as RequestError;
+          actionError = err.code === "path_not_allowed" ? t("files.openPath.refused", { path: target }) : errorText({ info: errorInfo(e), message: err.message });
+        }
+      })();
+    });
+  });
+
   // Load when the Side changes (a new Side is a new page, never a mutation of the previous one).
   $effect(() => {
     const s = side;
@@ -332,11 +389,6 @@
   async function openFile(path: string, line?: number) {
     await store.open(path, { cwd: dirName(path), side, transport: "machine", line });
     store.setActive(editorKey(side, path));
-  }
-
-  function openInTab(path: string) {
-    const ro = outsideRoots(path);
-    onOpenTab?.(path, ro);
   }
 
   async function openEntry(entry: MachineEntry) {
@@ -574,14 +626,6 @@
   const deleteDescriptionText = $derived(deleteAsk ? (deleteAsk.error ?? deleteDescription(deleteAsk.count, undefined, t)) : "");
 </script>
 
-{#snippet editorPlace()}
-  {#if onOpenTab && activeTab}
-    <Button size="xs" variant="outline" class="max-md:h-11 pointer-coarse:h-11" disabled={denied} onclick={() => openInTab(activeTab.path)} data-testid="machine-fs-editor-open-tab">
-      {t("files.openInTab")}
-    </Button>
-  {/if}
-{/snippet}
-
 <div class="flex min-h-0 flex-1 flex-col" data-testid="machine-fs" data-side={side}>
   <div class="flex h-13 shrink-0 items-center gap-1.5 border-b px-2 font-[500] text-[14px]">
     {#if sides && sides.length > 1 && onSelectSide}
@@ -790,9 +834,6 @@
                     {needsSideSuffix(tabs, side, tab.path) ? `${baseName(tab.path)} · ${sideName}` : baseName(tab.path)}{#if isDirty(tab)}<span aria-label={t("files.panel.unsaved")}>{" ●"}</span>{/if}{#if tab.conflict}<span class="text-warning">{" !"}</span>{/if}
                   </span>
                 </button>
-                {#if tab.item}
-                  <span class="shrink-0 text-[10px] text-muted-foreground" title={ft("app.filesystem.tabSide", { side: tab.side })}>{ft("app.filesystem.tabSide", { side: tab.side })}</span>
-                {/if}
                 <button type="button" class="grid size-6 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground max-md:size-10" aria-label={t("files.close")} onclick={() => store.close(k)}>
                   <XIcon class="size-3" />
                 </button>
@@ -810,9 +851,8 @@
               cwd={dirName(activeTab.path)}
               {side}
               viewRef={{ current: undefined }}
-              viewReadOnly={denied}
+              viewReadOnly={denied || (!!activeTab && outsideRoots(activeTab.path))}
               onLink={(p, line) => void openFile(p, line)}
-              place={editorPlace}
             />
           {/key}
         {:else}
@@ -868,11 +908,6 @@
                   {#if entry.outside}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkOutside")}</Badge>{/if}
                   {#if entry.loop}<Badge variant="destructive" class="text-[10px]">{ft("app.filesystem.linkLoop")}</Badge>{/if}
                   {#if entry.kind === "special"}<Badge variant="secondary" class="text-[10px]">{ft("app.filesystem.special")}</Badge>{/if}
-                  {#if entry.kind === "file" && !!onOpenTab}
-                    <Button size="xs" variant="ghost" disabled={denied} onclick={() => openInTab(entry.path)} title={t("files.openInTab")} aria-label={t("files.openInTab")} data-testid="machine-fs-open-tab">
-                      {t("files.openInTab")}
-                    </Button>
-                  {/if}
                   {#if entry.kind === "file" || entry.kind === "link"}
                     <Button size="xs" variant="ghost" disabled={denied} onclick={() => void duplicate(entry)} title={t("files.menu.duplicate")} aria-label={t("files.menu.duplicate")}>
                       {t("files.menu.duplicate")}

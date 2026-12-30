@@ -1,9 +1,11 @@
 // @module-tag user-visible
-// Titlebar tab strip: tabs, groups and chips, keyboard, context menu, Focus tab, phone switcher.
+// Titlebar tab strip: flat tabs, keyboard, context menu, Focus tab, phone switcher.
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NEW_TAB } from "@web/tabs.ts";
 import type { TabInfo } from "@web/tab-status.ts";
+import { act, createRoot, h, WithContext } from "@/lib/test-root.svelte.ts";
+import { SideLabel } from "@/lib/context.ts";
 import TabsBar from "./tabs-bar.svelte";
 
 const INFO: Record<string, TabInfo> = {
@@ -37,7 +39,7 @@ const wait = async (ms = 0) => {
 
 /** TabsBar over live state: `props` is a $state object the tests change (an owner re-rendering). */
 function render(extra: Record<string, unknown> = {}) {
-  const handlers = { onSelect: vi.fn(), onClose: vi.fn(), onSwipeClose: vi.fn(), onMove: vi.fn(), onMoveGroup: vi.fn(), onMoveGroupTo: vi.fn(), onNew: vi.fn(), onAction: vi.fn(), onRenamed: vi.fn() };
+  const handlers = { onSelect: vi.fn(), onClose: vi.fn(), onSwipeClose: vi.fn(), onMove: vi.fn(), onNew: vi.fn(), onAction: vi.fn(), onRenamed: vi.fn() };
   const props = $state({ tabs: ["a", "b", "c", "d", NEW_TAB], activeId: "c" as string | undefined, info: (id: string) => INFO[id]!, ...handlers, ...extra }) as Record<string, any>;
   app = mount(TabsBar as any, { target: document.body, props });
   flushSync();
@@ -94,6 +96,56 @@ describe("strip", () => {
     expect(tab("a").title).toBe("Fix login (running)\nweb · feature-x\n/home/u/web-wt");
   });
 
+  it("a session tab's tooltip names its project and cwd", () => {
+    const { tab } = render({ info: (id: string) => (id === "a" ? { ...INFO.a!, project: "web" } : INFO[id]!) });
+    expect(tab("a").title).toBe("Fix login (running)\nweb\n/home/u/web");
+  });
+
+  it("keeps the given flat order across projects with no group chips, ignoring old grouping and collapse storage", () => {
+    localStorage.setItem("agent-deck.tabGrouping", "project");
+    localStorage.setItem("agent-deck.tabCompact", "1");
+    localStorage.setItem("agent-deck.tab-groups-collapsed", JSON.stringify(["/home/u/api"]));
+    render();
+    expect([...document.querySelectorAll<HTMLElement>("[data-tab-id]")].map((e) => e.dataset.tabId)).toEqual(["a", "b", "c", "d", NEW_TAB]);
+    expect(document.querySelector('[data-testid="tab-group-chip"]')).toBeNull();
+    expect(document.querySelector('[data-tab-id="c"]')).not.toBeNull();
+  });
+
+  it("every tab has a close button and no pin state or pin menu item", async () => {
+    const { tab, btn } = render({ info: (id: string) => (id === "d" ? { ...INFO.d!, state: "running" } : INFO[id]!) });
+    expect(tab("d").querySelector('[data-testid="tab-close"]')).not.toBeNull();
+    expect(tab("d").hasAttribute("data-pinned")).toBe(false);
+    expect(btn("d").getAttribute("aria-label")).not.toContain("pinned");
+    await contextMenu(tab("d"));
+    const labels = menuItems().map((i) => i.textContent);
+    expect(labels).not.toContain("Pin tab");
+    expect(labels).not.toContain("Unpin tab");
+  });
+
+  it("a merged cross-Side project tab shows the Side badge, names the Side and keeps project / worktree / cwd in its tooltip", async () => {
+    const side = (cwd: string) => (cwd.startsWith("/srv") ? { label: "SSH box", short: "SSH" } : { label: "This machine", short: "Local" });
+    const info = (id: string): TabInfo =>
+      id === "y"
+        ? { title: "Remote one", cwd: "/srv/acme-code", project: "acme", worktree: "acme · feature-x", multiSide: true, state: "running", unread: false }
+        : { title: "Local one", cwd: "/r/acme", project: "acme", multiSide: true, state: "idle", unread: false };
+    const noop = { onSelect: () => {}, onClose: () => {}, onMove: () => {}, onNew: () => {}, onAction: () => {}, onRenamed: () => {} };
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    try {
+      root.render(h(WithContext, { setup: () => SideLabel.set(side), child: h(TabsBar, { ...noop, tabs: ["x", "y"], activeId: "x", info }) }));
+      await act();
+      const tab = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+      expect(tab("x").querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("Local");
+      expect(tab("x").querySelector('[role="tab"]')!.getAttribute("aria-label")).toBe("Local one, This machine");
+      expect(tab("y").querySelector('[data-testid="side-badge"]')?.textContent?.replace(/\s+/g, "")).toBe("SSH");
+      expect(tab("y").title).toContain("acme · feature-x");
+      expect(tab("y").title).toContain("SSH box");
+      expect(tab("y").title).toContain("acme");
+      expect(tab("y").title).toContain("/srv/acme-code");
+    } finally {
+      await act(() => root.unmount());
+    }
+  });
+
   it("click selects; the close button and a middle click close the tab without selecting it", () => {
     const { tab, btn, onSelect, onClose } = render();
     btn("a").click();
@@ -120,26 +172,6 @@ describe("strip", () => {
     q('[data-testid="tab-new"]').click();
     expect(onNew).toHaveBeenCalled();
     expect(q('[data-testid="tab-home"]').getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("the refresh button refreshes the active pane tab, is absent without one, and explains an addon pane's disabled state", () => {
-    const onRefresh = vi.fn();
-    const first = render();
-    expect(first.q('[data-testid="tab-refresh"]')).toBeNull();
-    unmount(app!);
-    const { props, q } = render({ refresh: { pane: "files", onClick: onRefresh } });
-    const b = () => q('[data-testid="tab-refresh"]');
-    expect(b().getAttribute("aria-label")).toBe("Refresh");
-    expect(b().getAttribute("aria-disabled")).toBeNull();
-    b().click();
-    expect(onRefresh).toHaveBeenCalledWith("files");
-    onRefresh.mockClear();
-    props.refresh = { pane: "addon:example:stats", block: "addon", onClick: onRefresh };
-    flushSync();
-    expect(b().getAttribute("aria-disabled")).toBe("true");
-    expect(b().getAttribute("aria-label")).toBe("Refresh — This addon does not support refresh");
-    b().click();
-    expect(onRefresh).not.toHaveBeenCalled();
   });
 
   it("arrow keys, Home and End move focus and selection; only the active tab is in the Tab order", () => {
@@ -178,7 +210,7 @@ describe("strip", () => {
     btn("c").focus();
     btn("c").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     await wait();
-    expect(props.tabs).toEqual(["a", "b", "c", "d", NEW_TAB]);
+    expect(props.tabs).toEqual(["a", "c", "b", "d", NEW_TAB]);
   });
 
   it("the new-session tab's pencil starts its title editor without selecting the tab", () => {
@@ -197,26 +229,18 @@ describe("strip", () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
-  it("the strip takes a dock pane drag when `drop` accepts it, and is outlined while active", () => {
-    const onDrop = vi.fn();
-    const drop = { active: true, over: false, accept: () => true, onOver: vi.fn(), onLeave: vi.fn(), onDrop };
-    const { q } = render({ drop });
-    const area = q('[data-testid="tab-strip-area"]');
-    const e = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["x"], getData: () => "" } });
-    area.dispatchEvent(e);
-    expect(onDrop).toHaveBeenCalled();
-    expect(area.className).toContain("outline-dashed");
-  });
 });
 
 describe("tab context menu", () => {
   it("moves the tab left / right and closes it; first tab: Move left is disabled", async () => {
     const { tab, onClose } = render({ onMove: vi.fn() });
-    await contextMenu(tab("c"));
+    await contextMenu(tab("a"));
     expect(menuItems().map((i) => i.textContent).slice(0, 3)).toEqual(["Move left", "Move right", "Close tab"]);
-    // "c" is first of its group (Move left does nothing), "d" follows it.
+    // "a" is the first tab; "b" follows it.
     expect(menuItems()[0]!.getAttribute("aria-disabled")).toBe("true");
     expect(menuItems()[1]!.getAttribute("aria-disabled")).not.toBe("true");
+    await contextMenu(tab("c"));
+    expect(menuItems()[0]!.getAttribute("aria-disabled")).not.toBe("true");
     menuItems()[2]!.click();
     await wait();
     expect(onClose).toHaveBeenCalledWith("c");
@@ -234,118 +258,6 @@ describe("tab context menu", () => {
     const { tab } = render({ cleanupMenu, onCleanup: vi.fn() });
     await contextMenu(tab("a"));
     expect(document.querySelector('[data-testid="tab-menu-cleanup"]')).not.toBeNull();
-  });
-});
-
-describe("groups", () => {
-  it("a chip per project with two or more projects; none with one", () => {
-    const { q } = render({ tabs: ["a", "b", "c", "d"] });
-    expect(document.querySelectorAll('[data-testid="tab-group-chip"]').length).toBe(3);
-    unmount(app!);
-    document.body.replaceChildren();
-    render({ tabs: ["c", "d"] });
-    expect(q('[data-testid="tab-group-chip"]')).toBeNull();
-  });
-
-  it("chip click collapses the group, persists, and a reload keeps it", async () => {
-    render({ tabs: ["a", "b", "c", "d"], activeId: "a" });
-    const chip = () => document.querySelector<HTMLElement>('[data-group-chip="/home/u/api"]')!;
-    expect(document.querySelector('[data-tab-id="c"]')).not.toBeNull();
-    chip().click();
-    await wait();
-    expect(document.querySelector('[data-tab-id="c"]')).toBeNull();
-    expect(chip().getAttribute("aria-expanded")).toBe("false");
-    unmount(app!);
-    document.body.replaceChildren();
-    render({ tabs: ["a", "b", "c", "d"], activeId: "a" });
-    expect(document.querySelector('[data-tab-id="c"]')).toBeNull();
-  });
-
-  it("collapsing the active tab's group activates the nearest visible tab after it, else before", async () => {
-    const { onSelect } = render({ tabs: ["a", "b", "c", "d"], activeId: "b" });
-    document.querySelector<HTMLElement>('[data-group-chip="/home/u/docs"]')!.click();
-    await wait();
-    expect(onSelect).toHaveBeenCalledWith("c");
-  });
-
-  it("a tab that becomes active inside a collapsed group expands the group", async () => {
-    const { props } = render({ tabs: ["a", "b", "c", "d"], activeId: "a" });
-    document.querySelector<HTMLElement>('[data-group-chip="/home/u/api"]')!.click();
-    await wait();
-    expect(document.querySelector('[data-tab-id="c"]')).toBeNull();
-    props.activeId = "c";
-    await wait();
-    expect(document.querySelector('[data-tab-id="c"]')).not.toBeNull();
-  });
-
-  it("Alt+Shift+Arrow on a chip moves its group; Delete closes it", () => {
-    const onCloseGroup = vi.fn();
-    const { onMoveGroup } = render({ tabs: ["a", "b", "c", "d"], onCloseGroup });
-    const chip = document.querySelector<HTMLElement>('[data-group-chip="/home/u/docs"]')!;
-    chip.focus();
-    chip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
-    expect(onMoveGroup).toHaveBeenCalledWith("/home/u/docs", 1);
-    chip.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
-    expect(onCloseGroup).toHaveBeenCalledWith("/home/u/docs", ["b"]);
-  });
-
-  it("chip drag moves the group onto the dropped-on chip's slot", () => {
-    const { onMoveGroupTo } = render({ tabs: ["a", "b", "c", "d"] });
-    const data = new Map<string, string>();
-    const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", types: ["application/x-agent-deck-tab-group"] };
-    const fire = (el: Element, type: string) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }));
-    fire(document.querySelector('[data-group-chip="/home/u/web"]')!, "dragstart");
-    fire(document.querySelector('[data-group-chip="/home/u/api"]')!, "drop");
-    expect(onMoveGroupTo).toHaveBeenCalledWith("/home/u/web", "/home/u/api");
-  });
-
-  it("a collapsed group with a needs-input tab shows the alert icon on its chip", async () => {
-    render({ tabs: ["a", "b", "c"], activeId: "a" });
-    document.querySelector<HTMLElement>('[data-group-chip="/home/u/docs"]')!.click();
-    await wait();
-    expect(document.querySelector('[data-group-chip="/home/u/docs"] [data-icon="needs_input"]')).not.toBeNull();
-  });
-});
-
-describe("compact chips", () => {
-  it("every group is a chip whose menu lists its tabs; hover opens it, a row selects", async () => {
-    const { onSelect } = render({ tabs: ["a", "c", "d"], activeId: "a", compact: true });
-    const chip = document.querySelector<HTMLElement>('[data-group-chip="/home/u/api"]')!;
-    expect(document.querySelectorAll('[data-testid="tab-group-chip"]').length).toBe(2);
-    expect(document.querySelector('[data-testid="tab-group-menu"]')).toBeNull();
-    chip.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
-    await wait(30);
-    const menu = document.querySelector<HTMLElement>('[data-testid="tab-group-menu"]')!;
-    expect(menu).not.toBeNull();
-    expect([...menu.querySelectorAll("[data-menu-tab]")].map((e) => e.textContent)).toEqual(expect.arrayContaining([expect.stringContaining("Refactor"), expect.stringContaining("Old")]));
-    menu.querySelector<HTMLElement>('[data-menu-tab="d"]')!.click();
-    await wait();
-    expect(onSelect).toHaveBeenCalledWith("d");
-  });
-
-  it("leaving the chip and its menu closes the hover menu; the group actions are in the right-click menu", async () => {
-    render({ tabs: ["a", "c"], activeId: "a", compact: true, onCloseGroup: vi.fn(), onCloseOtherGroups: vi.fn() });
-    const chip = document.querySelector<HTMLElement>('[data-group-chip="/home/u/api"]')!;
-    chip.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
-    await wait(30);
-    expect(document.querySelector('[data-testid="tab-group-menu"]')).not.toBeNull();
-    chip.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true, pointerType: "mouse" }));
-    await wait(250);
-    expect(document.querySelector('[data-testid="tab-group-menu"]')).toBeNull();
-    await contextMenu(chip);
-    expect(document.querySelector('[data-testid="tab-group-context-menu"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="tab-group-close"]')).not.toBeNull();
-  });
-});
-
-describe("pinned", () => {
-  it("a pinned tab is icon only, has no close button, is labelled '<title>, pinned' and comes first in its group", () => {
-    const { tab, btn } = render({ tabs: ["c", "d"], pinned: new Set(["d"]), activeId: "c" });
-    const ids = [...document.querySelectorAll<HTMLElement>("[data-tab-id]")].map((e) => e.dataset.tabId);
-    expect(ids).toEqual(["d", "c"]);
-    expect(tab("d").querySelector('[data-testid="tab-close"]')).toBeNull();
-    expect(btn("d").getAttribute("aria-label")).toBe("Old, pinned, closed".replace(", closed", ""));
-    expect(tab("d").dataset.pinned).toBe("true");
   });
 });
 

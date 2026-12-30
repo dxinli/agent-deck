@@ -5,13 +5,11 @@ import { gapReason } from "@web/cli-capabilities.ts";
 import { askCommitBox } from "@web/commit-ask.ts";
 import { dialogArg, dialogOf, type DialogName } from "@web/commands.ts";
 import { isImeKey } from "@web/ime.ts";
-import { flipSide, areaOf, saveLayout } from "@web/layout.ts";
 import { LEADER_MS, leaderStep } from "@web/leader.ts";
 import { markKeyUsed, resetAllKeyTips } from "@web/key-tips.ts";
 import { paletteOrder, statusIcon, statusLabel } from "@web/mcp.ts";
 import { askPanel } from "@web/panel-ask.ts";
 import { inDir } from "@web/paths.ts";
-import { isPaneRef, isStandalone, sideOfRef } from "@web/pane-ref.ts";
 import type { PaletteItem } from "@web/palette-types.ts";
 import { foregroundShells } from "@web/status-totals.ts";
 import { defaultCliOf } from "@web/project-settings.ts";
@@ -20,7 +18,7 @@ import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settin
 import { matchesKey } from "@web/shortcuts.ts";
 import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
 import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
-import { isSession, nextSplit } from "@web/split.ts";
+import { nextSplit } from "@web/split.ts";
 import { NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { canSplit } from "@web/workspace-layout.ts";
 import { checkError } from "@web/update.ts";
@@ -29,7 +27,7 @@ import { changesFocus } from "@/lib/runes/changes-focus.svelte";
 import { editorStore } from "@/lib/runes/editor-store.svelte";
 import { locale, t } from "@/lib/runes/i18n.svelte";
 import { keymap } from "@/lib/runes/keymap.svelte";
-import type { App, CmdsSlice, Owner } from "./app-types.ts";
+import type { App, CmdsSlice } from "./app-types.ts";
 
 export function createCmds(app: App): CmdsSlice {
   let palette = $state.raw<{ start?: string }>();
@@ -37,7 +35,6 @@ export function createCmds(app: App): CmdsSlice {
   let prefixOn = $state.raw(false);
   let quickOpen = $state.raw(false);
   let quickOpenQuery = $state.raw("");
-  let quickOpenOwner = $state.raw<Owner>();
   let quickOpener: Element | null = null;
   let findOpen = $state.raw(false);
   let findQuery = $state.raw<string>();
@@ -98,7 +95,6 @@ export function createCmds(app: App): CmdsSlice {
   function hideQuickOpen(restoreFocus: boolean) {
     quickOpen = false;
     quickOpenQuery = "";
-    quickOpenOwner = undefined;
     if (restoreFocus && quickOpener instanceof HTMLElement) quickOpener.focus();
   }
 
@@ -146,18 +142,16 @@ export function createCmds(app: App): CmdsSlice {
   const gitProject = $derived(project() ? projectOf(project()!, app.conn.worktrees) : undefined);
   const canWorktree = $derived(!!gitProject && !!app.conn.worktrees[gitProject]?.some((w) => w.main && !w.outsideRoots));
 
-  const ownerOnScreen = $derived(!app.ws.paneRef || (app.split.splitShown && app.ws.split!.ids.includes(app.ws.currentId!)));
   const filesTab = $derived(ed.current.tabs[ed.current.activePath ?? ""]);
   const activeFilesPath = $derived.by(() => {
     const pn = app.panels;
     const owner = pn.paneOwner;
-    return pn.inSight("files") && filesTab && filesTab.transport === "fs" && !filesTab.item && owner && inDir(filesTab.path, app.ws.cwdOfOwner(owner) ?? "\0") ? filesTab.path : undefined;
+    return pn.inSight("files") && filesTab && filesTab.transport === "fs" && owner && inDir(filesTab.path, app.ws.cwdOfOwner(owner) ?? "\0") ? filesTab.path : undefined;
   });
-  // The Side whose machine pages (Filesystem, HOME Terminal) apply: the shown Session's, else the active machine page's, else the new-session project's, else the Hub's.
+  // The Side whose machine pages (Filesystem, HOME Terminal) apply: the shown Session's, else the new-session project's, else the Hub's.
   const machineSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
-      activeSide: isStandalone(app.ws.activeId ?? "") ? sideOfRef(app.ws.activeId!) : undefined,
       draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
       sideOf: app.conn.sideOf.sideOf,
     }),
@@ -177,13 +171,11 @@ export function createCmds(app: App): CmdsSlice {
   const commands = $derived.by(() => {
     void specOf("palette.open");
     void loc.locale;
-    const { ui, conn, ws, send, tabs: tb, panels: pn, term, docks, split, actions, paneTab, alerts } = app;
+    const { ui, conn, ws, send, tabs: tb, panels: pn, term, split, actions, paneTab, alerts } = app;
     const shown = ws.shown;
     const draftShown = send.draftShown;
-    const paneRef = ws.paneRef;
     const activeId = ws.activeId;
     const lay = ws.lay;
-    const layout = pn.layout;
     const strip = ws.strip;
     const splitShown = split.splitShown;
     const sp = ws.split;
@@ -202,11 +194,10 @@ export function createCmds(app: App): CmdsSlice {
       tabs: strip,
       openIds: ws.tabs,
       activeId,
-      panels: pn.panelHost && !pn.machinePageActive,
-      openFilesystem: machineOk ? () => void app.paneTab.openFilesystem(machineSide) : undefined,
-      openHomeTerminal: homeOk ? () => void app.paneTab.openHomeTerminal(machineSide) : undefined,
-      openDatabases: () => void app.paneTab.openDatabases(),
-      dockSession: lg && shown && !paneRef && !draftShown ? (a) => docks.dockSession(shown.id, a) : undefined,
+      panels: pn.panelHost,
+      openFilesystem: machineOk ? () => app.paneTab.openFilesystem(machineSide) : undefined,
+      openHomeTerminal: homeOk ? () => app.paneTab.openHomeTerminal(machineSide) : undefined,
+      openDatabases: () => app.paneTab.openDatabases(),
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,
       splitNext: splitShown
@@ -229,14 +220,11 @@ export function createCmds(app: App): CmdsSlice {
       newSession: () => send.newSession(),
       selectTab: (id) => ws.open(id),
       closeTab: (id) => void ws.close(id),
-      closeGroup: tb.grouping !== "none" && activeId && tb.groupOfTab(activeId) && (tb.compact || new Set(strip.map(tb.groupOfTab).filter(Boolean)).size > 1) ? () => tb.requestCloseGroup(tb.groupOfTab(activeId), strip.filter((id) => tb.groupOfTab(id) === tb.groupOfTab(activeId))) : undefined,
-      closeOthers: activeId && closeTargets(strip, ws.pinnedSet, activeId, "others").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeOthers") : undefined,
-      closeRight: activeId && closeTargets(strip, ws.pinnedSet, activeId, "right").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeRight") : undefined,
-      closeAll: closeTargets(strip, ws.pinnedSet, activeId ?? "", "all").length ? () => tb.tabCommand(activeId ?? strip[0]!, "closeAll") : undefined,
+      closeOthers: activeId && closeTargets(strip, activeId, "others").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeOthers") : undefined,
+      closeRight: activeId && closeTargets(strip, activeId, "right").length && strip.includes(activeId) ? () => tb.tabCommand(activeId, "closeRight") : undefined,
+      closeAll: closeTargets(strip, activeId ?? "", "all").length ? () => tb.tabCommand(activeId ?? strip[0]!, "closeAll") : undefined,
       tabCleanup: tb.cleanupInfo(),
       cleanUpTabs: (rule) => tb.cleanUp(rule),
-      togglePin: activeId && activeId !== NEW_TAB && strip.includes(activeId) ? () => tb.togglePin(activeId) : undefined,
-      pinned: !!activeId && ws.pinnedSet.has(activeId),
       quickOpen: showQuickOpen,
       openPath: () => (paneTab.pathDialog = { value: "" }),
       findInFiles: () => showFind(),
@@ -246,17 +234,16 @@ export function createCmds(app: App): CmdsSlice {
       toggleSidePanel: () => {
         if (pn.sideEmpty) return;
         pn.bottomMax = false;
-        if (ui.wide(1024)) pn.panel = !pn.panel;
-        else pn.setPane(pn.pane === "session" ? "files" : "session");
+        if (lg) pn.panel = !pn.panel;
+        else if (pn.sheetShown) pn.closeSheet();
+        else pn.openSheet();
       },
       toggleTerminal: () => term.toggleTerminal(),
       showPane: (p) => {
-        if (areaOf(layout, p) === "main") return pn.reveal(p);
         if (pn.inSight(p)) return ws.focusShownPrompt();
         pn.reveal(p);
       },
       newTerminal: () => {
-        if (term.termHome === "main") return term.showTerminal(true);
         if (pn.inSight("terminal")) return void (term.terminalTick += 1);
         term.askTerminal();
         if (pn.shows("terminal")) term.termFocusReq += 1;
@@ -272,21 +259,11 @@ export function createCmds(app: App): CmdsSlice {
       rebase: gitAsk("graph", { kind: "branch", action: "rebase" }),
       annotate: activeFilesPath ? () => askPanel({ kind: "annotate", path: activeFilesPath }) : undefined,
       revealFile: openExternal && revealCwd && revealPath && openExternal.canOpen(revealCwd) && !openExternal.isRemote(revealCwd) ? () => openExternal.run(revealPath, "reveal", revealCwd) : undefined,
-      resetLayout: () => docks.resetPanes(),
-      flipSide: () => saveLayout(flipSide(layout)),
-      side: layout.side,
       canReopen: !!tb.reopen,
       reopenTab: () => tb.reopenClosed(),
       openShortcuts: () => (shortcutsOpen = true),
       isGit: pn.isGit,
-      openFileTab: activeFilesPath ? () => paneTab.openFileTab(activeFilesPath) : undefined,
-      homes: { files: areaOf(layout, "files"), graph: areaOf(layout, "graph"), terminal: term.termHome, plan: areaOf(layout, "plan"), tickets: areaOf(layout, "tickets"), artifacts: areaOf(layout, "artifacts") },
-      moveKind: (p, to) => void docks.move(p, to),
-      focusPrompt: (id?: string) => {
-        const s = !id && splitShown && isPaneRef(activeId) ? ws.split!.ids.find(isSession) : undefined;
-        if (s) split.focusSplit(s);
-        ws.focusShownPrompt(id ?? s);
-      },
+      focusPrompt: (id?: string) => ws.focusShownPrompt(id),
       toggleKeepAwake: alerts.awake.supported ? () => alerts.toggleScreen() : undefined,
       toggleComputerAwake: conn.computerAwake?.supported ? () => void alerts.setComputer(!conn.computerAwake!.on) : undefined,
       openSettings: () => (settingsOpen = true),
@@ -382,12 +359,6 @@ export function createCmds(app: App): CmdsSlice {
     },
     set quickOpenQuery(v) {
       quickOpenQuery = v;
-    },
-    get quickOpenOwner() {
-      return quickOpenOwner;
-    },
-    set quickOpenOwner(v) {
-      quickOpenOwner = v;
     },
     get canQuickOpen() {
       return canQuickOpen;

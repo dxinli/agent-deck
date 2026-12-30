@@ -17,7 +17,7 @@
   type Loaded = { kind: "text"; doc: string } | { kind: "media"; media: FsMediaResult } | { kind: "error"; text: string; notice: boolean };
 
   /** `text`: the dialog's title; `controls`: buttons of the caller before the open and reload buttons. */
-  let { client, cwd, path, line, text, controls, onOpenInEditor, onOpenInTab }: { client: Client; cwd: string; path: string; line?: number; text: string; controls?: Snippet; onOpenInEditor?: (path: string, line?: number) => void; onOpenInTab?: (path: string) => void } = $props();
+  let { client, cwd, path, line, text, controls, onOpenInEditor }: { client: Client; cwd: string; path: string; line?: number; text: string; controls?: Snippet; onOpenInEditor?: (path: string, line?: number) => void } = $props();
   let reload = $state(0);
   let loaded = $state.raw<Loaded>();
   const viewRef: { current: EditorView | undefined } = { current: undefined };
@@ -49,7 +49,7 @@
 
 <Header {text}>
   {@render controls?.()}
-  <OpenInFiles {path} {line} onOpen={onOpenInEditor} onTab={onOpenInTab} {cwd} />
+  <OpenInFiles {path} {line} onOpen={onOpenInEditor} />
   <Button size="icon-sm" variant="ghost" class="max-md:size-11" onclick={() => reload++} title={t("files.reloadFromDisk")} aria-label={t("files.reloadFromDisk")}>
     <RotateCwIcon />
   </Button>

@@ -4,12 +4,10 @@
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import MonitorIcon from "@lucide/svelte/icons/monitor";
   import MoonIcon from "@lucide/svelte/icons/moon";
-  import PanelLeftIcon from "@lucide/svelte/icons/panel-left";
   import PanelRightIcon from "@lucide/svelte/icons/panel-right";
   import SearchIcon from "@lucide/svelte/icons/search";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import SunIcon from "@lucide/svelte/icons/sun";
-  import { isStandalone, sideOfRef } from "@web/pane-ref.ts";
   import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
   import { withKey } from "@web/shortcuts.ts";
   import { nextPref } from "@web/theme.ts";
@@ -25,11 +23,10 @@
   const specOf = keymap();
   const pn = app.panels;
   const ThemeIcon = $derived({ system: MonitorIcon, light: SunIcon, dark: MoonIcon }[app.ui.theme]);
-  // The Side whose Filesystem / HOME Terminal page the header opens: the shown Session's, else the active machine page's, else the new-session project's, else the Hub's.
+  // The Side whose Filesystem / HOME Terminal Tool view the header opens: the shown Session's, else the new-session project's, else the Hub's.
   const machineSide = $derived(
     machineSideOf({
       shownCwd: app.ws.shown?.cwd,
-      activeSide: isStandalone(app.ws.activeId ?? "") ? sideOfRef(app.ws.activeId!) : undefined,
       draftCwd: app.send.draftShown ? app.send.draftProject : undefined,
       sideOf: app.conn.sideOf.sideOf,
     }),
@@ -73,13 +70,13 @@
   <IconButton
     class="max-lg:hidden aria-expanded:bg-transparent aria-expanded:text-faint aria-expanded:shadow-none aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
     label={pn.sideEmpty ? t("app.main.noSidePanes") : withKey(t("app.main.toggleSidePanel"), specOf("panel.toggle"))}
-    disabled={pn.sideEmpty || pn.machinePageActive}
-    expanded={pn.panel && !pn.sideEmpty && !pn.machinePageActive}
+    disabled={pn.sideEmpty}
+    expanded={pn.panel && !pn.sideEmpty}
     controls="side-panel"
     onClick={() => ((pn.bottomMax = false), (pn.panel = !pn.panel))}
     testId="panel-toggle"
     command="panel.toggle"
   >
-    {#if pn.layout.side === "left"}<PanelLeftIcon />{:else}<PanelRightIcon />{/if}
+    <PanelRightIcon />
   </IconButton>
 {/if}

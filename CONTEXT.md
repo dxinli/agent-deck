@@ -21,7 +21,7 @@ _Avoid_: remote, node, peer Hub, upstream（也不是侧边栏）
 _Avoid_: server, remote, machine
 
 **Host-local browser**:
-跑在 Hub 本机、经 loopback 连上 Hub 的浏览器。只有它能拿到整机的 **Filesystem tab** 和 **HOME Terminal**；是否 Host-local 由 Hub 从真实连接判定，并带给 Side。
+跑在 Hub 本机、经 loopback 连上 Hub 的浏览器。只有它能拿到整机的 Filesystem **Tool view** 和 **HOME Terminal**；是否 Host-local 由 Hub 从真实连接判定，并带给 Side。
 _Avoid_: local browser, same-machine browser
 
 **Remote browser**:
@@ -131,7 +131,7 @@ _Avoid_: bash panel
 _Avoid_: wizard step
 
 **HOME**:
-Side 上运行 Daemon 的进程用户的 home 目录（`$HOME`）。它是该 Side 的 Filesystem tab 和 HOME Terminal 的起始目录；不是 Project 根，也不是 TUI Session 的工作目录。
+Side 上运行 Daemon 的进程用户的 home 目录（`$HOME`）。它是该 Side 的 Filesystem **Tool view** 和 **HOME Terminal** 的起始目录；不是 Project 根，也不是 TUI Session 的工作目录。
 
 ## 项目与 Git
 
@@ -209,54 +209,62 @@ _Avoid_: task, issue（在指内部票据时）
 
 ## 界面
 
+**Session tab**:
+顶部 tab 条里的一个 **Session**。顶部只显示 Session tab 和 **New session tab**，平铺、无分组、无 pin、无自动排序，顺序可手动拖拽。
+_Avoid_: top tab, project tab
+
+**New session tab**:
+顶部 tab 条里创建 Session 的入口；创建后由新 **Session tab** 取代。
+
 **Main area**:
-标签条和它下面的区域：一个标签，或两个分屏。
+顶部 **Session tab** 条和它下面的区域：只显示一个 **Session**，或两个 **Session** 的 **Split view**；不显示 **Pane**、文件或 **Tool view**。
 
 **Current session**:
-当前激活主标签的拥有者。dock 区、Changes、Files、Terminal 和命令都跟着它；激活的是独立面板时没有 current session，dock 隐藏。
+当前激活 **Session tab** 的 Session。**Side panel**、**Bottom panel** 和 **Pane sheet** 里的 pane 跟着它；**Tool view** 激活时工作台卸载，没有 current session。
 
 **Side panel**:
-左侧或右侧的 dock 区。
+固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（Changes、Files、Git graph、Spec、Tickets、Artifacts、addon pane），不能与 bottom panel / **Main area** 互移。
+_Avoid_: dock, right sidebar
+
+**Bottom panel**:
+固定在底部的 pane 区，默认收起；只显示 **Shell Terminal** **Pane**。
+_Avoid_: dock, terminal dock
+
+**Pane sheet**:
+宽屏以下（`lg` 以下）从会话头部打开的整屏面板层，顶部是 pane 标签行；它展示与 side panel / bottom panel 相同的 **Pane**（含 Shell Terminal 和 addon pane），不把 **Main area** 换成 pane。
+_Avoid_: narrow pane tabs, mobile pane switcher
+
+**Tool view**:
+整页显示的独立工具页面：Filesystem、**HOME Terminal** 或 Databases；各有路由（`/tools/filesystem`、`/tools/home-terminal`、`/tools/databases`）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复；同一时刻只显示一个 **Side**，用页面内的 Side 选择器切换。
+_Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page
+
+**HOME Terminal**:
+Side 的 HOME 下的 shell 终端 **Tool view**；shell 归 Daemon 内存，不进入 Session 的 **Shell Terminal** pane。
 
 **Turn navigator**:
 Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn；`md` 以下改为 Transcript 右下角按钮打开底部抽屉列表（每行显示提问与回答摘要，点按跳转）。
 
 **Pane**:
-side panel 或 bottom panel 里的一个面板（Files、Changes、Git graph、Terminal、Spec、Tickets、Artifacts、addon pane 等）。
+side panel 或 bottom panel 里的一个面板（Files、Changes、Git graph、Shell Terminal、Spec、Tickets、Artifacts、addon pane 等）；宽屏以下在 **Pane sheet** 里显示。每个 pane 有固定归属，不能移到其他区域。
+_Avoid_: dock pane
 
 **Owner session**:
 某个 pane 所属的会话（或 Project 目录）。
 
-**Standalone pane**:
-不属于任何会话的 pane：按绝对路径打开的 file tab、按 Side 打开的 Filesystem tab 或 HOME Terminal。
-
-**Kind home**:
-一类 pane 在浏览器里显示在哪：side panel、bottom panel 或 main area（存在 `agent-deck.layout` 里）。Changes 永远不能在 main。
-
 **Pane identity**:
-"已经开着"按什么比较：Files/Git graph/Terminal 按 owner 的目录，addon pane 按 owner session，Filesystem tab 按 Side，HOME Terminal 按 Side 和它的 HOME。
-
-**Item**:
-作为独立标签打开的一个文件（"Open in tab"）：`file:<session>:<path>`。它没有 kind home，也永远不在 Files 里。
+"已经开着"按什么比较：Files、Git graph、Shell Terminal、Spec、Tickets、Artifacts 按 owner 的目录，addon pane 按 owner session 和视图。
 
 **Workspace layout**:
-一个浏览器窗口的标签、顺序、pin、分屏、Docked session、关闭栈和激活标签，以及它们之间的规则。
-
-**Docked session**:
-显示在 side/bottom panel 里的会话标签（宽屏）。它保留在标签列表里，但永远不会是 current session。
+一个浏览器窗口的 **Session tab**、顺序、**Split view**、关闭栈和激活 tab，以及它们之间的规则；顺序可手动拖拽。
 
 **Split view**:
-main area 里并排或上下两个分屏。
+**Main area** 里并排或上下两个 **Session** 的分屏；pane 不参与分屏。
 
 **Files tab**:
-带文件树和编辑器标签的 pane，根是 owner 的目录（默认在 side panel，或 main 里的 "Files · <project>" 标签）。
-
-**Filesystem tab**:
-看一台 POSIX 机器上任意文件（Project 之外）的独立页面，owner 是 Side。Host-local browser 看到以 `/` 为根的整棵树；Remote browser 只看得到允许的根目录。
-_Avoid_: explorer, global files, local files
+side panel 里的 pane，带文件树和编辑器标签，根是 owner 的目录；文件不再作为 **Main area** 的独立标签打开。
 
 **Changes tab**:
-以 diff 形式查看文件改动的 pane：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式。
+side panel 里以 diff 形式查看文件改动的 pane：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式。
 _Avoid_: review panel
 
 **Editor state**:

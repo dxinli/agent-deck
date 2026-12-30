@@ -1,6 +1,6 @@
-// Shared editor tab state: the Files tab and the file dialog are two views of one store, so open tabs, unsaved
-// drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
-// Reuse: #399 (a file as a main-area tab) renders one path against this store. #366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
+// Shared editor tab state: the Files tab, the file dialog and the Filesystem Tool view render against one store, so open tabs,
+// unsaved drafts, cursor and undo history survive Pop out and the way back. App creates one store; pure tab transitions stay in files.ts.
+// GH-366: the tab list and drafts persist (editor-persist.ts) and restore() reads them back once connected.
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { LOCAL_SIDE, type FsMediaResult, type FsReadResult, type FsWriteResult, type MachineReadResult } from "@agent-deck/protocol";
@@ -45,9 +45,7 @@ export type OpenOptions = {
   focusEditor?: boolean;
   /** A file outside the session folder: the file dialog lists it, the Files tab does not. */
   outside?: boolean;
-  /** A file tab (GH-399): the new tab is an item, pinned, and does not take Files' preview slot. */
-  item?: boolean;
-  /** A file granted read-only outside the allowed folders (GH-1112): the editor is read-only and nothing saves. */
+  /** A file read-only for this open (Filesystem Tool view outside the Side's roots, or a lost-trust machine file). */
   readOnly?: boolean;
 };
 
@@ -147,7 +145,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   async function readSaved(p: Pending): Promise<Tab | "keep" | undefined> {
     const { path, side } = p.tab;
     const transport = p.tab.transport ?? "fs";
-    const flags = (t: Tab): Tab => ({ ...t, ...(p.tab.preview ? { preview: true } : {}), ...(p.tab.item ? { item: true } : {}), ...(p.tab.outside ? { outside: true } : {}), ...(p.tab.htmlView ? { htmlView: p.tab.htmlView } : {}) });
+    const flags = (t: Tab): Tab => ({ ...t, ...(p.tab.preview ? { preview: true } : {}), ...(p.tab.outside ? { outside: true } : {}), ...(p.tab.htmlView ? { htmlView: p.tab.htmlView } : {}) });
     try {
       return flags(await readTab(path, side, transport, p.draft));
     } catch (e) {
@@ -164,7 +162,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
         return flags(gone);
       }
       // A file tab left to its own read (it shows the failure); a Files tab of a gone file is dropped silently.
-      if (p.tab.item || !f.notice) return undefined;
+      if (!f.notice) return undefined;
       return flags({ path, side, transport, disk: "", draft: "", mtime: 0, notice: f.text, noticeHint: f.hint });
     }
   }
@@ -259,7 +257,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
   async function open(path: string, o: OpenOptions) {
     const side = o.side ?? LOCAL_SIDE;
     const key = editorKey(side, path);
-    const preview = o.item ? false : (o.preview ?? true);
+    const preview = o.preview ?? true;
     const scope = (k: string) => {
       const parts = editorKeyParts(k);
       return !!parts && parts.side === side && (inDir(parts.path, o.cwd) || !!state.tabs[k]?.outside);
@@ -267,7 +265,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     set((s) => ({ ...s, error: undefined, sourceOnly: !o.line && s.sourceOnly === key ? undefined : s.sourceOnly }));
     // Answers come back in any order: only the latest open may take the preview slot and the focus.
     const seq = ++openSeq;
-    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.item ? { item: true } : {}), ...(o.readOnly ? { readOnly: true } : {}) });
+    const make = (tab: Tab): Tab => ({ ...tab, ...(o.outside ? { outside: true } : {}), ...(o.readOnly ? { readOnly: true } : {}) });
     const existing = state.tabs[key];
     // The machine protocol is the broader, safe protocol: once a tab is machine, every entry keeps it. An fs tab opened from the
     // Filesystem page is upgraded with machine.read, preserving its draft; the machine UI can then never fall back to fs.*.
@@ -400,7 +398,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     prune();
   }
 
-  /** Drops tabs the caller already confirmed (a file tab closed, GH-399). */
+  /** Drops tabs the caller already confirmed (e.g. a machine Filesystem page tab closed). */
   function discard(keys: string[]) {
     setTabs((ts) => Object.fromEntries(Object.entries(ts).filter(([k]) => !keys.includes(k))));
     prune();
@@ -417,25 +415,6 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     save,
     close,
     discard,
-    /** GH-399 Open in tab: the file leaves Files for its own tab, keeping draft and parked editor state; Files shows its next tab. */
-    toItem(key: string) {
-      set((s) => {
-        const t = s.tabs[key];
-        if (!t) return s;
-        const tabs = { ...s.tabs, [key]: { ...pin(t), item: true } };
-        const next = s.activePath === key ? Object.keys(tabs).find((k) => k !== key && !tabs[k]!.item) : s.activePath;
-        return { ...s, tabs, activePath: next };
-      });
-    },
-    /** Move to Files: the tab is a Files tab again and the active one. */
-    toFiles(key: string) {
-      set((s) => {
-        const t = s.tabs[key];
-        if (!t) return s;
-        const { item: _, ...rest } = t;
-        return { ...s, tabs: { ...s.tabs, [key]: rest }, activePath: key };
-      });
-    },
     refresh,
     restore,
     forget,
@@ -448,7 +427,7 @@ export function createEditorStore(getClient: () => Client | undefined, storage: 
     },
     setActive: (key: string) => set((s) => (s.activePath === key ? s : { ...s, activePath: key })),
     pin: (key: string) => update(key, pin),
-    /** GH-1020: the HTML view of a file tab: the rendered page, or the source (the default, not stored). Machine tabs stay on source. */
+    /** GH-1020: the HTML view of a Files editor tab: the rendered page, or the source (the default, not stored). Machine tabs stay on source. */
     setHtmlView: (key: string, v: "preview" | "source") =>
       update(key, (t) => (t.transport === "machine" ? t : (({ htmlView: _, ...rest }) => (v === "preview" ? { ...rest, htmlView: "preview" as const } : rest))(t))),
     nudge: () => set((s) => ({ ...s, gitNudge: s.gitNudge + 1 })),

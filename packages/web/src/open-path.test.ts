@@ -4,7 +4,7 @@ import type { FsOutsideResult } from "@agent-deck/protocol";
 import type { Request } from "./client.ts";
 import { ensureReadable } from "./open-path.ts";
 
-const reply = (state: FsOutsideResult["state"], kind: FsOutsideResult["kind"] = "file") => ({ path: "/x/a.ts", kind, state });
+const reply = (state: FsOutsideResult["state"], kind: FsOutsideResult["kind"] = "file", path = "/x/a.ts") => ({ path, kind, state });
 const fail = (code: string) => Object.assign(new Error(code), { code });
 
 describe("ensureReadable (GH-1112)", () => {
@@ -24,10 +24,17 @@ describe("ensureReadable (GH-1112)", () => {
     expect(await ensureReadable("/x/a.ts", request, async () => true)).toEqual({ path: "/x/a.ts", readOnly: true });
     expect(request.mock.calls[1]![0]).toEqual({ type: "fs.outside", path: "/x/a.ts", grant: true });
   });
-  it("not_local is an error and never shows the confirm; a folder is an error", async () => {
+  it("not_local is an error and never shows the confirm; a folder is an error without the path being opened", async () => {
     const confirm = vi.fn(async () => true);
     expect(await ensureReadable("/x/a.ts", async () => Promise.reject(fail("not_local")), confirm)).toMatchObject({ error: expect.stringContaining("daemon machine") });
-    expect(await ensureReadable("/x", async () => reply("ask", "dir"), confirm)).toMatchObject({ error: expect.any(String) });
+    expect(await ensureReadable("/x", async () => reply("ask", "dir", "/x"), confirm)).toMatchObject({ error: expect.stringContaining("/x is a folder") });
+    expect(await ensureReadable("/x", async () => reply("inside", "dir", "/x"), confirm)).toMatchObject({ error: expect.stringContaining("/x is a folder") });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+  it("missing and refused paths report the matching message with the request path", async () => {
+    const confirm = vi.fn(async () => true);
+    expect(await ensureReadable("/x/missing.ts", async () => Promise.reject(fail("not_found")), confirm)).toMatchObject({ error: expect.stringContaining("No such file: /x/missing.ts") });
+    expect(await ensureReadable("/x/locked.ts", async () => Promise.reject(fail("path_not_allowed")), confirm)).toMatchObject({ error: expect.stringContaining("cannot be opened: /x/locked.ts") });
     expect(confirm).not.toHaveBeenCalled();
   });
 });
