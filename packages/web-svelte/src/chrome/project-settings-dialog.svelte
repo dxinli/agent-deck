@@ -45,6 +45,8 @@
   let accounts = $state.raw<ClaudeAccountInfo[]>([]);
   let codexAccounts = $state.raw<CodexAccountInfo[]>([]);
   let envToken = $state(false);
+  // 外部 provider（ADR-0043）：该 CLI 的账号覆盖让位。
+  let externalProvider = $state<{ claude: boolean; codex: boolean }>({ claude: false, codex: false });
   let tokens = $state.raw<Pick<SettingsResult, "jiraToken" | "jiraTokens">>({});
   // The daemon takes one Project's entry (settings.project); an older one only the whole map.
   let projectPatch = $state<boolean>();
@@ -65,6 +67,7 @@
     accounts = r.claudeAccounts ?? [];
     codexAccounts = r.codexAccounts ?? [];
     envToken = !!r.daemon?.claudeEnvToken;
+    externalProvider = r.daemon?.externalProvider ?? { claude: false, codex: false };
     projectPatch = r.projectPatch;
     tokens = { jiraToken: r.jiraToken, jiraTokens: r.jiraTokens };
   };
@@ -134,6 +137,7 @@
   const projectCli = $derived<CliName>(isCliName(o.cli) ? o.cli : isCliName(settings?.sessions?.defaultCli) ? settings.sessions.defaultCli : "claude");
   const projectCaps = $derived(cliCapabilities?.[projectCli]);
   const accountSwitchGap = $derived(gapReason(projectCaps, "accountSwitch"));
+  const externalProviderForCli = $derived(projectCli === "codex" ? externalProvider.codex : projectCli === "claude" ? externalProvider.claude : false);
   const commitMessageGap = $derived(gapReason(projectCaps, "commitMessage"));
   // A CLI whose commit-message model field ignores Claude aliases (Codex) gets its own label, hint and default placeholder.
   const commitModelAliases = $derived(projectCaps?.commitMessage.commitMessageModelAliases !== false);
@@ -192,7 +196,9 @@
             />
           {/snippet}
         </Row>
-        {#if accountSwitchGap}
+        {#if externalProviderForCli}
+          <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-external-provider">{t("projectSettings.account.externalProvider")}</p>
+        {:else if accountSwitchGap}
           <p class="border-t py-2 text-muted-foreground text-xs" data-testid="project-account-gap">{t("projectSettings.account.label")}: {accountSwitchGap}</p>
         {:else}
           <Row {ui} id="project-account" label={projectCli === "codex" ? t("projectSettings.codexAccount.label") : t("projectSettings.account.label")} hint={projectCli === "codex" ? t("projectSettings.codexAccount.hint") : t("projectSettings.account.hint")} set={o.account !== undefined} reset={{ account: undefined }}>

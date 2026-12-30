@@ -11,7 +11,7 @@ import { openSelect, pickItem, q, render, settle, typeInto } from "./settings-te
 let view: ReturnType<typeof render> | undefined;
 afterEach(() => view?.unmount());
 
-async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, defaultCli = "claude", cliCapabilities }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string; defaultCli?: string; cliCapabilities?: typeof TEST_CLI_CAPABILITIES } = {}) {
+async function setup({ side = "local", overrides = {}, refuse, tokens, hold, refuseWhen, projectPatch, defaultCli = "claude", cliCapabilities, externalProvider }: { projectPatch?: boolean; side?: string; overrides?: Settings["projects"]["overrides"]; refuse?: string; tokens?: string[]; hold?: string; refuseWhen?: string; defaultCli?: string; cliCapabilities?: typeof TEST_CLI_CAPABILITIES; externalProvider?: { claude: boolean; codex: boolean } } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let saved = tokens;
@@ -39,7 +39,7 @@ async function setup({ side = "local", overrides = {}, refuse, tokens, hold, ref
       saved = msg.token === null ? saved?.filter((o) => o !== origin) : [...new Set([...(saved ?? []), origin])];
     }
     if (msg.type === "jira.test") return { user: "Dana Center" };
-    return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false }, claudeAccounts: [{ id: "a1", name: "Work" }], codexAccounts: [{ id: "c1", name: "Codex Work" }], ...(saved && { jiraTokens: saved }) };
+    return { settings, ...(projectPatch && { projectPatch: true }), daemon: { claudeEnvToken: false, ...(externalProvider && { externalProvider }) }, claudeAccounts: [{ id: "a1", name: "Work" }], codexAccounts: [{ id: "c1", name: "Codex Work" }], ...(saved && { jiraTokens: saved }) };
   });
   view?.unmount();
   view = render(ProjectSettingsDialog, { open: true, cwd: "/p", name: "proj", side, request, onClose: () => {}, ...(cliCapabilities && { cliCapabilities }) });
@@ -381,4 +381,11 @@ it("a Project that overrides its CLI to one with every capability keeps the Clau
   expect(q("project-commit-model")).not.toBeNull();
   expect(q("project-account-gap")).toBeNull();
   expect(q("project-commit-gap")).toBeNull();
+});
+
+it("an external provider replaces the account row with a notice", async () => {
+  const { q } = await setup({ externalProvider: { claude: true, codex: false } });
+  expect(q("project-account")).toBeNull();
+  expect(q("project-account-external-provider")).not.toBeNull();
+  expect(q("project-cli-select")).not.toBeNull();
 });

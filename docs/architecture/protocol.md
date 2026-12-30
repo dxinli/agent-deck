@@ -98,6 +98,7 @@
 | `app` | 应用图标、窗口名等（Hub 本地） |
 
 - `SETTINGS_SCOPE` 决定哪些段会同步给被附着启动的 Side；Claude/Codex 账户、launcher、editor 是 Hub 本地。
+- `settings.get` 的 `daemon.externalProvider`（`{ claude, codex }`，absent 于 Side 与旧 Daemon）报告外部 provider 是否在生效（ADR-0043）：只看 user 级 CLI 配置文件，现读磁盘。
 - Databases 不新增 `settings.json` 段；Data endpoint 运行态在 `<configDir>/data-endpoints.json`，数据库凭据不落盘。
 - 旧版本留下的已删段（`orchestration`、`opencode`、`usageLimit`、`focus`、`chat`、`terminalAccess`、`inlineTask`、`fork`、`back`、`discussion` 等）在 `settings.ts` 的 `REMOVED_SECTIONS` 里：读时忽略、保存时丢掉。
 

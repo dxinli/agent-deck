@@ -40,6 +40,10 @@ _Avoid_: timeout, keep-alive
 Daemon 的 CLI 进程使用的 Claude 凭据：Default（Daemon 的环境）、CLI 登录、或 `claude setup-token` 生成的有名 token。只存在 Hub 本地，在 Settings 或 Project settings 里选。
 _Avoid_: profile, user
 
+**External provider**:
+外部工具（AI Toolbox、CC Switch 等）写进 CLI 自己配置文件的 provider：Claude 看 `<claudeDir>/settings.json` 的 `env.ANTHROPIC_BASE_URL`，Codex 看 `<codexHome>/config.toml` 的 `model_provider` → `[model_providers.<id>]` 的 `base_url`。存在时 agent-deck 的账号设置让位（不注入账号 token、账号选择器禁用，ADR-0043）。只看 user 级文件，每次现读磁盘；Pi 不算。
+_Avoid_: custom provider, third-party provider, gateway
+
 **Label**:
 用户给 Project 或 Side 选的名字和图标，存在 Daemon settings 里、所有浏览器共享。只替换 UI 里的文件夹名或机器名，不换查找用的路径。
 _Avoid_: alias, nickname

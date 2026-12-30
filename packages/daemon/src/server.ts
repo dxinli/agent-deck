@@ -34,6 +34,7 @@ import { createSettings, type AppSettings } from "./settings.ts";
 import { runGh, type GhRunner } from "./work-tracker.ts";
 import { createProjects, trim, type Projects } from "./projects.ts";
 import { claudeEnv, setClaudeToken, usesOauthToken } from "./claude-env.ts";
+import { externalProviders, hasExternalClaudeProvider, hasExternalCodexProvider } from "./external-provider.ts";
 import { defaultCliFor, historySettings, jiraSettings, projectOverrides } from "./project-overrides.ts";
 import { TEST_ARGS, TEST_TIMEOUT_MS, testOutcome } from "./claude-test.ts";
 import { createTerminals } from "./terminals.ts";
@@ -248,6 +249,7 @@ export function createDaemon(opts: {
   /** fs.upload storage: one private folder per session. */
   const uploads = createUploads({ dir: opts.uploadDir });
   const claudeDir = opts.claudeDir ?? (process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
+  const codexHome = opts.codexHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"));
   const projectsDir = opts.projectsDir ?? join(claudeDir, "projects");
   // Obsolete two-kind era files are removed at startup (ADR-0011): stale state must not linger.
   const dataDir = opts.privateDir ?? configDir();
@@ -318,7 +320,9 @@ export function createDaemon(opts: {
     const a = appSettings.get().claude.account;
     return a === "cli" ? null : a ? secrets.claudeToken(a) : undefined;
   };
+  /** The Claude env of `cwd`: an external provider (ADR-0043) makes the account settings yield (Default). */
   const claudeEnvFor = (cwd: string) => {
+    if (hasExternalClaudeProvider(claudeDir)) return claudeEnv(process.env, undefined);
     const a = projectOverrides(appSettings.get(), cwd).account;
     return a === undefined ? claudeEnv() : claudeEnv(process.env, a === "cli" ? null : a ? secrets.claudeToken(a) : undefined);
   };
@@ -327,8 +331,9 @@ export function createDaemon(opts: {
     const a = projectOverrides(appSettings.get(), cwd).account ?? appSettings.get().codex.account;
     return a && secrets.codexAccounts().some((x) => x.id === a) ? a : "";
   };
-  /** Extra env for Codex processes of `cwd` (the Project's Codex account): CODEX_API_KEY only for a saved key account. */
+  /** Extra env for Codex processes of `cwd` (the Project's Codex account): CODEX_API_KEY only for a saved key account; none while an external provider owns the Codex config (ADR-0043). */
   const codexEnvFor = (cwd: string): Record<string, string> => {
+    if (hasExternalCodexProvider(codexHome)) return {};
     const id = codexAccountKeyOf(cwd);
     const token = id ? secrets.codexToken(id) : undefined;
     return token ? { CODEX_API_KEY: token } : {};
@@ -358,7 +363,7 @@ export function createDaemon(opts: {
   } else
     addCli(
       createCodexAdapter({
-        ...(opts.codexHome && { codexHome: opts.codexHome }),
+        codexHome,
         ...(opts.codexBin && { codexBin: () => opts.codexBin! }),
         envFor: codexEnvFor,
       }),
@@ -445,7 +450,7 @@ export function createDaemon(opts: {
     },
   });
   const codexConfig = createCodexConfig({
-    ...(opts.codexHome && { codexHome: opts.codexHome }),
+    codexHome,
     ...(opts.codexRunner && { runner: opts.codexRunner }),
     ...(opts.codexLogin && { login: opts.codexLogin }),
     onChanged: (kind, cwd) => {
@@ -478,7 +483,7 @@ export function createDaemon(opts: {
   const sleepWatch = opts.watchSleep && createSleepWatch({ now: opts.watchSleep.now, running: () => localWas || !!opts.sides?.anyRunning(), onSleep: (s) => ((slept = s), broadcast({ type: "daemon_slept", ...s })) });
   const sleepTimer = sleepWatch && setInterval(sleepWatch.check, opts.watchSleep!.everyMs ?? SLEEP_CHECK_MS);
   sleepTimer?.unref();
-  const daemonInfo = () => ({ host: opts.host ?? osHostname(), ...(opts.buildInfo?.version && { version: opts.buildInfo.version }), ...(opts.desktopForcedOff && { desktopForcedOff: true as const }), ...(usesOauthToken(process.env) && { claudeEnvToken: true as const }), ...(opts.keepAwake && { keepAwake: opts.keepAwake.status() }), ...(opts.shortcut && { shortcut: { installed: opts.shortcut.installed() } }), ...(opts.openExternal && { editors: [...[...opts.openExternal.editors().keys()].map((id) => ({ id: id as EditorId | "custom", label: EDITORS[id].label })), ...(appSettings.get().editor.command ? [{ id: "custom" as const, label: editorLabel(appSettings.get().editor) }] : [])] }) });
+  const daemonInfo = () => ({ host: opts.host ?? osHostname(), externalProvider: externalProviders(claudeDir, codexHome), ...(opts.buildInfo?.version && { version: opts.buildInfo.version }), ...(opts.desktopForcedOff && { desktopForcedOff: true as const }), ...(usesOauthToken(process.env) && { claudeEnvToken: true as const }), ...(opts.keepAwake && { keepAwake: opts.keepAwake.status() }), ...(opts.shortcut && { shortcut: { installed: opts.shortcut.installed() } }), ...(opts.openExternal && { editors: [...[...opts.openExternal.editors().keys()].map((id) => ({ id: id as EditorId | "custom", label: EDITORS[id].label })), ...(appSettings.get().editor.command ? [{ id: "custom" as const, label: editorLabel(appSettings.get().editor) }] : [])] }) });
   const settingsReply = (settings = appSettings.get()) => ({ settings, daemon: daemonInfo(), jiraToken: !!secrets.jiraToken(jiraOrigin(settings.jira.url)), jiraTokens: secrets.jiraOrigins(), projectPatch: true as const, claudeAccounts: secrets.claudeAccounts(), codexAccounts: secrets.codexAccounts(), ...(secrets.jiraTokenReset() && { jiraTokenReset: true as const }) });
   opts.keepAwake?.onStatus(() => broadcastSettings());
   opts.sides?.onRunning(syncRunning);

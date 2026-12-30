@@ -23,6 +23,15 @@ Databases 不新增设置段：Data endpoint 映射是 Hub 本地运行态，存
 | `editor` | Open in app：自定义编辑器命令与菜单名称（Hub 本地）；SSH Side 用 Hub 探测到的 VS Code / Cursor / OpenIDEA / Winc 经 SSH 打开；Remote browser 的本机 SSH host 不在这里，见 ADR-0032、ADR-0038 |
 | `app` | 应用图标、窗口标题名等（Hub 本地） |
 
+## External provider
+
+外部工具（如 AI Toolbox、CC Switch）把 provider 写进 CLI 自己的 user 级配置文件时，agent-deck 的账号设置**让位**（ADR-0043）：
+
+- 判定：Claude 看 `<claudeDir>/settings.json` 的 `env.ANTHROPIC_BASE_URL` 非空；Codex 看 `<codexHome>/config.toml` 顶层 `model_provider` 指向的 `[model_providers.<id>]` 有非空 `base_url`；Pi 不判定。
+- 效果：该 CLI 不注入账号 token（`CLAUDE_CODE_OAUTH_TOKEN` / `CODEX_API_KEY`），Settings 与 Project settings 里的账号选择器禁用并说明原因；project 级 `account` 覆盖同样被忽略。
+- 只看 user 级文件，每次现读磁盘（创建 / 重启 Session、`settings.get`）；`settings.get` 的 `daemon.externalProvider` 回报 `{ claude, codex }`。
+- 切换不自动重启 Session：新开 / Restart 才生效。
+
 ## Commit message
 
 - `git.commitMessageFormat`（全局）与单项目 `commitMessage.format`：`off`（默认，任意非空消息）或 `conventional`（Conventional Commits：`<type>(<scope>): <summary>` 或 `<type>: <summary>`，scope 可选，summary 允许中英文，不强制 72 字符；跳过 `Merge ...` 合并提交；允许类型：`feat`、`fix`、`docs`、`refactor`、`chore`、`test`、`style`、`perf`、`build`、`ci`、`revert`）。

@@ -78,6 +78,7 @@ CLI 自己写的 JSONL，agent-deck **只读**：
 - 缺某 CLI 的二进制或版本不支持，只影响该 CLI 的会话创建（`codex_missing`、`pi_version_unsupported` 等错误码），不影响别的 CLI。
 - **Default CLI**：`tui.create` 没给 CLI 时 → Project 的 `cli` 覆盖 → 全局 `sessions.defaultCli` → `claude`。旧记录默认 `claude`。
 - **Claude account**：Default / CLI 登录 / `claude setup-token` 的有名 token，在 Settings 或 Project settings 选；Hub 本地存储；启动 tmux 会话时注入 CLI 环境。
+- **External provider**（ADR-0043）：Claude 的 `<claudeDir>/settings.json` 有 `env.ANTHROPIC_BASE_URL`、或 Codex 的 `<codexHome>/config.toml` 的 `model_provider` 指向带 `base_url` 的 `[model_providers.<id>]` 时，该 CLI 的账号设置让位：不注入账号 token（Claude 按 Default、Codex 不导出 `CODEX_API_KEY`），Settings / Project settings 的账号选择器禁用并显示原因。只看 user 级文件，每次现读磁盘；Pi 不判定。
 - 配置对话框（MCP、skills、plugins）调用 CLI 自己的配置命令或写 CLI 自己的配置文件；作用域是 CLI 的 config scope（local/user/project）。
 
 ## 失败模式与恢复
