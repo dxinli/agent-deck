@@ -14,6 +14,10 @@ export const PANEL_HIDDEN_KEY = "agent-deck.sidePanelHidden";
 export const FILE_TREE_HIDDEN_KEY = "agent-deck.fileTreeHidden";
 export const TERMINAL_HEIGHT_KEY = "agent-deck.terminalHeight";
 export const SIDEBAR_WIDTH_KEY = "agent-deck.sidebarWidth";
+/** Per-browser Tool view Databases panel show/hide choice ("1" = open; absent = collapsed). */
+export const TOOL_DATABASES_OPEN_KEY = "agent-deck.toolDatabasesOpen";
+/** Per-browser Tool view Databases right panel width in pixels. */
+export const TOOL_DATABASES_WIDTH_KEY = "agent-deck.toolDatabasesWidth";
 
 /** The active tab lives in the URL hash, so a reload reopens it. */
 export const hashTab = () => tabFromHash(location.hash);

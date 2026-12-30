@@ -1,19 +1,97 @@
 <script lang="ts">
   // Whole-page unified Tool view frame (ADR-0042): Back / Close, the page title Tools and one page-level Side selector.
   // The workspace tree is unmounted while this renders; the shared App / WebSocket stays alive, so tool page requests keep working.
-  // Filesystem is the main region and always shown; the Terminal dock and Databases panel are added by later slices.
+  // Filesystem is the main region and always shown; the Databases panel is a collapsible right panel (a full-screen sheet below lg).
   // One Side is shown at a time; each visited Side's panel stays mounted (hidden) so its browse state and shells survive.
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import DatabaseIcon from "@lucide/svelte/icons/database";
   import XIcon from "@lucide/svelte/icons/x";
   import { LOCAL_SIDE } from "@agent-deck/protocol";
+  import { loadFlag, loadNumber, saveFlag, TOOL_DATABASES_OPEN_KEY, TOOL_DATABASES_WIDTH_KEY } from "@web/app-shell.ts";
   import { machineSideOf } from "@web/side-info.ts";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import IconButton from "@/chrome/tabs-bar-icon-button.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
   import { useApp } from "./app-context.ts";
+  import PanelResizer from "./panel-resizer.svelte";
+  import { watch } from "./runes.svelte.ts";
 
   const app = useApp();
+  const wide = $derived(app.ws.lg);
+  let dbOpen = $state(loadFlag(TOOL_DATABASES_OPEN_KEY));
+  let dbWidth = $state(loadNumber(TOOL_DATABASES_WIDTH_KEY, 480));
+  let dbSheet = $state(false);
+  let dbMounted = $state(false);
+  let dbScanKey = $state(0);
+  let dbProject = $state.raw<{ cwd: string; seq: number }>();
+  const dbVisible = $derived(wide ? dbOpen : dbSheet);
+  watch(
+    () => dbOpen,
+    () => saveFlag(TOOL_DATABASES_OPEN_KEY, dbOpen),
+  );
+  watch(
+    () => dbWidth,
+    () => {
+      try {
+        localStorage.setItem(TOOL_DATABASES_WIDTH_KEY, String(dbWidth));
+      } catch {
+        // Storage blocked: the width lasts until the page reloads.
+      }
+    },
+  );
+  watch(
+    () => wide,
+    () => {
+      if (wide) dbSheet = false;
+    },
+  );
+  function openDatabases() {
+    if (wide) dbOpen = true;
+    else {
+      dbSheet = true;
+      dbOpen = true;
+    }
+    dbMounted = true;
+  }
+  function closeDatabasesSheet() {
+    dbSheet = false;
+    dbOpen = false;
+  }
+  function toggleDatabases() {
+    if (wide) dbOpen = !dbOpen;
+    else if (dbSheet) closeDatabasesSheet();
+    else openDatabases();
+  }
   const tool = $derived(app.route.tool);
+  $effect(() => {
+    if (tool && dbVisible) dbMounted = true;
+  });
+  // Consume the route-level region trigger (legacy redirect / project deep link): expand, rescan and target the Project block.
+  $effect(() => {
+    const t = app.route.trigger;
+    if (!tool || !t || t.region !== "databases") return;
+    openDatabases();
+    dbScanKey = t.seq;
+    dbProject = t.project ? { cwd: t.project, seq: t.seq } : undefined;
+    app.route.clearTrigger();
+  });
+  // Below lg the sheet closes with Escape, like the workbench Pane sheet.
+  $effect(() => {
+    if (wide || !dbSheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      closeDatabasesSheet();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const dbPanelClass = $derived(
+    wide
+      ? `${dbOpen ? "flex" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised lg:w-(--db-panel-w) lg:flex-none`
+      : `${dbSheet ? "flex flex-1" : "hidden"} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-raised`,
+  );
   const client = $derived(app.conn.client);
   const sides = $derived(app.conn.sides);
   const fallbackSide = $derived(
@@ -96,31 +174,75 @@
         {:else}
           <span class="max-w-44 shrink-0 truncate px-1 text-muted-foreground text-xs" title={sideLabel(side)} data-testid="tool-view-side-label">{sideLabel(side)}</span>
         {/if}
+        <IconButton
+          class="aria-expanded:bg-transparent aria-expanded:text-faint aria-expanded:shadow-none aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
+          label={t("app.toolView.toggleDatabases")}
+          expanded={dbVisible}
+          controls="tool-databases-panel"
+          onClick={toggleDatabases}
+          testId="tool-view-databases-toggle"
+        >
+          <DatabaseIcon />
+        </IconButton>
         <IconButton label={t("app.toolView.close")} onClick={() => app.route.close()} testId="tool-view-close">
           <XIcon />
         </IconButton>
       </div>
     </header>
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
       {#if client}
-        {#each shownSides as s (s)}
-          <div class={s === side ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="tool-view-side" data-side={s}>
-            {#await import("@/machine-fs/machine-fs-panel.svelte")}
-              <PaneFallback />
-            {:then m}
-              {@const MachineFsPanel = m.default}
-              <MachineFsPanel
-                {client}
-                side={s}
-                active={s === side}
-                editors={app.panels.editors}
-                {sides}
-                sideLabel={sideLabel(s)}
-                openPath={s === side ? locatePath : undefined}
-              />
-            {/await}
-          </div>
-        {/each}
+        <div class={`${!wide && dbSheet ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 flex-col`} data-testid="tool-view-filesystem">
+          {#each shownSides as s (s)}
+            <div class={s === side ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="tool-view-side" data-side={s}>
+              {#await import("@/machine-fs/machine-fs-panel.svelte")}
+                <PaneFallback />
+              {:then m}
+                {@const MachineFsPanel = m.default}
+                <MachineFsPanel
+                  {client}
+                  side={s}
+                  active={s === side}
+                  editors={app.panels.editors}
+                  {sides}
+                  sideLabel={sideLabel(s)}
+                  openPath={s === side ? locatePath : undefined}
+                />
+              {/await}
+            </div>
+          {/each}
+        </div>
+        {#if wide && dbMounted && dbOpen}
+          <PanelResizer width={dbWidth} onResize={(w) => (dbWidth = w)} />
+        {/if}
+        {#if dbMounted}
+          <section
+            class={dbPanelClass}
+            id="tool-databases-panel"
+            data-testid="tool-view-databases-panel"
+            aria-label={t("app.databases.title")}
+            style={`--db-panel-w: ${dbWidth}px`}
+          >
+            {#if !wide}
+              <div class="flex min-w-0 shrink-0 items-center gap-1 border-b px-2 py-1" data-testid="tool-view-databases-sheet-header">
+                <IconButton label={t("app.toolView.backToFilesystem")} onClick={closeDatabasesSheet} testId="tool-view-databases-sheet-back">
+                  <ArrowLeftIcon />
+                </IconButton>
+                <h2 class="min-w-0 flex-1 truncate font-medium text-sm" data-testid="tool-view-databases-sheet-title">{t("app.databases.title")}</h2>
+                <IconButton label={t("app.toolView.close")} onClick={closeDatabasesSheet} testId="tool-view-databases-sheet-close">
+                  <XIcon />
+                </IconButton>
+              </div>
+            {/if}
+            {#key dbScanKey}
+              {#await import("@/databases/databases-panel.svelte")}
+                <PaneFallback />
+              {:then m}
+                {@const DatabasesPanel = m.default}
+                <DatabasesPanel {client} active={true} projectTarget={dbProject} />
+              {/await}
+            {/key}
+          </section>
+        {/if}
       {/if}
     </div>
   </div>
