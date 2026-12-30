@@ -36,4 +36,6 @@ it("prefixCommand maps tmux's keys", () => {
   expect(prefixCommand("N")).toBe("tab.next");
   expect(prefixCommand("0")).toBeUndefined();
   expect([prefixCommand("%"), prefixCommand('"'), prefixCommand("o")]).toEqual(["split.right", "split.down", "split.next"]);
+  expect(prefixCommand("g")).toBe("pane.git");
+  expect(prefixCommand("h")).toBeUndefined();
 });

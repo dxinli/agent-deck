@@ -6,36 +6,35 @@ import { paneCommand } from "./app-layout.ts";
 
 afterEach(() => (vi.restoreAllMocks(), localStorage.clear()));
 
-it("the layout is fixed: side panel owns the session panes, bottom panel owns Shell Terminal and Project Databases", () => {
+it("the layout is fixed: side panel owns the session panes (Files, Git, Work panes), bottom panel owns Shell Terminal and Project Databases", () => {
   expect(DEFAULT_LAYOUT).toEqual({
     areas: {
-      side: ["files", "changes", "graph", "work"],
+      side: ["files", "git", "work"],
       bottom: ["terminal", "databases"],
     },
   });
-  expect(SIDE_PANES).toEqual(["files", "changes", "graph", "work"]);
+  expect(SIDE_PANES).toEqual(["files", "git", "work"]);
   expect(BOTTOM_PANES).toEqual(["terminal", "databases"]);
-  expect(PANE_IDS).toEqual(["files", "changes", "graph", "work", "terminal", "databases"]);
+  expect(PANE_IDS).toEqual(["files", "git", "work", "terminal", "databases"]);
   for (const p of SIDE_PANES) expect(areaOf(p)).toBe("side");
   expect(areaOf("terminal")).toBe("bottom");
   expect(areaOf("databases")).toBe("bottom");
   expect(areaOf("addon:example:stats")).toBe("side");
+  // The old Changes / Git graph / Spec / Tickets / Artifacts panes are gone, replaced by Git and Work.
+  for (const gone of ["changes", "graph", "plan", "tickets", "artifacts"]) expect(SIDE_PANES).not.toContain(gone);
 });
 
-it("pane commands exist for the side panes; no old spec/tickets/artifacts pane command remains", () => {
+it("pane commands exist for the side panes; old pane commands are gone", () => {
   expect(paneCommand("files")).toBe("pane.files");
-  expect(paneCommand("changes")).toBe("pane.changes");
-  expect(paneCommand("graph")).toBe("pane.graph");
+  expect(paneCommand("git")).toBe("pane.git");
   expect(paneCommand("work")).toBe("pane.work");
   expect(paneCommand("terminal")).toBeUndefined();
   expect(paneCommand("databases")).toBeUndefined();
-  for (const gone of ["plan", "tickets", "artifacts"]) expect(paneCommand(gone as never)).toBeUndefined();
+  for (const gone of ["changes", "graph", "plan", "tickets", "artifacts"]) expect(paneCommand(gone as never)).toBeUndefined();
 });
 
-it("old spec/tickets/artifacts pane ids are ignored in stored pane tabs", () => {
-  expect(parsePaneTabs('{"side":"plan"}')).toEqual({});
-  expect(parsePaneTabs('{"side":"tickets"}')).toEqual({});
-  expect(parsePaneTabs('{"side":"artifacts"}')).toEqual({});
+it("old pane ids are ignored in stored pane tabs", () => {
+  for (const gone of ["changes", "graph", "plan", "tickets", "artifacts"]) expect(parsePaneTabs(JSON.stringify({ side: gone }))).toEqual({});
   expect(parsePaneTabs('{"side":"work","narrow":"work"}')).toEqual({ side: "work", narrow: "work" });
 });
 
@@ -47,15 +46,15 @@ it("withPanes appends enabled addon panes to the side panel only and never dupli
   expect(withPanes(DEFAULT_LAYOUT, [])).toBe(DEFAULT_LAYOUT);
 });
 
-it("activePane: newest history entry in the area, else files, else first", () => {
-  expect(activePane(["changes", "files"], ["terminal", "changes", "files"])).toBe("changes");
-  expect(activePane(["changes", "files"], [])).toBe("files");
-  expect(activePane(["changes", "graph"], ["terminal"])).toBe("changes");
+it("activePane: newest history entry in the area, else files, else first; old pane ids never match", () => {
+  expect(activePane(["git", "files"], ["terminal", "git", "files"])).toBe("git");
+  expect(activePane(["git", "files"], [])).toBe("files");
+  expect(activePane(["files", "git"], ["terminal"])).toBe("files");
   expect(activePane([], ["files"])).toBeUndefined();
-  expect(activePane(["changes", "files"], [], "changes")).toBe("changes");
-  expect(activePane(["changes", "files"], ["files"], "changes")).toBe("files");
-  expect(activePane(["changes", "files"], [], "terminal")).toBe("files");
-  expect(activePane(["changes", "graph"], [], undefined)).toBe("changes");
+  expect(activePane(["git", "files"], [], "git")).toBe("git");
+  expect(activePane(["git", "files"], ["files"], "git")).toBe("files");
+  expect(activePane(["git", "files"], [], "terminal")).toBe("files");
+  expect(activePane(["git", "files"], ["changes"], "graph" as never)).toBe("files");
 });
 
 it("parsePaneTabs: bad input reads as empty; unknown panes drop; misplaced panes and narrow take session", () => {
@@ -63,27 +62,37 @@ it("parsePaneTabs: bad input reads as empty; unknown panes drop; misplaced panes
   expect(parsePaneTabs('{"side":"zzz","bottom":"files","narrow":"session"}')).toEqual({ narrow: "session" });
   expect(parsePaneTabs('{"side":"terminal","bottom":"files"}')).toEqual({});
   expect(parsePaneTabs('{"side":"databases"}')).toEqual({});
-  expect(parsePaneTabs('{"side":"graph","bottom":"terminal","narrow":"files"}')).toEqual({ side: "graph", bottom: "terminal", narrow: "files" });
+  expect(parsePaneTabs('{"side":"git","bottom":"terminal","narrow":"files"}')).toEqual({ side: "git", bottom: "terminal", narrow: "files" });
   expect(parsePaneTabs('{"bottom":"databases","narrow":"databases"}')).toEqual({ bottom: "databases", narrow: "databases" });
   expect(parsePaneTabs('{"narrow":"bogus"}')).toEqual({});
 });
 
+it("old cached paneTabs values are ignored without migration and fall back to files", () => {
+  for (const old of ["changes", "graph", "plan", "tickets", "artifacts"]) {
+    expect(parsePaneTabs(JSON.stringify({ side: old, narrow: old })), old).toEqual({});
+  }
+  expect(parsePaneTabs('{"side":"changes","bottom":"terminal","narrow":"graph"}')).toEqual({ bottom: "terminal" });
+  const old = parsePaneTabs('{"side":"changes","narrow":"graph"}');
+  expect(old.side).toBeUndefined();
+  expect(activePane([...SIDE_PANES], [], old.side)).toBe("files");
+});
+
 it("withPane remembers a pane under its fixed area and as narrow; session only as narrow", () => {
-  expect(withPane({}, "changes")).toEqual({ narrow: "changes", side: "changes" });
+  expect(withPane({}, "git")).toEqual({ narrow: "git", side: "git" });
   expect(withPane({}, "terminal")).toEqual({ narrow: "terminal", bottom: "terminal" });
   expect(withPane({}, "databases")).toEqual({ narrow: "databases", bottom: "databases" });
-  expect(withPane({ narrow: "changes", side: "changes" }, "session")).toEqual({ narrow: "session", side: "changes" });
+  expect(withPane({ narrow: "git", side: "git" }, "session")).toEqual({ narrow: "session", side: "git" });
   expect(withPane({}, "addon:example:stats")).toEqual({ narrow: "addon:example:stats", side: "addon:example:stats" });
 });
 
 it("rememberPane persists the selection per browser and tolerates blocked storage", () => {
   const stored = () => JSON.parse(localStorage.getItem("agent-deck.paneTabs")!);
-  rememberPane("changes");
-  expect(stored()).toEqual({ narrow: "changes", side: "changes" });
+  rememberPane("git");
+  expect(stored()).toEqual({ narrow: "git", side: "git" });
   rememberPane("terminal");
-  expect(stored()).toEqual({ narrow: "terminal", side: "changes", bottom: "terminal" });
+  expect(stored()).toEqual({ narrow: "terminal", side: "git", bottom: "terminal" });
   rememberPane("session");
-  expect(stored()).toEqual({ narrow: "session", side: "changes", bottom: "terminal" });
+  expect(stored()).toEqual({ narrow: "session", side: "git", bottom: "terminal" });
   expect(loadPaneTabs()).toBe(loadPaneTabs());
 
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
@@ -92,8 +101,8 @@ it("rememberPane persists the selection per browser and tolerates blocked storag
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("blocked");
   });
-  rememberPane("graph");
-  expect(loadPaneTabs().side).toBe("graph");
+  rememberPane("work");
+  expect(loadPaneTabs().side).toBe("work");
 });
 
 it("saving and loading pane tabs survives a reload and ignores old misplaced entries", () => {

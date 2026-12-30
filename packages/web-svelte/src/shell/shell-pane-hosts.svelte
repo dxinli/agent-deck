@@ -6,8 +6,6 @@
 
   import { inDir } from "@web/paths.ts";
   import { projectOf } from "@web/sessions.ts";
-  import { NEW_TAB } from "@web/tabs.ts";
-  import { EMPTY_VIEW } from "@web/app-shell.ts";
   import AddonFrame from "@/markdown/addon-frame.svelte";
   import PaneFallback from "@/components/app/lazy-dialog-pane-fallback.svelte";
   import { t } from "@/lib/runes/i18n.svelte";
@@ -24,6 +22,12 @@
   const generateGap = $derived(gapReason(shownCaps, "commitMessage"));
   const onSend = () => pn.setPane("session");
   const changesOpen = (path: string) => ((pn.openFile = { path }), pn.reveal("files"));
+  const onResolve = (prompt: string) => {
+    if (sid) {
+      app.addons.addonApi.insert(sid, prompt);
+      pn.setPane("session");
+    } else if (tgt) app.send.newSession(tgt.cwd);
+  };
 </script>
 
 {#if tgt && client}
@@ -45,7 +49,7 @@
           editors={pn.editors}
           suspended={!!pn.fileDialog}
           onPopOut={() => pn.popFile()}
-          onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("changes"))}
+          onShowChanges={(path: string) => ((pn.changesReveal = { path, seq: (pn.changesReveal?.seq ?? 0) + 1 }), pn.reveal("git"))}
           onFindInFiles={() => app.cmds.showFind()}
           openPath={pn.openFile?.path}
           openLine={pn.openFile?.line}
@@ -58,7 +62,7 @@
           onToggleTree={() => (pn.fileTree = !pn.fileTree)}
           gitStamp={pn.treeStamp}
           repos={pn.repoList}
-          onShowGraph={() => pn.reveal("graph")}
+          onShowGraph={() => pn.reveal("git")}
           onOpenCommit={pn.openCommit}
           visible={pn.inSight("files")}
           sync={false}
@@ -66,76 +70,38 @@
       {/await}
   </div>
 
-  <!-- Changes: keyed by the session (React `key`); the new-session tab has its own panel. -->
-  <div class="contents" {@attach portal(() => pn.hosts.changes)}>
-    {#key sid ?? NEW_TAB}
-      {#if sid}
-        <!-- A TUI session has no transcript view; its Changes panel still works in the git modes (view = EMPTY_VIEW). -->
-        {#await import("@/git/changes-panel.svelte")}
-          <PaneFallback />
-        {:then m}
-          {@const ChangesPanel = m.default}
-          <ChangesPanel
-            hidden={!pn.shows("changes")}
-            onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-            onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
-            {client}
-            view={EMPTY_VIEW}
-            cwd={tgt.cwd}
-            onOpen={changesOpen}
-            sessionId={sid}
-            onPopOut={() => pn.openViewer({ kind: "changes" })}
-            reveal={pn.changesReveal}
-            repos={pn.repoList}
-            ignoreSubmodules={app.conn.ignoreSubmodules}
-            onReload={pn.reloadRepos}
-            onGitWrite={pn.editors.nudge}
-            onResolve={(prompt: string) => (app.addons.addonApi.insert(sid, prompt), pn.setPane("session"))}
-            {onSend}
-            project={projectOf(tgt.cwd, app.conn.worktrees)}
-            {...(generateGap && { generateGap })}
-          />
-        {/await}
-      {:else}
-        <!-- The new-session tab: no session yet, so nothing was edited; git modes work for the draft's project. -->
-        {#await import("@/git/changes-panel.svelte")}
-          <PaneFallback />
-        {:then m}
-          {@const ChangesPanel = m.default}
-          <ChangesPanel
-            onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
-            hidden={!pn.shows("changes")}
-            onCount={(n: number) => (pn.listedChanges = { id: NEW_TAB, n })}
-            {client}
-            view={EMPTY_VIEW}
-            cwd={tgt.cwd}
-            onOpen={changesOpen}
-            sessionId={NEW_TAB}
-            reveal={pn.changesReveal}
-            {onSend}
-            repos={pn.repoList}
-            ignoreSubmodules={app.conn.ignoreSubmodules}
-            onReload={pn.reloadRepos}
-            onGitWrite={pn.editors.nudge}
-            onResolve={() => app.send.newSession(tgt.cwd)}
-            project={projectOf(tgt.cwd, app.conn.worktrees)}
-            emptyText={t("app.changes.empty")}
-          />
-        {/await}
-      {/if}
-    {/key}
-  </div>
-
-  <!-- Graph -->
-  <div class="contents" {@attach portal(() => pn.hosts.graph)}>
-    {#if pn.isGit && (pn.shows("graph") || pn.graphCwd === tgt.cwd)}
-      {#await import("@/git/git-graph-panel-graph-pane.svelte")}
-        <p class="m-auto text-muted-foreground text-sm">{t("app.main.loadingGraph")}</p>
+  <!-- Git pane: merged Current changes + commit history (ADR-0043); keyed by the session / new-session tab. -->
+  <div class={pn.shows("git") ? "flex min-h-0 flex-1 flex-col" : "hidden"} {@attach portal(() => pn.hosts.git)}>
+    {#key tgt.key}
+      {#await import("@/git/git-pane.svelte")}
+        <PaneFallback />
       {:then m}
-        {@const GraphPane = m.default}
-        <GraphPane hidden={!pn.shows("graph")} {client} cwd={tgt.cwd} repos={pn.repos === null ? null : pn.repoList} onRefresh={pn.reloadRepos} />
+        {@const GitPane = m.default}
+        <GitPane
+          {client}
+          cwd={tgt.cwd}
+          hidden={!pn.shows("git")}
+          repos={pn.repoList}
+          ignoreSubmodules={app.conn.ignoreSubmodules}
+          sessionId={sid}
+          emptyText={sid ? undefined : t("app.changes.empty")}
+          reveal={pn.changesReveal}
+          commitReveal={pn.gitCommitReveal}
+          showChangesSeq={pn.gitChangesSeq}
+          stacked={!app.ws.lg}
+          onOpen={changesOpen}
+          onCopy={(text: string, what: string) => app.ui.copyText(text, what)}
+          onCount={(n: number) => (pn.listedChanges = { id: tgt.key, n })}
+          onPopOut={(target) => pn.openViewer(target)}
+          onReload={pn.reloadRepos}
+          onGitWrite={pn.editors.nudge}
+          onResolve={onResolve}
+          onSend={onSend}
+          project={projectOf(tgt.cwd, app.conn.worktrees)}
+          {...(sid && generateGap ? { generateGap } : {})}
+        />
       {/await}
-    {/if}
+    {/key}
   </div>
 
   <!-- Work: Specs & Tickets grouped list plus the Artifacts view -->

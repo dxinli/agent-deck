@@ -85,7 +85,7 @@ describe("fixed panels", () => {
     await settle();
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     expect(sidePanel().parentElement!.classList.contains("lg:hidden")).toBe(false);
-    expect(sidePanel().querySelector('[data-testid="pane-changes"]')).toBeTruthy();
+    expect(sidePanel().querySelector('[data-testid="pane-git"]')).toBeTruthy();
     expect(sidePanel().querySelector('[data-testid="pane-files"]')).toBeTruthy();
 
     await remount();
@@ -104,7 +104,7 @@ describe("fixed panels", () => {
     const area = page.el.querySelector<HTMLElement>('[data-testid="session-area"]')!;
     expect(area.compareDocumentPosition(sidePanel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "changes", "work"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     expect(sidePanel().querySelector('[data-testid="pane-terminal"]')).toBeNull();
     // The side header right side holds only the Terminal and Database icon toggles with a thin divider.
     expect(sidePanel().querySelector('[data-testid="terminal-tab"]')).toBeNull();
@@ -119,13 +119,18 @@ describe("fixed panels", () => {
     expect(sidePanel().querySelector('[data-testid="dock-reset"]')).toBeNull();
   });
 
-  it("shows Git graph in the fixed Side panel when the folder is a git repository", async () => {
+  it("always shows the Git pane in the fixed Side panel, also outside a git repository", async () => {
     page.unmount();
     replies["git.repos"] = { repos: [{ path: "/p/demo", rel: "", kind: "main", branch: "main" }] };
     await mount();
     await openSide();
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "changes", "graph", "work"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
+    page.unmount();
+    replies["git.repos"] = { repos: [] };
+    await mount();
+    await openSide();
+    expect([...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab)).toEqual(["files", "git", "work"]);
   });
 
   it("honors an existing stored panel choice from the old toggle keys and migrates the old Side panel key", async () => {
@@ -266,20 +271,20 @@ describe("fixed panels", () => {
     await settle();
     expect(fsLists()).toBeGreaterThan(before);
 
-    const changes = () => sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!;
+    const git = () => sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')!;
     const files = () => sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')!;
-    changes().click();
+    git().click();
     await settle();
-    expect(changes().getAttribute("aria-selected")).toBe("true");
+    expect(git().getAttribute("aria-selected")).toBe("true");
     files().click();
     await settle();
     expect(files().getAttribute("aria-selected")).toBe("true");
-    changes().click();
+    git().click();
     await settle();
 
     await remount();
     await openSide();
-    expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.getAttribute("aria-selected")).toBe("true");
+    expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
   it("addon pane views appear as Side panel tabs when enabled and leave no entry or gap when there is no addon", async () => {
@@ -320,7 +325,7 @@ describe("fixed panels", () => {
     await openSide();
     // Fixed ownership: files stays in the right side panel, terminal never becomes a side pane tab.
     const tabs = [...sidePanel().querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].map((t) => t.dataset.paneTab);
-    expect(tabs).toEqual(["files", "changes", "work"]);
+    expect(tabs).toEqual(["files", "git", "work"]);
     expect(sidePanel().querySelector('[data-testid="pane-files"]')!.getAttribute("aria-selected")).toBe("true");
   });
 
@@ -654,7 +659,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(sheet(), "Panes opens the Pane sheet").not.toBeNull();
     expect.soft(sheet()?.tagName, "sheet is a labelled section").toBe("SECTION");
     expect.soft(sheet()?.getAttribute("aria-label"), "sheet label").toBe("Panes");
-    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["files", "changes", "graph", "work", "terminal", "databases"]);
+    expect.soft(sheetTabs(), "sheet lists the fixed panes").toEqual(["files", "git", "work", "terminal", "databases"]);
     expect.soft(q('[data-testid="pane-session"]'), "no session tab in the sheet").toBeNull();
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "Files is the default selected pane").toBe("true");
     await vi.waitFor(() => expect(q('[data-testid="file-tree"]')).not.toBeNull());
@@ -662,11 +667,11 @@ describe("narrow Pane sheet", () => {
     expect.soft(q('[data-testid="file-tree"]')?.closest('[data-testid="session-area"]'), "Files content not inside the session area").toBeNull();
     expect.soft(area.classList.contains("hidden"), "session area hidden behind the sheet").toBe(true);
 
-    q('[data-testid="pane-changes"]')!.click();
+    q('[data-testid="pane-git"]')!.click();
     await settle();
-    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "Changes selected").toBe("true");
-    await vi.waitFor(() => expect(q('[data-testid="changes-panel"]')).not.toBeNull());
-    expect.soft(q('[data-testid="changes-panel"]')?.closest('[data-testid="pane-sheet"]'), "Changes content renders inside the sheet").not.toBeNull();
+    expect.soft(q('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "Git selected").toBe("true");
+    await vi.waitFor(() => expect(q('[data-testid="git-pane"]')).not.toBeNull());
+    expect.soft(q('[data-testid="git-pane"]')?.closest('[data-testid="pane-sheet"]'), "Git content renders inside the sheet").not.toBeNull();
 
     q('[data-testid="pane-sheet-back"]')!.click();
     await settle();
@@ -675,7 +680,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(document.activeElement, "focus returns to the Panes button").toBe(button);
 
     await openSheet();
-    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "selected pane remembered").toBe("true");
+    expect.soft(q('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "selected pane remembered").toBe("true");
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await settle();
     expect.soft(sheet(), "Escape closes the sheet").toBeNull();
@@ -696,9 +701,9 @@ describe("narrow Pane sheet", () => {
     expect.soft(button()?.getAttribute("aria-label"), "Panes button exists below lg at tablet width").toBe("Panes");
     button().click();
     await settle();
-    expect.soft(sheetTabs(), "no Git graph outside a git repository; addon phone views shown above the phone breakpoint").toEqual([
+    expect.soft(sheetTabs(), "Git is always present; addon phone views shown above the phone breakpoint").toEqual([
       "files",
-      "changes",
+      "git",
       "work",
       "terminal",
       "databases",
@@ -712,7 +717,7 @@ describe("narrow Pane sheet", () => {
     resize(390);
     await settle();
     expect.soft(sheet(), "sheet stays open after narrowing").not.toBeNull();
-    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["files", "changes", "work", "terminal", "databases", "addon:example:stats"]);
+    expect.soft(sheetTabs(), "phone rule drops the phone:false addon view").toEqual(["files", "git", "work", "terminal", "databases", "addon:example:stats"]);
     expect.soft(q('[data-testid="pane-files"]')?.getAttribute("aria-selected"), "falls back to an available pane").toBe("true");
 
     resize(800);
@@ -759,15 +764,15 @@ describe("narrow Pane sheet", () => {
     replies["terminal.attach"] = { buffer: "" };
     await openSide();
     await vi.waitFor(() => expect(sidePanel().querySelector('[data-testid="pane-files"]')).not.toBeNull());
-    sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')!.click();
     await settle();
-    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "desktop Changes selected").toBe("true");
+    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "desktop Git selected").toBe("true");
     const terminalEntry = sidePanel().querySelector<HTMLElement>('[data-testid="side-terminal-toggle"]')!;
     terminalEntry.click();
     await settle();
     await vi.waitFor(() => expect(bottomPanel()).not.toBeNull());
-    // Go back to Changes so the shared selected pane is Changes while both desktop panels stay open.
-    sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')!.click();
+    // Go back to Git so the shared selected pane is Git while both desktop panels stay open.
+    sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')!.click();
     await settle();
 
     resize(780);
@@ -780,8 +785,8 @@ describe("narrow Pane sheet", () => {
 
     await openSheet();
     expect.soft(sheet(), "sheet opens below lg").not.toBeNull();
-    expect.soft(q('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "sheet shares the selected pane").toBe("true");
-    expect.soft(q('[data-testid="changes-panel"]')?.closest('[data-testid="pane-sheet"]'), "Changes shows in the sheet").not.toBeNull();
+    expect.soft(q('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "sheet shares the selected pane").toBe("true");
+    expect.soft(q('[data-testid="git-pane"]')?.closest('[data-testid="pane-sheet"]'), "Git shows in the sheet").not.toBeNull();
 
     resize(1440);
     await settle();
@@ -789,7 +794,7 @@ describe("narrow Pane sheet", () => {
     expect.soft(q('[data-testid="panes-button"]'), "no Panes button on desktop").toBeNull();
     expect.soft(q('[data-testid="session-area"]')!.classList.contains("hidden"), "session visible on desktop").toBe(false);
     expect.soft(sidePanel().parentElement!.classList.contains("hidden"), "side panel stays open").toBe(false);
-    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-changes"]')?.getAttribute("aria-selected"), "desktop keeps Changes selected").toBe("true");
+    expect.soft(sidePanel().querySelector<HTMLElement>('[data-testid="pane-git"]')?.getAttribute("aria-selected"), "desktop keeps Git selected").toBe("true");
     expect.soft(bottomPanel(), "bottom panel stays open").not.toBeNull();
 
     resize(780);

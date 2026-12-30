@@ -9,6 +9,7 @@
   import { t } from "@/lib/runes/i18n.svelte";
   import MessageResponse from "@/markdown/message-response.svelte";
   import ChangesPanel from "@/git/changes-panel.svelte";
+  import CommitDetail from "@/git/git-commit-detail.svelte";
   import CompareBody from "./viewer-dialog-compare-body.svelte";
   import DiffBody from "./viewer-dialog-diff-body.svelte";
   import Header from "./viewer-dialog-header.svelte";
@@ -32,7 +33,7 @@
       return cwd;
     },
   });
-  const text = $derived(target.kind === "diff" ? relPath(callPath(target.call), cwd) : target.kind === "compare" ? relPath(target.path, cwd) : target.kind === "plan" ? t("files.viewer.plan") : t("files.viewer.changes"));
+  const text = $derived(target.kind === "diff" ? relPath(callPath(target.call), cwd) : target.kind === "compare" ? relPath(target.path, cwd) : target.kind === "plan" ? t("files.viewer.plan") : target.kind === "commit" ? target.hash.slice(0, 7) : t("files.viewer.changes"));
 </script>
 
 {#if target.kind === "diff"}
@@ -52,5 +53,10 @@
   <Header {text} />
   <div class="flex min-h-0 flex-1 flex-col">
     <ChangesPanel {client} view={view ?? EMPTY_VIEW} {cwd} {repos} {ignoreSubmodules} {project} {generateGap} onOpen={onOpenInEditor} initialChoice={sessionId ? sessionDiffChoice.get(sessionId) : undefined} />
+  </div>
+{:else if target.kind === "commit"}
+  <Header {text} />
+  <div class="flex min-h-0 flex-1 flex-col">
+    <CommitDetail {client} cwd={target.repoCwd ?? cwd} rootCwd={cwd} exact={target.exact} hash={target.hash} repos={repos?.list ?? undefined} onOpen={onOpenInEditor} />
   </div>
 {/if}

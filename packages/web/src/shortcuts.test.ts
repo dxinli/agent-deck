@@ -105,6 +105,18 @@ it("the + key: \"mod++\" is Ctrl and +, \"mod+shift++\" is Ctrl, Shift and +", (
   expect(bindingError("shift++", false)).toMatch(/Ctrl, Cmd or Alt/);
 });
 
+it("Git replaces Changes and Git graph: pane.git uses mod+shift+g; old pane.changes/pane.graph and mod+shift+h are gone", () => {
+  const ids = SHORTCUTS.map((s) => s.id);
+  expect(SHORTCUTS.find((s) => s.id === "pane.git")).toMatchObject({ key: "mod+shift+g" });
+  expect(KEYS["pane.git"]).toBe("mod+shift+g");
+  for (const gone of ["pane.changes", "pane.graph"]) {
+    expect(ids).not.toContain(gone);
+    expect(gone in KEYS).toBe(false);
+  }
+  // No default key uses mod+shift+h (the old Git graph shortcut).
+  expect(SHORTCUTS.filter((s) => s.key && canon(defaultSpec(s, false)!) === canon("mod+shift+h", false))).toHaveLength(0);
+});
+
 it("unbound registry commands have no default and no KEYS entry", () => {
   for (const id of [
   "guide.start", "mcp.open", "skills.open", "plugins.open",

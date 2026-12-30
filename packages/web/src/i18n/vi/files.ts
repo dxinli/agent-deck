@@ -313,6 +313,9 @@ export default {
   "files.changes.noContent": "Không có thay đổi nội dung",
   "files.changes.noAgainstBefore": "Không có thay đổi so với tệp trước phiên này.",
   "files.changes.beforeUnknown": "Không biết tệp trước phiên này: hiển thị từng lần sửa.",
+  // git-pane.svelte
+  "files.git.currentChanges": "Thay đổi hiện tại",
+  "files.git.resizeHistory": "Đổi kích thước lịch sử",
   // git-graph-panel.tsx
   "files.graph.textOrHash": "Văn bản hoặc hash",
   "files.graph.branch": "Nhánh",

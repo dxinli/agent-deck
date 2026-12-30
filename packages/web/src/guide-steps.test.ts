@@ -39,16 +39,16 @@ describe("step data", () => {
 
 describe("chapter Your session", () => {
   const withSession = { session: true, git: true, narrow: false };
-  it("has seven steps in a git work tree and six outside it (no git graph), ending on the shortcuts step", () => {
-    expect(stepsFor("session", withSession).map((s) => s.id)).toEqual(["tabs", "files", "changes", "graph", "terminal", "replay", "shortcuts"]);
-    expect(stepsFor("session", { ...withSession, git: false }).map((s) => s.id)).toEqual(["tabs", "files", "changes", "terminal", "replay", "shortcuts"]);
+  it("has six steps in a git work tree and outside it (the single Git step needs no git check), ending on the shortcuts step", () => {
+    expect(stepsFor("session", withSession).map((s) => s.id)).toEqual(["tabs", "files", "git", "terminal", "replay", "shortcuts"]);
+    expect(stepsFor("session", { ...withSession, git: false }).map((s) => s.id)).toEqual(["tabs", "files", "git", "terminal", "replay", "shortcuts"]);
   });
   it("the shortcuts step shows the key of the Keyboard shortcuts dialog and offers a button that opens it", () => {
     expect(stepById("shortcuts")).toMatchObject({ chapter: "session", anchors: [], keys: ["shortcuts.open"], action: { label: "Show all shortcuts", run: "openShortcuts" } });
   });
-  it("Basics with a session shown carries on into it without its end card: 12 steps, 11 outside git", () => {
+  it("Basics with a session shown carries on into it without its end card: 11 steps", () => {
     const ids = stepsFor("basics", withSession).map((s) => s.id);
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(11);
     expect(ids).not.toContain("basics-end");
     expect(ids.slice(0, 5)).toEqual(["welcome", "project", "new-session", "sidebar", "palette"]);
     expect(stepsFor("basics", { ...withSession, git: false })).toHaveLength(11);
@@ -59,7 +59,7 @@ describe("chapter Your session", () => {
     expect(adapt(stepById("tabs")!, true)).toMatchObject({ anchors: ['[data-testid="tab-switcher"]'], keys: [] });
   });
   it("the panel steps fall back to the side panel toggle with its own body", () => {
-    for (const id of ["files", "changes", "graph"]) expect(stepById(id)!.alt).toMatchObject({ anchors: ['[data-command="panel.toggle"]'], body: "Show the side panel to see files, changes and the git graph." });
+    for (const id of ["files", "git"]) expect(stepById(id)!.alt).toMatchObject({ anchors: ['[data-command="panel.toggle"]'], body: "Show the side panel to see files and git." });
   });
   it("the terminal step points at the Panes button below lg, and has no side panel alternative (centered)", () => {
     expect(stepById("terminal")!.anchors).toEqual(['[data-command="terminal.toggle"]', '[data-testid="pane-terminal"]', '[data-testid="panes-button"]']);
@@ -69,6 +69,8 @@ describe("chapter Your session", () => {
   it("keys: only commands the app has today", () => {
     expect(stepById("tabs")!.keys).toEqual(["tab.next", "tab.close"]);
     expect(stepById("files")!.keys).toEqual(["pane.files"]);
-    expect(stepById("changes")!.keys).toEqual(["pane.changes"]);
+    expect(stepById("git")!.keys).toEqual(["pane.git"]);
+    expect(stepById("changes")).toBeUndefined();
+    expect(stepById("graph")).toBeUndefined();
   });
 });

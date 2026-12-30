@@ -63,8 +63,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "panel.toggle", title: "Toggle side panel", group: "Panels", key: "mod+shift+r" },
   { id: "filetree.toggle", title: "Toggle file tree", group: "Panels", key: "mod+\\" },
   { id: "pane.files", title: "Show files", group: "Panels", key: "mod+shift+e" },
-  { id: "pane.changes", title: "Show changes", group: "Panels", key: "mod+shift+g" },
-  { id: "pane.graph", title: "Show git graph", group: "Panels", key: "mod+shift+h" },
+  { id: "pane.git", title: "Show git", group: "Panels", key: "mod+shift+g" },
   { id: "pane.work", title: "Show work", group: "Panels" },
   // IntelliJ's Ctrl+K and Ctrl+Shift+K; elsewhere Ctrl+K is the command palette (mod+k), so Alt there.
   { id: "git.commit", title: "Commit", group: "Panels", key: "alt+k", mac: "ctrl+k" },

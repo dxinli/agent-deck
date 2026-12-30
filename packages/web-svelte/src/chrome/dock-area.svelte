@@ -40,14 +40,14 @@
     data-command={paneCommand(p)}
   >
     {paneTabText(p)}
-    {#if p === "changes" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
+    {#if p === "git" && changes > 0}<span class="text-muted-foreground tabular-nums">{changes}</span>{/if}
   </Button>
 {/snippet}
 
 {#snippet menuLabel(k: string)}
   {@const p = k as PaneId}
   {paneTabText(p)}
-  {#if p === "changes" && changes > 0}<span class="ml-1 text-muted-foreground tabular-nums">{changes}</span>{/if}
+  {#if p === "git" && changes > 0}<span class="ml-1 text-muted-foreground tabular-nums">{changes}</span>{/if}
 {/snippet}
 
 <div class="hidden items-center gap-1 border-b px-2 py-1 lg:flex">
