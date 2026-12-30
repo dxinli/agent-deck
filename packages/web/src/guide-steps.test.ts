@@ -70,7 +70,10 @@ describe("chapter Your session", () => {
     expect(stepById("tabs")!.keys).toEqual(["tab.next", "tab.close"]);
     expect(stepById("files")!.keys).toEqual(["pane.files"]);
     expect(stepById("git")!.keys).toEqual(["pane.git"]);
-    expect(stepById("changes")).toBeUndefined();
-    expect(stepById("graph")).toBeUndefined();
+    for (const gone of ["changes", "graph", "plan", "tickets", "artifacts"]) expect(stepById(gone), gone).toBeUndefined();
+    // No step anchors an old pane command.
+    for (const s of STEPS)
+      for (const anchor of [...s.anchors, ...(s.alt?.anchors ?? []), ...(s.narrow?.anchors ?? [])])
+        expect(anchor).not.toMatch(/\[data-command="pane\.(changes|graph|plan|tickets|artifacts)"\]/);
   });
 });

@@ -16,7 +16,7 @@ import type {
   WorkTicketSummary,
 } from "@agent-deck/protocol";
 import { emptySession, type SessionView } from "@web/store.ts";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "@/files/files-panel.types.ts";
 import WorkPanel from "./work-panel.svelte";
 
@@ -586,4 +586,182 @@ it("edits and saves an Artifact from the Artifacts view", async () => {
   await settle();
   q("work-save")!.click();
   await vi.waitFor(() => expect(c.disk("/p/.scratch/login/report.html")).toContain("NEW"));
+});
+
+describe("Work relation graph", () => {
+  const graphNodes = () => all("work-graph-node");
+  const graphNode = (key: string) => graphNodes().find((n) => n.dataset.nodeKey === key)!;
+  const graphEdges = () => all("work-graph-edge");
+  const edgeRows = (kind?: string) => graphEdges().filter((e) => !kind || e.dataset.edgeKind === kind);
+  const openGraph = async () => {
+    q<HTMLButtonElement>("work-graph-open")!.click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).not.toBeNull());
+    await settle();
+  };
+  const waitList = (c: ReturnType<typeof fake>, filter: string, count = 1) =>
+    vi.waitFor(() => expect(c.calls.filter((m) => m.type === "work.list" && m.filter === filter).length).toBeGreaterThanOrEqual(count));
+
+  it("opens a full-size accessible modal from the Work header with Spec/Ticket nodes, parent and blocker edges, and distinct status styles", async () => {
+    const c = fake();
+    await mount(c.client);
+    const opener = q<HTMLButtonElement>("work-graph-open")!;
+    expect(opener).not.toBeNull();
+    expect(opener.getAttribute("aria-label")).toBe("Relation graph");
+    expect(q("work-graph-dialog")).toBeNull();
+    opener.focus();
+    await openGraph();
+
+    const dialog = q("work-graph-dialog")!;
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    // Full-size, much larger than the 480px side pane.
+    expect(dialog.className).toMatch(/min\(96vw,1600px\)|1600px/);
+    expect(q("work-graph-title")!.textContent).toBe("Relation graph");
+    expect(document.querySelector('[aria-modal="true"]')).toBe(dialog);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(dialog.getAttribute("aria-labelledby") === q("work-graph-title")!.id || dialog.getAttribute("aria-label")).toBeTruthy();
+    // The canvas is scrollable for large graphs and places nodes from the pure layout.
+    expect(q("work-graph-scroll")!.className).toContain("overflow-auto");
+
+    // Default Open filter: only open items arrive; closed ones are not shown.
+    expect(graphNodes().map((n) => `${n.dataset.nodeKind}:${n.dataset.nodeKey}:${n.dataset.status}`)).toEqual([
+      "spec:scratch:login:open",
+      "ticket:ticket:login/01:open",
+      "ticket:ticket:login/02:blocked",
+      "ticket:ticket:12:claimed",
+    ]);
+    expect(graphNode("scratch:login").textContent).toContain("Login flow");
+    expect(graphNode("ticket:login/01").textContent).toContain("Add form");
+    // Accessible names for nodes and filter controls.
+    for (const n of graphNodes()) {
+      expect(n.tagName).toBe("BUTTON");
+      expect(n.getAttribute("aria-label")).toBeTruthy();
+      expect(n.getAttribute("aria-label")).toContain(n.dataset.nodeKind === "spec" ? "Spec" : "Ticket");
+    }
+    expect(graphNode("scratch:login").getAttribute("aria-label")).toContain("Login flow");
+    expect(graphNode("ticket:login/01").getAttribute("aria-label")).toContain("Add form");
+    expect(graphNode("ticket:login/02").getAttribute("aria-label")).toContain("Blocked");
+    expect(graphNode("ticket:12").getAttribute("aria-label")).toContain("Claimed");
+    const filter = q("work-graph-filter")!;
+    expect(filter.getAttribute("role")).toBe("group");
+    expect(filter.getAttribute("aria-label")).toBe("Status filter");
+    expect(q("work-graph-filter-open")!.getAttribute("aria-pressed")).toBe("true");
+
+    // Edges are SVG elements behind the nodes: parent solid lines, blocker dashed arrow.
+    const parent = edgeRows("parent");
+    expect(parent.map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["scratch:login->ticket:login/01", "scratch:login->ticket:login/02"]);
+    const blocker = edgeRows("blocker");
+    expect(blocker.map((e) => `${e.dataset.from}->${e.dataset.to}`)).toEqual(["ticket:login/02->ticket:login/01"]);
+    const parentPath = parent[0]!.querySelector("path")!;
+    expect(parentPath.getAttribute("d")).toMatch(/^M /);
+    expect(parentPath.getAttribute("stroke-dasharray")).toBeNull();
+    expect(parentPath.getAttribute("marker-end")).toBeNull();
+    const blockerPath = blocker[0]!.querySelector("path")!;
+    expect(blockerPath.getAttribute("d")).toMatch(/^M /);
+    expect(blockerPath.getAttribute("stroke-dasharray")).toBeTruthy();
+    expect(blockerPath.getAttribute("marker-end")).toBeTruthy();
+    for (const e of graphEdges()) {
+      expect(e.querySelector("title")?.textContent).toBeTruthy();
+      expect(e.getAttribute("aria-label")).toBeTruthy();
+    }
+    const svg = q("work-graph-edges")!;
+    const firstNode = graphNodes()[0]!;
+    expect(svg.compareDocumentPosition(firstNode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Switch to All from the modal: shared filter updates, a work.list request is sent, and closed items/styles appear.
+    q("work-graph-filter-all")!.click();
+    await waitList(c, "all");
+    await vi.waitFor(() => expect(graphNode("github:9")).toBeTruthy());
+    expect(q("work-filter-all")!.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("agent-deck.workFilter")).toBe("all");
+    expect(graphNode("github:9").dataset.status).toBe("closed");
+    expect(graphNode("ticket:login/03").dataset.status).toBe("closed");
+    expect(edgeRows("parent").map((e) => e.dataset.to)).toContain("ticket:login/03");
+    // Distinct visual styles for the four statuses.
+    const classes = new Map(["open", "claimed", "blocked", "closed"].map((s) => [s, graphNodes().find((n) => n.dataset.status === s)!.className]));
+    expect(new Set(classes.values()).size).toBe(4);
+    expect(classes.get("blocked")).not.toBe(classes.get("open"));
+    expect(classes.get("claimed")).not.toBe(classes.get("blocked"));
+    expect(classes.get("closed")).not.toBe(classes.get("open"));
+
+    // Focus is trapped inside the modal: Tab on the last control wraps to the first.
+    const last = graphNodes().at(-1)!;
+    last.focus();
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    last.dispatchEvent(tab);
+    await settle();
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(q("work-graph-filter-open"));
+
+    // Escape closes the modal and returns focus to the header button.
+    const esc = (target: Element = document.activeElement ?? document.body) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    esc();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("shares the Open | Closed | All filter with the page, re-requests and updates nodes and edges, and remembers it", async () => {
+    const c = fake();
+    await mount(c.client);
+    await openGraph();
+    q("work-graph-filter-closed")!.click();
+    await waitList(c, "closed");
+    await vi.waitFor(() => expect(graphNodes().every((n) => n.dataset.status === "closed")).toBe(true));
+    expect(q("work-filter-closed")!.getAttribute("aria-pressed")).toBe("true");
+    expect(q("work-graph-filter-closed")!.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("agent-deck.workFilter")).toBe("closed");
+    expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["github:9", "ticket:login/03"]);
+    expect(edgeRows("parent")).toHaveLength(0);
+
+    q("work-graph-filter-all")!.click();
+    await waitList(c, "all");
+    await vi.waitFor(() => expect(graphNode("scratch:login")).toBeTruthy());
+    expect(q("work-filter-all")!.getAttribute("aria-pressed")).toBe("true");
+    expect(q("work-graph-filter-all")!.getAttribute("aria-pressed")).toBe("true");
+    expect(edgeRows("parent").map((e) => e.dataset.to)).toEqual(["ticket:login/01", "ticket:login/02", "ticket:login/03"]);
+    expect(edgeRows("blocker")).toHaveLength(1);
+    q("work-graph-close")!.click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+    // The page list follows the shared filter and its requests.
+    expect(all("spec-row").map((r) => r.dataset.specKey)).toEqual(["scratch:login", "github:9"]);
+
+    // Reopening remembers the filter and shows it pressed.
+    await openGraph();
+    expect(q("work-graph-filter-all")!.getAttribute("aria-pressed")).toBe("true");
+
+    // Back to the default Open filter through the modal: shared state and node set follow.
+    q("work-graph-filter-open")!.click();
+    await waitList(c, "open");
+    await vi.waitFor(() => expect(graphNodes().map((n) => n.dataset.nodeKey)).toEqual(["scratch:login", "ticket:login/01", "ticket:login/02", "ticket:12"]));
+    // Result sets request each filter once (the same work.list request as the page).
+    expect(c.calls.filter((m) => m.type === "work.list").map((m) => m.filter)).toEqual(expect.arrayContaining(["open", "closed", "all"]));
+  });
+
+  it("clicking a Spec or Ticket node closes the graph and opens the existing detail dialog, returning focus to the graph button", async () => {
+    const c = fake();
+    await mount(c.client);
+    const opener = q<HTMLButtonElement>("work-graph-open")!;
+    await openGraph();
+    graphNode("scratch:login").click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+    await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
+    await vi.waitFor(() => expect(q("spec-preview")?.textContent).toContain("Body"));
+    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    expect(c.calls.some((m) => m.type === "spec.read" && m.path === "/p/.scratch/login/spec.md")).toBe(true);
+    q("work-dialog-close")!.click();
+    await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+
+    await openGraph();
+    graphNode("ticket:login/01").click();
+    await vi.waitFor(() => expect(q("work-graph-dialog")).toBeNull());
+    await vi.waitFor(() => expect(q("work-detail-dialog")).not.toBeNull());
+    await vi.waitFor(() => expect(q("ticket-dialog-meta")?.textContent).toContain("login/01"));
+    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(1);
+    // Existing detail actions are preserved.
+    expect([...document.querySelectorAll<HTMLButtonElement>('[data-testid="work-detail-dialog"] button')].some((b) => b.textContent === "Claim")).toBe(true);
+    q("work-dialog-close")!.click();
+    await vi.waitFor(() => expect(q("work-detail-dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+  });
 });

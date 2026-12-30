@@ -23,6 +23,16 @@ describe("catalogs", () => {
   }
 });
 
+describe("old pane keys", () => {
+  const gone =
+    /^(app\.layout\.pane\.(changes|graph|plan|tickets|artifacts)$|app\.dock\.tab\.(changes|graph|plan|tickets|artifacts)$|app\.cmd\.(pane(Changes|Graph|Plan|Tickets|Artifacts)|viewerPlan|planShow|artifactsShow)$|shortcut\.(pane|prefix\.pane)\.(changes|graph|plan|tickets|artifacts)$|shortcut\.prefix\.pane\.(changes|graph|plan|tickets|artifacts)$|app\.guide\.(changes|graph)$)/;
+  it("no removed pane layout, tab, command, shortcut or guide text remains", () => {
+    for (const [code, cat] of Object.entries(LOCALES)) {
+      expect(Object.keys(cat.messages).filter((k) => gone.test(k)), code).toEqual([]);
+    }
+  });
+});
+
 describe("translate", () => {
   it("falls back to English for a key the locale lacks, never the raw key", () => {
     LOCALES.zz = { name: "Test", messages: {} };

@@ -130,12 +130,14 @@ describe("Git pane in the workbench shell", () => {
   });
 
   it("old cached paneTabs values are ignored and fall back to Files", async () => {
-    page.unmount();
-    localStorage.setItem("agent-deck.paneTabs", JSON.stringify({ side: "changes", narrow: "graph" }));
-    page = renderApp();
-    await settle();
-    await openSide();
-    expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')?.getAttribute("aria-selected")).toBe("true");
+    for (const old of ["changes", "graph", "plan", "tickets", "artifacts"]) {
+      page.unmount();
+      localStorage.setItem("agent-deck.paneTabs", JSON.stringify({ side: old, narrow: old }));
+      page = renderApp();
+      await settle();
+      await openSide();
+      expect(sidePanel().querySelector<HTMLElement>('[data-testid="pane-files"]')?.getAttribute("aria-selected"), old).toBe("true");
+    }
   });
 
   it("Git pane workspace: default Current changes + 6 commits height, remembered drag, lazy 20, CommitBox and read-only commit; reopening returns to Current changes", async () => {
@@ -206,6 +208,22 @@ describe("Git pane in the workbench shell", () => {
     expect(viewer.dataset.kind).toBe("commit");
     await vi.waitFor(() => expect(viewer.querySelector('[data-testid="commit-detail"]')?.textContent).toContain("commit 45"), { timeout: 5000 });
     expect(viewer.querySelector('[data-testid="commit-meta"]')?.textContent).toContain(hash(45));
+  });
+
+  it("Git's own toolbar Refresh re-reads status, diffs, log fresh and the repository list, and there is no global refresh", async () => {
+    await press({ key: "g", code: "KeyG", ctrlKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(page.el.querySelector('[data-testid="git-refresh"]')).not.toBeNull(), { timeout: 5000 });
+    expect(page.el.querySelector('[data-testid^="dock-refresh"]')).toBeNull();
+    expect(page.el.querySelector('[data-testid="pane-tabs-refresh"]')).toBeNull();
+    const diffs = () => sent.filter((m) => m.type === "git.diff").length;
+    const repos = () => sent.filter((m) => m.type === "git.repos").length;
+    const before = { diffs: diffs(), repos: repos(), logs: logs().length };
+    page.el.querySelector<HTMLElement>('[data-testid="git-refresh"]')!.click();
+    await vi.waitFor(() => expect(diffs()).toBeGreaterThan(before.diffs));
+    await vi.waitFor(() => expect(repos()).toBeGreaterThan(before.repos));
+    await vi.waitFor(() => expect(logs().length).toBeGreaterThan(before.logs));
+    expect(logs().at(-1)).toMatchObject({ fresh: true, skip: 0 });
+    await vi.waitFor(() => expect(sent.some((m) => m.type === "git.diff" && m.fresh === true)).toBe(true));
   });
 
   it("palette commit box opens the Git pane Current changes commit box; file tree Show changes and Show graph route to the Git pane", async () => {
