@@ -16,8 +16,7 @@ import { defaultCliOf } from "@web/project-settings.ts";
 import { cleanupWorktree, resumeSearchText, projectOf } from "@web/sessions.ts";
 import { OPEN_SETTINGS_EVENT, saveGroup as saveSettingsGroup } from "@web/settings-group.ts";
 import { matchesKey } from "@web/shortcuts.ts";
-import { machineSideOf, sideReadyForMachine } from "@web/side-info.ts";
-import { machineInfoFor, probeMachineInfo } from "./machine-info.svelte.ts";
+import { machineSideOf } from "@web/side-info.ts";
 import { nextSplit } from "@web/split.ts";
 import { NEW_TAB, closeTargets, projectName } from "@web/tabs.ts";
 import { canSplit } from "@web/workspace-layout.ts";
@@ -156,12 +155,6 @@ export function createCmds(app: App): CmdsSlice {
       sideOf: app.conn.sideOf.sideOf,
     }),
   );
-  const machineOk = $derived(sideReadyForMachine(app.conn.sides, machineSide));
-  $effect(() => {
-    if (machineOk) probeMachineInfo(app.conn.client, machineSide);
-  });
-  const machineInfo = $derived(machineInfoFor(machineSide));
-  const homeOk = $derived(machineOk && !(machineInfo && machineInfo !== "unavailable" && !machineInfo.terminalUsable));
   const changesShown = $derived(app.panels.inSight("changes"));
   const selectedChange = $derived(changesShown && changesNow.current.selected ? changesNow.current.selected : undefined);
   const revealCwd = $derived(app.panels.panelTarget?.cwd ?? app.send.project ?? app.ws.shown?.cwd);
@@ -195,9 +188,7 @@ export function createCmds(app: App): CmdsSlice {
       openIds: ws.tabs,
       activeId,
       panels: pn.panelHost,
-      openFilesystem: machineOk ? () => app.paneTab.openFilesystem(machineSide) : undefined,
-      openHomeTerminal: homeOk ? () => app.paneTab.openHomeTerminal(machineSide) : undefined,
-      openDatabases: () => app.paneTab.openDatabases(),
+      openTools: () => app.paneTab.openTools(machineSide),
       splitRight: lg && canSplit(lay, activeId ?? "", "row") ? () => split.splitTab(activeId!, "row") : undefined,
       splitDown: lg && canSplit(lay, activeId ?? "", "col") ? () => split.splitTab(activeId!, "col") : undefined,
       splitNext: splitShown

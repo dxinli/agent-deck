@@ -64,7 +64,7 @@ Then("there are no Files editor tabs", async ({ page }) => {
 });
 
 Then("the Filesystem Tool view shows the file {string} with the text {string}", async ({ page }, name: string, text: string) => {
-  await expect(page.getByTestId("tool-view")).toHaveAttribute("data-tool", "filesystem");
+  await expect(page.getByTestId("tool-view")).toHaveAttribute("data-tool", "tools");
   const panel = filesystemPanel(page);
   await expect(panel).toBeVisible({ timeout: 30_000 });
   await expect(filesystemTabs(page).filter({ hasText: name })).toHaveCount(1, { timeout: 30_000 });

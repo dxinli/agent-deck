@@ -1,19 +1,14 @@
-// Tool view actions slice: the machine Tool views (Filesystem, HOME Terminal, Databases), open-by-path and `agent-deck open` hashes.
-// Session files live in the Files pane and machine files edit in the Filesystem Tool view.
+// Tool view actions slice: the unified Tool view entry, Databases deep links, open-by-path and `agent-deck open` hashes.
+// Session files live in the Files pane and machine files edit in the Filesystem region of the Tool view.
 import { LOCAL_SIDE, type FsOutsideResult } from "@agent-deck/protocol";
 import { ensureReadable, type Readable } from "@web/open-path.ts";
-import { toolUrl, type ToolView } from "@web/tool-routes.ts";
 import { openFromHash } from "@web/tabs.ts";
 import { t } from "@/lib/runes/i18n.svelte";
 import type { App, PaneTabSlice } from "./app-types.ts";
 import { sticky, watch } from "./runes.svelte.ts";
 
 export function createPaneTab(app: App): PaneTabSlice {
-  // The Project the Databases page should scroll to (Project menu jump), with a sequence so a repeat jump re-runs.
-  let databasesTarget = $state.raw<{ cwd: string; seq: number }>();
-  let databasesTargetSeq = 0;
-
-  /** Open file by path (GH-1112): the Filesystem Tool view locates the file; `agent-deck open <folder>` keeps the "add as project?" flow. */
+  /** Open file by path (GH-1112): the Filesystem region locates the file; `agent-deck open <folder>` keeps the "add as project?" flow. */
   let pathDialog = $state.raw<{ value: string; error?: string }>();
   let outsideAsk = $state.raw<{ path: string; done: (ok: boolean) => void }>();
   const lastOutside = sticky(() => outsideAsk);
@@ -27,13 +22,13 @@ export function createPaneTab(app: App): PaneTabSlice {
     return ask;
   };
   const ensureFile = (path: string): Promise<Readable> => ensureReadable(path, (m) => app.conn.client!.request(m), confirmOutside);
-  /** A file by absolute path (validated with `fs.outside`) opens the Filesystem Tool view on the local Side and locates its canonical path. */
+  /** A file by absolute path (validated with `fs.outside`) opens the Tool view on the local Side and locates its canonical path. */
   async function openByPath(path: string) {
     const r = await ensureFile(path);
     if ("cancelled" in r) return;
     if ("error" in r) return app.ui.setToast(r.error);
     app.panels.fileDialog = undefined;
-    app.route.open("filesystem", toolUrl("filesystem", { side: LOCAL_SIDE, path: r.path }));
+    app.route.open({ side: LOCAL_SIDE, path: r.path });
   }
   const submitPath = () => {
     const v = pathDialog?.value.trim() ?? "";
@@ -43,7 +38,7 @@ export function createPaneTab(app: App): PaneTabSlice {
     void openByPath(v);
   };
   // `agent-deck open <path>` (GH-1112) opens the page at #open-file=<path> or #open-folder=<path>: handled once the list is known, the hash replaced first (no loop).
-  // A file now goes to the Filesystem Tool view (same tab); a folder keeps the project / new-session flow.
+  // A file now goes to the Tool view (same tab); a folder keeps the project / new-session flow.
   const handleOpenHash = () => {
     const o = openFromHash(location.hash);
     if (!o) return;
@@ -70,26 +65,16 @@ export function createPaneTab(app: App): PaneTabSlice {
     return () => window.removeEventListener("hashchange", on);
   });
 
-  /** Open a Tool view route in the same browser tab, with optional Side / path query. */
-  const openToolView = (tool: ToolView, query?: Record<string, string | undefined>) => {
-    app.route.open(tool, toolUrl(tool, query));
-  };
-  /** The whole-machine Filesystem Tool view (`/tools/filesystem?side=...`) of a Side. */
-  const openFilesystem = (side: string) => openToolView("filesystem", { side });
-  /** The HOME Terminal Tool view (`/tools/home-terminal?side=...`) of a Side. */
-  const openHomeTerminal = (side: string) => openToolView("home-terminal", { side });
-  /** The Databases Tool view (`/tools/databases`): independent of any Session. `projectCwd`: scroll to that Project's block. */
-  const openDatabases = (projectCwd?: string) => {
-    databasesTarget = projectCwd ? { cwd: projectCwd, seq: ++databasesTargetSeq } : undefined;
-    openToolView("databases");
-  };
+  /**
+   * The single Tools entry: open the unified Tool view at `/tools`. The optional `side` is the default Side the Tool
+   * view starts on (e.g. the shown Session's Side), not part of the entry concept; omitting it uses the route fallback.
+   */
+  const openTools = (side?: string) => app.route.open(side ? { side } : {});
+  /** Databases deep link (sidebar button / Project menu): open `/tools` and trigger the Databases region, locating `projectCwd` when given. */
+  const openDatabases = (projectCwd?: string) => app.route.open(projectCwd ? { region: "databases", project: projectCwd } : { region: "databases" });
   return {
-    get databasesTarget() {
-      return databasesTarget;
-    },
     openByPath,
-    openFilesystem,
-    openHomeTerminal,
+    openTools,
     openDatabases,
     get pathDialog() {
       return pathDialog;

@@ -10,11 +10,9 @@ export type MachineFsPanelProps = {
   active: boolean;
   /** Optional seam for isolated hosts/tests; the shell omits it and the page uses App's shared editor store. */
   editors?: EditorStore;
-  /** The configured Sides for the page's Side selector; the shell passes them, isolated tests may omit them. */
+  /** The configured Sides (Side names in tabs and the destination dialog); the shell passes them, isolated tests may omit them. */
   sides?: SideInfo[];
   sideLabel?: string;
-  /** Choosing another Side opens or focuses that Side's own page (ADR 0015, ticket 07). */
-  onSelectSide?: (side: string) => void;
   /** A file to locate and open in the in-page editor once the Side loads (`agent-deck open <file>`, path dialog). */
   openPath?: string;
 };

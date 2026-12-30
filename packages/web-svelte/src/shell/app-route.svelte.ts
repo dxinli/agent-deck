@@ -1,22 +1,28 @@
-// Route slice: the app chooses between the workspace and a whole-page Tool view by URL pathname (ADR-0041).
-// Tool view routes live outside workspace layout state; the same WebSocket / App instance stays mounted.
+// Route slice: the app chooses between the workspace and the unified whole-page Tool view at `/tools` by URL pathname (ADR-0042).
+// Legacy single-tool paths redirect in place (replaceState) and expose a one-shot region trigger on `trigger`; the same
+// trigger is reused for deep links (e.g. a project target query opens Databases). Tool view routes live outside workspace
+// layout state; the same WebSocket / App instance stays mounted.
 import { untrack } from "svelte";
 import { hashTab } from "@web/app-shell.ts";
 import {
   fallbackWorkspaceUrl,
   isLegacyDatabasesHash,
   isLegacyMachineHash,
+  legacyToolRedirect,
   loadLastWorkspaceUrl,
   parseToolQuery,
   routeFromPath,
   saveLastWorkspaceUrl,
+  TOOL_VIEW,
   toolHistoryState,
-  toolPath,
   toolSourceOf,
+  toolTrigger,
   toolUrl,
   unknownToolFallbackUrl,
   workspaceUrl,
+  type ToolOpen,
   type ToolQuery,
+  type ToolTrigger,
   type ToolView,
 } from "@web/tool-routes.ts";
 import { runFromHash } from "@web/tabs.ts";
@@ -24,24 +30,43 @@ import type { App, RouteSlice } from "./app-types.ts";
 import { pre } from "./app-pre.svelte.ts";
 
 export function createRoute(app: App): RouteSlice {
+  let triggerSeq = 0;
+  const nextTrigger = (region: Parameters<typeof toolTrigger>[0], query: ToolQuery) => toolTrigger(region, query, ++triggerSeq);
   /** Replace an unknown `/tools/*` path with the workspace fallback (stored last workspace URL or explicit Session hash). */
   const fallbackUnknownTool = () => history.replaceState(null, "", unknownToolFallbackUrl(location, loadLastWorkspaceUrl()));
-  // Normalize an unknown `/tools/*` path (or a legacy Databases hash) before rendering; the workspace URL is the fallback.
-  const initial = ((): { tool: ToolView | undefined; normalized: boolean } => {
+  let tool = $state.raw<ToolView | undefined>();
+  let query = $state.raw<ToolQuery>({});
+  let trigger = $state.raw<ToolTrigger | undefined>();
+  /** Apply a `/tools` route to the route slice (state only; no history write). */
+  const applyToolRoute = (nextQuery: ToolQuery, region?: Parameters<typeof toolTrigger>[0]) => {
+    tool = TOOL_VIEW;
+    query = nextQuery;
+    trigger = nextTrigger(region, nextQuery);
+  };
+  /** Redirect a legacy single-tool path to `/tools` in place (replaceState) and apply its region trigger. */
+  const applyLegacyTool = (redirect: NonNullable<ReturnType<typeof legacyToolRedirect>>) => {
+    history.replaceState(history.state ?? null, "", redirect.url);
+    applyToolRoute(redirect.query, redirect.region);
+  };
+  // Normalize an unknown `/tools/*` path, redirect a legacy single-tool path, or clean a legacy hash before rendering.
+  let normalized = false;
+  let startsInTool = false;
+  {
     const route = routeFromPath(location.pathname);
-    if (route.kind === "tool") return { tool: route.tool, normalized: false };
-    if (route.kind === "unknown-tool") {
+    if (route.kind === "tool") {
+      applyToolRoute(parseToolQuery(location.search));
+      startsInTool = true;
+    } else if (route.kind === "legacy-tool") {
+      applyLegacyTool(legacyToolRedirect(location.pathname, location.search)!);
+      startsInTool = true;
+    } else if (route.kind === "unknown-tool") {
       fallbackUnknownTool();
-      return { tool: undefined, normalized: true };
-    }
-    if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
+      normalized = true;
+    } else if (isLegacyDatabasesHash(location.hash) || isLegacyMachineHash(location.hash)) {
       history.replaceState(null, "", workspaceUrl({ pathname: location.pathname, search: location.search, hash: "" }));
-      return { tool: undefined, normalized: true };
+      normalized = true;
     }
-    return { tool: undefined, normalized: false };
-  })();
-  let tool = $state.raw<ToolView | undefined>(initial.tool);
-  let query = $state.raw<ToolQuery>(initial.tool ? parseToolQuery(location.search) : {});
+  }
   const queryOf = (path: string): ToolQuery => {
     const i = path.indexOf("?");
     return parseToolQuery(i < 0 ? "" : path.slice(i));
@@ -63,34 +88,47 @@ export function createRoute(app: App): RouteSlice {
     app.ws.store.dispatch({ type: "url", tab, run: runFromHash(location.hash) });
   }
 
-  if (!initial.tool) rememberWorkspace();
+  if (!startsInTool) rememberWorkspace();
   // A normalized unknown / legacy path may now point at a workspace Session: open it once all slices exist.
   pre(() => {
-    if (initial.normalized) untrack(syncWorkspace);
+    if (normalized) untrack(syncWorkspace);
   });
 
-  /** Opens a Tool view in the same browser tab, recording the workspace URL (including its Session hash) in history. */
-  function open(name: ToolView, path = toolPath(name)) {
-    if (tool === name && location.pathname + location.search === path) return;
-    if (!tool) {
-      const source = workspaceUrl(location);
-      saveLastWorkspaceUrl(source);
-      history.pushState(toolHistoryState(source), "", path);
-    } else {
-      const source = toolSourceOf(history.state);
-      history.pushState(source ? toolHistoryState(source) : null, "", path);
+  /** Opens the unified Tool view in the same browser tab, recording the workspace URL (including its Session hash) in history. */
+  function open(next: ToolOpen = {}) {
+    const { region, ...rest } = next;
+    const path = toolUrl(rest);
+    const nextQuery = queryOf(path);
+    const same = tool !== undefined && location.pathname + location.search === path;
+    const hasTrigger = region !== undefined || !!nextQuery.project;
+    if (same && !hasTrigger) return;
+    if (!same) {
+      if (!tool) {
+        const source = workspaceUrl(location);
+        saveLastWorkspaceUrl(source);
+        history.pushState(toolHistoryState(source), "", path);
+      } else {
+        const source = toolSourceOf(history.state);
+        history.pushState(source ? toolHistoryState(source) : null, "", path);
+      }
     }
-    tool = name;
-    query = queryOf(path);
+    tool = TOOL_VIEW;
+    query = nextQuery;
+    trigger = hasTrigger ? nextTrigger(region, nextQuery) : undefined;
     app.ui.drawer = false;
   }
 
   /** Replaces the current Tool view URL query (Side / path) without adding a history entry; Back still leaves the Tool view. */
-  function replaceQuery(name: ToolView, next?: Record<string, string | undefined>) {
-    if (tool !== name) return;
-    const path = toolUrl(name, next);
-    history.replaceState(history.state, "", path);
+  function replaceQuery(next: ToolQuery = {}) {
+    if (!tool) return;
+    const path = toolUrl(next);
+    history.replaceState(history.state ?? null, "", path);
     query = queryOf(path);
+  }
+
+  /** Consumes the current region trigger without touching browser history or the URL. */
+  function clearTrigger() {
+    trigger = undefined;
   }
 
   /**
@@ -107,6 +145,7 @@ export function createRoute(app: App): RouteSlice {
     history.replaceState(null, "", fallback);
     tool = undefined;
     query = {};
+    trigger = undefined;
     saveLastWorkspaceUrl(fallback);
     syncWorkspace();
   }
@@ -115,20 +154,25 @@ export function createRoute(app: App): RouteSlice {
     const onPop = () => {
       const route = routeFromPath(location.pathname);
       if (route.kind === "tool") {
-        tool = route.tool;
-        query = parseToolQuery(location.search);
+        applyToolRoute(parseToolQuery(location.search));
+        return;
+      }
+      if (route.kind === "legacy-tool") {
+        applyLegacyTool(legacyToolRedirect(location.pathname, location.search)!);
         return;
       }
       if (route.kind === "unknown-tool") {
         fallbackUnknownTool();
         tool = undefined;
         query = {};
+        trigger = undefined;
         rememberWorkspace();
         syncWorkspace();
         return;
       }
       tool = undefined;
       query = {};
+      trigger = undefined;
       rememberWorkspace();
     };
     const onHash = () => {
@@ -149,8 +193,12 @@ export function createRoute(app: App): RouteSlice {
     get query() {
       return query;
     },
+    get trigger() {
+      return trigger;
+    },
     open,
     replaceQuery,
+    clearTrigger,
     close,
     rememberWorkspace,
   };

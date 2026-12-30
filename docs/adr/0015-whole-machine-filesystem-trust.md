@@ -3,7 +3,7 @@
 - 状态：accepted（2026-12-23 盘问确认）；目录界面导航已由 [ADR-0033](0033-filesystem-parent-column.md) 修订（左侧上一级目录列表、右侧当前目录列表，面包屑承载层级，不再使用递归目录树）
 - 日期：2026-12-23
 - 关联：细化 [DESIGN.md](../architecture/overview.md) 的 UI 与安全边界；[CONTEXT.md](../../CONTEXT.md)；沿用 GH-1112 的独立文件 tab 只读规则
-- 修订：[ADR-0041](0041-session-only-main-area.md) 把 Filesystem 与 HOME Terminal 改为整页 **Tool view**（`/tools/filesystem`、`/tools/home-terminal`），不再作为主区 standalone 标签；独立文件 tab、`Open in tab` 与 pane 分屏移除。第 5、12、14、15、18 条中关于 standalone 标签、独立文件 tab 与 split 配对的承载方式以 ADR-0041 为准：机器文件在 Filesystem Tool view 的页内编辑器打开（roots 外仍只读），Split 只含两个 Session，编辑状态仍按 Side + 规范化路径共享
+- 修订：[ADR-0041](0041-session-only-main-area.md) 把 Filesystem 与 HOME Terminal 改为整页 **Tool view**（`/tools/filesystem`、`/tools/home-terminal`），不再作为主区 standalone 标签；独立文件 tab、`Open in tab` 与 pane 分屏移除。第 5、12、14、15、18 条中关于 standalone 标签、独立文件 tab 与 split 配对的承载方式以 ADR-0041 为准：机器文件在 Filesystem Tool view 的页内编辑器打开（roots 外仍只读），Split 只含两个 Session，编辑状态仍按 Side + 规范化路径共享；[ADR-0042](0042-unified-tool-view.md) 再把 Filesystem 与 HOME Terminal 合并进统一 **Tool view**（`/tools`）：Filesystem 是主区域，HOME Terminal 是底部 dock，Side 由页面级选择器切换
 
 ## 背景
 

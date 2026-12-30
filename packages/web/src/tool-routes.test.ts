@@ -2,18 +2,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LAST_WORKSPACE_KEY,
+  TOOL_PATH,
   fallbackWorkspaceUrl,
   isLegacyDatabasesHash,
   isLegacyMachineHash,
   isToolPath,
   isWorkspaceUrl,
+  legacyRegionFromPath,
+  legacyToolRedirect,
   loadLastWorkspaceUrl,
   parseToolQuery,
   routeFromPath,
   saveLastWorkspaceUrl,
-  toolFromPath,
   toolHistoryState,
   toolSourceOf,
+  toolTrigger,
   toolUrl,
   unknownToolFallbackUrl,
   workspaceUrl,
@@ -33,48 +36,74 @@ const store = () => {
 };
 
 describe("Tool view pathname routes", () => {
-  it("maps the three Tool view paths and their trailing slash; everything else is workspace", () => {
-    for (const [tool, path] of [
-      ["filesystem", "/tools/filesystem"],
-      ["home-terminal", "/tools/home-terminal"],
-      ["databases", "/tools/databases"],
-    ] as const) {
-      expect(toolFromPath(path), path).toBe(tool);
-      expect(toolFromPath(`${path}/`), `${path}/`).toBe(tool);
-      expect(routeFromPath(path)).toEqual({ kind: "tool", tool });
-      // A full Tool view URL with query/hash also resolves to its route.
-      expect(toolFromPath(`${path}?side=local&path=%2Fx#a`), tool).toBe(tool);
-      expect(routeFromPath(`${path}/?side=local`), tool).toEqual({ kind: "tool", tool });
-      expect(isToolPath(`${path}?side=local`), tool).toBe(true);
+  it("maps the canonical /tools path, its trailing slash and query/hash, and everything else to workspace", () => {
+    expect(TOOL_PATH).toBe("/tools");
+    for (const path of ["/tools", "/tools/", "/tools?side=local&path=%2Fx", "/tools/#a"]) {
+      expect(routeFromPath(path), path).toEqual({ kind: "tool" });
+      expect(isToolPath(path), path).toBe(true);
+      expect(legacyRegionFromPath(path), path).toBeUndefined();
     }
     for (const path of ["/", "/index.html", "/visualize", "/addon", "/artifact"]) {
       expect(routeFromPath(path), path).toEqual({ kind: "workspace" });
-      expect(toolFromPath(path), path).toBeUndefined();
       expect(isToolPath(path), path).toBe(false);
     }
   });
 
-  it("unknown /tools/* paths are their own route so the app falls back to workspace", () => {
-    for (const path of ["/tools", "/tools/", "/tools/unknown", "/tools/databases/extra", "/tools/Databases"]) {
+  it("maps the old single-tool paths to legacy redirects with their region", () => {
+    for (const [path, region] of [
+      ["/tools/filesystem", "filesystem"],
+      ["/tools/home-terminal", "terminal"],
+      ["/tools/databases", "databases"],
+      ["/tools/home-terminal/", "terminal"],
+    ] as const) {
+      expect(legacyRegionFromPath(path), path).toBe(region);
+      expect(routeFromPath(path), path).toEqual({ kind: "legacy-tool", region });
       expect(isToolPath(path), path).toBe(true);
-      expect(toolFromPath(path), path).toBeUndefined();
+    }
+    const fs = legacyToolRedirect("/tools/filesystem", "?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa.ts");
+    expect(fs).toEqual({ region: "filesystem", url: "/tools?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa.ts", query: { side: "wsl:Ubuntu", path: "/home/u/a.ts" } });
+    const term = legacyToolRedirect("/tools/home-terminal", "?side=local");
+    expect(term).toEqual({ region: "terminal", url: "/tools?side=local", query: { side: "local" } });
+    const dbs = legacyToolRedirect("/tools/databases", "?project=%2Fp%2Fshop");
+    expect(dbs).toEqual({ region: "databases", url: "/tools?project=%2Fp%2Fshop", query: { project: "/p/shop" } });
+    expect(legacyToolRedirect("/tools", "?side=local")).toBeUndefined();
+    expect(legacyToolRedirect("/tools/unknown", "?side=local")).toBeUndefined();
+  });
+
+  it("unknown /tools/* paths are their own route so the app falls back to workspace", () => {
+    for (const path of ["/tools/unknown", "/tools/databases/extra", "/tools/Databases", "/tools/filesystem/extra"]) {
+      expect(isToolPath(path), path).toBe(true);
+      expect(legacyRegionFromPath(path), path).toBeUndefined();
       expect(routeFromPath(path), path).toEqual({ kind: "unknown-tool" });
     }
   });
 
-  it("builds Tool view URLs with optional query params for later pages", () => {
-    expect(toolUrl("databases")).toBe("/tools/databases");
-    expect(toolUrl("filesystem", { side: "wsl:Ubuntu", path: "/home/u/a.ts" })).toBe("/tools/filesystem?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa.ts");
-    expect(toolUrl("filesystem", { side: undefined, path: "" })).toBe("/tools/filesystem");
+  it("builds canonical /tools URLs with optional query params", () => {
+    expect(toolUrl()).toBe("/tools");
+    expect(toolUrl({})).toBe("/tools");
+    expect(toolUrl({ side: "wsl:Ubuntu", path: "/home/u/a.ts" })).toBe("/tools?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa.ts");
+    expect(toolUrl({ project: "/p/shop" })).toBe("/tools?project=%2Fp%2Fshop");
+    expect(toolUrl({ side: undefined, path: "", project: undefined })).toBe("/tools");
   });
 
-  it("parses the Side and path query parameters of a Tool view URL, ignoring empty or unknown keys", () => {
+  it("parses the Side, path and project query parameters, ignoring empty or unknown keys", () => {
     expect(parseToolQuery("")).toEqual({});
     expect(parseToolQuery("?side=wsl%3AUbuntu&path=%2Fhome%2Fu%2Fa%20b.ts")).toEqual({ side: "wsl:Ubuntu", path: "/home/u/a b.ts" });
     expect(parseToolQuery("?path=%2Fx%2Fa.ts&side=local")).toEqual({ side: "local", path: "/x/a.ts" });
-    expect(parseToolQuery("?side=&path=&x=1")).toEqual({});
-    const url = toolUrl("filesystem", { side: "local", path: "/home/u/a b.ts" });
-    expect(parseToolQuery(url.slice(url.indexOf("?")))).toEqual({ side: "local", path: "/home/u/a b.ts" });
+    expect(parseToolQuery("?project=%2Fp%2Fshop")).toEqual({ project: "/p/shop" });
+    expect(parseToolQuery("?projectCwd=%2Fp%2Fshop")).toEqual({});
+    expect(parseToolQuery("?side=%20&path=&project=%20&x=1")).toEqual({});
+    const url = toolUrl({ side: "local", path: "/home/u/a b.ts", project: "/p/shop" });
+    expect(parseToolQuery(url.slice(url.indexOf("?")))).toEqual({ side: "local", path: "/home/u/a b.ts", project: "/p/shop" });
+  });
+
+  it("derives a one-shot region trigger with the project target for legacy paths and project deep links", () => {
+    expect(toolTrigger("terminal", { side: "local" }, 1)).toEqual({ region: "terminal", seq: 1 });
+    expect(toolTrigger("databases", { project: "/p/shop" }, 2)).toEqual({ region: "databases", project: "/p/shop", seq: 2 });
+    expect(toolTrigger(undefined, { project: "/p/shop" }, 3)).toEqual({ region: "databases", project: "/p/shop", seq: 3 });
+    expect(toolTrigger("filesystem", { path: "/x/a.ts" }, 4)).toEqual({ region: "filesystem", seq: 4 });
+    expect(toolTrigger(undefined, { side: "local" }, 5)).toBeUndefined();
+    expect(toolTrigger(undefined, {}, 6)).toBeUndefined();
   });
 });
 
@@ -88,6 +117,7 @@ describe("Tool view history source", () => {
     expect(toolSourceOf("x")).toBeUndefined();
     expect(toolSourceOf({ agentDeckToolSource: 3 })).toBeUndefined();
     // A Tool view path is never a workspace source.
+    expect(toolSourceOf(toolHistoryState("/tools"))).toBeUndefined();
     expect(toolSourceOf(toolHistoryState("/tools/databases"))).toBeUndefined();
     expect(toolSourceOf(toolHistoryState("https://example.com/#a"))).toBeUndefined();
   });
@@ -96,10 +126,10 @@ describe("Tool view history source", () => {
     expect(fallbackWorkspaceUrl(undefined)).toBe("/");
     expect(fallbackWorkspaceUrl("/#session")).toBe("/#session");
     expect(fallbackWorkspaceUrl("/")).toBe("/");
-    for (const bad of ["", "https://example.com/", "/tools/databases", "/tools/nope", "//evil"]) expect(fallbackWorkspaceUrl(bad), bad).toBe("/");
+    for (const bad of ["", "https://example.com/", "/tools", "/tools/databases", "/tools/nope", "//evil"]) expect(fallbackWorkspaceUrl(bad), bad).toBe("/");
     expect(isWorkspaceUrl("/#a")).toBe(true);
-    expect(isWorkspaceUrl("/tools/databases")).toBe(false);
     expect(isWorkspaceUrl("/tools")).toBe(false);
+    expect(isWorkspaceUrl("/tools/databases")).toBe(false);
     expect(isWorkspaceUrl("relative")).toBe(false);
     expect(workspaceUrl({ pathname: "/", search: "?a=1", hash: "#s" })).toBe("/?a=1#s");
   });
@@ -117,7 +147,7 @@ describe("Tool view history source", () => {
     saveLastWorkspaceUrl("/#11111111-2222-3333-4444-555555555555");
     expect(map.get(LAST_WORKSPACE_KEY)).toBe("/#11111111-2222-3333-4444-555555555555");
     expect(loadLastWorkspaceUrl()).toBe("/#11111111-2222-3333-4444-555555555555");
-    saveLastWorkspaceUrl("/tools/databases");
+    saveLastWorkspaceUrl("/tools");
     expect(map.get(LAST_WORKSPACE_KEY)).toBe("/#11111111-2222-3333-4444-555555555555");
     map.set(LAST_WORKSPACE_KEY, "/tools/filesystem");
     expect(loadLastWorkspaceUrl()).toBeUndefined();

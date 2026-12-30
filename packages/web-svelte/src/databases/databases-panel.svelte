@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Databases Tool view page (ADR-0036, ADR-0041): one whole-page view per browser at `/tools/databases`. Machine and
-  // Projects sections are fixed; opening/activating the page or pressing Refresh runs one bounded scan. No background watcher.
+  // Databases region of the unified Tool view (ADR-0036, ADR-0042). Machine and
+  // Projects sections are fixed; activating the region or pressing Refresh runs one bounded scan. No background watcher.
   import DatabaseIcon from "@lucide/svelte/icons/database";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import { untrack } from "svelte";

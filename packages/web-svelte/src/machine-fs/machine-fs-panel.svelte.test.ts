@@ -770,26 +770,18 @@ it("8b. Roots shrink on reactivation fails closed: the retained Remote path is k
   expect(q("machine-fs-denied")).not.toBeNull();
 });
 
-it("9. Side selector: choosing another Side calls onSelectSide(id) and leaves this page's Side unchanged", async () => {
+it("9. renders no per-region Side selector or static Side label; the page header owns Side selection", async () => {
   const info = machineInfo({ side: "local", home: "/home/tester", roots: ["/home/tester"] });
   const sides: SideInfo[] = [
     { id: "local", label: "Local", state: "ready" },
     { id: "ssh:box", label: "SSH box", state: "ready" },
   ];
   const { client, calls } = machineFake(serve(() => info, { "/": [dirEntry("/home")], "/home/tester": [] }));
-  const onSelectSide = vi.fn();
-  view = render(MachineFsPanel, { side: "local", client, active: true, sides, onSelectSide });
+  view = render(MachineFsPanel, { side: "local", client, active: true, sides, sideLabel: "Local" });
   await settle();
 
-  const select = q<HTMLSelectElement>("machine-fs-side-select")!;
-  expect(select).not.toBeNull();
-  select.value = "ssh:box";
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-  await settle();
-
-  expect(onSelectSide).toHaveBeenCalledTimes(1);
-  expect(onSelectSide).toHaveBeenCalledWith("ssh:box");
-  // The page keeps its own identity: no request switched to the other Side and the DOM still says local.
+  expect(q("machine-fs-side-select")).toBeNull();
+  expect(q("machine-fs-side")).toBeNull();
   expect(q("machine-fs")!.getAttribute("data-side")).toBe("local");
   expect(calls.every((m) => m.side === "local")).toBe(true);
 });
