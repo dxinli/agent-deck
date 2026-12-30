@@ -119,7 +119,8 @@ RabbitMQ 的 `vhost` 映射到 `database`，未发现自定义 vhost 时为 `/`�
 
 ## 面板行为
 
-- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。Project 菜单提供跳到该 Project 区块的入口（自动展开面板、扫描并滚到区块）。
+- 工作台另有 **Project Databases** Pane（Bottom panel，见 ADR-0043）：只显示当前 Project 的 Project 类 Data source，与这里 Tool view 的 Databases 面板无关；Tool view 面板保持原样。
+- Databases 是统一 **Tool view**（`/tools`）的右侧面板（旧 `/tools/databases` 重定向到 `/tools` 并展开该面板），固定分 **Machine** 和 **Projects** 两区；不涉及页面级 Side 选择器，只做 Hub 本机；面板默认收起，打开 Tool view 时工作台卸载，返回后恢复。项目菜单的 Databases 跳转与 `databases.open` 命令改为打开工作台的 **Project Databases** Pane，不再跳 `/tools`（ADR-0043）。
 - 面板正文顶部有 Refresh；首次展开面板时扫描一次，之后靠 Refresh 重新扫描，不做后台常驻监视。
 - 页面顶部明确显示当前浏览器上下文（Host-local / Remote / 移动端）及其扫描范围；Project 区只显示当前浏览器 roots 覆盖的 Project。
 - Machine 区按 Docker 容器 / 宿主服务分组；Projects 区按 Project → compose 文件路径 → service 分组。

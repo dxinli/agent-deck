@@ -220,23 +220,27 @@ _Avoid_: top tab, project tab
 当前激活 **Session tab** 的 Session。**Side panel**、**Bottom panel** 和 **Pane sheet** 里的 pane 跟着它；**Tool view** 激活时工作台卸载，没有 current session。
 
 **Side panel**:
-固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（Changes、Files、Git graph、Spec、Tickets、Artifacts、addon pane），不能与 bottom panel / **Main area** 互移。
+固定在右侧的 pane 区，默认收起。只显示固定归属的 **Pane**（**Files tab**、**Git pane**、**Work pane**、addon pane），不能与 bottom panel / **Main area** 互移。头部左侧是 Pane 标签行，右侧只有 `Terminal` 与 `Database` 两个图标开关；没有统一刷新按钮，每个 Pane 自带刷新。
 _Avoid_: dock, right sidebar
 
 **Bottom panel**:
-固定在底部的 pane 区，默认收起；只显示 **Shell Terminal** **Pane**。
+固定在底部的 pane 区，默认收起；放 **Shell Terminal** 与 **Project Databases** 两个 **Pane**，一次显示一个，由 **Side panel** 头部的 `Terminal` / `Database` 图标打开、切换与收起（按下态表示当前显示的 Pane）。
 _Avoid_: dock, terminal dock
 
+**Project Databases**:
+工作台 **Bottom panel** 里的 **Pane**，只显示当前 **Project** 的 Project 类 **Data source**（不列 Machine，也不混入其它 Project）；跟随 Session / Project 切换，首次打开扫描，之后靠自己的 Refresh。与 **Tool view** 里的 Databases 区域无关。
+_Avoid_: sidebar databases, databases tab
+
 **Pane sheet**:
-宽屏以下（`lg` 以下）从会话头部打开的整屏面板层，顶部是 pane 标签行；它展示与 side panel / bottom panel 相同的 **Pane**（含 Shell Terminal 和 addon pane），不把 **Main area** 换成 pane。
+宽屏以下（`lg` 以下）从会话头部打开的整屏面板层，顶部是 pane 标签行；它展示与 side panel / bottom panel 相同的 **Pane**（含 Shell Terminal、Project Databases 和 addon pane），不把 **Main area** 换成 pane。
 _Avoid_: narrow pane tabs, mobile pane switcher
 
 **Tools**:
-工作台里打开 **Tool view** 的唯一入口：标题栏一个图标、手机抽屉一个图标、命令面板一条 “Open tools” 命令（左侧栏的 Databases 按钮暂保留）。入口始终可点。
+工作台里打开 **Tool view** 的唯一入口：标题栏一个图标、手机抽屉一个图标、命令面板一条 “Open tools” 命令。入口始终可点。
 _Avoid_: tools tab, tool launcher
 
 **Tool view**:
-整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
+整页显示的统一工具页面（`/tools`），从 **Tools** 入口打开；内部同时包含三块区域：Filesystem（主区域，始终显示）、**HOME Terminal**（底部 dock）、Databases（右侧面板）。它不是 tab、不是 **Pane**、也不在 **Main area**；打开时工作台卸载（会话继续在 tmux / Daemon 里跑），返回恢复。Filesystem 与 HOME Terminal 共用一个页面级 **Side** 选择器；Databases 只针对 Hub 本机，与工作台的 **Project Databases** 无关。HOME Terminal dock 与 Databases 面板默认收起、按浏览器记住开合与尺寸；Databases 首次展开时扫描；窄屏（`lg` 以下）由页头开关以整屏面板打开。旧 `/tools/filesystem`、`/tools/home-terminal`、`/tools/databases` 重定向到 `/tools` 并触发对应区域。
 _Avoid_: Filesystem tab, HOME Terminal tab, Databases tab, standalone pane, global page, Tools page
 
 **HOME Terminal**:
@@ -246,14 +250,14 @@ Side 的 HOME 下的 shell 终端，显示在 **Tool view** 的底部 dock（界
 Transcript 模式右侧的纵向导航条：每个 Turn 的起点（用户提问）一个刻度，悬停/聚焦显示该 Turn 的提问与回答摘要，点击跳到该 Turn；`md` 以下改为 Transcript 右下角按钮打开底部抽屉列表（每行显示提问与回答摘要，点按跳转）。
 
 **Pane**:
-side panel 或 bottom panel 里的一个面板（Files、Changes、Git graph、Shell Terminal、Spec、Tickets、Artifacts、addon pane 等）；宽屏以下在 **Pane sheet** 里显示。每个 pane 有固定归属，不能移到其他区域。
+side panel 或 bottom panel 里的一个面板（Files tab、Git pane、Work pane、Shell Terminal、Project Databases、addon pane 等）；宽屏以下在 **Pane sheet** 里显示。每个 pane 有固定归属，不能移到其他区域。
 _Avoid_: dock pane
 
 **Owner session**:
 某个 pane 所属的会话（或 Project 目录）。
 
 **Pane identity**:
-"已经开着"按什么比较：Files、Git graph、Shell Terminal、Spec、Tickets、Artifacts 按 owner 的目录，addon pane 按 owner session 和视图。
+"已经开着"按什么比较：Files、Git、Work、Shell Terminal、Project Databases 按 owner 的目录，addon pane 按 owner session 和视图。
 
 **Workspace layout**:
 一个浏览器窗口的 **Session tab**、顺序、**Split view**、关闭栈和激活 tab，以及它们之间的规则；顺序可手动拖拽。
@@ -264,9 +268,17 @@ _Avoid_: dock pane
 **Files tab**:
 side panel 里的 pane，带文件树和编辑器标签，根是 owner 的目录；文件不再作为 **Main area** 的独立标签打开。
 
-**Changes tab**:
-side panel 里以 diff 形式查看文件改动的 pane：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式。
+**Git pane**:
+**Side panel** 里的 **Pane**（标签 `git`），合并 **Current changes** 与提交历史：顶部共享仓库、分支 / 同步与筛选工具栏；历史列顶部固定 Current changes，下面是提交列表；详情区统一用文件列表 + diff 布局（提交条目只读，Current changes 可提交与 Rollback）；每次打开默认落在 Current changes；`Maximize2` 打开全尺寸弹窗。
+_Avoid_: Changes pane, Changes tab, Graph pane, Git graph pane
+
+**Current changes**:
+**Git pane** 里当前未提交改动的视图（默认选中）：Uncommitted（工作区对 HEAD）或 Branch（工作区对某个分支）两种模式；保留提交框、勾选、Rollback、冲突条与 Resolve。
 _Avoid_: review panel
+
+**Work pane**:
+**Side panel** 里的 **Pane**（标签 `work`），合并 **Spec**、**Ticket** 与 **Artifact**：默认 `Specs & Tickets` 视图按 Spec→Ticket 父子分组（本地 `.scratch` 按 feature slug；GitHub 只认 sub-issue、`Part of #N`、wayfinder map 等明确关系，未关联单独分组），默认只显示 open，`Open | Closed | All` 可切换；Ticket 行只留 id、标题、状态徽标与 blocker 标记，点击打开详情弹窗；页头的「关系图」按钮打开全尺寸弹窗，画父子连线与 Ticket blocker 依赖；`Artifacts` 是第二个视图，不提供单独命令。
+_Avoid_: Spec pane, Tickets pane, Artifacts pane, Artifacts tab
 
 **Editor state**:
 编辑器里的打开文件、光标/滚动位置与草稿状态。
