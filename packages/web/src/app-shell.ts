@@ -13,6 +13,10 @@ export const SIDE_PANEL_OPEN_KEY = "agent-deck.sidePanelOpen";
 export const PANEL_HIDDEN_KEY = "agent-deck.sidePanelHidden";
 export const FILE_TREE_HIDDEN_KEY = "agent-deck.fileTreeHidden";
 export const TERMINAL_HEIGHT_KEY = "agent-deck.terminalHeight";
+/** Unified Tool view Terminal dock show/hide choice ("1" = open; absent = collapsed by default). Separate from the workbench bottom panel. */
+export const TOOL_TERMINAL_OPEN_KEY = "agent-deck.toolTerminalOpen";
+/** Unified Tool view Terminal dock height in pixels, remembered per browser, separate from the workbench bottom panel. */
+export const TOOL_TERMINAL_HEIGHT_KEY = "agent-deck.toolTerminalHeight";
 export const SIDEBAR_WIDTH_KEY = "agent-deck.sidebarWidth";
 
 /** The active tab lives in the URL hash, so a reload reopens it. */
