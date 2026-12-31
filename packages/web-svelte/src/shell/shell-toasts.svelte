@@ -43,7 +43,7 @@
   now={app.alerts.cardsNow}
   focusTick={app.alerts.cardFocus}
   hidden={covered}
-  onOpenSession={(card) => (app.ws.openFrom(card.sessionId), app.ws.bumpScroll(card.sessionId))}
+  onOpenSession={(card) => (app.ws.openFrom(card.sessionId, card.side ? { side: card.side } : undefined), app.ws.bumpScroll(card.sessionId))}
   onDismiss={(sessionId) => app.alerts.dismissCard(sessionId)}
   onOpenAll={() => app.ws.open(app.ws.activeId)}
   restoreFocus={() => app.ws.focusShownPrompt()}

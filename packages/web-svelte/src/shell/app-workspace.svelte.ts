@@ -14,10 +14,28 @@ import { t } from "@/lib/runes/i18n.svelte";
 import type { App, WsSlice } from "./app-types.ts";
 import { watch } from "./runes.svelte.ts";
 
+/** A notification new-window URL may carry the owning Side (?side=...): apply it before the workspace loads and clean the URL. */
+function takeInitialSideHint(): string | undefined {
+  if (location.pathname.startsWith("/tools")) return undefined;
+  try {
+    const url = new URL(location.href);
+    const side = url.searchParams.get("side") || undefined;
+    if (side) {
+      url.searchParams.delete("side");
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    return side;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createWs(app: App): WsSlice {
   const lgRune = minWidth(() => 1024);
+  const initialSide = takeInitialSideHint();
   // Per-tab side / title snapshots persisted in this browser (ADR-0046): offline or inactive-node tabs keep their identity.
-  let snapshots = $state.raw<TabSnapshotMap>(loadTabSnapshots());
+  const loadedSnapshots = loadTabSnapshots();
+  let snapshots = $state.raw<TabSnapshotMap>(loadedSnapshots);
   function setSnapshots(next: TabSnapshotMap) {
     if (next === snapshots) return;
     snapshots = next;
@@ -44,6 +62,11 @@ export function createWs(app: App): WsSlice {
     },
     loadWorkspace(location.hash, lgRune.current),
   );
+  // The initial deep link's Side hint is recorded before the first list loads, so a recovered/offline tab keeps its identity.
+  if (initialSide) {
+    const first = store.get().active;
+    if (first && first !== NEW_TAB) setSnapshots(patchTabSnapshots(loadedSnapshots, first, { side: initialSide }));
+  }
   let lay = $state.raw(store.get());
   const off = store.onChange(() => (lay = store.get()));
   $effect(() => off);
@@ -86,17 +109,28 @@ export function createWs(app: App): WsSlice {
   const hosted = $derived(shown);
   /** The active Session tab's owning side (its tab snapshot/list ownership), independent of the sidebar selector. */
   const activeSessionSide = $derived(currentId && currentId !== NEW_TAB ? tabSide(currentId) : undefined);
-  /** An active Session tab whose owning Side is offline / blocked / removed and whose row is not loaded: keep the tab with a placeholder. */
-  const offlineTab = $derived.by(() => {
-    const id = currentId;
+  /** A Session tab whose owning Side is offline / blocked / removed keeps its overlay instead of a stale (fake operable) session. */
+  const offlineOf = (id: string): { id: string; side: string; title?: string } | undefined => {
     if (!id || id === NEW_TAB) return undefined;
-    if (sessionOf(id)) return undefined;
     const side = knownTabSide(id) ?? LOCAL_SIDE;
     if (side === LOCAL_SIDE) return undefined;
     if (usableSides(app.conn.sides).some((s) => s.id === side)) return undefined;
+    // Before side.list answers a cached row is not declared offline yet (the previous Side may simply be reconnecting).
+    if (!app.conn.sidesLoaded) return undefined;
     const snap = snapshots[id];
-    return { id, side, ...(snap?.title ? { title: snap.title } : {}) };
+    const row = sessionOf(id) as (SessionInfo & { title?: string }) | undefined;
+    const title = snap?.title ?? row?.title;
+    return { id, side, ...(title ? { title } : {}) };
+  };
+  const offlineTabs = $derived.by(() => {
+    const out: Record<string, { id: string; side: string; title?: string }> = {};
+    for (const id of lay.tabs) {
+      const off = offlineOf(id);
+      if (off) out[id] = off;
+    }
+    return out;
   });
+  const offlineTab = $derived(currentId ? offlineTabs[currentId] : undefined);
   const mainShown = $derived(!!shown || !!offlineTab);
 
   const cwdOfOwner = (o: string) => sessionOf(o)?.cwd;
@@ -260,13 +294,14 @@ export function createWs(app: App): WsSlice {
     () => [lay.tabs, lay.closed, app.conn.list, app.conn.titles, app.conn.sessionSides, app.conn.sidebarSide, app.conn.infos],
     () => syncSnapshots(),
   );
-  // Inactive-node / restored tabs on ready nodes pull their node's list once so they render without switching the sidebar.
+  // Inactive-node / restored tabs on ready nodes pull their node's list when needed (cached until the node changes), so they
+  // render without switching the sidebar; a Side that returned re-fetches its rows and titles.
   watch(
-    () => [lay.tabs, snapshots, app.conn.connected, app.conn.sidesLoaded, app.conn.listShown, app.conn.list, app.conn.sides, app.conn.infos, app.conn.sessionSides],
+    () => [lay.tabs, snapshots, app.conn.connected, app.conn.sidesLoaded, app.conn.sidesRefresh, app.conn.listShown, app.conn.list, app.conn.sides, app.conn.infos, app.conn.sessionSides],
     () => {
       if (!app.conn.connected || !app.conn.sidesLoaded || !app.conn.listShown) return;
       for (const id of lay.tabs) {
-        if (id === NEW_TAB || sessionOf(id)) continue;
+        if (id === NEW_TAB) continue;
         const side = knownTabSide(id);
         if (!side) continue;
         if (side === LOCAL_SIDE || usableSides(app.conn.sides).some((s) => s.id === side)) void app.conn.hydrateSide(side);
@@ -368,6 +403,9 @@ export function createWs(app: App): WsSlice {
     },
     get offlineTab() {
       return offlineTab;
+    },
+    get offlineTabs() {
+      return offlineTabs;
     },
     get tabSnapshots() {
       return snapshots;

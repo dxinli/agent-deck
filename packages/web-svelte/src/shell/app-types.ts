@@ -30,6 +30,7 @@ import type { CloneProgress, ProjectMode } from "@/git/open-project.types.ts";
 import type { ToolOpen, ToolQuery, ToolTrigger, ToolView } from "@web/tool-routes.ts";
 import type { Readable } from "@web/open-path.ts";
 import type { TabSnapshot } from "@web/tabs.ts";
+import type { DirectoryPickerOption } from "@web/resume-directory.ts";
 
 export type Client = ReturnType<typeof connect>;
 export type WorkspaceStore = ReturnType<typeof createWorkspaceLayout>;
@@ -66,6 +67,8 @@ export interface ConnSlice {
   readonly sides: SideInfo[] | undefined;
   /** True once `side.list` answered (or an older daemon had no such message). */
   readonly sidesLoaded: boolean;
+  /** Bumped after every `side.list` refresh, so open tabs on other nodes hydrate again when a Side returns. */
+  readonly sidesRefresh: number;
   /** The node the sidebar shows (ADR-0046): this Hub (`local`) or a ready Configured Side; remembered per browser. */
   readonly sidebarSide: string;
   setSidebarSide(id: string): void;
@@ -74,8 +77,10 @@ export interface ConnSlice {
   rememberSessionSide(id: string, side: string): void;
   /** Resolves the owning side of a session, asking ready Configured Sides' `session.list` when it is not known yet; caches rows. */
   resolveSessionSide(id: string): Promise<string | undefined>;
-  /** Pulls one node's list once when an open tab on another node needs its session rows. */
+  /** Pulls one node's list once when an open tab on another node needs its session rows (re-fetched when a Side returns or the list changed). */
   hydrateSide(side: string): Promise<void>;
+  /** The last list data of one node (projects / worktrees / rows) cached for inactive-node tabs and the resume directory picker. */
+  sideData(side: string): { projects: string[]; recentProjects: RecentProject[]; worktrees: Record<string, Worktree[]>; sessions: SessionListItem[] } | undefined;
   /** Switches the sidebar selector to `side` when it is this Hub or a ready Configured Side; false leaves it unchanged. */
   selectSideIfAvailable(side: string): boolean;
   readonly cwdSides: Record<string, string>; readonly origins: Record<string, string>; readonly worktrees: Record<string, Worktree[]>;
@@ -120,8 +125,10 @@ export interface WsSlice {
   readonly hosted: SessionInfo | undefined; readonly loadingMain: boolean; readonly mainShown: boolean;
   /** The active Session tab's owning side; undefined for the new-session tab / empty workspace. */
   readonly activeSessionSide: string | undefined;
-  /** An active Session tab whose owning Side is offline/removed and whose row is not loaded: the tab stays with a placeholder (ADR-0046). */
+  /** An active Session tab whose owning Side is offline/removed: the tab stays with an offline overlay (ADR-0046). */
   readonly offlineTab: { id: string; side: string; title?: string } | undefined;
+  /** Offline / unavailable-Side tabs by tab id (including inactive splits): each keeps its overlay instead of a stale session pane. */
+  readonly offlineTabs: Readonly<Record<string, { id: string; side: string; title?: string }>>;
   readonly tabSnapshots: Readonly<Record<string, TabSnapshot>>;
   /** The owning side recorded for a tab (snapshot or learned session side), undefined when unknown. */
   tabSnapshotSide(id: string): string | undefined;
@@ -192,7 +199,7 @@ export interface ActionsSlice {
   cleanup: CleanupScope | undefined; cleanupRequest<T>(m: Request): Promise<T>; labeling: string | undefined;
   projectSettings: { open: boolean; cwd: string; side?: string } | undefined;
   /** The resume directory picker for a Missing-cwd Session (shared with External conversations). */
-  resumeDir: { sessionId: string; initial?: string } | undefined;
+  resumeDir: { sessionId: string; initial?: string; options?: readonly DirectoryPickerOption[] } | undefined;
   askResumeDir(sessionId: string): void; confirmResumeDir(cwd: string): Promise<void>; cancelResumeDir(): void;
   readonly last: { readonly removing: string | undefined; readonly removingAll: string[] | undefined; readonly removingWt: import("@web/app-shell.ts").RemovingWt | undefined };
   confirmRemoveProject(): void; takeRemovedRow(): { next?: string } | undefined;

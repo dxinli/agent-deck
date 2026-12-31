@@ -10,17 +10,18 @@ self.addEventListener("push", (e) => {
   e.waitUntil(self.registration.showNotification(p.title, { body: p.body, tag: p.tag ?? p.sessionId, data: p, icon: "/icon-192.png", badge: "/badge-96.png", silent: !!p.silent, renotify: false }));
 });
 
-// Opens the session in an open tab (the app listens for "open"), else in a new window.
+// Opens the session in an open tab (the app listens for "open"), else in a new window. The payload carries the source
+// `side` (ADR-0046): the app switches the sidebar to that Side and keeps an offline Side's tab identity.
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const { sessionId } = e.notification.data;
+  const { sessionId, side } = e.notification.data ?? {};
   e.waitUntil(
     (async () => {
       const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const tab = tabs.find((c) => new URL(c.url).hash === `#${sessionId}`) ?? tabs[0];
-      if (!tab) return self.clients.openWindow(`/#${sessionId}`);
+      if (!tab) return self.clients.openWindow(side ? `/?side=${encodeURIComponent(side)}#${sessionId}` : `/#${sessionId}`);
       // Message first: focus() throws without the click's user activation.
-      tab.postMessage({ type: "open", sessionId });
+      tab.postMessage({ type: "open", sessionId, ...(side ? { side } : {}) });
       await tab.focus();
     })(),
   );

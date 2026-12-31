@@ -1430,8 +1430,48 @@ export function createDaemon(opts: {
         return fail("open_failed", (err as Error).message);
       }
     };
+    /** The Side's `/media/<nonce>/<name>` URL of `tui.image` / `tui.transcriptMedia`, before the Hub re-signs it. */
+    const sideMediaUrl = (url: unknown): { nonce: string; name: string } | undefined => {
+      if (typeof url !== "string") return undefined;
+      const m = /^\/media\/([0-9a-f]{32})\/([^/?#]+)(?:\?[^#]*)?$/.exec(url);
+      if (!m) return undefined;
+      let name: string;
+      try {
+        name = decodeURIComponent(m[2]!);
+      } catch {
+        return undefined;
+      }
+      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\") || name.includes("\0")) return undefined;
+      return { nonce: m[1]!, name: name.slice(0, 200) };
+    };
+    /** tui.image / tui.transcriptMedia of a Side: the Side resolves the image and issues its nonce URL; the Hub issues its own URL
+     *  and reads the bytes from the Side per GET (media.read with that nonce), so the browser only visits the Hub's /media. */
+    const sideTuiMedia = async (id: string, msg: Extract<ClientMessage, { type: "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      const bad = (message: string): ServerMessage => ({ type: "error", reqId: msg.reqId, code: "bad_side_reply", message });
+      const r = await call({ ...msg, reqId: "" } as ClientMessage);
+      if (r.type !== "reply") return { ...r, reqId: msg.reqId, ...(r.type === "error" && { side: id }) } as ServerMessage;
+      const raw = r.result as { url?: unknown; mime?: unknown } | null;
+      const u = raw && typeof raw === "object" ? sideMediaUrl(raw.url) : undefined;
+      if (!u || typeof raw?.mime !== "string" || !raw.mime.startsWith("image/") || raw.mime.length > 200) return bad("the side sent an unusable media reply");
+      const ask = (offset: number, length: number) => call({ type: "media.read", nonce: u.nonce, offset, length, reqId: "" } as ClientMessage);
+      const headMsg = await ask(0, 0);
+      if (headMsg.type !== "reply") return headMsg.type === "error" ? ({ ...headMsg, reqId: msg.reqId, side: id } as ServerMessage) : bad("the side sent no media for its URL");
+      const head = headMsg.result as MediaReadResult | null;
+      if (!head || typeof head !== "object" || typeof head.data !== "string" || !Number.isSafeInteger(head.size) || head.size < 0 || !Number.isFinite(head.mtime) || typeof head.mime !== "string") return bad("the side sent an unusable media size");
+      const mime = head.mime.startsWith("image/") ? head.mime : raw.mime;
+      const size = head.size;
+      const mtime = head.mtime;
+      const nonce = nonceFor(`tui-media\0${id}\0${u.nonce}`);
+      const read = async (offset: number, length: number) => {
+        const a = await ask(offset, length);
+        return a.type === "reply" ? (a.result as MediaReadResult) : undefined;
+      };
+      media.set(nonce, { src: { kind: "bytes", read, mime, name: u.name }, ws, used: Date.now() });
+      return { type: "reply", reqId: msg.reqId, side: id, result: { url: `/media/${nonce}/${encodeURIComponent(u.name)}?v=${mtime}`, mime, size, mtime } };
+    };
     /** fs.media of a side's file or commit: the side checks it (media.read, length 0); the hub issues its own URL and reads the bytes from the side per GET. */
-    const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+    const sideMedia = async (id: string, msg: Extract<ClientMessage, { type: "fs.media" | "tui.image" | "tui.transcriptMedia" }>, call: (m: ClientMessage) => Promise<ServerMessage>): Promise<ServerMessage> => {
+      if (msg.type === "tui.image" || msg.type === "tui.transcriptMedia") return sideTuiMedia(id, msg, call);
       const args = { path: msg.path, ...(typeof msg.sessionId === "string" && { sessionId: msg.sessionId }), ...(msg.hash !== undefined && { cwd: msg.cwd, hash: msg.hash, ...(msg.exact === true && { exact: true }) }) };
       const ask = (offset: number, length: number) => call({ type: "media.read", reqId: "", ...args, offset, length } as ClientMessage);
       const head = await ask(0, 0);

@@ -150,7 +150,9 @@ export function createPanels(app: App): PanelsSlice {
   const sheetDraft = $derived(app.send.draftShown && !!app.send.draftProject);
   // The active tab's owning side drives the Side panel / Bottom panel / Pane sheet target, not the sidebar selector (ADR-0046).
   const activeTabSide = $derived(app.ws.activeId && app.ws.activeId !== NEW_TAB ? app.ws.tabSide(app.ws.activeId) : undefined);
-  const offlineActive = $derived(!!app.ws.offlineTab && app.ws.offlineTab.id === app.ws.activeId);
+  // A cached row keeps its Side panel open (each pane shows its own Side clearance error, e.g. an offline Shell Terminal);
+  // a fresh offline placeholder with no row suppresses panels so no wrong-node content shows.
+  const offlineActive = $derived(!!app.ws.offlineTab && app.ws.offlineTab.id === app.ws.activeId && !app.ws.hosted);
   const target = stable<PanelTarget | undefined>(() => {
     if (offlineActive) return undefined;
     const h = app.ws.hosted;

@@ -293,8 +293,8 @@ export type ClientMessage = { reqId: string; side?: string } & (
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. */
   /** Image, SVG, video or audio file (extension allowlist): a URL that serves its bytes to this connection. With `hash` (and `cwd`): the file at that commit, `path` relative to the repository top as in git.fileAt, at most 32 MiB (a gitlink path: `bad_request` "Submodule: open its repository"; `exact` applies with `hash` only). A side's file or commit is served by the hub (bytes read with media.read). `sessionId`: a file outside the roots is served too when it lies in that session's uploads folder or Claude scratchpad (markdown images). */
   | { type: "fs.media"; path: string; cwd?: string; hash?: string; exact?: true; sessionId?: string }
-  /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. Reply MediaReadResult. */
-  | { type: "media.read"; path: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
+  /** Bytes of a media file, or of the file at a commit (`cwd` + `hash`, as fs.media): `length` at most 1 MiB, 0 for only size, mtime and type. The hub reads a side's media with it for GET /media. `nonce` (Hub to Side only): a piece behind a media nonce this connection issued (e.g. `tui.image` / `tui.transcriptMedia`). Reply MediaReadResult. */
+  | { type: "media.read"; path?: string; nonce?: string; cwd?: string; hash?: string; offset: number; length: number; exact?: true; sessionId?: string }
   /** Bytes of a preview file (the page or a supporting file `key`) of a nonce this connection got from artifact.preview; `length` at most 1 MiB, 0 for only size and mtime. Hub to side only: from a browser, `bad_request`. The side checks the file with the rules of /artifact on every piece. Reply MediaReadResult; errors `unknown_nonce`, `not_found`. */
   | { type: "preview.read"; nonce: string; key: string; offset: number; length: number }
   /** Overwrites an existing file. Fails with `conflict` when `baseMtime` is given and the disk version differs. */
@@ -676,6 +676,8 @@ export type PushPayload = {
   silent?: boolean;
   /** Only replaces an earlier notification (a request that settled); the desktop fallback shows nothing for it. */
   replace?: boolean;
+  /** The Side that owns the session this notification is about (ADR-0046); absent for the Hub's own sessions. */
+  side?: string;
 };
 
 /** One normalized event applied to a client view (seq-ordered, idempotent). */
